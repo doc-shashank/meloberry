@@ -1,0 +1,3 @@
+[submodule "modules/melomg"]
+	path = modules/melomg
+	url = https://github.com/doc-shashank/meloberry-melomg.git
