@@ -1,0 +1,26 @@
+# .NET build & artifacts output
+artifacts/
+bin/
+obj/
+TestResults/
+*.nupkg
+*.snupkg
+
+# IDE & user files
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Local runtime state
+.meloberry/
+.mby_id_clock
+
+# Published debug symbols
+app/*.pdb
+
+# OS / logs
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
