@@ -129,7 +129,7 @@ try {
         }
     }
     else {
-        Write-Host "  (app/ does not exist yet — run scripts/build-installers.ps1 to publish)" -ForegroundColor Yellow
+        Write-Host "  (app/ does not exist yet - run scripts/build-installers.ps1 to publish)" -ForegroundColor Yellow
     }
 
     Write-Host ""
