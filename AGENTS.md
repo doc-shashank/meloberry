@@ -14,7 +14,7 @@
    - **`Meloberry.Infrastructure`** (`net10.0`): Implements Application ports (`SQLite`, `Markdig`, `.mbypkg` packaging, sliding WebApp generator, CDP verifier, `HttpLocalWebHost`). Uses targeted SQLite pool clearing (`SqliteConnection.ClearPool`) rather than global `ClearAllPools`.
    - **`Meloberry.Integrations.Melomg`** (`net10.0-windows10.0.19041.0`): Bounded-context adapter implementing `IPdfFigureExtractionPort` over `Melomg.Application` and `Melomg.Infrastructure`. This is the **only** bridge between Meloberry and Melomg.
    - **`Meloberry.Cli`** (`net10.0`): Thin cross-platform CLI composition root (`mby`). Only `Meloberry.Cli.Hosting` may reference `Meloberry.Infrastructure`. Never link `Meloberry.Integrations.Melomg`, `Melomg.*`, WinRT, or ONNX Runtime into `Meloberry.Cli` (uses `NullPdfFigureExtractionPort` and emits `melomg` CLI instructions in `PromptRenderer`; any future direct CLI invocation must use a thin subprocess `ProcessMelomgAdapter` over `melomg.exe --json`).
-   - **`Meloberry.Gui`** (`net10.0-windows10.0.19041.0`): Pure Win32 HWND + WebView2 composition root (no WinForms/WPF). Only `Meloberry.Gui.Hosting` may reference `Meloberry.Infrastructure` or `Meloberry.Integrations.Melomg`. `Meloberry.Gui.Bridge.Controllers` and `Meloberry.Gui.Windowing` consume only `Meloberry.Application` handlers/ports and `IPdfFigureExtractionPort`.
+   - **`Meloberry.Gui`** (`net10.0-windows`): Pure Win32 HWND + WebView2 composition root (no WinForms/WPF, decoupled from WinRT projections and in-process `Melomg.*`). Only `Meloberry.Gui.Hosting` may reference `Meloberry.Infrastructure` and bridges PDF extraction via subprocess `ProcessMelomgAdapter` over standalone `melomg.exe --json`. `Meloberry.Gui.Bridge.Controllers` and `Meloberry.Gui.Windowing` consume only `Meloberry.Application` handlers/ports and `IPdfFigureExtractionPort`.
 4. **No SharedKernel Across Bounded Contexts:** Keep `Result`/`Error`, `IndexedListReorderer`, and `MonotonicTimestampIdGenerator` duplicated between `Meloberry` and `Melomg` to preserve independent trimming and build graphs.
 5. **CLI Wire Compatibility & Build Hygiene:**
    - Preserve existing `mby` CLI verbs, `--json` envelopes, exit codes, and `Meloberry.CliTests` assertions.
@@ -33,10 +33,13 @@ Meloberry/
 ├── Directory.Build.props                    # Root MSBuild defaults (UseArtifactsOutput=true, NuGetAudit=false)
 ├── Meloberry.sln                            # Master solution (Core + Integrations + CLI + GUI + Melomg src + Meloberry tests)
 ├── artifacts/                               # (gitignored) Centralized MSBuild bin/obj output
-├── app/                                     # (gitignored) Release publish outputs (mby-cli-*.exe, gui/Meloberry.exe, optional meloberry-melomg-*.exe)
+├── app/                                     # (gitignored) Published executables (mby-cli-*.exe, gui/Meloberry.exe, meloberry-melomg-*.exe) + installers/
 ├── scripts/
 │   ├── verify-all.ps1                       # Runs Meloberry.sln + modules/melomg/Melomg.sln tests + submodule cleanliness check
-│   └── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and optional -IncludeMelomg binary
+│   ├── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and app/meloberry-melomg-*.exe
+│   ├── meloberry.iss                        # Inno Setup 6 script building CLI and GUI installers separately (/DVariant=cli|gui)
+│   ├── build-installers.ps1                 # Publishes all 3 apps and compiles CLI, GUI, and MELOMG Inno Setup installers into app/installers/
+│   └── closing.ps1                          # End-of-day cleanup: removes build/test artifacts while preserving published exes and installers in app/
 ├── docs/
 │   └── cli/                                 # mby CLI documentation (README, COMMANDS, AI_AGENT_PLAYBOOK, JSON_AND_PACKAGES, LAYOUTS_LINT_AND_WEBAPP)
 ├── src/
@@ -49,7 +52,7 @@ Meloberry/
 │   │   └── Meloberry.Integrations.Melomg/   # net10.0-windows10.0.19041.0 | In-process adapter over Melomg.Application/Infrastructure
 │   └── apps/
 │       ├── Meloberry.Cli/                   # net10.0 | Cross-platform CLI host -> mby / mby-cli-<ver>.exe
-│       └── Meloberry.Gui/                   # net10.0-windows10.0.19041.0 | Win32 HWND + WebView2 JSON-RPC desktop host
+│       └── Meloberry.Gui/                   # net10.0-windows | Win32 HWND + WebView2 JSON-RPC desktop studio (ProcessMelomgAdapter)
 ├── modules/
 │   └── melomg/                              # Git submodule (doc-shashank/meloberry-melomg)
 │       ├── AGENTS.md                        # Standalone melomg repository guide
@@ -64,7 +67,7 @@ Meloberry/
     ├── Meloberry.UnitTests/                 # net10.0 | Domain, Application & Infrastructure unit tests
     ├── Meloberry.CliTests/                  # net10.0 | End-to-end CLI contract, help, wrapper & layout editor tests
     ├── Meloberry.IntegrationTests/          # net10.0-windows10.0.19041.0 | Meloberry + Melomg DI & mask bridge tests
-    ├── Meloberry.GuiTests/                  # net10.0-windows10.0.19041.0 | Headless RpcRouter & controller tests
+    ├── Meloberry.GuiTests/                  # net10.0-windows | Headless RpcRouter & controller tests
     └── Meloberry.ArchitectureTests/         # net10.0-windows10.0.19041.0 | Clean Architecture, IL & submodule boundary rules
 ```
 
@@ -79,7 +82,7 @@ Meloberry/
 | `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, DI Abstractions |
 | `Meloberry.Cli` | `net10.0` | `Meloberry.Application`, `Meloberry.Infrastructure` (**Hosting only**), DI |
 | `Meloberry.Integrations.Melomg` | `net10.0-windows10.0.19041.0` | `Meloberry.Application`, `Melomg.Application`, `Melomg.Infrastructure` |
-| `Meloberry.Gui` | `net10.0-windows10.0.19041.0` | `Meloberry.Application`, `Meloberry.Infrastructure` (**Hosting only**), `Meloberry.Integrations.Melomg` (**Hosting only**), `Microsoft.Web.WebView2`, DI |
+| `Meloberry.Gui` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (**Hosting only**), `Microsoft.Web.WebView2`, DI (uses subprocess `ProcessMelomgAdapter`, zero WinRT/ONNX refs) |
 | `modules/melomg/src/Melomg.*` | `net10.0` (Domain/App) / `net10.0-windows10.0.19041.0` (Infra/Cli) | Strictly internal to `modules/melomg` — **never** `Meloberry.*` |
 
 ---
@@ -109,11 +112,14 @@ dotnet test modules/melomg/Melomg.sln --nologo
 git submodule status
 git -C modules/melomg status
 
-# Publish CLI (app/mby-cli-<ver>.exe) and GUI (app/gui/Meloberry.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1
+# Publish CLI (app/mby-cli-<ver>.exe), GUI (app/gui/Meloberry.exe), and MELOMG (app/meloberry-melomg-<ver>.exe)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -CleanGuiOutput -PruneOldCli
 
-# Also publish standalone MELOMG executable into app/
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -IncludeMelomg
+# Publish all 3 apps and build all 3 Inno Setup installers into app/installers/
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
+
+# End-of-day cleanup: delete build caches (artifacts/, modules/melomg/bin/, obj/) while preserving app/
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/closing.ps1
 ```
 
 ### GUI Headless Smoke Check

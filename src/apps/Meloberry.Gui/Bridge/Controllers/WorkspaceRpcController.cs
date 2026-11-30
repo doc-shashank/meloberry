@@ -12,11 +12,16 @@ public sealed class WorkspaceRpcController(
     InspectEntityHandler inspectEntityHandler,
     ApplySpecHandler applySpecHandler,
     PatchEntityHandler patchEntityHandler,
+    CloneEntityHandler cloneEntityHandler,
     DeleteEntityHandler deleteEntityHandler,
     LintHandler lintHandler,
     ListAssetsHandler listAssetsHandler,
     AddAssetHandler addAssetHandler,
     PruneAssetsHandler pruneAssetsHandler,
+    ScaffoldHandler scaffoldHandler,
+    BatchOperationsHandler batchOperationsHandler,
+    GetSchemaHandler getSchemaHandler,
+    GetPrimeGuideHandler getPrimeGuideHandler,
     IActiveWorkspaceDirectory activeWorkspaceDirectory) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
@@ -26,11 +31,16 @@ public sealed class WorkspaceRpcController(
         "workspace.get",
         "workspace.apply",
         "workspace.patch",
+        "workspace.clone",
         "workspace.delete",
         "workspace.check",
         "workspace.assets.list",
         "workspace.assets.add",
         "workspace.assets.prune",
+        "workspace.scaffold",
+        "workspace.batch",
+        "spec.get",
+        "prime.generate",
         "workspace.directory.get",
         "workspace.directory.set"
     ];
@@ -114,6 +124,19 @@ public sealed class WorkspaceRpcController(
                 return RpcParams.Box(await patchEntityHandler.HandleAsync(command, cancellationToken));
             }
 
+            case "workspace.clone":
+            {
+                var address = RpcParams.GetString(parameters, "address");
+                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
+
+                var command = new CloneEntityCommand(
+                    Address: address,
+                    TargetContainerAddress: RpcParams.GetString(parameters, "targetContainerAddress") ?? RpcParams.GetString(parameters, "to"),
+                    InsertAtIndex: RpcParams.GetNullableInt(parameters, "insertAtIndex") ?? RpcParams.GetNullableInt(parameters, "at"),
+                    NewRef: RpcParams.GetString(parameters, "newRef") ?? RpcParams.GetString(parameters, "ref"));
+                return RpcParams.Box(await cloneEntityHandler.HandleAsync(command, cancellationToken));
+            }
+
             case "workspace.delete":
             {
                 var address = RpcParams.GetString(parameters, "address");
@@ -154,6 +177,60 @@ public sealed class WorkspaceRpcController(
                 if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
                 var command = new PruneAssetsCommand(address, RpcParams.GetBool(parameters, "dryRun"));
                 return RpcParams.Box(await pruneAssetsHandler.HandleAsync(command, cancellationToken));
+            }
+
+            case "workspace.scaffold":
+            {
+                var command = new ScaffoldCommand(
+                    InputFilePath: RpcParams.GetString(parameters, "inputFilePath") ?? RpcParams.GetString(parameters, "filePath"),
+                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "blueprint") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"),
+                    Format: RpcParams.GetString(parameters, "format") ?? "md",
+                    OutputPath: RpcParams.GetString(parameters, "outputPath"),
+                    Apply: RpcParams.GetBool(parameters, "apply"),
+                    AllowPlaceholders: RpcParams.GetBool(parameters, "allowPlaceholders"),
+                    ApplyWorkingDirectory: RpcParams.GetString(parameters, "applyWorkingDirectory"),
+                    BaseDirectoryOverride: RpcParams.GetString(parameters, "baseDirectory"));
+                return RpcParams.Box(await scaffoldHandler.HandleAsync(command, cancellationToken));
+            }
+
+            case "workspace.batch":
+            {
+                var command = new BatchOperationsCommand(
+                    JsonFilePath: RpcParams.GetString(parameters, "filePath"),
+                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "operations") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"));
+                return RpcParams.Box(await batchOperationsHandler.HandleAsync(command, cancellationToken));
+            }
+
+            case "spec.get":
+            {
+                var topics = RpcParams.GetStringList(parameters, "topics");
+                if (topics is null && RpcParams.GetString(parameters, "topic") is { } singleTopic && !string.IsNullOrWhiteSpace(singleTopic))
+                    topics = [singleTopic];
+
+                var query = new GetSchemaQuery(
+                    Topics: topics,
+                    IncludeIcons: RpcParams.GetBool(parameters, "includeIcons"),
+                    IncludeNested: RpcParams.GetBool(parameters, "includeNested"),
+                    IncludeTemplates: RpcParams.GetBool(parameters, "includeTemplates"));
+                return RpcParams.Box(await getSchemaHandler.HandleAsync(query, cancellationToken));
+            }
+
+            case "prime.generate":
+            {
+                var query = new GetPrimeGuideQuery(
+                    Topics: RpcParams.GetStringList(parameters, "topics"),
+                    Container: RpcParams.GetString(parameters, "container"),
+                    Format: RpcParams.GetString(parameters, "format") ?? "card",
+                    CliPrefix: RpcParams.GetString(parameters, "cliPrefix") ?? "mby",
+                    AuthoringFormat: RpcParams.GetString(parameters, "authoringFormat") ?? "markdownDirectory",
+                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
+                    OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
+                    BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),
+                    InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
+                    Mode: RpcParams.GetString(parameters, "mode"),
+                    WrapperShim: RpcParams.GetBool(parameters, "wrapperShim"),
+                    PlainText: RpcParams.GetBool(parameters, "plainText"));
+                return RpcParams.Box(await getPrimeGuideHandler.HandleAsync(query, cancellationToken));
             }
 
             case "workspace.directory.get":

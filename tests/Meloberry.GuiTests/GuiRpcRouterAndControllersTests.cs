@@ -212,7 +212,15 @@ public sealed class GuiRpcRouterAndControllersTests
         {
             var realStatus = await CallRpcAsync(router, "melomg.runtime.status");
             Assert.True(realStatus.GetProperty("ok").GetBoolean(), realStatus.GetRawText());
-            Assert.True(realStatus.GetProperty("data").GetProperty("available").GetBoolean());
+            var data = realStatus.GetProperty("data");
+            bool available = data.GetProperty("available").GetBoolean();
+            var status = data.GetProperty("status");
+            Assert.False(string.IsNullOrWhiteSpace(status.GetProperty("activeInferenceEngine").GetString()));
+            if (!available)
+            {
+                Assert.Equal("melomg-cli-missing", status.GetProperty("activeInferenceEngine").GetString());
+                Assert.False(status.GetProperty("isInstalled").GetBoolean());
+            }
         }
 
         using var fixture2 = new WorkspaceTestFixture("mby_gui_melomg_stream");
@@ -226,6 +234,96 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(install.GetProperty("ok").GetBoolean(), install.GetRawText());
             Assert.True(install.GetProperty("data").GetProperty("isInstalled").GetBoolean());
             Assert.Equal(2, transport2.PostedEvents.Count(e => e.EventName == "melomg.progress"));
+        }
+    }
+
+    [Fact]
+    public async Task ExtendedWorkspaceAndVerifyControllers_RoundTripCloneScaffoldBatchSpecPrimeAndVerify()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_extended");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+        await using (provider)
+        {
+            Assert.Contains("workspace.clone", router.RegisteredMethods);
+            Assert.Contains("workspace.scaffold", router.RegisteredMethods);
+            Assert.Contains("workspace.batch", router.RegisteredMethods);
+            Assert.Contains("spec.get", router.RegisteredMethods);
+            Assert.Contains("prime.generate", router.RegisteredMethods);
+            Assert.Contains("analyze.verify", router.RegisteredMethods);
+
+            var specResp = await CallRpcAsync(router, "spec.get", new { topics = new[] { "mcq" }, includeTemplates = true });
+            Assert.True(specResp.GetProperty("ok").GetBoolean(), specResp.GetRawText());
+            Assert.True(specResp.GetProperty("data").GetProperty("schemas").GetArrayLength() >= 1);
+
+            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
+            Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
+            Assert.Equal("0.1.0", primeResp.GetProperty("data").GetProperty("version").GetString());
+
+            var spec = new
+            {
+                kind = "session",
+                name = "Extended RPC Session",
+                components = new object[]
+                {
+                    new
+                    {
+                        kind = "article",
+                        title = "Source Article",
+                        blocks = new object[]
+                        {
+                            new { kind = "text", text = "Initial study content." }
+                        }
+                    }
+                }
+            };
+            var applyResp = await CallRpcAsync(router, "workspace.apply", new { spec });
+            Assert.True(applyResp.GetProperty("ok").GetBoolean(), applyResp.GetRawText());
+            var sessionId = applyResp.GetProperty("data").GetProperty("targetId").GetString()!;
+
+            var cloneResp = await CallRpcAsync(router, "workspace.clone", new { address = $"{sessionId}#c1", targetContainerAddress = sessionId });
+            Assert.True(cloneResp.GetProperty("ok").GetBoolean(), cloneResp.GetRawText());
+
+            var batchOps = new object[]
+            {
+                new { op = "patch", addr = sessionId, set = new[] { "name=Patched Via Batch" } }
+            };
+            var batchResp = await CallRpcAsync(router, "workspace.batch", new { operations = batchOps });
+            Assert.True(batchResp.GetProperty("ok").GetBoolean(), batchResp.GetRawText());
+
+            var scaffoldBlueprint = new
+            {
+                title = "Scaffolded Study",
+                container = "session",
+                components = new object[]
+                {
+                    new
+                    {
+                        kind = "article",
+                        title = "Overview",
+                        selections = new object[]
+                        {
+                            new { topic = "text", quantity = 1 }
+                        }
+                    }
+                }
+            };
+            var scaffoldDir = fixture.SubDir("scaffold_out");
+            var scaffoldResp = await CallRpcAsync(router, "workspace.scaffold", new
+            {
+                blueprint = scaffoldBlueprint,
+                format = "md",
+                outputPath = scaffoldDir,
+                allowPlaceholders = true
+            });
+            Assert.True(scaffoldResp.GetProperty("ok").GetBoolean(), scaffoldResp.GetRawText());
+
+            var webOutDir = fixture.SubDir("verify_web_out");
+            var buildResp = await CallRpcAsync(router, "build.webapp", new { address = sessionId, outputDirectory = webOutDir });
+            Assert.True(buildResp.GetProperty("ok").GetBoolean(), buildResp.GetRawText());
+
+            var verifyResp = await CallRpcAsync(router, "analyze.verify", new { webDirectory = webOutDir, staticOnly = true });
+            Assert.True(verifyResp.GetProperty("ok").GetBoolean(), verifyResp.GetRawText());
+            Assert.True(verifyResp.GetProperty("data").GetProperty("passed").GetBoolean());
         }
     }
 

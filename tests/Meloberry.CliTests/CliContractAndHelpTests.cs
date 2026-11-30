@@ -487,7 +487,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         {
             Assert.Contains(required, caps);
         }
-        Assert.Equal("2.2.0-beta-3", data.GetProperty("version").GetString());
+        Assert.Equal("0.1.0", data.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -613,7 +613,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         using (var doc = JsonDocument.Parse(primeC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("2.2.0-beta-3", data.GetProperty("version").GetString());
+            Assert.Equal("0.1.0", data.GetProperty("version").GetString());
             Assert.True(data.GetProperty("approximateTokens").GetInt32() > 0);
             Assert.Equal(Path.GetFullPath(agentsOut), data.GetProperty("writtenPath").GetString());
         }

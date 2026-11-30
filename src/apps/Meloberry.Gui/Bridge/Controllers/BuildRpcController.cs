@@ -11,6 +11,7 @@ public sealed class BuildRpcController(
     ExportPackageHandler exportPackageHandler,
     ImportPackageHandler importPackageHandler,
     AnalyzeWebAppHandler analyzeWebAppHandler,
+    VerifyWebAppHandler verifyWebAppHandler,
     ILocalWebHost localWebHost,
     LocalServerSessionStore serverStore,
     IWebMessageTransport transport) : IRpcController
@@ -23,7 +24,8 @@ public sealed class BuildRpcController(
         "pkg.export",
         "pkg.import",
         "analyze.query",
-        "analyze.ingest"
+        "analyze.ingest",
+        "analyze.verify"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -122,6 +124,18 @@ public sealed class BuildRpcController(
                     SourceFilePath: RpcParams.GetString(parameters, "sourceFilePath"),
                     InlineJson: RpcParams.GetRawJsonOrString(parameters, "report") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"));
                 return RpcParams.Box(await analyzeWebAppHandler.IngestAsync(command, cancellationToken));
+            }
+
+            case "analyze.verify":
+            {
+                var webDirectory = RpcParams.GetString(parameters, "webDirectory") ?? RpcParams.GetString(parameters, "directoryPath");
+                if (string.IsNullOrWhiteSpace(webDirectory)) return RpcParams.MissingParam("webDirectory");
+
+                var command = new VerifyWebAppCommand(
+                    WebDirectory: webDirectory,
+                    StaticOnly: RpcParams.GetBool(parameters, "staticOnly"),
+                    TimeoutSeconds: RpcParams.GetNullableInt(parameters, "timeoutSeconds") ?? 30);
+                return RpcParams.Box(await verifyWebAppHandler.HandleAsync(command, cancellationToken));
             }
 
             default:

@@ -3,53 +3,538 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meloberry</title>
+  <title>Meloberry Studio</title>
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <div class="shell">
-    <header class="titlebar" id="titlebar">
-      <div class="brand">
+  <div class="studio">
+    <aside class="nav-rail" aria-label="Primary Navigation">
+      <div class="rail-brand" id="drag-region" title="Meloberry Desktop Studio">
         <span class="brand-dot"></span>
-        <span class="brand-name">Meloberry</span>
-        <span class="brand-version" id="host-version">v2.2</span>
+        <div class="brand-meta">
+          <span class="brand-name">Meloberry</span>
+          <span class="brand-version" id="host-version">v0.1.0</span>
+        </div>
       </div>
-      <div class="titlebar-actions">
-        <button class="btn-subtle" id="btn-refresh">Refresh</button>
-        <button class="btn-subtle" id="btn-open-folder">Open Folder</button>
+
+      <nav class="rail-nav">
+        <button class="nav-item active" data-view="workspaces">
+          <span class="nav-icon">WS</span>
+          <span class="nav-label">Workspaces &amp; Inspector</span>
+        </button>
+        <button class="nav-item" data-view="drafts">
+          <span class="nav-icon">DR</span>
+          <span class="nav-label">Draft &amp; Presets</span>
+        </button>
+        <button class="nav-item" data-view="build">
+          <span class="nav-icon">BL</span>
+          <span class="nav-label">Build, Preview &amp; Pkg</span>
+        </button>
+        <button class="nav-item" data-view="layouts">
+          <span class="nav-icon">LY</span>
+          <span class="nav-label">Layout Profiles</span>
+        </button>
+        <button class="nav-item" data-view="melomg">
+          <span class="nav-icon">PDF</span>
+          <span class="nav-label">MELOMG PDF Studio</span>
+        </button>
+        <button class="nav-item" data-view="specs">
+          <span class="nav-icon">AI</span>
+          <span class="nav-label">Specs &amp; AI Prime</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="status-pill" id="rpc-state-pill">
+          <span class="status-dot" id="rpc-dot"></span>
+          <span id="rpc-state">Connecting</span>
+        </div>
+        <button class="btn-subtle btn-block" id="btn-toggle-drawer">Live Events (<span id="event-count">0</span>)</button>
       </div>
-    </header>
+    </aside>
 
-    <main class="workspace-grid">
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Workspaces</h2>
-          <span class="badge" id="workspace-dir">Loading...</span>
+    <div class="main-column">
+      <header class="topbar" id="titlebar">
+        <div class="topbar-context">
+          <span class="ctx-label">Workspace Folder</span>
+          <span class="ctx-path" id="workspace-dir" title="">Loading...</span>
+          <span class="badge" id="active-entity-badge">No entity selected</span>
+          <span class="badge badge-muted" id="melomg-topbar-badge">MELOMG: Checking...</span>
         </div>
-        <ul class="item-list" id="workspace-list">
-          <li class="muted">Querying workspaces...</li>
-        </ul>
-      </section>
+        <div class="topbar-actions">
+          <button class="btn-subtle" id="btn-open-folder">Open Folder</button>
+          <button class="btn-subtle" id="btn-refresh">Refresh</button>
+          <div class="win-controls">
+            <button class="btn-icon" id="btn-win-min" title="Minimize">_</button>
+            <button class="btn-icon" id="btn-win-max" title="Maximize">[]</button>
+            <button class="btn-icon btn-danger-ghost" id="btn-win-close" title="Close">X</button>
+          </div>
+        </div>
+      </header>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2>MELOMG PDF Engine</h2>
-          <span class="badge" id="melomg-status-badge">Checking...</span>
-        </div>
-        <div class="kv-grid" id="melomg-details">
-          <div class="muted">Querying ONNX runtime status...</div>
-        </div>
-      </section>
+      <main class="view-container">
+        <!-- VIEW 1: WORKSPACES & INSPECTOR -->
+        <section class="view active" id="view-workspaces">
+          <div class="split-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Workspaces</h2>
+                <div class="inline-controls">
+                  <label class="checkbox-label"><input type="checkbox" id="ws-include-all" checked /> Global</label>
+                  <button class="btn-subtle btn-sm" id="btn-ws-reload">Reload</button>
+                </div>
+              </div>
+              <ul class="item-list" id="workspace-list">
+                <li class="muted">Querying workspaces...</li>
+              </ul>
 
-      <section class="panel panel-wide">
-        <div class="panel-header">
-          <h2>Live Event Stream</h2>
-          <span class="badge" id="rpc-state">Connecting</span>
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Entity Actions</h3>
+                </div>
+                <div class="form-row">
+                  <input type="text" id="ws-address" placeholder="Address (e.g. Ses_... or Ses_...#c1)" />
+                  <select id="ws-view-mode">
+                    <option value="outline">outline</option>
+                    <option value="full">full</option>
+                    <option value="ids">ids</option>
+                    <option value="spec">spec</option>
+                    <option value="markdown">markdown</option>
+                  </select>
+                  <button class="btn-primary btn-sm" id="btn-ws-inspect">Inspect</button>
+                </div>
+                <div class="button-row">
+                  <button class="btn-subtle btn-sm" id="btn-ws-check">Lint (Check)</button>
+                  <button class="btn-subtle btn-sm" id="btn-ws-clone">Clone</button>
+                  <button class="btn-subtle btn-sm" id="btn-ws-assets">Assets</button>
+                  <button class="btn-subtle btn-sm" id="btn-ws-asset-add">+ Add Asset</button>
+                  <button class="btn-subtle btn-sm" id="btn-ws-asset-prune">Prune Assets</button>
+                  <button class="btn-danger btn-sm" id="btn-ws-delete">Delete</button>
+                </div>
+                <div class="form-row compact">
+                  <input type="text" id="ws-clone-target" placeholder="Clone target container (optional)" />
+                  <input type="text" id="ws-clone-ref" placeholder="New ref (optional)" />
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Inspector &amp; Mutations</h2>
+                <div class="tabs" data-tab-group="ws-right">
+                  <button class="tab-btn active" data-tab="ws-output">Output</button>
+                  <button class="tab-btn" data-tab="ws-apply">Apply Spec</button>
+                  <button class="tab-btn" data-tab="ws-patch">Patch</button>
+                  <button class="tab-btn" data-tab="ws-batch">Batch</button>
+                </div>
+              </div>
+
+              <div class="tab-pane active" id="tab-ws-output">
+                <pre class="code-out" id="ws-inspector-out">Select a workspace or click Inspect to load entity details.</pre>
+              </div>
+
+              <div class="tab-pane" id="tab-ws-apply">
+                <div class="form-row">
+                  <input type="text" id="apply-target" placeholder="Target address (blank = create new workspace)" />
+                  <button class="btn-subtle btn-sm" id="btn-apply-pick-file">Pick File</button>
+                </div>
+                <input type="text" id="apply-file-path" placeholder="Optional spec file path (.json or .md)" />
+                <textarea id="apply-inline-json" rows="9" placeholder='Paste JSON or Markdown spec here... e.g. {"kind":"session","name":"My Session","components":[]}'></textarea>
+                <div class="button-row">
+                  <label class="checkbox-label"><input type="checkbox" id="apply-dry-run" /> Dry Run</label>
+                  <label class="checkbox-label"><input type="checkbox" id="apply-all-themes" /> All Themes</label>
+                  <button class="btn-primary btn-sm" id="btn-apply-run">Apply Spec</button>
+                </div>
+              </div>
+
+              <div class="tab-pane" id="tab-ws-patch">
+                <div class="form-row">
+                  <input type="text" id="patch-move" placeholder="Move spec (e.g. 2->0)" />
+                  <input type="text" id="patch-move-to" placeholder="Move to container address" />
+                </div>
+                <textarea id="patch-set-lines" rows="3" placeholder="Set pairs (one per line, e.g. title=Updated Title)"></textarea>
+                <textarea id="patch-inline-json" rows="6" placeholder="Optional JSON patch payload"></textarea>
+                <div class="button-row">
+                  <button class="btn-primary btn-sm" id="btn-patch-run">Run Patch</button>
+                </div>
+              </div>
+
+              <div class="tab-pane" id="tab-ws-batch">
+                <div class="form-row">
+                  <input type="text" id="batch-file-path" placeholder="Optional batch JSON file path" />
+                  <button class="btn-subtle btn-sm" id="btn-batch-pick-file">Pick File</button>
+                </div>
+                <textarea id="batch-inline-json" rows="9" placeholder='Paste batch operations JSON array, e.g. [{"op":"patch","addr":"Ses_...","set":["name=Updated"]}]'></textarea>
+                <div class="button-row">
+                  <button class="btn-primary btn-sm" id="btn-batch-run">Execute Batch</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: DRAFT & PRESETS STUDIO -->
+        <section class="view" id="view-drafts">
+          <div class="split-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Workspace Draft (.meloberry/draft.json)</h2>
+                <div class="inline-controls">
+                  <button class="btn-subtle btn-sm" id="btn-draft-load">Load Draft</button>
+                  <button class="btn-subtle btn-sm" id="btn-draft-readiness">Readiness</button>
+                </div>
+              </div>
+
+              <div class="form-grid">
+                <label>Title <input type="text" id="draft-title" placeholder="Draft title" /></label>
+                <label>Container
+                  <select id="draft-container">
+                    <option value="">(unchanged)</option>
+                    <option value="Session">Session</option>
+                    <option value="StandaloneArticle">StandaloneArticle</option>
+                    <option value="StandaloneQuiz">StandaloneQuiz</option>
+                  </select>
+                </label>
+                <label>Authoring Format
+                  <select id="draft-format">
+                    <option value="">(unchanged)</option>
+                    <option value="MarkdownDirectory">MarkdownDirectory</option>
+                    <option value="Json">Json</option>
+                  </select>
+                </label>
+                <label>Workflow Mode
+                  <select id="draft-workflow">
+                    <option value="">(unchanged)</option>
+                    <option value="AgentAssisted">AgentAssisted</option>
+                    <option value="DirectAuthoring">DirectAuthoring</option>
+                  </select>
+                </label>
+              </div>
+              <label class="stack-label">Description <input type="text" id="draft-desc" placeholder="Short description" /></label>
+              <div class="button-row">
+                <button class="btn-primary btn-sm" id="btn-draft-patch-meta">Save Metadata</button>
+                <button class="btn-subtle btn-sm" id="btn-draft-replace">Replace from JSON</button>
+                <button class="btn-subtle btn-sm" id="btn-draft-scaffold">Scaffold Skeleton</button>
+              </div>
+
+              <textarea id="draft-json" rows="10" placeholder="Draft JSON will appear here..."></textarea>
+
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Finalize Draft to WebApp</h3>
+                </div>
+                <div class="button-row">
+                  <label class="checkbox-label"><input type="checkbox" id="fin-placeholders" /> Allow Placeholders</label>
+                  <label class="checkbox-label"><input type="checkbox" id="fin-all-themes" /> All Themes</label>
+                  <label class="checkbox-label"><input type="checkbox" id="fin-verify" /> Verify</label>
+                  <label class="checkbox-label"><input type="checkbox" id="fin-static-only" checked /> Static Only</label>
+                  <button class="btn-primary btn-sm" id="btn-draft-finalize">Finalize Draft</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Preset Library (.mbypreset)</h2>
+                <div class="inline-controls">
+                  <button class="btn-subtle btn-sm" id="btn-preset-reload">Refresh</button>
+                  <button class="btn-subtle btn-sm" id="btn-preset-import">Import</button>
+                  <button class="btn-subtle btn-sm" id="btn-preset-export">Export Draft</button>
+                </div>
+              </div>
+              <ul class="item-list" id="preset-list">
+                <li class="muted">Click Refresh or open this tab to load presets.</li>
+              </ul>
+
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Custom Preset JSON / Draft Output</h3>
+                </div>
+                <textarea id="preset-save-json" rows="5" placeholder='Optional custom preset JSON to save via preset.save'></textarea>
+                <div class="button-row">
+                  <button class="btn-subtle btn-sm" id="btn-preset-save">Save Preset JSON</button>
+                </div>
+                <pre class="code-out compact-out" id="draft-output">Draft readiness, scaffold, and finalize results appear here.</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: BUILD, PREVIEW, PACKAGES & TELEMETRY -->
+        <section class="view" id="view-build">
+          <div class="split-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>WebApp Build &amp; Packages</h2>
+              </div>
+              <div class="form-row">
+                <input type="text" id="build-address" placeholder="Workspace address (e.g. Ses_...)" />
+                <input type="text" id="build-out-dir" placeholder="Output directory (optional)" />
+                <button class="btn-subtle btn-sm" id="btn-build-pick-dir">Folder</button>
+              </div>
+              <div class="button-row">
+                <label class="checkbox-label"><input type="checkbox" id="build-all-themes" /> All Themes</label>
+                <label class="checkbox-label"><input type="checkbox" id="build-verify" /> Verify</label>
+                <label class="checkbox-label"><input type="checkbox" id="build-static-only" checked /> Static Only</label>
+                <button class="btn-primary btn-sm" id="btn-build-run">Build WebApp</button>
+              </div>
+
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Packages (.mbypkg v2.0)</h3>
+                </div>
+                <div class="form-row">
+                  <select id="pkg-platform">
+                    <option value="desktop">Desktop</option>
+                    <option value="android">Android</option>
+                  </select>
+                  <label class="checkbox-label"><input type="checkbox" id="pkg-include-layout" checked /> Include Layout</label>
+                  <button class="btn-subtle btn-sm" id="btn-pkg-export">Export .mbypkg</button>
+                  <button class="btn-subtle btn-sm" id="btn-pkg-import">Import .mbypkg</button>
+                </div>
+              </div>
+
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Verify &amp; Telemetry Analysis</h3>
+                </div>
+                <div class="form-row">
+                  <input type="text" id="analyze-path" placeholder="Built WebApp directory path" />
+                  <button class="btn-subtle btn-sm" id="btn-analyze-pick-dir">Folder</button>
+                </div>
+                <div class="button-row">
+                  <label class="checkbox-label"><input type="checkbox" id="verify-static-only" checked /> Static Verify</label>
+                  <button class="btn-subtle btn-sm" id="btn-analyze-verify">Verify WebApp</button>
+                  <button class="btn-subtle btn-sm" id="btn-analyze-query">Query Telemetry</button>
+                  <button class="btn-subtle btn-sm" id="btn-analyze-ingest">Ingest Report File</button>
+                </div>
+                <pre class="code-out compact-out" id="build-output">Build, package, verification, and telemetry output appears here.</pre>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Live WebApp Preview</h2>
+                <div class="inline-controls">
+                  <button class="btn-subtle btn-sm" id="btn-discover-webapps">Discover</button>
+                  <button class="btn-primary btn-sm" id="btn-preview-start">Start Preview</button>
+                  <button class="btn-danger btn-sm" id="btn-preview-stop">Stop</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <select id="discovered-webapps">
+                  <option value="">Discovered WebApps...</option>
+                </select>
+                <input type="text" id="preview-dir" placeholder="WebApp directory to serve" />
+              </div>
+              <div class="iframe-wrap">
+                <div class="iframe-bar" id="preview-url-bar">Preview server stopped</div>
+                <iframe id="preview-frame" title="WebApp Live Preview" src="about:blank"></iframe>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: LAYOUT PROFILES & LIVE EDITOR -->
+        <section class="view" id="view-layouts">
+          <div class="split-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Layout Bounds &amp; Profiles</h2>
+                <div class="inline-controls">
+                  <select id="layout-target">
+                    <option value="article">article</option>
+                    <option value="mcq">mcq</option>
+                    <option value="flashcard">flashcard</option>
+                  </select>
+                  <button class="btn-subtle btn-sm" id="btn-layout-load">Load</button>
+                  <button class="btn-primary btn-sm" id="btn-layout-save">Save All</button>
+                  <button class="btn-danger btn-sm" id="btn-layout-reset">Reset</button>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table" id="layout-table">
+                  <thead>
+                    <tr>
+                      <th>Property</th>
+                      <th>Value</th>
+                      <th>Bounds</th>
+                      <th>Default</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="layout-tbody">
+                    <tr><td colspan="5" class="muted">Select a target and click Load.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Interactive Live Layout Editor</h2>
+                <div class="inline-controls">
+                  <button class="btn-primary btn-sm" id="btn-layout-editor-start">Launch Editor</button>
+                  <button class="btn-danger btn-sm" id="btn-layout-editor-stop">Stop</button>
+                </div>
+              </div>
+              <div class="iframe-wrap">
+                <div class="iframe-bar" id="layout-editor-url-bar">Layout editor stopped</div>
+                <iframe id="layout-editor-frame" title="Live Layout Editor" src="about:blank"></iframe>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: MELOMG PDF FIGURE STUDIO -->
+        <section class="view" id="view-melomg">
+          <div class="split-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>MELOMG ONNX Runtime</h2>
+                <span class="badge" id="melomg-status-badge">Checking...</span>
+              </div>
+              <div class="kv-grid" id="melomg-details">
+                <div class="muted">Querying ONNX runtime status...</div>
+              </div>
+              <div class="button-row mt-sm">
+                <select id="melomg-provider">
+                  <option value="directml">directml</option>
+                  <option value="cpu">cpu</option>
+                </select>
+                <label class="checkbox-label"><input type="checkbox" id="melomg-include-model" checked /> Include Pretrained Model</label>
+                <button class="btn-primary btn-sm" id="btn-melomg-install">Install Runtime</button>
+                <button class="btn-subtle btn-sm" id="btn-melomg-refresh">Status</button>
+              </div>
+              <div class="progress-banner" id="melomg-progress-banner">Idle</div>
+
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Ingest PDF</h3>
+                </div>
+                <div class="form-row">
+                  <input type="text" id="melomg-pdf-path" placeholder="Path to PDF file..." />
+                  <button class="btn-subtle btn-sm" id="btn-melomg-pick-pdf">Browse PDF</button>
+                </div>
+                <div class="form-row">
+                  <input type="number" id="melomg-confidence" step="0.05" min="0.05" max="0.99" placeholder="Confidence (e.g. 0.35)" />
+                  <button class="btn-primary btn-sm" id="btn-melomg-ingest">Ingest PDF</button>
+                </div>
+              </div>
+
+              <div class="subpanel">
+                <div class="panel-header">
+                  <h3>Extract Figures &amp; Auto-Mask</h3>
+                </div>
+                <div class="form-row">
+                  <input type="text" id="melomg-extract-target" placeholder="Doc ID or PDF path" />
+                  <input type="text" id="melomg-extract-selectors" placeholder="Selectors (comma-separated, e.g. all)" value="all" />
+                </div>
+                <div class="form-row">
+                  <input type="text" id="melomg-extract-out" placeholder="Output directory (optional)" />
+                  <button class="btn-subtle btn-sm" id="btn-melomg-pick-out">Folder</button>
+                </div>
+                <div class="form-row">
+                  <select id="melomg-extract-format">
+                    <option value="png">png</option>
+                    <option value="jpg">jpg</option>
+                  </select>
+                  <input type="number" id="melomg-extract-dpi" value="200" min="72" max="600" placeholder="DPI" />
+                  <select id="melomg-mask-style">
+                    <option value="">mask-style (default)</option>
+                    <option value="solid">solid</option>
+                    <option value="blur">blur</option>
+                    <option value="pixelate">pixelate</option>
+                    <option value="whiteout">whiteout</option>
+                  </select>
+                </div>
+                <div class="button-row">
+                  <label class="checkbox-label"><input type="checkbox" id="melomg-include-caption" /> Caption</label>
+                  <label class="checkbox-label"><input type="checkbox" id="melomg-mask-all" /> Mask All Labels</label>
+                  <button class="btn-primary btn-sm" id="btn-melomg-extract">Extract</button>
+                </div>
+                <div class="form-row mt-sm">
+                  <input type="text" id="melomg-figure-id" placeholder="Figure ID for auto-mask (e.g. Fig_...)" />
+                  <button class="btn-subtle btn-sm" id="btn-melomg-automask">Auto-Mask Labels</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Detected Figures &amp; Extraction Results</h2>
+              </div>
+              <ul class="item-list compact-list" id="melomg-figures-list">
+                <li class="muted">Ingest a PDF to list detected figures.</li>
+              </ul>
+              <pre class="code-out" id="melomg-output">MELOMG output and extraction artifacts appear here.</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: SPECS & AI PRIME WORKBENCH -->
+        <section class="view" id="view-specs">
+          <div class="split-layout">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Schema Explorer (29 Topics)</h2>
+                <div class="inline-controls">
+                  <label class="checkbox-label"><input type="checkbox" id="spec-templates" checked /> Templates</label>
+                  <label class="checkbox-label"><input type="checkbox" id="spec-nested" /> Nested</label>
+                  <button class="btn-subtle btn-sm" id="btn-spec-load-all">Load All</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <input type="text" id="spec-filter" placeholder="Filter topics or enter @content / @other..." />
+                <button class="btn-primary btn-sm" id="btn-spec-fetch">Fetch</button>
+              </div>
+              <div class="chip-grid" id="spec-topic-chips"></div>
+              <pre class="code-out" id="spec-output">Click a topic chip or Load All to inspect Meloberry v2.0 schemas.</pre>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>AI Prime Playbook Generator</h2>
+                <div class="inline-controls">
+                  <span class="badge badge-muted" id="prime-metrics">0 tokens</span>
+                  <button class="btn-subtle btn-sm" id="btn-prime-copy">Copy</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <select id="prime-format">
+                  <option value="card">card</option>
+                  <option value="agents-md">agents-md</option>
+                  <option value="prompt">prompt</option>
+                </select>
+                <select id="prime-container">
+                  <option value="">Any container</option>
+                  <option value="session">session</option>
+                  <option value="article">article</option>
+                  <option value="quiz">quiz</option>
+                </select>
+                <input type="text" id="prime-topics" placeholder="Topics (comma-separated, optional)" />
+                <button class="btn-primary btn-sm" id="btn-prime-generate">Generate</button>
+              </div>
+              <pre class="code-out" id="prime-output">Click Generate to produce a compact AI prime guide or AGENTS.md playbook.</pre>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <section class="event-drawer collapsed" id="event-drawer">
+        <div class="drawer-header">
+          <span>Live RPC &amp; Workspace Event Stream</span>
+          <div class="inline-controls">
+            <button class="btn-subtle btn-sm" id="btn-clear-events">Clear</button>
+            <button class="btn-subtle btn-sm" id="btn-close-drawer">Hide</button>
+          </div>
         </div>
         <pre class="event-log" id="event-log"></pre>
       </section>
-    </main>
+    </div>
   </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script src="app.js"></script>
 </body>
