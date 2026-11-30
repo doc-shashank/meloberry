@@ -63,9 +63,7 @@ try {
     }
 
     # Deduplicate and skip nested children whose parent is already scheduled for deletion
-    $uniqueTargets = $targetsToRemove |
-        Sort-Object Length -Unique |
-        ForEach-Object { $_ }
+    $uniqueTargets = @($targetsToRemove | Select-Object -Unique | Sort-Object { $_.Length })
 
     $prunedTargets = [System.Collections.Generic.List[string]]::new()
     foreach ($candidate in $uniqueTargets) {
@@ -118,11 +116,15 @@ try {
     Write-Host ""
     Write-Host "==> Preserved Published Artifacts (app/)" -ForegroundColor Cyan
     if (Test-Path $appDir) {
-        foreach ($item in @(
-            (Get-ChildItem -Path $appDir -Filter '*.exe' -File -ErrorAction SilentlyContinue),
-            (Get-Item -Path (Join-Path $appDir 'gui\Meloberry.exe') -ErrorAction SilentlyContinue),
-            (Get-ChildItem -Path (Join-Path $appDir 'installers') -Filter '*.exe' -File -ErrorAction SilentlyContinue)
-        ) | Where-Object { $null -ne $_ } | Sort-Object FullName) {
+        $keptFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+        Get-ChildItem -Path $appDir -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object { $keptFiles.Add($_) }
+        $guiExePath = Join-Path $appDir 'gui\Meloberry.exe'
+        if (Test-Path $guiExePath) { $keptFiles.Add((Get-Item -Path $guiExePath)) }
+        $installersDir = Join-Path $appDir 'installers'
+        if (Test-Path $installersDir) {
+            Get-ChildItem -Path $installersDir -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object { $keptFiles.Add($_) }
+        }
+        foreach ($item in ($keptFiles | Sort-Object FullName)) {
             $rel = $item.FullName.Substring($repoRoot.Length + 1)
             $mb = [Math]::Round($item.Length / 1MB, 2)
             Write-Host "  [kept] $rel ($mb MB)" -ForegroundColor Green
