@@ -1,0 +1,233 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Meloberry.Gui.Bridge;
+
+namespace Meloberry.Gui.Windowing;
+
+public sealed class Win32Window : IShellWindowBridge, IDisposable
+{
+    private const string WindowClassName = "MeloberryGuiHostWindowClass";
+    private static readonly ConcurrentDictionary<nint, Win32Window> ActiveWindows = new();
+    private static int _classRegistered;
+
+    [ThreadStatic]
+    private static Win32Window? _creatingWindow;
+
+    private readonly bool _borderlessChrome;
+    private bool _disposed;
+
+    public nint Hwnd { get; private set; }
+    public Win32SynchronizationContext SyncContext { get; private set; } = null!;
+
+    public event Action<int, int>? Resized;
+    public event Action? Closed;
+
+    public Win32Window(string title, int width = 1280, int height = 820, bool borderlessChrome = false)
+    {
+        _borderlessChrome = borderlessChrome;
+        NativeMethods.TryEnablePerMonitorDpiAwareness();
+
+        nint hInstance = NativeMethods.GetModuleHandleW(null);
+        EnsureClassRegistered(hInstance);
+
+        _creatingWindow = this;
+        try
+        {
+            Hwnd = NativeMethods.CreateWindowExW(
+                NativeMethods.WS_EX_APPWINDOW,
+                WindowClassName,
+                title,
+                NativeMethods.WS_OVERLAPPEDWINDOW,
+                NativeMethods.CW_USEDEFAULT,
+                NativeMethods.CW_USEDEFAULT,
+                width,
+                height,
+                0,
+                0,
+                hInstance,
+                0);
+        }
+        finally
+        {
+            _creatingWindow = null;
+        }
+
+        if (Hwnd == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Win32 host window.");
+
+        ActiveWindows[Hwnd] = this;
+        SyncContext = new Win32SynchronizationContext(Hwnd);
+        NativeMethods.TryApplyDarkMicaChrome(Hwnd);
+
+        if (_borderlessChrome)
+        {
+            _ = NativeMethods.SetWindowPos(Hwnd, 0, 0, 0, 0, 0,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+        }
+    }
+
+    public void Show()
+    {
+        _ = NativeMethods.ShowWindow(Hwnd, NativeMethods.SW_SHOW);
+        _ = NativeMethods.UpdateWindow(Hwnd);
+    }
+
+    public (int Width, int Height) GetClientSize()
+    {
+        if (Hwnd == 0 || !NativeMethods.GetClientRect(Hwnd, out var rect))
+            return (0, 0);
+
+        return (Math.Max(0, rect.Right - rect.Left), Math.Max(0, rect.Bottom - rect.Top));
+    }
+
+    public void RunMessageLoop()
+    {
+        while (NativeMethods.GetMessageW(out var msg, 0, 0, 0) > 0)
+        {
+            _ = NativeMethods.TranslateMessage(in msg);
+            _ = NativeMethods.DispatchMessageW(in msg);
+        }
+    }
+
+    public void Minimize()
+    {
+        if (Hwnd != 0)
+            _ = NativeMethods.ShowWindow(Hwnd, NativeMethods.SW_MINIMIZE);
+    }
+
+    public bool ToggleMaximize()
+    {
+        if (Hwnd == 0) return false;
+        bool currentlyMaximized = NativeMethods.IsZoomed(Hwnd);
+        _ = NativeMethods.ShowWindow(Hwnd, currentlyMaximized ? NativeMethods.SW_RESTORE : NativeMethods.SW_MAXIMIZE);
+        return !currentlyMaximized;
+    }
+
+    public void Close()
+    {
+        if (Hwnd != 0)
+            _ = NativeMethods.PostMessageW(Hwnd, NativeMethods.WM_CLOSE, 0, 0);
+    }
+
+    public void BeginDragMove()
+    {
+        if (Hwnd == 0) return;
+        _ = NativeMethods.ReleaseCapture();
+        _ = NativeMethods.SendMessageW(Hwnd, NativeMethods.WM_NCLBUTTONDOWN, (nuint)NativeMethods.HTCAPTION, 0);
+    }
+
+    public string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory) =>
+        NativeMethods.ShowOpenFileDialog(Hwnd, title, filter, initialDirectory);
+
+    public string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory) =>
+        NativeMethods.ShowSaveFileDialog(Hwnd, title, filter, defaultFileName, initialDirectory);
+
+    public string? ShowFolderDialog(string? title) =>
+        NativeMethods.ShowFolderBrowserDialog(Hwnd, title);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (Hwnd != 0)
+        {
+            ActiveWindows.TryRemove(Hwnd, out _);
+            _ = NativeMethods.DestroyWindow(Hwnd);
+            Hwnd = 0;
+        }
+    }
+
+    private static unsafe void EnsureClassRegistered(nint hInstance)
+    {
+        if (Interlocked.CompareExchange(ref _classRegistered, 1, 0) != 0)
+            return;
+
+        fixed (char* pClassName = WindowClassName)
+        {
+            var wc = new NativeMethods.WNDCLASSEXW
+            {
+                CbSize = (uint)Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
+                Style = NativeMethods.CS_HREDRAW | NativeMethods.CS_VREDRAW,
+                LpfnWndProc = &WndProc,
+                HInstance = hInstance,
+                HCursor = NativeMethods.LoadCursorW(0, NativeMethods.IDC_ARROW),
+                LpszClassName = pClassName
+            };
+
+            if (NativeMethods.RegisterClassExW(&wc) == 0)
+            {
+                Interlocked.Exchange(ref _classRegistered, 0);
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Win32 window class.");
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static unsafe nint WndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
+    {
+        if (!ActiveWindows.TryGetValue(hwnd, out var window))
+        {
+            if (_creatingWindow is not null)
+            {
+                window = _creatingWindow;
+                ActiveWindows[hwnd] = window;
+            }
+        }
+
+        if (window is not null)
+            return window.HandleMessage(hwnd, msg, wParam, lParam);
+
+        return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private unsafe nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam)
+    {
+        switch (msg)
+        {
+            case NativeMethods.WM_APP_INVOKE:
+                SyncContext?.DrainPending();
+                return 0;
+
+            case NativeMethods.WM_SIZE:
+            {
+                int width = (int)(lParam & 0xFFFF);
+                int height = (int)((lParam >> 16) & 0xFFFF);
+                Resized?.Invoke(width, height);
+                return 0;
+            }
+
+            case NativeMethods.WM_DPICHANGED:
+            {
+                if (lParam != 0)
+                {
+                    var suggested = *(NativeMethods.RECT*)lParam;
+                    _ = NativeMethods.SetWindowPos(
+                        hwnd,
+                        0,
+                        suggested.Left,
+                        suggested.Top,
+                        suggested.Right - suggested.Left,
+                        suggested.Bottom - suggested.Top,
+                        NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                }
+                return 0;
+            }
+
+            case NativeMethods.WM_NCCALCSIZE:
+                if (_borderlessChrome && wParam != 0)
+                    return 0;
+                break;
+
+            case NativeMethods.WM_DESTROY:
+                ActiveWindows.TryRemove(hwnd, out _);
+                Hwnd = 0;
+                Closed?.Invoke();
+                NativeMethods.PostQuitMessage(0);
+                return 0;
+        }
+
+        return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}

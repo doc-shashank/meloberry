@@ -1,0 +1,352 @@
+using System.Runtime.InteropServices;
+
+namespace Meloberry.Gui.Windowing;
+
+internal static unsafe partial class NativeMethods
+{
+    internal const uint WM_DESTROY = 0x0002;
+    internal const uint WM_SIZE = 0x0005;
+    internal const uint WM_CLOSE = 0x0010;
+    internal const uint WM_NCCALCSIZE = 0x0083;
+    internal const uint WM_NCLBUTTONDOWN = 0x00A1;
+    internal const uint WM_DPICHANGED = 0x02E0;
+    internal const uint WM_APP_INVOKE = 0x8001;
+
+    internal const int HTCAPTION = 2;
+
+    internal const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
+    internal const uint WS_VISIBLE = 0x10000000;
+    internal const uint WS_EX_APPWINDOW = 0x00040000;
+
+    internal const uint CS_HREDRAW = 0x0002;
+    internal const uint CS_VREDRAW = 0x0001;
+
+    internal const int CW_USEDEFAULT = unchecked((int)0x80000000);
+
+    internal const int SW_SHOW = 5;
+    internal const int SW_MINIMIZE = 6;
+    internal const int SW_MAXIMIZE = 3;
+    internal const int SW_RESTORE = 9;
+
+    internal const uint SWP_NOZORDER = 0x0004;
+    internal const uint SWP_NOACTIVATE = 0x0010;
+    internal const uint SWP_FRAMECHANGED = 0x0020;
+
+    internal const int IDC_ARROW = 32512;
+
+    internal const uint DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    internal const uint DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    internal const int DWMSBT_MAINWINDOW = 2; // Mica
+
+    internal const uint OFN_EXPLORER = 0x00080000;
+    internal const uint OFN_FILEMUSTEXIST = 0x00001000;
+    internal const uint OFN_PATHMUSTEXIST = 0x00000800;
+    internal const uint OFN_OVERWRITEPROMPT = 0x00000002;
+    internal const uint OFN_NOCHANGEDIR = 0x00000008;
+
+    internal const uint BIF_RETURNONLYFSDIRS = 0x00000001;
+    internal const uint BIF_NEWDIALOGSTYLE = 0x00000040;
+
+    internal const int MAX_PATH_EXTENDED = 4096;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MSG
+    {
+        public nint Hwnd;
+        public uint Message;
+        public nuint WParam;
+        public nint LParam;
+        public uint Time;
+        public POINT Pt;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WNDCLASSEXW
+    {
+        public uint CbSize;
+        public uint Style;
+        public delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint> LpfnWndProc;
+        public int CbClsExtra;
+        public int CbWndExtra;
+        public nint HInstance;
+        public nint HIcon;
+        public nint HCursor;
+        public nint HbrBackground;
+        public char* LpszMenuName;
+        public char* LpszClassName;
+        public nint HIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct OPENFILENAMEW
+    {
+        public uint LStructSize;
+        public nint HwndOwner;
+        public nint HInstance;
+        public char* LpstrFilter;
+        public char* LpstrCustomFilter;
+        public uint NMaxCustFilter;
+        public uint NFilterIndex;
+        public char* LpstrFile;
+        public uint NMaxFile;
+        public char* LpstrFileTitle;
+        public uint NMaxFileTitle;
+        public char* LpstrInitialDir;
+        public char* LpstrTitle;
+        public uint Flags;
+        public ushort NFileOffset;
+        public ushort NFileExtension;
+        public char* LpstrDefExt;
+        public nint LCustData;
+        public nint LpfnHook;
+        public char* LpTemplateName;
+        public nint PvReserved;
+        public uint DwReserved;
+        public uint FlagsEx;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BROWSEINFOW
+    {
+        public nint HwndOwner;
+        public nint PidlRoot;
+        public char* PszDisplayName;
+        public char* LpszTitle;
+        public uint UlFlags;
+        public nint Lpfn;
+        public nint LParam;
+        public int IImage;
+    }
+
+    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    internal static partial nint GetModuleHandleW(string? lpModuleName);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial ushort RegisterClassExW(WNDCLASSEXW* lpwcx);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    internal static partial nint CreateWindowExW(
+        uint dwExStyle,
+        string lpClassName,
+        string lpWindowName,
+        uint dwStyle,
+        int x,
+        int y,
+        int nWidth,
+        int nHeight,
+        nint hWndParent,
+        nint hMenu,
+        nint hInstance,
+        nint lpParam);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint DefWindowProcW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UpdateWindow(nint hWnd);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DestroyWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    internal static partial void PostQuitMessage(int nExitCode);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial int GetMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool TranslateMessage(in MSG lpMsg);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint DispatchMessageW(in MSG lpMsg);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool PostMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint SendMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetClientRect(nint hWnd, out RECT lpRect);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool IsZoomed(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ReleaseCapture();
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetProcessDpiAwarenessContext(nint value);
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, void* pvAttribute, uint cbAttribute);
+
+    [LibraryImport("comdlg32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetOpenFileNameW(OPENFILENAMEW* lpofn);
+
+    [LibraryImport("comdlg32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetSaveFileNameW(OPENFILENAMEW* lpofn);
+
+    [LibraryImport("shell32.dll")]
+    internal static partial nint SHBrowseForFolderW(BROWSEINFOW* lpbi);
+
+    [LibraryImport("shell32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SHGetPathFromIDListW(nint pidl, char* pszPath);
+
+    [LibraryImport("ole32.dll")]
+    internal static partial void CoTaskMemFree(nint pv);
+
+    internal static void TryEnablePerMonitorDpiAwareness()
+    {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+        _ = SetProcessDpiAwarenessContext(new nint(-4));
+    }
+
+    internal static void TryApplyDarkMicaChrome(nint hwnd)
+    {
+        int useDark = 1;
+        _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(int));
+
+        int backdrop = DWMSBT_MAINWINDOW;
+        _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(int));
+    }
+
+    internal static string? ShowOpenFileDialog(nint ownerHwnd, string? title, string? filter, string? initialDirectory)
+    {
+        var buffer = new char[MAX_PATH_EXTENDED];
+        var filterStr = NormalizeDialogFilter(filter);
+        fixed (char* pFile = buffer)
+        fixed (char* pFilter = filterStr)
+        fixed (char* pTitle = title)
+        fixed (char* pInitDir = initialDirectory)
+        {
+            var ofn = new OPENFILENAMEW
+            {
+                LStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+                HwndOwner = ownerHwnd,
+                LpstrFilter = pFilter,
+                NFilterIndex = 1,
+                LpstrFile = pFile,
+                NMaxFile = (uint)buffer.Length,
+                LpstrInitialDir = string.IsNullOrWhiteSpace(initialDirectory) ? null : pInitDir,
+                LpstrTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
+                Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+            };
+
+            return GetOpenFileNameW(&ofn) ? new string(pFile) : null;
+        }
+    }
+
+    internal static string? ShowSaveFileDialog(nint ownerHwnd, string? title, string? filter, string? defaultFileName, string? initialDirectory)
+    {
+        var buffer = new char[MAX_PATH_EXTENDED];
+        if (!string.IsNullOrWhiteSpace(defaultFileName))
+        {
+            var trimmed = defaultFileName.Trim();
+            trimmed.AsSpan(0, Math.Min(trimmed.Length, buffer.Length - 1)).CopyTo(buffer);
+        }
+
+        var filterStr = NormalizeDialogFilter(filter);
+        fixed (char* pFile = buffer)
+        fixed (char* pFilter = filterStr)
+        fixed (char* pTitle = title)
+        fixed (char* pInitDir = initialDirectory)
+        {
+            var ofn = new OPENFILENAMEW
+            {
+                LStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+                HwndOwner = ownerHwnd,
+                LpstrFilter = pFilter,
+                NFilterIndex = 1,
+                LpstrFile = pFile,
+                NMaxFile = (uint)buffer.Length,
+                LpstrInitialDir = string.IsNullOrWhiteSpace(initialDirectory) ? null : pInitDir,
+                LpstrTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
+                Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR
+            };
+
+            return GetSaveFileNameW(&ofn) ? new string(pFile) : null;
+        }
+    }
+
+    internal static string? ShowFolderBrowserDialog(nint ownerHwnd, string? title)
+    {
+        var displayName = new char[260];
+        var pathBuffer = new char[MAX_PATH_EXTENDED];
+        fixed (char* pDisplay = displayName)
+        fixed (char* pTitle = title)
+        fixed (char* pPath = pathBuffer)
+        {
+            var bi = new BROWSEINFOW
+            {
+                HwndOwner = ownerHwnd,
+                PszDisplayName = pDisplay,
+                LpszTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
+                UlFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+            };
+
+            nint pidl = SHBrowseForFolderW(&bi);
+            if (pidl == 0)
+                return null;
+
+            try
+            {
+                return SHGetPathFromIDListW(pidl, pPath) ? new string(pPath) : null;
+            }
+            finally
+            {
+                CoTaskMemFree(pidl);
+            }
+        }
+    }
+
+    private static string NormalizeDialogFilter(string? filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter))
+            return "All Files (*.*)\0*.*\0\0";
+
+        // Accept pipe-separated filters like "PDF Files (*.pdf)|*.pdf|All Files (*.*)|*.*"
+        var replaced = filter.Replace('|', '\0');
+        if (!replaced.EndsWith("\0\0", StringComparison.Ordinal))
+            replaced = replaced.TrimEnd('\0') + "\0\0";
+        return replaced;
+    }
+}

@@ -1,0 +1,19 @@
+namespace Meloberry.Gui.Bridge;
+
+public interface IWebMessageTransport
+{
+    event Action<string>? MessageReceived;
+    void PostMessage(string json);
+    void PostEvent(string eventName, object? payload);
+}
+
+public interface IShellWindowBridge
+{
+    void Minimize();
+    bool ToggleMaximize();
+    void Close();
+    void BeginDragMove();
+    string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory);
+    string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory);
+    string? ShowFolderDialog(string? title);
+}

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\core\Meloberry.Domain\Meloberry.Domain.csproj" />
+    <ProjectReference Include="..\..\src\core\Meloberry.Application\Meloberry.Application.csproj" />
+    <ProjectReference Include="..\..\src\core\Meloberry.Infrastructure\Meloberry.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\apps\Meloberry.Cli\Meloberry.Cli.csproj" />
+    <ProjectReference Include="..\..\src\apps\Meloberry.Gui\Meloberry.Gui.csproj" />
+    <ProjectReference Include="..\..\src\integrations\Meloberry.Integrations.Melomg\Meloberry.Integrations.Melomg.csproj" />
+    <ProjectReference Include="..\..\modules\melomg\src\Melomg.Domain\Melomg.Domain.csproj" />
+    <ProjectReference Include="..\..\modules\melomg\src\Melomg.Application\Melomg.Application.csproj" />
+    <ProjectReference Include="..\..\modules\melomg\src\Melomg.Infrastructure\Melomg.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\modules\melomg\src\Melomg.Cli\Melomg.Cli.csproj" />
+  </ItemGroup>
+
+</Project>

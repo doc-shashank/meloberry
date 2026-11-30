@@ -16,8 +16,8 @@ TestResults/
 .meloberry/
 .mby_id_clock
 
-# Published debug symbols
-app/*.pdb
+# Published release binaries & debug symbols
+app/
 
 # OS / logs
 .DS_Store
