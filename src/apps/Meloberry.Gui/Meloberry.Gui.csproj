@@ -2,8 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <UseWindowsForms>false</UseWindowsForms>
@@ -17,13 +16,13 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowedReferenceRelatedFileExtensions>.none</AllowedReferenceRelatedFileExtensions>
     <PublishDir>..\..\..\app\gui\</PublishDir>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\core\Meloberry.Application\Meloberry.Application.csproj" />
     <ProjectReference Include="..\..\core\Meloberry.Infrastructure\Meloberry.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\integrations\Meloberry.Integrations.Melomg\Meloberry.Integrations.Melomg.csproj" />
   </ItemGroup>
 
   <ItemGroup>

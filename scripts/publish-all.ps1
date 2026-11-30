@@ -5,11 +5,15 @@ param(
 
     [switch]$IncludeMelomg,
 
+    [switch]$SkipMelomg,
+
     [switch]$SkipCli,
 
     [switch]$SkipGui,
 
-    [switch]$CleanGuiOutput
+    [switch]$CleanGuiOutput,
+
+    [switch]$PruneOldCli
 )
 
 Set-StrictMode -Version Latest
@@ -18,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $appDir = Join-Path $repoRoot 'app'
 $guiOutDir = Join-Path $appDir 'gui'
+$publishMelomg = -not $SkipMelomg
 
 function Invoke-DotnetPublish {
     param(
@@ -38,6 +43,10 @@ try {
     New-Item -ItemType Directory -Path $appDir -Force | Out-Null
 
     if (-not $SkipCli) {
+        if ($PruneOldCli) {
+            Get-ChildItem -Path $appDir -Filter 'mby-cli-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        }
+
         $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
         Invoke-DotnetPublish -Title "Publishing Meloberry.Cli ($Configuration) -> app\" -Arguments @(
             $cliProj,
@@ -62,10 +71,23 @@ try {
             '--nologo'
         )
 
-        Get-ChildItem -Path $guiOutDir -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        # Strip debug symbols, XML docs, and duplicate native loader already copied to app\gui\
+        Get-ChildItem -Path $guiOutDir -Include '*.pdb', '*.xml' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+        $dupWebViewLoader = Join-Path $guiOutDir 'runtimes\win-x64\native\WebView2Loader.dll'
+        if ((Test-Path (Join-Path $guiOutDir 'WebView2Loader.dll')) -and (Test-Path $dupWebViewLoader)) {
+            Remove-Item -Path $dupWebViewLoader -Force
+            $runtimesDir = Join-Path $guiOutDir 'runtimes'
+            if ((Test-Path $runtimesDir) -and @(Get-ChildItem -Path $runtimesDir -File -Recurse).Count -eq 0) {
+                Remove-Item -Path $runtimesDir -Recurse -Force
+            }
+        }
     }
 
-    if ($IncludeMelomg) {
+    if ($publishMelomg) {
+        if ($PruneOldCli) {
+            Get-ChildItem -Path $appDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        }
+
         $melomgProj = Join-Path $repoRoot 'modules\melomg\src\Melomg.Cli\Melomg.Cli.csproj'
         Invoke-DotnetPublish -Title "Publishing modules/melomg ($Configuration) -> app\meloberry-melomg-*.exe" -Arguments @(
             $melomgProj,
@@ -91,7 +113,9 @@ try {
     Get-ChildItem -Path $appDir -Depth 1 | ForEach-Object {
         $rel = $_.FullName.Substring($repoRoot.Length + 1)
         if ($_.PSIsContainer) {
-            Write-Host "  [dir]  $rel"
+            $dirBytes = (Get-ChildItem -Path $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            $dirMb = [Math]::Round($dirBytes / 1MB, 2)
+            Write-Host "  [dir]  $rel ($dirMb MB)"
         }
         else {
             $sizeMb = [Math]::Round($_.Length / 1MB, 2)

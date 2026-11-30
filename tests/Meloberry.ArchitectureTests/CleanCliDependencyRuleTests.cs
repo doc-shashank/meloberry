@@ -320,6 +320,29 @@ public sealed class CleanCliDependencyRuleTests
     }
 
     [Fact]
+    public void GuiAssembly_DoesNotReferenceWinRtOrInProcessMelomgAssemblies()
+    {
+        var guiAssembly = typeof(Meloberry.Gui.Bridge.RpcRouter).Assembly;
+        var forbiddenPrefixes = new[]
+        {
+            "Meloberry.Integrations.Melomg",
+            "Melomg.",
+            "Microsoft.Windows.SDK.NET",
+            "WinRT.Runtime",
+            "Microsoft.ML.OnnxRuntime"
+        };
+
+        var violations = guiAssembly.GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty)
+            .Where(name => forbiddenPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        Assert.True(violations.Count == 0,
+            "Meloberry.Gui must remain decoupled from WinRT and in-process Melomg assemblies (use ProcessMelomgAdapter):\n" +
+            string.Join('\n', violations));
+    }
+
+    [Fact]
     public void DomainEntities_HaveNoPublicConstructorsAndNoPublicPropertySetters()
     {
         var domainAssembly = typeof(Result).Assembly;

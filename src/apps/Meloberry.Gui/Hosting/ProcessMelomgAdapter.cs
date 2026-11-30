@@ -1,0 +1,472 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Meloberry.Application.Abstractions;
+using Meloberry.Domain.Common;
+
+namespace Meloberry.Gui.Hosting;
+
+/// <summary>
+/// Lightweight subprocess adapter bridging Meloberry.Gui to standalone melomg.exe (--json)
+/// so Meloberry.Gui remains free of WinRT projections (Microsoft.Windows.SDK.NET) and ONNX Runtime assemblies.
+/// </summary>
+public sealed class ProcessMelomgAdapter(
+    GuiHostOptions hostOptions,
+    IStoragePathProvider storagePathProvider,
+    IWorkingDirectoryProvider workingDirectoryProvider) : IPdfFigureExtractionPort
+{
+    public string? ExecutablePath => ResolveExecutablePath();
+
+    public bool IsAvailable => ResolveExecutablePath() is not null;
+
+    public async Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null)
+        {
+            var runtimeDir = Path.Combine(storagePathProvider.AppDataDirectory, "melomg", "runtime");
+            var pretrainedPath = Path.Combine(runtimeDir, "doclayout_yolo_docstructbench_imgsz1024.onnx");
+            return new PdfRuntimeStatusDto(
+                IsInstalled: false,
+                InstalledProvider: "none",
+                ActiveInferenceEngine: "melomg-cli-missing",
+                InstalledVersion: null,
+                RuntimeDirectory: runtimeDir,
+                ActiveModelName: null,
+                ActiveModelPath: null,
+                PretrainedModelInstalled: File.Exists(pretrainedPath),
+                PretrainedModelPath: pretrainedPath,
+                TotalInstalledBytes: 0,
+                DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe or on PATH. Install MELOMG or set MELOMG_EXE.");
+        }
+
+        var exec = await RunJsonCommandAsync(exe, ["runtime", "status"], onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+        return ParseRuntimeStatus(exec.Value);
+    }
+
+    public async Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(
+        string provider,
+        bool includeModel,
+        Action<string>? onProgress,
+        CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var normalizedProvider = string.IsNullOrWhiteSpace(provider) ? "directml" : provider.Trim();
+        var args = new List<string> { "runtime", "install", "--provider", normalizedProvider };
+        if (!includeModel) args.Add("--skip-model");
+
+        onProgress?.Invoke($"Invoking {Path.GetFileName(exe)} runtime install --provider {normalizedProvider}...");
+        var exec = await RunJsonCommandAsync(exe, args, onProgress, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+        onProgress?.Invoke("MELOMG runtime setup completed.");
+        return ParseRuntimeStatus(exec.Value);
+    }
+
+    public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride = null,
+        CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var args = new List<string> { "ingest", pdfPath, "--retain-db" };
+        if (!string.IsNullOrWhiteSpace(workspaceDirectory))
+        {
+            args.Add("-o");
+            args.Add(workspaceDirectory);
+        }
+        if (confidenceOverride.HasValue)
+        {
+            args.Add("--confidence");
+            args.Add(confidenceOverride.Value.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+
+        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var data = exec.Value;
+        var figures = new List<PdfDocumentFigureOutlineDto>();
+        if (TryGetProp(data, "figures", out var figsEl) && figsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var f in figsEl.EnumerateArray())
+            {
+                figures.Add(new PdfDocumentFigureOutlineDto(
+                    Index: GetInt(f, "i"),
+                    FigureId: GetString(f, "id") ?? string.Empty,
+                    FigureNumber: GetString(f, "num"),
+                    PageNumber: GetInt(f, "page"),
+                    Category: GetString(f, "category") ?? "figure",
+                    Label: GetString(f, "label") ?? string.Empty,
+                    Caption: GetString(f, "caption")));
+            }
+        }
+
+        return new PdfDocumentSummaryDto(
+            DocumentId: GetString(data, "id") ?? string.Empty,
+            Title: GetString(data, "title") ?? Path.GetFileNameWithoutExtension(pdfPath),
+            WorkspaceDirectory: GetString(data, "workspaceDirectory") ?? workspaceDirectory,
+            StoredPdfPath: GetString(data, "storedPdfPath") ?? pdfPath,
+            PageCount: GetInt(data, "pages"),
+            FigureCount: GetInt(data, "figureCount"),
+            ModelName: GetString(data, "modelName") ?? "builtin",
+            ConfidenceThreshold: GetDouble(data, "confidenceThreshold"),
+            InferenceEngine: GetString(data, "inferenceEngine") ?? "managed-fallback",
+            Figures: figures);
+    }
+
+    public async Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
+        PdfExtractRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var args = new List<string> { "extract", request.Target };
+        if (request.Selectors is { Count: > 0 })
+        {
+            foreach (var sel in request.Selectors)
+            {
+                if (!string.IsNullOrWhiteSpace(sel))
+                    args.Add(sel.Trim());
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.OutputDirectory))
+        {
+            args.Add("-o");
+            args.Add(request.OutputDirectory);
+        }
+        if (!string.IsNullOrWhiteSpace(request.Format))
+        {
+            args.Add("--format");
+            args.Add(request.Format);
+        }
+        if (request.Dpi.HasValue)
+        {
+            args.Add("--dpi");
+            args.Add(request.Dpi.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        args.Add("--padding");
+        args.Add(request.PaddingPx.ToString(CultureInfo.InvariantCulture));
+
+        if (request.IncludeCaption) args.Add("--include-caption");
+        if (request.ObfuscateAllLabels) args.Add("--mask-all");
+        if (!string.IsNullOrWhiteSpace(request.ObfuscateLabelPatterns))
+        {
+            args.Add("--mask-match");
+            args.Add(request.ObfuscateLabelPatterns);
+        }
+        if (request.IgnoreSavedMasks) args.Add("--no-masks");
+        if (!string.IsNullOrWhiteSpace(request.ObfuscateStyle))
+        {
+            args.Add("--mask-style");
+            args.Add(request.ObfuscateStyle);
+        }
+        if (!string.IsNullOrWhiteSpace(request.ObfuscateColorHex))
+        {
+            args.Add("--mask-color");
+            args.Add(request.ObfuscateColorHex);
+        }
+        if (request.IncludeMetadata) args.Add("--meta");
+        if (request.RetainDatabase) args.Add("--retain-db");
+        if (request.Offline) args.Add("--offline");
+        if (request.ConfidenceThreshold.HasValue)
+        {
+            args.Add("--confidence");
+            args.Add(request.ConfidenceThreshold.Value.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+
+        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var extracted = new List<PdfExtractedFigureDto>();
+        if (TryGetProp(exec.Value, "artifacts", out var artifactsEl) && artifactsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var art in artifactsEl.EnumerateArray())
+            {
+                int pxW = GetInt(art, "pixelWidth");
+                int pxH = GetInt(art, "pixelHeight");
+                var masks = new List<NormalizedMaskBoxDto>();
+                if (TryGetProp(art, "appliedMasks", out var masksEl) && masksEl.ValueKind == JsonValueKind.Array && pxW > 0 && pxH > 0)
+                {
+                    foreach (var m in masksEl.EnumerateArray())
+                    {
+                        double nx = Clamp01(GetDouble(m, "pixelX") / pxW);
+                        double ny = Clamp01(GetDouble(m, "pixelY") / pxH);
+                        double nw = Clamp01(Math.Min(1.0 - nx, GetDouble(m, "pixelWidth") / pxW));
+                        double nh = Clamp01(Math.Min(1.0 - ny, GetDouble(m, "pixelHeight") / pxH));
+                        masks.Add(new NormalizedMaskBoxDto(
+                            Index: GetInt(m, "index"),
+                            X: nx,
+                            Y: ny,
+                            Width: nw,
+                            Height: nh,
+                            LabelText: GetString(m, "text"),
+                            Style: GetString(m, "style") ?? "solid"));
+                    }
+                }
+
+                extracted.Add(new PdfExtractedFigureDto(
+                    FigureId: GetString(art, "figureId") ?? string.Empty,
+                    PageNumber: GetInt(art, "pageNumber"),
+                    ImagePath: GetString(art, "outputImagePath") ?? string.Empty,
+                    PixelWidth: pxW,
+                    PixelHeight: pxH,
+                    Caption: GetString(art, "caption"),
+                    Label: GetString(art, "label"),
+                    FigureNumber: GetString(art, "figureNumber"),
+                    Masks: masks));
+            }
+        }
+
+        return extracted;
+    }
+
+    public async Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
+        string figureId,
+        CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var autoExec = await RunJsonCommandAsync(exe, ["mask", figureId, "auto"], onStderrLine: null, ct);
+        if (!autoExec.IsSuccess) return autoExec.Error!;
+
+        var getExec = await RunJsonCommandAsync(exe, ["get", figureId, "--view", "full"], onStderrLine: null, ct);
+        if (!getExec.IsSuccess) return getExec.Error!;
+
+        var fig = getExec.Value;
+        double fx = 0, fy = 0, fw = 0, fh = 0;
+        if (TryGetProp(fig, "boundingBox", out var fbox) && fbox.ValueKind == JsonValueKind.Object)
+        {
+            fx = GetDouble(fbox, "x");
+            fy = GetDouble(fbox, "y");
+            fw = GetDouble(fbox, "width");
+            fh = GetDouble(fbox, "height");
+        }
+
+        var masks = new List<NormalizedMaskBoxDto>();
+        if (TryGetProp(fig, "labelMasks", out var masksEl) && masksEl.ValueKind == JsonValueKind.Array && fw > 0 && fh > 0)
+        {
+            foreach (var m in masksEl.EnumerateArray())
+            {
+                if (!TryGetProp(m, "boundingBoxPts", out var mbox) && !TryGetProp(m, "boundingBox", out mbox))
+                    continue;
+                double nx = Clamp01((GetDouble(mbox, "x") - fx) / fw);
+                double ny = Clamp01((GetDouble(mbox, "y") - fy) / fh);
+                double nw = Clamp01(Math.Min(1.0 - nx, GetDouble(mbox, "width") / fw));
+                double nh = Clamp01(Math.Min(1.0 - ny, GetDouble(mbox, "height") / fh));
+                masks.Add(new NormalizedMaskBoxDto(
+                    Index: GetInt(m, "index"),
+                    X: nx,
+                    Y: ny,
+                    Width: nw,
+                    Height: nh,
+                    LabelText: GetString(m, "labelText"),
+                    Style: GetString(m, "style") ?? "solid"));
+            }
+        }
+
+        return masks;
+    }
+
+    private string? ResolveExecutablePath()
+    {
+        if (!string.IsNullOrWhiteSpace(hostOptions.MelomgExecutablePath) && File.Exists(hostOptions.MelomgExecutablePath))
+            return Path.GetFullPath(hostOptions.MelomgExecutablePath);
+
+        var envExe = Environment.GetEnvironmentVariable("MELOMG_EXE");
+        if (!string.IsNullOrWhiteSpace(envExe) && File.Exists(envExe))
+            return Path.GetFullPath(envExe);
+
+        string baseDir = AppContext.BaseDirectory;
+        var candidateDirs = new List<string> { baseDir };
+        var parentDir = Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+        if (!string.IsNullOrWhiteSpace(parentDir))
+            candidateDirs.Add(parentDir);
+
+        foreach (var dir in candidateDirs)
+        {
+            if (!Directory.Exists(dir)) continue;
+
+            var direct = Path.Combine(dir, "melomg.exe");
+            if (File.Exists(direct)) return direct;
+
+            var versioned = Directory.GetFiles(dir, "meloberry-melomg-*.exe", SearchOption.TopDirectoryOnly)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(versioned)) return versioned;
+        }
+
+        var pathVar = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathVar))
+        {
+            foreach (var rawEntry in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                try
+                {
+                    var candidate = Path.Combine(rawEntry, "melomg.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<Result<JsonElement>> RunJsonCommandAsync(
+        string executablePath,
+        IReadOnlyList<string> args,
+        Action<string>? onStderrLine,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = executablePath,
+            WorkingDirectory = workingDirectoryProvider.GetCurrentDirectory(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        foreach (var arg in args)
+            psi.ArgumentList.Add(arg);
+        psi.ArgumentList.Add("--json");
+
+        var appDataDir = Path.Combine(storagePathProvider.AppDataDirectory, "melomg");
+        psi.ArgumentList.Add("--app-data");
+        psi.ArgumentList.Add(appDataDir);
+
+        using var process = new Process { StartInfo = psi };
+        try
+        {
+            if (!process.Start())
+                return new Error("Melomg.ProcessStartFailed", $"Failed to launch '{executablePath}'.", ErrorType.Failure);
+        }
+        catch (Exception ex)
+        {
+            return new Error("Melomg.ProcessStartFailed", $"Failed to launch '{executablePath}': {ex.Message}", ErrorType.Failure);
+        }
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        var stderrBuilder = new StringBuilder();
+        var stderrTask = Task.Run(async () =>
+        {
+            while (await process.StandardError.ReadLineAsync(ct) is { } line)
+            {
+                stderrBuilder.AppendLine(line);
+                if (!string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith('{'))
+                    onStderrLine?.Invoke(line);
+            }
+        }, ct);
+
+        await process.WaitForExitAsync(ct);
+        var stdout = (await stdoutTask).Trim();
+        await stderrTask;
+        var stderr = stderrBuilder.ToString().Trim();
+
+        var rawEnvelope = !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
+        if (string.IsNullOrWhiteSpace(rawEnvelope))
+        {
+            return new Error(
+                "Melomg.EmptyOutput",
+                $"melomg exited with code {process.ExitCode} and produced no JSON output.",
+                ErrorType.Failure);
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawEnvelope);
+            var root = doc.RootElement;
+            bool ok = TryGetProp(root, "success", out var succEl) && succEl.ValueKind == JsonValueKind.True;
+            if (ok && TryGetProp(root, "data", out var dataEl))
+                return dataEl.Clone();
+
+            if (TryGetProp(root, "error", out var errEl) && errEl.ValueKind == JsonValueKind.Object)
+            {
+                var code = GetString(errEl, "code") ?? "Melomg.Error";
+                var desc = GetString(errEl, "description") ?? $"melomg exited with code {process.ExitCode}.";
+                var rawType = GetString(errEl, "type") ?? string.Empty;
+                var errType = rawType.ToLowerInvariant() switch
+                {
+                    "validation" => ErrorType.Validation,
+                    "notfound" => ErrorType.NotFound,
+                    "conflict" => ErrorType.Conflict,
+                    _ => ErrorType.Failure
+                };
+                return new Error(code, desc, errType, GetString(errEl, "path"), GetString(errEl, "hint"));
+            }
+
+            return new Error("Melomg.UnexpectedResponse", $"Unexpected JSON envelope from melomg (exit {process.ExitCode}).", ErrorType.Failure);
+        }
+        catch (JsonException ex)
+        {
+            return new Error("Melomg.InvalidJson", $"Failed to parse melomg JSON output: {ex.Message}", ErrorType.Failure);
+        }
+    }
+
+    private static PdfRuntimeStatusDto ParseRuntimeStatus(JsonElement el) =>
+        new(
+            IsInstalled: GetBool(el, "isInstalled"),
+            InstalledProvider: GetString(el, "installedProvider") ?? "none",
+            ActiveInferenceEngine: GetString(el, "activeInferenceEngine") ?? "managed-fallback",
+            InstalledVersion: GetString(el, "installedVersion"),
+            RuntimeDirectory: GetString(el, "runtimeDirectory") ?? string.Empty,
+            ActiveModelName: GetString(el, "activeModelName"),
+            ActiveModelPath: GetString(el, "activeModelPath"),
+            PretrainedModelInstalled: GetBool(el, "pretrainedModelInstalled"),
+            PretrainedModelPath: GetString(el, "pretrainedModelPath") ?? string.Empty,
+            TotalInstalledBytes: GetLong(el, "totalInstalledBytes"),
+            DiagnosticMessage: GetString(el, "diagnosticMessage"));
+
+    private static Error MissingExecutableError() =>
+        new(
+            "PdfExtraction.Unavailable",
+            "melomg.exe was not found beside Meloberry.exe or on PATH. Install the MELOMG package or set MELOMG_EXE.",
+            ErrorType.NotFound);
+
+    private static bool TryGetProp(JsonElement obj, string name, out JsonElement value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = prop.Value;
+                    return true;
+                }
+            }
+        }
+        value = default;
+        return false;
+    }
+
+    private static string? GetString(JsonElement obj, string name) =>
+        TryGetProp(obj, name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+    private static bool GetBool(JsonElement obj, string name) =>
+        TryGetProp(obj, name, out var el) && el.ValueKind == JsonValueKind.True;
+
+    private static int GetInt(JsonElement obj, string name) =>
+        TryGetProp(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var v) ? v : 0;
+
+    private static long GetLong(JsonElement obj, string name) =>
+        TryGetProp(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var v) ? v : 0;
+
+    private static double GetDouble(JsonElement obj, string name) =>
+        TryGetProp(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var v) ? v : 0.0;
+
+    private static double Clamp01(double value) => Math.Clamp(value, 0.0, 1.0);
+}

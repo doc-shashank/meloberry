@@ -3,7 +3,6 @@ using Meloberry.Application.Abstractions;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.Infrastructure;
-using Meloberry.Integrations.Melomg;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -16,6 +15,7 @@ public sealed class GuiHostOptions
     public bool AutoInstallMelomgRuntime { get; set; }
     public bool BorderlessChrome { get; set; }
     public string? WebAssetsDirectory { get; set; }
+    public string? MelomgExecutablePath { get; set; }
 }
 
 public static class GuiServiceRegistration
@@ -39,12 +39,8 @@ public static class GuiServiceRegistration
         services.Replace(ServiceDescriptor.Singleton<IWorkingDirectoryProvider>(workingDirProvider));
         services.AddSingleton<IActiveWorkspaceDirectory>(workingDirProvider);
 
-        services.AddMelomgIntegration(melomg =>
-        {
-            if (!string.IsNullOrWhiteSpace(options.AppDataDirectory))
-                melomg.AppDataDirectory = Path.GetFullPath(options.AppDataDirectory);
-            melomg.AutoInstallRuntime = options.AutoInstallMelomgRuntime;
-        });
+        // Decoupled WinRT-free subprocess bridge to standalone melomg.exe (--json)
+        services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, ProcessMelomgAdapter>());
 
         services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(
             new AssemblyHostMetadataProvider(typeof(GuiServiceRegistration).Assembly, "Meloberry.Gui")));

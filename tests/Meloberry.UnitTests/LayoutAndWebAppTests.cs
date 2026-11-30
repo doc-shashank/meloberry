@@ -70,19 +70,19 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var domainMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Domain.Common.Result).Assembly, "mby").GetMetadata();
         var appMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Application.DependencyInjection).Assembly, "mby").GetMetadata();
         var infraMeta = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata();
-        Assert.Equal("2.2.0-beta-3", domainMeta.Version);
-        Assert.Equal("2.2.0-beta-3", appMeta.Version);
-        Assert.Equal("2.2.0-beta-3", infraMeta.Version);
+        Assert.Equal("0.1.0", domainMeta.Version);
+        Assert.Equal("0.1.0", appMeta.Version);
+        Assert.Equal("0.1.0", infraMeta.Version);
         Assert.Equal("Meloberry", infraMeta.AppName);
         Assert.Equal("Meloberry CLI", infraMeta.ProductName);
         Assert.Equal("mby", infraMeta.ExecutableName);
         Assert.Equal("https://github.com/doc-shashank/meloberry-cli/", infraMeta.RepositoryUrl);
 
         var editorHtml = sp.GetRequiredService<ILayoutEditorPageBuilder>().BuildHtml("relabel", infraMeta, "csrf-sample-123");
-        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 2.2.0-beta-3\"", editorHtml);
+        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.1.0\"", editorHtml);
         Assert.Contains("EDITOR_CSRF_TOKEN = \"csrf-sample-123\"", editorHtml);
         Assert.Contains("X-Mby-Editor-Token", editorHtml);
-        Assert.Contains("mby v2.2.0-beta-3", editorHtml);
+        Assert.Contains("mby v0.1.0", editorHtml);
         Assert.Contains("data-theme=\"paper\"", editorHtml);
         foreach (var targetId in new[] { "article-text", "callout", "table", "image", "mcq-question", "mcq-options", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "flashcard" })
             Assert.Contains($"id: '{targetId}'", editorHtml);
@@ -137,7 +137,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var html = await File.ReadAllTextAsync(built.Value.IndexHtmlPath);
         var js = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
-        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 2.2.0-beta-3\"", html);
+        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.1.0\"", html);
         Assert.DoesNotContain("<script>alert(1)</script>", js);
         Assert.DoesNotContain("javascript:alert(2)", js);
         Assert.DoesNotContain("data:image/svg+xml", js);
