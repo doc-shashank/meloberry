@@ -1,0 +1,209 @@
+using System.Text.Json;
+using Meloberry.Application.Abstractions;
+using Meloberry.Gui.Bridge;
+using Meloberry.Gui.Bridge.Controllers;
+using Meloberry.Gui.Windowing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Meloberry.Gui.Hosting;
+
+public static class GuiApplicationHost
+{
+    public static int Run(string[] args)
+    {
+        var parsed = ParseArgs(args);
+
+        using var window = new Win32Window("Meloberry", 1280, 820, parsed.BorderlessChrome);
+        SynchronizationContext.SetSynchronizationContext(window.SyncContext);
+
+        var services = new ServiceCollection();
+        services.AddMeloberryGui(opts =>
+        {
+            opts.AppDataDirectory = parsed.AppDataDirectory;
+            opts.InitialWorkspaceDirectory = parsed.WorkspaceDirectory;
+            opts.BorderlessChrome = parsed.BorderlessChrome;
+            opts.AutoInstallMelomgRuntime = false;
+        });
+
+        services.AddSingleton<IShellWindowBridge>(window);
+        services.AddSingleton<WebViewHost>(sp => new WebViewHost(
+            sp.GetRequiredService<IStoragePathProvider>(),
+            uiSyncContext: window.SyncContext));
+        services.AddSingleton<IWebMessageTransport>(sp => sp.GetRequiredService<WebViewHost>());
+
+        var provider = services.BuildServiceProvider();
+        try
+        {
+            var webViewHost = provider.GetRequiredService<WebViewHost>();
+            using var router = provider.GetRequiredService<RpcRouter>();
+            var serverStore = provider.GetRequiredService<LocalServerSessionStore>();
+
+            window.Resized += (width, height) => webViewHost.Resize(width, height);
+            window.Closed += () => webViewHost.Dispose();
+
+            int exitCode = 0;
+            if (!string.IsNullOrWhiteSpace(parsed.SmokeReportPath))
+            {
+                int seenWorkspaceList = 0;
+                int seenRuntimeStatus = 0;
+                int completed = 0;
+                string? smokeError = null;
+
+                webViewHost.MessageReceived += raw =>
+                {
+                    if (raw.Contains("\"workspace.list\"", StringComparison.OrdinalIgnoreCase))
+                        Interlocked.Exchange(ref seenWorkspaceList, 1);
+                    if (raw.Contains("\"melomg.runtime.status\"", StringComparison.OrdinalIgnoreCase))
+                        Interlocked.Exchange(ref seenRuntimeStatus, 1);
+                };
+
+                // Give WebView2 boot + initial RPC round-trips up to 20s in smoke mode
+                _ = Task.Run(async () =>
+                {
+                    var deadline = DateTime.UtcNow.AddSeconds(20);
+                    while (DateTime.UtcNow < deadline && Volatile.Read(ref completed) == 0)
+                    {
+                        if (Volatile.Read(ref seenWorkspaceList) == 1 && Volatile.Read(ref seenRuntimeStatus) == 1)
+                        {
+                            await Task.Delay(500);
+                            break;
+                        }
+                        await Task.Delay(150);
+                    }
+
+                    if (Volatile.Read(ref completed) == 0)
+                    {
+                        Interlocked.Exchange(ref completed, 1);
+                        bool ok = webViewHost.IsInitialized &&
+                                  Volatile.Read(ref seenWorkspaceList) == 1 &&
+                                  Volatile.Read(ref seenRuntimeStatus) == 1;
+                        if (!ok)
+                        {
+                            smokeError = $"Smoke check incomplete (initialized={webViewHost.IsInitialized}, workspaceList={seenWorkspaceList}, runtimeStatus={seenRuntimeStatus}).";
+                            exitCode = 1;
+                        }
+
+                        TryWriteSmokeReport(parsed.SmokeReportPath!, ok, webViewHost.IsInitialized, seenWorkspaceList == 1, seenRuntimeStatus == 1, smokeError);
+                        window.Close();
+                    }
+                });
+            }
+
+            window.Show();
+            var (clientWidth, clientHeight) = window.GetClientSize();
+
+            _ = InitializeWebViewAsync(webViewHost, window, clientWidth, clientHeight, parsed.SmokeReportPath, err =>
+            {
+                exitCode = 1;
+                if (!string.IsNullOrWhiteSpace(parsed.SmokeReportPath))
+                    TryWriteSmokeReport(parsed.SmokeReportPath!, false, false, false, false, err);
+                window.Close();
+            });
+
+            window.RunMessageLoop();
+
+            serverStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            webViewHost.Dispose();
+            return exitCode;
+        }
+        finally
+        {
+            provider.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    private static async Task InitializeWebViewAsync(
+        WebViewHost webViewHost,
+        Win32Window window,
+        int width,
+        int height,
+        string? smokeReportPath,
+        Action<string> onFatalError)
+    {
+        try
+        {
+            await webViewHost.InitializeAsync(window.Hwnd, width, height);
+            var (curW, curH) = window.GetClientSize();
+            webViewHost.Resize(curW, curH);
+        }
+        catch (Exception ex)
+        {
+            if (!string.IsNullOrWhiteSpace(smokeReportPath))
+                onFatalError(ex.ToString());
+        }
+    }
+
+    private static void TryWriteSmokeReport(
+        string path,
+        bool ok,
+        bool webViewInitialized,
+        bool workspaceListObserved,
+        bool runtimeStatusObserved,
+        string? error)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            var json = JsonSerializer.Serialize(new
+            {
+                ok,
+                webViewInitialized,
+                workspaceListObserved,
+                runtimeStatusObserved,
+                error
+            }, RpcJson.Options);
+            File.WriteAllText(path, json);
+        }
+        catch { }
+    }
+
+    private sealed record ParsedGuiArgs(
+        string? AppDataDirectory,
+        string? WorkspaceDirectory,
+        bool BorderlessChrome,
+        string? SmokeReportPath);
+
+    private static ParsedGuiArgs ParseArgs(string[] args)
+    {
+        string? appData = null;
+        string? workspace = null;
+        bool borderless = false;
+        string? smokeReport = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            var token = args[i];
+            if (token.Equals("--borderless", StringComparison.OrdinalIgnoreCase))
+            {
+                borderless = true;
+            }
+            else if (token.Equals("--app-data", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                appData = args[++i];
+            }
+            else if (token.StartsWith("--app-data=", StringComparison.OrdinalIgnoreCase))
+            {
+                appData = token["--app-data=".Length..];
+            }
+            else if (token.Equals("--workspace", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                workspace = args[++i];
+            }
+            else if (token.StartsWith("--workspace=", StringComparison.OrdinalIgnoreCase))
+            {
+                workspace = token["--workspace=".Length..];
+            }
+            else if (token.Equals("--smoke-report", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                smokeReport = args[++i];
+            }
+            else if (token.StartsWith("--smoke-report=", StringComparison.OrdinalIgnoreCase))
+            {
+                smokeReport = token["--smoke-report=".Length..];
+            }
+        }
+
+        return new ParsedGuiArgs(appData, workspace, borderless, smokeReport);
+    }
+}

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <UseWindowsForms>false</UseWindowsForms>
+    <UseWPF>false</UseWPF>
+    <AssemblyName>Meloberry.Gui</AssemblyName>
+    <AssemblyName Condition="'$(Configuration)' == 'Release'">Meloberry</AssemblyName>
+    <RootNamespace>Meloberry.Gui</RootNamespace>
+    <Product>Meloberry</Product>
+    <Description>Lightweight Win32 + WebView2 desktop host for Meloberry study workspaces and MELOMG PDF figure extraction.</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishDir>..\..\..\app\gui\</PublishDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\core\Meloberry.Application\Meloberry.Application.csproj" />
+    <ProjectReference Include="..\..\core\Meloberry.Infrastructure\Meloberry.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\integrations\Meloberry.Integrations.Melomg\Meloberry.Integrations.Melomg.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="WebAssets\**\*.*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Pure Win32 host: keep Microsoft.Web.WebView2.Core.dll + WebView2Loader.dll, strip unused WPF/WinForms wrappers -->
+  <Target Name="RemoveUnusedWebView2UiWrappers" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

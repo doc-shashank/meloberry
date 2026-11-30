@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meloberry</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="titlebar" id="titlebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">Meloberry</span>
+        <span class="brand-version" id="host-version">v2.2</span>
+      </div>
+      <div class="titlebar-actions">
+        <button class="btn-subtle" id="btn-refresh">Refresh</button>
+        <button class="btn-subtle" id="btn-open-folder">Open Folder</button>
+      </div>
+    </header>
+
+    <main class="workspace-grid">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Workspaces</h2>
+          <span class="badge" id="workspace-dir">Loading...</span>
+        </div>
+        <ul class="item-list" id="workspace-list">
+          <li class="muted">Querying workspaces...</li>
+        </ul>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>MELOMG PDF Engine</h2>
+          <span class="badge" id="melomg-status-badge">Checking...</span>
+        </div>
+        <div class="kv-grid" id="melomg-details">
+          <div class="muted">Querying ONNX runtime status...</div>
+        </div>
+      </section>
+
+      <section class="panel panel-wide">
+        <div class="panel-header">
+          <h2>Live Event Stream</h2>
+          <span class="badge" id="rpc-state">Connecting</span>
+        </div>
+        <pre class="event-log" id="event-log"></pre>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
