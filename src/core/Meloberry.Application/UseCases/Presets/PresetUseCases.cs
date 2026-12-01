@@ -97,6 +97,14 @@ internal static class PresetNormalizationHelpers
         return comp with { OrderedItems = items };
     }
 
+    public static BlueprintComponent StripContent(BlueprintComponent comp) =>
+        comp with
+        {
+            OrderedItems = (comp.OrderedItems ?? [])
+                .Select(i => i with { Content = null })
+                .ToList()
+        };
+
     public static bool IsSameDirectory(string filePath, string targetDirectory)
     {
         var fileDir = Path.GetDirectoryName(Path.GetFullPath(filePath));
@@ -188,6 +196,15 @@ public sealed class SavePresetHandler(
             return PresetErrors.BuiltInProtected(parsed.Id);
 
         var normalized = PresetNormalizationHelpers.NormalizeWorkflowPreset(parsed, isBuiltIn: false);
+        if (normalized.Components is { Count: > 0 })
+        {
+            normalized = normalized with
+            {
+                Components = normalized.Components
+                    .Select(PresetNormalizationHelpers.StripContent)
+                    .ToList()
+            };
+        }
         var saved = await presetRepository.SaveCustomPresetAsync(normalized, explicitTargetFilePath: null, cancellationToken);
         return saved;
     }

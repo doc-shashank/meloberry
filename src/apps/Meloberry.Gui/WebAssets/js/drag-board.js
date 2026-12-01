@@ -144,11 +144,31 @@ export function attachDragBoard(boardEl, callbacks = {}) {
     syncEmptyHints();
   };
 
+  const restoreOrigin = (active) => {
+    const parent = active?.originParent;
+    if (!parent || !parent.isConnected || !active.itemEl) return;
+    const refNode = active.originNextSibling;
+    if (refNode && refNode.parentElement === parent) {
+      if (active.itemEl.parentElement !== parent || active.itemEl.nextSibling !== refNode) {
+        parent.insertBefore(active.itemEl, refNode);
+      }
+    } else {
+      const cls = active.type === "comp" ? "org-comp-card" : "org-spec-tile";
+      const siblings = Array.from(parent.children).filter(
+        (child) => child.classList.contains(cls) && child !== active.itemEl
+      );
+      const targetRef = siblings[active.startIndex] || (active.type === "comp" ? parent.querySelector(":scope > .org-add-comp-slot") : null);
+      parent.insertBefore(active.itemEl, targetRef || null);
+    }
+    syncEmptyHints();
+  };
+
   const cancelActiveDrag = () => {
     detachWindowListeners();
     if (!drag) return;
     const active = drag;
     drag = null;
+    restoreOrigin(active);
     cleanupVisuals(active);
     callbacks.onDragEnd?.();
   };
@@ -203,7 +223,9 @@ export function attachDragBoard(boardEl, callbacks = {}) {
         compId: sourceCard?.dataset.compId || "",
         compKind: sourceCard?.dataset.compKind || "",
         specId: itemEl.dataset.specId || "",
-        startIndex: getIndexInParent(itemEl)
+        startIndex: getIndexInParent(itemEl),
+        originParent: itemEl.parentElement,
+        originNextSibling: itemEl.nextSibling
       };
     };
 
@@ -234,12 +256,14 @@ export function attachDragBoard(boardEl, callbacks = {}) {
       const active = drag;
       drag = null;
 
-      cleanupVisuals(active);
-
       if (ev?.type === "pointercancel") {
+        restoreOrigin(active);
+        cleanupVisuals(active);
         callbacks.onDragEnd?.();
         return;
       }
+
+      cleanupVisuals(active);
 
       try {
         const finalIndex = getIndexInParent(active.itemEl);

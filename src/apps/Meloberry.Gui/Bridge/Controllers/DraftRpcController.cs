@@ -137,7 +137,8 @@ public sealed class DraftRpcController(
                     ExportTarget: exportTargetRes.Value ?? Domain.Drafts.DraftExportTarget.WebApp,
                     PackageOutputPath: RpcParams.GetString(parameters, "packageOutputPath"),
                     TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
-                    IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"));
+                    IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),
+                    Source: "gui");
                 return RpcParams.Box(await finalizeDraftHandler.HandleAsync(command, cancellationToken));
             }
 

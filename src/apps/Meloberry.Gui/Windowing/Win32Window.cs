@@ -17,6 +17,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     private static Win32Window? _creatingWindow;
 
     private readonly bool _borderlessChrome;
+    private readonly nint _backgroundBrush;
     private bool _disposed;
 
     public nint Hwnd { get; private set; }
@@ -28,6 +29,8 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     public Win32Window(string title, int width = 1280, int height = 820, bool borderlessChrome = false)
     {
         _borderlessChrome = borderlessChrome;
+        // Neutral dark surface color (BGR 0x241B18 -> RGB #181B24) to cleanly paint the 4px borderless inset strip.
+        _backgroundBrush = NativeMethods.CreateSolidBrush(0x00241B18);
         NativeMethods.TryEnablePerMonitorDpiAwareness();
 
         nint hInstance = NativeMethods.GetModuleHandleW(null);
@@ -56,7 +59,11 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         }
 
         if (Hwnd == 0)
+        {
+            if (_backgroundBrush != 0)
+                _ = NativeMethods.DeleteObject(_backgroundBrush);
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Win32 host window.");
+        }
 
         ActiveWindows[Hwnd] = this;
         SyncContext = new Win32SynchronizationContext(Hwnd);
@@ -160,6 +167,9 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     public string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory) =>
         NativeMethods.ShowSaveFileDialog(Hwnd, title, filter, defaultFileName, initialDirectory);
 
+    public static string? ResolveSaveDialogDefaultExtension(string? defaultFileName, string? filter) =>
+        NativeMethods.ExtractDefaultExtension(defaultFileName, filter);
+
     public string? ShowFolderDialog(string? title) =>
         NativeMethods.ShowFolderBrowserDialog(Hwnd, title);
 
@@ -210,6 +220,10 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
             _ = NativeMethods.DestroyWindow(Hwnd);
             Hwnd = 0;
         }
+        if (_backgroundBrush != 0)
+        {
+            _ = NativeMethods.DeleteObject(_backgroundBrush);
+        }
     }
 
     private static unsafe void EnsureClassRegistered(nint hInstance)
@@ -240,17 +254,29 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static unsafe nint WndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
-        if (!ActiveWindows.TryGetValue(hwnd, out var window))
+        try
         {
-            if (_creatingWindow is not null)
+            if (!ActiveWindows.TryGetValue(hwnd, out var window))
             {
-                window = _creatingWindow;
-                ActiveWindows[hwnd] = window;
+                if (_creatingWindow is not null)
+                {
+                    window = _creatingWindow;
+                    ActiveWindows[hwnd] = window;
+                }
+            }
+
+            if (window is not null)
+                return window.HandleMessage(hwnd, msg, wParam, lParam);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[Meloberry.Gui] Unhandled exception in WndProc (msg=0x{msg:X4}): {ex}");
+            if (msg == NativeMethods.WM_DESTROY)
+            {
+                NativeMethods.PostQuitMessage(0);
+                return 0;
             }
         }
-
-        if (window is not null)
-            return window.HandleMessage(hwnd, msg, wParam, lParam);
 
         return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
     }
@@ -263,11 +289,41 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                 SyncContext?.DrainPending();
                 return 0;
 
+            case NativeMethods.WM_ERASEBKGND:
+                if (_backgroundBrush != 0 && NativeMethods.GetClientRect(hwnd, out var eraseRect))
+                {
+                    _ = NativeMethods.FillRect((nint)wParam, in eraseRect, _backgroundBrush);
+                    return 1;
+                }
+                break;
+
+            case NativeMethods.WM_PAINT:
+            {
+                nint hdc = NativeMethods.BeginPaint(hwnd, out var ps);
+                try
+                {
+                    if (hdc != 0 && _backgroundBrush != 0)
+                        _ = NativeMethods.FillRect(hdc, in ps.RcPaint, _backgroundBrush);
+                }
+                finally
+                {
+                    _ = NativeMethods.EndPaint(hwnd, in ps);
+                }
+                return 0;
+            }
+
             case NativeMethods.WM_SIZE:
             {
                 int width = (int)(lParam & 0xFFFF);
                 int height = (int)((lParam >> 16) & 0xFFFF);
-                Resized?.Invoke(width, height);
+                try
+                {
+                    Resized?.Invoke(width, height);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[Meloberry.Gui] Exception in Resized handler: {ex}");
+                }
                 return 0;
             }
 
@@ -331,8 +387,18 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                 ActiveWindows.TryRemove(hwnd, out _);
                 Hwnd = 0;
                 SyncContext?.MarkClosed();
-                Closed?.Invoke();
-                NativeMethods.PostQuitMessage(0);
+                try
+                {
+                    Closed?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[Meloberry.Gui] Exception in Closed handler: {ex}");
+                }
+                finally
+                {
+                    NativeMethods.PostQuitMessage(0);
+                }
                 return 0;
         }
 

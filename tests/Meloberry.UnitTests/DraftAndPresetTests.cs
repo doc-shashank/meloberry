@@ -442,6 +442,52 @@ public sealed class DraftAndPresetTests : IDisposable
     }
 
     [Fact]
+    public async Task SavePreset_StripsWorkspaceSpecContentFromOrderedItems()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var savePreset = scope.ServiceProvider.GetRequiredService<SavePresetHandler>();
+        var listPresets = scope.ServiceProvider.GetRequiredService<ListPresetsHandler>();
+
+        var leakyPresetJson = """
+        {
+          "name": "Clinical Template With Content",
+          "description": "Should strip rawText/file/image content",
+          "container": "session",
+          "components": [
+            {
+              "id": "a1",
+              "kind": "article",
+              "title": "Article 1",
+              "orderedItems": [
+                {
+                  "id": "s1",
+                  "topic": "text",
+                  "instanceNumber": 1,
+                  "content": { "mode": "rawText", "rawText": "Secret workspace notes" }
+                },
+                {
+                  "id": "s2",
+                  "topic": "image",
+                  "instanceNumber": 1,
+                  "content": { "mode": "imageFile", "imagePath": "assets/private.png", "caption": "Fig 1" }
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var saved = await savePreset.HandleAsync(new SavePresetCommand(InlineJson: leakyPresetJson));
+        Assert.True(saved.IsSuccess, saved.Error?.Description);
+        Assert.All(saved.Value.Components![0].OrderedItems!, item => Assert.Null(item.Content));
+
+        var listed = await listPresets.HandleAsync();
+        var reloaded = Assert.Single(listed.Value.Presets, p => p.Id == saved.Value.Id);
+        Assert.All(reloaded.Components![0].OrderedItems!, item => Assert.Null(item.Content));
+    }
+
+    [Fact]
     public async Task DraftSpecUpdate_SynchronizesModes_And_ImageOnlyLinkPassesReadinessAndFinalize()
     {
         using var sp = _fx.CreateProvider();

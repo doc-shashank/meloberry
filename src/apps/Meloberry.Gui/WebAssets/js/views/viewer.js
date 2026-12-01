@@ -27,16 +27,35 @@ export function createViewerController(containerEl) {
     renderDiscoveredSubmenu();
   };
 
+  const syncBusyOverlay = () => {
+    const overlay = containerEl.querySelector("#vw-loading-overlay");
+    if (overlay) {
+      overlay.classList.toggle("hidden", !busy);
+    }
+    const fabMenu = containerEl.querySelector("#vw-fab-menu");
+    if (fabMenu) fabMenu.disabled = busy;
+    const fabHelp = containerEl.querySelector("#vw-fab-help");
+    if (fabHelp) fabHelp.disabled = busy;
+  };
+
   const openTarget = async (targetPath) => {
     if (!targetPath) return;
     const reqId = ++openReqId;
     busy = true;
     menuOpen = false;
-    render();
+    helpOpen = false;
+    renderFabPopovers();
+    if (containerEl.querySelector("#vw-loading-overlay")) {
+      syncBusyOverlay();
+    } else {
+      render();
+    }
+    let sessionChanged = false;
     try {
       const nextSession = await rpc.call("viewer.open", { targetPath });
       if (reqId !== openReqId) return;
       session = nextSession;
+      sessionChanged = true;
       toast(`Opened '${session.title}'.`, "ok");
     } catch (err) {
       if (reqId !== openReqId) return;
@@ -44,7 +63,11 @@ export function createViewerController(containerEl) {
     } finally {
       if (reqId === openReqId) {
         busy = false;
-        render();
+        if (sessionChanged || !containerEl.querySelector("#vw-loading-overlay")) {
+          render();
+        } else {
+          syncBusyOverlay();
+        }
       }
     }
   };
@@ -135,12 +158,10 @@ export function createViewerController(containerEl) {
   const render = () => {
     containerEl.innerHTML = `
       <div class="viewer-full">
-        ${busy ? `
-          <div class="viewer-loading-overlay">
-            <div class="viewer-spinner"></div>
-            <span class="muted">Loading reader...</span>
-          </div>
-        ` : ""}
+        <div id="vw-loading-overlay" class="viewer-loading-overlay ${busy ? "" : "hidden"}">
+          <div class="viewer-spinner"></div>
+          <span class="muted">Loading reader...</span>
+        </div>
 
         ${session ? `
           <iframe class="webapp-frame" id="vw-frame" src="${esc(session.url)}" title="${esc(session.title)}"></iframe>
@@ -164,7 +185,7 @@ export function createViewerController(containerEl) {
 
         <div class="viewer-fab-wrap row gap-8">
           <div style="position:relative;">
-            <button class="fab-btn" type="button" id="vw-fab-menu" title="Viewer Actions">
+            <button class="fab-btn" type="button" id="vw-fab-menu" title="Viewer Actions" ${busy ? "disabled" : ""}>
               <span class="icon-slot" data-icon="ui/chevron-up"></span>
             </button>
 
@@ -195,7 +216,7 @@ export function createViewerController(containerEl) {
           </div>
 
           <div style="position:relative;">
-            <button class="fab-btn" type="button" id="vw-fab-help" title="Viewer Help">?</button>
+            <button class="fab-btn" type="button" id="vw-fab-help" title="Viewer Help" ${busy ? "disabled" : ""}>?</button>
             <div id="vw-help-pop" class="help-popover-fab ${helpOpen ? "" : "hidden"}">
               <strong>Meloberry Full-Bleed Viewer</strong>
               <p>Use the bottom-left menu to open any built WebApp folder or <code>.mbypkg</code> archive. Ephemeral package builds are cleaned up automatically when closed.</p>
@@ -242,7 +263,19 @@ export function createViewerController(containerEl) {
       menuOpen = false;
       renderFabPopovers();
       const frame = containerEl.querySelector("#vw-frame");
-      if (frame) frame.src = frame.src;
+      if (!frame) return;
+      const baseUrl = session?.url || frame.src;
+      try {
+        const u = new URL(baseUrl);
+        u.searchParams.set("_mby_reload", String(Date.now()));
+        frame.src = u.toString();
+      } catch {
+        try {
+          frame.contentWindow?.location?.reload();
+        } catch {
+          frame.src = baseUrl;
+        }
+      }
     });
 
     containerEl.querySelector("#vw-fab-menu")?.addEventListener("click", (e) => {
@@ -276,6 +309,13 @@ export function createViewerController(containerEl) {
     onDeactivate: () => {
       menuOpen = false;
       helpOpen = false;
+    },
+    onEscape: () => {
+      if (menuOpen || helpOpen) {
+        closeFabPopovers();
+        return true;
+      }
+      return false;
     }
   };
 }

@@ -59,7 +59,7 @@ public sealed class WorkflowRpcController(
                     controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
-                    liveSyncActive = true,
+                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
                     watchedDirectory = signalWatcher.WatchedDirectory
                 });
             }
@@ -91,7 +91,7 @@ public sealed class WorkflowRpcController(
                     controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
-                    liveSyncActive = true,
+                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
                     watchedDirectory = signalWatcher.WatchedDirectory
                 });
             }

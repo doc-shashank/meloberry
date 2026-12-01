@@ -47,9 +47,22 @@ export function createExtractorController(containerEl) {
   let showRuntimeSetup = false;
   let runtimeSetupTouched = false;
   let pdfPath = "";
+  let scannedPdfPath = "";
   let confidence = 0.35;
   let ingestSummary = null;
   let selectedFigureIds = new Set();
+
+  const normPath = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").toLowerCase();
+
+  const getFigureKey = (fig, idx) =>
+    fig?.figureId || `${fig?.figureNumber || "fig"}#${idx}`;
+
+  const clearIngestState = () => {
+    ingestSummary = null;
+    scannedPdfPath = "";
+    selectedFigureIds = new Set();
+    figureFilter = "";
+  };
   let figureFilter = "";
   let customSelectors = "";
   let outputDir = "";
@@ -118,9 +131,10 @@ export function createExtractorController(containerEl) {
 
   const getFilteredFigures = () => {
     const figures = Array.isArray(ingestSummary?.figures) ? ingestSummary.figures : [];
+    const indexed = figures.map((fig, idx) => ({ fig, idx, key: getFigureKey(fig, idx) }));
     const q = figureFilter.trim().toLowerCase();
-    if (!q) return figures;
-    return figures.filter((fig) => {
+    if (!q) return indexed;
+    return indexed.filter(({ fig }) => {
       const haystack = [
         fig.figureNumber,
         fig.figureId,
@@ -138,7 +152,7 @@ export function createExtractorController(containerEl) {
   const render = () => {
     const status = appState.melomgStatus;
     if (!runtimeSetupTouched) {
-      showRuntimeSetup = !appState.melomgAvailable;
+      showRuntimeSetup = !appState.melomgAvailable || !status?.isInstalled;
     }
     const engineLabel = formatEngineLabel(status, appState.melomgAvailable);
     const statusPillClass = appState.melomgAvailable ? "pill-ok" : "pill-warn";
@@ -211,12 +225,11 @@ export function createExtractorController(containerEl) {
             <div id="ext-figure-checklist" style="max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:2px;">
               ${figures.length === 0 ? `<div class="muted">Scan a PDF to list detected figures, or enter selectors below.</div>` : ""}
               ${figures.length > 0 && filteredFigures.length === 0 ? `<div class="muted">No figures match "${esc(figureFilter)}".</div>` : ""}
-              ${filteredFigures.map((fig) => {
-                const id = fig.figureNumber || fig.figureId;
-                const checked = selectedFigureIds.has(id);
+              ${filteredFigures.map(({ fig, key }) => {
+                const checked = selectedFigureIds.has(key);
                 return `
                   <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:flex-start;">
-                    <input type="checkbox" data-fig-id="${esc(id)}" ${checked ? "checked" : ""} style="margin-top:3px;" />
+                    <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} style="margin-top:3px;" />
                     <div>
                       <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
                       ${fig.caption ? `<div class="muted" style="font-size:11.5px">${esc(fig.caption)}</div>` : ""}
@@ -323,6 +336,19 @@ export function createExtractorController(containerEl) {
 
     containerEl.querySelector("#ext-pdf-path")?.addEventListener("input", (e) => {
       pdfPath = e.target.value.trim();
+      if (ingestSummary && normPath(pdfPath) !== normPath(scannedPdfPath)) {
+        clearIngestState();
+        const listEl = containerEl.querySelector("#ext-figure-checklist");
+        if (listEl) {
+          listEl.innerHTML = `<div class="muted">Scan a PDF to list detected figures, or enter selectors below.</div>`;
+        }
+        const filterEl = containerEl.querySelector("#ext-fig-filter");
+        if (filterEl) filterEl.remove();
+        const selectAllBtn = containerEl.querySelector("#ext-select-all")?.parentElement;
+        if (selectAllBtn) selectAllBtn.remove();
+        const headTitle = containerEl.querySelector(".form-grid section.card .card-head h3");
+        if (headTitle) headTitle.textContent = "1. Source PDF & Figures (0)";
+      }
       syncActionButtons();
     });
     containerEl.querySelector("#ext-conf")?.addEventListener("input", (e) => {
@@ -359,12 +385,11 @@ export function createExtractorController(containerEl) {
       const nextFiltered = getFilteredFigures();
       listEl.innerHTML = nextFiltered.length === 0
         ? `<div class="muted">No figures match "${esc(figureFilter)}".</div>`
-        : nextFiltered.map((fig) => {
-            const id = fig.figureNumber || fig.figureId;
-            const checked = selectedFigureIds.has(id);
+        : nextFiltered.map(({ fig, key }) => {
+            const checked = selectedFigureIds.has(key);
             return `
               <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:flex-start;">
-                <input type="checkbox" data-fig-id="${esc(id)}" ${checked ? "checked" : ""} style="margin-top:3px;" />
+                <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} style="margin-top:3px;" />
                 <div>
                   <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
                   ${fig.caption ? `<div class="muted" style="font-size:11.5px">${esc(fig.caption)}</div>` : ""}
@@ -382,7 +407,7 @@ export function createExtractorController(containerEl) {
 
     containerEl.querySelector("#ext-select-all")?.addEventListener("click", () => {
       captureFormValues();
-      for (const fig of getFilteredFigures()) selectedFigureIds.add(fig.figureNumber || fig.figureId);
+      for (const { key } of getFilteredFigures()) selectedFigureIds.add(key);
       render();
     });
 
@@ -400,9 +425,14 @@ export function createExtractorController(containerEl) {
       render();
       try {
         const nextStatus = await rpc.call("melomg.runtime.install", { provider, includeModel });
+        const cliAvailable = Boolean(
+          nextStatus &&
+          String(nextStatus.activeInferenceEngine || "").toLowerCase() !== "melomg-cli-missing"
+        );
         setState({
           melomgStatus: nextStatus || null,
-          melomgAvailable: Boolean(nextStatus?.isInstalled)
+          melomgAvailable: cliAvailable,
+          melomgChecked: true
         }, "melomg-installed");
         toast(nextStatus?.isInstalled ? "MELOMG runtime updated." : "MELOMG runtime check finished.", nextStatus?.isInstalled ? "ok" : "warn");
       } catch (err) {
@@ -421,6 +451,9 @@ export function createExtractorController(containerEl) {
           filter: "PDF Documents (*.pdf)|*.pdf"
         });
         if (res?.path) {
+          if (normPath(res.path) !== normPath(pdfPath)) {
+            clearIngestState();
+          }
           pdfPath = res.path;
           render();
         }
@@ -466,6 +499,7 @@ export function createExtractorController(containerEl) {
           pdfPath,
           confidenceOverride: Number.isFinite(confidenceOverride) ? confidenceOverride : undefined
         });
+        scannedPdfPath = pdfPath;
         selectedFigureIds = new Set();
         figureFilter = "";
         toast(`Detected ${ingestSummary?.figureCount ?? 0} figures.`, "ok");
@@ -479,6 +513,7 @@ export function createExtractorController(containerEl) {
     });
 
     containerEl.querySelector("#ext-run")?.addEventListener("click", async () => {
+      pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
       outputDir = containerEl.querySelector("#ext-out-dir").value.trim();
       format = containerEl.querySelector("#ext-format").value;
       dpi = parseInt(containerEl.querySelector("#ext-dpi").value, 10) || 220;
@@ -489,15 +524,28 @@ export function createExtractorController(containerEl) {
         maskPattern = containerEl.querySelector("#ext-mask-pattern")?.value.trim() || "";
       }
 
-      const selectors = customSelectors
-        ? customSelectors.split(",").map((s) => s.trim()).filter(Boolean)
-        : Array.from(selectedFigureIds);
+      const ingestMatchesPdf = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+      if (ingestSummary && !ingestMatchesPdf) {
+        clearIngestState();
+      }
+
+      let selectors = [];
+      if (customSelectors) {
+        selectors = customSelectors.split(",").map((s) => s.trim()).filter(Boolean);
+      } else if (ingestMatchesPdf && selectedFigureIds.size > 0) {
+        const allFigs = Array.isArray(ingestSummary?.figures) ? ingestSummary.figures : [];
+        selectors = allFigs
+          .map((fig, idx) => ({ fig, key: getFigureKey(fig, idx) }))
+          .filter(({ key }) => selectedFigureIds.has(key))
+          .map(({ fig }) => fig.figureId || fig.figureNumber)
+          .filter(Boolean);
+      }
 
       busy = true;
       render();
       try {
         const res = await rpc.call("melomg.pdf.extract", {
-          target: ingestSummary?.documentId || pdfPath,
+          target: ingestMatchesPdf ? (ingestSummary.documentId || pdfPath) : pdfPath,
           selectors: selectors.length ? selectors : undefined,
           outputDirectory: outputDir || undefined,
           format,

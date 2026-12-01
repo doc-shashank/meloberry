@@ -1227,6 +1227,28 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
+    public void Win32SynchronizationContext_DrainPending_SwallowsCallbackExceptionAndContinuesDraining()
+    {
+        var ctx = new Win32SynchronizationContext(new nint(1));
+        int secondCallbackCalls = 0;
+
+        ctx.Post(_ => throw new InvalidOperationException("Simulated UI callback crash"), null);
+        ctx.Post(_ => secondCallbackCalls++, null);
+
+        ctx.DrainPending();
+        Assert.Equal(1, secondCallbackCalls);
+    }
+
+    [Fact]
+    public void Win32Window_ResolveSaveDialogDefaultExtension_ResolvesFromDefaultFileNameOrFilter()
+    {
+        Assert.Equal("mbypkg", Win32Window.ResolveSaveDialogDefaultExtension("study.mbypkg", "Meloberry Package (*.mbypkg)|*.mbypkg"));
+        Assert.Equal("mbypkg", Win32Window.ResolveSaveDialogDefaultExtension("study", "Meloberry Package (*.mbypkg)|*.mbypkg"));
+        Assert.Equal("md", Win32Window.ResolveSaveDialogDefaultExtension(null, "Markdown (*.md)|*.md|All Files (*.*)|*.*"));
+        Assert.Null(Win32Window.ResolveSaveDialogDefaultExtension("notes", "All Files (*.*)|*.*"));
+    }
+
+    [Fact]
     public void WebViewHost_AssetMappingAndMultiDirectoryPreviewUrls_AreIsolatedAndUnclobbered()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_asset_urls");
@@ -1248,6 +1270,71 @@ public sealed class GuiRpcRouterAndControllersTests
         Assert.StartsWith("https://assets.meloberry.local/__mby_file__/", urlA!, StringComparison.Ordinal);
         Assert.StartsWith("https://assets.meloberry.local/__mby_file__/", urlB!, StringComparison.Ordinal);
         Assert.NotEqual(urlA, urlB);
+
+        // Overwriting the file in-place must produce a new cache-busting preview URL.
+        File.WriteAllBytes(fileA, [1, 2, 3, 4, 5, 6, 7]);
+        var urlAUpdated = host.BuildAssetUrl(fileA);
+        Assert.NotNull(urlAUpdated);
+        Assert.NotEqual(urlA, urlAUpdated);
+    }
+
+    [Fact]
+    public async Task WorkspaceAgentsRead_ReturnsDiskContractWithSection5_AndFallbackAlsoIncludesSection5()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_agents_read");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+        await using (provider)
+        {
+            var wsDir = fixture.SubDir("ws_agents");
+
+            // Before activation, fallback still includes Section 5 Live GUI Control Bridge.
+            var preRead = await CallRpcAsync(router, "workspace.agents.read", new { workspacePath = wsDir, container = "session" });
+            Assert.True(preRead.GetProperty("ok").GetBoolean(), preRead.GetRawText());
+            Assert.False(preRead.GetProperty("data").GetProperty("exists").GetBoolean());
+            Assert.Contains("Live GUI Control Bridge", preRead.GetProperty("data").GetProperty("content").GetString()!);
+
+            // After activation, reads the actual AGENTS.md from disk (including Section 5).
+            var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session" });
+            Assert.True(activate.GetProperty("ok").GetBoolean(), activate.GetRawText());
+
+            var diskRead = await CallRpcAsync(router, "workspace.agents.read", new { workspacePath = wsDir });
+            Assert.True(diskRead.GetProperty("ok").GetBoolean(), diskRead.GetRawText());
+            Assert.True(diskRead.GetProperty("data").GetProperty("exists").GetBoolean());
+            var diskContent = diskRead.GetProperty("data").GetProperty("content").GetString()!;
+            Assert.Contains("## 5. Live GUI Control Bridge", diskContent);
+            Assert.Equal(await File.ReadAllTextAsync(Path.Combine(wsDir, "AGENTS.md")), diskContent);
+        }
+    }
+
+    [Fact]
+    public async Task WorkflowActivate_And_Finalize_RespectSignalWatcherState_AndTagGuiBuildEvents()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_sync_and_build_source");
+        var (provider, router, transport, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IWorkspaceSignalWatcher, InactiveSignalWatcher>());
+        });
+
+        await using (provider)
+        {
+            var wsDir = fixture.SubDir("ws_inactive_watch");
+            var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "standaloneArticle" });
+            Assert.True(activate.GetProperty("ok").GetBoolean(), activate.GetRawText());
+            Assert.False(activate.GetProperty("data").GetProperty("liveSyncActive").GetBoolean());
+
+            var finalize = await CallRpcAsync(router, "draft.finalize", new
+            {
+                workspacePath = wsDir,
+                allowPlaceholders = true,
+                exportTarget = "webApp"
+            });
+            Assert.True(finalize.GetProperty("ok").GetBoolean(), finalize.GetRawText());
+
+            var builtEvt = transport.PostedEvents.LastOrDefault(e => e.EventName == "workspace.webappBuilt");
+            Assert.Equal("workspace.webappBuilt", builtEvt.EventName);
+            var payload = Assert.IsType<WebAppBuiltEvent>(builtEvt.Payload);
+            Assert.Equal("gui", payload.Source);
+        }
     }
 
     [Fact]
@@ -1277,6 +1364,14 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
             Assert.Equal("Rpc.SerializationError", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
         }
+    }
+
+    private sealed class InactiveSignalWatcher : IWorkspaceSignalWatcher
+    {
+        public string? WatchedDirectory => null;
+        public void Watch(string workspaceDirectory) { }
+        public void Stop() { }
+        public void Dispose() { }
     }
 
     private sealed class DeadSynchronizationContext : SynchronizationContext

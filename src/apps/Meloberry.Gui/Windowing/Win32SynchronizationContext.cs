@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace Meloberry.Gui.Windowing;
 
@@ -92,7 +93,16 @@ public sealed class Win32SynchronizationContext(nint hwnd) : SynchronizationCont
     public void DrainPending()
     {
         while (_queue.TryDequeue(out var item))
-            item.Callback(item.State);
+        {
+            try
+            {
+                item.Callback(item.State);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[Win32SynchronizationContext] Unhandled exception in posted UI callback: {ex}");
+            }
+        }
     }
 
     public override SynchronizationContext CreateCopy() => this;

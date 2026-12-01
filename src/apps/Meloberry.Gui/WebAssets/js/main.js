@@ -80,9 +80,27 @@ const HEADER_POPOVER_IDS = [
 ];
 
 function closeHeaderPopovers(exceptId = null) {
+  let closedAny = false;
   for (const id of HEADER_POPOVER_IDS) {
     if (id === exceptId) continue;
-    $(id)?.classList.add("hidden");
+    const el = $(id);
+    if (el && !el.classList.contains("hidden")) {
+      el.classList.add("hidden");
+      closedAny = true;
+    }
+  }
+  return closedAny;
+}
+
+function notifyWorkspaceSwitched(originView = null) {
+  for (const [viewKey, ctrl] of Object.entries(controllers)) {
+    if (viewKey === originView) continue;
+    const isActive = viewKey === appState.activeView;
+    if (ctrl?.onWorkspaceSwitched) {
+      ctrl.onWorkspaceSwitched(isActive);
+    } else if (isActive) {
+      ctrl?.render?.();
+    }
   }
 }
 
@@ -169,10 +187,10 @@ function updateChrome() {
   }
 
   const melomgChip = $("melomg-status-chip");
-  if (melomgChip && appState.melomgStatus) {
+  if (melomgChip && (appState.melomgChecked || appState.melomgStatus)) {
     melomgChip.classList.remove("hidden");
     melomgChip.textContent = appState.melomgAvailable
-      ? `MELOMG: ${appState.melomgStatus.activeInferenceEngine || "Ready"}`
+      ? `MELOMG: ${appState.melomgStatus?.activeInferenceEngine || "Ready"}`
       : "MELOMG: Missing";
   }
 
@@ -330,15 +348,12 @@ async function openInspectAgentsModal() {
   modal.classList.remove("hidden");
 
   try {
-    const res = await rpc.call("prime.generate", {
-      container: appState.draft?.container || "session",
-      format: "agents-md",
-      cliPrefix: ".\\mby-pc.bat",
+    const res = await rpc.call("workspace.agents.read", {
       workspacePath: appState.activeWorkspaceDir || undefined,
-      wrapperShim: true,
-      plainText: true
+      container: appState.draft?.container || "session",
+      cliPrefix: ".\\mby-pc.bat"
     });
-    code.textContent = res?.plainText || res?.guide || "No AGENTS.md content returned.";
+    code.textContent = res?.content || "No AGENTS.md content returned.";
   } catch (err) {
     code.textContent = `Error: ${err.message}`;
   }
@@ -446,14 +461,7 @@ function bindShellControls() {
             lastPulseIds: new Set()
           }, "ws-switched");
 
-          for (const [viewKey, ctrl] of Object.entries(controllers)) {
-            const isActive = viewKey === appState.activeView;
-            if (ctrl?.onWorkspaceSwitched) {
-              ctrl.onWorkspaceSwitched(isActive);
-            } else if (isActive) {
-              ctrl?.render?.();
-            }
-          }
+          notifyWorkspaceSwitched();
           toast("Switched active workspace.", "ok");
         } catch (err) {
           toast(err.message, "error");
@@ -510,6 +518,10 @@ function bindShellControls() {
 
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    const inputPromptModal = $("inputPromptModal");
+    if (inputPromptModal && !inputPromptModal.classList.contains("hidden")) {
+      return;
+    }
     const settingsModal = $("settingsModal");
     if (settingsModal && !settingsModal.classList.contains("hidden")) {
       settingsModal.classList.add("hidden");
@@ -518,7 +530,16 @@ function bindShellControls() {
     const inspectModal = $("inspectAgentsModal");
     if (inspectModal && !inspectModal.classList.contains("hidden")) {
       inspectModal.classList.add("hidden");
+      return;
     }
+    const specModal = $("specContentModal");
+    if (specModal && !specModal.classList.contains("hidden")) {
+      return;
+    }
+    if (closeHeaderPopovers()) {
+      return;
+    }
+    controllers[appState.activeView]?.onEscape?.();
   });
 
   document.addEventListener("click", (e) => {
@@ -597,8 +618,11 @@ function bindLiveEvents() {
 
   rpc.on("workspace.webappBuilt", (payload) => {
     if (payload?.title) {
-      addActivityEntry({ summary: `WebApp built: ${payload.title}`, source: "build", kind: "ok" });
-      toast(`WebApp built: ${payload.title}`, "ok");
+      const isGui = String(payload.source || "").toLowerCase() === "gui";
+      addActivityEntry({ summary: `WebApp built: ${payload.title}`, source: payload.source || "build", kind: "ok" });
+      if (!isGui) {
+        toast(`WebApp built: ${payload.title}`, "ok");
+      }
     }
     controllers.viewer?.refreshDiscovered?.();
   });
@@ -619,11 +643,13 @@ async function boot() {
   });
   controllers.create = createCreateFlowController($("view-create"), {
     onOpenInViewer: openTargetInViewer,
-    onStepperUpdate: updateTitlebarCenter
+    onStepperUpdate: updateTitlebarCenter,
+    onWorkspaceChanged: () => notifyWorkspaceSwitched("create")
   });
   controllers.edit = createEditFlowController($("view-edit"), {
     onOpenInViewer: openTargetInViewer,
-    onStepperUpdate: updateTitlebarCenter
+    onStepperUpdate: updateTitlebarCenter,
+    onWorkspaceChanged: () => notifyWorkspaceSwitched("edit")
   });
   controllers.viewer = createViewerController($("view-viewer"));
   controllers.extractor = createExtractorController($("view-extractor"));
@@ -681,6 +707,7 @@ async function boot() {
     liveSyncActive: Boolean(hostInfo?.watchedDirectory),
     draft: initialDraft,
     melomgAvailable: Boolean(runtime?.available),
+    melomgChecked: true,
     melomgStatus: runtime?.status || null
   }, "boot");
 

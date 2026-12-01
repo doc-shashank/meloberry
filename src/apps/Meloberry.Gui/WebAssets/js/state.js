@@ -32,6 +32,7 @@ export const appState = {
   watchedDirectory: "",
   liveSyncActive: false,
   melomgAvailable: false,
+  melomgChecked: false,
   melomgStatus: null,
   draft: null,
   activation: null,

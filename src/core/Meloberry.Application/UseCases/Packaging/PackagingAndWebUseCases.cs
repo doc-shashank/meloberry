@@ -29,7 +29,8 @@ public sealed record BuildWebAppCommand(
     string? WorkspaceParentDirectory = null,
     bool IncludeAllThemes = false,
     bool EmitSignal = false,
-    string? SignalDirectory = null);
+    string? SignalDirectory = null,
+    string? Source = null);
 public sealed record BuildWebAppResponse(string TargetId, string OutputDirectory, string IndexHtmlPath, ApplyLintSummary Lint, LintReportResponse? LintReport = null, WebAppVerificationReport? Verify = null, string? SignalPath = null);
 
 public sealed class ExportPackageHandler(
@@ -232,7 +233,7 @@ public sealed class BuildWebAppHandler(
                 cancellationToken);
         }
 
-        eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(wsId, ws.StorageDirectory, webDir, title, signalPath));
+        eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(wsId, ws.StorageDirectory, webDir, title, signalPath, command.Source));
 
         return new BuildWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, verifyReport, signalPath);
     }

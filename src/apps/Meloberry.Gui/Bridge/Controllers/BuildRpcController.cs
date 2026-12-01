@@ -47,7 +47,8 @@ public sealed class BuildRpcController(
                     VerifyTimeoutSeconds: RpcParams.GetNullableInt(parameters, "verifyTimeoutSeconds") ?? 30,
                     WorkspaceParentDirectory: RpcParams.GetString(parameters, "workspaceParentDirectory"),
                     IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true));
+                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
+                    Source: "gui");
                 return RpcParams.Box(await buildWebAppHandler.HandleAsync(command, cancellationToken));
             }
 
