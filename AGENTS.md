@@ -35,6 +35,8 @@ Meloberry/
 ├── artifacts/                               # (gitignored) Centralized MSBuild bin/obj output
 ├── app/                                     # (gitignored) Published executables (mby-cli-*.exe, gui/Meloberry.exe, meloberry-melomg-*.exe) + installers/
 ├── scripts/
+│   ├── run.bat                              # Interactive cmd REPL (and one-shot runner) for scripts in this folder using simple names (e.g. verify, build debug)
+│   ├── build.ps1                            # Builds Meloberry.sln + modules/melomg/Melomg.sln in Debug (default) or Release profile
 │   ├── verify-all.ps1                       # Runs Meloberry.sln + modules/melomg/Melomg.sln tests + submodule cleanliness check
 │   ├── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and app/meloberry-melomg-*.exe
 │   ├── meloberry.iss                        # Inno Setup 6 script building CLI and GUI installers separately (/DVariant=cli|gui)
