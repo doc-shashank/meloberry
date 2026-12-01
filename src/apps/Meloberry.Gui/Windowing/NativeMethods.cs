@@ -8,11 +8,23 @@ internal static unsafe partial class NativeMethods
     internal const uint WM_SIZE = 0x0005;
     internal const uint WM_CLOSE = 0x0010;
     internal const uint WM_NCCALCSIZE = 0x0083;
+    internal const uint WM_NCHITTEST = 0x0084;
     internal const uint WM_NCLBUTTONDOWN = 0x00A1;
     internal const uint WM_DPICHANGED = 0x02E0;
     internal const uint WM_APP_INVOKE = 0x8001;
 
+    internal const int HTCLIENT = 1;
     internal const int HTCAPTION = 2;
+    internal const int HTLEFT = 10;
+    internal const int HTRIGHT = 11;
+    internal const int HTTOP = 12;
+    internal const int HTTOPLEFT = 13;
+    internal const int HTTOPRIGHT = 14;
+    internal const int HTBOTTOM = 15;
+    internal const int HTBOTTOMLEFT = 16;
+    internal const int HTBOTTOMRIGHT = 17;
+
+    internal const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
 
     internal const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     internal const uint WS_VISIBLE = 0x10000000;
@@ -63,6 +75,33 @@ internal static unsafe partial class NativeMethods
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NCCALCSIZE_PARAMS
+    {
+        public RECT Rgrc0;
+        public RECT Rgrc1;
+        public RECT Rgrc2;
+        public nint Lppos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MONITORINFO
+    {
+        public uint CbSize;
+        public RECT RcMonitor;
+        public RECT RcWork;
+        public uint DwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MARGINS
+    {
+        public int CxLeftWidth;
+        public int CxRightWidth;
+        public int CyTopHeight;
+        public int CyBottomHeight;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -196,6 +235,17 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint MonitorFromWindow(nint hwnd, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetMonitorInfoW(nint hMonitor, ref MONITORINFO lpmi);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [LibraryImport("user32.dll")]
@@ -215,6 +265,9 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport("dwmapi.dll")]
     internal static partial int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, void* pvAttribute, uint cbAttribute);
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmExtendFrameIntoClientArea(nint hwnd, in MARGINS pMarInset);
 
     [LibraryImport("comdlg32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -247,6 +300,18 @@ internal static unsafe partial class NativeMethods
 
         int backdrop = DWMSBT_MAINWINDOW;
         _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(int));
+    }
+
+    internal static void TryExtendFrameIntoClientArea(nint hwnd)
+    {
+        var margins = new MARGINS
+        {
+            CxLeftWidth = 1,
+            CxRightWidth = 1,
+            CyTopHeight = 1,
+            CyBottomHeight = 1
+        };
+        _ = DwmExtendFrameIntoClientArea(hwnd, in margins);
     }
 
     internal static string? ShowOpenFileDialog(nint ownerHwnd, string? title, string? filter, string? initialDirectory)

@@ -5,7 +5,8 @@ public sealed record WebAppBuiltEvent(
     string StorageDirectory,
     string WebOutputDirectory,
     string Title,
-    string? SignalPath = null);
+    string? SignalPath = null,
+    string? Source = null);
 
 public sealed record DraftUpdatedEvent(
     string WorkspacePath,
@@ -22,6 +23,13 @@ public interface IWorkspaceEventBus
     IDisposable SubscribeDraftUpdated(Action<DraftUpdatedEvent> handler);
     void PublishWebAppBuilt(WebAppBuiltEvent evt);
     void PublishDraftUpdated(DraftUpdatedEvent evt);
+}
+
+public interface IWorkspaceSignalWatcher : IDisposable
+{
+    string? WatchedDirectory { get; }
+    void Watch(string workspaceDirectory);
+    void Stop();
 }
 
 public sealed class InMemoryWorkspaceEventBus : IWorkspaceEventBus

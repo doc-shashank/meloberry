@@ -30,6 +30,7 @@ public static class GuiApplicationHost
             sp.GetRequiredService<IStoragePathProvider>(),
             uiSyncContext: window.SyncContext));
         services.AddSingleton<IWebMessageTransport>(sp => sp.GetRequiredService<WebViewHost>());
+        services.AddSingleton<IAssetPreviewHost>(sp => sp.GetRequiredService<WebViewHost>());
 
         var provider = services.BuildServiceProvider();
         try
@@ -37,6 +38,8 @@ public static class GuiApplicationHost
             var webViewHost = provider.GetRequiredService<WebViewHost>();
             using var router = provider.GetRequiredService<RpcRouter>();
             var serverStore = provider.GetRequiredService<LocalServerSessionStore>();
+            var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
+            var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
 
             window.Resized += (width, height) => webViewHost.Resize(width, height);
             window.Closed += () => webViewHost.Dispose();
@@ -102,6 +105,8 @@ public static class GuiApplicationHost
 
             window.RunMessageLoop();
 
+            signalWatcher.Stop();
+            viewerSessions.CloseAsync().GetAwaiter().GetResult();
             serverStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
             webViewHost.Dispose();
             return exitCode;
@@ -168,7 +173,7 @@ public static class GuiApplicationHost
     {
         string? appData = null;
         string? workspace = null;
-        bool borderless = false;
+        bool borderless = true;
         string? smokeReport = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -177,6 +182,10 @@ public static class GuiApplicationHost
             if (token.Equals("--borderless", StringComparison.OrdinalIgnoreCase))
             {
                 borderless = true;
+            }
+            else if (token.Equals("--native-frame", StringComparison.OrdinalIgnoreCase))
+            {
+                borderless = false;
             }
             else if (token.Equals("--app-data", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {

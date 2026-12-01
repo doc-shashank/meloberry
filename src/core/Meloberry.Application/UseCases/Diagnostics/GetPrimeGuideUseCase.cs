@@ -20,7 +20,8 @@ public sealed record GetPrimeGuideQuery(
     string? InlineBlueprintJson = null,
     string? Mode = null,
     bool WrapperShim = false,
-    bool PlainText = false);
+    bool PlainText = false,
+    IReadOnlyList<string>? ExtraSections = null);
 
 public sealed record GetPrimeGuideResponse(
     string Version,
@@ -241,7 +242,8 @@ public sealed class GetPrimeGuideHandler(
             query.WorkspacePath,
             query.Container ?? "session",
             query.AuthoringFormat,
-            selectedSchemas));
+            selectedSchemas,
+            query.ExtraSections));
 
         var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, markdown, cancellationToken);
 
@@ -265,7 +267,7 @@ public sealed class GetPrimeGuideHandler(
         DraftWorkflowMode? modeOverride = null;
         if (!string.IsNullOrWhiteSpace(query.Mode))
         {
-            if (!TryParseWorkflowMode(query.Mode, out var parsedMode))
+            if (!DraftEnumParser.TryParseWorkflowMode(query.Mode, out var parsedMode))
             {
                 return Result<GetPrimeGuideResponse>.Failure(new Error(
                     "Cli.InvalidArgs",
@@ -418,25 +420,6 @@ public sealed class GetPrimeGuideHandler(
         if (containerNorm == "quiz" && string.Equals(category, "block", StringComparison.OrdinalIgnoreCase))
             return false;
         return true;
-    }
-
-    private static bool TryParseWorkflowMode(string raw, out DraftWorkflowMode mode)
-    {
-        switch (raw.Trim().ToLowerInvariant())
-        {
-            case "direct":
-                mode = DraftWorkflowMode.Direct;
-                return true;
-            case "live" or "liveagent" or "live-agent" or "live_agent":
-                mode = DraftWorkflowMode.LiveAgent;
-                return true;
-            case "classic" or "classicprompt" or "classic-prompt" or "classic_prompt" or "prompt":
-                mode = DraftWorkflowMode.ClassicPrompt;
-                return true;
-            default:
-                mode = DraftWorkflowMode.Direct;
-                return false;
-        }
     }
 
     private static List<string> ExpandTopicTokens(IReadOnlyList<string>? rawTopics)

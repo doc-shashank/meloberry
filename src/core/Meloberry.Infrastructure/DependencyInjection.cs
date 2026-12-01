@@ -33,14 +33,34 @@ public static class DependencyInjection
         services.AddSingleton<IPresetRepository, JsonPresetRepository>();
         services.AddSingleton<ILayoutEditorPageBuilder, LayoutEditorPageBuilder>();
         services.AddSingleton<ILocalWebHost, HttpLocalWebHost>();
+        services.AddSingleton<IViewerSessionManager, ViewerSessionManager>();
         services.AddSingleton<ISpecIconProvider, EmbeddedSpecIconProvider>();
+        services.AddSingleton<IWorkspaceAgentBridgeWriter, WorkspaceAgentBridgeWriter>();
+        services.AddSingleton<IWorkspaceSignalWatcher, FileSystemWorkspaceSignalWatcher>();
         services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
         services.AddScoped<IPackageExporter, MbypkgExporter>();
         services.AddScoped<IWebAppGenerator, SlidingWebAppGenerator>();
-        services.AddScoped<IBuildSignalWriter, FileBuildSignalWriter>();
+        services.AddScoped<FileBuildSignalWriter>();
+        services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
         services.AddScoped<IAnalysisReportStore, AnalysisReportStore>();
         services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
 
+        return services;
+    }
+
+    public static IServiceCollection AddProcessMelomgExtraction(this IServiceCollection services)
+    {
+        services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, ProcessMelomgAdapter>());
+        return services;
+    }
+
+    public static IServiceCollection AddMutableWorkingDirectory(
+        this IServiceCollection services,
+        string? initialDirectory = null)
+    {
+        var provider = new MutableWorkingDirectoryProvider(initialDirectory);
+        services.Replace(ServiceDescriptor.Singleton<IWorkingDirectoryProvider>(provider));
+        services.Replace(ServiceDescriptor.Singleton<IMutableWorkingDirectoryProvider>(provider));
         return services;
     }
 }

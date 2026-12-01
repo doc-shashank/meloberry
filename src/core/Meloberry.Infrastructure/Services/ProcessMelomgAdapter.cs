@@ -5,14 +5,14 @@ using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Meloberry.Domain.Common;
 
-namespace Meloberry.Gui.Hosting;
+namespace Meloberry.Infrastructure.Services;
 
 /// <summary>
-/// Lightweight subprocess adapter bridging Meloberry.Gui to standalone melomg.exe (--json)
-/// so Meloberry.Gui remains free of WinRT projections (Microsoft.Windows.SDK.NET) and ONNX Runtime assemblies.
+/// Lightweight subprocess adapter bridging Meloberry hosts (CLI/GUI) to standalone melomg.exe (--json)
+/// so Meloberry remains free of WinRT projections (Microsoft.Windows.SDK.NET) and ONNX Runtime assemblies.
 /// </summary>
 public sealed class ProcessMelomgAdapter(
-    GuiHostOptions hostOptions,
+    MeloberryStorageOptions storageOptions,
     IStoragePathProvider storagePathProvider,
     IWorkingDirectoryProvider workingDirectoryProvider) : IPdfFigureExtractionPort
 {
@@ -38,7 +38,7 @@ public sealed class ProcessMelomgAdapter(
                 PretrainedModelInstalled: File.Exists(pretrainedPath),
                 PretrainedModelPath: pretrainedPath,
                 TotalInstalledBytes: 0,
-                DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe or on PATH. Install MELOMG or set MELOMG_EXE.");
+                DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe, in sibling MELOMG folder, or on PATH. Install MELOMG or set MELOMG_EXE.");
         }
 
         var exec = await RunJsonCommandAsync(exe, ["runtime", "status"], onStderrLine: null, ct);
@@ -277,20 +277,26 @@ public sealed class ProcessMelomgAdapter(
         return masks;
     }
 
-    private string? ResolveExecutablePath()
+    public static string? ResolveExecutablePath(
+        string? configuredPath,
+        string? baseDirectory = null,
+        string? envExecutable = null,
+        string? pathVariable = null)
     {
-        if (!string.IsNullOrWhiteSpace(hostOptions.MelomgExecutablePath) && File.Exists(hostOptions.MelomgExecutablePath))
-            return Path.GetFullPath(hostOptions.MelomgExecutablePath);
+        if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
+            return Path.GetFullPath(configuredPath);
 
-        var envExe = Environment.GetEnvironmentVariable("MELOMG_EXE");
-        if (!string.IsNullOrWhiteSpace(envExe) && File.Exists(envExe))
-            return Path.GetFullPath(envExe);
+        if (!string.IsNullOrWhiteSpace(envExecutable) && File.Exists(envExecutable))
+            return Path.GetFullPath(envExecutable);
 
-        string baseDir = AppContext.BaseDirectory;
+        string baseDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         var candidateDirs = new List<string> { baseDir };
         var parentDir = Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
         if (!string.IsNullOrWhiteSpace(parentDir))
+        {
             candidateDirs.Add(parentDir);
+            candidateDirs.Add(Path.Combine(parentDir, "MELOMG"));
+        }
 
         foreach (var dir in candidateDirs)
         {
@@ -305,10 +311,9 @@ public sealed class ProcessMelomgAdapter(
             if (!string.IsNullOrWhiteSpace(versioned)) return versioned;
         }
 
-        var pathVar = Environment.GetEnvironmentVariable("PATH");
-        if (!string.IsNullOrWhiteSpace(pathVar))
+        if (!string.IsNullOrWhiteSpace(pathVariable))
         {
-            foreach (var rawEntry in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var rawEntry in pathVariable.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 try
                 {
@@ -321,6 +326,13 @@ public sealed class ProcessMelomgAdapter(
 
         return null;
     }
+
+    private string? ResolveExecutablePath() =>
+        ResolveExecutablePath(
+            storageOptions.MelomgExecutablePath,
+            AppContext.BaseDirectory,
+            Environment.GetEnvironmentVariable("MELOMG_EXE"),
+            Environment.GetEnvironmentVariable("PATH"));
 
     private async Task<Result<JsonElement>> RunJsonCommandAsync(
         string executablePath,
@@ -433,7 +445,7 @@ public sealed class ProcessMelomgAdapter(
     private static Error MissingExecutableError() =>
         new(
             "PdfExtraction.Unavailable",
-            "melomg.exe was not found beside Meloberry.exe or on PATH. Install the MELOMG package or set MELOMG_EXE.",
+            "melomg.exe was not found beside Meloberry.exe, in sibling MELOMG folder, or on PATH. Install the MELOMG package or set MELOMG_EXE.",
             ErrorType.NotFound);
 
     private static bool TryGetProp(JsonElement obj, string name, out JsonElement value)

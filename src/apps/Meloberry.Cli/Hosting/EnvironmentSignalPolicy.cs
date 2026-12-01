@@ -14,5 +14,12 @@ public sealed class EnvironmentSignalPolicy : ISignalPolicy
         }
     }
 
-    public string? DefaultSignalDirectory => null;
+    public string? DefaultSignalDirectory
+    {
+        get
+        {
+            var raw = Environment.GetEnvironmentVariable("MBY_SIGNAL_DIR");
+            return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        }
+    }
 }

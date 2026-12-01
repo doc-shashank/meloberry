@@ -9,16 +9,19 @@ public sealed class RpcRouter : IDisposable
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IWebMessageTransport _transport;
+    private readonly WorkspaceEventBridge? _eventBridge;
     private readonly Dictionary<string, Type> _methodToController = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public RpcRouter(
         IServiceScopeFactory scopeFactory,
         IWebMessageTransport transport,
-        IEnumerable<RpcControllerRegistration> registrations)
+        IEnumerable<RpcControllerRegistration> registrations,
+        WorkspaceEventBridge? eventBridge = null)
     {
         _scopeFactory = scopeFactory;
         _transport = transport;
+        _eventBridge = eventBridge;
 
         foreach (var reg in registrations)
         {
@@ -30,6 +33,7 @@ public sealed class RpcRouter : IDisposable
     }
 
     public IReadOnlyCollection<string> RegisteredMethods => _methodToController.Keys;
+    public bool IsEventBridgeAttached => _eventBridge is not null;
 
     public async Task<RpcResponseEnvelope> DispatchAsync(string rawJson, CancellationToken cancellationToken = default)
     {

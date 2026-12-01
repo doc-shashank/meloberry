@@ -77,7 +77,11 @@ public sealed record FinalizeDraftCommand(
     bool StaticVerifyOnly = false,
     int VerifyTimeoutSeconds = 30,
     bool EmitSignal = false,
-    string? SignalDirectory = null);
+    string? SignalDirectory = null,
+    DraftExportTarget ExportTarget = DraftExportTarget.WebApp,
+    string? PackageOutputPath = null,
+    string TargetPlatform = "desktop",
+    bool IncludeLayout = false);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -88,7 +92,10 @@ public sealed record FinalizeDraftResponse(
     WebAppVerificationReport? Verify = null,
     IReadOnlyList<string>? PlaceholderSpecsUsed = null,
     IReadOnlyList<string>? Warnings = null,
-    string? SignalPath = null);
+    string? SignalPath = null,
+    string? PackagePath = null,
+    IReadOnlyList<string>? PackageWarnings = null,
+    DraftExportTarget ExportTarget = DraftExportTarget.WebApp);
 
 internal static class DraftValidationHelpers
 {
@@ -240,7 +247,8 @@ public sealed class ReplaceDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
     IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWorkspaceEventBus? eventBus = null,
+    ISignalPolicy? signalPolicy = null)
 {
     public async Task<Result<GetDraftResponse>> HandleAsync(ReplaceDraftCommand command, CancellationToken cancellationToken = default)
     {
@@ -285,7 +293,8 @@ public sealed class ReplaceDraftHandler(
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
         string? signalPath = null;
-        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory);
+        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
+        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
         if (shouldEmit && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
@@ -294,7 +303,7 @@ public sealed class ReplaceDraftHandler(
                     Op: "replace",
                     Summary: "Replaced workspace draft.",
                     Source: command.Source,
-                    SignalDirectory: command.SignalDirectory ?? fullWs),
+                    SignalDirectory: command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs),
                 cancellationToken);
         }
 
@@ -314,7 +323,8 @@ public sealed class MutateDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
     IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWorkspaceEventBus? eventBus = null,
+    ISignalPolicy? signalPolicy = null)
 {
     public async Task<Result<MutateDraftResponse>> HandleAsync(MutateDraftCommand command, CancellationToken cancellationToken = default)
     {
@@ -439,7 +449,8 @@ public sealed class MutateDraftHandler(
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
         string? signalPath = null;
-        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory);
+        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
+        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
         if (shouldEmit && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
@@ -450,7 +461,7 @@ public sealed class MutateDraftHandler(
                     TargetComponentId: outcomeRes.Value.TargetComponentId,
                     TargetSpecId: outcomeRes.Value.TargetSpecId,
                     Source: command.Source,
-                    SignalDirectory: command.SignalDirectory ?? fullWs),
+                    SignalDirectory: command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs),
                 cancellationToken);
         }
 
@@ -526,7 +537,8 @@ public sealed class FinalizeDraftHandler(
     ScaffoldHandler scaffoldHandler,
     BuildWebAppHandler buildWebAppHandler,
     IChainTransactionManager transactionManager,
-    ISignalPolicy? signalPolicy = null)
+    ISignalPolicy? signalPolicy = null,
+    ExportPackageHandler? exportPackageHandler = null)
 {
     public async Task<Result<FinalizeDraftResponse>> HandleAsync(
         FinalizeDraftCommand command,
@@ -638,6 +650,35 @@ public sealed class FinalizeDraftHandler(
             ? (command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs)
             : null;
 
+        bool buildWebApp = command.ExportTarget is DraftExportTarget.WebApp or DraftExportTarget.Both;
+        bool exportPkg = command.ExportTarget is DraftExportTarget.Mbypkg or DraftExportTarget.Both;
+        if (exportPkg && exportPackageHandler is null)
+            return new Error("Draft.PackageExportUnavailable", "Package exporter is not configured.", ErrorType.Failure);
+
+        string? resolvedPkgOut = null;
+        if (exportPkg)
+        {
+            if (!string.IsNullOrWhiteSpace(command.PackageOutputPath))
+            {
+                var rawPkg = command.PackageOutputPath.Trim();
+                resolvedPkgOut = Path.IsPathRooted(rawPkg)
+                    ? Path.GetFullPath(rawPkg)
+                    : Path.GetFullPath(Path.Combine(fullWs, rawPkg));
+            }
+            else if (!string.IsNullOrWhiteSpace(command.OutputParentDirectory))
+            {
+                var rawParent = command.OutputParentDirectory.Trim();
+                var fullParent = Path.IsPathRooted(rawParent)
+                    ? Path.GetFullPath(rawParent)
+                    : Path.GetFullPath(Path.Combine(fullWs, rawParent));
+                resolvedPkgOut = Path.Combine(fullParent, $"{slug}.mbypkg");
+            }
+            else
+            {
+                resolvedPkgOut = Path.Combine(fullWs, $"{slug}.mbypkg");
+            }
+        }
+
         try
         {
             using var tx = transactionManager.Begin();
@@ -661,34 +702,63 @@ public sealed class FinalizeDraftHandler(
             if (applied is null || string.IsNullOrWhiteSpace(applied.TargetId))
                 return new Error("Draft.FinalizeFailed", "Scaffold did not produce a target workspace ID.", ErrorType.Failure);
 
-            var buildRes = await buildWebAppHandler.HandleAsync(
-                new BuildWebAppCommand(
-                    Address: applied.TargetId,
-                    OutputDirectory: resolvedWebOut,
-                    Verify: command.VerifyWeb,
-                    StaticVerifyOnly: command.StaticVerifyOnly,
-                    VerifyTimeoutSeconds: command.VerifyTimeoutSeconds,
-                    WorkspaceParentDirectory: fullWs,
-                    IncludeAllThemes: command.IncludeAllThemes,
-                    EmitSignal: command.EmitSignal,
-                    SignalDirectory: effectiveSignalDir),
-                cancellationToken);
+            BuildWebAppResponse? webBuilt = null;
+            if (buildWebApp)
+            {
+                var buildRes = await buildWebAppHandler.HandleAsync(
+                    new BuildWebAppCommand(
+                        Address: applied.TargetId,
+                        OutputDirectory: resolvedWebOut,
+                        Verify: command.VerifyWeb,
+                        StaticVerifyOnly: command.StaticVerifyOnly,
+                        VerifyTimeoutSeconds: command.VerifyTimeoutSeconds,
+                        WorkspaceParentDirectory: fullWs,
+                        IncludeAllThemes: command.IncludeAllThemes,
+                        EmitSignal: command.EmitSignal,
+                        SignalDirectory: effectiveSignalDir),
+                    cancellationToken);
 
-            if (!buildRes.IsSuccess)
-                return buildRes.Error!;
+                if (!buildRes.IsSuccess)
+                    return buildRes.Error!;
+                webBuilt = buildRes.Value;
+            }
+
+            ExportPackageResponse? pkgExported = null;
+            if (exportPkg)
+            {
+                var pkgRes = await exportPackageHandler!.HandleAsync(
+                    new ExportPackageCommand(
+                        Address: applied.TargetId,
+                        OutputPath: resolvedPkgOut,
+                        TargetPlatform: string.IsNullOrWhiteSpace(command.TargetPlatform) ? "desktop" : command.TargetPlatform,
+                        IncludeLayout: command.IncludeLayout),
+                    cancellationToken);
+
+                if (!pkgRes.IsSuccess)
+                    return pkgRes.Error!;
+                pkgExported = pkgRes.Value;
+            }
 
             tx.Commit();
 
+            var lintSummary = webBuilt?.Lint
+                ?? (pkgExported is not null
+                    ? new ApplyLintSummary(pkgExported.LintReport.IsClean, pkgExported.LintReport.ErrorCount, pkgExported.LintReport.WarningCount)
+                    : applied.Lint ?? new ApplyLintSummary(true, 0, 0));
+
             return new FinalizeDraftResponse(
                 WorkspacePath: fullWs,
-                TargetId: buildRes.Value.TargetId,
-                WebAppDirectory: buildRes.Value.OutputDirectory,
-                IndexHtmlPath: buildRes.Value.IndexHtmlPath,
-                Lint: buildRes.Value.Lint,
-                Verify: buildRes.Value.Verify,
+                TargetId: applied.TargetId,
+                WebAppDirectory: webBuilt?.OutputDirectory ?? string.Empty,
+                IndexHtmlPath: webBuilt?.IndexHtmlPath ?? string.Empty,
+                Lint: lintSummary,
+                Verify: webBuilt?.Verify,
                 PlaceholderSpecsUsed: scaffoldRes.Value.PlaceholderSpecsUsed,
                 Warnings: scaffoldRes.Value.Warnings,
-                SignalPath: buildRes.Value.SignalPath);
+                SignalPath: webBuilt?.SignalPath,
+                PackagePath: pkgExported?.PackagePath,
+                PackageWarnings: pkgExported?.Warnings,
+                ExportTarget: command.ExportTarget);
         }
         finally
         {

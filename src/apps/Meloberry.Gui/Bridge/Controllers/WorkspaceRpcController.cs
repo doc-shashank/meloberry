@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Common;
 using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Application.UseCases.Json;
@@ -22,7 +23,7 @@ public sealed class WorkspaceRpcController(
     BatchOperationsHandler batchOperationsHandler,
     GetSchemaHandler getSchemaHandler,
     GetPrimeGuideHandler getPrimeGuideHandler,
-    IActiveWorkspaceDirectory activeWorkspaceDirectory) : IRpcController
+    IMutableWorkingDirectoryProvider activeWorkspaceDirectory) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [

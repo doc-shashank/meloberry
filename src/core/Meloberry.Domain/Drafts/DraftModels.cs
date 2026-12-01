@@ -7,6 +7,8 @@ public enum DraftWorkflowMode { Direct, LiveAgent, ClassicPrompt }
 
 public enum DraftAuthoringFormat { MarkdownDirectory, SingleMarkdown, Json }
 
+public enum DraftExportTarget { WebApp, Mbypkg, Both }
+
 public sealed record DraftSourceAttachment(
     string Name,
     string RelativePath,

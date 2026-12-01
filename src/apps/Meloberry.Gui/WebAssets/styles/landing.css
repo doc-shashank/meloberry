@@ -1,0 +1,173 @@
+/* 4-Workflow Landing Page & View Panel Offsets */
+#view-landing {
+  padding: 24px 28px 32px;
+}
+#view-create,
+#view-edit,
+#view-extractor {
+  padding-top: calc(var(--chrome-offset, 42px) + 12px);
+}
+#view-viewer {
+  padding: 0;
+  overflow: hidden;
+}
+
+.landing-shell {
+  max-width: 980px;
+  min-height: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 24px;
+}
+
+.landing-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+  align-items: center;
+}
+
+.landing-title {
+  margin: 0;
+  font-family: 'Segoe Script', 'Gabriola', 'Brush Script MT', cursive;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(28px, 3.2vw, 38px);
+  line-height: 1.18;
+  color: var(--text);
+}
+
+.landing-sub {
+  margin: 0;
+  max-width: 560px;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.landing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.landing-card {
+  position: relative;
+  text-align: left;
+  padding: 20px 20px 18px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, box-shadow 170ms ease, background 150ms ease;
+}
+
+.landing-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12);
+}
+
+.landing-card.accent-blue:hover {
+  border-color: var(--select);
+}
+
+.landing-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.landing-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.landing-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.landing-card.accent-blue .landing-icon {
+  background: var(--select-soft);
+  color: var(--select);
+}
+
+.landing-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.landing-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.landing-card-title {
+  font-size: 16px;
+  font-weight: 750;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.landing-card-desc {
+  font-size: 12.8px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.landing-card-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.landing-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.landing-card.accent-blue .landing-card-cta {
+  color: var(--select);
+}
+
+.landing-card-cta svg {
+  width: 13px;
+  height: 13px;
+}
+
+@media (max-width: 720px) {
+  .landing-grid {
+    grid-template-columns: 1fr;
+  }
+  #view-landing {
+    padding: 16px 14px 24px;
+  }
+}

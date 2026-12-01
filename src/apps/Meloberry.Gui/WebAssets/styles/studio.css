@@ -1,0 +1,151 @@
+/* Format (Step 2), Organize Toolbar, & Review (Step 4) Styles */
+.spec-icon-wrap { display: inline-flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
+.spec-icon-wrap svg { width: 15px; height: 15px; display: block; }
+
+.mode-group-label { font-size: 11px; color: var(--muted); font-weight: 650; margin-right: 2px; }
+.mode-chip { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-family: inherit; }
+.mode-chip:hover { border-color: var(--select); color: var(--text); }
+.mode-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+
+.org-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Study Notes & Attachments */
+.notes-card, .preview-card { display: flex; flex-direction: column; }
+#promptSourceText { min-height: 155px; }
+.notes-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 8px 10px;
+}
+.notes-disclosure-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+  user-select: none;
+  list-style-position: inside;
+}
+.notes-disclosure[open] .notes-disclosure-summary {
+  color: var(--text);
+}
+
+/* Review Step (Step 4) — Viewport Fit with Zero Outer Scrollbar */
+.review-grid {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+.review-actions-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.review-preview-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.prompt-preview {
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.review-preview-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Direct & AI Handoff Finalize Controls */
+.live-handoff-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: var(--accent-soft);
+  font-size: 12px;
+  color: var(--text);
+}
+.review-preview-card > .card-head,
+.live-handoff-banner {
+  flex: 0 0 auto;
+}
+.direct-readiness-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 6px 4px 2px;
+  scrollbar-gutter: stable;
+}
+.readiness-comp-group {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.readiness-comp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.readiness-spec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  font-size: 12.5px;
+}
+.readiness-spec-row:last-child {
+  border-bottom: none;
+}
+.readiness-spec-row.is-empty {
+  background: color-mix(in srgb, var(--warn) 4%, transparent);
+}
+.readiness-empty-state {
+  padding: 18px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.btn-finalize {
+  font-weight: 750;
+}
+.btn-finalize:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

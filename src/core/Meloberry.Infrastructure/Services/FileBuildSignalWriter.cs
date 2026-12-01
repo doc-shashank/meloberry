@@ -37,6 +37,8 @@ public sealed class FileBuildSignalWriter(
         sb.AppendLine($"workspace_id={SanitizeLineValue(request.WorkspaceId)}");
         sb.AppendLine($"path={SanitizeLineValue(Path.GetFullPath(request.WebOutputDirectory))}");
         sb.AppendLine($"title={SanitizeLineValue(request.Title)}");
+        if (!string.IsNullOrWhiteSpace(request.Source))
+            sb.AppendLine($"source={SanitizeLineValue(request.Source)}");
         sb.AppendLine($"producer={SanitizeLineValue($"{meta.ExecutableName}/{meta.Version}")}");
 
         transactionManager?.BackupFileForRollback(targetPath);

@@ -1,0 +1,171 @@
+import { rpc } from "./rpc.js";
+
+const STORAGE_THEME_KEY = "meloberry.gui.theme";
+const STORAGE_RECENTS_KEY = "meloberry.gui.recentWorkspaces";
+const VALID_THEMES = new Set(["berry", "light", "dark", "paper"]);
+
+function loadSavedTheme() {
+  try {
+    const raw = localStorage.getItem(STORAGE_THEME_KEY);
+    if (raw && VALID_THEMES.has(raw)) return raw;
+  } catch { /* ignore storage restrictions */ }
+  return "berry";
+}
+
+function loadRecentWorkspaces() {
+  try {
+    const raw = localStorage.getItem(STORAGE_RECENTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string" && x.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const appState = {
+  activeView: "landing",
+  theme: loadSavedTheme(),
+  hostVersion: "v0.1.0",
+  hostInfo: null,
+  borderlessChrome: true,
+  activeWorkspaceDir: "",
+  watchedDirectory: "",
+  liveSyncActive: false,
+  melomgAvailable: false,
+  melomgStatus: null,
+  draft: null,
+  activation: null,
+  lastEditPackagePath: "",
+  recentWorkspaces: loadRecentWorkspaces(),
+  notifications: [],
+  activityLog: [],
+  workflowStepper: {
+    visible: false,
+    steps: [],
+    activeStepId: "",
+    badgeText: ""
+  },
+  schemaCatalog: {
+    loaded: false,
+    schemas: [],
+    byTopic: new Map(),
+    icons: {}
+  },
+  isDragging: false,
+  pendingExternalDraft: null,
+  lastPulseIds: new Set()
+};
+
+const listeners = new Set();
+
+export function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function notify(reason = "update") {
+  for (const listener of listeners) {
+    try {
+      listener(appState, reason);
+    } catch (err) {
+      console.error("State subscriber error:", err);
+    }
+  }
+}
+
+export function setState(patch, reason = "update") {
+  Object.assign(appState, patch);
+  notify(reason);
+}
+
+export function setTheme(theme) {
+  const next = VALID_THEMES.has(theme) ? theme : "berry";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem(STORAGE_THEME_KEY, next);
+  } catch { /* ignore */ }
+  setState({ theme: next }, "theme");
+}
+
+export function recordRecentWorkspace(dirPath) {
+  const clean = String(dirPath || "").trim();
+  if (!clean) return;
+  const next = [clean, ...appState.recentWorkspaces.filter((p) => p.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+  try {
+    localStorage.setItem(STORAGE_RECENTS_KEY, JSON.stringify(next));
+  } catch { /* ignore */ }
+  appState.recentWorkspaces = next;
+}
+
+export function addNotification({ title, message, kind = "info", code = "" }) {
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: title || "Notice",
+    message: message || "",
+    kind,
+    code,
+    unread: true,
+    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+  };
+  appState.notifications = [entry, ...appState.notifications].slice(0, 40);
+  notify("notifications");
+}
+
+export function addActivityEntry({ summary, source = "agent", kind = "info" }) {
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    summary: summary || "Workspace updated",
+    source,
+    kind,
+    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+  };
+  appState.activityLog = [entry, ...appState.activityLog].slice(0, 40);
+  notify("activity");
+}
+
+export async function ensureSchemaCatalog() {
+  if (appState.schemaCatalog.loaded) return appState.schemaCatalog;
+
+  const data = await rpc.call("spec.get", {
+    topics: ["@content"],
+    includeIcons: true,
+    includeTemplates: true
+  });
+
+  const schemas = Array.isArray(data?.schemas) ? data.schemas : [];
+  const byTopic = new Map();
+  for (const item of schemas) {
+    if (item?.topic) {
+      byTopic.set(item.topic.toLowerCase(), item);
+    }
+  }
+
+  appState.schemaCatalog = {
+    loaded: true,
+    schemas,
+    byTopic,
+    icons: data?.icons || {}
+  };
+  notify("schema-loaded");
+  return appState.schemaCatalog;
+}
+
+export function getTopicsForComponentKind(kind) {
+  const normalized = String(kind || "").toLowerCase();
+  const targetCategory = normalized === "quiz" ? "question" : "block";
+  return appState.schemaCatalog.schemas.filter(
+    (s) => String(s?.category || "").toLowerCase() === targetCategory
+  );
+}
+
+export function getTopicDefinition(topic) {
+  if (!topic) return null;
+  return appState.schemaCatalog.byTopic.get(String(topic).toLowerCase()) || null;
+}
+
+export function getTopicIconSvg(topic) {
+  if (!topic) return "";
+  const key = String(topic).toLowerCase();
+  const icons = appState.schemaCatalog.icons || {};
+  return icons[key] || icons[topic] || "";
+}

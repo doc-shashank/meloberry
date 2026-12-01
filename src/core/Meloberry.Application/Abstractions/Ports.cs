@@ -272,6 +272,12 @@ public interface IWorkingDirectoryProvider
     bool FileExists(string path);
 }
 
+public interface IMutableWorkingDirectoryProvider : IWorkingDirectoryProvider
+{
+    string ActiveDirectory { get; }
+    Result<string> SetActiveDirectory(string directoryPath);
+}
+
 public interface IIdGenerator
 {
     string NewSessionId();
@@ -374,7 +380,8 @@ public sealed record BuildSignalRequest(
     string StorageDirectory,
     string WebOutputDirectory,
     string Title,
-    string? SignalDirectory = null);
+    string? SignalDirectory = null,
+    string? Source = null);
 
 public sealed record DraftSignalRequest(
     string WorkspacePath,
@@ -391,6 +398,20 @@ public interface IBuildSignalWriter
 
     Task<string> WriteDraftUpdatedSignalAsync(DraftSignalRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(string.Empty);
+}
+
+public sealed record WorkspaceAgentBridgeWriteResult(
+    string ControlBatPath,
+    bool CliResolved,
+    string? CliPath);
+
+public interface IWorkspaceAgentBridgeWriter
+{
+    string? ResolveCliExecutablePath();
+
+    Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(
+        string workspaceDirectory,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IDraftRepository

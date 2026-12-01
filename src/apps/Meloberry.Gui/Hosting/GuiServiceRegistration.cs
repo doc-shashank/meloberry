@@ -33,14 +33,14 @@ public static class GuiServiceRegistration
         {
             if (!string.IsNullOrWhiteSpace(options.AppDataDirectory))
                 infra.AppDataDirectory = Path.GetFullPath(options.AppDataDirectory);
+            if (!string.IsNullOrWhiteSpace(options.MelomgExecutablePath))
+                infra.MelomgExecutablePath = Path.GetFullPath(options.MelomgExecutablePath);
         });
 
-        var workingDirProvider = new GuiWorkingDirectoryProvider(options.InitialWorkspaceDirectory);
-        services.Replace(ServiceDescriptor.Singleton<IWorkingDirectoryProvider>(workingDirProvider));
-        services.AddSingleton<IActiveWorkspaceDirectory>(workingDirProvider);
+        services.AddMutableWorkingDirectory(options.InitialWorkspaceDirectory);
 
         // Decoupled WinRT-free subprocess bridge to standalone melomg.exe (--json)
-        services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, ProcessMelomgAdapter>());
+        services.AddProcessMelomgExtraction();
 
         services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(
             new AssemblyHostMetadataProvider(typeof(GuiServiceRegistration).Assembly, "Meloberry.Gui")));
@@ -48,8 +48,10 @@ public static class GuiServiceRegistration
         services.Replace(ServiceDescriptor.Scoped<IBuildSignalWriter, GuiEventSignalWriter>());
 
         services.AddSingleton<LocalServerSessionStore>();
+        services.AddSingleton<WorkspaceEventBridge>();
         services.AddSingleton<RpcRouter>();
 
+        RegisterController<WorkflowRpcController>(services, WorkflowRpcController.SupportedMethods);
         RegisterController<WorkspaceRpcController>(services, WorkspaceRpcController.SupportedMethods);
         RegisterController<DraftRpcController>(services, DraftRpcController.SupportedMethods);
         RegisterController<BuildRpcController>(services, BuildRpcController.SupportedMethods);

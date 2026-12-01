@@ -7,6 +7,12 @@ public interface IWebMessageTransport
     void PostEvent(string eventName, object? payload);
 }
 
+public interface IAssetPreviewHost
+{
+    string? MapAssetDirectory(string directoryPath);
+    string? BuildAssetUrl(string filePath);
+}
+
 public interface IShellWindowBridge
 {
     void Minimize();
@@ -16,4 +22,5 @@ public interface IShellWindowBridge
     string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory);
     string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory);
     string? ShowFolderDialog(string? title);
+    bool OpenInExplorer(string path);
 }

@@ -5,13 +5,16 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Meloberry.Gui.Bridge;
 
-public sealed class WebViewHost : IWebMessageTransport, IDisposable
+public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisposable
 {
     public const string VirtualHostName = "app.meloberry.local";
+    public const string AssetsVirtualHostName = "assets.meloberry.local";
 
     private readonly SynchronizationContext? _uiSyncContext;
     private readonly string _userDataFolder;
     private readonly string _webAssetsDirectory;
+    private readonly object _assetGate = new();
+    private string? _mappedAssetRoot;
     private CoreWebView2Environment? _environment;
     private CoreWebView2Controller? _controller;
     private CoreWebView2? _webView;
@@ -85,6 +88,89 @@ public sealed class WebViewHost : IWebMessageTransport, IDisposable
         var envelope = new RpcEventEnvelope("event", eventName, payload);
         var json = JsonSerializer.Serialize(envelope, RpcJson.Options);
         PostMessage(json);
+    }
+
+    public string? MapAssetDirectory(string directoryPath)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(directoryPath))
+            return null;
+
+        string fullDir;
+        try
+        {
+            fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath.Trim()));
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (!Directory.Exists(fullDir))
+            return null;
+
+        bool changed;
+        lock (_assetGate)
+        {
+            changed = !string.Equals(_mappedAssetRoot, fullDir, StringComparison.OrdinalIgnoreCase);
+            _mappedAssetRoot = fullDir;
+        }
+
+        if (changed)
+        {
+            InvokeOnUiThread(() =>
+            {
+                if (_disposed || _webView is null) return;
+                _webView.SetVirtualHostNameToFolderMapping(
+                    AssetsVirtualHostName,
+                    fullDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+            });
+        }
+
+        return $"https://{AssetsVirtualHostName}/";
+    }
+
+    public string? BuildAssetUrl(string filePath)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(filePath))
+            return null;
+
+        string fullFile;
+        try
+        {
+            fullFile = Path.GetFullPath(filePath.Trim());
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (!File.Exists(fullFile))
+            return null;
+
+        string? root;
+        lock (_assetGate)
+            root = _mappedAssetRoot;
+
+        if (string.IsNullOrWhiteSpace(root) || !IsPathInsideDirectory(fullFile, root))
+        {
+            var parent = Path.GetDirectoryName(fullFile);
+            if (string.IsNullOrWhiteSpace(parent) || MapAssetDirectory(parent) is null)
+                return null;
+            root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
+        }
+
+        var relative = Path.GetRelativePath(root, fullFile).Replace('\\', '/');
+        var encodedSegments = relative
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.EscapeDataString);
+        return $"https://{AssetsVirtualHostName}/{string.Join('/', encodedSegments)}";
+    }
+
+    private static bool IsPathInsideDirectory(string fullFilePath, string rootDirectory)
+    {
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)) + Path.DirectorySeparatorChar;
+        return fullFilePath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
