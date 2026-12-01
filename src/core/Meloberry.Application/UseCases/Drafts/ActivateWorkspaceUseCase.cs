@@ -157,7 +157,7 @@ public sealed class ActivateWorkspaceHandler(
         _ => "markdownDirectory"
     };
 
-    private static string BuildLiveGuiControlSection(string cliPrefix, string containerWire) =>
+    public static string BuildLiveGuiControlSection(string cliPrefix, string containerWire) =>
         $$"""
         ## 5. Live GUI Control Bridge (`{{cliPrefix}}`)
 

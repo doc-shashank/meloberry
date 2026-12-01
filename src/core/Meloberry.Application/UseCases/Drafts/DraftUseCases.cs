@@ -81,7 +81,8 @@ public sealed record FinalizeDraftCommand(
     DraftExportTarget ExportTarget = DraftExportTarget.WebApp,
     string? PackageOutputPath = null,
     string TargetPlatform = "desktop",
-    bool IncludeLayout = false);
+    bool IncludeLayout = false,
+    string? Source = null);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -715,7 +716,8 @@ public sealed class FinalizeDraftHandler(
                         WorkspaceParentDirectory: fullWs,
                         IncludeAllThemes: command.IncludeAllThemes,
                         EmitSignal: command.EmitSignal,
-                        SignalDirectory: effectiveSignalDir),
+                        SignalDirectory: effectiveSignalDir,
+                        Source: command.Source),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)

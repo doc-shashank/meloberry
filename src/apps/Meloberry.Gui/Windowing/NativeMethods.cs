@@ -6,7 +6,9 @@ internal static unsafe partial class NativeMethods
 {
     internal const uint WM_DESTROY = 0x0002;
     internal const uint WM_SIZE = 0x0005;
+    internal const uint WM_PAINT = 0x000F;
     internal const uint WM_CLOSE = 0x0010;
+    internal const uint WM_ERASEBKGND = 0x0014;
     internal const uint WM_NCCALCSIZE = 0x0083;
     internal const uint WM_NCHITTEST = 0x0084;
     internal const uint WM_NCLBUTTONDOWN = 0x00A1;
@@ -82,6 +84,17 @@ internal static unsafe partial class NativeMethods
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PAINTSTRUCT
+    {
+        public nint Hdc;
+        public int FErase;
+        public RECT RcPaint;
+        public int FRestore;
+        public int FIncUpdate;
+        public fixed byte RgbReserved[32];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -276,6 +289,23 @@ internal static unsafe partial class NativeMethods
     [LibraryImport("user32.dll")]
     internal static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
 
+    [LibraryImport("user32.dll")]
+    internal static partial nint BeginPaint(nint hWnd, out PAINTSTRUCT lpPaint);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool EndPaint(nint hWnd, in PAINTSTRUCT lpPaint);
+
+    [LibraryImport("user32.dll")]
+    internal static partial int FillRect(nint hDC, in RECT lprc, nint hbr);
+
+    [LibraryImport("gdi32.dll")]
+    internal static partial nint CreateSolidBrush(uint crColor);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DeleteObject(nint ho);
+
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int MessageBoxW(nint hWnd, string lpText, string lpCaption, uint uType);
 
@@ -381,10 +411,12 @@ internal static unsafe partial class NativeMethods
         }
 
         var filterStr = NormalizeDialogFilter(filter);
+        var defaultExt = ExtractDefaultExtension(defaultFileName, filter);
         fixed (char* pFile = buffer)
         fixed (char* pFilter = filterStr)
         fixed (char* pTitle = title)
         fixed (char* pInitDir = initialDirectory)
+        fixed (char* pDefExt = defaultExt)
         {
             var ofn = new OPENFILENAMEW
             {
@@ -396,6 +428,7 @@ internal static unsafe partial class NativeMethods
                 NMaxFile = (uint)buffer.Length,
                 LpstrInitialDir = string.IsNullOrWhiteSpace(initialDirectory) ? null : pInitDir,
                 LpstrTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
+                LpstrDefExt = string.IsNullOrWhiteSpace(defaultExt) ? null : pDefExt,
                 Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR
             };
 
@@ -457,5 +490,31 @@ internal static unsafe partial class NativeMethods
         if (!replaced.EndsWith("\0\0", StringComparison.Ordinal))
             replaced = replaced.TrimEnd('\0') + "\0\0";
         return replaced;
+    }
+
+    internal static string? ExtractDefaultExtension(string? defaultFileName, string? filter)
+    {
+        if (!string.IsNullOrWhiteSpace(defaultFileName))
+        {
+            var ext = Path.GetExtension(defaultFileName.Trim()).TrimStart('.');
+            if (!string.IsNullOrWhiteSpace(ext) && ext.IndexOfAny(['*', '?']) < 0)
+                return ext;
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            var parts = filter.Split(['|', '\0'], StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 1; i < parts.Length; i += 2)
+            {
+                foreach (var pattern in parts[i].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var ext = Path.GetExtension(pattern).TrimStart('.');
+                    if (!string.IsNullOrWhiteSpace(ext) && ext.IndexOfAny(['*', '?']) < 0)
+                        return ext;
+                }
+            }
+        }
+
+        return null;
     }
 }

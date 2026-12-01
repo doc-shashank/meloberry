@@ -2,7 +2,7 @@ import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
 
-export function createEditFlowController(containerEl, { onOpenInViewer, onStepperUpdate }) {
+export function createEditFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged }) {
   let stage = "pick";
   let packagePath = "";
   let workingDirectory = "";
@@ -218,6 +218,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
           activation: res.agentsMdPath ? res : null,
           lastEditPackagePath: packagePath
         }, "edit-package-opened");
+        onWorkspaceChanged?.();
 
         addNotification({ title: "Package Loaded", message: packagePath, kind: "ok" });
         toast(`Loaded package (${res.copiedAssetCount || 0} assets copied).`, "ok");
@@ -250,11 +251,12 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
     },
     onWorkspaceSwitched: (isActive = true) => {
       editSession = null;
-      if (!appState.draft && stage !== "pick") {
+      if ((!appState.draft || !appState.lastEditPackagePath) && stage !== "pick") {
         stage = "pick";
       }
       if (isActive) render();
     },
+    onEscape: () => cleanupStage?.onEscape?.() || false,
     onDraftExternalUpdate: () => {
       if (stage === "organize" || stage === "finalize") {
         if (cleanupStage?.onExternalDraftUpdate) {

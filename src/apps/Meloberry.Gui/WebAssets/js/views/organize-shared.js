@@ -61,7 +61,16 @@ export function openInputPromptModal({ title, message, placeholder = "", initial
     field.placeholder = placeholder;
     field.value = initialValue;
 
+    const onWindowKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cleanup(null);
+      }
+    };
+
     const cleanup = (val) => {
+      window.removeEventListener("keydown", onWindowKeyDown, true);
       modal.classList.add("hidden");
       btnOk.onclick = null;
       btnCancel.onclick = null;
@@ -79,10 +88,9 @@ export function openInputPromptModal({ title, message, placeholder = "", initial
       if (e.key === "Enter") {
         e.preventDefault();
         cleanup(field.value.trim() || null);
-      } else if (e.key === "Escape") {
-        cleanup(null);
       }
     };
+    window.addEventListener("keydown", onWindowKeyDown, true);
 
     modal.classList.remove("hidden");
     setTimeout(() => field.focus(), 30);
@@ -109,12 +117,23 @@ export function renderOrganizeView(hostEl, options = {}) {
   let pendingPaintAfterModal = false;
 
   const closePopovers = () => {
-    document.getElementById("addSpecPopover")?.classList.add("hidden");
-    document.getElementById("specInspectorPopover")?.classList.add("hidden");
+    let closedAny = false;
+    const addPop = document.getElementById("addSpecPopover");
+    if (addPop && !addPop.classList.contains("hidden")) {
+      addPop.classList.add("hidden");
+      closedAny = true;
+    }
+    const inspPop = document.getElementById("specInspectorPopover");
+    if (inspPop && !inspPop.classList.contains("hidden")) {
+      inspPop.classList.add("hidden");
+      closedAny = true;
+    }
+    if (presetMenuOpen || addNewMenuOpen) closedAny = true;
     presetMenuOpen = false;
     addNewMenuOpen = false;
     hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
     hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+    return closedAny;
   };
 
   const onDocClick = (e) => {
@@ -204,11 +223,23 @@ export function renderOrganizeView(hostEl, options = {}) {
       if (res?.draft) {
         setState({ draft: res.draft, lastPulseIds: new Set() }, "draft-mutated");
       }
-      if (!disposed) paint();
+      if (!disposed) {
+        if (closeActiveModal) {
+          pendingPaintAfterModal = true;
+        } else {
+          paint();
+        }
+      }
       return true;
     } catch (err) {
       toast(err.message, "error");
-      if (!disposed) paint();
+      if (!disposed) {
+        if (closeActiveModal) {
+          pendingPaintAfterModal = true;
+        } else {
+          paint();
+        }
+      }
       return false;
     }
   };
@@ -229,6 +260,7 @@ export function renderOrganizeView(hostEl, options = {}) {
 
   const openAddSpecPopover = async (anchorBtn, compId, kind) => {
     await ensureSchemaCatalog();
+    if (disposed || !anchorBtn?.isConnected) return;
     const pop = document.getElementById("addSpecPopover");
     if (!pop) return;
     document.getElementById("specInspectorPopover")?.classList.add("hidden");
@@ -563,13 +595,17 @@ export function renderOrganizeView(hostEl, options = {}) {
       });
       if (!name) return;
 
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `preset-${Date.now()}`;
+      const sanitizedComponents = (currentDraft.components || []).map((comp) => ({
+        ...comp,
+        orderedItems: Array.isArray(comp.orderedItems)
+          ? comp.orderedItems.map(({ content, ...rest }) => rest)
+          : comp.orderedItems
+      }));
       const presetObj = {
-        id,
         name,
-        description: currentDraft.description || `${(currentDraft.components || []).length} component(s)`,
+        description: currentDraft.description || `${sanitizedComponents.length} component(s)`,
         container: currentDraft.container || "session",
-        components: currentDraft.components || []
+        components: sanitizedComponents
       };
 
       try {
@@ -670,6 +706,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     }
     paint();
   };
+  cleanup.onEscape = () => closePopovers();
   return cleanup;
 }
 
@@ -683,7 +720,41 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   let currentMode = "rawText";
   let syntaxOpen = false;
   let imagePreviewReqId = 0;
+  let melomgReqId = 0;
+  let saving = false;
   let closed = false;
+
+  const isHigherModalOpen = () => {
+    for (const id of ["inputPromptModal", "settingsModal", "inspectAgentsModal"]) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains("hidden")) return true;
+    }
+    return false;
+  };
+
+  const toWorkspaceRelativeIfInside = (diskPath) => {
+    const cleanFile = String(diskPath || "").trim().replace(/\//g, "\\");
+    const cleanWs = String(appState.activeWorkspaceDir || "").trim().replace(/\//g, "\\").replace(/\\+$/, "");
+    if (!cleanWs || !cleanFile) return null;
+    const prefix = `${cleanWs}\\`;
+    if (cleanFile.toLowerCase().startsWith(prefix.toLowerCase())) {
+      return cleanFile.slice(prefix.length).replace(/\\/g, "/");
+    }
+    return null;
+  };
+
+  const importOrRelativizeWorkspaceFile = async (pickedPath, kind) => {
+    const existingRel = toWorkspaceRelativeIfInside(pickedPath);
+    if (existingRel) return existingRel;
+    if (!appState.activeWorkspaceDir) return pickedPath;
+
+    const added = await rpc.call("workspace.assets.add", {
+      sourceFilePath: pickedPath,
+      targetDirectory: appState.activeWorkspaceDir,
+      kind
+    });
+    return added?.relativeAssetPath || pickedPath;
+  };
 
   const resolvePreviewFilePath = (rawPath) => {
     const trimmed = String(rawPath || "").trim();
@@ -762,6 +833,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   };
 
   const hydrate = () => {
+    melomgReqId++;
     const { comp, specs, idx, spec } = getContext();
     if (!comp || !spec) {
       close();
@@ -851,49 +923,104 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     modal.querySelector("#specMelomgControls").classList.toggle("hidden", !appState.melomgAvailable);
     modal.querySelector("#specMelomgStatus").textContent = appState.melomgAvailable ? "Ready" : "Not detected";
 
+    const melomgDetails = modal.querySelector("#specMelomgDetails");
+    if (melomgDetails) melomgDetails.open = false;
+    const melomgQueryEl = modal.querySelector("#specMelomgQuery");
+    if (melomgQueryEl) melomgQueryEl.value = "";
+    const melomgDpiEl = modal.querySelector("#specMelomgDpi");
+    if (melomgDpiEl) melomgDpiEl.value = "220";
+    const melomgMaskEl = modal.querySelector("#specMelomgMaskAll");
+    if (melomgMaskEl) melomgMaskEl.checked = false;
+    const melomgBtn = modal.querySelector("#btnSpecMelomgExtract");
+    if (melomgBtn) {
+      melomgBtn.disabled = false;
+      melomgBtn.textContent = "Extract";
+    }
+
     clearMelomgPreview();
     syncModePanes();
     void syncImagePreview();
   };
 
+  const setSavingState = (isSaving) => {
+    saving = isSaving;
+    for (const id of ["#btnSaveSpecContent", "#btnClearSpecContent", "#btnSpecModalPrev", "#btnSpecModalNext"]) {
+      const el = modal.querySelector(id);
+      if (el) el.disabled = isSaving;
+    }
+    if (!isSaving) {
+      const { specs, idx } = getContext();
+      const prevBtn = modal.querySelector("#btnSpecModalPrev");
+      const nextBtn = modal.querySelector("#btnSpecModalNext");
+      if (prevBtn) prevBtn.disabled = idx <= 0;
+      if (nextBtn) nextBtn.disabled = idx >= specs.length - 1;
+    }
+  };
+
   const saveCurrent = async () => {
+    if (saving || closed) return false;
     const { spec } = getContext();
-    if (!spec) return false;
-
-    const nextSubtype = modal.querySelector("#specModalSubtype").value.trim();
-    const prevModes = Array.isArray(spec.modes) ? spec.modes : [];
-    const nextModes = Array.from(selectedModes);
-    const modesChanged = prevModes.length !== nextModes.length || prevModes.some((m, i) => m !== nextModes[i]);
-
-    if (nextSubtype !== (spec.subtype || "") || modesChanged) {
-      const updated = await mutate({
-        op: "update-spec",
-        componentId: activeCompId,
-        specId: activeSpecId,
-        subtype: nextSubtype,
-        modes: nextModes
-      });
-      if (!updated) return false;
+    if (!spec) {
+      toast("This spec was removed externally.", "warn");
+      close();
+      return false;
     }
 
-    return await mutate({
-      op: "set-content",
-      componentId: activeCompId,
-      specId: activeSpecId,
-      contentMode: currentMode,
-      rawText: currentMode === "rawText" ? modal.querySelector("#specContentRawInput").value : undefined,
-      markdownFilePath: currentMode === "markdownFile" ? modal.querySelector("#specContentFilePath").value.trim() : undefined,
-      imagePath: currentMode === "imageFile" ? modal.querySelector("#specContentImagePath").value.trim() : undefined,
-      caption: currentMode === "imageFile" ? modal.querySelector("#specContentImageCaption").value.trim() : undefined,
-      altText: currentMode === "imageFile" ? modal.querySelector("#specContentImageAlt").value.trim() : undefined
-    });
+    setSavingState(true);
+    try {
+      const nextSubtype = modal.querySelector("#specModalSubtype").value.trim();
+      const prevModes = Array.isArray(spec.modes) ? spec.modes : [];
+      const nextModes = Array.from(selectedModes);
+      const modesChanged = prevModes.length !== nextModes.length || prevModes.some((m, i) => m !== nextModes[i]);
+
+      if (nextSubtype !== (spec.subtype || "") || modesChanged) {
+        const updated = await mutate({
+          op: "update-spec",
+          componentId: activeCompId,
+          specId: activeSpecId,
+          subtype: nextSubtype,
+          modes: nextModes
+        });
+        if (!updated) return false;
+      }
+
+      const rawText = modal.querySelector("#specContentRawInput").value;
+      const mdPath = modal.querySelector("#specContentFilePath").value.trim();
+      const imgPath = modal.querySelector("#specContentImagePath").value.trim();
+      const caption = modal.querySelector("#specContentImageCaption").value.trim();
+      const altText = modal.querySelector("#specContentImageAlt").value.trim();
+
+      let effectiveMode = currentMode;
+      if (effectiveMode === "imageFile" && !imgPath) {
+        effectiveMode = "none";
+      } else if (effectiveMode === "markdownFile" && !mdPath) {
+        effectiveMode = "none";
+      }
+
+      return await mutate({
+        op: "set-content",
+        componentId: activeCompId,
+        specId: activeSpecId,
+        contentMode: effectiveMode,
+        rawText: effectiveMode === "rawText" ? rawText : undefined,
+        markdownFilePath: effectiveMode === "markdownFile" ? mdPath : undefined,
+        imagePath: effectiveMode === "imageFile" ? imgPath : undefined,
+        caption: effectiveMode === "imageFile" ? caption : undefined,
+        altText: effectiveMode === "imageFile" ? altText : undefined
+      });
+    } finally {
+      if (!closed) setSavingState(false);
+      else saving = false;
+    }
   };
 
   const onKeyDown = async (e) => {
+    if (isHigherModalOpen()) return;
     if (e.key === "Escape") {
       close();
     } else if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault();
+      if (saving) return;
       const ok = await saveCurrent();
       if (!ok || closed) return;
       const { specs, idx } = getContext();
@@ -911,6 +1038,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     closed = true;
     window.removeEventListener("keydown", onKeyDown);
     imagePreviewReqId++;
+    melomgReqId++;
     clearMelomgPreview();
     modal.classList.add("hidden");
     onClosed?.();
@@ -964,12 +1092,16 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   };
 
   modal.querySelector("#btnPickSpecMdFile").onclick = async () => {
+    const targetSpecId = activeSpecId;
     try {
       const res = await rpc.call("shell.dialog.openFile", {
         title: "Select Markdown File",
         filter: "Markdown (*.md)|*.md|All Files (*.*)|*.*"
       });
-      if (res?.path) modal.querySelector("#specContentFilePath").value = res.path;
+      if (closed || activeSpecId !== targetSpecId || !res?.path) return;
+      const finalPath = await importOrRelativizeWorkspaceFile(res.path, "markdown");
+      if (closed || activeSpecId !== targetSpecId) return;
+      modal.querySelector("#specContentFilePath").value = finalPath;
     } catch (err) {
       toast(err.message, "error");
     }
@@ -980,15 +1112,17 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   };
 
   modal.querySelector("#btnPickSpecImageFile").onclick = async () => {
+    const targetSpecId = activeSpecId;
     try {
       const res = await rpc.call("shell.dialog.openFile", {
         title: "Select Image",
         filter: "Images (*.png;*.jpg;*.jpeg;*.webp;*.svg)|*.png;*.jpg;*.jpeg;*.webp;*.svg|All Files (*.*)|*.*"
       });
-      if (res?.path) {
-        modal.querySelector("#specContentImagePath").value = res.path;
-        void syncImagePreview();
-      }
+      if (closed || activeSpecId !== targetSpecId || !res?.path) return;
+      const finalPath = await importOrRelativizeWorkspaceFile(res.path, "image");
+      if (closed || activeSpecId !== targetSpecId) return;
+      modal.querySelector("#specContentImagePath").value = finalPath;
+      void syncImagePreview();
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1020,11 +1154,14 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       toast("Choose a PDF file first.", "warn");
       return;
     }
+    const reqId = ++melomgReqId;
+    const targetSpecId = activeSpecId;
     const btn = modal.querySelector("#btnSpecMelomgExtract");
     btn.disabled = true;
     btn.textContent = "Extracting...";
     try {
       const ingest = await rpc.call("melomg.pdf.ingest", { pdfPath });
+      if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
       const outDir = appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\assets` : undefined;
       const extracted = await rpc.call("melomg.pdf.extract", {
         target: ingest?.documentId || pdfPath,
@@ -1034,15 +1171,18 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         dpi,
         obfuscateAllLabels: maskAll
       });
+      if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
       const first = Array.isArray(extracted) ? extracted[0] : null;
       if (first?.imagePath) {
-        modal.querySelector("#specContentImagePath").value = first.imagePath;
+        const attachedPath = toWorkspaceRelativeIfInside(first.imagePath) || first.imagePath;
+        modal.querySelector("#specContentImagePath").value = attachedPath;
         void syncImagePreview();
         const mapped = await rpc.call("shell.assets.map", { filePath: first.imagePath });
+        if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
         if (mapped?.url) {
           modal.querySelector("#specMelomgPreviewWrap").classList.remove("hidden");
           modal.querySelector("#specMelomgPreviewImg").src = mapped.url;
-          modal.querySelector("#specMelomgPreviewPath").textContent = first.imagePath;
+          modal.querySelector("#specMelomgPreviewPath").textContent = attachedPath;
           modal.querySelector("#specMelomgPreviewMeta").textContent = `${first.figureNumber || first.figureId || "Figure"}`;
         }
         toast("Figure extracted and attached.", "ok");
@@ -1050,26 +1190,32 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         toast("No figures matched the query.", "warn");
       }
     } catch (err) {
-      toast(err.message, "error");
+      if (!closed && reqId === melomgReqId && activeSpecId === targetSpecId) {
+        toast(err.message, "error");
+      }
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Extract";
+      if (!closed && reqId === melomgReqId) {
+        btn.disabled = false;
+        btn.textContent = "Extract";
+      }
     }
   };
 
   modal.querySelector("#btnClearSpecContent").onclick = async () => {
+    if (saving) return;
     const prevMode = currentMode;
     currentMode = "none";
     const ok = await saveCurrent();
     if (ok) {
       close();
-    } else {
+    } else if (!closed) {
       currentMode = prevMode;
       syncModePanes();
     }
   };
 
   modal.querySelector("#btnSaveSpecContent").onclick = async () => {
+    if (saving) return;
     const ok = await saveCurrent();
     if (ok) close();
   };
@@ -1166,7 +1312,8 @@ export function renderFinalizeView(hostEl, options = {}) {
       const container = appState.draft?.container || "session";
       const res = await rpc.call("prime.generate", {
         container,
-        format: aiMode === "live" ? "agents-md" : "card",
+        format: "prompt",
+        mode: aiMode === "live" ? "liveAgent" : "classicPrompt",
         cliPrefix: aiMode === "live" ? ".\\mby-pc.bat" : "mby",
         workspacePath: appState.activeWorkspaceDir || undefined,
         wrapperShim: aiMode === "live",
@@ -1474,12 +1621,13 @@ export function renderFinalizeView(hostEl, options = {}) {
       try {
         const saved = await rpc.call("prime.generate", {
           container: appState.draft?.container || "session",
-          format: aiMode === "live" ? "agents-md" : "card",
+          format: "prompt",
+          mode: aiMode === "live" ? "liveAgent" : "classicPrompt",
           cliPrefix: aiMode === "live" ? ".\\mby-pc.bat" : "mby",
           workspacePath: appState.activeWorkspaceDir || undefined,
           outputFilePath: appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\HANDOFF.md` : "HANDOFF.md",
           wrapperShim: aiMode === "live",
-          plainText: true
+          plainText: false
         });
         toast(`Saved ${saved?.writtenPath || "HANDOFF.md"}.`, "ok");
       } catch (err) {

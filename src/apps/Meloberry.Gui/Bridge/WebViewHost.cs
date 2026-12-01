@@ -23,7 +23,9 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
     private CoreWebView2Environment? _environment;
     private CoreWebView2Controller? _controller;
     private CoreWebView2? _webView;
-    private bool _disposed;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public event Action<string>? MessageReceived;
     public event Action? NavigationCompleted;
@@ -44,7 +46,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public async Task InitializeAsync(nint parentHwnd, int initialWidth, int initialHeight, int initialInset = 0)
     {
-        if (_disposed) return;
+        if (IsDisposed) return;
 
         Directory.CreateDirectory(_userDataFolder);
         Directory.CreateDirectory(_webAssetsDirectory);
@@ -53,11 +55,11 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
             browserExecutableFolder: null,
             userDataFolder: _userDataFolder);
 
-        if (_disposed) return;
+        if (IsDisposed) return;
         _environment = environment;
 
         var controller = await _environment.CreateCoreWebView2ControllerAsync(parentHwnd);
-        if (_disposed)
+        if (IsDisposed)
         {
             controller.Close();
             return;
@@ -91,7 +93,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public void Resize(int width, int height, int inset = 0)
     {
-        if (_controller is null || _disposed) return;
+        if (_controller is null || IsDisposed) return;
         _controller.Bounds = ComputeBounds(width, height, inset);
     }
 
@@ -108,10 +110,10 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public void PostMessage(string json)
     {
-        if (_disposed) return;
+        if (IsDisposed) return;
         InvokeOnUiThread(() =>
         {
-            if (_disposed || _webView is null) return;
+            if (IsDisposed || _webView is null) return;
             _webView.PostWebMessageAsJson(json);
         });
     }
@@ -125,7 +127,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public string? MapAssetDirectory(string directoryPath)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(directoryPath))
+        if (IsDisposed || string.IsNullOrWhiteSpace(directoryPath))
             return null;
 
         string fullDir;
@@ -144,7 +146,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         bool mapped = false;
         InvokeOnUiThreadSync(() =>
         {
-            if (_disposed || _webView is null) return;
+            if (IsDisposed || _webView is null) return;
 
             bool needsMapping;
             lock (_assetGate)
@@ -172,7 +174,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public string? BuildAssetUrl(string filePath)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(filePath))
+        if (IsDisposed || string.IsNullOrWhiteSpace(filePath))
             return null;
 
         string fullFile;
@@ -190,11 +192,14 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
         // Serve individual asset previews through a hash-keyed WebResourceRequested route so
         // previewing files across multiple directories never clobbers an existing virtual-host root
-        // and never races with SetVirtualHostNameToFolderMapping.
+        // and never races with SetVirtualHostNameToFolderMapping. Append a file version query
+        // parameter so in-place overwrites bypass Blink's in-memory image cache.
         var token = ComputeAssetToken(fullFile);
         _registeredAssetFiles[token] = fullFile;
         var fileName = Path.GetFileName(fullFile);
-        return $"https://{AssetsVirtualHostName}{AssetFileRoutePrefix}{token}/{Uri.EscapeDataString(fileName)}";
+        var info = new FileInfo(fullFile);
+        var version = $"{info.LastWriteTimeUtc.Ticks}-{info.Length}";
+        return $"https://{AssetsVirtualHostName}{AssetFileRoutePrefix}{token}/{Uri.EscapeDataString(fileName)}?v={version}";
     }
 
     internal static bool IsPathInsideDirectory(string fullFilePath, string rootDirectory)
@@ -227,7 +232,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     private void OnAssetWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
-        if (_disposed || _environment is null)
+        if (IsDisposed || _environment is null)
             return;
 
         if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
@@ -290,7 +295,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (_disposed)
+        if (IsDisposed)
             return;
 
         var raw = e.WebMessageAsJson;
@@ -306,7 +311,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         {
             _uiSyncContext.Post(_ =>
             {
-                if (!_disposed)
+                if (!IsDisposed)
                     MessageReceived?.Invoke(raw);
             }, null);
         }
@@ -413,8 +418,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _registeredAssetFiles.Clear();
         if (_webView is not null)
         {

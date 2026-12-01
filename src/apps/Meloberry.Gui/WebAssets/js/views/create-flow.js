@@ -8,12 +8,13 @@ const CONTAINERS = [
   { id: "standaloneQuiz", name: "Quiz", desc: "Standalone practice quiz with interactive question formats." }
 ];
 
-export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate }) {
+export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged }) {
   let stage = "setup";
   let selectedContainer = "session";
   let dirInput = "";
   let titleInput = "";
   let descInput = "";
+  let inputsSynced = false;
   let busy = false;
   let active = false;
   let renderToken = 0;
@@ -21,9 +22,20 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
   const syncContainerFromDraft = () => {
     const raw = String(appState.draft?.container || "").trim();
-    if (!raw) return;
+    if (!raw) {
+      selectedContainer = "session";
+      return;
+    }
     const match = CONTAINERS.find((c) => c.id.toLowerCase() === raw.toLowerCase());
-    if (match) selectedContainer = match.id;
+    selectedContainer = match ? match.id : "session";
+  };
+
+  const syncInputsFromState = () => {
+    dirInput = appState.activeWorkspaceDir || "";
+    titleInput = appState.draft?.title || "";
+    descInput = appState.draft?.description || "";
+    syncContainerFromDraft();
+    inputsSynced = true;
   };
 
   const getStepper = () => {
@@ -68,8 +80,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   };
 
   const renderSetup = (host) => {
+    if (!inputsSynced) syncInputsFromState();
     const act = appState.activation;
-    const currentDir = dirInput || appState.activeWorkspaceDir || "";
     host.innerHTML = `
       <div class="setup-grid">
         <header class="step-hero">
@@ -82,17 +94,17 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
             <h3>1. Project Directory &amp; Metadata</h3>
           </div>
           <div class="row gap-8">
-            <input class="input" style="flex:1 1 auto" type="text" id="setup-dir" value="${esc(currentDir)}" placeholder="Choose a project directory..." />
+            <input class="input" style="flex:1 1 auto" type="text" id="setup-dir" value="${esc(dirInput)}" placeholder="Choose a project directory..." />
             <button class="btn btn-h30 btn-ghost" type="button" id="setup-browse">Browse Folder</button>
           </div>
           <div class="form-grid mt-8">
             <label class="field">
               <span>Project Title (optional)</span>
-              <input class="input" type="text" id="setup-title" value="${esc(titleInput || appState.draft?.title || "")}" placeholder="e.g. Cardiac Physiology" />
+              <input class="input" type="text" id="setup-title" value="${esc(titleInput)}" placeholder="e.g. Cardiac Physiology" />
             </label>
             <label class="field">
               <span>Description (optional)</span>
-              <input class="input" type="text" id="setup-desc" value="${esc(descInput || appState.draft?.description || "")}" placeholder="Short study overview" />
+              <input class="input" type="text" id="setup-desc" value="${esc(descInput)}" placeholder="Short study overview" />
             </label>
           </div>
         </section>
@@ -168,8 +180,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               nextDraft = null;
             }
 
-            titleInput = "";
-            descInput = "";
+            titleInput = nextDraft?.title || "";
+            descInput = nextDraft?.description || "";
+            inputsSynced = true;
             setState({
               activeWorkspaceDir: nextDir,
               watchedDirectory: dirRes?.watchedDirectory || "",
@@ -181,6 +194,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               lastPulseIds: new Set()
             }, "dir-picked");
             syncContainerFromDraft();
+            onWorkspaceChanged?.();
             if (active && token === renderToken) render();
           } else {
             const dirEl = host.querySelector("#setup-dir");
@@ -221,11 +235,14 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         const res = await rpc.call("workflow.activate", {
           workspacePath: dir,
           container: selectedContainer,
-          title: titleInput || undefined,
-          description: descInput || undefined
+          title: titleInput,
+          description: descInput
         });
 
         dirInput = res.workspacePath || dir;
+        titleInput = res.draft?.title || "";
+        descInput = res.draft?.description || "";
+        inputsSynced = true;
         recordRecentWorkspace(res.workspacePath);
         setState({
           activeWorkspaceDir: res.workspacePath,
@@ -235,6 +252,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           activation: res,
           lastEditPackagePath: ""
         }, "workflow-activated");
+        onWorkspaceChanged?.();
 
         addNotification({ title: "Workspace Activated", message: res.workspacePath, kind: "ok" });
         toast("Project activated with live sync.", "ok");
@@ -265,15 +283,13 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       cleanupStage = null;
     },
     onWorkspaceSwitched: (isActive = true) => {
-      dirInput = appState.activeWorkspaceDir || "";
-      titleInput = "";
-      descInput = "";
-      syncContainerFromDraft();
+      syncInputsFromState();
       if (!appState.draft && stage !== "setup") {
         stage = "setup";
       }
       if (isActive) render();
     },
+    onEscape: () => cleanupStage?.onEscape?.() || false,
     onDraftExternalUpdate: () => {
       if (stage === "organize" || stage === "finalize") {
         if (cleanupStage?.onExternalDraftUpdate) {

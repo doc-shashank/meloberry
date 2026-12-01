@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Common;
 using Meloberry.Application.UseCases.Diagnostics;
+using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Json;
 using Meloberry.Application.UseCases.Quizzes;
 using Meloberry.Domain.Common;
@@ -43,6 +44,7 @@ public sealed class WorkspaceRpcController(
         "workspace.batch",
         "spec.get",
         "prime.generate",
+        "workspace.agents.read",
         "workspace.directory.get",
         "workspace.directory.set"
     ];
@@ -233,6 +235,60 @@ public sealed class WorkspaceRpcController(
                     WrapperShim: RpcParams.GetBool(parameters, "wrapperShim"),
                     PlainText: RpcParams.GetBool(parameters, "plainText"));
                 return RpcParams.Box(await getPrimeGuideHandler.HandleAsync(query, cancellationToken));
+            }
+
+            case "workspace.agents.read":
+            {
+                var wsDir = RpcParams.GetString(parameters, "workspacePath")
+                    ?? activeWorkspaceDirectory.ActiveDirectory;
+                if (!string.IsNullOrWhiteSpace(wsDir))
+                {
+                    try
+                    {
+                        var fullWs = Path.GetFullPath(wsDir.Trim());
+                        var agentsPath = Path.Combine(fullWs, "AGENTS.md");
+                        if (File.Exists(agentsPath))
+                        {
+                            var content = await File.ReadAllTextAsync(agentsPath, cancellationToken);
+                            return Result<object?>.Success(new
+                            {
+                                exists = true,
+                                path = agentsPath,
+                                content
+                            });
+                        }
+                    }
+                    catch
+                    {
+                        // Fall back to regenerated preview below.
+                    }
+                }
+
+                var container = RpcParams.GetString(parameters, "container") ?? "session";
+                var containerWire = container.Trim().ToLowerInvariant() switch
+                {
+                    "standalonearticle" or "standalone-article" or "standalone_article" or "article" => "article",
+                    "standalonequiz" or "standalone-quiz" or "standalone_quiz" or "quiz" => "quiz",
+                    _ => "session"
+                };
+                var cliPrefix = RpcParams.GetString(parameters, "cliPrefix") ?? ".\\mby-pc.bat";
+                var fallback = await getPrimeGuideHandler.HandleAsync(
+                    new GetPrimeGuideQuery(
+                        Container: containerWire,
+                        Format: "agents-md",
+                        CliPrefix: cliPrefix,
+                        WorkspacePath: wsDir,
+                        WrapperShim: true,
+                        ExtraSections: [ActivateWorkspaceHandler.BuildLiveGuiControlSection(cliPrefix, containerWire)]),
+                    cancellationToken);
+                if (!fallback.IsSuccess) return fallback.Error!;
+
+                return Result<object?>.Success(new
+                {
+                    exists = false,
+                    path = string.IsNullOrWhiteSpace(wsDir) ? null : Path.Combine(wsDir, "AGENTS.md"),
+                    content = fallback.Value.Guide
+                });
             }
 
             case "workspace.directory.get":
