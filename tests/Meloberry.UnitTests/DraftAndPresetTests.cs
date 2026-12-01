@@ -7,6 +7,8 @@ using Meloberry.Domain.Common;
 using Meloberry.Domain.Drafts;
 using Meloberry.Domain.Presets;
 using Meloberry.Domain.Scaffolding;
+using Meloberry.Infrastructure;
+using Meloberry.Infrastructure.Services;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -488,5 +490,94 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var finalized = await finalizeDraft.HandleAsync(new FinalizeDraftCommand(WorkspacePath: ws, StaticVerifyOnly: true));
         Assert.True(finalized.IsSuccess, finalized.Error?.Description);
+    }
+
+    [Fact]
+    public void DraftEnumParser_ValidatesAllDraftEnumsStrictly()
+    {
+        Assert.True(DraftEnumParser.ParseOptionalContainer(null).IsSuccess);
+        Assert.Null(DraftEnumParser.ParseOptionalContainer(" ").Value);
+
+        var cOk = DraftEnumParser.ParseOptionalContainer("standalone-article");
+        Assert.True(cOk.IsSuccess);
+        Assert.Equal(BlueprintContainerKind.StandaloneArticle, cOk.Value);
+
+        var cBad = DraftEnumParser.ParseOptionalContainer("folder");
+        Assert.False(cBad.IsSuccess);
+        Assert.Equal(ErrorType.Validation, cBad.Error!.Type);
+        Assert.Equal("Draft.InvalidEnumValue", cBad.Error.Code);
+
+        var kOk = DraftEnumParser.ParseOptionalComponentKind("quiz");
+        Assert.True(kOk.IsSuccess);
+        Assert.Equal(BlueprintComponentKind.Quiz, kOk.Value);
+        Assert.False(DraftEnumParser.ParseOptionalComponentKind("deck").IsSuccess);
+
+        var mOk = DraftEnumParser.ParseOptionalContentMode("markdown-file");
+        Assert.True(mOk.IsSuccess);
+        Assert.Equal(BlueprintContentMode.MarkdownFile, mOk.Value);
+        Assert.False(DraftEnumParser.ParseOptionalContentMode("audio").IsSuccess);
+
+        var fOk = DraftEnumParser.ParseOptionalAuthoringFormat("single-markdown");
+        Assert.True(fOk.IsSuccess);
+        Assert.Equal(DraftAuthoringFormat.SingleMarkdown, fOk.Value);
+        Assert.False(DraftEnumParser.ParseOptionalAuthoringFormat("yaml").IsSuccess);
+
+        var wOk = DraftEnumParser.ParseOptionalWorkflowMode("live_agent");
+        Assert.True(wOk.IsSuccess);
+        Assert.Equal(DraftWorkflowMode.LiveAgent, wOk.Value);
+
+        var wBad = DraftEnumParser.ParseOptionalWorkflowMode("AgentAssisted");
+        Assert.False(wBad.IsSuccess);
+        Assert.Equal(ErrorType.Validation, wBad.Error!.Type);
+        Assert.Equal("Draft.InvalidEnumValue", wBad.Error.Code);
+    }
+
+    [Fact]
+    public void MutableWorkingDirectoryProvider_ValidatesAndUpdatesActiveDirectory()
+    {
+        var initial = _fx.SubDir("initial_ws");
+        var next = _fx.SubDir("next_ws");
+        var provider = new MutableWorkingDirectoryProvider(initial);
+
+        Assert.Equal(Path.GetFullPath(initial), provider.ActiveDirectory);
+        Assert.Equal(Path.GetFullPath(initial), provider.GetCurrentDirectory());
+
+        var bad = provider.SetActiveDirectory(Path.Combine(_fx.TempRoot, "does_not_exist"));
+        Assert.False(bad.IsSuccess);
+        Assert.Equal(ErrorType.Validation, bad.Error!.Type);
+        Assert.Equal(Path.GetFullPath(initial), provider.ActiveDirectory);
+
+        var ok = provider.SetActiveDirectory(next);
+        Assert.True(ok.IsSuccess);
+        Assert.Equal(Path.GetFullPath(next), provider.ActiveDirectory);
+        Assert.Equal(Path.Combine(Path.GetFullPath(next), "assets", "fig.png"), provider.NormalizeDirectoryPath("assets/fig.png"));
+    }
+
+    [Fact]
+    public void ProcessMelomgAdapter_ResolvesSiblingInnoSetupInstallPath()
+    {
+        var installRoot = _fx.SubDir("MeloberryInstall");
+        var guiDir = Directory.CreateDirectory(Path.Combine(installRoot, "GUI")).FullName;
+        var melomgDir = Directory.CreateDirectory(Path.Combine(installRoot, "MELOMG")).FullName;
+        var siblingExe = Path.Combine(melomgDir, "melomg.exe");
+        File.WriteAllText(siblingExe, string.Empty);
+
+        var resolved = ProcessMelomgAdapter.ResolveExecutablePath(
+            configuredPath: null,
+            baseDirectory: guiDir,
+            envExecutable: null,
+            pathVariable: null);
+
+        Assert.Equal(Path.GetFullPath(siblingExe), resolved);
+
+        var customExe = Path.Combine(_fx.SubDir("custom_melomg"), "melomg.exe");
+        File.WriteAllText(customExe, string.Empty);
+        var configuredResolved = ProcessMelomgAdapter.ResolveExecutablePath(
+            configuredPath: customExe,
+            baseDirectory: guiDir,
+            envExecutable: null,
+            pathVariable: null);
+
+        Assert.Equal(Path.GetFullPath(customExe), configuredResolved);
     }
 }

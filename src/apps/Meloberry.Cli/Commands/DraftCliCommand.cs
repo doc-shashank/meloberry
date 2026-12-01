@@ -162,7 +162,7 @@ public sealed class DraftCliCommand : CliCommand
             if (context.NamedOptions.ContainsKey("container"))
             {
                 var raw = context.GetOptionValue("container") ?? string.Empty;
-                if (!TryParseContainer(raw, out var parsed))
+                if (!DraftEnumParser.TryParseContainer(raw, out var parsed))
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --container '{raw}'. Use 'session', 'standaloneArticle', or 'standaloneQuiz'.", context.GlobalOptions.Json);
                 container = parsed;
             }
@@ -171,7 +171,7 @@ public sealed class DraftCliCommand : CliCommand
             var rawFmt = context.GetOptionValue("authoring-format") ?? context.GetOptionValue("format");
             if (rawFmt is not null)
             {
-                if (!TryParseAuthoringFormat(rawFmt, out var parsedFmt))
+                if (!DraftEnumParser.TryParseAuthoringFormat(rawFmt, out var parsedFmt))
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid authoring format '{rawFmt}'. Use 'markdownDirectory', 'singleMarkdown', or 'json'.", context.GlobalOptions.Json);
                 authoringFormat = parsedFmt;
             }
@@ -180,7 +180,7 @@ public sealed class DraftCliCommand : CliCommand
             if (context.NamedOptions.ContainsKey("mode"))
             {
                 var rawMode = context.GetOptionValue("mode") ?? string.Empty;
-                if (!TryParseWorkflowMode(rawMode, out var parsedMode))
+                if (!DraftEnumParser.TryParseWorkflowMode(rawMode, out var parsedMode))
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --mode '{rawMode}'. Use 'direct', 'liveAgent', or 'classicPrompt'.", context.GlobalOptions.Json);
                 workflowMode = parsedMode;
             }
@@ -245,11 +245,8 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count < 3)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp add <article|quiz> [--title \"...\"]", context.GlobalOptions.Json);
 
-                    var rawKind = context.PositionalArgs[2].Trim().ToLowerInvariant();
-                    BlueprintComponentKind kind;
-                    if (rawKind == "article") kind = BlueprintComponentKind.Article;
-                    else if (rawKind == "quiz") kind = BlueprintComponentKind.Quiz;
-                    else return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid component kind '{context.PositionalArgs[2]}'. Use 'article' or 'quiz'.", context.GlobalOptions.Json);
+                    if (!DraftEnumParser.TryParseComponentKind(context.PositionalArgs[2], out var kind))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid component kind '{context.PositionalArgs[2]}'. Use 'article' or 'quiz'.", context.GlobalOptions.Json);
 
                     var title = context.GetOptionValue("title") ?? (context.PositionalArgs.Count >= 4 ? context.PositionalArgs[3] : null);
                     return await CliCommandHelpers.FinishAsync(
@@ -577,63 +574,6 @@ public sealed class DraftCliCommand : CliCommand
                 }
             }
             return result;
-        }
-
-        private static bool TryParseContainer(string raw, out BlueprintContainerKind kind)
-        {
-            switch (raw.Trim().ToLowerInvariant())
-            {
-                case "session":
-                    kind = BlueprintContainerKind.Session;
-                    return true;
-                case "article" or "standalonearticle" or "standalone-article":
-                    kind = BlueprintContainerKind.StandaloneArticle;
-                    return true;
-                case "quiz" or "standalonequiz" or "standalone-quiz":
-                    kind = BlueprintContainerKind.StandaloneQuiz;
-                    return true;
-                default:
-                    kind = BlueprintContainerKind.Session;
-                    return false;
-            }
-        }
-
-        private static bool TryParseAuthoringFormat(string raw, out DraftAuthoringFormat fmt)
-        {
-            switch (raw.Trim().ToLowerInvariant())
-            {
-                case "markdowndirectory" or "markdown-directory" or "md" or "dir":
-                    fmt = DraftAuthoringFormat.MarkdownDirectory;
-                    return true;
-                case "singlemarkdown" or "single-markdown" or "single":
-                    fmt = DraftAuthoringFormat.SingleMarkdown;
-                    return true;
-                case "json":
-                    fmt = DraftAuthoringFormat.Json;
-                    return true;
-                default:
-                    fmt = DraftAuthoringFormat.MarkdownDirectory;
-                    return false;
-            }
-        }
-
-        private static bool TryParseWorkflowMode(string raw, out DraftWorkflowMode mode)
-        {
-            switch (raw.Trim().ToLowerInvariant())
-            {
-                case "direct":
-                    mode = DraftWorkflowMode.Direct;
-                    return true;
-                case "live" or "liveagent" or "live-agent" or "live_agent":
-                    mode = DraftWorkflowMode.LiveAgent;
-                    return true;
-                case "classic" or "classicprompt" or "classic-prompt" or "classic_prompt":
-                    mode = DraftWorkflowMode.ClassicPrompt;
-                    return true;
-                default:
-                    mode = DraftWorkflowMode.Direct;
-                    return false;
-            }
         }
 
         private static string FormatGetDraft(GetDraftResponse res)

@@ -2,8 +2,6 @@ using System.Text.Json;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Presets;
 using Meloberry.Domain.Common;
-using Meloberry.Domain.Drafts;
-using Meloberry.Domain.Scaffolding;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -60,6 +58,21 @@ public sealed class DraftRpcController(
                 var op = RpcParams.GetString(parameters, "op");
                 if (string.IsNullOrWhiteSpace(op)) return RpcParams.MissingParam("op");
 
+                var containerRes = DraftEnumParser.ParseOptionalContainer(RpcParams.GetString(parameters, "container"));
+                if (!containerRes.IsSuccess) return containerRes.Error!;
+
+                var authoringFormatRes = DraftEnumParser.ParseOptionalAuthoringFormat(RpcParams.GetString(parameters, "authoringFormat"));
+                if (!authoringFormatRes.IsSuccess) return authoringFormatRes.Error!;
+
+                var workflowModeRes = DraftEnumParser.ParseOptionalWorkflowMode(RpcParams.GetString(parameters, "workflowMode"));
+                if (!workflowModeRes.IsSuccess) return workflowModeRes.Error!;
+
+                var componentKindRes = DraftEnumParser.ParseOptionalComponentKind(RpcParams.GetString(parameters, "componentKind"));
+                if (!componentKindRes.IsSuccess) return componentKindRes.Error!;
+
+                var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
+                if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
+
                 var command = new MutateDraftCommand(
                     Op: op,
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
@@ -67,14 +80,14 @@ public sealed class DraftRpcController(
                     HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
-                    Container: ParseEnum<BlueprintContainerKind>(RpcParams.GetString(parameters, "container")),
-                    AuthoringFormat: ParseEnum<DraftAuthoringFormat>(RpcParams.GetString(parameters, "authoringFormat")),
-                    WorkflowMode: ParseEnum<DraftWorkflowMode>(RpcParams.GetString(parameters, "workflowMode")),
+                    Container: containerRes.Value,
+                    AuthoringFormat: authoringFormatRes.Value,
+                    WorkflowMode: workflowModeRes.Value,
                     UseMelomgForPdfs: RpcParams.GetNullableBool(parameters, "useMelomgForPdfs"),
                     AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),
                     SourceText: RpcParams.GetString(parameters, "sourceText"),
                     HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _),
-                    ComponentKind: ParseEnum<BlueprintComponentKind>(RpcParams.GetString(parameters, "componentKind")),
+                    ComponentKind: componentKindRes.Value,
                     ComponentId: RpcParams.GetString(parameters, "componentId"),
                     TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"),
                     TargetIndex: RpcParams.GetNullableInt(parameters, "targetIndex"),
@@ -87,7 +100,7 @@ public sealed class DraftRpcController(
                     HasNotes: RpcParams.TryGetProperty(parameters, "notes", out _),
                     Modes: RpcParams.GetStringList(parameters, "modes"),
                     HasModes: RpcParams.TryGetProperty(parameters, "modes", out _),
-                    ContentMode: ParseEnum<BlueprintContentMode>(RpcParams.GetString(parameters, "contentMode")),
+                    ContentMode: contentModeRes.Value,
                     RawText: RpcParams.GetString(parameters, "rawText"),
                     MarkdownFilePath: RpcParams.GetString(parameters, "markdownFilePath"),
                     ImagePath: RpcParams.GetString(parameters, "imagePath"),
@@ -109,6 +122,9 @@ public sealed class DraftRpcController(
 
             case "draft.finalize":
             {
+                var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(RpcParams.GetString(parameters, "exportTarget"));
+                if (!exportTargetRes.IsSuccess) return exportTargetRes.Error!;
+
                 var command = new FinalizeDraftCommand(
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     AllowPlaceholders: RpcParams.GetBool(parameters, "allowPlaceholders"),
@@ -117,7 +133,11 @@ public sealed class DraftRpcController(
                     IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes"),
                     VerifyWeb: RpcParams.GetBool(parameters, "verifyWeb"),
                     StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true));
+                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
+                    ExportTarget: exportTargetRes.Value ?? Domain.Drafts.DraftExportTarget.WebApp,
+                    PackageOutputPath: RpcParams.GetString(parameters, "packageOutputPath"),
+                    TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
+                    IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"));
                 return RpcParams.Box(await finalizeDraftHandler.HandleAsync(command, cancellationToken));
             }
 
@@ -179,12 +199,5 @@ public sealed class DraftRpcController(
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported draft/preset method '{method}'.", ErrorType.NotFound);
         }
-    }
-
-    private static TEnum? ParseEnum<TEnum>(string? raw) where TEnum : struct, Enum
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        var normalized = raw.Trim().Replace("-", string.Empty).Replace("_", string.Empty);
-        return Enum.TryParse<TEnum>(normalized, ignoreCase: true, out var value) ? value : null;
     }
 }

@@ -1,0 +1,198 @@
+import { rpc, toast, esc } from "../rpc.js";
+import { appState, setState, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
+import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
+
+export function createEditFlowController(containerEl, { onOpenInViewer, onStepperUpdate }) {
+  let stage = "pick";
+  let packagePath = "";
+  let workingDirectory = "";
+  let activateAgentBridge = true;
+  let editSession = null;
+  let errorMsg = "";
+  let busy = false;
+  let cleanupStage = null;
+
+  const getStepper = () => {
+    const loaded = Boolean(appState.draft && appState.lastEditPackagePath);
+    return {
+      visible: true,
+      activeStepId: stage,
+      steps: [
+        { id: "pick", label: "Load .mbypkg", enabled: true },
+        { id: "organize", label: "Organize", enabled: loaded },
+        { id: "finalize", label: "Finalize", enabled: loaded }
+      ]
+    };
+  };
+
+  const setStage = (nextStage) => {
+    cleanupStage?.();
+    cleanupStage = null;
+    stage = nextStage;
+    render();
+  };
+
+  const render = () => {
+    onStepperUpdate?.(getStepper());
+
+    if (stage === "pick") {
+      renderPicker(containerEl);
+    } else if (stage === "organize") {
+      cleanupStage = renderOrganizeView(containerEl, {
+        onBack: () => setStage("pick"),
+        onContinueToFinalize: () => setStage("finalize")
+      });
+    } else {
+      renderFinalizeView(containerEl, {
+        defaultTarget: "mbypkg",
+        originalPackagePath: appState.lastEditPackagePath,
+        onBack: () => setStage("organize"),
+        onOpenInViewer
+      });
+    }
+  };
+
+  const renderPicker = (host) => {
+    host.innerHTML = `
+      <div class="setup-grid">
+        <header class="step-hero">
+          <h1 class="step-hero-title">Edit Existing Package</h1>
+          <p class="step-hero-sub">Reopen a <code>.mbypkg</code> archive into the visual organizer and export an updated build.</p>
+        </header>
+
+        <section class="card">
+          <div id="edit-drop-zone" style="border:2px dashed var(--border);border-radius:12px;padding:24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;background:var(--bg);transition:border-color 140ms ease,background 140ms ease;">
+            <strong style="font-size:14px;">Select a Meloberry Package (.mbypkg)</strong>
+            <span class="muted">Only <code>.mbypkg</code> archives are supported for editing.</span>
+            <button class="btn btn-h32 btn-primary" type="button" id="edit-browse-pkg">Choose .mbypkg File</button>
+            ${packagePath ? `<span class="pill pill-accent" style="max-width:100%;overflow:hidden;text-overflow:ellipsis">${esc(packagePath)}</span>` : ""}
+          </div>
+
+          ${errorMsg ? `<div class="outdated-bar incompatible-bar mt-8" style="border-radius:8px;">${esc(errorMsg)}</div>` : ""}
+
+          <label class="field mt-8">
+            <span>Working Folder (optional)</span>
+            <div class="row gap-6">
+              <input class="input" style="flex:1 1 auto" type="text" id="edit-workdir" value="${esc(workingDirectory)}" placeholder="Leave empty for a clean managed edit folder" />
+              <button class="btn btn-h30 btn-ghost" type="button" id="edit-browse-dir">Browse</button>
+            </div>
+          </label>
+
+          <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
+            <label class="check-label">
+              <input type="checkbox" id="edit-agent-bridge" ${activateAgentBridge ? "checked" : ""} />
+              Export AGENTS.md &amp; mby-pc.bat for AI-assisted editing
+            </label>
+            <button class="btn btn-h32 btn-primary" type="button" id="edit-open-btn" ${busy || !packagePath ? "disabled" : ""}>
+              ${busy ? "Opening..." : "Open for Editing"}
+            </button>
+          </div>
+
+          ${editSession ? `
+            <div class="row gap-6 wrap mt-8">
+              ${editSession.agentsMdPath ? `<span class="pill pill-ok">AGENTS.md ready</span>` : ""}
+              ${editSession.controlBatPath ? `<span class="pill pill-ok">mby-pc.bat ready</span>` : ""}
+              <span class="pill ${appState.liveSyncActive ? "pill-ok" : ""}">Live Sync ${appState.liveSyncActive ? "On" : "Off"}</span>
+            </div>
+          ` : ""}
+        </section>
+      </div>
+    `;
+
+    const dropZone = host.querySelector("#edit-drop-zone");
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("drop-target-active");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drop-target-active"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("drop-target-active");
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith(".mbypkg")) {
+        errorMsg = `Unsupported file '${file.name}'. Please choose a .mbypkg archive.`;
+        renderPicker(host);
+        return;
+      }
+      errorMsg = "";
+      if (file.path) {
+        packagePath = file.path;
+        renderPicker(host);
+      } else {
+        toast("Use 'Choose .mbypkg File' to pick the full disk path.", "warn");
+      }
+    });
+
+    host.querySelector("#edit-browse-pkg")?.addEventListener("click", async () => {
+      const res = await rpc.call("shell.dialog.openFile", {
+        title: "Open Meloberry Package (.mbypkg)",
+        filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
+      });
+      if (res?.path) {
+        if (!res.path.toLowerCase().endsWith(".mbypkg")) {
+          errorMsg = "Only .mbypkg package files can be opened for editing.";
+        } else {
+          errorMsg = "";
+          packagePath = res.path;
+        }
+        renderPicker(host);
+      }
+    });
+
+    host.querySelector("#edit-browse-dir")?.addEventListener("click", async () => {
+      const res = await rpc.call("shell.dialog.openFolder", { title: "Select Edit Working Folder" });
+      if (res?.path) {
+        workingDirectory = res.path;
+        host.querySelector("#edit-workdir").value = res.path;
+      }
+    });
+
+    host.querySelector("#edit-open-btn")?.addEventListener("click", async () => {
+      workingDirectory = host.querySelector("#edit-workdir").value.trim();
+      activateAgentBridge = host.querySelector("#edit-agent-bridge").checked;
+      errorMsg = "";
+      busy = true;
+      renderPicker(host);
+
+      try {
+        await ensureSchemaCatalog();
+        const res = await rpc.call("workflow.openPackageForEdit", {
+          packagePath,
+          workingDirectory: workingDirectory || undefined,
+          activateAgentBridge
+        });
+
+        editSession = res;
+        recordRecentWorkspace(res.workspacePath);
+        setState({
+          activeWorkspaceDir: res.workspacePath,
+          watchedDirectory: res.watchedDirectory || res.workspacePath,
+          liveSyncActive: Boolean(res.liveSyncActive),
+          draft: res.draft,
+          activation: res.agentsMdPath ? res : null,
+          lastEditPackagePath: packagePath
+        }, "edit-package-opened");
+
+        addNotification({ title: "Package Loaded", message: packagePath, kind: "ok" });
+        toast(`Loaded package (${res.copiedAssetCount || 0} assets copied).`, "ok");
+        setStage("organize");
+      } catch (err) {
+        errorMsg = err.message;
+        toast(err.message, "error");
+        renderPicker(host);
+      } finally {
+        busy = false;
+      }
+    });
+  };
+
+  return {
+    render,
+    setStage,
+    getStepper,
+    onDraftExternalUpdate: () => {
+      if (stage === "organize") render();
+    }
+  };
+}

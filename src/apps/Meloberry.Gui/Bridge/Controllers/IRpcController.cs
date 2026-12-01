@@ -11,12 +11,6 @@ public interface IRpcController
 
 public sealed record RpcControllerRegistration(Type ControllerType, IReadOnlyList<string> Methods);
 
-public interface IActiveWorkspaceDirectory
-{
-    string ActiveDirectory { get; }
-    Result<string> SetActiveDirectory(string directoryPath);
-}
-
 public sealed class LocalServerSessionStore : IAsyncDisposable, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);

@@ -1,13 +1,17 @@
 using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Meloberry.Domain.Common;
+using Meloberry.Gui.Hosting;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
 public sealed class ShellRpcController(
     IShellWindowBridge windowBridge,
     IHostMetadataProvider hostMetadataProvider,
-    IActiveWorkspaceDirectory activeWorkspaceDirectory) : IRpcController
+    IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
+    IWorkspaceSignalWatcher? signalWatcher = null,
+    IAssetPreviewHost? assetPreviewHost = null,
+    GuiHostOptions? hostOptions = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -18,6 +22,8 @@ public sealed class ShellRpcController(
         "shell.dialog.openFile",
         "shell.dialog.saveFile",
         "shell.dialog.openFolder",
+        "shell.openPath",
+        "shell.assets.map",
         "shell.host.info"
     ];
 
@@ -48,15 +54,65 @@ public sealed class ShellRpcController(
             {
                 path = windowBridge.ShowFolderDialog(RpcParams.GetString(parameters, "title"))
             }),
+            "shell.openpath" => HandleOpenPath(parameters),
+            "shell.assets.map" => HandleMapAssets(parameters),
             "shell.host.info" => Result<object?>.Success(new
             {
                 metadata = hostMetadataProvider.GetMetadata(),
-                activeWorkspaceDirectory = activeWorkspaceDirectory.ActiveDirectory
+                activeWorkspaceDirectory = activeWorkspaceDirectory.ActiveDirectory,
+                watchedDirectory = signalWatcher?.WatchedDirectory,
+                borderlessChrome = hostOptions?.BorderlessChrome ?? false
             }),
             _ => new Error("Rpc.MethodNotFound", $"Unsupported shell method '{method}'.", ErrorType.NotFound)
         };
 
         return Task.FromResult(result);
+    }
+
+    private Result<object?> HandleOpenPath(JsonElement? parameters)
+    {
+        var path = RpcParams.GetString(parameters, "path");
+        if (string.IsNullOrWhiteSpace(path))
+            return RpcParams.MissingParam("path");
+
+        if (!windowBridge.OpenInExplorer(path))
+            return new Error("Shell.PathNotFound", $"Path '{path}' does not exist and could not be opened.", ErrorType.NotFound);
+
+        return Result<object?>.Success(new { opened = true, path });
+    }
+
+    private Result<object?> HandleMapAssets(JsonElement? parameters)
+    {
+        var directoryPath = RpcParams.GetString(parameters, "directoryPath");
+        var filePaths = RpcParams.GetStringList(parameters, "filePaths");
+        var singleFilePath = RpcParams.GetString(parameters, "filePath");
+
+        if (string.IsNullOrWhiteSpace(directoryPath) && (filePaths is null || filePaths.Count == 0) && string.IsNullOrWhiteSpace(singleFilePath))
+            return RpcParams.MissingParam("directoryPath");
+
+        string? baseUrl = null;
+        if (!string.IsNullOrWhiteSpace(directoryPath))
+            baseUrl = assetPreviewHost?.MapAssetDirectory(directoryPath);
+
+        string? fileUrl = null;
+        if (!string.IsNullOrWhiteSpace(singleFilePath))
+            fileUrl = assetPreviewHost?.BuildAssetUrl(singleFilePath);
+
+        Dictionary<string, string?>? mappedFiles = null;
+        if (filePaths is not null)
+        {
+            mappedFiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in filePaths)
+                mappedFiles[f] = assetPreviewHost?.BuildAssetUrl(f);
+        }
+
+        return Result<object?>.Success(new
+        {
+            available = assetPreviewHost is not null,
+            baseUrl,
+            url = fileUrl,
+            files = mappedFiles
+        });
     }
 
     private static Result<object?> RunAction(Action action)

@@ -1,0 +1,228 @@
+import { rpc, toast, esc } from "../rpc.js";
+import { appState } from "../state.js";
+import { hydrateIcons } from "../icons.js";
+
+export function createViewerController(containerEl) {
+  let session = null;
+  let discovered = [];
+  let busy = false;
+  let menuOpen = false;
+  let helpOpen = false;
+
+  const loadDiscovered = async () => {
+    try {
+      const res = await rpc.call("workspace.discoverWebApps", {
+        directory: appState.activeWorkspaceDir || undefined
+      });
+      discovered = Array.isArray(res) ? res : [];
+    } catch {
+      discovered = [];
+    }
+  };
+
+  const openTarget = async (targetPath) => {
+    if (!targetPath) return;
+    busy = true;
+    menuOpen = false;
+    render();
+    try {
+      session = await rpc.call("viewer.open", { targetPath });
+      toast(`Opened '${session.title}'.`, "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      busy = false;
+      render();
+    }
+  };
+
+  const closeTarget = async () => {
+    try {
+      menuOpen = false;
+      await rpc.call("viewer.close");
+      session = null;
+      render();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+
+  const onDocClick = (e) => {
+    if (!e.target.closest(".viewer-fab-wrap")) {
+      if (menuOpen || helpOpen) {
+        menuOpen = false;
+        helpOpen = false;
+        renderFabPopovers();
+      }
+    }
+  };
+  document.addEventListener("click", onDocClick);
+
+  const renderFabPopovers = () => {
+    containerEl.querySelector("#vw-up-menu")?.classList.toggle("hidden", !menuOpen);
+    containerEl.querySelector("#vw-help-pop")?.classList.toggle("hidden", !helpOpen);
+  };
+
+  const render = () => {
+    containerEl.innerHTML = `
+      <div class="viewer-full">
+        ${busy ? `
+          <div class="viewer-loading-overlay">
+            <div class="viewer-spinner"></div>
+            <span class="muted">Loading reader...</span>
+          </div>
+        ` : ""}
+
+        ${session ? `
+          <iframe class="webapp-frame" id="vw-frame" src="${esc(session.url)}" title="${esc(session.title)}"></iframe>
+        ` : `
+          <div class="viewer-empty">
+            <svg class="stylized-q-svg" width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+              <line x1="12" y1="17" x2="12.01" y2="17"/>
+            </svg>
+            <h2 style="margin:0 0 6px;font-size:18px">Meloberry Reader</h2>
+            <p class="muted" style="margin:0 0 14px;line-height:1.5;">
+              Open a built WebApp directory (containing <code>index.html</code>) or any <code>.mbypkg</code> archive to read and practice directly inside Meloberry.
+            </p>
+            <div class="row gap-8 wrap" style="justify-content:center;">
+              <button class="btn btn-h32 btn-primary" type="button" id="vw-empty-folder">Open WebApp Folder</button>
+              <button class="btn btn-h32 btn-ghost" type="button" id="vw-empty-pkg">Open .mbypkg</button>
+            </div>
+          </div>
+        `}
+
+        <div class="viewer-fab-wrap row gap-8">
+          <div style="position:relative;">
+            <button class="fab-btn" type="button" id="vw-fab-menu" title="Viewer Actions">
+              <span class="icon-slot" data-icon="ui/chevron-up"></span>
+            </button>
+
+            <div id="vw-up-menu" class="up-menu ${menuOpen ? "" : "hidden"}">
+              <button class="up-menu-item" type="button" id="vw-menu-folder">
+                <span>Open WebApp Folder</span>
+                <span class="icon-slot" data-icon="ui/folder-open"></span>
+              </button>
+              <button class="up-menu-item" type="button" id="vw-menu-pkg">
+                <span>Open .mbypkg</span>
+                <span class="icon-slot" data-icon="ui/file"></span>
+              </button>
+
+              ${discovered.length ? `
+                <div class="up-menu-subwrap">
+                  <button class="up-menu-item" type="button" id="vw-sub-toggle">
+                    <span>Workspace Builds (${discovered.length})</span>
+                    <span class="icon-slot" data-icon="ui/chevron-right"></span>
+                  </button>
+                  <div class="chained-submenu hidden" id="vw-sub-list">
+                    <div class="submenu-label">Discovered WebApps</div>
+                    <div class="chained-submenu-scroll">
+                      ${discovered.map((d) => `
+                        <div class="submenu-item-row">
+                          <button type="button" class="submenu-link" data-vw-disc="${esc(d.directoryPath || d.path)}">
+                            ${esc(d.title || d.name || d.directoryPath)}
+                          </button>
+                        </div>
+                      `).join("")}
+                    </div>
+                  </div>
+                </div>
+              ` : ""}
+
+              ${session ? `
+                <div class="menu-divider"></div>
+                <button class="up-menu-item" type="button" id="vw-menu-reload">
+                  <span>Reload Reader</span>
+                  <span class="icon-slot" data-icon="ui/refresh"></span>
+                </button>
+                <button class="up-menu-item" type="button" id="vw-menu-close" style="color:var(--bad);">
+                  <span>Close Reader</span>
+                  <span class="icon-slot" data-icon="ui/close"></span>
+                </button>
+              ` : ""}
+            </div>
+          </div>
+
+          <div style="position:relative;">
+            <button class="fab-btn" type="button" id="vw-fab-help" title="Viewer Help">?</button>
+            <div id="vw-help-pop" class="help-popover-fab ${helpOpen ? "" : "hidden"}">
+              <strong>Meloberry Full-Bleed Viewer</strong>
+              <p>Use the bottom-left menu to open any built WebApp folder or <code>.mbypkg</code> archive. Ephemeral package builds are cleaned up automatically when closed.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    hydrateIcons(containerEl);
+
+    const pickFolder = async () => {
+      menuOpen = false;
+      const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Folder" });
+      if (res?.path) await openTarget(res.path);
+    };
+
+    const pickPkg = async () => {
+      menuOpen = false;
+      const res = await rpc.call("shell.dialog.openFile", {
+        title: "Open Meloberry Package (.mbypkg)",
+        filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
+      });
+      if (res?.path) await openTarget(res.path);
+    };
+
+    containerEl.querySelector("#vw-empty-folder")?.addEventListener("click", pickFolder);
+    containerEl.querySelector("#vw-empty-pkg")?.addEventListener("click", pickPkg);
+    containerEl.querySelector("#vw-menu-folder")?.addEventListener("click", pickFolder);
+    containerEl.querySelector("#vw-menu-pkg")?.addEventListener("click", pickPkg);
+    containerEl.querySelector("#vw-menu-close")?.addEventListener("click", closeTarget);
+    containerEl.querySelector("#vw-menu-reload")?.addEventListener("click", () => {
+      menuOpen = false;
+      renderFabPopovers();
+      const frame = containerEl.querySelector("#vw-frame");
+      if (frame) frame.src = frame.src;
+    });
+
+    containerEl.querySelector("#vw-fab-menu")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      menuOpen = !menuOpen;
+      helpOpen = false;
+      renderFabPopovers();
+    });
+
+    containerEl.querySelector("#vw-fab-help")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      helpOpen = !helpOpen;
+      menuOpen = false;
+      renderFabPopovers();
+    });
+
+    const subWrap = containerEl.querySelector(".up-menu-subwrap");
+    const subList = containerEl.querySelector("#vw-sub-list");
+    if (subWrap && subList) {
+      subWrap.addEventListener("mouseenter", () => subList.classList.remove("hidden"));
+      subWrap.addEventListener("mouseleave", () => subList.classList.add("hidden"));
+      containerEl.querySelector("#vw-sub-toggle")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        subList.classList.toggle("hidden");
+      });
+    }
+
+    for (const btn of containerEl.querySelectorAll("[data-vw-disc]")) {
+      btn.addEventListener("click", () => openTarget(btn.dataset.vwDisc));
+    }
+  };
+
+  return {
+    render: async () => {
+      await loadDiscovered();
+      render();
+    },
+    openTarget,
+    onDeactivate: () => {
+      menuOpen = false;
+      helpOpen = false;
+    }
+  };
+}

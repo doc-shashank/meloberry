@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Meloberry.Gui.Bridge;
@@ -63,6 +64,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
         if (_borderlessChrome)
         {
+            NativeMethods.TryExtendFrameIntoClientArea(Hwnd);
             _ = NativeMethods.SetWindowPos(Hwnd, 0, 0, 0, 0, 0,
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
         }
@@ -126,6 +128,42 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
     public string? ShowFolderDialog(string? title) =>
         NativeMethods.ShowFolderBrowserDialog(Hwnd, title);
+
+    public bool OpenInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path.Trim());
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (File.Exists(fullPath))
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
+            {
+                UseShellExecute = true
+            });
+            return true;
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{fullPath}\"")
+            {
+                UseShellExecute = true
+            });
+            return true;
+        }
+
+        return false;
+    }
 
     public void Dispose()
     {
@@ -217,7 +255,41 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
             case NativeMethods.WM_NCCALCSIZE:
                 if (_borderlessChrome && wParam != 0)
+                {
+                    if (NativeMethods.IsZoomed(hwnd) && lParam != 0)
+                    {
+                        var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                        var mi = new NativeMethods.MONITORINFO { CbSize = (uint)Marshal.SizeOf<NativeMethods.MONITORINFO>() };
+                        if (monitor != 0 && NativeMethods.GetMonitorInfoW(monitor, ref mi))
+                        {
+                            var ncp = (NativeMethods.NCCALCSIZE_PARAMS*)lParam;
+                            ncp->Rgrc0 = mi.RcWork;
+                        }
+                    }
                     return 0;
+                }
+                break;
+
+            case NativeMethods.WM_NCHITTEST:
+                if (_borderlessChrome && !NativeMethods.IsZoomed(hwnd) && NativeMethods.GetWindowRect(hwnd, out var wr))
+                {
+                    int x = (short)(lParam & 0xFFFF);
+                    int y = (short)((lParam >> 16) & 0xFFFF);
+                    const int border = 6;
+                    bool left = x >= wr.Left && x < wr.Left + border;
+                    bool right = x <= wr.Right && x > wr.Right - border;
+                    bool top = y >= wr.Top && y < wr.Top + border;
+                    bool bottom = y <= wr.Bottom && y > wr.Bottom - border;
+
+                    if (top && left) return NativeMethods.HTTOPLEFT;
+                    if (top && right) return NativeMethods.HTTOPRIGHT;
+                    if (bottom && left) return NativeMethods.HTBOTTOMLEFT;
+                    if (bottom && right) return NativeMethods.HTBOTTOMRIGHT;
+                    if (left) return NativeMethods.HTLEFT;
+                    if (right) return NativeMethods.HTRIGHT;
+                    if (top) return NativeMethods.HTTOP;
+                    if (bottom) return NativeMethods.HTBOTTOM;
+                }
                 break;
 
             case NativeMethods.WM_DESTROY:
