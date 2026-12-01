@@ -155,9 +155,9 @@
   flex-direction: column;
   gap: 3px;
   font-size: 12px;
-  cursor: pointer;
   transition: background 120ms ease;
 }
+.notif-item[data-notif-id] { cursor: pointer; }
 .notif-item:hover { background: var(--bg); }
 .notif-item.unread { background: var(--accent-soft); }
 .notif-item.kind-err { border-left-color: var(--bad); }
@@ -299,7 +299,7 @@
   transition: transform 140ms ease, filter 140ms ease;
 }
 .live-agent-pill:hover { filter: brightness(0.95); }
-.live-agent-pill #liveAgentActivityText {
+.live-agent-pill #live-sync-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -322,7 +322,7 @@
 }
 
 .outdated-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 14px; background: rgba(217, 119, 6, 0.12); border-bottom: 1px solid rgba(217, 119, 6, 0.4); font-size: 12.5px; flex-shrink: 0; }
-.incompatible-bar { background: rgba(220, 38, 38, 0.14); border-bottom: 1px solid rgba(220, 38, 38, 0.48); color: var(--ink); }
+.incompatible-bar { background: rgba(220, 38, 38, 0.14); border-bottom: 1px solid rgba(220, 38, 38, 0.48); color: var(--text); }
 
 /* Sliding View Panels */
 .views-viewport {
@@ -340,10 +340,9 @@
   pointer-events: none;
   transform: translateX(0);
 }
-#viewSetup, #viewFormat, #viewOrganize, #viewReview {
+#view-create, #view-edit, #view-extractor {
   padding-top: calc(var(--chrome-offset, 42px) + 12px);
 }
-#viewOrganize, #viewReview { overflow: hidden; }
 .view-panel.active {
   opacity: 1;
   pointer-events: auto;
@@ -353,7 +352,7 @@
 .view-panel.slide-in-left { animation: slideInLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 @keyframes slideInRight { from { opacity: 0.2; transform: translateX(34px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes slideInLeft { from { opacity: 0.2; transform: translateX(-34px); } to { opacity: 1; transform: translateX(0); } }
-#viewViewer { padding: 0; overflow: hidden; }
+#view-viewer { padding: 0; overflow: hidden; }
 
 @media (max-width: 780px) {
   .workspace-strip { height: auto; min-height: 42px; padding: 6px 12px; flex-wrap: wrap; }
@@ -369,7 +368,7 @@
 }
 
 @media (max-height: 580px) {
-  #viewReview { overflow-y: auto; }
+  #view-create, #view-edit { overflow-y: auto; }
   .review-grid { height: auto; min-height: 100%; }
   .review-preview-card { min-height: 320px; }
 }

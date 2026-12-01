@@ -25,8 +25,31 @@ class MeloberryRpcClient {
         return;
       }
       this._pending.set(id, { resolve, reject, method });
-      window.chrome.webview.postMessage(payload);
+      try {
+        window.chrome.webview.postMessage(payload);
+      } catch (err) {
+        this._pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
+  }
+
+  resolveDroppedFile(file) {
+    if (!file) return Promise.resolve(null);
+    if (this.isAvailable && typeof window.chrome?.webview?.postMessageWithAdditionalObjects === "function") {
+      const id = String(this._nextId++);
+      const method = "__webview.resolveDroppedFile";
+      return new Promise((resolve, reject) => {
+        this._pending.set(id, { resolve, reject, method });
+        try {
+          window.chrome.webview.postMessageWithAdditionalObjects({ id, method, params: {} }, [file]);
+        } catch (err) {
+          this._pending.delete(id);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }).then((res) => res?.path || null);
+    }
+    return Promise.resolve(file.path || null);
   }
 
   on(eventName, handler) {
@@ -38,15 +61,34 @@ class MeloberryRpcClient {
   }
 
   _handleMessage(raw) {
-    const msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+    let msg;
+    try {
+      msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+    } catch (err) {
+      console.error("Failed to parse inbound RPC message:", err);
+      return;
+    }
+
     if (msg && msg.type === "event") {
       const handlers = this._listeners.get(msg.event);
       if (handlers) {
-        for (const h of handlers) h(msg.payload);
+        for (const h of handlers) {
+          try {
+            h(msg.payload);
+          } catch (err) {
+            console.error(`RPC event handler error (${msg.event}):`, err);
+          }
+        }
       }
       const wildcard = this._listeners.get("*");
       if (wildcard) {
-        for (const h of wildcard) h(msg);
+        for (const h of wildcard) {
+          try {
+            h(msg);
+          } catch (err) {
+            console.error("RPC wildcard handler error:", err);
+          }
+        }
       }
       return;
     }
@@ -73,7 +115,7 @@ export function toast(message, kind = "info") {
   const stack = document.getElementById("toastContainer") || document.getElementById("toast-stack");
   if (!stack) return;
   const el = document.createElement("div");
-  const mappedKind = kind === "error" ? "bad" : kind;
+  const mappedKind = kind === "error" || kind === "bad" ? "err" : kind;
   el.className = `toast ${mappedKind}`;
   el.textContent = message;
   stack.appendChild(el);

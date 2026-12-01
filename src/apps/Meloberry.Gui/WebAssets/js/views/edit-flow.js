@@ -10,10 +10,12 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   let editSession = null;
   let errorMsg = "";
   let busy = false;
+  let active = false;
+  let renderToken = 0;
   let cleanupStage = null;
 
   const getStepper = () => {
-    const loaded = Boolean(appState.draft && appState.lastEditPackagePath);
+    const loaded = Boolean(appState.draft && (appState.lastEditPackagePath || stage !== "pick"));
     return {
       visible: true,
       activeStepId: stage,
@@ -26,13 +28,15 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   };
 
   const setStage = (nextStage) => {
-    cleanupStage?.();
-    cleanupStage = null;
     stage = nextStage;
     render();
   };
 
   const render = () => {
+    active = true;
+    renderToken++;
+    cleanupStage?.();
+    cleanupStage = null;
     onStepperUpdate?.(getStepper());
 
     if (stage === "pick") {
@@ -43,7 +47,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         onContinueToFinalize: () => setStage("finalize")
       });
     } else {
-      renderFinalizeView(containerEl, {
+      cleanupStage = renderFinalizeView(containerEl, {
         defaultTarget: "mbypkg",
         originalPackagePath: appState.lastEditPackagePath,
         onBack: () => setStage("organize"),
@@ -99,25 +103,50 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       </div>
     `;
 
+    const capturePickerInputs = () => {
+      const workDirEl = host.querySelector("#edit-workdir");
+      if (workDirEl) workingDirectory = workDirEl.value;
+      const bridgeEl = host.querySelector("#edit-agent-bridge");
+      if (bridgeEl) activateAgentBridge = bridgeEl.checked;
+    };
+
+    host.querySelector("#edit-workdir")?.addEventListener("input", (e) => {
+      workingDirectory = e.target.value;
+    });
+    host.querySelector("#edit-agent-bridge")?.addEventListener("change", (e) => {
+      activateAgentBridge = e.target.checked;
+    });
+
     const dropZone = host.querySelector("#edit-drop-zone");
     dropZone.addEventListener("dragover", (e) => {
       e.preventDefault();
       dropZone.classList.add("drop-target-active");
     });
     dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drop-target-active"));
-    dropZone.addEventListener("drop", (e) => {
+    dropZone.addEventListener("drop", async (e) => {
       e.preventDefault();
       dropZone.classList.remove("drop-target-active");
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
+      capturePickerInputs();
+      const token = renderToken;
       if (!file.name.toLowerCase().endsWith(".mbypkg")) {
         errorMsg = `Unsupported file '${file.name}'. Please choose a .mbypkg archive.`;
         renderPicker(host);
         return;
       }
       errorMsg = "";
-      if (file.path) {
-        packagePath = file.path;
+      let resolvedPath = "";
+      try {
+        resolvedPath = (await rpc.resolveDroppedFile(file)) || file.path || "";
+      } catch {
+        resolvedPath = file.path || "";
+      }
+      if (!active || token !== renderToken || stage !== "pick") return;
+
+      if (resolvedPath) {
+        capturePickerInputs();
+        packagePath = resolvedPath;
         renderPicker(host);
       } else {
         toast("Use 'Choose .mbypkg File' to pick the full disk path.", "warn");
@@ -125,26 +154,41 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
     });
 
     host.querySelector("#edit-browse-pkg")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.openFile", {
-        title: "Open Meloberry Package (.mbypkg)",
-        filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
-      });
-      if (res?.path) {
-        if (!res.path.toLowerCase().endsWith(".mbypkg")) {
-          errorMsg = "Only .mbypkg package files can be opened for editing.";
-        } else {
-          errorMsg = "";
-          packagePath = res.path;
+      capturePickerInputs();
+      const token = renderToken;
+      try {
+        const res = await rpc.call("shell.dialog.openFile", {
+          title: "Open Meloberry Package (.mbypkg)",
+          filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
+        });
+        if (!active || token !== renderToken || stage !== "pick") return;
+        if (res?.path) {
+          capturePickerInputs();
+          if (!res.path.toLowerCase().endsWith(".mbypkg")) {
+            errorMsg = "Only .mbypkg package files can be opened for editing.";
+          } else {
+            errorMsg = "";
+            packagePath = res.path;
+          }
+          renderPicker(host);
         }
-        renderPicker(host);
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
     host.querySelector("#edit-browse-dir")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.openFolder", { title: "Select Edit Working Folder" });
-      if (res?.path) {
-        workingDirectory = res.path;
-        host.querySelector("#edit-workdir").value = res.path;
+      const token = renderToken;
+      try {
+        const res = await rpc.call("shell.dialog.openFolder", { title: "Select Edit Working Folder" });
+        if (!active || token !== renderToken || stage !== "pick") return;
+        if (res?.path) {
+          workingDirectory = res.path;
+          const workDirEl = host.querySelector("#edit-workdir");
+          if (workDirEl) workDirEl.value = res.path;
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
@@ -152,6 +196,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       workingDirectory = host.querySelector("#edit-workdir").value.trim();
       activateAgentBridge = host.querySelector("#edit-agent-bridge").checked;
       errorMsg = "";
+      const token = renderToken;
       busy = true;
       renderPicker(host);
 
@@ -176,11 +221,17 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
 
         addNotification({ title: "Package Loaded", message: packagePath, kind: "ok" });
         toast(`Loaded package (${res.copiedAssetCount || 0} assets copied).`, "ok");
-        setStage("organize");
+        busy = false;
+        if (active && token === renderToken && stage === "pick") {
+          setStage("organize");
+        }
       } catch (err) {
         errorMsg = err.message;
         toast(err.message, "error");
-        renderPicker(host);
+        busy = false;
+        if (active && token === renderToken && stage === "pick") {
+          renderPicker(host);
+        }
       } finally {
         busy = false;
       }
@@ -191,8 +242,27 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
     render,
     setStage,
     getStepper,
+    onDeactivate: () => {
+      active = false;
+      renderToken++;
+      cleanupStage?.();
+      cleanupStage = null;
+    },
+    onWorkspaceSwitched: (isActive = true) => {
+      editSession = null;
+      if (!appState.draft && stage !== "pick") {
+        stage = "pick";
+      }
+      if (isActive) render();
+    },
     onDraftExternalUpdate: () => {
-      if (stage === "organize") render();
+      if (stage === "organize" || stage === "finalize") {
+        if (cleanupStage?.onExternalDraftUpdate) {
+          cleanupStage.onExternalDraftUpdate();
+        } else {
+          render();
+        }
+      }
     }
   };
 }

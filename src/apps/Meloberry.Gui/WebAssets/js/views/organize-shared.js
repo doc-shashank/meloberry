@@ -94,16 +94,19 @@ export function renderOrganizeView(hostEl, options = {}) {
   const draft = appState.draft;
   if (!draft) {
     hostEl.innerHTML = `<div class="step-centered-grid"><div class="card"><p class="muted">Activate a project or open a <code>.mbypkg</code> package first.</p></div></div>`;
-    return () => {};
+    const noop = () => {};
+    noop.onExternalDraftUpdate = () => {};
+    return noop;
   }
 
-  const container = String(draft.container || "session").toLowerCase();
-  const isSession = container === "session";
+  let disposed = false;
   let presets = [];
   let presetMenuOpen = false;
   let addNewMenuOpen = false;
   let addSpecQuantity = 1;
   let detachDrag = null;
+  let closeActiveModal = null;
+  let pendingPaintAfterModal = false;
 
   const closePopovers = () => {
     document.getElementById("addSpecPopover")?.classList.add("hidden");
@@ -131,9 +134,11 @@ export function renderOrganizeView(hostEl, options = {}) {
   const loadPresets = async () => {
     try {
       const res = await rpc.call("preset.list");
+      if (disposed) return;
       presets = Array.isArray(res?.presets) ? res.presets : [];
       renderPresetDropdown();
     } catch {
+      if (disposed) return;
       presets = [];
     }
   };
@@ -169,7 +174,7 @@ export function renderOrganizeView(hostEl, options = {}) {
           });
           if (res?.draft) setState({ draft: res.draft, lastPulseIds: new Set() }, "preset-applied");
           toast("Preset applied.", "ok");
-          paint();
+          if (!disposed) paint();
         } catch (err) {
           toast(err.message, "error");
         }
@@ -182,7 +187,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         try {
           await rpc.call("preset.delete", { presetId: btn.dataset.delPreset });
           toast("Preset deleted.", "ok");
-          await loadPresets();
+          if (!disposed) await loadPresets();
         } catch (err) {
           toast(err.message, "error");
         }
@@ -199,11 +204,27 @@ export function renderOrganizeView(hostEl, options = {}) {
       if (res?.draft) {
         setState({ draft: res.draft, lastPulseIds: new Set() }, "draft-mutated");
       }
-      paint();
+      if (!disposed) paint();
+      return true;
     } catch (err) {
       toast(err.message, "error");
-      paint();
+      if (!disposed) paint();
+      return false;
     }
+  };
+
+  const openModalTracked = (compId, specId) => {
+    closeActiveModal?.();
+    const closeFn = openSpecContentModal(compId, specId, mutate, () => {
+      if (closeActiveModal === closeFn) {
+        closeActiveModal = null;
+      }
+      if (!disposed && pendingPaintAfterModal) {
+        pendingPaintAfterModal = false;
+        paint();
+      }
+    });
+    closeActiveModal = closeFn || null;
   };
 
   const openAddSpecPopover = async (anchorBtn, compId, kind) => {
@@ -315,7 +336,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     pop.querySelector("#inspPopClose")?.addEventListener("click", () => pop.classList.add("hidden"));
     pop.querySelector("#inspEdit")?.addEventListener("click", () => {
       pop.classList.add("hidden");
-      openSpecContentModal(compId, specId, mutate);
+      openModalTracked(compId, specId);
     });
     pop.querySelector("#inspClone")?.addEventListener("click", () => {
       pop.classList.add("hidden");
@@ -397,7 +418,9 @@ export function renderOrganizeView(hostEl, options = {}) {
   };
 
   const paint = () => {
+    if (disposed) return;
     const currentDraft = appState.draft;
+    const isSession = String(currentDraft?.container || "session").toLowerCase() === "session";
     const comps = Array.isArray(currentDraft?.components) ? currentDraft.components : [];
     const pulseIds = appState.lastPulseIds || new Set();
 
@@ -493,7 +516,7 @@ export function renderOrganizeView(hostEl, options = {}) {
           const next = appState.pendingExternalDraft;
           appState.pendingExternalDraft = null;
           setState({ draft: next }, "draft-external");
-          paint();
+          if (!disposed) paint();
         }
       }
     });
@@ -511,9 +534,10 @@ export function renderOrganizeView(hostEl, options = {}) {
     hostEl.querySelector("#org-next-finalize")?.addEventListener("click", () => onContinueToFinalize?.());
     hostEl.querySelector("#org-reload")?.addEventListener("click", async () => {
       try {
-        const d = await rpc.call("draft.get", { workspacePath: appState.activeWorkspaceDir || undefined });
-        if (d) setState({ draft: d, lastPulseIds: new Set() }, "draft-reloaded");
-        paint();
+        const res = await rpc.call("draft.get", { workspacePath: appState.activeWorkspaceDir || undefined });
+        const nextDraft = res?.draft || null;
+        if (nextDraft) setState({ draft: nextDraft, lastPulseIds: new Set() }, "draft-reloaded");
+        if (!disposed) paint();
       } catch (err) {
         toast(err.message, "error");
       }
@@ -574,6 +598,12 @@ export function renderOrganizeView(hostEl, options = {}) {
       addQuiz();
     });
     hostEl.querySelector("#org-add-slot")?.addEventListener("click", addArticle);
+    hostEl.querySelector("#org-add-slot")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        addArticle();
+      }
+    });
 
     for (const input of hostEl.querySelectorAll("[data-comp-title]")) {
       input.addEventListener("change", () => {
@@ -601,7 +631,7 @@ export function renderOrganizeView(hostEl, options = {}) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         closePopovers();
-        openSpecContentModal(btn.dataset.compId, btn.dataset.openModalSpec, mutate);
+        openModalTracked(btn.dataset.compId, btn.dataset.openModalSpec);
       });
     }
 
@@ -623,22 +653,95 @@ export function renderOrganizeView(hostEl, options = {}) {
 
   loadPresets();
   paint();
-  return () => {
+  const cleanup = () => {
+    disposed = true;
     detachDrag?.();
     document.removeEventListener("click", onDocClick);
     closePopovers();
+    closeActiveModal?.();
+    closeActiveModal = null;
   };
+  cleanup.onExternalDraftUpdate = () => {
+    if (disposed) return;
+    if (closeActiveModal) {
+      // Avoid tearing down the board behind an open Spec Content modal; repaint once closed.
+      pendingPaintAfterModal = true;
+      return;
+    }
+    paint();
+  };
+  return cleanup;
 }
 
-function openSpecContentModal(compId, specId, mutate) {
+function openSpecContentModal(compId, specId, mutate, onClosed) {
   const modal = document.getElementById("specContentModal");
-  if (!modal) return;
+  if (!modal) return null;
 
   let activeCompId = compId;
   let activeSpecId = specId;
   let selectedModes = new Set();
   let currentMode = "rawText";
   let syntaxOpen = false;
+  let imagePreviewReqId = 0;
+  let closed = false;
+
+  const resolvePreviewFilePath = (rawPath) => {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed) return "";
+    if (/^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed)) return trimmed;
+    if (appState.activeWorkspaceDir) {
+      return `${appState.activeWorkspaceDir.replace(/[\\/]+$/, "")}\\${trimmed.replace(/^[\\/]+/, "").replace(/\//g, "\\")}`;
+    }
+    return trimmed;
+  };
+
+  const clearMelomgPreview = () => {
+    modal.querySelector("#specMelomgPreviewWrap")?.classList.add("hidden");
+    const img = modal.querySelector("#specMelomgPreviewImg");
+    if (img) img.removeAttribute("src");
+    const pEl = modal.querySelector("#specMelomgPreviewPath");
+    if (pEl) pEl.textContent = "";
+    const mEl = modal.querySelector("#specMelomgPreviewMeta");
+    if (mEl) mEl.textContent = "";
+  };
+
+  const syncImagePreview = async () => {
+    const reqId = ++imagePreviewReqId;
+    const rawPath = modal.querySelector("#specContentImagePath")?.value.trim() || "";
+    modal.querySelector("#btnClearSpecImageFile")?.classList.toggle("hidden", !rawPath);
+
+    const wrap = modal.querySelector("#specImageDirectPreviewWrap");
+    const img = modal.querySelector("#specImageDirectPreview");
+    const pathLabel = modal.querySelector("#specImageDirectPreviewPath");
+    if (!wrap || !img || !pathLabel) return;
+
+    if (!rawPath) {
+      wrap.classList.add("hidden");
+      img.removeAttribute("src");
+      pathLabel.textContent = "";
+      return;
+    }
+
+    try {
+      const resolved = resolvePreviewFilePath(rawPath);
+      const mapped = await rpc.call("shell.assets.map", { filePath: resolved });
+      if (reqId !== imagePreviewReqId) return;
+      if (mapped?.url) {
+        img.src = mapped.url;
+        pathLabel.textContent = rawPath;
+        wrap.classList.remove("hidden");
+      } else {
+        wrap.classList.add("hidden");
+        img.removeAttribute("src");
+        pathLabel.textContent = "";
+      }
+    } catch {
+      if (reqId !== imagePreviewReqId) return;
+      wrap.classList.add("hidden");
+      img.removeAttribute("src");
+      pathLabel.textContent = "";
+    }
+  };
 
   const getContext = () => {
     const comp = (appState.draft?.components || []).find((c) => c.id === activeCompId);
@@ -667,7 +770,10 @@ function openSpecContentModal(compId, specId, mutate) {
     const def = getTopicDefinition(spec.topic);
     const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
     selectedModes = new Set(Array.isArray(spec.modes) ? spec.modes : []);
-    currentMode = String(spec?.content?.mode || (spec.topic === "image" ? "imageFile" : "rawText"));
+    const rawMode = String(spec?.content?.mode || "");
+    currentMode = !rawMode || rawMode === "none"
+      ? (spec.topic === "image" ? "imageFile" : "rawText")
+      : rawMode;
     if (!["rawText", "markdownFile", "imageFile", "none"].includes(currentMode)) currentMode = "rawText";
 
     modal.querySelector("#specModalCounter").textContent = `${idx + 1}/${specs.length}`;
@@ -726,10 +832,12 @@ function openSpecContentModal(compId, specId, mutate) {
     const hintPre = modal.querySelector("#specContentSyntaxHint");
     if (def?.markdownHint) {
       hintBtn.classList.remove("hidden");
+      hintBtn.setAttribute("aria-expanded", String(syntaxOpen));
       hintPre.textContent = def.markdownHint;
       hintPre.classList.toggle("hidden", !syntaxOpen);
     } else {
       hintBtn.classList.add("hidden");
+      hintBtn.setAttribute("aria-expanded", "false");
       hintPre.classList.add("hidden");
     }
 
@@ -743,12 +851,14 @@ function openSpecContentModal(compId, specId, mutate) {
     modal.querySelector("#specMelomgControls").classList.toggle("hidden", !appState.melomgAvailable);
     modal.querySelector("#specMelomgStatus").textContent = appState.melomgAvailable ? "Ready" : "Not detected";
 
+    clearMelomgPreview();
     syncModePanes();
+    void syncImagePreview();
   };
 
   const saveCurrent = async () => {
     const { spec } = getContext();
-    if (!spec) return;
+    if (!spec) return false;
 
     const nextSubtype = modal.querySelector("#specModalSubtype").value.trim();
     const prevModes = Array.isArray(spec.modes) ? spec.modes : [];
@@ -756,16 +866,17 @@ function openSpecContentModal(compId, specId, mutate) {
     const modesChanged = prevModes.length !== nextModes.length || prevModes.some((m, i) => m !== nextModes[i]);
 
     if (nextSubtype !== (spec.subtype || "") || modesChanged) {
-      await mutate({
+      const updated = await mutate({
         op: "update-spec",
         componentId: activeCompId,
         specId: activeSpecId,
         subtype: nextSubtype,
         modes: nextModes
       });
+      if (!updated) return false;
     }
 
-    await mutate({
+    return await mutate({
       op: "set-content",
       componentId: activeCompId,
       specId: activeSpecId,
@@ -783,7 +894,8 @@ function openSpecContentModal(compId, specId, mutate) {
       close();
     } else if (e.ctrlKey && e.key === "Enter") {
       e.preventDefault();
-      await saveCurrent();
+      const ok = await saveCurrent();
+      if (!ok || closed) return;
       const { specs, idx } = getContext();
       if (idx + 1 < specs.length) {
         activeSpecId = specs[idx + 1].id;
@@ -795,8 +907,13 @@ function openSpecContentModal(compId, specId, mutate) {
   };
 
   const close = () => {
+    if (closed) return;
+    closed = true;
     window.removeEventListener("keydown", onKeyDown);
+    imagePreviewReqId++;
+    clearMelomgPreview();
     modal.classList.add("hidden");
+    onClosed?.();
   };
 
   window.addEventListener("keydown", onKeyDown);
@@ -810,6 +927,7 @@ function openSpecContentModal(compId, specId, mutate) {
 
   modal.querySelector("#btnToggleSpecSyntax").onclick = () => {
     syntaxOpen = !syntaxOpen;
+    modal.querySelector("#btnToggleSpecSyntax")?.setAttribute("aria-expanded", String(syntaxOpen));
     modal.querySelector("#specContentSyntaxHint").classList.toggle("hidden", !syntaxOpen);
   };
 
@@ -826,7 +944,8 @@ function openSpecContentModal(compId, specId, mutate) {
   };
 
   modal.querySelector("#btnSpecModalPrev").onclick = async () => {
-    await saveCurrent();
+    const ok = await saveCurrent();
+    if (!ok || closed) return;
     const { specs, idx } = getContext();
     if (idx > 0) {
       activeSpecId = specs[idx - 1].id;
@@ -835,7 +954,8 @@ function openSpecContentModal(compId, specId, mutate) {
   };
 
   modal.querySelector("#btnSpecModalNext").onclick = async () => {
-    await saveCurrent();
+    const ok = await saveCurrent();
+    if (!ok || closed) return;
     const { specs, idx } = getContext();
     if (idx + 1 < specs.length) {
       activeSpecId = specs[idx + 1].id;
@@ -844,31 +964,51 @@ function openSpecContentModal(compId, specId, mutate) {
   };
 
   modal.querySelector("#btnPickSpecMdFile").onclick = async () => {
-    const res = await rpc.call("shell.dialog.openFile", {
-      title: "Select Markdown File",
-      filter: "Markdown (*.md)|*.md|All Files (*.*)|*.*"
-    });
-    if (res?.path) modal.querySelector("#specContentFilePath").value = res.path;
+    try {
+      const res = await rpc.call("shell.dialog.openFile", {
+        title: "Select Markdown File",
+        filter: "Markdown (*.md)|*.md|All Files (*.*)|*.*"
+      });
+      if (res?.path) modal.querySelector("#specContentFilePath").value = res.path;
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+
+  modal.querySelector("#specContentImagePath").oninput = () => {
+    void syncImagePreview();
   };
 
   modal.querySelector("#btnPickSpecImageFile").onclick = async () => {
-    const res = await rpc.call("shell.dialog.openFile", {
-      title: "Select Image",
-      filter: "Images (*.png;*.jpg;*.jpeg;*.webp;*.svg)|*.png;*.jpg;*.jpeg;*.webp;*.svg|All Files (*.*)|*.*"
-    });
-    if (res?.path) modal.querySelector("#specContentImagePath").value = res.path;
+    try {
+      const res = await rpc.call("shell.dialog.openFile", {
+        title: "Select Image",
+        filter: "Images (*.png;*.jpg;*.jpeg;*.webp;*.svg)|*.png;*.jpg;*.jpeg;*.webp;*.svg|All Files (*.*)|*.*"
+      });
+      if (res?.path) {
+        modal.querySelector("#specContentImagePath").value = res.path;
+        void syncImagePreview();
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
   };
 
   modal.querySelector("#btnClearSpecImageFile").onclick = () => {
     modal.querySelector("#specContentImagePath").value = "";
+    void syncImagePreview();
   };
 
   modal.querySelector("#btnSpecMelomgBrowsePdf").onclick = async () => {
-    const res = await rpc.call("shell.dialog.openFile", {
-      title: "Select Source PDF",
-      filter: "PDF Documents (*.pdf)|*.pdf"
-    });
-    if (res?.path) modal.querySelector("#specMelomgPdfPath").value = res.path;
+    try {
+      const res = await rpc.call("shell.dialog.openFile", {
+        title: "Select Source PDF",
+        filter: "PDF Documents (*.pdf)|*.pdf"
+      });
+      if (res?.path) modal.querySelector("#specMelomgPdfPath").value = res.path;
+    } catch (err) {
+      toast(err.message, "error");
+    }
   };
 
   modal.querySelector("#btnSpecMelomgExtract").onclick = async () => {
@@ -897,6 +1037,7 @@ function openSpecContentModal(compId, specId, mutate) {
       const first = Array.isArray(extracted) ? extracted[0] : null;
       if (first?.imagePath) {
         modal.querySelector("#specContentImagePath").value = first.imagePath;
+        void syncImagePreview();
         const mapped = await rpc.call("shell.assets.map", { filePath: first.imagePath });
         if (mapped?.url) {
           modal.querySelector("#specMelomgPreviewWrap").classList.remove("hidden");
@@ -917,14 +1058,20 @@ function openSpecContentModal(compId, specId, mutate) {
   };
 
   modal.querySelector("#btnClearSpecContent").onclick = async () => {
+    const prevMode = currentMode;
     currentMode = "none";
-    await saveCurrent();
-    close();
+    const ok = await saveCurrent();
+    if (ok) {
+      close();
+    } else {
+      currentMode = prevMode;
+      syncModePanes();
+    }
   };
 
   modal.querySelector("#btnSaveSpecContent").onclick = async () => {
-    await saveCurrent();
-    close();
+    const ok = await saveCurrent();
+    if (ok) close();
   };
 
   modal.querySelector("#btnCloseSpecContentModal").onclick = close;
@@ -934,6 +1081,7 @@ function openSpecContentModal(compId, specId, mutate) {
 
   hydrate();
   modal.classList.remove("hidden");
+  return close;
 }
 
 function deriveEditedPackageFileName(originalPackagePath) {
@@ -953,6 +1101,7 @@ function isSamePath(a, b) {
 
 export function renderFinalizeView(hostEl, options = {}) {
   const { defaultTarget = "webApp", originalPackagePath = "", onBack, onOpenInViewer } = options;
+  let disposed = false;
   let activeTab = "direct";
   let exportTarget = defaultTarget;
   let readiness = null;
@@ -968,6 +1117,8 @@ export function renderFinalizeView(hostEl, options = {}) {
   let aiMode = "live";
   let aiPreviewText = "";
   let aiBusy = false;
+  let readinessReqId = 0;
+  let aiReqId = 0;
 
   const captureFormValues = () => {
     const phEl = hostEl.querySelector("#fin-allow-placeholders");
@@ -987,20 +1138,28 @@ export function renderFinalizeView(hostEl, options = {}) {
   };
 
   const loadReadiness = async () => {
+    const reqId = ++readinessReqId;
     try {
-      readiness = await rpc.call("draft.readiness", {
+      const nextReadiness = await rpc.call("draft.readiness", {
         workspacePath: appState.activeWorkspaceDir || undefined
       });
+      if (disposed || reqId !== readinessReqId) return;
+      readiness = nextReadiness;
       if (allowPlaceholders === null) {
         allowPlaceholders = (readiness?.missingSpecs ?? 0) > 0;
       }
     } catch (err) {
+      if (disposed || reqId !== readinessReqId) return;
       toast(err.message, "error");
     }
-    paint();
+    if (!disposed) {
+      captureFormValues();
+      paint();
+    }
   };
 
   const generateAiPrime = async () => {
+    const reqId = ++aiReqId;
     aiBusy = true;
     paint();
     try {
@@ -1013,12 +1172,16 @@ export function renderFinalizeView(hostEl, options = {}) {
         wrapperShim: aiMode === "live",
         plainText: true
       });
-      aiPreviewText = res?.renderedText || res?.markdown || JSON.stringify(res, null, 2);
+      if (disposed || reqId !== aiReqId) return;
+      aiPreviewText = res?.plainText || res?.guide || JSON.stringify(res, null, 2);
     } catch (err) {
+      if (disposed || reqId !== aiReqId) return;
       toast(err.message, "error");
     } finally {
-      aiBusy = false;
-      paint();
+      if (!disposed && reqId === aiReqId) {
+        aiBusy = false;
+        paint();
+      }
     }
   };
 
@@ -1039,10 +1202,13 @@ export function renderFinalizeView(hostEl, options = {}) {
   };
 
   const paint = () => {
+    if (disposed) return;
     const comps = readiness?.components || [];
     const missing = readiness?.missingSpecs ?? 0;
     const placeholdersChecked = allowPlaceholders ?? (missing > 0);
-    const exportedTarget = lastResult?.packagePath || lastResult?.webAppDirectory || lastResult?.workspacePath || "";
+    // Prefer already-built WebApp directory when opening in Viewer (avoids temp unpack+rebuild for 'both').
+    const viewerTarget = lastResult?.webAppDirectory || lastResult?.packagePath || lastResult?.workspacePath || "";
+    const folderTarget = lastResult?.packagePath || lastResult?.webAppDirectory || lastResult?.workspacePath || "";
 
     hostEl.innerHTML = `
       <div class="step-centered-grid review-grid">
@@ -1108,8 +1274,8 @@ export function renderFinalizeView(hostEl, options = {}) {
                 ` : ""}
               </div>
 
-              ${exportTarget !== "webApp" && isSamePath(pkgPath, originalPackagePath) ? `
-                <div class="outdated-bar">This will overwrite the original <code>.mbypkg</code> archive.</div>
+              ${exportTarget !== "webApp" ? `
+                <div id="fin-pkg-overwrite-warn" class="outdated-bar ${isSamePath(pkgPath, originalPackagePath) ? "" : "hidden"}">This will overwrite the original <code>.mbypkg</code> archive.</div>
               ` : ""}
 
               <div class="row gap-12 wrap">
@@ -1143,8 +1309,8 @@ export function renderFinalizeView(hostEl, options = {}) {
                   <div class="row-between wrap gap-8">
                     <div class="row gap-6 wrap">${renderResultBadges(lastResult)}</div>
                     <div class="row gap-8">
-                      ${exportedTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : ""}
-                      ${exportedTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
+                      ${viewerTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : ""}
+                      ${folderTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
                     </div>
                   </div>
                   ${lastResult.webAppDirectory ? `<div class="muted mt-8">WebApp: <code>${esc(lastResult.webAppDirectory)}</code></div>` : ""}
@@ -1201,26 +1367,44 @@ export function renderFinalizeView(hostEl, options = {}) {
       });
     }
 
+    hostEl.querySelector("#fin-pkg-path")?.addEventListener("input", (e) => {
+      pkgPath = e.target.value;
+      const warn = hostEl.querySelector("#fin-pkg-overwrite-warn");
+      if (warn) {
+        warn.classList.toggle("hidden", !isSamePath(pkgPath, originalPackagePath));
+      }
+    });
+
     hostEl.querySelector("#fin-refresh")?.addEventListener("click", loadReadiness);
     hostEl.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Output Folder" });
-      if (res?.path) {
-        captureFormValues();
-        outDir = res.path;
-        paint();
+      try {
+        const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Output Folder" });
+        if (disposed) return;
+        if (res?.path) {
+          captureFormValues();
+          outDir = res.path;
+          paint();
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
     hostEl.querySelector("#fin-pick-pkg-path")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.saveFile", {
-        title: "Save Meloberry Package (.mbypkg)",
-        filter: "Meloberry Package (*.mbypkg)|*.mbypkg",
-        defaultFileName: deriveEditedPackageFileName(originalPackagePath)
-      });
-      if (res?.path) {
-        captureFormValues();
-        pkgPath = res.path;
-        paint();
+      try {
+        const res = await rpc.call("shell.dialog.saveFile", {
+          title: "Save Meloberry Package (.mbypkg)",
+          filter: "Meloberry Package (*.mbypkg)|*.mbypkg",
+          defaultFileName: deriveEditedPackageFileName(originalPackagePath)
+        });
+        if (disposed) return;
+        if (res?.path) {
+          captureFormValues();
+          pkgPath = res.path;
+          paint();
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
@@ -1229,7 +1413,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       busy = true;
       paint();
       try {
-        lastResult = await rpc.call("draft.finalize", {
+        const result = await rpc.call("draft.finalize", {
           workspacePath: appState.activeWorkspaceDir || undefined,
           allowPlaceholders: Boolean(allowPlaceholders),
           exportTarget,
@@ -1240,23 +1424,32 @@ export function renderFinalizeView(hostEl, options = {}) {
           targetPlatform,
           includeLayout
         });
+        const finalTarget = result?.webAppDirectory || result?.packagePath || result?.workspacePath || "";
         toast("Export completed successfully.", "ok");
-        addNotification({ title: "Export Complete", message: exportedTarget || "Build finished.", kind: "ok" });
+        addNotification({ title: "Export Complete", message: finalTarget || "Build finished.", kind: "ok" });
+        if (disposed) return;
+        lastResult = result;
       } catch (err) {
         toast(err.message, "error");
         addNotification({ title: "Export Failed", message: err.message, kind: "err" });
       } finally {
         busy = false;
-        paint();
+        if (!disposed) paint();
       }
     });
 
     hostEl.querySelector("#fin-open-viewer")?.addEventListener("click", () => {
-      if (exportedTarget) onOpenInViewer?.(exportedTarget);
+      if (viewerTarget) onOpenInViewer?.(viewerTarget);
     });
 
     hostEl.querySelector("#fin-open-folder")?.addEventListener("click", async () => {
-      if (exportedTarget) await rpc.call("shell.openPath", { path: exportedTarget });
+      if (folderTarget) {
+        try {
+          await rpc.call("shell.openPath", { path: folderTarget });
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }
     });
 
     for (const btn of hostEl.querySelectorAll("[data-ai-mode]")) {
@@ -1288,7 +1481,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           wrapperShim: aiMode === "live",
           plainText: true
         });
-        toast(`Saved ${saved?.outputFilePath || "HANDOFF.md"}.`, "ok");
+        toast(`Saved ${saved?.writtenPath || "HANDOFF.md"}.`, "ok");
       } catch (err) {
         toast(err.message, "error");
       }
@@ -1296,4 +1489,13 @@ export function renderFinalizeView(hostEl, options = {}) {
   };
 
   loadReadiness();
+  const cleanup = () => {
+    disposed = true;
+    readinessReqId++;
+    aiReqId++;
+  };
+  cleanup.onExternalDraftUpdate = () => {
+    if (!disposed) void loadReadiness();
+  };
+  return cleanup;
 }

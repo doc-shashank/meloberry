@@ -72,11 +72,45 @@ function updateTitlebarCenter(stepperCfg) {
   }
 }
 
+const HEADER_POPOVER_IDS = [
+  "notificationsPopover",
+  "wsRecentMenu",
+  "agentsPillMenu",
+  "agentActivityPopover"
+];
+
+function closeHeaderPopovers(exceptId = null) {
+  for (const id of HEADER_POPOVER_IDS) {
+    if (id === exceptId) continue;
+    $(id)?.classList.add("hidden");
+  }
+}
+
+function syncChromeOffset() {
+  const showStrip =
+    appState.activeView === "create" ||
+    appState.activeView === "edit" ||
+    appState.activeView === "extractor";
+  const overlay = $("topChromeOverlay");
+  const viewport = $("viewsViewport");
+  if (!overlay || !viewport) return;
+
+  overlay.classList.toggle("pulled-up", !showStrip);
+  if (!showStrip) {
+    viewport.style.setProperty("--chrome-offset", "0px");
+    return;
+  }
+
+  const stripHeight = Math.ceil(overlay.getBoundingClientRect().height || 42);
+  viewport.style.setProperty("--chrome-offset", `${Math.max(42, stripHeight)}px`);
+}
+
 function switchView(viewName) {
   const prevIdx = VIEW_ORDER.indexOf(appState.activeView);
   const nextIdx = VIEW_ORDER.indexOf(viewName);
-  if (appState.activeView === "viewer" && viewName !== "viewer") {
-    controllers.viewer?.onDeactivate?.();
+  closeHeaderPopovers();
+  if (appState.activeView && appState.activeView !== viewName) {
+    controllers[appState.activeView]?.onDeactivate?.();
   }
   appState.activeView = viewName;
 
@@ -89,13 +123,7 @@ function switchView(viewName) {
     }
   }
 
-  const showStrip = viewName === "create" || viewName === "edit" || viewName === "extractor";
-  const overlay = $("topChromeOverlay");
-  const viewport = $("viewsViewport");
-  if (overlay && viewport) {
-    overlay.classList.toggle("pulled-up", !showStrip);
-    viewport.style.setProperty("--chrome-offset", showStrip ? "42px" : "0px");
-  }
+  syncChromeOffset();
 
   controllers[viewName]?.render?.();
   if (viewName === "landing" || viewName === "viewer" || viewName === "extractor") {
@@ -120,7 +148,7 @@ function updateChrome() {
 
   const agentsWrap = $("agentsPillWrap");
   if (agentsWrap) {
-    const hasAgents = Boolean(appState.activation?.agentsMdPath);
+    const hasAgents = Boolean(appState.activation?.agentsMdPath || appState.draft?.agentsMdExists);
     agentsWrap.classList.toggle("hidden", !hasAgents);
   }
 
@@ -168,7 +196,7 @@ function renderNotifications() {
   list.innerHTML = appState.notifications
     .map(
       (n) => `
-      <div class="notif-item ${n.unread ? "unread" : ""} kind-${esc(n.kind)}">
+      <div class="notif-item ${n.unread ? "unread" : ""} kind-${esc(n.kind)}" data-notif-id="${esc(n.id)}">
         <div class="notif-item-top">
           <span class="notif-title-wrap">
             <span class="notif-kind-dot kind-${esc(n.kind)}"></span>
@@ -181,6 +209,21 @@ function renderNotifications() {
     `
     )
     .join("");
+
+  for (const row of list.querySelectorAll("[data-notif-id]")) {
+    row.addEventListener("click", () => {
+      const id = row.dataset.notifId;
+      let changed = false;
+      appState.notifications = appState.notifications.map((n) => {
+        if (n.id === id && n.unread) {
+          changed = true;
+          return { ...n, unread: false };
+        }
+        return n;
+      });
+      if (changed) renderNotifications();
+    });
+  }
 }
 
 function renderActivityList() {
@@ -257,7 +300,7 @@ function openSettingsModal() {
         ${meta?.productName ? `
           <div class="field field-span2">
             <span>Product</span>
-            <span class="muted">${esc(meta.productName)} (${esc(meta.runtimeDescription || ".NET Desktop")})</span>
+            <span class="muted">${esc(meta.productName)} (${esc(meta.runtime || meta.runtimeDescription || ".NET Desktop")})</span>
           </div>
         ` : ""}
       </div>
@@ -295,7 +338,7 @@ async function openInspectAgentsModal() {
       wrapperShim: true,
       plainText: true
     });
-    code.textContent = res?.renderedText || res?.markdown || "No AGENTS.md content returned.";
+    code.textContent = res?.plainText || res?.guide || "No AGENTS.md content returned.";
   } catch (err) {
     code.textContent = `Error: ${err.message}`;
   }
@@ -310,16 +353,43 @@ function bindShellControls() {
   const titlebar = $("titlebar");
   titlebar?.addEventListener("mousedown", (e) => {
     if (!appState.borderlessChrome) return;
+    if (e.button !== 0 || e.detail > 1) return;
     if (e.target.closest("button, input, select, a, .notif-popover")) return;
-    rpc.call("shell.window.drag");
+
+    // Require a small drag movement before initiating Win32 HTCAPTION drag so double-click
+    // maximize works reliably and quick clicks never race with mouse button release.
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const cleanupDragWatch = () => {
+      window.removeEventListener("mousemove", onDragMove);
+      window.removeEventListener("mouseup", cleanupDragWatch);
+      window.removeEventListener("blur", cleanupDragWatch);
+    };
+    const onDragMove = (mv) => {
+      if ((mv.buttons & 1) === 0) {
+        cleanupDragWatch();
+        return;
+      }
+      if (Math.hypot(mv.screenX - startX, mv.screenY - startY) >= 4) {
+        cleanupDragWatch();
+        rpc.call("shell.window.drag").catch(() => {});
+      }
+    };
+    window.addEventListener("mousemove", onDragMove);
+    window.addEventListener("mouseup", cleanupDragWatch);
+    window.addEventListener("blur", cleanupDragWatch);
   });
   titlebar?.addEventListener("dblclick", (e) => {
     if (!appState.borderlessChrome) return;
+    if (e.button !== 0) return;
     if (e.target.closest("button, input, select, a, .notif-popover")) return;
-    rpc.call("shell.window.maximize");
+    rpc.call("shell.window.maximize").catch(() => {});
   });
 
-  $("btnOpenSettings")?.addEventListener("click", openSettingsModal);
+  $("btnOpenSettings")?.addEventListener("click", () => {
+    closeHeaderPopovers();
+    openSettingsModal();
+  });
   $("btnCloseSettings")?.addEventListener("click", () => $("settingsModal")?.classList.add("hidden"));
   $("settingsModal")?.addEventListener("click", (e) => {
     if (e.target === $("settingsModal")) $("settingsModal")?.classList.add("hidden");
@@ -327,6 +397,7 @@ function bindShellControls() {
 
   $("btnNotifications")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    closeHeaderPopovers("notificationsPopover");
     $("notificationsPopover")?.classList.toggle("hidden");
   });
   $("btnNotifReadAll")?.addEventListener("click", () => {
@@ -340,6 +411,7 @@ function bindShellControls() {
 
   $("activeWsBtn")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    closeHeaderPopovers("wsRecentMenu");
     const menu = $("wsRecentMenu");
     if (!menu) return;
     const isHidden = menu.classList.contains("hidden");
@@ -351,9 +423,37 @@ function bindShellControls() {
     for (const item of menu.querySelectorAll("[data-recent-ws]")) {
       item.addEventListener("click", async () => {
         menu.classList.add("hidden");
+        const targetDir = item.dataset.recentWs;
         try {
-          await rpc.call("workspace.directory.set", { directory: item.dataset.recentWs });
-          setState({ activeWorkspaceDir: item.dataset.recentWs }, "ws-switched");
+          const dirRes = await rpc.call("workspace.directory.set", { directory: targetDir });
+          const nextDir = dirRes?.directory || targetDir;
+          let nextDraft = null;
+          try {
+            const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
+            nextDraft = draftRes?.draft || null;
+          } catch {
+            nextDraft = null;
+          }
+
+          setState({
+            activeWorkspaceDir: nextDir,
+            watchedDirectory: dirRes?.watchedDirectory || "",
+            liveSyncActive: Boolean(dirRes?.liveSyncActive),
+            draft: nextDraft,
+            activation: null,
+            lastEditPackagePath: "",
+            pendingExternalDraft: null,
+            lastPulseIds: new Set()
+          }, "ws-switched");
+
+          for (const [viewKey, ctrl] of Object.entries(controllers)) {
+            const isActive = viewKey === appState.activeView;
+            if (ctrl?.onWorkspaceSwitched) {
+              ctrl.onWorkspaceSwitched(isActive);
+            } else if (isActive) {
+              ctrl?.render?.();
+            }
+          }
           toast("Switched active workspace.", "ok");
         } catch (err) {
           toast(err.message, "error");
@@ -365,6 +465,7 @@ function bindShellControls() {
 
   $("agentsReadyPill")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    closeHeaderPopovers("agentsPillMenu");
     $("agentsPillMenu")?.classList.toggle("hidden");
   });
   $("btnMenuInspectAgents")?.addEventListener("click", () => {
@@ -374,12 +475,17 @@ function bindShellControls() {
   $("btnMenuOpenAgentsFolder")?.addEventListener("click", async () => {
     $("agentsPillMenu")?.classList.add("hidden");
     if (appState.activeWorkspaceDir) {
-      await rpc.call("shell.openPath", { path: appState.activeWorkspaceDir });
+      try {
+        await rpc.call("shell.openPath", { path: appState.activeWorkspaceDir });
+      } catch (err) {
+        toast(err.message, "error");
+      }
     }
   });
 
   $("liveAgentActivityPill")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    closeHeaderPopovers("agentActivityPopover");
     $("agentActivityPopover")?.classList.toggle("hidden");
   });
   $("btnAgentActivityClear")?.addEventListener("click", () => {
@@ -402,12 +508,32 @@ function bindShellControls() {
     if (e.target === $("inspectAgentsModal")) $("inspectAgentsModal")?.classList.add("hidden");
   });
 
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const settingsModal = $("settingsModal");
+    if (settingsModal && !settingsModal.classList.contains("hidden")) {
+      settingsModal.classList.add("hidden");
+      return;
+    }
+    const inspectModal = $("inspectAgentsModal");
+    if (inspectModal && !inspectModal.classList.contains("hidden")) {
+      inspectModal.classList.add("hidden");
+    }
+  });
+
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".notif-wrap")) $("notificationsPopover")?.classList.add("hidden");
     if (!e.target.closest("#wsMenuWrap")) $("wsRecentMenu")?.classList.add("hidden");
     if (!e.target.closest("#agentsPillWrap")) $("agentsPillMenu")?.classList.add("hidden");
     if (!e.target.closest("#agentActivityWrap")) $("agentActivityPopover")?.classList.add("hidden");
   });
+
+  window.addEventListener("resize", syncChromeOffset);
+  const overlayEl = $("topChromeOverlay");
+  if (overlayEl && typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(() => syncChromeOffset());
+    ro.observe(overlayEl);
+  }
 }
 
 function diffAddedDraftIds(prevDraft, nextDraft) {
@@ -428,10 +554,22 @@ function diffAddedDraftIds(prevDraft, nextDraft) {
   return added;
 }
 
+function normalizeWorkspacePath(p) {
+  return String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
 function bindLiveEvents() {
   rpc.on("workspace.draftUpdated", (payload) => {
     if (!payload) return;
     if (String(payload.source || "").toLowerCase() === "gui") return;
+
+    if (
+      payload.workspacePath &&
+      appState.activeWorkspaceDir &&
+      normalizeWorkspacePath(payload.workspacePath) !== normalizeWorkspacePath(appState.activeWorkspaceDir)
+    ) {
+      return;
+    }
 
     const nextDraft = payload.draft;
     if (!nextDraft) return;
@@ -453,8 +591,7 @@ function bindLiveEvents() {
     }
 
     setState({ draft: nextDraft, lastPulseIds: pulseIds }, "draft-external");
-    controllers.create?.onDraftExternalUpdate?.();
-    controllers.edit?.onDraftExternalUpdate?.();
+    controllers[appState.activeView]?.onDraftExternalUpdate?.();
     toast(payload.summary || "Workspace updated externally.", "info");
   });
 
@@ -463,6 +600,7 @@ function bindLiveEvents() {
       addActivityEntry({ summary: `WebApp built: ${payload.title}`, source: "build", kind: "ok" });
       toast(`WebApp built: ${payload.title}`, "ok");
     }
+    controllers.viewer?.refreshDiscovered?.();
   });
 
   rpc.on("melomg.progress", (payload) => {
@@ -500,29 +638,58 @@ async function boot() {
     return;
   }
 
-  try {
-    const [hostInfo, , runtime] = await Promise.all([
-      rpc.call("shell.host.info"),
-      rpc.call("workspace.list", { includeAll: true }),
-      rpc.call("melomg.runtime.status")
-    ]);
+  const [hostInfoRes, workspaceListRes, runtimeRes] = await Promise.allSettled([
+    rpc.call("shell.host.info"),
+    rpc.call("workspace.list", { includeAll: true }),
+    rpc.call("melomg.runtime.status")
+  ]);
 
-    setState({
-      hostInfo,
-      hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.1.0",
-      borderlessChrome: Boolean(hostInfo?.borderlessChrome),
-      activeWorkspaceDir: hostInfo?.activeWorkspaceDirectory || "",
-      watchedDirectory: hostInfo?.watchedDirectory || "",
-      liveSyncActive: Boolean(hostInfo?.watchedDirectory),
-      melomgAvailable: Boolean(runtime?.available),
-      melomgStatus: runtime?.status || null
-    }, "boot");
+  const hostInfo = hostInfoRes.status === "fulfilled" ? hostInfoRes.value : null;
+  const runtime = runtimeRes.status === "fulfilled" ? runtimeRes.value : null;
 
-    await ensureSchemaCatalog().catch(() => {});
-  } catch (err) {
-    toast(err.message, "error");
-    addNotification({ title: "Boot Warning", message: err.message, kind: "warn" });
+  if (hostInfoRes.status === "rejected") {
+    const msg = hostInfoRes.reason?.message || "Failed to load host info.";
+    toast(msg, "error");
+    addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
   }
+  if (workspaceListRes.status === "rejected") {
+    const msg = workspaceListRes.reason?.message || "Failed to list workspaces.";
+    addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
+  }
+  if (runtimeRes.status === "rejected") {
+    const msg = runtimeRes.reason?.message || "MELOMG runtime unavailable.";
+    addNotification({ title: "MELOMG Unavailable", message: msg, kind: "warn" });
+  }
+
+  const initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
+  let initialDraft = null;
+  if (initialWorkspaceDir) {
+    try {
+      const draftRes = await rpc.call("draft.get", { workspacePath: initialWorkspaceDir });
+      initialDraft = draftRes?.draft || null;
+    } catch {
+      initialDraft = null;
+    }
+  }
+
+  setState({
+    hostInfo,
+    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.1.0",
+    borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
+    activeWorkspaceDir: initialWorkspaceDir,
+    watchedDirectory: hostInfo?.watchedDirectory || "",
+    liveSyncActive: Boolean(hostInfo?.watchedDirectory),
+    draft: initialDraft,
+    melomgAvailable: Boolean(runtime?.available),
+    melomgStatus: runtime?.status || null
+  }, "boot");
+
+  if (initialWorkspaceDir) {
+    controllers.create?.onWorkspaceSwitched?.(false);
+    controllers.edit?.onWorkspaceSwitched?.(false);
+  }
+
+  await ensureSchemaCatalog().catch(() => {});
 
   switchView("landing");
 }

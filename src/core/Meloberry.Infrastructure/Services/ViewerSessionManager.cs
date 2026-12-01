@@ -24,7 +24,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
         ILocalWebServerHandle? previousHandle;
         string? previousTempDir;
 
-        await _gate.WaitAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
@@ -40,7 +40,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
             _gate.Release();
         }
 
-        await CleanupSessionResourcesAsync(previousHandle, previousTempDir);
+        await CleanupSessionResourcesAsync(previousHandle, previousTempDir).ConfigureAwait(false);
         return sessionInfo;
     }
 
@@ -49,7 +49,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
         ILocalWebServerHandle? previousHandle;
         string? previousTempDir;
 
-        await _gate.WaitAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_activeHandle is null && _activeEphemeralDir is null && _activeSession is null)
@@ -66,7 +66,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
             _gate.Release();
         }
 
-        await CleanupSessionResourcesAsync(previousHandle, previousTempDir);
+        await CleanupSessionResourcesAsync(previousHandle, previousTempDir).ConfigureAwait(false);
         return true;
     }
 
@@ -78,7 +78,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
         ILocalWebServerHandle? previousHandle;
         string? previousTempDir;
 
-        await _gate.WaitAsync();
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             previousHandle = _activeHandle;
@@ -92,7 +92,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
             _gate.Release();
         }
 
-        await CleanupSessionResourcesAsync(previousHandle, previousTempDir);
+        await CleanupSessionResourcesAsync(previousHandle, previousTempDir).ConfigureAwait(false);
         _gate.Dispose();
     }
 
@@ -104,7 +104,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
         {
             try
             {
-                await handle.DisposeAsync();
+                await handle.DisposeAsync().ConfigureAwait(false);
             }
             catch
             {
@@ -122,7 +122,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
                 }
                 catch when (attempt < 2)
                 {
-                    await Task.Delay(50);
+                    await Task.Delay(50).ConfigureAwait(false);
                 }
                 catch
                 {

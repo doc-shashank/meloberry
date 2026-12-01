@@ -28,6 +28,7 @@ public static class GuiApplicationHost
         services.AddSingleton<IShellWindowBridge>(window);
         services.AddSingleton<WebViewHost>(sp => new WebViewHost(
             sp.GetRequiredService<IStoragePathProvider>(),
+            webAssetsDirectory: sp.GetRequiredService<GuiHostOptions>().WebAssetsDirectory,
             uiSyncContext: window.SyncContext));
         services.AddSingleton<IWebMessageTransport>(sp => sp.GetRequiredService<WebViewHost>());
         services.AddSingleton<IAssetPreviewHost>(sp => sp.GetRequiredService<WebViewHost>());
@@ -41,15 +42,15 @@ public static class GuiApplicationHost
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
 
-            window.Resized += (width, height) => webViewHost.Resize(width, height);
+            window.Resized += (width, height) => webViewHost.Resize(width, height, window.GetWebViewInset());
             window.Closed += () => webViewHost.Dispose();
 
             int exitCode = 0;
+            int smokeReportWritten = 0;
             if (!string.IsNullOrWhiteSpace(parsed.SmokeReportPath))
             {
                 int seenWorkspaceList = 0;
                 int seenRuntimeStatus = 0;
-                int completed = 0;
                 string? smokeError = null;
 
                 webViewHost.MessageReceived += raw =>
@@ -64,7 +65,7 @@ public static class GuiApplicationHost
                 _ = Task.Run(async () =>
                 {
                     var deadline = DateTime.UtcNow.AddSeconds(20);
-                    while (DateTime.UtcNow < deadline && Volatile.Read(ref completed) == 0)
+                    while (DateTime.UtcNow < deadline && Volatile.Read(ref smokeReportWritten) == 0)
                     {
                         if (Volatile.Read(ref seenWorkspaceList) == 1 && Volatile.Read(ref seenRuntimeStatus) == 1)
                         {
@@ -74,16 +75,15 @@ public static class GuiApplicationHost
                         await Task.Delay(150);
                     }
 
-                    if (Volatile.Read(ref completed) == 0)
+                    if (Interlocked.CompareExchange(ref smokeReportWritten, 1, 0) == 0)
                     {
-                        Interlocked.Exchange(ref completed, 1);
                         bool ok = webViewHost.IsInitialized &&
                                   Volatile.Read(ref seenWorkspaceList) == 1 &&
                                   Volatile.Read(ref seenRuntimeStatus) == 1;
                         if (!ok)
                         {
                             smokeError = $"Smoke check incomplete (initialized={webViewHost.IsInitialized}, workspaceList={seenWorkspaceList}, runtimeStatus={seenRuntimeStatus}).";
-                            exitCode = 1;
+                            Interlocked.Exchange(ref exitCode, 1);
                         }
 
                         TryWriteSmokeReport(parsed.SmokeReportPath!, ok, webViewHost.IsInitialized, seenWorkspaceList == 1, seenRuntimeStatus == 1, smokeError);
@@ -95,24 +95,40 @@ public static class GuiApplicationHost
             window.Show();
             var (clientWidth, clientHeight) = window.GetClientSize();
 
-            _ = InitializeWebViewAsync(webViewHost, window, clientWidth, clientHeight, parsed.SmokeReportPath, err =>
+            _ = InitializeWebViewAsync(webViewHost, window, clientWidth, clientHeight, err =>
             {
-                exitCode = 1;
+                Interlocked.Exchange(ref exitCode, 1);
                 if (!string.IsNullOrWhiteSpace(parsed.SmokeReportPath))
-                    TryWriteSmokeReport(parsed.SmokeReportPath!, false, false, false, false, err);
+                {
+                    if (Interlocked.CompareExchange(ref smokeReportWritten, 1, 0) == 0)
+                    {
+                        TryWriteSmokeReport(parsed.SmokeReportPath!, false, false, false, false, err);
+                    }
+                }
+                else
+                {
+                    window.ShowErrorDialog(
+                        "Meloberry — WebView2 Initialization Failed",
+                        $"Failed to initialize the WebView2 UI host. Please verify that the Microsoft Edge WebView2 Runtime is installed.\n\nDetails:\n{err}");
+                }
                 window.Close();
             });
 
             window.RunMessageLoop();
 
+            window.SyncContext.MarkClosed();
+            SynchronizationContext.SetSynchronizationContext(null);
+
             signalWatcher.Stop();
             viewerSessions.CloseAsync().GetAwaiter().GetResult();
             serverStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
             webViewHost.Dispose();
-            return exitCode;
+            return Volatile.Read(ref exitCode);
         }
         finally
         {
+            window.SyncContext.MarkClosed();
+            SynchronizationContext.SetSynchronizationContext(null);
             provider.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
     }
@@ -122,19 +138,17 @@ public static class GuiApplicationHost
         Win32Window window,
         int width,
         int height,
-        string? smokeReportPath,
         Action<string> onFatalError)
     {
         try
         {
-            await webViewHost.InitializeAsync(window.Hwnd, width, height);
+            await webViewHost.InitializeAsync(window.Hwnd, width, height, window.GetWebViewInset());
             var (curW, curH) = window.GetClientSize();
-            webViewHost.Resize(curW, curH);
+            webViewHost.Resize(curW, curH, window.GetWebViewInset());
         }
         catch (Exception ex)
         {
-            if (!string.IsNullOrWhiteSpace(smokeReportPath))
-                onFatalError(ex.ToString());
+            onFatalError(ex.ToString());
         }
     }
 

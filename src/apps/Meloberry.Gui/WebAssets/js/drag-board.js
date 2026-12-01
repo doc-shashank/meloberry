@@ -1,4 +1,28 @@
 const FLIP_EASING = "180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+const flipTimers = new WeakMap();
+
+function getUntransformedRect(el) {
+  const rect = el.getBoundingClientRect();
+  const transform = window.getComputedStyle(el).transform;
+  if (!transform || transform === "none") return rect;
+
+  try {
+    const matrix = new DOMMatrixReadOnly(transform);
+    const tx = matrix.m41 || 0;
+    const ty = matrix.m42 || 0;
+    if (Math.abs(tx) < 0.01 && Math.abs(ty) < 0.01) return rect;
+    return {
+      left: rect.left - tx,
+      right: rect.right - tx,
+      top: rect.top - ty,
+      bottom: rect.bottom - ty,
+      width: rect.width,
+      height: rect.height
+    };
+  } catch {
+    return rect;
+  }
+}
 
 function snapshotRects(elements) {
   const map = new Map();
@@ -13,11 +37,17 @@ function playFlip(elements, beforeRects) {
   for (const el of elements) {
     const first = beforeRects.get(el);
     if (!first) continue;
+    const prevTimer = flipTimers.get(el);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      flipTimers.delete(el);
+    }
+    el.style.transition = "none";
+    el.style.transform = "";
     const last = el.getBoundingClientRect();
     const dx = first.left - last.left;
     const dy = first.top - last.top;
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-    el.style.transition = "none";
     el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
     moved.push(el);
   }
@@ -26,13 +56,13 @@ function playFlip(elements, beforeRects) {
   for (const el of moved) {
     el.style.transition = `transform ${FLIP_EASING}`;
     el.style.transform = "translate3d(0, 0, 0)";
-  }
-  setTimeout(() => {
-    for (const el of moved) {
+    const timer = setTimeout(() => {
       el.style.transition = "";
       el.style.transform = "";
-    }
-  }, 210);
+      flipTimers.delete(el);
+    }, 210);
+    flipTimers.set(el, timer);
+  }
 }
 
 /**
@@ -43,6 +73,85 @@ export function attachDragBoard(boardEl, callbacks = {}) {
   if (!boardEl) return () => {};
 
   let drag = null;
+  let activeMove = null;
+  let activeUp = null;
+  let activeBlur = null;
+  let activeVisibility = null;
+  let capturedEl = null;
+  let capturedPointerId = null;
+
+  const suppressNextClick = () => {
+    const swallow = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation?.();
+      window.removeEventListener("click", swallow, true);
+    };
+    window.addEventListener("click", swallow, true);
+    setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+  };
+
+  const releaseCapturedPointer = () => {
+    if (capturedEl && capturedPointerId !== null) {
+      try {
+        if (capturedEl.hasPointerCapture?.(capturedPointerId)) {
+          capturedEl.releasePointerCapture(capturedPointerId);
+        }
+      } catch {
+        // Ignore if element is detached or pointer already released.
+      }
+    }
+    capturedEl = null;
+    capturedPointerId = null;
+  };
+
+  const detachWindowListeners = () => {
+    if (activeMove) {
+      window.removeEventListener("pointermove", activeMove);
+      activeMove = null;
+    }
+    if (activeUp) {
+      window.removeEventListener("pointerup", activeUp);
+      window.removeEventListener("pointercancel", activeUp);
+      activeUp = null;
+    }
+    if (activeBlur) {
+      window.removeEventListener("blur", activeBlur);
+      activeBlur = null;
+    }
+    if (activeVisibility) {
+      document.removeEventListener("visibilitychange", activeVisibility);
+      activeVisibility = null;
+    }
+    releaseCapturedPointer();
+  };
+
+  const syncEmptyHints = () => {
+    for (const list of boardEl.querySelectorAll(".org-spec-list")) {
+      const hint = list.querySelector(":scope > .org-empty-hint");
+      if (!hint) continue;
+      const hasTile = Boolean(list.querySelector(":scope > .org-spec-tile"));
+      hint.classList.toggle("hidden", hasTile);
+    }
+  };
+
+  const cleanupVisuals = (active) => {
+    active.ghost.remove();
+    active.itemEl.classList.remove("dragging");
+    for (const body of boardEl.querySelectorAll(".org-comp-body")) {
+      body.classList.remove("spec-drop-target");
+    }
+    syncEmptyHints();
+  };
+
+  const cancelActiveDrag = () => {
+    detachWindowListeners();
+    if (!drag) return;
+    const active = drag;
+    drag = null;
+    cleanupVisuals(active);
+    callbacks.onDragEnd?.();
+  };
 
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
@@ -58,10 +167,20 @@ export function attachDragBoard(boardEl, callbacks = {}) {
 
     const startX = e.clientX;
     const startY = e.clientY;
+    const pointerId = e.pointerId;
     let activated = false;
 
     const beginDrag = () => {
       activated = true;
+      try {
+        itemEl.setPointerCapture?.(pointerId);
+        capturedEl = itemEl;
+        capturedPointerId = pointerId;
+      } catch {
+        capturedEl = null;
+        capturedPointerId = null;
+      }
+
       const rect = itemEl.getBoundingClientRect();
       const ghost = itemEl.cloneNode(true);
       ghost.classList.add("org-drag-ghost");
@@ -105,42 +224,61 @@ export function attachDragBoard(boardEl, callbacks = {}) {
       }
     };
 
-    const onUp = async () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+    const onUp = async (ev) => {
+      detachWindowListeners();
+      if (activated) {
+        suppressNextClick();
+      }
       if (!drag) return;
 
       const active = drag;
       drag = null;
 
-      active.ghost.remove();
-      active.itemEl.classList.remove("dragging");
-      for (const body of boardEl.querySelectorAll(".org-comp-body")) {
-        body.classList.remove("spec-drop-target");
+      cleanupVisuals(active);
+
+      if (ev?.type === "pointercancel") {
+        callbacks.onDragEnd?.();
+        return;
       }
 
-      const finalIndex = getIndexInParent(active.itemEl);
-      if (active.type === "comp") {
-        if (finalIndex !== active.startIndex) {
-          await callbacks.onMoveComponent?.(active.compId, finalIndex);
+      try {
+        const finalIndex = getIndexInParent(active.itemEl);
+        if (active.type === "comp") {
+          if (finalIndex !== active.startIndex) {
+            await callbacks.onMoveComponent?.(active.compId, finalIndex);
+          }
+        } else {
+          const targetCard = active.itemEl.closest(".org-comp-card");
+          const targetCompId = targetCard?.dataset.compId || active.compId;
+          if (targetCompId !== active.compId) {
+            await callbacks.onMoveSpecToComponent?.(active.compId, active.specId, targetCompId, finalIndex);
+          } else if (finalIndex !== active.startIndex) {
+            await callbacks.onMoveSpec?.(active.compId, active.specId, finalIndex);
+          }
         }
-      } else {
-        const targetCard = active.itemEl.closest(".org-comp-card");
-        const targetCompId = targetCard?.dataset.compId || active.compId;
-        if (targetCompId !== active.compId) {
-          await callbacks.onMoveSpecToComponent?.(active.compId, active.specId, targetCompId, finalIndex);
-        } else if (finalIndex !== active.startIndex) {
-          await callbacks.onMoveSpec?.(active.compId, active.specId, finalIndex);
-        }
+      } finally {
+        callbacks.onDragEnd?.();
       }
-
-      callbacks.onDragEnd?.();
     };
 
+    const onBlur = () => {
+      cancelActiveDrag();
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) cancelActiveDrag();
+    };
+
+    detachWindowListeners();
+    activeMove = onMove;
+    activeUp = onUp;
+    activeBlur = onBlur;
+    activeVisibility = onVisibility;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
   };
 
   const handleCardHover = (clientX) => {
@@ -148,7 +286,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
     const siblings = cards.filter((c) => c !== drag.itemEl);
     let insertBeforeEl = boardEl.querySelector(":scope > .org-add-comp-slot") || null;
     for (const card of siblings) {
-      const box = card.getBoundingClientRect();
+      const box = getUntransformedRect(card);
       if (clientX < box.left + box.width / 2) {
         insertBeforeEl = card;
         break;
@@ -168,7 +306,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
     let hoveredCard = null;
     for (const card of cards) {
       card.querySelector(".org-comp-body")?.classList.remove("spec-drop-target");
-      const r = card.getBoundingClientRect();
+      const r = getUntransformedRect(card);
       if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
         hoveredCard = card;
       }
@@ -186,7 +324,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
 
     let insertBeforeEl = null;
     for (const tileEl of existingTiles) {
-      const rect = tileEl.getBoundingClientRect();
+      const rect = getUntransformedRect(tileEl);
       if (clientY < rect.top + rect.height / 2) {
         insertBeforeEl = tileEl;
         break;
@@ -194,20 +332,31 @@ export function attachDragBoard(boardEl, callbacks = {}) {
     }
 
     const alreadySameList = drag.itemEl.parentElement === targetList;
-    if (alreadySameList && drag.itemEl.nextElementSibling === insertBeforeEl) return;
+    const nextTile = findNextSpecTile(drag.itemEl);
+    if (alreadySameList && nextTile === insertBeforeEl) return;
 
     const allAnimated = Array.from(boardEl.querySelectorAll(".org-spec-tile")).filter(
       (b) => b !== drag.itemEl
     );
     const before = snapshotRects(allAnimated);
     targetList.insertBefore(drag.itemEl, insertBeforeEl);
+    syncEmptyHints();
     playFlip(allAnimated, before);
   };
 
   boardEl.addEventListener("pointerdown", onPointerDown);
   return () => {
     boardEl.removeEventListener("pointerdown", onPointerDown);
+    cancelActiveDrag();
   };
+}
+
+function findNextSpecTile(el) {
+  let cur = el?.nextElementSibling || null;
+  while (cur && !cur.classList.contains("org-spec-tile")) {
+    cur = cur.nextElementSibling;
+  }
+  return cur;
 }
 
 function getIndexInParent(el) {

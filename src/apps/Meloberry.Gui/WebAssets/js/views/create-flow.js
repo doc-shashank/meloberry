@@ -11,10 +11,20 @@ const CONTAINERS = [
 export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate }) {
   let stage = "setup";
   let selectedContainer = "session";
+  let dirInput = "";
   let titleInput = "";
   let descInput = "";
   let busy = false;
+  let active = false;
+  let renderToken = 0;
   let cleanupStage = null;
+
+  const syncContainerFromDraft = () => {
+    const raw = String(appState.draft?.container || "").trim();
+    if (!raw) return;
+    const match = CONTAINERS.find((c) => c.id.toLowerCase() === raw.toLowerCase());
+    if (match) selectedContainer = match.id;
+  };
 
   const getStepper = () => {
     const activated = Boolean(appState.draft && appState.activeWorkspaceDir);
@@ -30,13 +40,15 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   };
 
   const setStage = (nextStage) => {
-    cleanupStage?.();
-    cleanupStage = null;
     stage = nextStage;
     render();
   };
 
   const render = () => {
+    active = true;
+    renderToken++;
+    cleanupStage?.();
+    cleanupStage = null;
     onStepperUpdate?.(getStepper());
 
     if (stage === "setup") {
@@ -47,7 +59,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         onContinueToFinalize: () => setStage("finalize")
       });
     } else {
-      renderFinalizeView(containerEl, {
+      cleanupStage = renderFinalizeView(containerEl, {
         defaultTarget: "webApp",
         onBack: () => setStage("organize"),
         onOpenInViewer
@@ -57,6 +69,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
   const renderSetup = (host) => {
     const act = appState.activation;
+    const currentDir = dirInput || appState.activeWorkspaceDir || "";
     host.innerHTML = `
       <div class="setup-grid">
         <header class="step-hero">
@@ -69,7 +82,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
             <h3>1. Project Directory &amp; Metadata</h3>
           </div>
           <div class="row gap-8">
-            <input class="input" style="flex:1 1 auto" type="text" id="setup-dir" value="${esc(appState.activeWorkspaceDir)}" placeholder="Choose a project directory..." />
+            <input class="input" style="flex:1 1 auto" type="text" id="setup-dir" value="${esc(currentDir)}" placeholder="Choose a project directory..." />
             <button class="btn btn-h30 btn-ghost" type="button" id="setup-browse">Browse Folder</button>
           </div>
           <div class="form-grid mt-8">
@@ -119,17 +132,71 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       </div>
     `;
 
+    host.querySelector("#setup-dir")?.addEventListener("input", (e) => {
+      dirInput = e.target.value;
+    });
+    host.querySelector("#setup-title")?.addEventListener("input", (e) => {
+      titleInput = e.target.value;
+    });
+    host.querySelector("#setup-desc")?.addEventListener("input", (e) => {
+      descInput = e.target.value;
+    });
+
     host.querySelector("#setup-browse")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.openFolder", { title: "Select Project Directory" });
-      if (res?.path) {
-        host.querySelector("#setup-dir").value = res.path;
-        setState({ activeWorkspaceDir: res.path }, "dir-picked");
+      const token = renderToken;
+      try {
+        const res = await rpc.call("shell.dialog.openFolder", { title: "Select Project Directory" });
+        if (res?.path) {
+          const norm = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+          const changed = norm(res.path) !== norm(appState.activeWorkspaceDir);
+          dirInput = res.path;
+          if (changed) {
+            let dirRes = null;
+            try {
+              dirRes = await rpc.call("workspace.directory.set", { directory: res.path });
+            } catch {
+              dirRes = null;
+            }
+            const nextDir = dirRes?.directory || res.path;
+            dirInput = nextDir;
+
+            let nextDraft = null;
+            try {
+              const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
+              nextDraft = draftRes?.draft || null;
+            } catch {
+              nextDraft = null;
+            }
+
+            titleInput = "";
+            descInput = "";
+            setState({
+              activeWorkspaceDir: nextDir,
+              watchedDirectory: dirRes?.watchedDirectory || "",
+              liveSyncActive: Boolean(dirRes?.liveSyncActive),
+              draft: nextDraft,
+              activation: null,
+              lastEditPackagePath: "",
+              pendingExternalDraft: null,
+              lastPulseIds: new Set()
+            }, "dir-picked");
+            syncContainerFromDraft();
+            if (active && token === renderToken) render();
+          } else {
+            const dirEl = host.querySelector("#setup-dir");
+            if (dirEl) dirEl.value = res.path;
+            setState({ activeWorkspaceDir: res.path }, "dir-picked");
+          }
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
     for (const card of host.querySelectorAll("[data-container]")) {
       card.addEventListener("click", () => {
         selectedContainer = card.dataset.container;
+        dirInput = host.querySelector("#setup-dir").value;
         titleInput = host.querySelector("#setup-title").value;
         descInput = host.querySelector("#setup-desc").value;
         renderSetup(host);
@@ -138,6 +205,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
     host.querySelector("#setup-activate")?.addEventListener("click", async () => {
       const dir = host.querySelector("#setup-dir").value.trim();
+      dirInput = dir;
       titleInput = host.querySelector("#setup-title").value.trim();
       descInput = host.querySelector("#setup-desc").value.trim();
       if (!dir) {
@@ -145,6 +213,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         return;
       }
 
+      const token = renderToken;
       busy = true;
       renderSetup(host);
       try {
@@ -156,6 +225,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           description: descInput || undefined
         });
 
+        dirInput = res.workspacePath || dir;
         recordRecentWorkspace(res.workspacePath);
         setState({
           activeWorkspaceDir: res.workspacePath,
@@ -168,11 +238,16 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
         addNotification({ title: "Workspace Activated", message: res.workspacePath, kind: "ok" });
         toast("Project activated with live sync.", "ok");
-        setStage("organize");
+        busy = false;
+        if (active && token === renderToken && stage === "setup") {
+          setStage("organize");
+        }
       } catch (err) {
         toast(err.message, "error");
         busy = false;
-        renderSetup(host);
+        if (active && token === renderToken && stage === "setup") {
+          renderSetup(host);
+        }
       } finally {
         busy = false;
       }
@@ -183,8 +258,30 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     render,
     setStage,
     getStepper,
+    onDeactivate: () => {
+      active = false;
+      renderToken++;
+      cleanupStage?.();
+      cleanupStage = null;
+    },
+    onWorkspaceSwitched: (isActive = true) => {
+      dirInput = appState.activeWorkspaceDir || "";
+      titleInput = "";
+      descInput = "";
+      syncContainerFromDraft();
+      if (!appState.draft && stage !== "setup") {
+        stage = "setup";
+      }
+      if (isActive) render();
+    },
     onDraftExternalUpdate: () => {
-      if (stage === "organize") render();
+      if (stage === "organize" || stage === "finalize") {
+        if (cleanupStage?.onExternalDraftUpdate) {
+          cleanupStage.onExternalDraftUpdate();
+        } else {
+          render();
+        }
+      }
     }
   };
 }

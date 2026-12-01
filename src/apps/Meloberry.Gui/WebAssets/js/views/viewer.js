@@ -9,34 +9,49 @@ export function createViewerController(containerEl) {
   let menuOpen = false;
   let helpOpen = false;
 
+  let discoveredReqId = 0;
+  let openReqId = 0;
+
   const loadDiscovered = async () => {
+    const reqId = ++discoveredReqId;
     try {
       const res = await rpc.call("workspace.discoverWebApps", {
         directory: appState.activeWorkspaceDir || undefined
       });
+      if (reqId !== discoveredReqId) return;
       discovered = Array.isArray(res) ? res : [];
     } catch {
+      if (reqId !== discoveredReqId) return;
       discovered = [];
     }
+    renderDiscoveredSubmenu();
   };
 
   const openTarget = async (targetPath) => {
     if (!targetPath) return;
+    const reqId = ++openReqId;
     busy = true;
     menuOpen = false;
     render();
     try {
-      session = await rpc.call("viewer.open", { targetPath });
+      const nextSession = await rpc.call("viewer.open", { targetPath });
+      if (reqId !== openReqId) return;
+      session = nextSession;
       toast(`Opened '${session.title}'.`, "ok");
     } catch (err) {
+      if (reqId !== openReqId) return;
       toast(err.message, "error");
     } finally {
-      busy = false;
-      render();
+      if (reqId === openReqId) {
+        busy = false;
+        render();
+      }
     }
   };
 
   const closeTarget = async () => {
+    openReqId++;
+    busy = false;
     try {
       menuOpen = false;
       await rpc.call("viewer.close");
@@ -47,20 +62,74 @@ export function createViewerController(containerEl) {
     }
   };
 
+  const closeFabPopovers = () => {
+    if (menuOpen || helpOpen) {
+      menuOpen = false;
+      helpOpen = false;
+      renderFabPopovers();
+    }
+  };
+
   const onDocClick = (e) => {
     if (!e.target.closest(".viewer-fab-wrap")) {
-      if (menuOpen || helpOpen) {
-        menuOpen = false;
-        helpOpen = false;
-        renderFabPopovers();
-      }
+      closeFabPopovers();
     }
   };
   document.addEventListener("click", onDocClick);
 
+  // Clicking inside <iframe id="vw-frame"> shifts focus out of the host document without bubbling click.
+  window.addEventListener("blur", closeFabPopovers);
+
   const renderFabPopovers = () => {
     containerEl.querySelector("#vw-up-menu")?.classList.toggle("hidden", !menuOpen);
     containerEl.querySelector("#vw-help-pop")?.classList.toggle("hidden", !helpOpen);
+  };
+
+  const renderDiscoveredSubmenu = () => {
+    const host = containerEl.querySelector("#vw-disc-wrap");
+    if (!host) return;
+    if (!discovered.length) {
+      host.innerHTML = "";
+      return;
+    }
+
+    host.innerHTML = `
+      <div class="up-menu-subwrap">
+        <button class="up-menu-item" type="button" id="vw-sub-toggle">
+          <span>Workspace Builds (${discovered.length})</span>
+          <span class="icon-slot" data-icon="ui/chevron-right"></span>
+        </button>
+        <div class="chained-submenu hidden" id="vw-sub-list">
+          <div class="submenu-label">Discovered WebApps</div>
+          <div class="chained-submenu-scroll">
+            ${discovered.map((d) => `
+              <div class="submenu-item-row">
+                <button type="button" class="submenu-link" data-vw-disc="${esc(d.directoryPath || d.path)}">
+                  ${esc(d.title || d.name || d.directoryPath)}
+                </button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+
+    hydrateIcons(host);
+
+    const subWrap = host.querySelector(".up-menu-subwrap");
+    const subList = host.querySelector("#vw-sub-list");
+    if (subWrap && subList) {
+      subWrap.addEventListener("mouseenter", () => subList.classList.remove("hidden"));
+      subWrap.addEventListener("mouseleave", () => subList.classList.add("hidden"));
+      host.querySelector("#vw-sub-toggle")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        subList.classList.toggle("hidden");
+      });
+    }
+
+    for (const btn of host.querySelectorAll("[data-vw-disc]")) {
+      btn.addEventListener("click", () => openTarget(btn.dataset.vwDisc));
+    }
   };
 
   const render = () => {
@@ -109,26 +178,7 @@ export function createViewerController(containerEl) {
                 <span class="icon-slot" data-icon="ui/file"></span>
               </button>
 
-              ${discovered.length ? `
-                <div class="up-menu-subwrap">
-                  <button class="up-menu-item" type="button" id="vw-sub-toggle">
-                    <span>Workspace Builds (${discovered.length})</span>
-                    <span class="icon-slot" data-icon="ui/chevron-right"></span>
-                  </button>
-                  <div class="chained-submenu hidden" id="vw-sub-list">
-                    <div class="submenu-label">Discovered WebApps</div>
-                    <div class="chained-submenu-scroll">
-                      ${discovered.map((d) => `
-                        <div class="submenu-item-row">
-                          <button type="button" class="submenu-link" data-vw-disc="${esc(d.directoryPath || d.path)}">
-                            ${esc(d.title || d.name || d.directoryPath)}
-                          </button>
-                        </div>
-                      `).join("")}
-                    </div>
-                  </div>
-                </div>
-              ` : ""}
+              <div id="vw-disc-wrap"></div>
 
               ${session ? `
                 <div class="menu-divider"></div>
@@ -156,20 +206,31 @@ export function createViewerController(containerEl) {
     `;
 
     hydrateIcons(containerEl);
+    renderDiscoveredSubmenu();
 
     const pickFolder = async () => {
       menuOpen = false;
-      const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Folder" });
-      if (res?.path) await openTarget(res.path);
+      renderFabPopovers();
+      try {
+        const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Folder" });
+        if (res?.path) await openTarget(res.path);
+      } catch (err) {
+        toast(err.message, "error");
+      }
     };
 
     const pickPkg = async () => {
       menuOpen = false;
-      const res = await rpc.call("shell.dialog.openFile", {
-        title: "Open Meloberry Package (.mbypkg)",
-        filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
-      });
-      if (res?.path) await openTarget(res.path);
+      renderFabPopovers();
+      try {
+        const res = await rpc.call("shell.dialog.openFile", {
+          title: "Open Meloberry Package (.mbypkg)",
+          filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
+        });
+        if (res?.path) await openTarget(res.path);
+      } catch (err) {
+        toast(err.message, "error");
+      }
     };
 
     containerEl.querySelector("#vw-empty-folder")?.addEventListener("click", pickFolder);
@@ -197,29 +258,21 @@ export function createViewerController(containerEl) {
       menuOpen = false;
       renderFabPopovers();
     });
-
-    const subWrap = containerEl.querySelector(".up-menu-subwrap");
-    const subList = containerEl.querySelector("#vw-sub-list");
-    if (subWrap && subList) {
-      subWrap.addEventListener("mouseenter", () => subList.classList.remove("hidden"));
-      subWrap.addEventListener("mouseleave", () => subList.classList.add("hidden"));
-      containerEl.querySelector("#vw-sub-toggle")?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        subList.classList.toggle("hidden");
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-vw-disc]")) {
-      btn.addEventListener("click", () => openTarget(btn.dataset.vwDisc));
-    }
   };
 
   return {
-    render: async () => {
-      await loadDiscovered();
+    render: () => {
       render();
+      void loadDiscovered();
     },
     openTarget,
+    refreshDiscovered: () => {
+      void loadDiscovered();
+    },
+    onWorkspaceSwitched: (isActive = false) => {
+      void loadDiscovered();
+      if (isActive) render();
+    },
     onDeactivate: () => {
       menuOpen = false;
       helpOpen = false;

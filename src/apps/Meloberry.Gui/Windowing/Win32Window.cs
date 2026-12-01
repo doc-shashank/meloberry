@@ -66,6 +66,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         {
             NativeMethods.TryExtendFrameIntoClientArea(Hwnd);
             _ = NativeMethods.SetWindowPos(Hwnd, 0, 0, 0, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOMOVE |
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
         }
     }
@@ -82,6 +83,26 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
             return (0, 0);
 
         return (Math.Max(0, rect.Right - rect.Left), Math.Max(0, rect.Bottom - rect.Top));
+    }
+
+    public int GetResizeBorderThickness()
+    {
+        if (!_borderlessChrome || Hwnd == 0 || NativeMethods.IsZoomed(Hwnd))
+            return 0;
+
+        uint dpi = NativeMethods.GetDpiForWindow(Hwnd);
+        if (dpi == 0) dpi = 96;
+        return Math.Max(6, (int)Math.Round(6.0 * dpi / 96.0));
+    }
+
+    public int GetWebViewInset()
+    {
+        if (!_borderlessChrome || Hwnd == 0 || NativeMethods.IsZoomed(Hwnd))
+            return 0;
+
+        uint dpi = NativeMethods.GetDpiForWindow(Hwnd);
+        if (dpi == 0) dpi = 96;
+        return Math.Max(3, (int)Math.Round(4.0 * dpi / 96.0));
     }
 
     public void RunMessageLoop()
@@ -113,11 +134,24 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
             _ = NativeMethods.PostMessageW(Hwnd, NativeMethods.WM_CLOSE, 0, 0);
     }
 
+    public void ShowErrorDialog(string title, string message) =>
+        NativeMethods.ShowErrorMessageBox(Hwnd, title, message);
+
     public void BeginDragMove()
     {
         if (Hwnd == 0) return;
+        // Guard against a mouse button that was already released during async RPC dispatch.
+        if ((NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) == 0)
+            return;
+
+        nint lParam = 0;
+        if (NativeMethods.GetCursorPos(out var pt))
+        {
+            lParam = (nint)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+        }
+
         _ = NativeMethods.ReleaseCapture();
-        _ = NativeMethods.SendMessageW(Hwnd, NativeMethods.WM_NCLBUTTONDOWN, (nuint)NativeMethods.HTCAPTION, 0);
+        _ = NativeMethods.SendMessageW(Hwnd, NativeMethods.WM_NCLBUTTONDOWN, (nuint)NativeMethods.HTCAPTION, lParam);
     }
 
     public string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory) =>
@@ -169,6 +203,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        SyncContext?.MarkClosed();
         if (Hwnd != 0)
         {
             ActiveWindows.TryRemove(Hwnd, out _);
@@ -275,7 +310,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                 {
                     int x = (short)(lParam & 0xFFFF);
                     int y = (short)((lParam >> 16) & 0xFFFF);
-                    const int border = 6;
+                    int border = GetResizeBorderThickness();
                     bool left = x >= wr.Left && x < wr.Left + border;
                     bool right = x <= wr.Right && x > wr.Right - border;
                     bool top = y >= wr.Top && y < wr.Top + border;
@@ -295,6 +330,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
             case NativeMethods.WM_DESTROY:
                 ActiveWindows.TryRemove(hwnd, out _);
                 Hwnd = 0;
+                SyncContext?.MarkClosed();
                 Closed?.Invoke();
                 NativeMethods.PostQuitMessage(0);
                 return 0;

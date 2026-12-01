@@ -20,13 +20,19 @@ public sealed class LocalServerSessionStore : IAsyncDisposable, IDisposable
 
     public async Task<ILocalWebServerHandle> SetPreviewHandleAsync(ILocalWebServerHandle next)
     {
-        await _gate.WaitAsync();
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                await next.DisposeAsync().ConfigureAwait(false);
+                throw new ObjectDisposedException(nameof(LocalServerSessionStore));
+            }
+
             var prev = _previewHandle;
             _previewHandle = next;
             if (prev is not null)
-                await prev.DisposeAsync();
+                await prev.DisposeAsync().ConfigureAwait(false);
             return next;
         }
         finally
@@ -37,13 +43,15 @@ public sealed class LocalServerSessionStore : IAsyncDisposable, IDisposable
 
     public async Task<bool> StopPreviewAsync()
     {
-        await _gate.WaitAsync();
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_previewHandle is null) return false;
+            if (Volatile.Read(ref _disposed) != 0 || _previewHandle is null)
+                return false;
+
             var prev = _previewHandle;
             _previewHandle = null;
-            await prev.DisposeAsync();
+            await prev.DisposeAsync().ConfigureAwait(false);
             return true;
         }
         finally
@@ -54,13 +62,19 @@ public sealed class LocalServerSessionStore : IAsyncDisposable, IDisposable
 
     public async Task<ILocalWebServerHandle> SetLayoutEditorHandleAsync(ILocalWebServerHandle next)
     {
-        await _gate.WaitAsync();
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                await next.DisposeAsync().ConfigureAwait(false);
+                throw new ObjectDisposedException(nameof(LocalServerSessionStore));
+            }
+
             var prev = _layoutEditorHandle;
             _layoutEditorHandle = next;
             if (prev is not null)
-                await prev.DisposeAsync();
+                await prev.DisposeAsync().ConfigureAwait(false);
             return next;
         }
         finally
@@ -71,13 +85,15 @@ public sealed class LocalServerSessionStore : IAsyncDisposable, IDisposable
 
     public async Task<bool> StopLayoutEditorAsync()
     {
-        await _gate.WaitAsync();
+        await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_layoutEditorHandle is null) return false;
+            if (Volatile.Read(ref _disposed) != 0 || _layoutEditorHandle is null)
+                return false;
+
             var prev = _layoutEditorHandle;
             _layoutEditorHandle = null;
-            await prev.DisposeAsync();
+            await prev.DisposeAsync().ConfigureAwait(false);
             return true;
         }
         finally
@@ -88,11 +104,30 @@ public sealed class LocalServerSessionStore : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-        await StopPreviewAsync();
-        await StopLayoutEditorAsync();
-        _gate.Dispose();
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            if (_previewHandle is not null)
+            {
+                var prev = _previewHandle;
+                _previewHandle = null;
+                await prev.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (_layoutEditorHandle is not null)
+            {
+                var prev = _layoutEditorHandle;
+                _layoutEditorHandle = null;
+                await prev.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
