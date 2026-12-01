@@ -40,9 +40,14 @@ internal static unsafe partial class NativeMethods
     internal const int SW_MAXIMIZE = 3;
     internal const int SW_RESTORE = 9;
 
+    internal const uint SWP_NOSIZE = 0x0001;
+    internal const uint SWP_NOMOVE = 0x0002;
     internal const uint SWP_NOZORDER = 0x0004;
     internal const uint SWP_NOACTIVATE = 0x0010;
     internal const uint SWP_FRAMECHANGED = 0x0020;
+
+    internal const uint MB_OK = 0x00000000;
+    internal const uint MB_ICONERROR = 0x00000010;
 
     internal const int IDC_ARROW = 32512;
 
@@ -58,7 +63,9 @@ internal static unsafe partial class NativeMethods
 
     internal const uint BIF_RETURNONLYFSDIRS = 0x00000001;
     internal const uint BIF_NEWDIALOGSTYLE = 0x00000040;
+    internal const uint GPFIDL_DEFAULT = 0x0000;
 
+    internal const int VK_LBUTTON = 0x01;
     internal const int MAX_PATH_EXTENDED = 4096;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -257,7 +264,25 @@ internal static unsafe partial class NativeMethods
     internal static partial bool ReleaseCapture();
 
     [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetCursorPos(out POINT lpPoint);
+
+    [LibraryImport("user32.dll")]
+    internal static partial short GetAsyncKeyState(int vKey);
+
+    [LibraryImport("user32.dll")]
+    internal static partial uint GetDpiForWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
     internal static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int MessageBoxW(nint hWnd, string lpText, string lpCaption, uint uType);
+
+    internal static void ShowErrorMessageBox(nint ownerHwnd, string title, string message)
+    {
+        _ = MessageBoxW(ownerHwnd, message, title, MB_OK | MB_ICONERROR);
+    }
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -282,7 +307,13 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport("shell32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool SHGetPathFromIDListW(nint pidl, char* pszPath);
+    internal static partial bool SHGetPathFromIDListEx(nint pidl, char* pszPath, uint cchPath, uint uOpts);
+
+    [LibraryImport("ole32.dll")]
+    internal static partial int OleInitialize(nint pvReserved);
+
+    [LibraryImport("ole32.dll")]
+    internal static partial void OleUninitialize();
 
     [LibraryImport("ole32.dll")]
     internal static partial void CoTaskMemFree(nint pv);
@@ -374,32 +405,45 @@ internal static unsafe partial class NativeMethods
 
     internal static string? ShowFolderBrowserDialog(nint ownerHwnd, string? title)
     {
-        var displayName = new char[260];
-        var pathBuffer = new char[MAX_PATH_EXTENDED];
-        fixed (char* pDisplay = displayName)
-        fixed (char* pTitle = title)
-        fixed (char* pPath = pathBuffer)
+        // BIF_NEWDIALOGSTYLE requires OLE initialization (not just COM STA).
+        int oleHr = OleInitialize(0);
+        bool oleInitialized = oleHr >= 0;
+        try
         {
-            var bi = new BROWSEINFOW
+            var displayName = new char[260];
+            var pathBuffer = new char[MAX_PATH_EXTENDED];
+            fixed (char* pDisplay = displayName)
+            fixed (char* pTitle = title)
+            fixed (char* pPath = pathBuffer)
             {
-                HwndOwner = ownerHwnd,
-                PszDisplayName = pDisplay,
-                LpszTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
-                UlFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-            };
+                var bi = new BROWSEINFOW
+                {
+                    HwndOwner = ownerHwnd,
+                    PszDisplayName = pDisplay,
+                    LpszTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
+                    UlFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+                };
 
-            nint pidl = SHBrowseForFolderW(&bi);
-            if (pidl == 0)
-                return null;
+                nint pidl = SHBrowseForFolderW(&bi);
+                if (pidl == 0)
+                    return null;
 
-            try
-            {
-                return SHGetPathFromIDListW(pidl, pPath) ? new string(pPath) : null;
+                try
+                {
+                    return SHGetPathFromIDListEx(pidl, pPath, (uint)pathBuffer.Length, GPFIDL_DEFAULT)
+                        ? new string(pPath)
+                        : null;
+                }
+                finally
+                {
+                    CoTaskMemFree(pidl);
+                }
             }
-            finally
-            {
-                CoTaskMemFree(pidl);
-            }
+        }
+        finally
+        {
+            if (oleInitialized)
+                OleUninitialize();
         }
     }
 

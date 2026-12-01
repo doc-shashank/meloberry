@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Drawing;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Microsoft.Web.WebView2.Core;
@@ -9,11 +12,13 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 {
     public const string VirtualHostName = "app.meloberry.local";
     public const string AssetsVirtualHostName = "assets.meloberry.local";
+    private const string AssetFileRoutePrefix = "/__mby_file__/";
 
     private readonly SynchronizationContext? _uiSyncContext;
     private readonly string _userDataFolder;
     private readonly string _webAssetsDirectory;
     private readonly object _assetGate = new();
+    private readonly ConcurrentDictionary<string, string> _registeredAssetFiles = new(StringComparer.OrdinalIgnoreCase);
     private string? _mappedAssetRoot;
     private CoreWebView2Environment? _environment;
     private CoreWebView2Controller? _controller;
@@ -37,18 +42,30 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public bool IsInitialized => _webView is not null;
 
-    public async Task InitializeAsync(nint parentHwnd, int initialWidth, int initialHeight)
+    public async Task InitializeAsync(nint parentHwnd, int initialWidth, int initialHeight, int initialInset = 0)
     {
+        if (_disposed) return;
+
         Directory.CreateDirectory(_userDataFolder);
         Directory.CreateDirectory(_webAssetsDirectory);
 
-        _environment = await CoreWebView2Environment.CreateAsync(
+        var environment = await CoreWebView2Environment.CreateAsync(
             browserExecutableFolder: null,
             userDataFolder: _userDataFolder);
 
-        _controller = await _environment.CreateCoreWebView2ControllerAsync(parentHwnd);
+        if (_disposed) return;
+        _environment = environment;
+
+        var controller = await _environment.CreateCoreWebView2ControllerAsync(parentHwnd);
+        if (_disposed)
+        {
+            controller.Close();
+            return;
+        }
+
+        _controller = controller;
         _controller.DefaultBackgroundColor = Color.Transparent;
-        _controller.Bounds = new Rectangle(0, 0, Math.Max(1, initialWidth), Math.Max(1, initialHeight));
+        _controller.Bounds = ComputeBounds(initialWidth, initialHeight, initialInset);
         _controller.IsVisible = true;
 
         _webView = _controller.CoreWebView2;
@@ -62,15 +79,31 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
             _webAssetsDirectory,
             CoreWebView2HostResourceAccessKind.Allow);
 
+        _webView.AddWebResourceRequestedFilter(
+            $"https://{AssetsVirtualHostName}{AssetFileRoutePrefix}*",
+            CoreWebView2WebResourceContext.All);
+        _webView.WebResourceRequested += OnAssetWebResourceRequested;
+
         _webView.WebMessageReceived += OnWebMessageReceived;
         _webView.NavigationCompleted += OnNavigationCompleted;
         _webView.Navigate($"https://{VirtualHostName}/index.html");
     }
 
-    public void Resize(int width, int height)
+    public void Resize(int width, int height, int inset = 0)
     {
         if (_controller is null || _disposed) return;
-        _controller.Bounds = new Rectangle(0, 0, Math.Max(1, width), Math.Max(1, height));
+        _controller.Bounds = ComputeBounds(width, height, inset);
+    }
+
+    private static Rectangle ComputeBounds(int width, int height, int inset)
+    {
+        int safeInset = Math.Max(0, inset);
+        int boundedW = Math.Max(1, width - safeInset * 2);
+        int boundedH = Math.Max(1, height - safeInset * 2);
+        if (width <= safeInset * 2 || height <= safeInset * 2)
+            return new Rectangle(0, 0, Math.Max(1, width), Math.Max(1, height));
+
+        return new Rectangle(safeInset, safeInset, boundedW, boundedH);
     }
 
     public void PostMessage(string json)
@@ -98,7 +131,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         string fullDir;
         try
         {
-            fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath.Trim()));
+            fullDir = NormalizeDirectoryPath(directoryPath.Trim());
         }
         catch
         {
@@ -108,26 +141,33 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         if (!Directory.Exists(fullDir))
             return null;
 
-        bool changed;
-        lock (_assetGate)
+        bool mapped = false;
+        InvokeOnUiThreadSync(() =>
         {
-            changed = !string.Equals(_mappedAssetRoot, fullDir, StringComparison.OrdinalIgnoreCase);
-            _mappedAssetRoot = fullDir;
-        }
+            if (_disposed || _webView is null) return;
 
-        if (changed)
-        {
-            InvokeOnUiThread(() =>
+            bool needsMapping;
+            lock (_assetGate)
             {
-                if (_disposed || _webView is null) return;
+                needsMapping = !string.Equals(_mappedAssetRoot, fullDir, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (needsMapping)
+            {
                 _webView.SetVirtualHostNameToFolderMapping(
                     AssetsVirtualHostName,
                     fullDir,
                     CoreWebView2HostResourceAccessKind.Allow);
-            });
-        }
+                lock (_assetGate)
+                {
+                    _mappedAssetRoot = fullDir;
+                }
+            }
 
-        return $"https://{AssetsVirtualHostName}/";
+            mapped = true;
+        });
+
+        return mapped ? $"https://{AssetsVirtualHostName}/" : null;
     }
 
     public string? BuildAssetUrl(string filePath)
@@ -148,36 +188,190 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         if (!File.Exists(fullFile))
             return null;
 
-        string? root;
-        lock (_assetGate)
-            root = _mappedAssetRoot;
-
-        if (string.IsNullOrWhiteSpace(root) || !IsPathInsideDirectory(fullFile, root))
-        {
-            var parent = Path.GetDirectoryName(fullFile);
-            if (string.IsNullOrWhiteSpace(parent) || MapAssetDirectory(parent) is null)
-                return null;
-            root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
-        }
-
-        var relative = Path.GetRelativePath(root, fullFile).Replace('\\', '/');
-        var encodedSegments = relative
-            .Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Select(Uri.EscapeDataString);
-        return $"https://{AssetsVirtualHostName}/{string.Join('/', encodedSegments)}";
+        // Serve individual asset previews through a hash-keyed WebResourceRequested route so
+        // previewing files across multiple directories never clobbers an existing virtual-host root
+        // and never races with SetVirtualHostNameToFolderMapping.
+        var token = ComputeAssetToken(fullFile);
+        _registeredAssetFiles[token] = fullFile;
+        var fileName = Path.GetFileName(fullFile);
+        return $"https://{AssetsVirtualHostName}{AssetFileRoutePrefix}{token}/{Uri.EscapeDataString(fileName)}";
     }
 
-    private static bool IsPathInsideDirectory(string fullFilePath, string rootDirectory)
+    internal static bool IsPathInsideDirectory(string fullFilePath, string rootDirectory)
     {
-        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)) + Path.DirectorySeparatorChar;
+        var normalizedRoot = Path.GetFullPath(rootDirectory);
+        if (!normalizedRoot.EndsWith(Path.DirectorySeparatorChar) &&
+            !normalizedRoot.EndsWith(Path.AltDirectorySeparatorChar))
+        {
+            normalizedRoot += Path.DirectorySeparatorChar;
+        }
         return fullFilePath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static string NormalizeDirectoryPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full);
+        if (!string.IsNullOrEmpty(root) && string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            return full;
+
+        return Path.TrimEndingDirectorySeparator(full);
+    }
+
+    private static string ComputeAssetToken(string fullFilePath)
+    {
+        var normalized = fullFilePath.ToLowerInvariant();
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexString(hash.AsSpan(0, 12)).ToLowerInvariant();
+    }
+
+    private void OnAssetWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        if (_disposed || _environment is null)
+            return;
+
+        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
+            return;
+
+        var path = uri.AbsolutePath;
+        if (!path.StartsWith(AssetFileRoutePrefix, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var rest = path[AssetFileRoutePrefix.Length..];
+        int slashIdx = rest.IndexOf('/');
+        var token = slashIdx >= 0 ? rest[..slashIdx] : rest;
+
+        if (string.IsNullOrWhiteSpace(token) ||
+            !_registeredAssetFiles.TryGetValue(token, out var fullFile) ||
+            !File.Exists(fullFile))
+        {
+            e.Response = _environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain");
+            return;
+        }
+
+        try
+        {
+            byte[] bytes;
+            using (var fs = new FileStream(fullFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                bytes = new byte[fs.Length];
+                fs.ReadExactly(bytes);
+            }
+
+            var stream = new MemoryStream(bytes, writable: false);
+            var contentType = GuessContentType(fullFile);
+            e.Response = _environment.CreateWebResourceResponse(
+                stream,
+                200,
+                "OK",
+                $"Content-Type: {contentType}\r\nCache-Control: no-cache");
+        }
+        catch
+        {
+            e.Response = _environment.CreateWebResourceResponse(null, 500, "Internal Server Error", "Content-Type: text/plain");
+        }
+    }
+
+    private static string GuessContentType(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".webp" => "image/webp",
+            ".gif" => "image/gif",
+            ".svg" => "image/svg+xml",
+            ".bmp" => "image/bmp",
+            ".ico" => "image/x-icon",
+            ".pdf" => "application/pdf",
+            ".md" or ".txt" => "text/plain; charset=utf-8",
+            ".json" => "application/json; charset=utf-8",
+            _ => "application/octet-stream"
+        };
+
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if (_disposed)
+            return;
+
         var raw = e.WebMessageAsJson;
-        if (!string.IsNullOrWhiteSpace(raw))
+        if (string.IsNullOrWhiteSpace(raw))
+            return;
+
+        if (TryHandleInternalWebMessage(raw, e))
+            return;
+
+        // Defer inbound RPC dispatch off the WebMessageReceived callback stack so
+        // Win32 modal loops (file/folder dialogs, window drag) never violate WebView2 re-entrancy rules.
+        if (_uiSyncContext is not null)
+        {
+            _uiSyncContext.Post(_ =>
+            {
+                if (!_disposed)
+                    MessageReceived?.Invoke(raw);
+            }, null);
+        }
+        else
+        {
             MessageReceived?.Invoke(raw);
+        }
+    }
+
+    private bool TryHandleInternalWebMessage(string rawJson, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string? id = null;
+        bool matchedInternalMethod = false;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("method", out var methodEl) ||
+                methodEl.ValueKind != JsonValueKind.String ||
+                !string.Equals(methodEl.GetString(), "__webview.resolveDroppedFile", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            matchedInternalMethod = true;
+            id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+                ? idEl.GetString()
+                : null;
+
+            string? resolvedPath = null;
+            if (e.AdditionalObjects is not null)
+            {
+                foreach (var obj in e.AdditionalObjects)
+                {
+                    if (obj is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path))
+                    {
+                        resolvedPath = file.Path;
+                        break;
+                    }
+                }
+            }
+
+            var response = RpcResponseEnvelope.Success(id, new { path = resolvedPath });
+            PostMessage(JsonSerializer.Serialize(response, RpcJson.Options));
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (matchedInternalMethod)
+        {
+            try
+            {
+                var err = RpcResponseEnvelope.Failure(
+                    id,
+                    new RpcErrorPayload("WebView.DroppedFileError", ex.Message, "failure"));
+                PostMessage(JsonSerializer.Serialize(err, RpcJson.Options));
+            }
+            catch
+            {
+            }
+            return true;
+        }
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -198,12 +392,33 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         }
     }
 
+    private void InvokeOnUiThreadSync(Action action)
+    {
+        if (_uiSyncContext is null || SynchronizationContext.Current == _uiSyncContext)
+        {
+            action();
+        }
+        else
+        {
+            try
+            {
+                _uiSyncContext.Send(_ => action(), null);
+            }
+            catch (InvalidOperationException)
+            {
+                // Window closed while marshalling synchronously.
+            }
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _registeredAssetFiles.Clear();
         if (_webView is not null)
         {
+            _webView.WebResourceRequested -= OnAssetWebResourceRequested;
             _webView.WebMessageReceived -= OnWebMessageReceived;
             _webView.NavigationCompleted -= OnNavigationCompleted;
             _webView = null;

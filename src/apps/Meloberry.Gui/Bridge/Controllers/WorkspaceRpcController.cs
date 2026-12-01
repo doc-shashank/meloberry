@@ -23,7 +23,8 @@ public sealed class WorkspaceRpcController(
     BatchOperationsHandler batchOperationsHandler,
     GetSchemaHandler getSchemaHandler,
     GetPrimeGuideHandler getPrimeGuideHandler,
-    IMutableWorkingDirectoryProvider activeWorkspaceDirectory) : IRpcController
+    IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
+    IWorkspaceSignalWatcher? signalWatcher = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -242,9 +243,19 @@ public sealed class WorkspaceRpcController(
                 var dir = RpcParams.GetString(parameters, "directory");
                 if (string.IsNullOrWhiteSpace(dir)) return RpcParams.MissingParam("directory");
                 var setRes = activeWorkspaceDirectory.SetActiveDirectory(dir);
-                return setRes.IsSuccess
-                    ? Result<object?>.Success(new { directory = setRes.Value })
-                    : Result<object?>.Failure(setRes.Error!);
+                if (!setRes.IsSuccess)
+                    return Result<object?>.Failure(setRes.Error!);
+
+                if (RpcParams.GetBool(parameters, "watch", defaultValue: true) && signalWatcher is not null)
+                    signalWatcher.Watch(setRes.Value);
+
+                var watched = signalWatcher?.WatchedDirectory;
+                return Result<object?>.Success(new
+                {
+                    directory = setRes.Value,
+                    watchedDirectory = watched,
+                    liveSyncActive = !string.IsNullOrWhiteSpace(watched)
+                });
             }
 
             default:

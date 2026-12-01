@@ -95,9 +95,58 @@ public sealed class RpcRouter : IDisposable
 
     private async Task HandleInboundAsync(string rawJson)
     {
-        var response = await DispatchAsync(rawJson);
-        var serialized = JsonSerializer.Serialize(response, RpcJson.Options);
-        _transport.PostMessage(serialized);
+        RpcResponseEnvelope? response = null;
+        try
+        {
+            response = await DispatchAsync(rawJson);
+            string serialized;
+            try
+            {
+                serialized = JsonSerializer.Serialize(response, RpcJson.Options);
+            }
+            catch (Exception ex)
+            {
+                var fallback = RpcResponseEnvelope.Failure(
+                    response.Id,
+                    new RpcErrorPayload("Rpc.SerializationError", $"Failed to serialize RPC response: {ex.Message}", "failure"));
+                serialized = JsonSerializer.Serialize(fallback, RpcJson.Options);
+            }
+
+            _transport.PostMessage(serialized);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                var id = response?.Id ?? TryExtractRequestId(rawJson);
+                var fallback = RpcResponseEnvelope.Failure(
+                    id,
+                    new RpcErrorPayload("Rpc.TransportError", ex.Message, "failure"));
+                _transport.PostMessage(JsonSerializer.Serialize(fallback, RpcJson.Options));
+            }
+            catch
+            {
+                // Avoid unobserved task exceptions if the transport is unavailable or disposed.
+            }
+        }
+    }
+
+    private static string? TryExtractRequestId(string rawJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("id", out var idEl) &&
+                idEl.ValueKind == JsonValueKind.String)
+            {
+                return idEl.GetString();
+            }
+        }
+        catch
+        {
+        }
+        return null;
     }
 
     public void Dispose()

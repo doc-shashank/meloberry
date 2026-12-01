@@ -6,6 +6,8 @@ using Meloberry.Domain.Common;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.Gui.Hosting;
+using Meloberry.Gui.Windowing;
+using Meloberry.Infrastructure.Services;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -624,6 +626,7 @@ public sealed class GuiRpcRouterAndControllersTests
             // External bus event (as produced by FileSystemWorkspaceSignalWatcher) should forward refreshed draft snapshot
             while (transport.PostedEvents.TryDequeue(out _)) { }
             var eventBus = provider.GetRequiredService<IWorkspaceEventBus>();
+            var eventBridge = provider.GetRequiredService<WorkspaceEventBridge>();
             eventBus.PublishDraftUpdated(new DraftUpdatedEvent(
                 WorkspacePath: fixture.WorkDir,
                 Op: "add-comp",
@@ -632,6 +635,8 @@ public sealed class GuiRpcRouterAndControllersTests
                 TargetSpecId: null,
                 Source: "cli",
                 SignalPath: Path.Combine(fixture.WorkDir, ".mby-signal.txt")));
+
+            await eventBridge.WaitForIdleAsync();
 
             var forwarded = transport.PostedEvents.Where(e => e.EventName == "workspace.draftUpdated").ToList();
             Assert.Single(forwarded);
@@ -1081,6 +1086,254 @@ public sealed class GuiRpcRouterAndControllersTests
             var maskErr = await CallRpcAsync(routerNull, "melomg.figure.automask", new { figureId = "fig_1" });
             Assert.False(maskErr.GetProperty("ok").GetBoolean());
             Assert.Equal("PdfExtraction.Unavailable", maskErr.GetProperty("error").GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceEventBridge_DeliversExternalEventsAsyncInOrderAndStopsAfterDispose()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_bridge_fifo");
+        var (provider, router, transport, _) = CreateGuiHost(fixture);
+
+        await using (provider)
+        {
+            var mutate = await CallRpcAsync(router, "draft.mutate", new
+            {
+                op = "patch-meta",
+                title = "Ordered Bridge Check"
+            });
+            Assert.True(mutate.GetProperty("ok").GetBoolean(), mutate.GetRawText());
+
+            while (transport.PostedEvents.TryDequeue(out _)) { }
+            var eventBus = provider.GetRequiredService<IWorkspaceEventBus>();
+            var bridge = provider.GetRequiredService<WorkspaceEventBridge>();
+
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-1", "First", null, null, "cli"));
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-2", "Second", null, null, "cli"));
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-3", "Third", null, null, "cli"));
+
+            await bridge.WaitForIdleAsync();
+
+            var summaries = transport.PostedEvents
+                .Where(e => e.EventName == "workspace.draftUpdated")
+                .Select(e => JsonDocument.Parse(JsonSerializer.Serialize(e.Payload, RpcJson.Options)).RootElement.GetProperty("summary").GetString())
+                .ToList();
+
+            Assert.Equal(["First", "Second", "Third"], summaries);
+
+            bridge.Dispose();
+            while (transport.PostedEvents.TryDequeue(out _)) { }
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-4", "AfterDispose", null, null, "cli"));
+            await bridge.WaitForIdleAsync();
+            Assert.Empty(transport.PostedEvents);
+        }
+    }
+
+    [Fact]
+    public async Task LocalServerSessionStore_ConcurrentOperationsDuringDispose_DoNotThrowSemaphoreDisposed()
+    {
+        var store = new LocalServerSessionStore();
+        var handles = Enumerable.Range(0, 8).Select(i => new FakeLocalWebServerHandle(i)).ToList();
+
+        var tasks = new List<Task>();
+        for (int i = 0; i < handles.Count; i++)
+        {
+            var handle = handles[i];
+            tasks.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    await store.SetPreviewHandleAsync(handle);
+                    await store.StopPreviewAsync();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Expected when racing after DisposeAsync marks the store disposed.
+                }
+            }));
+        }
+
+        tasks.Add(Task.Run(async () => await store.DisposeAsync()));
+        await Task.WhenAll(tasks);
+
+        Assert.All(handles, h => Assert.True(h.Disposed));
+    }
+
+    [Fact]
+    public async Task WorkspaceDirectorySet_RetargetsSignalWatcherAndReportsLiveSync()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_dir_retarget");
+        var altDir = fixture.SubDir("alt_workspace");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+
+        await using (provider)
+        {
+            var watcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
+            var resp = await CallRpcAsync(router, "workspace.directory.set", new { directory = altDir });
+            Assert.True(resp.GetProperty("ok").GetBoolean(), resp.GetRawText());
+
+            var data = resp.GetProperty("data");
+            Assert.Equal(Path.GetFullPath(altDir), data.GetProperty("directory").GetString());
+            Assert.Equal(Path.GetFullPath(altDir), data.GetProperty("watchedDirectory").GetString());
+            Assert.True(data.GetProperty("liveSyncActive").GetBoolean());
+            Assert.Equal(Path.GetFullPath(altDir), watcher.WatchedDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task LocalServerSessionStoreAndViewerSessionManager_SyncShutdownUnderDeadSyncContext_DoesNotDeadlock()
+    {
+        var store = new LocalServerSessionStore();
+        var previewHandle = new AsyncDelayLocalWebServerHandle(1);
+        await store.SetPreviewHandleAsync(previewHandle);
+
+        var viewerManager = new ViewerSessionManager();
+        var viewerHandle = new AsyncDelayLocalWebServerHandle(2);
+        await viewerManager.SetActiveAsync(
+            viewerHandle,
+            new ViewerSessionInfo(viewerHandle.BaseUrl, "Test", ViewerTargetKind.WebAppDirectory, ".", ".", false));
+
+        var shutdownTask = Task.Run(() =>
+        {
+            var prevCtx = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DeadSynchronizationContext());
+            try
+            {
+                viewerManager.CloseAsync().GetAwaiter().GetResult();
+                store.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(prevCtx);
+            }
+        });
+
+        var completed = await Task.WhenAny(shutdownTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(shutdownTask, completed);
+        await shutdownTask;
+        Assert.True(previewHandle.Disposed);
+        Assert.True(viewerHandle.Disposed);
+    }
+
+    [Fact]
+    public void Win32SynchronizationContext_SendWhenClosedOrZeroHwnd_ThrowsInsteadOfHanging()
+    {
+        var zeroCtx = new Win32SynchronizationContext(0);
+        Assert.Throws<InvalidOperationException>(() => zeroCtx.Send(_ => { }, null));
+
+        var closedCtx = new Win32SynchronizationContext(new nint(1));
+        closedCtx.MarkClosed();
+        Assert.Throws<InvalidOperationException>(() => closedCtx.Send(_ => { }, null));
+    }
+
+    [Fact]
+    public void WebViewHost_AssetMappingAndMultiDirectoryPreviewUrls_AreIsolatedAndUnclobbered()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_asset_urls");
+        var dirA = fixture.SubDir("dir_a");
+        var dirB = fixture.SubDir("dir_b");
+        var fileA = Path.Combine(dirA, "fig.png");
+        var fileB = Path.Combine(dirB, "fig.png");
+        File.WriteAllBytes(fileA, [1, 2, 3]);
+        File.WriteAllBytes(fileB, [4, 5, 6]);
+
+        using var host = new WebViewHost(new StubStoragePathProvider(fixture.AppDataDir));
+        // Before WebView2 initialization, MapAssetDirectory must not report mapped or cache a root.
+        Assert.Null(host.MapAssetDirectory(dirA));
+
+        var urlA = host.BuildAssetUrl(fileA);
+        var urlB = host.BuildAssetUrl(fileB);
+        Assert.NotNull(urlA);
+        Assert.NotNull(urlB);
+        Assert.StartsWith("https://assets.meloberry.local/__mby_file__/", urlA!, StringComparison.Ordinal);
+        Assert.StartsWith("https://assets.meloberry.local/__mby_file__/", urlB!, StringComparison.Ordinal);
+        Assert.NotEqual(urlA, urlB);
+    }
+
+    [Fact]
+    public async Task RpcRouter_InboundSerializationFailure_PostsErrorFallbackEnvelope()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_rpc_fallback");
+        var (provider, router, transport, _) = CreateGuiHost(fixture, services =>
+        {
+            services.AddScoped<UnserializableRpcController>();
+            services.AddSingleton(new RpcControllerRegistration(typeof(UnserializableRpcController), ["test.unserializable"]));
+        });
+
+        await using (provider)
+        {
+            transport.SimulateInbound(JsonSerializer.Serialize(new { id = "req-42", method = "test.unserializable" }, RpcJson.Options));
+
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            string? rawReply = null;
+            while (DateTime.UtcNow < deadline && !transport.PostedMessages.TryDequeue(out rawReply))
+            {
+                await Task.Delay(20);
+            }
+
+            Assert.NotNull(rawReply);
+            using var doc = JsonDocument.Parse(rawReply!);
+            Assert.Equal("req-42", doc.RootElement.GetProperty("id").GetString());
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("Rpc.SerializationError", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        }
+    }
+
+    private sealed class DeadSynchronizationContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            // Simulates a destroyed Win32 message loop that never pumps posted continuations.
+        }
+    }
+
+    private sealed class AsyncDelayLocalWebServerHandle(int id) : ILocalWebServerHandle
+    {
+        public Uri BaseUrl { get; } = new($"http://127.0.0.1:{5100 + id}/");
+        public string RootPath => ".";
+        public Task Completion => Task.CompletedTask;
+        public bool Disposed { get; private set; }
+        public async ValueTask DisposeAsync()
+        {
+            await Task.Delay(15).ConfigureAwait(false);
+            Disposed = true;
+        }
+    }
+
+    private sealed class StubStoragePathProvider(string appDataDir) : IStoragePathProvider
+    {
+        public string AppDataDirectory => appDataDir;
+        public string WorkspacesDirectory => Path.Combine(appDataDir, "workspaces");
+        public string LayoutsDirectory => Path.Combine(appDataDir, "layouts");
+        public string PresetsDirectory => Path.Combine(appDataDir, "presets");
+        public string GetWorkspaceStorageDirectory(string workspaceId) => Path.Combine(WorkspacesDirectory, workspaceId);
+    }
+
+    private sealed class UnserializableRpcController : IRpcController
+    {
+        private sealed class CyclicNode
+        {
+            public CyclicNode? Self { get; set; }
+        }
+
+        public Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
+        {
+            var node = new CyclicNode();
+            node.Self = node;
+            return Task.FromResult(Result<object?>.Success((object?)node));
+        }
+    }
+
+    private sealed class FakeLocalWebServerHandle(int id) : ILocalWebServerHandle
+    {
+        public Uri BaseUrl { get; } = new($"http://127.0.0.1:{5000 + id}/");
+        public string RootPath => ".";
+        public Task Completion => Task.CompletedTask;
+        public bool Disposed { get; private set; }
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
         }
     }
 

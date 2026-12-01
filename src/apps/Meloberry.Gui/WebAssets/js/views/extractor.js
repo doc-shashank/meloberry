@@ -1,5 +1,5 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState } from "../state.js";
+import { appState, setState } from "../state.js";
 
 function formatEngineLabel(status, available) {
   if (!available) return "MELOMG Missing";
@@ -65,6 +65,43 @@ export function createExtractorController(containerEl) {
   let maskCounts = {};
   let progressText = "";
   let busy = false;
+
+  const captureFormValues = () => {
+    const pdfEl = containerEl.querySelector("#ext-pdf-path");
+    if (pdfEl) pdfPath = pdfEl.value.trim();
+    const confEl = containerEl.querySelector("#ext-conf");
+    if (confEl) {
+      const parsed = parseFloat(confEl.value);
+      if (Number.isFinite(parsed)) confidence = parsed;
+    }
+    const selEl = containerEl.querySelector("#ext-selectors");
+    if (selEl) customSelectors = selEl.value;
+    const outEl = containerEl.querySelector("#ext-out-dir");
+    if (outEl) outputDir = outEl.value.trim();
+    const fmtEl = containerEl.querySelector("#ext-format");
+    if (fmtEl) format = fmtEl.value;
+    const dpiEl = containerEl.querySelector("#ext-dpi");
+    if (dpiEl) {
+      const parsed = parseInt(dpiEl.value, 10);
+      if (Number.isFinite(parsed)) dpi = parsed;
+    }
+    const capEl = containerEl.querySelector("#ext-caption");
+    if (capEl) includeCaption = capEl.checked;
+    const modeEl = containerEl.querySelector("#ext-mask-mode");
+    if (modeEl) maskMode = modeEl.value;
+    const styleEl = containerEl.querySelector("#ext-mask-style");
+    if (styleEl) maskStyle = styleEl.value;
+    const patEl = containerEl.querySelector("#ext-mask-pattern");
+    if (patEl) maskPattern = patEl.value;
+  };
+
+  const syncActionButtons = () => {
+    const hasPdf = Boolean(pdfPath.trim());
+    const scanBtn = containerEl.querySelector("#ext-scan");
+    if (scanBtn) scanBtn.disabled = busy || !hasPdf;
+    const runBtn = containerEl.querySelector("#ext-run");
+    if (runBtn) runBtn.disabled = busy || (!ingestSummary && !hasPdf);
+  };
 
   const setProgress = (msg) => {
     progressText = msg || "";
@@ -278,9 +315,41 @@ export function createExtractorController(containerEl) {
     `;
 
     containerEl.querySelector("#ext-toggle-setup")?.addEventListener("click", () => {
+      captureFormValues();
       runtimeSetupTouched = true;
       showRuntimeSetup = !showRuntimeSetup;
       render();
+    });
+
+    containerEl.querySelector("#ext-pdf-path")?.addEventListener("input", (e) => {
+      pdfPath = e.target.value.trim();
+      syncActionButtons();
+    });
+    containerEl.querySelector("#ext-conf")?.addEventListener("input", (e) => {
+      const val = parseFloat(e.target.value);
+      if (Number.isFinite(val)) confidence = val;
+    });
+    containerEl.querySelector("#ext-selectors")?.addEventListener("input", (e) => {
+      customSelectors = e.target.value;
+    });
+    containerEl.querySelector("#ext-out-dir")?.addEventListener("input", (e) => {
+      outputDir = e.target.value.trim();
+    });
+    containerEl.querySelector("#ext-format")?.addEventListener("change", (e) => {
+      format = e.target.value;
+    });
+    containerEl.querySelector("#ext-dpi")?.addEventListener("input", (e) => {
+      const val = parseInt(e.target.value, 10);
+      if (Number.isFinite(val)) dpi = val;
+    });
+    containerEl.querySelector("#ext-caption")?.addEventListener("change", (e) => {
+      includeCaption = e.target.checked;
+    });
+    containerEl.querySelector("#ext-mask-style")?.addEventListener("change", (e) => {
+      maskStyle = e.target.value;
+    });
+    containerEl.querySelector("#ext-mask-pattern")?.addEventListener("input", (e) => {
+      maskPattern = e.target.value;
     });
 
     containerEl.querySelector("#ext-fig-filter")?.addEventListener("input", (e) => {
@@ -312,25 +381,30 @@ export function createExtractorController(containerEl) {
     });
 
     containerEl.querySelector("#ext-select-all")?.addEventListener("click", () => {
+      captureFormValues();
       for (const fig of getFilteredFigures()) selectedFigureIds.add(fig.figureNumber || fig.figureId);
       render();
     });
 
     containerEl.querySelector("#ext-clear-sel")?.addEventListener("click", () => {
+      captureFormValues();
       selectedFigureIds.clear();
       render();
     });
 
     containerEl.querySelector("#ext-install-runtime")?.addEventListener("click", async () => {
+      captureFormValues();
+      const provider = containerEl.querySelector("#ext-provider").value;
+      const includeModel = containerEl.querySelector("#ext-include-model").checked;
       busy = true;
       render();
       try {
-        const provider = containerEl.querySelector("#ext-provider").value;
-        const includeModel = containerEl.querySelector("#ext-include-model").checked;
         const nextStatus = await rpc.call("melomg.runtime.install", { provider, includeModel });
-        appState.melomgStatus = nextStatus;
-        appState.melomgAvailable = true;
-        toast("MELOMG runtime updated.", "ok");
+        setState({
+          melomgStatus: nextStatus || null,
+          melomgAvailable: Boolean(nextStatus?.isInstalled)
+        }, "melomg-installed");
+        toast(nextStatus?.isInstalled ? "MELOMG runtime updated." : "MELOMG runtime check finished.", nextStatus?.isInstalled ? "ok" : "warn");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -340,25 +414,36 @@ export function createExtractorController(containerEl) {
     });
 
     containerEl.querySelector("#ext-browse-pdf")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.openFile", {
-        title: "Select Source PDF",
-        filter: "PDF Documents (*.pdf)|*.pdf"
-      });
-      if (res?.path) {
-        pdfPath = res.path;
-        render();
+      captureFormValues();
+      try {
+        const res = await rpc.call("shell.dialog.openFile", {
+          title: "Select Source PDF",
+          filter: "PDF Documents (*.pdf)|*.pdf"
+        });
+        if (res?.path) {
+          pdfPath = res.path;
+          render();
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
     containerEl.querySelector("#ext-browse-out")?.addEventListener("click", async () => {
-      const res = await rpc.call("shell.dialog.openFolder", { title: "Select Output Folder" });
-      if (res?.path) {
-        outputDir = res.path;
-        render();
+      captureFormValues();
+      try {
+        const res = await rpc.call("shell.dialog.openFolder", { title: "Select Output Folder" });
+        if (res?.path) {
+          outputDir = res.path;
+          render();
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
 
     containerEl.querySelector("#ext-mask-mode")?.addEventListener("change", (e) => {
+      captureFormValues();
       maskMode = e.target.value;
       render();
     });
@@ -493,13 +578,24 @@ export function createExtractorController(containerEl) {
     for (const btn of containerEl.querySelectorAll("[data-open-img]")) {
       btn.addEventListener("click", async () => {
         const p = btn.dataset.openImg;
-        if (p) await rpc.call("shell.openPath", { path: p });
+        if (p) {
+          try {
+            await rpc.call("shell.openPath", { path: p });
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        }
       });
     }
   };
 
   return {
     render,
-    setProgress
+    setProgress,
+    onWorkspaceSwitched: (isActive = true) => {
+      addedRelativePaths = {};
+      outputDir = "";
+      if (isActive) render();
+    }
   };
 }
