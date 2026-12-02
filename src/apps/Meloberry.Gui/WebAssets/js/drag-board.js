@@ -157,7 +157,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
       const siblings = Array.from(parent.children).filter(
         (child) => child.classList.contains(cls) && child !== active.itemEl
       );
-      const targetRef = siblings[active.startIndex] || (active.type === "comp" ? parent.querySelector(":scope > .org-add-comp-slot") : null);
+      const targetRef = siblings[active.startIndex] || (active.type === "comp" ? parent.querySelector(":scope > .org-add-comp-slot-wrap, :scope > .org-add-comp-slot") : null);
       parent.insertBefore(active.itemEl, targetRef || null);
     }
     syncEmptyHints();
@@ -218,6 +218,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
         type: isSpec ? "spec" : "comp",
         itemEl,
         ghost,
+        width: rect.width,
         offsetX: startX - rect.left,
         offsetY: startY - rect.top,
         compId: sourceCard?.dataset.compId || "",
@@ -307,19 +308,36 @@ export function attachDragBoard(boardEl, callbacks = {}) {
 
   const handleCardHover = (clientX) => {
     const cards = Array.from(boardEl.querySelectorAll(":scope > .org-comp-card"));
-    const siblings = cards.filter((c) => c !== drag.itemEl);
-    let insertBeforeEl = boardEl.querySelector(":scope > .org-add-comp-slot") || null;
-    for (const card of siblings) {
+    const dragIdx = cards.indexOf(drag.itemEl);
+    if (dragIdx < 0) return;
+
+    const ghostLeft = clientX - drag.offsetX;
+    const ghostWidth = drag.width || drag.itemEl.getBoundingClientRect().width || 300;
+    const ghostCenter = ghostLeft + ghostWidth * 0.5;
+    const addSlot = boardEl.querySelector(":scope > .org-add-comp-slot-wrap, :scope > .org-add-comp-slot") || null;
+
+    let insertBeforeEl = drag.itemEl.nextElementSibling;
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      if (card === drag.itemEl) continue;
       const box = getUntransformedRect(card);
-      if (clientX < box.left + box.width / 2) {
+      const targetMidX = box.left + box.width * 0.5;
+      if (i > dragIdx && ghostCenter > targetMidX) {
+        insertBeforeEl = card.nextElementSibling;
+      } else if (i < dragIdx && ghostCenter < targetMidX) {
         insertBeforeEl = card;
         break;
       }
     }
 
+    if (addSlot && insertBeforeEl === addSlot.nextElementSibling) {
+      insertBeforeEl = addSlot;
+    }
+
     const currentNext = drag.itemEl.nextElementSibling;
     if (insertBeforeEl === currentNext) return;
 
+    const siblings = cards.filter((c) => c !== drag.itemEl);
     const before = snapshotRects(siblings);
     boardEl.insertBefore(drag.itemEl, insertBeforeEl);
     playFlip(siblings, before);

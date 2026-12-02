@@ -85,7 +85,14 @@ code { font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; backgroun
 .pill-ok { background: rgba(25, 135, 84, 0.14); color: var(--ok); border-color: rgba(25, 135, 84, 0.35); }
 .pill-warn { background: rgba(217, 119, 6, 0.14); color: var(--warn); border-color: rgba(217, 119, 6, 0.35); }
 
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .card-head h2, .card-head h3 { margin: 0; font-size: 14.5px; }
 

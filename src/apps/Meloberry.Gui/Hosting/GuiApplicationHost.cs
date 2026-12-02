@@ -43,6 +43,7 @@ public static class GuiApplicationHost
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
 
             window.Resized += (width, height) => webViewHost.Resize(width, height, window.GetWebViewInset());
+            window.MaximizedStateChanged += maximized => webViewHost.PostEvent("shell.window.stateChanged", new { maximized });
             window.Closed += () => webViewHost.Dispose();
 
             int exitCode = 0;

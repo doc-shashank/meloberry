@@ -458,9 +458,11 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
     }
     function refreshPills(activeQIdx) {
       questions.forEach((q, idx) => {
-        const answered = (q.kind === 'mcq' && ctx.mcqStateMap.get(q.id)?.checked) ||
+        const answered = Boolean(
+          (q.kind === 'mcq' && ctx.mcqStateMap.get(q.id)?.checked) ||
           (q.kind === 'flashcard' && !!ctx.flashcardStateMap.get(q.id)?.rating) ||
-          (ctx.isGradedKind(q.kind) && q.kind !== 'mcq' && ctx.gradedStateMap.get(q.id)?.checked);
+          (ctx.isGradedKind(q.kind) && q.kind !== 'mcq' && ctx.gradedStateMap.get(q.id)?.checked)
+        );
         pillButtons[idx].classList.toggle('active', idx === activeQIdx);
         pillButtons[idx].classList.toggle('answered', idx !== activeQIdx && answered);
       });

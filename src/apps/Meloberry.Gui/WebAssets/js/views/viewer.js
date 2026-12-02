@@ -64,7 +64,7 @@ export function createViewerController(containerEl) {
       if (reqId === openReqId) {
         busy = false;
         if (sessionChanged || !containerEl.querySelector("#vw-loading-overlay")) {
-          render();
+          render(sessionChanged);
         } else {
           syncBusyOverlay();
         }
@@ -155,7 +155,23 @@ export function createViewerController(containerEl) {
     }
   };
 
-  const render = () => {
+  const render = (forceReload = false) => {
+    const existingShell = containerEl.querySelector(".viewer-full");
+    const existingFrame = containerEl.querySelector("#vw-frame");
+    if (
+      !forceReload &&
+      existingShell &&
+      session &&
+      existingFrame &&
+      existingFrame.dataset.sessionUrl === session.url
+    ) {
+      existingFrame.title = session.title || "";
+      syncBusyOverlay();
+      renderFabPopovers();
+      renderDiscoveredSubmenu();
+      return;
+    }
+
     containerEl.innerHTML = `
       <div class="viewer-full">
         <div id="vw-loading-overlay" class="viewer-loading-overlay ${busy ? "" : "hidden"}">
@@ -164,7 +180,7 @@ export function createViewerController(containerEl) {
         </div>
 
         ${session ? `
-          <iframe class="webapp-frame" id="vw-frame" src="${esc(session.url)}" title="${esc(session.title)}"></iframe>
+          <iframe class="webapp-frame" id="vw-frame" data-session-url="${esc(session.url)}" src="${esc(session.url)}" title="${esc(session.title)}"></iframe>
         ` : `
           <div class="viewer-empty">
             <svg class="stylized-q-svg" width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -304,7 +320,7 @@ export function createViewerController(containerEl) {
     },
     onWorkspaceSwitched: (isActive = false) => {
       void loadDiscovered();
-      if (isActive) render();
+      if (isActive && !containerEl.querySelector(".viewer-full")) render();
     },
     onDeactivate: () => {
       menuOpen = false;

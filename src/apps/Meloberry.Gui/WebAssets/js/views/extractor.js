@@ -46,6 +46,8 @@ async function copyTextToClipboard(text) {
 export function createExtractorController(containerEl) {
   let showRuntimeSetup = false;
   let runtimeSetupTouched = false;
+  let scanOptsOpen = false;
+  let exportOptsOpen = false;
   let pdfPath = "";
   let scannedPdfPath = "";
   let confidence = 0.35;
@@ -149,10 +151,27 @@ export function createExtractorController(containerEl) {
     });
   };
 
+  const getExportOptionsSummary = () => {
+    const maskText = maskMode === "all" ? "Mask All" : maskMode === "pattern" ? "Mask Pattern" : "Mask Off";
+    return `${format.toUpperCase()} · ${dpi} DPI · ${maskText}`;
+  };
+
+  const getScanOptionsSummary = () => {
+    const hasCustom = Boolean(customSelectors.trim());
+    return hasCustom ? `Conf ${confidence} · Selectors` : `Conf ${confidence}`;
+  };
+
+  const syncOptionBadges = () => {
+    const scanLabel = containerEl.querySelector("#ext-scan-opts-label");
+    if (scanLabel) scanLabel.textContent = getScanOptionsSummary();
+    const expLabel = containerEl.querySelector("#ext-export-opts-label");
+    if (expLabel) expLabel.textContent = getExportOptionsSummary();
+  };
+
   const render = () => {
     const status = appState.melomgStatus;
     if (!runtimeSetupTouched) {
-      showRuntimeSetup = !appState.melomgAvailable || !status?.isInstalled;
+      showRuntimeSetup = false;
     }
     const engineLabel = formatEngineLabel(status, appState.melomgAvailable);
     const statusPillClass = appState.melomgAvailable ? "pill-ok" : "pill-warn";
@@ -177,21 +196,21 @@ export function createExtractorController(containerEl) {
               <div class="progress-bar" style="width:${busy ? "65%" : "100%"};"></div>
             </div>
           </div>
-          <button class="btn btn-h30 btn-ghost" type="button" id="ext-toggle-setup">${showRuntimeSetup ? "Hide Setup" : "Configure"}</button>
-        </section>
-
-        ${showRuntimeSetup ? `
-          <section class="card">
-            <div class="row gap-10 wrap">
-              <select id="ext-provider" class="select select-h30">
-                <option value="directml">DirectML (GPU)</option>
-                <option value="cpu">CPU</option>
-              </select>
+          <div class="menu-wrap" id="extRuntimeMenuWrap">
+            <button class="btn btn-h30 btn-ghost" type="button" id="ext-toggle-setup">Runtime &#9662;</button>
+            <div id="ext-runtime-menu" class="dropdown-menu ${showRuntimeSetup ? "" : "hidden"}" style="min-width:270px;padding:10px;gap:8px;">
+              <label class="field">
+                <span>Inference Provider</span>
+                <select id="ext-provider" class="select select-h30 full-width">
+                  <option value="directml">DirectML (GPU)</option>
+                  <option value="cpu">CPU</option>
+                </select>
+              </label>
               <label class="check-label"><input type="checkbox" id="ext-include-model" checked /> Include Detection Model</label>
-              <button class="btn btn-h30 btn-primary" type="button" id="ext-install-runtime" ${busy ? "disabled" : ""}>Install / Update Runtime</button>
+              <button class="btn btn-h30 btn-primary full-width" type="button" id="ext-install-runtime" ${busy ? "disabled" : ""}>Install / Update Runtime</button>
             </div>
-          </section>
-        ` : ""}
+          </div>
+        </section>
 
         <div class="form-grid" style="align-items:start;">
           <section class="card" style="display:flex;flex-direction:column;gap:10px;">
@@ -210,11 +229,23 @@ export function createExtractorController(containerEl) {
               <button class="btn btn-h30 btn-ghost" type="button" id="ext-browse-pdf">Browse</button>
             </div>
 
-            <div class="row gap-8">
-              <label class="row gap-6 muted">
-                <span>Confidence</span>
-                <input class="input input-sm" type="number" id="ext-conf" value="${confidence}" min="0.05" max="0.95" step="0.05" style="width:78px;" />
-              </label>
+            <div class="row-between gap-8 wrap">
+              <div class="menu-wrap" id="extScanOptsWrap">
+                <button class="btn btn-h30 btn-ghost" type="button" id="ext-scan-opts-btn">
+                  <span id="ext-scan-opts-label">${esc(getScanOptionsSummary())}</span>
+                  <span>&#9662;</span>
+                </button>
+                <div id="ext-scan-opts-menu" class="dropdown-menu dropdown-menu-left ${scanOptsOpen ? "" : "hidden"}" style="min-width:280px;padding:10px;gap:8px;">
+                  <label class="field">
+                    <span>Confidence Threshold</span>
+                    <input class="input input-sm" type="number" id="ext-conf" value="${confidence}" min="0.05" max="0.95" step="0.05" />
+                  </label>
+                  <label class="field">
+                    <span>Selectors (comma-separated, e.g. Figure 12.4, p.3, all)</span>
+                    <input class="input input-sm" type="text" id="ext-selectors" value="${esc(customSelectors)}" placeholder="Leave empty for checked figures or all" />
+                  </label>
+                </div>
+              </div>
               <button class="btn btn-h30 btn-primary" type="button" id="ext-scan" ${busy || !pdfPath ? "disabled" : ""}>Scan PDF</button>
             </div>
 
@@ -223,7 +254,7 @@ export function createExtractorController(containerEl) {
             ` : ""}
 
             <div id="ext-figure-checklist" style="max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:2px;">
-              ${figures.length === 0 ? `<div class="muted">Scan a PDF to list detected figures, or enter selectors below.</div>` : ""}
+              ${figures.length === 0 ? `<div class="muted">Scan a PDF to list detected figures, or configure selectors in Scan Options.</div>` : ""}
               ${figures.length > 0 && filteredFigures.length === 0 ? `<div class="muted">No figures match "${esc(figureFilter)}".</div>` : ""}
               ${filteredFigures.map(({ fig, key }) => {
                 const checked = selectedFigureIds.has(key);
@@ -238,11 +269,6 @@ export function createExtractorController(containerEl) {
                 `;
               }).join("")}
             </div>
-
-            <label class="field">
-              <span>Selectors (comma-separated, e.g. Figure 12.4, p.3, all)</span>
-              <input class="input input-sm" type="text" id="ext-selectors" value="${esc(customSelectors)}" placeholder="Leave empty to use checked figures or all" />
-            </label>
           </section>
 
           <section class="card" style="display:flex;flex-direction:column;gap:10px;">
@@ -258,31 +284,54 @@ export function createExtractorController(containerEl) {
               </div>
             </label>
 
-            <div class="row gap-8 wrap">
-              <select id="ext-format" class="select select-h30">
-                <option value="png" ${format === "png" ? "selected" : ""}>PNG</option>
-                <option value="jpg" ${format === "jpg" ? "selected" : ""}>JPG</option>
-              </select>
-              <input class="input input-sm" type="number" id="ext-dpi" value="${dpi}" min="72" max="600" style="width:82px" title="DPI" />
-              <label class="check-label"><input type="checkbox" id="ext-caption" ${includeCaption ? "checked" : ""} /> Include Caption</label>
-            </div>
+            <div class="row-between gap-8 wrap">
+              <div class="menu-wrap" id="extExportOptsWrap">
+                <button class="btn btn-h30 btn-ghost" type="button" id="ext-export-opts-btn">
+                  <span id="ext-export-opts-label">${esc(getExportOptionsSummary())}</span>
+                  <span>&#9662;</span>
+                </button>
+                <div id="ext-export-opts-menu" class="dropdown-menu dropdown-menu-left ${exportOptsOpen ? "" : "hidden"}" style="min-width:290px;padding:10px;gap:8px;">
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Format</span>
+                      <select id="ext-format" class="select select-h30 full-width">
+                        <option value="png" ${format === "png" ? "selected" : ""}>PNG</option>
+                        <option value="jpg" ${format === "jpg" ? "selected" : ""}>JPG</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>DPI</span>
+                      <input class="input input-sm" type="number" id="ext-dpi" value="${dpi}" min="72" max="600" />
+                    </label>
+                  </div>
+                  <label class="check-label"><input type="checkbox" id="ext-caption" ${includeCaption ? "checked" : ""} /> Include Caption</label>
+                  <div class="menu-divider"></div>
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Masking Mode</span>
+                      <select id="ext-mask-mode" class="select select-h30 full-width">
+                        <option value="off" ${maskMode === "off" ? "selected" : ""}>Off</option>
+                        <option value="all" ${maskMode === "all" ? "selected" : ""}>Mask All Labels</option>
+                        <option value="pattern" ${maskMode === "pattern" ? "selected" : ""}>Match Pattern</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Mask Style</span>
+                      <select id="ext-mask-style" class="select select-h30 full-width">
+                        <option value="solid" ${maskStyle === "solid" ? "selected" : ""}>Solid</option>
+                        <option value="blur" ${maskStyle === "blur" ? "selected" : ""}>Blur</option>
+                        <option value="pixelate" ${maskStyle === "pixelate" ? "selected" : ""}>Pixelate</option>
+                        <option value="whiteout" ${maskStyle === "whiteout" ? "selected" : ""}>Whiteout</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label class="field ${maskMode === "pattern" ? "" : "hidden"}" id="ext-mask-pattern-wrap">
+                    <span>Label Pattern</span>
+                    <input class="input input-sm" type="text" id="ext-mask-pattern" value="${esc(maskPattern)}" placeholder="e.g. A,B,C" />
+                  </label>
+                </div>
+              </div>
 
-            <div class="row gap-8 wrap">
-              <select id="ext-mask-mode" class="select select-h30">
-                <option value="off" ${maskMode === "off" ? "selected" : ""}>Masking: Off</option>
-                <option value="all" ${maskMode === "all" ? "selected" : ""}>Mask All Labels</option>
-                <option value="pattern" ${maskMode === "pattern" ? "selected" : ""}>Match Label Pattern</option>
-              </select>
-              <select id="ext-mask-style" class="select select-h30">
-                <option value="solid" ${maskStyle === "solid" ? "selected" : ""}>Solid</option>
-                <option value="blur" ${maskStyle === "blur" ? "selected" : ""}>Blur</option>
-                <option value="pixelate" ${maskStyle === "pixelate" ? "selected" : ""}>Pixelate</option>
-                <option value="whiteout" ${maskStyle === "whiteout" ? "selected" : ""}>Whiteout</option>
-              </select>
-              ${maskMode === "pattern" ? `<input class="input input-sm" style="flex:1 1 120px" type="text" id="ext-mask-pattern" value="${esc(maskPattern)}" placeholder="Pattern e.g. A,B,C" />` : ""}
-            </div>
-
-            <div class="row" style="justify-content:flex-end;">
               <button class="btn btn-h32 btn-primary" type="button" id="ext-run" ${busy || (!ingestSummary && !pdfPath) ? "disabled" : ""}>
                 ${busy ? "Extracting..." : "Extract Figures"}
               </button>
@@ -327,12 +376,40 @@ export function createExtractorController(containerEl) {
       </div>
     `;
 
-    containerEl.querySelector("#ext-toggle-setup")?.addEventListener("click", () => {
-      captureFormValues();
+    containerEl.querySelector("#ext-toggle-setup")?.addEventListener("click", (e) => {
+      e.stopPropagation();
       runtimeSetupTouched = true;
       showRuntimeSetup = !showRuntimeSetup;
-      render();
+      scanOptsOpen = false;
+      exportOptsOpen = false;
+      containerEl.querySelector("#ext-runtime-menu")?.classList.toggle("hidden", !showRuntimeSetup);
+      containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
+      containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
     });
+
+    containerEl.querySelector("#ext-scan-opts-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      scanOptsOpen = !scanOptsOpen;
+      showRuntimeSetup = false;
+      exportOptsOpen = false;
+      containerEl.querySelector("#ext-scan-opts-menu")?.classList.toggle("hidden", !scanOptsOpen);
+      containerEl.querySelector("#ext-runtime-menu")?.classList.add("hidden");
+      containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
+    });
+
+    containerEl.querySelector("#ext-export-opts-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      exportOptsOpen = !exportOptsOpen;
+      showRuntimeSetup = false;
+      scanOptsOpen = false;
+      containerEl.querySelector("#ext-export-opts-menu")?.classList.toggle("hidden", !exportOptsOpen);
+      containerEl.querySelector("#ext-runtime-menu")?.classList.add("hidden");
+      containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
+    });
+
+    for (const menuId of ["#ext-runtime-menu", "#ext-scan-opts-menu", "#ext-export-opts-menu"]) {
+      containerEl.querySelector(menuId)?.addEventListener("click", (e) => e.stopPropagation());
+    }
 
     containerEl.querySelector("#ext-pdf-path")?.addEventListener("input", (e) => {
       pdfPath = e.target.value.trim();
@@ -354,19 +431,23 @@ export function createExtractorController(containerEl) {
     containerEl.querySelector("#ext-conf")?.addEventListener("input", (e) => {
       const val = parseFloat(e.target.value);
       if (Number.isFinite(val)) confidence = val;
+      syncOptionBadges();
     });
     containerEl.querySelector("#ext-selectors")?.addEventListener("input", (e) => {
       customSelectors = e.target.value;
+      syncOptionBadges();
     });
     containerEl.querySelector("#ext-out-dir")?.addEventListener("input", (e) => {
       outputDir = e.target.value.trim();
     });
     containerEl.querySelector("#ext-format")?.addEventListener("change", (e) => {
       format = e.target.value;
+      syncOptionBadges();
     });
     containerEl.querySelector("#ext-dpi")?.addEventListener("input", (e) => {
       const val = parseInt(e.target.value, 10);
       if (Number.isFinite(val)) dpi = val;
+      syncOptionBadges();
     });
     containerEl.querySelector("#ext-caption")?.addEventListener("change", (e) => {
       includeCaption = e.target.checked;
@@ -439,6 +520,7 @@ export function createExtractorController(containerEl) {
         toast(err.message, "error");
       } finally {
         busy = false;
+        setProgress("");
         render();
       }
     });
@@ -478,7 +560,8 @@ export function createExtractorController(containerEl) {
     containerEl.querySelector("#ext-mask-mode")?.addEventListener("change", (e) => {
       captureFormValues();
       maskMode = e.target.value;
-      render();
+      containerEl.querySelector("#ext-mask-pattern-wrap")?.classList.toggle("hidden", maskMode !== "pattern");
+      syncOptionBadges();
     });
 
     for (const cb of containerEl.querySelectorAll("[data-fig-id]")) {
@@ -557,6 +640,7 @@ export function createExtractorController(containerEl) {
         });
 
         extracted = Array.isArray(res) ? res : [];
+        previewUrls = {};
         addedRelativePaths = {};
         maskCounts = {};
         const filePaths = extracted.map((x) => x.imagePath).filter(Boolean);
@@ -572,6 +656,7 @@ export function createExtractorController(containerEl) {
         toast(err.message, "error");
       } finally {
         busy = false;
+        setProgress("");
         render();
       }
     });
@@ -637,9 +722,33 @@ export function createExtractorController(containerEl) {
     }
   };
 
+  const closeExtractorDropdowns = () => {
+    showRuntimeSetup = false;
+    scanOptsOpen = false;
+    exportOptsOpen = false;
+    containerEl.querySelector("#ext-runtime-menu")?.classList.add("hidden");
+    containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
+    containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
+  };
+
+  document.addEventListener("click", (e) => {
+    if (
+      !e.target.closest("#extRuntimeMenuWrap") &&
+      !e.target.closest("#extScanOptsWrap") &&
+      !e.target.closest("#extExportOptsWrap")
+    ) {
+      closeExtractorDropdowns();
+    }
+  });
+
   return {
     render,
     setProgress,
+    onEscape: () => {
+      const anyOpen = showRuntimeSetup || scanOptsOpen || exportOptsOpen;
+      closeExtractorDropdowns();
+      return anyOpen;
+    },
     onWorkspaceSwitched: (isActive = true) => {
       addedRelativePaths = {};
       outputDir = "";

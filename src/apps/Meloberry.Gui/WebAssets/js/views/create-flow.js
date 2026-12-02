@@ -1,5 +1,5 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState, setState, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
+import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
 
 const CONTAINERS = [
@@ -8,17 +8,21 @@ const CONTAINERS = [
   { id: "standaloneQuiz", name: "Quiz", desc: "Standalone practice quiz with interactive question formats." }
 ];
 
+const STAGE_ORDER = ["setup", "organize", "finalize"];
+
 export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged }) {
   let stage = "setup";
   let selectedContainer = "session";
   let dirInput = "";
   let titleInput = "";
   let descInput = "";
+  let buildManually = false;
   let inputsSynced = false;
   let busy = false;
   let active = false;
   let renderToken = 0;
   let cleanupStage = null;
+  let slideDir = null;
 
   const syncContainerFromDraft = () => {
     const raw = String(appState.draft?.container || "").trim();
@@ -38,6 +42,12 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     inputsSynced = true;
   };
 
+  subscribe((_state, reason) => {
+    if (reason === "preset-applied" || reason === "draft-external") {
+      inputsSynced = false;
+    }
+  });
+
   const getStepper = () => {
     const activated = Boolean(appState.draft && appState.activeWorkspaceDir);
     return {
@@ -52,8 +62,71 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   };
 
   const setStage = (nextStage) => {
+    const prevIdx = STAGE_ORDER.indexOf(stage);
+    const nextIdx = STAGE_ORDER.indexOf(nextStage);
+    slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
+      ? (nextIdx > prevIdx ? "right" : "left")
+      : null;
     stage = nextStage;
     render();
+  };
+
+  const applyStageSlide = () => {
+    if (!slideDir) return;
+    const root = containerEl.firstElementChild;
+    if (root) {
+      root.classList.remove("stage-slide-in-right", "stage-slide-in-left");
+      void root.offsetWidth;
+      root.classList.add(slideDir === "right" ? "stage-slide-in-right" : "stage-slide-in-left");
+    }
+    slideDir = null;
+  };
+
+  const openAgentPromptModal = async (workspacePath, container) => {
+    const modal = document.getElementById("agentPromptModal");
+    const codeEl = document.getElementById("agentPromptCode");
+    const btnCopy = document.getElementById("btnCopyAgentPrompt");
+    const btnOpenOrg = document.getElementById("btnOpenOrganizeFromPrompt");
+    const btnDone = document.getElementById("btnDoneAgentPromptModal");
+    const btnClose = document.getElementById("btnCloseAgentPromptModal");
+    if (!modal || !codeEl) return;
+
+    const closeModal = () => modal.classList.add("hidden");
+    codeEl.textContent = "Generating AI agent handoff prompt...";
+    modal.classList.remove("hidden");
+
+    btnClose.onclick = closeModal;
+    btnDone.onclick = closeModal;
+    modal.onclick = (e) => {
+      if (e.target === modal) closeModal();
+    };
+    btnOpenOrg.onclick = () => {
+      closeModal();
+      setStage("organize");
+    };
+    btnCopy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(codeEl.textContent || "");
+        toast("Copied AI handoff prompt.", "ok");
+      } catch {
+        toast("Clipboard unavailable.", "warn");
+      }
+    };
+
+    try {
+      const res = await rpc.call("prime.generate", {
+        container: container || "session",
+        format: "prompt",
+        mode: "liveAgent",
+        cliPrefix: ".\\mby-pc.bat",
+        workspacePath: workspacePath || undefined,
+        wrapperShim: true,
+        plainText: true
+      });
+      codeEl.textContent = res?.plainText || res?.guide || "No prompt content returned.";
+    } catch (err) {
+      codeEl.textContent = `Error generating prompt: ${err.message}`;
+    }
   };
 
   const render = () => {
@@ -77,6 +150,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         onOpenInViewer
       });
     }
+    applyStageSlide();
   };
 
   const renderSetup = (host) => {
@@ -86,7 +160,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       <div class="setup-grid">
         <header class="step-hero">
           <h1 class="step-hero-title">Setup Workspace</h1>
-          <p class="step-hero-sub">Pick an active project folder, choose your study container, and enable live AI-agent sync.</p>
+          <p class="step-hero-sub">Choose a folder as your project workspace and choose the type of WebApp you want to create</p>
         </header>
 
         <section class="card">
@@ -123,13 +197,10 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           </div>
 
           <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
-            <div class="row gap-6 wrap">
-              ${act ? `
-                <span class="pill pill-ok">AGENTS.md ready</span>
-                <span class="pill pill-ok">mby-pc.bat ready</span>
-                <span class="pill ${appState.liveSyncActive ? "pill-ok" : ""}">Live Sync ${appState.liveSyncActive ? "On" : "Off"}</span>
-              ` : `<span class="muted">Exports <code>AGENTS.md</code> &amp; <code>mby-pc.bat</code> and starts live cross-process sync.</span>`}
-            </div>
+            <label class="check-label">
+              <input type="checkbox" id="setup-build-manually" ${buildManually ? "checked" : ""} />
+              Build manually
+            </label>
             <button class="btn btn-h32 btn-primary" type="button" id="setup-activate" ${busy ? "disabled" : ""}>
               ${busy ? "Activating..." : "Activate Project"}
             </button>
@@ -153,6 +224,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     host.querySelector("#setup-desc")?.addEventListener("input", (e) => {
       descInput = e.target.value;
     });
+    host.querySelector("#setup-build-manually")?.addEventListener("change", (e) => {
+      buildManually = e.target.checked;
+    });
 
     host.querySelector("#setup-browse")?.addEventListener("click", async () => {
       const token = renderToken;
@@ -161,14 +235,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         if (res?.path) {
           const norm = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
           const changed = norm(res.path) !== norm(appState.activeWorkspaceDir);
-          dirInput = res.path;
           if (changed) {
-            let dirRes = null;
-            try {
-              dirRes = await rpc.call("workspace.directory.set", { directory: res.path });
-            } catch {
-              dirRes = null;
-            }
+            const dirRes = await rpc.call("workspace.directory.set", { directory: res.path });
             const nextDir = dirRes?.directory || res.path;
             dirInput = nextDir;
 
@@ -197,6 +265,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
             onWorkspaceChanged?.();
             if (active && token === renderToken) render();
           } else {
+            dirInput = res.path;
             const dirEl = host.querySelector("#setup-dir");
             if (dirEl) dirEl.value = res.path;
             setState({ activeWorkspaceDir: res.path }, "dir-picked");
@@ -258,7 +327,13 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         toast("Project activated with live sync.", "ok");
         busy = false;
         if (active && token === renderToken && stage === "setup") {
-          setStage("organize");
+          if (buildManually) {
+            setStage("organize");
+          } else {
+            onStepperUpdate?.(getStepper());
+            renderSetup(host);
+            void openAgentPromptModal(res.workspacePath, selectedContainer);
+          }
         }
       } catch (err) {
         toast(err.message, "error");
@@ -291,7 +366,13 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     },
     onEscape: () => cleanupStage?.onEscape?.() || false,
     onDraftExternalUpdate: () => {
-      if (stage === "organize" || stage === "finalize") {
+      syncInputsFromState();
+      if (stage === "setup") {
+        if (active) {
+          onStepperUpdate?.(getStepper());
+          renderSetup(containerEl);
+        }
+      } else if (stage === "organize" || stage === "finalize") {
         if (cleanupStage?.onExternalDraftUpdate) {
           cleanupStage.onExternalDraftUpdate();
         } else {

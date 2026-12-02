@@ -731,4 +731,44 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(ungradedRes.IsSuccess, ungradedRes.Error?.Description);
         Assert.Contains("**Average Graded Accuracy:** N/A", ungradedRes.Value.MarkdownSummary);
     }
+
+    [Fact]
+    public async Task WebAppQuizBundle_RefreshPills_CoercesAnsweredToStrictBoolean()
+    {
+        using var sp = _fx.CreateProvider("appdata_quiz_pills");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
+
+        var specJson = """
+        {
+          "kind": "session",
+          "name": "6-Question Pill Test",
+          "components": [
+            {
+              "kind": "quiz",
+              "quizType": "mixed",
+              "title": "Quiz Bundle",
+              "questions": [
+                { "type": "mcq", "text": "Q1?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
+                { "type": "mcq", "text": "Q2?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
+                { "type": "mcq", "text": "Q3?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
+                { "type": "mcq", "text": "Q4?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
+                { "type": "mcq", "text": "Q5?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
+                { "type": "numeric", "text": "Q6?", "answer": 42, "tolerance": "5%", "unit": "mL" }
+              ]
+            }
+          ]
+        }
+        """;
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, specJson, _fx.WorkDir));
+        Assert.True(applied.IsSuccess, applied.Error?.Description);
+
+        var webOut = Path.Combine(_fx.TempRoot, "web_quiz_pills");
+        var built = await build.HandleAsync(new BuildWebAppCommand(applied.Value.TargetId, webOut, StaticVerifyOnly: true));
+        Assert.True(built.IsSuccess && built.Value.Verify?.Passed == true);
+
+        var quizBundleJs = await File.ReadAllTextAsync(Path.Combine(webOut, "components", "aux", "quiz-bundle.js"));
+        Assert.Contains("const answered = Boolean(", quizBundleJs);
+    }
 }

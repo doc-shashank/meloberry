@@ -107,6 +107,7 @@
   background: var(--select-soft);
 }
 .add-spec-popover.kind-quiz .mode-chip:hover,
+.add-spec-popover.kind-quiz .mode-chip.active,
 .spec-inspector-popover.kind-quiz .mode-chip.active {
   border-color: var(--select);
   color: var(--select);
@@ -117,6 +118,21 @@
   flex-wrap: wrap;
   gap: 5px;
   padding: 6px 4px 4px 12px;
+}
+.add-spec-subview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.add-spec-subview-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.add-spec-subview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .inspector-section {
   display: flex;

@@ -61,7 +61,8 @@ public sealed class ShellRpcController(
                 metadata = hostMetadataProvider.GetMetadata(),
                 activeWorkspaceDirectory = activeWorkspaceDirectory.ActiveDirectory,
                 watchedDirectory = signalWatcher?.WatchedDirectory,
-                borderlessChrome = hostOptions?.BorderlessChrome ?? false
+                borderlessChrome = hostOptions?.BorderlessChrome ?? false,
+                isMaximized = windowBridge.IsMaximized
             }),
             _ => new Error("Rpc.MethodNotFound", $"Unsupported shell method '{method}'.", ErrorType.NotFound)
         };

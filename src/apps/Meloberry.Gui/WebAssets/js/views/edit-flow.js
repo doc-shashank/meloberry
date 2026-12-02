@@ -2,6 +2,8 @@ import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
 
+const STAGE_ORDER = ["pick", "organize", "finalize"];
+
 export function createEditFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged }) {
   let stage = "pick";
   let packagePath = "";
@@ -13,6 +15,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   let active = false;
   let renderToken = 0;
   let cleanupStage = null;
+  let slideDir = null;
 
   const getStepper = () => {
     const loaded = Boolean(appState.draft && (appState.lastEditPackagePath || stage !== "pick"));
@@ -28,8 +31,24 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   };
 
   const setStage = (nextStage) => {
+    const prevIdx = STAGE_ORDER.indexOf(stage);
+    const nextIdx = STAGE_ORDER.indexOf(nextStage);
+    slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
+      ? (nextIdx > prevIdx ? "right" : "left")
+      : null;
     stage = nextStage;
     render();
+  };
+
+  const applyStageSlide = () => {
+    if (!slideDir) return;
+    const root = containerEl.firstElementChild;
+    if (root) {
+      root.classList.remove("stage-slide-in-right", "stage-slide-in-left");
+      void root.offsetWidth;
+      root.classList.add(slideDir === "right" ? "stage-slide-in-right" : "stage-slide-in-left");
+    }
+    slideDir = null;
   };
 
   const render = () => {
@@ -54,6 +73,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         onOpenInViewer
       });
     }
+    applyStageSlide();
   };
 
   const renderPicker = (host) => {
@@ -96,7 +116,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
             <div class="row gap-6 wrap mt-8">
               ${editSession.agentsMdPath ? `<span class="pill pill-ok">AGENTS.md ready</span>` : ""}
               ${editSession.controlBatPath ? `<span class="pill pill-ok">mby-pc.bat ready</span>` : ""}
-              <span class="pill ${appState.liveSyncActive ? "pill-ok" : ""}">Live Sync ${appState.liveSyncActive ? "On" : "Off"}</span>
+              ${appState.liveSyncActive ? `<span class="pill pill-ok">Live Sync On</span>` : ""}
             </div>
           ` : ""}
         </section>
