@@ -20,10 +20,13 @@
     <!-- Top 50px Extended Titlebar -->
     <header id="titlebar" class="titlebar">
       <div class="titlebar-left">
-        <button id="btnBrandHome" class="brand-group" type="button" title="Return to Landing Page" style="border:none;background:transparent;color:inherit;cursor:pointer;padding:3px 6px;border-radius:8px;">
-          <div class="brand-logo" aria-hidden="true">M</div>
-          <span class="brand-name">Meloberry</span>
-          <span id="host-version" class="pill pill-accent">v0.1.0</span>
+        <button id="btnBrandHome" class="brand-group" type="button" title="Return to Landing Page">
+          <span class="brand-back-cue icon-slot" data-icon="ui/back" aria-hidden="true"></span>
+          <span class="brand-title-shift">
+            <span class="brand-logo" aria-hidden="true">M</span>
+            <span class="brand-name">Meloberry</span>
+            <span id="host-version" class="pill pill-accent">v0.1.0</span>
+          </span>
         </button>
       </div>
 
@@ -56,7 +59,7 @@
 
         <div class="win-controls" id="win-controls">
           <button id="btn-win-min" class="win-btn" type="button" title="Minimize" aria-label="Minimize">&#8212;</button>
-          <button id="btn-win-max" class="win-btn" type="button" title="Maximize / Restore" aria-label="Maximize">&#9723;</button>
+          <button id="btn-win-max" class="win-btn" type="button" title="Maximize" aria-label="Maximize"><svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="1.5" width="8" height="8" rx="1"/></svg></button>
           <button id="btn-win-close" class="win-btn win-close" type="button" title="Close" aria-label="Close">&#10005;</button>
         </div>
       </div>
@@ -113,9 +116,7 @@
             </div>
           </div>
 
-          <div class="row gap-8">
-            <span class="pill hidden" id="melomg-status-chip">MELOMG</span>
-          </div>
+          <div class="row gap-8"></div>
         </div>
       </div>
 
@@ -157,14 +158,7 @@
       </div>
 
       <div class="modal-body spec-content-modal-body">
-        <div id="specModalModeGroups" class="row gap-8 wrap hidden"></div>
-
-        <div class="row gap-8 wrap">
-          <label class="field" style="flex:1 1 200px;">
-            <span>Subtype / Variant (optional)</span>
-            <input id="specModalSubtype" type="text" class="input input-sm" placeholder="e.g. clinical, warning, standard" />
-          </label>
-        </div>
+        <div id="specModalMetaBadges" class="row gap-6 wrap hidden"></div>
 
         <div id="specContentModeBar" class="row-between wrap gap-8">
           <div class="segmented segmented-inline" id="specContentModeTabs">
@@ -282,6 +276,30 @@
       <div class="modal-foot">
         <button id="btnCopyInspectModal" class="btn btn-h30 btn-ghost" type="button">Copy</button>
         <button id="btnDoneInspectModal" class="btn btn-h30 btn-primary" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Landing Glossary Popover -->
+  <div id="glossaryPopover" class="glossary-popover hidden" role="dialog" aria-live="polite"></div>
+
+  <!-- AI Agent Handoff Prompt Modal (Create New Activate) -->
+  <div id="agentPromptModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:680px;">
+      <div class="modal-head">
+        <h3>AI Agent Handoff Prompt</h3>
+        <button id="btnCloseAgentPromptModal" class="btn btn-xs btn-ghost" type="button">Close</button>
+      </div>
+      <div class="modal-body">
+        <p id="agentPromptModalDesc" class="muted" style="margin:0">Paste this prompt into your AI coding agent. It will use <code>.\mby-pc.bat</code> in your workspace and update Meloberry live.</p>
+        <pre id="agentPromptCode" class="prompt-preview modal-pre"></pre>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <button id="btnOpenOrganizeFromPrompt" class="btn btn-h30 btn-ghost" type="button">Open Organize Board</button>
+        <div class="row gap-8">
+          <button id="btnCopyAgentPrompt" class="btn btn-h30 btn-primary" type="button">Copy Prompt</button>
+          <button id="btnDoneAgentPromptModal" class="btn btn-h30 btn-ghost" type="button">Done</button>
+        </div>
       </div>
     </div>
   </div>

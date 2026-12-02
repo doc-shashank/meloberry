@@ -111,10 +111,14 @@ export function renderOrganizeView(hostEl, options = {}) {
   let presets = [];
   let presetMenuOpen = false;
   let addNewMenuOpen = false;
+  let addSlotMenuOpen = false;
   let addSpecQuantity = 1;
   let detachDrag = null;
   let closeActiveModal = null;
   let pendingPaintAfterModal = false;
+  let lastAddedCompId = "";
+  let lastAddedSpecIds = new Set();
+  let pendingFlipRects = null;
 
   const closePopovers = () => {
     let closedAny = false;
@@ -128,11 +132,13 @@ export function renderOrganizeView(hostEl, options = {}) {
       inspPop.classList.add("hidden");
       closedAny = true;
     }
-    if (presetMenuOpen || addNewMenuOpen) closedAny = true;
+    if (presetMenuOpen || addNewMenuOpen || addSlotMenuOpen) closedAny = true;
     presetMenuOpen = false;
     addNewMenuOpen = false;
+    addSlotMenuOpen = false;
     hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
     hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+    hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
     return closedAny;
   };
 
@@ -143,7 +149,8 @@ export function renderOrganizeView(hostEl, options = {}) {
       !e.target.closest("#specInspectorPopover") &&
       !e.target.closest(".org-spec-tile") &&
       !e.target.closest("#presetMenuWrap") &&
-      !e.target.closest("#orgAddNewWrap")
+      !e.target.closest("#orgAddNewWrap") &&
+      !e.target.closest("#orgAddSlotWrap")
     ) {
       closePopovers();
     }
@@ -162,26 +169,73 @@ export function renderOrganizeView(hostEl, options = {}) {
     }
   };
 
+  const saveCurrentPreset = async () => {
+    const currentDraft = appState.draft;
+    if (!currentDraft) return;
+    const name = await openInputPromptModal({
+      title: "Save Workflow Preset",
+      message: "Save the current card & spec structure as a reusable preset:",
+      placeholder: "e.g. Clinical Case + Quiz",
+      initialValue: currentDraft.title || "Custom Study Preset"
+    });
+    if (!name) return;
+
+    const sanitizedComponents = (currentDraft.components || []).map((comp) => ({
+      ...comp,
+      orderedItems: Array.isArray(comp.orderedItems)
+        ? comp.orderedItems.map(({ content, ...rest }) => rest)
+        : comp.orderedItems
+    }));
+    const presetObj = {
+      name,
+      description: currentDraft.description || `${sanitizedComponents.length} component(s)`,
+      container: currentDraft.container || "session",
+      components: sanitizedComponents
+    };
+
+    try {
+      await rpc.call("preset.save", { preset: presetObj });
+      toast(`Saved preset '${name}'.`, "ok");
+      await loadPresets();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+
   const renderPresetDropdown = () => {
     const menu = hostEl.querySelector("#presetDropdownMenu");
     if (!menu) return;
-    if (!presets.length) {
-      menu.innerHTML = `<div class="muted" style="padding:8px 10px;">No saved presets yet.</div>`;
-      return;
-    }
-    menu.innerHTML = presets
-      .map(
-        (p) => `
-      <div class="dropdown-item dropdown-item-row" data-preset-row="${esc(p.id)}">
-        <button type="button" style="border:none;background:transparent;color:inherit;font:inherit;text-align:left;flex:1 1 auto;cursor:pointer;padding:0;" data-apply-preset="${esc(p.id)}">
-          <span>${esc(p.name)}</span>
-          ${p.description ? `<small style="display:block">${esc(p.description)}</small>` : ""}
-        </button>
-        ${!p.isBuiltIn ? `<button type="button" class="preset-del-btn" data-del-preset="${esc(p.id)}" title="Delete preset">&times;</button>` : ""}
-      </div>
-    `
-      )
-      .join("");
+    const presetRows = presets.length
+      ? presets
+          .map(
+            (p) => `
+          <div class="dropdown-item dropdown-item-row" data-preset-row="${esc(p.id)}">
+            <button type="button" style="border:none;background:transparent;color:inherit;font:inherit;text-align:left;flex:1 1 auto;cursor:pointer;padding:0;" data-apply-preset="${esc(p.id)}">
+              <span>${esc(p.name)}</span>
+            </button>
+            ${!p.isBuiltIn ? `<button type="button" class="preset-del-btn" data-del-preset="${esc(p.id)}" title="Delete preset">&times;</button>` : ""}
+          </div>
+        `
+          )
+          .join("")
+      : `<div class="muted" style="padding:8px 10px;">No saved presets yet.</div>`;
+
+    menu.innerHTML = `
+      ${presetRows}
+      <div class="menu-divider"></div>
+      <button type="button" class="dropdown-item dropdown-item-row" id="btnSavePresetMenu">
+        <span class="dropdown-item-head">
+          <span class="icon-slot" data-icon="ui/save"></span>
+          <span>Save Preset</span>
+        </span>
+      </button>
+    `;
+    hydrateIcons(menu);
+
+    menu.querySelector("#btnSavePresetMenu")?.addEventListener("click", () => {
+      closePopovers();
+      void saveCurrentPreset();
+    });
 
     for (const btn of menu.querySelectorAll("[data-apply-preset]")) {
       btn.addEventListener("click", async () => {
@@ -214,13 +268,48 @@ export function renderOrganizeView(hostEl, options = {}) {
     }
   };
 
+  const snapshotBoardRects = () => {
+    const map = new Map();
+    for (const el of hostEl.querySelectorAll(".org-comp-card[data-comp-id]")) {
+      map.set(`comp:${el.dataset.compId}`, el.getBoundingClientRect());
+    }
+    for (const el of hostEl.querySelectorAll(".org-spec-tile[data-spec-id]")) {
+      map.set(`spec:${el.dataset.specId}`, el.getBoundingClientRect());
+    }
+    return map;
+  };
+
+  const diffNewIds = (prevDraft, nextDraft) => {
+    if (!prevDraft || !nextDraft) return;
+    const prevComps = new Map((prevDraft.components || []).map((c) => [c.id, c]));
+    for (const comp of nextDraft.components || []) {
+      const prevComp = prevComps.get(comp.id);
+      if (!prevComp) {
+        lastAddedCompId = comp.id;
+        for (const s of comp.orderedItems || []) lastAddedSpecIds.add(s.id);
+      } else {
+        const prevSpecs = new Set((prevComp.orderedItems || []).map((s) => s.id));
+        for (const s of comp.orderedItems || []) {
+          if (!prevSpecs.has(s.id)) lastAddedSpecIds.add(s.id);
+        }
+      }
+    }
+  };
+
   const mutate = async (params) => {
+    const prevDraft = appState.draft;
+    if (!pendingFlipRects && (params.op === "add-comp" || params.op === "add-spec")) {
+      pendingFlipRects = snapshotBoardRects();
+    }
     try {
       const res = await rpc.call("draft.mutate", {
         workspacePath: appState.activeWorkspaceDir || undefined,
         ...params
       });
       if (res?.draft) {
+        if (params.op === "add-comp" || params.op === "add-spec" || params.op === "clone-spec") {
+          diffNewIds(prevDraft, res.draft);
+        }
         setState({ draft: res.draft, lastPulseIds: new Set() }, "draft-mutated");
       }
       if (!disposed) {
@@ -232,6 +321,7 @@ export function renderOrganizeView(hostEl, options = {}) {
       }
       return true;
     } catch (err) {
+      pendingFlipRects = null;
       toast(err.message, "error");
       if (!disposed) {
         if (closeActiveModal) {
@@ -242,6 +332,28 @@ export function renderOrganizeView(hostEl, options = {}) {
       }
       return false;
     }
+  };
+
+  const animateAndRemoveComp = async (compId) => {
+    const cardEl = hostEl.querySelector(`.org-comp-card[data-comp-id="${CSS.escape(compId)}"]`);
+    if (cardEl) {
+      cardEl.classList.add("animate-remove");
+      await new Promise((r) => setTimeout(r, 175));
+      if (disposed) return;
+    }
+    pendingFlipRects = snapshotBoardRects();
+    await mutate({ op: "rm-comp", componentId: compId });
+  };
+
+  const animateAndRemoveSpec = async (compId, specId) => {
+    const tileEl = hostEl.querySelector(`.org-spec-tile[data-spec-id="${CSS.escape(specId)}"]`);
+    if (tileEl) {
+      tileEl.classList.add("animate-remove");
+      await new Promise((r) => setTimeout(r, 155));
+      if (disposed) return;
+    }
+    pendingFlipRects = snapshotBoardRects();
+    await mutate({ op: "rm-spec", componentId: compId, specId });
   };
 
   const openModalTracked = (compId, specId) => {
@@ -266,62 +378,177 @@ export function renderOrganizeView(hostEl, options = {}) {
     document.getElementById("specInspectorPopover")?.classList.add("hidden");
 
     const topics = getTopicsForComponentKind(kind);
+    const kindLabel = kind === "quiz" ? "Question" : "Block";
     pop.className = `add-spec-popover ${kind === "quiz" ? "kind-quiz" : ""}`;
-    pop.innerHTML = `
-      <div class="popover-head">
-        <strong>+ Add ${kind === "quiz" ? "Question" : "Block"}</strong>
-        <button type="button" class="btn btn-xs btn-ghost" id="addSpecPopClose">&times;</button>
-      </div>
-      <div class="add-spec-qty-row">
-        <span>Quantity</span>
-        <div class="qty-pill-group">
-          ${[1, 2, 3, 5]
-            .map(
-              (q) => `<button type="button" class="qty-pill-btn ${addSpecQuantity === q ? "active" : ""}" data-qty="${q}">${q}</button>`
-            )
+
+    const renderTopicList = () => {
+      pop.innerHTML = `
+        <div class="popover-head">
+          <strong>+ Add ${kindLabel}</strong>
+          <button type="button" class="btn btn-xs btn-ghost" id="addSpecPopClose">&times;</button>
+        </div>
+        <div class="add-spec-qty-row">
+          <span>Quantity</span>
+          <div class="qty-pill-group">
+            ${[1, 2, 3, 5]
+              .map(
+                (q) => `<button type="button" class="qty-pill-btn ${addSpecQuantity === q ? "active" : ""}" data-qty="${q}">${q}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="add-spec-list">
+          ${topics
+            .map((t) => {
+              const hasSubtypes = Array.isArray(t.modeGroups) && t.modeGroups.length > 0;
+              return `
+                <button type="button" class="add-spec-item" data-pick-topic="${esc(t.topic)}">
+                  <span class="row gap-8 add-spec-item-left">
+                    <span class="spec-icon-wrap">${getTopicIconSvg(t.topic)}</span>
+                    <span>${esc(t.displayName || t.topic)}</span>
+                  </span>
+                  <span class="row gap-6 add-spec-item-right">
+                    <code>${esc(t.topic)}</code>
+                    ${hasSubtypes ? `<span class="muted" aria-hidden="true">&#8250;</span>` : ""}
+                  </span>
+                </button>
+              `;
+            })
             .join("")}
         </div>
-      </div>
-      <div class="add-spec-list">
-        ${topics
-          .map(
-            (t) => `
-          <button type="button" class="add-spec-item" data-pick-topic="${esc(t.topic)}">
-            <span class="row gap-8 add-spec-item-left">
-              <span class="spec-icon-wrap">${getTopicIconSvg(t.topic)}</span>
-              <span>${esc(t.displayName || t.topic)}</span>
-            </span>
-            <code>${esc(t.topic)}</code>
-          </button>
-        `
-          )
-          .join("")}
-      </div>
-    `;
+      `;
 
-    pop.classList.remove("hidden");
-    positionPopover(pop, anchorBtn);
+      pop.querySelector("#addSpecPopClose")?.addEventListener("click", () => pop.classList.add("hidden"));
+      for (const qBtn of pop.querySelectorAll("[data-qty]")) {
+        qBtn.addEventListener("click", () => {
+          addSpecQuantity = Number(qBtn.dataset.qty) || 1;
+          for (const b of pop.querySelectorAll("[data-qty]")) {
+            b.classList.toggle("active", Number(b.dataset.qty) === addSpecQuantity);
+          }
+        });
+      }
+      for (const item of pop.querySelectorAll("[data-pick-topic]")) {
+        item.addEventListener("click", () => {
+          const def = getTopicDefinition(item.dataset.pickTopic);
+          const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
+          if (modeGroups.length > 0) {
+            renderSubtypeMenu(def);
+          } else {
+            pop.classList.add("hidden");
+            mutate({
+              op: "add-spec",
+              componentId: compId,
+              topic: item.dataset.pickTopic,
+              quantity: addSpecQuantity
+            });
+          }
+        });
+      }
+    };
 
-    pop.querySelector("#addSpecPopClose")?.addEventListener("click", () => pop.classList.add("hidden"));
-    for (const qBtn of pop.querySelectorAll("[data-qty]")) {
-      qBtn.addEventListener("click", () => {
-        addSpecQuantity = Number(qBtn.dataset.qty) || 1;
-        for (const b of pop.querySelectorAll("[data-qty]")) {
-          b.classList.toggle("active", Number(b.dataset.qty) === addSpecQuantity);
+    const renderSubtypeMenu = (def) => {
+      const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
+      const selectedModes = new Set();
+      for (const grp of modeGroups) {
+        if (!grp?.multiSelect && Array.isArray(grp?.options) && grp.options[0]?.key) {
+          selectedModes.add(grp.options[0].key);
         }
-      });
-    }
-    for (const item of pop.querySelectorAll("[data-pick-topic]")) {
-      item.addEventListener("click", () => {
+      }
+
+      pop.innerHTML = `
+        <div class="popover-head">
+          <div class="row gap-6">
+            <button type="button" class="btn btn-xs btn-ghost" id="addSpecSubBack" title="Back">&larr;</button>
+            <span class="spec-icon-wrap">${getTopicIconSvg(def.topic)}</span>
+            <strong>${esc(def.displayName || def.topic)}</strong>
+          </div>
+          <button type="button" class="btn btn-xs btn-ghost" id="addSpecPopClose">&times;</button>
+        </div>
+        <div class="add-spec-qty-row">
+          <span>Quantity</span>
+          <div class="qty-pill-group">
+            ${[1, 2, 3, 5]
+              .map(
+                (q) => `<button type="button" class="qty-pill-btn ${addSpecQuantity === q ? "active" : ""}" data-qty="${q}">${q}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="add-spec-subview">
+          ${modeGroups
+            .map(
+              (grp, gIdx) => `
+              <div class="add-spec-subview-group" data-sub-group="${gIdx}">
+                <span class="mode-group-label">${esc(grp.label || grp.fieldName || "Type")}</span>
+                <div class="add-spec-subview-chips">
+                  ${(grp.options || [])
+                    .map(
+                      (opt) => `
+                      <button type="button" class="mode-chip ${selectedModes.has(opt.key) ? "active" : ""}" data-sub-mode-key="${esc(opt.key)}" data-group-idx="${gIdx}">
+                        ${esc(opt.label || opt.key)}
+                      </button>
+                    `
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `
+            )
+            .join("")}
+          <button type="button" class="btn btn-h30 btn-primary full-width" id="addSpecConfirmSubtype">
+            Add ${addSpecQuantity > 1 ? `${addSpecQuantity}x ` : ""}${esc(def.displayName || def.topic)}
+          </button>
+        </div>
+      `;
+
+      pop.querySelector("#addSpecPopClose")?.addEventListener("click", () => pop.classList.add("hidden"));
+      pop.querySelector("#addSpecSubBack")?.addEventListener("click", renderTopicList);
+      for (const qBtn of pop.querySelectorAll("[data-qty]")) {
+        qBtn.addEventListener("click", () => {
+          addSpecQuantity = Number(qBtn.dataset.qty) || 1;
+          for (const b of pop.querySelectorAll("[data-qty]")) {
+            b.classList.toggle("active", Number(b.dataset.qty) === addSpecQuantity);
+          }
+          const confirmBtn = pop.querySelector("#addSpecConfirmSubtype");
+          if (confirmBtn) {
+            confirmBtn.textContent = `Add ${addSpecQuantity > 1 ? `${addSpecQuantity}x ` : ""}${def.displayName || def.topic}`;
+          }
+        });
+      }
+      for (const chip of pop.querySelectorAll("[data-sub-mode-key]")) {
+        chip.addEventListener("click", () => {
+          const key = chip.dataset.subModeKey;
+          const gIdx = Number(chip.dataset.groupIdx);
+          const grp = modeGroups[gIdx];
+          if (grp?.multiSelect) {
+            if (selectedModes.has(key)) selectedModes.delete(key);
+            else selectedModes.add(key);
+          } else {
+            for (const o of grp?.options || []) selectedModes.delete(o.key);
+            selectedModes.add(key);
+          }
+          for (const sib of pop.querySelectorAll(`[data-group-idx="${gIdx}"]`)) {
+            sib.classList.toggle("active", selectedModes.has(sib.dataset.subModeKey));
+          }
+        });
+      }
+      pop.querySelector("#addSpecConfirmSubtype")?.addEventListener("click", () => {
+        const modesArr = Array.from(selectedModes);
         pop.classList.add("hidden");
         mutate({
           op: "add-spec",
           componentId: compId,
-          topic: item.dataset.pickTopic,
-          quantity: addSpecQuantity
+          topic: def.topic,
+          quantity: addSpecQuantity,
+          subtype: modesArr.length === 1 ? modesArr[0] : undefined,
+          modes: modesArr
         });
       });
-    }
+    };
+
+    renderTopicList();
+    pop.classList.remove("hidden");
+    positionPopover(pop, anchorBtn);
   };
 
   const openSpecInspectorPopover = (anchorEl, compId, specId) => {
@@ -376,18 +603,19 @@ export function renderOrganizeView(hostEl, options = {}) {
     });
     pop.querySelector("#inspDelete")?.addEventListener("click", () => {
       pop.classList.add("hidden");
-      mutate({ op: "rm-spec", componentId: compId, specId });
+      void animateAndRemoveSpec(compId, specId);
     });
   };
 
   const renderComponentCard = (comp, allowMulti, pulseIds) => {
     const kind = String(comp.kind || "article").toLowerCase();
     const specs = Array.isArray(comp.orderedItems) ? comp.orderedItems : [];
-    const filledCount = specs.filter(isSpecFilled).length;
+    const addLabel = kind === "quiz" ? "Add Question" : "Add Block";
     const touched = pulseIds.has(comp.id) ? " agent-touched" : "";
+    const animAdd = lastAddedCompId === comp.id ? " animate-add" : "";
 
     return `
-      <article class="org-comp-card kind-${esc(kind)}${touched}" data-comp-id="${esc(comp.id)}" data-comp-kind="${esc(kind)}">
+      <article class="org-comp-card kind-${esc(kind)}${touched}${animAdd}" data-comp-id="${esc(comp.id)}" data-comp-kind="${esc(kind)}">
         <div class="org-comp-header" title="Drag header to reorder card">
           <div class="org-comp-header-left">
             <span class="org-comp-icon" data-icon="ui/${kind === "quiz" ? "quiz" : "article"}"></span>
@@ -397,19 +625,18 @@ export function renderOrganizeView(hostEl, options = {}) {
             </div>
           </div>
           <div class="org-comp-header-right">
-            <span class="pill ${specs.length > 0 && filledCount === specs.length ? "pill-ok" : ""}">${filledCount}/${specs.length}</span>
             ${allowMulti ? `<button class="org-remove-btn" type="button" data-rm-comp="${esc(comp.id)}" title="Remove card">&times;</button>` : ""}
           </div>
         </div>
 
         <div class="org-comp-body">
           <div class="org-spec-list" data-spec-list="${esc(comp.id)}">
-            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ Add Spec</strong> below or let an AI agent populate via <code>mby-pc.bat</code>.</div>` : ""}
+            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via <code>mby-pc.bat</code>.</div>` : ""}
             ${specs.map((spec) => renderSpecTile(comp.id, spec, pulseIds)).join("")}
           </div>
 
           <div class="org-card-footer">
-            <button class="org-add-spec-btn" type="button" data-open-add-spec="${esc(comp.id)}" data-comp-kind="${esc(kind)}">+ Add Spec</button>
+            <button class="org-add-spec-btn" type="button" data-open-add-spec="${esc(comp.id)}" data-comp-kind="${esc(kind)}">+ ${addLabel}</button>
             <span class="muted">${specs.length} item${specs.length === 1 ? "" : "s"}</span>
           </div>
         </div>
@@ -423,9 +650,10 @@ export function renderOrganizeView(hostEl, options = {}) {
     const filled = isSpecFilled(spec);
     const snippet = getSpecSnippet(spec);
     const touched = pulseIds.has(spec.id) ? " agent-touched" : "";
+    const animAdd = lastAddedSpecIds.has(spec.id) ? " animate-add" : "";
 
     return `
-      <div class="org-spec-tile${touched}" data-spec-id="${esc(spec.id)}" data-comp-id="${esc(compId)}">
+      <div class="org-spec-tile${touched}${animAdd}" data-spec-id="${esc(spec.id)}" data-comp-id="${esc(compId)}">
         <div class="org-spec-tile-left">
           <span class="org-spec-tile-icon">${getTopicIconSvg(spec.topic)}</span>
           <div class="org-spec-tile-meta">
@@ -449,25 +677,54 @@ export function renderOrganizeView(hostEl, options = {}) {
     `;
   };
 
+  const runBoardFlip = (beforeRects) => {
+    if (!beforeRects || !beforeRects.size) return;
+    const moved = [];
+    const targets = [
+      ...Array.from(hostEl.querySelectorAll(".org-comp-card[data-comp-id]")).map((el) => ({ el, key: `comp:${el.dataset.compId}` })),
+      ...Array.from(hostEl.querySelectorAll(".org-spec-tile[data-spec-id]")).map((el) => ({ el, key: `spec:${el.dataset.specId}` }))
+    ];
+    for (const { el, key } of targets) {
+      const first = beforeRects.get(key);
+      if (!first) continue;
+      const last = el.getBoundingClientRect();
+      const dx = first.left - last.left;
+      const dy = first.top - last.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      el.style.transition = "none";
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      moved.push(el);
+    }
+    if (!moved.length) return;
+    void hostEl.offsetHeight;
+    for (const el of moved) {
+      el.style.transition = "transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+      el.style.transform = "translate3d(0, 0, 0)";
+      setTimeout(() => {
+        el.style.transition = "";
+        el.style.transform = "";
+      }, 210);
+    }
+  };
+
   const paint = () => {
     if (disposed) return;
     const currentDraft = appState.draft;
     const isSession = String(currentDraft?.container || "session").toLowerCase() === "session";
     const comps = Array.isArray(currentDraft?.components) ? currentDraft.components : [];
     const pulseIds = appState.lastPulseIds || new Set();
+    const flipBefore = pendingFlipRects;
+    pendingFlipRects = null;
 
     hostEl.innerHTML = `
       <div class="organize-stage">
         <div class="step-hero-row">
           <header class="step-hero">
             <h1 class="step-hero-title">Decide the organization</h1>
-            <p class="step-hero-sub">Arrange articles and quizzes horizontally, organize vertical specs inside each card, or apply reusable presets.</p>
+            <p class="step-hero-sub">Arrange Articles and Quizzes however you want, or just use a preset.</p>
           </header>
 
           <div class="org-toolbar">
-            ${onBack ? `<button class="btn btn-h30 btn-ghost" type="button" id="org-back">Back</button>` : ""}
-            <button class="btn btn-h30 btn-ghost" type="button" id="org-reload">Reload</button>
-
             <div class="menu-wrap" id="presetMenuWrap">
               <button class="btn btn-h30 btn-ghost" type="button" id="btnPresetDropdown">
                 <span>Preset</span>
@@ -475,11 +732,6 @@ export function renderOrganizeView(hostEl, options = {}) {
               </button>
               <div id="presetDropdownMenu" class="dropdown-menu ${presetMenuOpen ? "" : "hidden"}"></div>
             </div>
-
-            <button class="btn btn-h30 btn-ghost" type="button" id="btnSavePreset">
-              <span class="icon-slot" data-icon="ui/save"></span>
-              <span>Save</span>
-            </button>
 
             ${isSession ? `
               <div class="menu-wrap" id="orgAddNewWrap">
@@ -504,10 +756,22 @@ export function renderOrganizeView(hostEl, options = {}) {
         <div class="org-canvas-track ${comps.length <= 2 ? "org-track-centered" : ""}" id="org-board">
           ${comps.map((comp) => renderComponentCard(comp, isSession, pulseIds)).join("")}
           ${isSession ? `
-            <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
-              <span class="spec-icon-wrap" data-icon="ui/article"></span>
-              <strong>+ Add Article or Quiz</strong>
-              <span class="org-add-comp-hint">Click to add an Article card, or use Add New above for Quiz.</span>
+            <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
+              <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
+                <span class="spec-icon-wrap" data-icon="ui/article"></span>
+                <strong>+ Add Article or Quiz</strong>
+                <span class="org-add-comp-hint">Click to choose Article or Quiz.</span>
+              </div>
+              <div id="orgAddSlotMenu" class="dropdown-menu org-add-slot-menu ${addSlotMenuOpen ? "" : "hidden"}">
+                <button id="optSlotAddArticle" class="dropdown-item dropdown-item-row" type="button">
+                  <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
+                  <small>Teaching blocks</small>
+                </button>
+                <button id="optSlotAddQuiz" class="dropdown-item dropdown-item-row" type="button">
+                  <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
+                  <small>Practice questions</small>
+                </button>
+              </div>
             </div>
           ` : ""}
         </div>
@@ -517,6 +781,9 @@ export function renderOrganizeView(hostEl, options = {}) {
     hydrateIcons(hostEl);
     renderPresetDropdown();
     bindEvents();
+    runBoardFlip(flipBefore);
+    lastAddedCompId = "";
+    lastAddedSpecIds = new Set();
   };
 
   const bindEvents = () => {
@@ -562,66 +829,26 @@ export function renderOrganizeView(hostEl, options = {}) {
       mutate({ op: "add-comp", componentKind: "quiz", title: `Quiz ${count + 1}` });
     };
 
-    hostEl.querySelector("#org-back")?.addEventListener("click", () => onBack?.());
     hostEl.querySelector("#org-next-finalize")?.addEventListener("click", () => onContinueToFinalize?.());
-    hostEl.querySelector("#org-reload")?.addEventListener("click", async () => {
-      try {
-        const res = await rpc.call("draft.get", { workspacePath: appState.activeWorkspaceDir || undefined });
-        const nextDraft = res?.draft || null;
-        if (nextDraft) setState({ draft: nextDraft, lastPulseIds: new Set() }, "draft-reloaded");
-        if (!disposed) paint();
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
 
     hostEl.querySelector("#btnPresetDropdown")?.addEventListener("click", async (e) => {
       e.stopPropagation();
       presetMenuOpen = !presetMenuOpen;
       addNewMenuOpen = false;
+      addSlotMenuOpen = false;
       hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+      hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
       hostEl.querySelector("#presetDropdownMenu")?.classList.toggle("hidden", !presetMenuOpen);
       if (presetMenuOpen) await loadPresets();
-    });
-
-    hostEl.querySelector("#btnSavePreset")?.addEventListener("click", async () => {
-      const currentDraft = appState.draft;
-      if (!currentDraft) return;
-      const name = await openInputPromptModal({
-        title: "Save Workflow Preset",
-        message: "Save the current card & spec structure as a reusable preset:",
-        placeholder: "e.g. Clinical Case + Quiz",
-        initialValue: currentDraft.title || "Custom Study Preset"
-      });
-      if (!name) return;
-
-      const sanitizedComponents = (currentDraft.components || []).map((comp) => ({
-        ...comp,
-        orderedItems: Array.isArray(comp.orderedItems)
-          ? comp.orderedItems.map(({ content, ...rest }) => rest)
-          : comp.orderedItems
-      }));
-      const presetObj = {
-        name,
-        description: currentDraft.description || `${sanitizedComponents.length} component(s)`,
-        container: currentDraft.container || "session",
-        components: sanitizedComponents
-      };
-
-      try {
-        await rpc.call("preset.save", { preset: presetObj });
-        toast(`Saved preset '${name}'.`, "ok");
-        await loadPresets();
-      } catch (err) {
-        toast(err.message, "error");
-      }
     });
 
     hostEl.querySelector("#btnOrgAddNew")?.addEventListener("click", (e) => {
       e.stopPropagation();
       addNewMenuOpen = !addNewMenuOpen;
       presetMenuOpen = false;
+      addSlotMenuOpen = false;
       hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
+      hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
       hostEl.querySelector("#orgAddNewMenu")?.classList.toggle("hidden", !addNewMenuOpen);
     });
 
@@ -633,26 +860,48 @@ export function renderOrganizeView(hostEl, options = {}) {
       addNewMenuOpen = false;
       addQuiz();
     });
-    hostEl.querySelector("#org-add-slot")?.addEventListener("click", addArticle);
+    const toggleSlotMenu = (e) => {
+      e.stopPropagation();
+      addSlotMenuOpen = !addSlotMenuOpen;
+      presetMenuOpen = false;
+      addNewMenuOpen = false;
+      hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
+      hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+      hostEl.querySelector("#orgAddSlotMenu")?.classList.toggle("hidden", !addSlotMenuOpen);
+    };
+    hostEl.querySelector("#org-add-slot")?.addEventListener("click", toggleSlotMenu);
     hostEl.querySelector("#org-add-slot")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        addArticle();
+        toggleSlotMenu(e);
       }
+    });
+    hostEl.querySelector("#optSlotAddArticle")?.addEventListener("click", () => {
+      addSlotMenuOpen = false;
+      addArticle();
+    });
+    hostEl.querySelector("#optSlotAddQuiz")?.addEventListener("click", () => {
+      addSlotMenuOpen = false;
+      addQuiz();
     });
 
     for (const input of hostEl.querySelectorAll("[data-comp-title]")) {
       input.addEventListener("change", () => {
         const compId = input.dataset.compTitle;
         const nextTitle = input.value.trim();
-        if (nextTitle) mutate({ op: "rename-comp", componentId: compId, title: nextTitle });
+        if (nextTitle) {
+          mutate({ op: "rename-comp", componentId: compId, title: nextTitle });
+        } else {
+          const comp = (appState.draft?.components || []).find((c) => c.id === compId);
+          input.value = comp?.title || "";
+        }
       });
     }
 
     for (const btn of hostEl.querySelectorAll("[data-rm-comp]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        mutate({ op: "rm-comp", componentId: btn.dataset.rmComp });
+        void animateAndRemoveComp(btn.dataset.rmComp);
       });
     }
 
@@ -674,7 +923,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     for (const btn of hostEl.querySelectorAll("[data-rm-spec]")) {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        mutate({ op: "rm-spec", componentId: btn.dataset.compId, specId: btn.dataset.rmSpec });
+        void animateAndRemoveSpec(btn.dataset.compId, btn.dataset.rmSpec);
       });
     }
 
@@ -716,7 +965,6 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
   let activeCompId = compId;
   let activeSpecId = specId;
-  let selectedModes = new Set();
   let currentMode = "rawText";
   let syntaxOpen = false;
   let imagePreviewReqId = 0;
@@ -725,7 +973,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   let closed = false;
 
   const isHigherModalOpen = () => {
-    for (const id of ["inputPromptModal", "settingsModal", "inspectAgentsModal"]) {
+    for (const id of ["inputPromptModal", "settingsModal", "inspectAgentsModal", "agentPromptModal", "glossaryPopover"]) {
       const el = document.getElementById(id);
       if (el && !el.classList.contains("hidden")) return true;
     }
@@ -840,8 +1088,6 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       return;
     }
     const def = getTopicDefinition(spec.topic);
-    const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
-    selectedModes = new Set(Array.isArray(spec.modes) ? spec.modes : []);
     const rawMode = String(spec?.content?.mode || "");
     currentMode = !rawMode || rawMode === "none"
       ? (spec.topic === "image" ? "imageFile" : "rawText")
@@ -853,51 +1099,23 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     modal.querySelector("#btnSpecModalNext").disabled = idx >= specs.length - 1;
     modal.querySelector("#specContentModalTitle").textContent = `${def?.displayName || spec.topic} #${spec.instanceNumber ?? 1}`;
     modal.querySelector("#specContentTopicBadge").textContent = spec.topic;
-    modal.querySelector("#specModalSubtype").value = spec.subtype || "";
 
-    const modeGroupsEl = modal.querySelector("#specModalModeGroups");
-    if (modeGroups.length) {
-      modeGroupsEl.classList.remove("hidden");
-      modeGroupsEl.innerHTML = modeGroups
-        .map(
-          (grp, gIdx) => `
-        <div class="row gap-6 wrap" data-mode-group="${gIdx}">
-          <span class="mode-group-label">${esc(grp.label || grp.fieldName || "Options")}:</span>
-          ${(grp.options || [])
-            .map(
-              (opt) => `
-            <button type="button" class="mode-chip ${selectedModes.has(opt.key) ? "active" : ""}" data-modal-mode-key="${esc(opt.key)}" data-group-idx="${gIdx}">
-              ${esc(opt.label || opt.key)}
-            </button>
-          `
-            )
-            .join("")}
-        </div>
-      `
-        )
-        .join("");
-
-      for (const chip of modeGroupsEl.querySelectorAll("[data-modal-mode-key]")) {
-        chip.addEventListener("click", () => {
-          const key = chip.dataset.modalModeKey;
-          const gIdx = Number(chip.dataset.groupIdx);
-          const grp = modeGroups[gIdx];
-          if (grp?.multiSelect) {
-            if (selectedModes.has(key)) selectedModes.delete(key);
-            else selectedModes.add(key);
-          } else {
-            const had = selectedModes.has(key);
-            for (const o of grp?.options || []) selectedModes.delete(o.key);
-            if (!had) selectedModes.add(key);
-          }
-          for (const sib of modeGroupsEl.querySelectorAll(`[data-group-idx="${gIdx}"]`)) {
-            sib.classList.toggle("active", selectedModes.has(sib.dataset.modalModeKey));
-          }
-        });
+    const badgesEl = modal.querySelector("#specModalMetaBadges");
+    if (badgesEl) {
+      const badgeValues = [];
+      if (spec.subtype) badgeValues.push(spec.subtype);
+      if (Array.isArray(spec.modes)) {
+        for (const m of spec.modes) {
+          if (m && !badgeValues.includes(m)) badgeValues.push(m);
+        }
       }
-    } else {
-      modeGroupsEl.classList.add("hidden");
-      modeGroupsEl.innerHTML = "";
+      if (badgeValues.length) {
+        badgesEl.classList.remove("hidden");
+        badgesEl.innerHTML = badgeValues.map((b) => `<span class="pill">${esc(b)}</span>`).join("");
+      } else {
+        badgesEl.classList.add("hidden");
+        badgesEl.innerHTML = "";
+      }
     }
 
     const hintBtn = modal.querySelector("#btnToggleSpecSyntax");
@@ -968,22 +1186,6 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     setSavingState(true);
     try {
-      const nextSubtype = modal.querySelector("#specModalSubtype").value.trim();
-      const prevModes = Array.isArray(spec.modes) ? spec.modes : [];
-      const nextModes = Array.from(selectedModes);
-      const modesChanged = prevModes.length !== nextModes.length || prevModes.some((m, i) => m !== nextModes[i]);
-
-      if (nextSubtype !== (spec.subtype || "") || modesChanged) {
-        const updated = await mutate({
-          op: "update-spec",
-          componentId: activeCompId,
-          specId: activeSpecId,
-          subtype: nextSubtype,
-          modes: nextModes
-        });
-        if (!updated) return false;
-      }
-
       const rawText = modal.querySelector("#specContentRawInput").value;
       const mdPath = modal.querySelector("#specContentFilePath").value.trim();
       const imgPath = modal.querySelector("#specContentImagePath").value.trim();
@@ -1263,6 +1465,7 @@ export function renderFinalizeView(hostEl, options = {}) {
   let aiMode = "live";
   let aiPreviewText = "";
   let aiBusy = false;
+  let readinessLoading = false;
   let readinessReqId = 0;
   let aiReqId = 0;
 
@@ -1283,8 +1486,13 @@ export function renderFinalizeView(hostEl, options = {}) {
     if (layEl) includeLayout = layEl.checked;
   };
 
-  const loadReadiness = async () => {
+  const loadReadiness = async ({ manual = false } = {}) => {
     const reqId = ++readinessReqId;
+    readinessLoading = true;
+    if (manual) {
+      captureFormValues();
+      paint();
+    }
     try {
       const nextReadiness = await rpc.call("draft.readiness", {
         workspacePath: appState.activeWorkspaceDir || undefined
@@ -1294,19 +1502,30 @@ export function renderFinalizeView(hostEl, options = {}) {
       if (allowPlaceholders === null) {
         allowPlaceholders = (readiness?.missingSpecs ?? 0) > 0;
       }
+      if (manual && readiness) {
+        const summary = readiness.isReady
+          ? `Ready (${readiness.filledSpecs}/${readiness.totalSpecs} specs filled).`
+          : readiness.totalSpecs === 0
+            ? "No specs defined yet."
+            : `${readiness.missingSpecs} spec(s) missing (${readiness.filledSpecs}/${readiness.totalSpecs} filled).`;
+        toast(summary, readiness.isReady ? "ok" : "info");
+      }
     } catch (err) {
       if (disposed || reqId !== readinessReqId) return;
       toast(err.message, "error");
-    }
-    if (!disposed) {
-      captureFormValues();
-      paint();
+    } finally {
+      if (!disposed && reqId === readinessReqId) {
+        readinessLoading = false;
+        captureFormValues();
+        paint();
+      }
     }
   };
 
   const generateAiPrime = async () => {
     const reqId = ++aiReqId;
     aiBusy = true;
+    aiPreviewText = "";
     paint();
     try {
       const container = appState.draft?.container || "session";
@@ -1323,6 +1542,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       aiPreviewText = res?.plainText || res?.guide || JSON.stringify(res, null, 2);
     } catch (err) {
       if (disposed || reqId !== aiReqId) return;
+      aiPreviewText = "";
       toast(err.message, "error");
     } finally {
       if (!disposed && reqId === aiReqId) {
@@ -1330,6 +1550,75 @@ export function renderFinalizeView(hostEl, options = {}) {
         paint();
       }
     }
+  };
+
+  const renderReadinessSummaryPill = () => {
+    if (readinessLoading && !readiness) {
+      return `<span class="pill">Checking readiness...</span>`;
+    }
+    if (!readiness) {
+      return `<span class="pill">Readiness unavailable</span>`;
+    }
+    const total = readiness.totalSpecs ?? 0;
+    const filled = readiness.filledSpecs ?? 0;
+    const missing = readiness.missingSpecs ?? 0;
+    if (total === 0) {
+      return `<span class="pill pill-warn">No specs defined</span>`;
+    }
+    if (readiness.isReady && missing === 0) {
+      return `<span class="pill pill-ok">Ready &middot; ${filled}/${total} filled</span>`;
+    }
+    return `<span class="pill pill-warn">${missing} missing &middot; ${filled}/${total} filled</span>`;
+  };
+
+  const renderReadinessBreakdown = () => {
+    if (readinessLoading && !readiness) {
+      return `<div class="readiness-empty-state">Checking workspace readiness...</div>`;
+    }
+    if (!readiness) {
+      return `<div class="readiness-empty-state">Click <strong>Re-check</strong> to inspect draft readiness.</div>`;
+    }
+    const comps = Array.isArray(readiness.components) ? readiness.components : [];
+    if (!comps.length) {
+      return `<div class="readiness-empty-state">No Articles or Quizzes in this draft yet. Return to Organize to add components.</div>`;
+    }
+    return comps
+      .map((comp) => {
+        const specs = Array.isArray(comp.specs) ? comp.specs : [];
+        const kindLabel = String(comp.kind || "").toLowerCase() === "quiz" ? "Quiz" : "Article";
+        const compReady = Boolean(comp.isReady);
+        return `
+          <div class="readiness-comp-group">
+            <div class="readiness-comp-head">
+              <div class="row gap-6 wrap">
+                <strong>${esc(comp.title || kindLabel)}</strong>
+                <span class="muted">${esc(kindLabel)}</span>
+              </div>
+              <span class="pill ${compReady ? "pill-ok" : "pill-warn"}">${comp.filledSpecs ?? 0}/${comp.totalSpecs ?? specs.length} filled</span>
+            </div>
+            ${specs.length === 0 ? `
+              <div class="readiness-spec-row is-empty">
+                <span class="muted">No elements in this ${esc(kindLabel.toLowerCase())}.</span>
+                <span class="pill pill-warn">Empty</span>
+              </div>
+            ` : specs.map((spec) => {
+              const def = getTopicDefinition(spec.topic);
+              const label = def?.displayName || spec.topic;
+              const filled = Boolean(spec.isFilled);
+              return `
+                <div class="readiness-spec-row ${filled ? "" : "is-empty"}">
+                  <div class="row gap-6 wrap">
+                    <span>${esc(label)} #${spec.instanceNumber ?? 1}</span>
+                    ${spec.subtype ? `<span class="muted">(${esc(spec.subtype)})</span>` : ""}
+                  </div>
+                  <span class="pill ${filled ? "pill-ok" : "pill-warn"}">${filled ? "Filled" : esc(spec.reason || "Empty")}</span>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      })
+      .join("");
   };
 
   const renderResultBadges = (res) => {
@@ -1350,7 +1639,6 @@ export function renderFinalizeView(hostEl, options = {}) {
 
   const paint = () => {
     if (disposed) return;
-    const comps = readiness?.components || [];
     const missing = readiness?.missingSpecs ?? 0;
     const placeholdersChecked = allowPlaceholders ?? (missing > 0);
     // Prefer already-built WebApp directory when opening in Viewer (avoids temp unpack+rebuild for 'both').
@@ -1365,7 +1653,6 @@ export function renderFinalizeView(hostEl, options = {}) {
             <p class="step-hero-sub">Verify readiness and export your offline WebApp or <code>.mbypkg</code>, or hand off to an AI agent.</p>
           </header>
           <div class="row gap-8">
-            ${onBack ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-back">Back</button>` : ""}
             <div class="segmented segmented-inline" role="tablist">
               <button class="seg-btn ${activeTab === "direct" ? "active" : ""}" type="button" data-fin-tab="direct">Build Directly</button>
               <button class="seg-btn ${activeTab === "ai" ? "active" : ""}" type="button" data-fin-tab="ai">Hand Off to AI</button>
@@ -1384,7 +1671,7 @@ export function renderFinalizeView(hostEl, options = {}) {
               <label class="check-label"><input type="checkbox" id="fin-allow-placeholders" ${placeholdersChecked ? "checked" : ""} /> Allow Placeholders</label>
             </div>
             <div class="row gap-8">
-              <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh">Re-check</button>
+              <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh" ${readinessLoading ? "disabled" : ""}>${readinessLoading ? "Checking..." : "Re-check"}</button>
               <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy ? "disabled" : ""}>
                 ${busy ? "Finalizing..." : "Finalize & Export"}
               </button>
@@ -1393,10 +1680,8 @@ export function renderFinalizeView(hostEl, options = {}) {
 
           <section class="card preview-card review-preview-card">
             <div class="card-head">
-              <h3>Readiness &amp; Export Options</h3>
-              <span class="pill ${readiness?.isReady ? "pill-ok" : "pill-warn"}">
-                ${readiness ? `${readiness.filledSpecs}/${readiness.totalSpecs} specs filled` : "Checking..."}
-              </span>
+              <h3>Export Options &amp; Readiness</h3>
+              ${renderReadinessSummaryPill()}
             </div>
 
             <div class="direct-readiness-panel">
@@ -1442,15 +1727,6 @@ export function renderFinalizeView(hostEl, options = {}) {
                 ` : ""}
               </div>
 
-              ${comps.map((c) => `
-                <div class="readiness-comp-group">
-                  <div class="readiness-comp-head">
-                    <strong>${esc(c.title)} <span class="muted">(${esc(c.kind)})</span></strong>
-                    <span class="pill ${c.isReady ? "pill-ok" : "pill-warn"}">${c.filledSpecs}/${c.totalSpecs}</span>
-                  </div>
-                </div>
-              `).join("")}
-
               ${lastResult ? `
                 <div class="readiness-comp-group" style="padding:10px 12px;">
                   <div class="row-between wrap gap-8">
@@ -1464,6 +1740,8 @@ export function renderFinalizeView(hostEl, options = {}) {
                   ${lastResult.packagePath ? `<div class="muted mt-8">Package: <code>${esc(lastResult.packagePath)}</code></div>` : ""}
                 </div>
               ` : ""}
+
+              ${renderReadinessBreakdown()}
             </div>
           </section>
         ` : `
@@ -1478,16 +1756,18 @@ export function renderFinalizeView(hostEl, options = {}) {
               </button>
             </div>
             <div class="row gap-8">
-              <button class="btn btn-h30 btn-ghost" type="button" id="fin-ai-save">Save .md</button>
-              <button class="btn btn-h32 btn-primary" type="button" id="fin-ai-copy">Copy Handoff Prompt</button>
+              <button class="btn btn-h30 btn-ghost" type="button" id="fin-ai-save" ${aiBusy || !aiPreviewText ? "disabled" : ""}>Save .md</button>
+              <button class="btn btn-h32 btn-primary" type="button" id="fin-ai-copy" ${aiBusy || !aiPreviewText ? "disabled" : ""}>Copy Handoff Prompt</button>
             </div>
           </section>
 
           <section class="card preview-card review-preview-card">
             <div class="live-handoff-banner">
-              <strong>Live Sync:</strong> AI agents running <code>.\\mby-pc.bat</code> in your workspace update the Organize board automatically in real time.
+              ${aiMode === "live"
+                ? `<strong>Live Sync:</strong> AI agents running <code>.\\mby-pc.bat</code> in your workspace update the Organize board automatically in real time.`
+                : `<strong>One-Shot Prompt:</strong> Copy or save this self-contained classic <code>mby</code> prompt to paste into any AI chat or CLI session.`}
             </div>
-            <pre class="prompt-preview review-preview-box">${esc(aiPreviewText || "Click Refresh Prompt to generate the AI handoff instructions.")}</pre>
+            <pre class="prompt-preview review-preview-box">${esc(aiPreviewText || (aiBusy ? "Generating AI handoff prompt..." : "Click Refresh Prompt to generate the AI handoff instructions."))}</pre>
           </section>
         `}
       </div>
@@ -1522,7 +1802,9 @@ export function renderFinalizeView(hostEl, options = {}) {
       }
     });
 
-    hostEl.querySelector("#fin-refresh")?.addEventListener("click", loadReadiness);
+    hostEl.querySelector("#fin-refresh")?.addEventListener("click", () => {
+      void loadReadiness({ manual: true });
+    });
     hostEl.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
       try {
         const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Output Folder" });
@@ -1636,7 +1918,9 @@ export function renderFinalizeView(hostEl, options = {}) {
     });
   };
 
-  loadReadiness();
+  readinessLoading = true;
+  paint();
+  void loadReadiness();
   const cleanup = () => {
     disposed = true;
     readinessReqId++;

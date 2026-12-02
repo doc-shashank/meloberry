@@ -15,6 +15,7 @@ public interface IAssetPreviewHost
 
 public interface IShellWindowBridge
 {
+    bool IsMaximized { get; }
     void Minimize();
     bool ToggleMaximize();
     void Close();

@@ -310,4 +310,63 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.False(freshBatchRes.IsSuccess);
         Assert.False(File.Exists(freshSigPath));
     }
+
+    [Fact]
+    public async Task ControlBatchShim_HandlesStandardArgsAndExposesCmdParsingLimits()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var wsDir = _fx.SubDir("bat_shim_eval");
+        var mockExeCmd = Path.Combine(wsDir, "mock-mby.cmd");
+        var argsCapture = Path.Combine(wsDir, "captured.txt");
+        await File.WriteAllTextAsync(mockExeCmd, $"""
+            @echo off
+            > "{argsCapture}" echo AGENT=%MBY_AGENT% SIGNAL=%MBY_SIGNAL% DIR=%MBY_SIGNAL_DIR% ARGS=%*
+            """);
+
+        var batPath = Path.Combine(wsDir, "mby-pc.bat");
+        var script = Meloberry.Infrastructure.Services.WorkspaceAgentBridgeWriter.RenderControlBatchScript(mockExeCmd);
+        await File.WriteAllTextAsync(batPath, script);
+
+        async Task<(int ExitCode, string Captured)> RunShimAsync(string args)
+        {
+            if (File.Exists(argsCapture)) File.Delete(argsCapture);
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/d /c \"\"{batPath}\" {args}\"",
+                WorkingDirectory = wsDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            await proc.WaitForExitAsync();
+            var captured = File.Exists(argsCapture) ? await File.ReadAllTextAsync(argsCapture) : string.Empty;
+            return (proc.ExitCode, captured.Trim());
+        }
+
+        // 1. Standard draft command injects --workspace and sets env vars
+        var r1 = await RunShimAsync("draft get --json");
+        Assert.Equal(0, r1.ExitCode);
+        Assert.Contains("AGENT=1", r1.Captured);
+        Assert.Contains("SIGNAL=1", r1.Captured);
+        Assert.Contains($"DIR={wsDir}", r1.Captured);
+        Assert.Contains($"--workspace \"{wsDir}\"", r1.Captured);
+
+        // 2. Quoted multi-word title with spaces & parentheses
+        var r2 = await RunShimAsync("draft comp add article --title \"Cardiology (Part 1)\" --json");
+        Assert.Equal(0, r2.ExitCode);
+        Assert.Contains("--title \"Cardiology (Part 1)\"", r2.Captured);
+        Assert.Contains($"--workspace \"{wsDir}\"", r2.Captured);
+
+        // 3. Markdown/KaTeX metacharacters (& | < > ^ %) inside --raw
+        // Note: cmd.exe double-parsing in `call :scan %*` may expand %VAR% or split unquoted tokens;
+        // verify whether exit code succeeds when properly double-quoted.
+        var r3 = await RunShimAsync("draft spec add comp_1 text --raw \"A & B | C ^ 2 > 1 < 3 $x^2$\" --json");
+        Assert.Equal(0, r3.ExitCode);
+        Assert.Contains($"--workspace \"{wsDir}\"", r3.Captured);
+    }
 }

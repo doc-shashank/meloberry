@@ -81,7 +81,12 @@ export function setState(patch, reason = "update") {
 
 export function setTheme(theme) {
   const next = VALID_THEMES.has(theme) ? theme : "berry";
+  document.documentElement.classList.add("theme-switching");
   document.documentElement.dataset.theme = next;
+  void document.documentElement.offsetHeight;
+  requestAnimationFrame(() => {
+    document.documentElement.classList.remove("theme-switching");
+  });
   try {
     localStorage.setItem(STORAGE_THEME_KEY, next);
   } catch { /* ignore */ }

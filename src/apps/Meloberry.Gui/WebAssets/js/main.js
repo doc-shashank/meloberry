@@ -127,10 +127,12 @@ function switchView(viewName) {
   const prevIdx = VIEW_ORDER.indexOf(appState.activeView);
   const nextIdx = VIEW_ORDER.indexOf(viewName);
   closeHeaderPopovers();
+  $("glossaryPopover")?.classList.add("hidden");
   if (appState.activeView && appState.activeView !== viewName) {
     controllers[appState.activeView]?.onDeactivate?.();
   }
   appState.activeView = viewName;
+  document.body.classList.toggle("in-workflow", viewName !== "landing");
 
   for (const sec of document.querySelectorAll(".view-panel")) {
     const isTarget = sec.id === `view-${viewName}`;
@@ -179,19 +181,15 @@ function updateChrome() {
     winControls.classList.toggle("hidden", !appState.borderlessChrome);
   }
 
+  const activityWrap = $("agentActivityWrap");
+  if (activityWrap) {
+    activityWrap.classList.toggle("hidden", !appState.liveSyncActive);
+  }
   const syncPill = $("liveAgentActivityPill");
   const syncText = $("live-sync-text");
   if (syncPill && syncText) {
     syncPill.classList.toggle("idle", !appState.liveSyncActive);
     syncText.textContent = appState.liveSyncActive ? "Live Sync On" : "Live Sync Off";
-  }
-
-  const melomgChip = $("melomg-status-chip");
-  if (melomgChip && (appState.melomgChecked || appState.melomgStatus)) {
-    melomgChip.classList.remove("hidden");
-    melomgChip.textContent = appState.melomgAvailable
-      ? `MELOMG: ${appState.melomgStatus?.activeInferenceEngine || "Ready"}`
-      : "MELOMG: Missing";
   }
 
   renderNotifications();
@@ -359,10 +357,33 @@ async function openInspectAgentsModal() {
   }
 }
 
+const MAXIMIZE_ICON_SVG = `<svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="1.5" width="8" height="8" rx="1"/></svg>`;
+const RESTORE_ICON_SVG = `<svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="3" width="6.5" height="6.5" rx="0.8"/><path d="M3.5 3V2a0.8 0.8 0 0 1 0.8-0.8h4.9a0.8 0.8 0 0 1 0.8 0.8v4.9a0.8 0.8 0 0 1-0.8 0.8H8"/></svg>`;
+
+function updateMaximizeButton(maximized) {
+  const btn = $("btn-win-max");
+  if (!btn) return;
+  const isMax = Boolean(maximized);
+  btn.innerHTML = isMax ? RESTORE_ICON_SVG : MAXIMIZE_ICON_SVG;
+  btn.title = isMax ? "Restore" : "Maximize";
+  btn.setAttribute("aria-label", isMax ? "Restore" : "Maximize");
+  btn.classList.toggle("is-maximized", isMax);
+}
+
+function toggleWindowMaximize() {
+  return rpc.call("shell.window.maximize")
+    .then((res) => {
+      if (res && typeof res.maximized === "boolean") {
+        updateMaximizeButton(res.maximized);
+      }
+    })
+    .catch(() => {});
+}
+
 function bindShellControls() {
   $("btnBrandHome")?.addEventListener("click", () => switchView("landing"));
   $("btn-win-min")?.addEventListener("click", () => rpc.call("shell.window.minimize"));
-  $("btn-win-max")?.addEventListener("click", () => rpc.call("shell.window.maximize"));
+  $("btn-win-max")?.addEventListener("click", () => toggleWindowMaximize());
   $("btn-win-close")?.addEventListener("click", () => rpc.call("shell.window.close"));
 
   const titlebar = $("titlebar");
@@ -398,7 +419,7 @@ function bindShellControls() {
     if (!appState.borderlessChrome) return;
     if (e.button !== 0) return;
     if (e.target.closest("button, input, select, a, .notif-popover")) return;
-    rpc.call("shell.window.maximize").catch(() => {});
+    toggleWindowMaximize();
   });
 
   $("btnOpenSettings")?.addEventListener("click", () => {
@@ -413,7 +434,14 @@ function bindShellControls() {
   $("btnNotifications")?.addEventListener("click", (e) => {
     e.stopPropagation();
     closeHeaderPopovers("notificationsPopover");
-    $("notificationsPopover")?.classList.toggle("hidden");
+    const pop = $("notificationsPopover");
+    if (!pop) return;
+    const willOpen = pop.classList.contains("hidden");
+    pop.classList.toggle("hidden");
+    if (willOpen && appState.notifications.some((n) => n.unread)) {
+      appState.notifications = appState.notifications.map((n) => (n.unread ? { ...n, unread: false } : n));
+      renderNotifications();
+    }
   });
   $("btnNotifReadAll")?.addEventListener("click", () => {
     appState.notifications = appState.notifications.map((n) => ({ ...n, unread: false }));
@@ -525,11 +553,25 @@ function bindShellControls() {
     const settingsModal = $("settingsModal");
     if (settingsModal && !settingsModal.classList.contains("hidden")) {
       settingsModal.classList.add("hidden");
+      e.stopImmediatePropagation();
       return;
     }
     const inspectModal = $("inspectAgentsModal");
     if (inspectModal && !inspectModal.classList.contains("hidden")) {
       inspectModal.classList.add("hidden");
+      e.stopImmediatePropagation();
+      return;
+    }
+    const agentPromptModal = $("agentPromptModal");
+    if (agentPromptModal && !agentPromptModal.classList.contains("hidden")) {
+      agentPromptModal.classList.add("hidden");
+      e.stopImmediatePropagation();
+      return;
+    }
+    const glossaryPop = $("glossaryPopover");
+    if (glossaryPop && !glossaryPop.classList.contains("hidden")) {
+      glossaryPop.classList.add("hidden");
+      e.stopImmediatePropagation();
       return;
     }
     const specModal = $("specContentModal");
@@ -537,6 +579,7 @@ function bindShellControls() {
       return;
     }
     if (closeHeaderPopovers()) {
+      e.stopImmediatePropagation();
       return;
     }
     controllers[appState.activeView]?.onEscape?.();
@@ -631,6 +674,12 @@ function bindLiveEvents() {
     const msg = payload?.message || payload?.stage || "";
     controllers.extractor?.setProgress?.(msg);
   });
+
+  rpc.on("shell.window.stateChanged", (payload) => {
+    if (payload && typeof payload.maximized === "boolean") {
+      updateMaximizeButton(payload.maximized);
+    }
+  });
 }
 
 async function boot() {
@@ -697,6 +746,8 @@ async function boot() {
       initialDraft = null;
     }
   }
+
+  updateMaximizeButton(Boolean(hostInfo?.isMaximized));
 
   setState({
     hostInfo,

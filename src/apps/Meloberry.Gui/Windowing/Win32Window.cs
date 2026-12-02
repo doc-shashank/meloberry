@@ -19,11 +19,14 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     private readonly bool _borderlessChrome;
     private readonly nint _backgroundBrush;
     private bool _disposed;
+    private bool _lastMaximized;
 
     public nint Hwnd { get; private set; }
     public Win32SynchronizationContext SyncContext { get; private set; } = null!;
+    public bool IsMaximized => Hwnd != 0 && NativeMethods.IsZoomed(Hwnd);
 
     public event Action<int, int>? Resized;
+    public event Action<bool>? MaximizedStateChanged;
     public event Action? Closed;
 
     public Win32Window(string title, int width = 1280, int height = 820, bool borderlessChrome = false)
@@ -319,6 +322,12 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                 try
                 {
                     Resized?.Invoke(width, height);
+                    bool isMaximized = NativeMethods.IsZoomed(hwnd);
+                    if (isMaximized != _lastMaximized)
+                    {
+                        _lastMaximized = isMaximized;
+                        MaximizedStateChanged?.Invoke(isMaximized);
+                    }
                 }
                 catch (Exception ex)
                 {
