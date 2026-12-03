@@ -15,13 +15,14 @@ public sealed record ActivateWorkspaceCommand(
     bool HasDescription = false,
     bool EnsureDefaultComponent = true,
     bool EmitSignal = false,
-    string? Source = null);
+    string? Source = null,
+    string? McpEndpointUrl = null);
 
 public sealed record ActivateWorkspaceResponse(
     string WorkspacePath,
     WorkspaceDraftSnapshot Draft,
     string AgentsMdPath,
-    string ControlBatPath,
+    string? ControlBatPath,
     bool CliResolved,
     string? CliPath);
 
@@ -29,11 +30,11 @@ public sealed class ActivateWorkspaceHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
     GetPrimeGuideHandler primeGuideHandler,
-    IWorkspaceAgentBridgeWriter agentBridgeWriter,
+    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
     IBuildSignalWriter? signalWriter = null,
     IWorkspaceEventBus? eventBus = null)
 {
-    public const string ControlShimInvocation = @".\mby-pc.bat";
+    public const string ControlShimInvocation = "mby";
 
     public async Task<Result<ActivateWorkspaceResponse>> HandleAsync(
         ActivateWorkspaceCommand command,
@@ -100,15 +101,14 @@ public sealed class ActivateWorkspaceHandler(
                 AuthoringFormat: MapAuthoringFormatToWire(draft.AuthoringFormat),
                 WorkspacePath: fullWs,
                 OutputFilePath: agentsMdPath,
-                ExtraSections: [BuildLiveGuiControlSection(ControlShimInvocation, containerWire)]),
+                ExtraSections: [BuildLiveGuiControlSection(ControlShimInvocation, containerWire, command.McpEndpointUrl)],
+                McpEndpointUrl: command.McpEndpointUrl),
             cancellationToken);
 
         if (!primeRes.IsSuccess)
             return primeRes.Error!;
 
-        var bridgeRes = await agentBridgeWriter.WriteControlShimAsync(fullWs, cancellationToken);
-        if (!bridgeRes.IsSuccess)
-            return bridgeRes.Error!;
+        var resolvedCli = agentBridgeWriter?.ResolveCliExecutablePath();
 
         string? signalPath = null;
         if (command.EmitSignal && signalWriter is not null)
@@ -138,9 +138,9 @@ public sealed class ActivateWorkspaceHandler(
             WorkspacePath: fullWs,
             Draft: snapshot,
             AgentsMdPath: primeRes.Value.WrittenPath ?? agentsMdPath,
-            ControlBatPath: bridgeRes.Value.ControlBatPath,
-            CliResolved: bridgeRes.Value.CliResolved,
-            CliPath: bridgeRes.Value.CliPath);
+            ControlBatPath: null,
+            CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
+            CliPath: resolvedCli);
     }
 
     private static string MapContainerToPrimeWire(BlueprintContainerKind container) => container switch
@@ -157,30 +157,21 @@ public sealed class ActivateWorkspaceHandler(
         _ => "markdownDirectory"
     };
 
-    public static string BuildLiveGuiControlSection(string cliPrefix, string containerWire) =>
-        $$"""
-        ## 5. Live GUI Control Bridge (`{{cliPrefix}}`)
+    public static string BuildLiveGuiControlSection(string cliPrefix, string containerWire, string? mcpEndpointUrl = null)
+    {
+        var effectiveMcp = string.IsNullOrWhiteSpace(mcpEndpointUrl) ? "http://127.0.0.1:47821/mcp" : mcpEndpointUrl.Trim();
+        return $$"""
+        ## 5. Live GUI MCP Server & CLI Fallback
 
-        This workspace is connected to Meloberry's live draft organizer via `{{cliPrefix}}` (automatically sets `MBY_AGENT=1`, `MBY_SIGNAL=1`, `MBY_SIGNAL_DIR`, and binds `--workspace` to this folder).
-
-        - **Inspect current draft & readiness**:
-          - `{{cliPrefix}} draft get --json`
-          - `{{cliPrefix}} check --readiness --json`
-        - **Update metadata & components** (container: `{{containerWire}}`):
-          - `{{cliPrefix}} draft patch --title "Module Title" --desc "Short summary" --json`
-          - `{{cliPrefix}} draft comp add article --title "Overview" --json`
-          - `{{cliPrefix}} draft comp add quiz --title "Review Quiz" --json`
-          - `{{cliPrefix}} draft comp rename <compId> "New Title" --json`
-          - `{{cliPrefix}} draft comp move <compId> <0-based-index> --json`
-          - `{{cliPrefix}} draft comp rm <compId> --json`
-        - **Add, edit, and reorder schema boxes live**:
-          - `{{cliPrefix}} draft spec add <compId> <topic> [--subtype <mode>] [--raw "<markdown>"] --json`
-          - `{{cliPrefix}} draft spec set-content <compId> <specId> --raw "<markdown>" --json`
-          - `{{cliPrefix}} draft spec set-content <compId> <specId> --file notes/part1.md --json`
-          - `{{cliPrefix}} draft spec set-content <compId> <specId> --image assets/fig1.png --caption "Fig 1" --json`
-          - `{{cliPrefix}} draft spec move <compId> <specId> <0-based-index> --json`
-          - `{{cliPrefix}} draft spec move-to <srcCompId> <specId> <dstCompId> [0-based-index] --json`
-          - `{{cliPrefix}} draft spec rm <compId> <specId> --json`
-        - Every mutation through `{{cliPrefix}}` updates `.meloberry/draft.json` and emits `.mby-signal.txt` so the Meloberry GUI reflects your changes immediately.
+        - **Meloberry GUI MCP Server** (`{{effectiveMcp}}`): Primary live bridge when Meloberry GUI is open.
+          - Tools: `meloberry_get_workspace`, `meloberry_get_topic_syntax`, `meloberry_apply_plan`, `meloberry_check_readiness`, `meloberry_finalize`, `meloberry_pdf_index`, `meloberry_pdf_extract`, `meloberry_pdf_masks`.
+          - Always prefer one-shot `meloberry_apply_plan` (upfront dry-run validation + paced live GUI animation) over sequential single-card calls.
+        - **Standalone CLI fallback (`{{cliPrefix}}`)** (container: `{{containerWire}}`):
+          - `{{cliPrefix}} draft get --workspace . --json`
+          - `{{cliPrefix}} draft batch ./draft-plan.json --workspace . --signal --json`
+          - `{{cliPrefix}} check --readiness --workspace . --json`
+          - `{{cliPrefix}} draft finalize --workspace . --all-themes --verify --json`
+          - `{{cliPrefix}} draft sync ./study_src/ --workspace . --signal --json`
         """;
+    }
 }

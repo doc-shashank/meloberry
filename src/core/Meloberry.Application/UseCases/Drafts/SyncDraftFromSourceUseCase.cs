@@ -1,0 +1,472 @@
+using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Diagnostics;
+using Meloberry.Domain.Common;
+using Meloberry.Domain.Drafts;
+using Meloberry.Domain.Payloads;
+using Meloberry.Domain.Questions;
+using Meloberry.Domain.Quizzes;
+using Meloberry.Domain.Scaffolding;
+using Meloberry.Domain.Sessions;
+
+namespace Meloberry.Application.UseCases.Drafts;
+
+public sealed record SyncDraftFromSourceCommand(
+    string Target,
+    string? WorkspacePath = null,
+    bool EmitSignal = false,
+    string? SignalDirectory = null,
+    string? Source = null);
+
+public sealed class SyncDraftFromSourceHandler(
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IDraftRepository draftRepository,
+    IWorkspaceRepository workspaceRepository,
+    IDeclarativeSpecLoader specLoader,
+    IBuildSignalWriter? signalWriter = null,
+    IWorkspaceEventBus? eventBus = null,
+    ISignalPolicy? signalPolicy = null)
+{
+    public async Task<Result<GetDraftResponse>> HandleAsync(
+        SyncDraftFromSourceCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        if (string.IsNullOrWhiteSpace(command.Target))
+            return new Error("Cli.InvalidArgs", "Provide a source path (./study_src/, ./study.md, ./spec.json) or workspace ID to sync.", ErrorType.Validation);
+
+        var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, command.WorkspacePath);
+        if (!wsRes.IsSuccess) return wsRes.Error!;
+        var fullWs = wsRes.Value;
+
+        var existingDraft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        var existingSnap = existingDraft.ToSnapshot();
+
+        var target = command.Target.Trim();
+        WorkspaceDraft? projected = null;
+
+        // 1. Try existing SQLite workspace ID first
+        var sessionCtx = await workspaceRepository.FindSessionAsync(target, cancellationToken);
+        if (sessionCtx is not null)
+        {
+            projected = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, fullWs);
+        }
+        else
+        {
+            var quizCtx = await workspaceRepository.FindQuizContainerAsync(target, cancellationToken);
+            if (quizCtx is not null)
+            {
+                projected = WorkspaceToDraftProjector.ProjectQuiz(quizCtx.Quiz, fullWs);
+            }
+        }
+
+        // 2. Otherwise load declarative spec from file/directory
+        if (projected is null)
+        {
+            var resolvedTarget = Path.IsPathRooted(target)
+                ? Path.GetFullPath(target)
+                : Path.GetFullPath(Path.Combine(fullWs, target));
+
+            var loadRes = await specLoader.LoadAsync(resolvedTarget, cancellationToken);
+            if (!loadRes.IsSuccess)
+                return loadRes.Error!;
+
+            projected = ProjectSpecToDraft(loadRes.Value, fullWs);
+        }
+
+        // Preserve user/workspace preferences from existing draft
+        var projectedSnap = projected.ToSnapshot();
+        var mergedSnap = projectedSnap with
+        {
+            WorkflowMode = existingSnap.WorkflowMode,
+            AuthoringFormat = existingSnap.AuthoringFormat,
+            UseMelomgForPdfs = existingSnap.UseMelomgForPdfs,
+            AllowPlaceholdersOnFinalize = existingSnap.AllowPlaceholdersOnFinalize,
+            Attachments = existingSnap.Attachments,
+            CopiedFolders = existingSnap.CopiedFolders,
+            SourceText = existingSnap.SourceText,
+            WorkingDirectory = fullWs
+        };
+
+        var mergedDraft = WorkspaceDraft.Rehydrate(mergedSnap, workingDirectoryOverride: fullWs);
+        await draftRepository.SaveAsync(fullWs, mergedDraft, cancellationToken);
+
+        string? signalPath = null;
+        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
+        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
+        if (shouldEmit && signalWriter is not null)
+        {
+            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
+                new DraftSignalRequest(
+                    WorkspacePath: fullWs,
+                    Op: "sync",
+                    Summary: $"Synced draft from '{target}'.",
+                    Source: command.Source ?? "sync",
+                    SignalDirectory: command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs),
+                cancellationToken);
+        }
+
+        eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
+            WorkspacePath: fullWs,
+            Op: "sync",
+            Summary: $"Synced draft from '{target}'.",
+            Source: command.Source ?? "sync",
+            SignalPath: signalPath));
+
+        bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
+        return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs });
+    }
+
+    private static WorkspaceDraft ProjectSpecToDraft(DeclarativeApplySpec spec, string fullWs)
+    {
+        var isQuiz = string.Equals(spec.Kind, "quiz", StringComparison.OrdinalIgnoreCase);
+        var container = isQuiz
+            ? BlueprintContainerKind.StandaloneQuiz
+            : (spec.Components is { Count: 1 } && string.Equals(spec.Components[0].Kind, "article", StringComparison.OrdinalIgnoreCase)
+                ? BlueprintContainerKind.StandaloneArticle
+                : BlueprintContainerKind.Session);
+
+        var components = new List<BlueprintComponent>();
+        if (isQuiz)
+        {
+            components.Add(ProjectQuizComponent("q1", spec.Title ?? spec.Name ?? "Quiz", spec.Questions));
+        }
+        else if (spec.Components is { Count: > 0 })
+        {
+            int a = 0, q = 0;
+            foreach (var comp in spec.Components)
+            {
+                if (string.Equals(comp.Kind, "quiz", StringComparison.OrdinalIgnoreCase))
+                {
+                    q++;
+                    components.Add(ProjectQuizComponent($"q{q}", comp.Title ?? $"Quiz {q}", comp.Questions));
+                }
+                else
+                {
+                    a++;
+                    components.Add(ProjectArticleComponent($"a{a}", comp.Title ?? $"Article {a}", comp.Blocks, comp.Links));
+                }
+            }
+        }
+        else if (spec.Blocks is { Count: > 0 } || spec.Links is { Count: > 0 })
+        {
+            components.Add(ProjectArticleComponent("a1", spec.Title ?? spec.Name ?? "Article 1", spec.Blocks, spec.Links));
+        }
+
+        var snapshot = new WorkspaceDraftSnapshot(
+            Container: container,
+            Title: spec.Title ?? spec.Name ?? "Study Module",
+            Description: spec.Description,
+            WorkingDirectory: fullWs,
+            Components: components);
+
+        return WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: fullWs);
+    }
+
+    private static BlueprintComponent ProjectArticleComponent(
+        string id,
+        string title,
+        IReadOnlyList<DeclarativeArticleBlockSpec>? blocks,
+        IReadOnlyList<DeclarativeLinkCardSpec>? links = null)
+    {
+        var items = new List<BlueprintSpecInstance>();
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (blocks is not null)
+        {
+            int idx = 0;
+            foreach (var b in blocks)
+            {
+                idx++;
+                var topic = (b.Kind ?? "text").Trim().ToLowerInvariant();
+                counts.TryGetValue(topic, out int n);
+                n++;
+                counts[topic] = n;
+
+                var blockKind = MapTopicToBlockKind(topic);
+                CalloutTone? calloutTone = null;
+                string? subtype = null;
+                if (blockKind == ArticleBlockKind.Callout)
+                {
+                    calloutTone = ArticleBlock.TryParseCalloutTone(b.Tone, out var parsedTone)
+                        ? parsedTone
+                        : CalloutTone.Pearl;
+                    subtype = ArticleBlock.CalloutToneToString(calloutTone.Value);
+                }
+
+                var domainBlock = ArticleBlock.Rehydrate(
+                    id: $"b{idx}",
+                    componentId: id,
+                    index: idx,
+                    kind: blockKind,
+                    textContent: b.Text,
+                    imagePath: NormalizeRelativeAssetPath(b.ImagePath),
+                    refKey: b.Ref,
+                    caption: b.Caption,
+                    alt: b.Alt,
+                    calloutTone: calloutTone,
+                    calloutTitle: b.Title,
+                    payloadJson: b.PayloadJson);
+
+                if (blockKind == ArticleBlockKind.Image)
+                {
+                    items.Add(new BlueprintSpecInstance(
+                        Id: $"{topic}_{n}",
+                        Topic: topic,
+                        InstanceNumber: n,
+                        Subtype: null,
+                        Content: new BlueprintContentSource(
+                            Mode: BlueprintContentMode.ImageFile,
+                            ImagePath: NormalizeRelativeAssetPath(b.ImagePath),
+                            Caption: string.IsNullOrWhiteSpace(b.Caption) ? null : b.Caption.Trim(),
+                            AltText: string.IsNullOrWhiteSpace(b.Alt) ? null : b.Alt.Trim())));
+                }
+                else
+                {
+                    var markdown = WorkspaceMarkdownProjector.ProjectBlockToMarkdown(domainBlock);
+                    items.Add(new BlueprintSpecInstance(
+                        Id: $"{topic}_{n}",
+                        Topic: topic,
+                        InstanceNumber: n,
+                        Subtype: subtype,
+                        Content: new BlueprintContentSource(
+                            Mode: BlueprintContentMode.RawText,
+                            RawText: markdown)));
+                }
+            }
+        }
+
+        if (links is not null)
+        {
+            foreach (var link in links)
+            {
+                const string topic = "link";
+                counts.TryGetValue(topic, out int n);
+                n++;
+                counts[topic] = n;
+
+                var card = new ArticleLinkCard(
+                    link.Id,
+                    link.Title,
+                    link.Text,
+                    NormalizeRelativeAssetPath(link.ImagePath));
+                var markdown = WorkspaceMarkdownProjector.ProjectLinkCardToMarkdown(card);
+                items.Add(new BlueprintSpecInstance(
+                    Id: $"{topic}_{n}",
+                    Topic: topic,
+                    InstanceNumber: n,
+                    Subtype: null,
+                    Content: new BlueprintContentSource(
+                        Mode: BlueprintContentMode.RawText,
+                        RawText: markdown)));
+            }
+        }
+
+        return new BlueprintComponent(
+            Id: id,
+            Kind: BlueprintComponentKind.Article,
+            Title: title,
+            Selections: [],
+            OrderedItems: items);
+    }
+
+    private static BlueprintComponent ProjectQuizComponent(string id, string title, IReadOnlyList<JsonQuestionSpec>? questions)
+    {
+        var items = new List<BlueprintSpecInstance>();
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (questions is not null)
+        {
+            int idx = 0;
+            foreach (var q in questions)
+            {
+                idx++;
+                var topic = (q.Type ?? "mcq").Trim().ToLowerInvariant();
+                counts.TryGetValue(topic, out int n);
+                n++;
+                counts[topic] = n;
+
+                var domainQuestion = RehydrateSpecToDomainQuestion(q, $"q{idx}", id, idx);
+                var raw = domainQuestion is not null
+                    ? WorkspaceMarkdownProjector.ProjectQuestionToMarkdown(domainQuestion)
+                    : $":::{topic}\n{q.Text ?? string.Empty}\n:::";
+
+                items.Add(new BlueprintSpecInstance(
+                    Id: $"{topic}_{n}",
+                    Topic: topic,
+                    InstanceNumber: n,
+                    Subtype: InferQuestionSubtype(q, domainQuestion),
+                    Content: new BlueprintContentSource(
+                        Mode: BlueprintContentMode.RawText,
+                        RawText: raw)));
+            }
+        }
+
+        return new BlueprintComponent(
+            Id: id,
+            Kind: BlueprintComponentKind.Quiz,
+            Title: title,
+            Selections: [],
+            OrderedItems: items);
+    }
+
+    private static ArticleBlockKind MapTopicToBlockKind(string topic) => topic switch
+    {
+        "text" => ArticleBlockKind.Text,
+        "image" => ArticleBlockKind.Image,
+        "callout" => ArticleBlockKind.Callout,
+        "table" => ArticleBlockKind.Table,
+        "diagram-explore" => ArticleBlockKind.DiagramExplore,
+        "reveal" => ArticleBlockKind.Reveal,
+        _ => ArticleBlockKind.Text
+    };
+
+    private static Question? RehydrateSpecToDomainQuestion(
+        JsonQuestionSpec q,
+        string questionId,
+        string containerId,
+        int index)
+    {
+        if (!Quiz.TryParseQuestionType(q.Type, out var qType))
+            return null;
+
+        if (qType == QuestionType.Mcq)
+        {
+            var opts = (q.Options ?? [])
+                .Select((o, i) => McqOption.Create(
+                    o.Index > 0 ? o.Index : i + 1,
+                    o.Text,
+                    NormalizeRelativeAssetPath(o.ImagePath),
+                    o.IsCorrect))
+                .ToList();
+
+            return McqQuestion.Rehydrate(
+                questionId,
+                containerId,
+                index,
+                q.Text ?? string.Empty,
+                q.MaxOptions ?? McqQuestion.DefaultMaxOptions,
+                q.IsMultiCorrect,
+                opts,
+                q.LayoutOverrides,
+                NormalizeRelativeAssetPath(q.ImagePath),
+                q.Explanation,
+                q.Ref);
+        }
+
+        if (qType == QuestionType.Flashcard)
+        {
+            var front = FlashcardSide.Rehydrate(
+                q.Front?.Text,
+                NormalizeRelativeAssetPath(q.Front?.ImagePath),
+                ParseMediaPosition(q.Front?.TextPosition),
+                !string.IsNullOrWhiteSpace(q.Front?.TextPosition));
+            var back = FlashcardSide.Rehydrate(
+                q.Back?.Text,
+                NormalizeRelativeAssetPath(q.Back?.ImagePath),
+                ParseMediaPosition(q.Back?.TextPosition),
+                !string.IsNullOrWhiteSpace(q.Back?.TextPosition));
+
+            return FlashcardQuestion.Rehydrate(
+                questionId,
+                containerId,
+                index,
+                front,
+                back,
+                q.LayoutOverrides,
+                q.Ref);
+        }
+
+        var payloadJson = q.PayloadJson ?? "{}";
+        if (qType == QuestionType.CaseGroup &&
+            q.SubQuestions is { Count: > 0 } &&
+            Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var casePayload) &&
+            casePayload is not null)
+        {
+            var subList = new List<CaseSubQuestion>(q.SubQuestions.Count);
+            for (int sIdx = 0; sIdx < q.SubQuestions.Count; sIdx++)
+            {
+                var subSpec = q.SubQuestions[sIdx];
+                var subDomain = RehydrateSpecToDomainQuestion(subSpec, $"{questionId}_sub{sIdx}", containerId, sIdx + 1);
+                if (subDomain is McqQuestion smcq)
+                {
+                    subList.Add(new CaseSubQuestion(
+                        sIdx,
+                        "mcq",
+                        Mcq: new CaseSubMcqData(
+                            smcq.Text,
+                            smcq.MaxOptions,
+                            smcq.IsMultiCorrect,
+                            smcq.Options.Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
+                            smcq.ImagePath,
+                            smcq.Explanation)));
+                }
+                else if (subDomain is FlashcardQuestion sfc)
+                {
+                    subList.Add(new CaseSubQuestion(
+                        sIdx,
+                        "flashcard",
+                        Flashcard: new CaseSubFlashcardData(
+                            new(sfc.Front.Text, sfc.Front.ImagePath, sfc.Front.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage"),
+                            new(sfc.Back.Text, sfc.Back.ImagePath, sfc.Back.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage"))));
+                }
+                else if (subDomain is PayloadQuestion spq)
+                {
+                    subList.Add(new CaseSubQuestion(
+                        sIdx,
+                        Question.ToWireString(spq.Type),
+                        PayloadJson: spq.PayloadJson));
+                }
+            }
+
+            payloadJson = Phase1PayloadCodec.Serialize(casePayload with { Questions = subList });
+        }
+
+        return PayloadQuestion.Rehydrate(
+            questionId,
+            containerId,
+            index,
+            qType,
+            payloadJson,
+            q.LayoutOverrides,
+            q.Ref);
+    }
+
+    private static MediaPosition ParseMediaPosition(string? raw) =>
+        string.Equals(raw?.Trim(), "aboveImage", StringComparison.OrdinalIgnoreCase)
+            ? MediaPosition.TextAboveImage
+            : MediaPosition.TextBelowImage;
+
+    private static string? InferQuestionSubtype(JsonQuestionSpec spec, Question? question)
+    {
+        if (spec.IsMultiCorrect)
+            return "multi";
+
+        if (question is not null &&
+            question.Type == QuestionType.Differentiation &&
+            Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff) &&
+            !string.IsNullOrWhiteSpace(diff?.Mode))
+        {
+            return diff.Mode;
+        }
+
+        if (question is not null &&
+            question.Type == QuestionType.RelabelImage &&
+            Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
+            !string.IsNullOrWhiteSpace(rel?.Mode))
+        {
+            return rel.Mode;
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeRelativeAssetPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return null;
+
+        var normalized = rawPath.Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+            normalized = normalized[2..];
+        return normalized;
+    }
+}

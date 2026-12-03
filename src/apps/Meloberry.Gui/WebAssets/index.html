@@ -291,12 +291,13 @@
         <button id="btnCloseAgentPromptModal" class="btn btn-xs btn-ghost" type="button">Close</button>
       </div>
       <div class="modal-body">
-        <p id="agentPromptModalDesc" class="muted" style="margin:0">Paste this prompt into your AI coding agent. It will use <code>.\mby-pc.bat</code> in your workspace and update Meloberry live.</p>
+        <p id="agentPromptModalDesc" class="muted" style="margin:0">Paste this prompt into your AI coding agent. It connects to the Meloberry GUI MCP server (or <code>mby</code> CLI fallback) and updates Meloberry live.</p>
         <pre id="agentPromptCode" class="prompt-preview modal-pre"></pre>
       </div>
       <div class="modal-foot" style="justify-content:space-between;">
         <button id="btnOpenOrganizeFromPrompt" class="btn btn-h30 btn-ghost" type="button">Open Organize Board</button>
         <div class="row gap-8">
+          <button id="btnCopyMcpConfig" class="btn btn-h30 btn-ghost" type="button">Copy MCP Config</button>
           <button id="btnCopyAgentPrompt" class="btn btn-h30 btn-primary" type="button">Copy Prompt</button>
           <button id="btnDoneAgentPromptModal" class="btn btn-h30 btn-ghost" type="button">Done</button>
         </div>

@@ -176,6 +176,7 @@ public sealed class GuiRpcRouterAndControllersTests
             opts.AppDataDirectory = fixture.AppDataDir;
             opts.InitialWorkspaceDirectory = fixture.WorkDir;
             opts.AutoInstallMelomgRuntime = false;
+            opts.McpPort = 0;
         });
         services.AddSingleton<IWebMessageTransport>(transport);
         services.AddSingleton<IShellWindowBridge>(window);
@@ -507,7 +508,8 @@ public sealed class GuiRpcRouterAndControllersTests
             var actData = activateResp.GetProperty("data");
             Assert.True(actData.GetProperty("liveSyncActive").GetBoolean());
             Assert.True(File.Exists(actData.GetProperty("agentsMdPath").GetString()!));
-            Assert.True(File.Exists(actData.GetProperty("controlBatPath").GetString()!));
+            Assert.False(actData.TryGetProperty("controlBatPath", out var batProp) && batProp.ValueKind != JsonValueKind.Null);
+            Assert.False(File.Exists(Path.Combine(projectDir, "mby-pc.bat")));
 
             var watcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDir)), watcher.WatchedDirectory);
@@ -701,15 +703,16 @@ public sealed class GuiRpcRouterAndControllersTests
                 description = "End-to-end live sync test"
             });
             Assert.True(activateResp.GetProperty("ok").GetBoolean(), activateResp.GetRawText());
-            var controlBat = activateResp.GetProperty("data").GetProperty("controlBatPath").GetString()!;
-            Assert.True(File.Exists(controlBat));
+            var actDataP4 = activateResp.GetProperty("data");
+            Assert.False(actDataP4.TryGetProperty("controlBatPath", out var p4Bat) && p4Bat.ValueKind != JsonValueKind.Null);
+            Assert.False(File.Exists(Path.Combine(projectDir, "mby-pc.bat")));
 
             // Clear any boot/activate events
             while (transport.PostedEvents.TryDequeue(out _)) { }
 
-            // Invoke exported mby-pc.bat externally to add an Article component
-            var addCompExit = await RunCmdAsync(projectDir, "mby-pc.bat draft comp add article --title \"Agent Article\" --json");
-            Assert.True(addCompExit.ExitCode == 0, $"mby-pc.bat failed ({addCompExit.ExitCode}): {addCompExit.StdOut}\n{addCompExit.StdErr}");
+            // Invoke standalone CLI externally to add an Article component with --signal
+            var addCompExit = await RunExeAsync(projectDir, cliExe, $"draft comp add article --title \"Agent Article\" --workspace \"{projectDir}\" --signal --json");
+            Assert.True(addCompExit.ExitCode == 0, $"CLI failed ({addCompExit.ExitCode}): {addCompExit.StdOut}\n{addCompExit.StdErr}");
 
             // Wait for FileSystemWorkspaceSignalWatcher -> IWorkspaceEventBus -> transport
             var deadline = DateTime.UtcNow.AddSeconds(6);
@@ -729,9 +732,9 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.NotEqual(JsonValueKind.Undefined, agentComp.ValueKind);
             var agentCompId = agentComp.GetProperty("id").GetString()!;
 
-            // Invoke mby-pc.bat externally to add a spec with content
-            var addSpecExit = await RunCmdAsync(projectDir, $"mby-pc.bat draft spec add {agentCompId} text --raw \"Live agent note.\" --json");
-            Assert.True(addSpecExit.ExitCode == 0, $"mby-pc.bat spec add failed ({addSpecExit.ExitCode}): {addSpecExit.StdOut}\n{addSpecExit.StdErr}");
+            // Invoke standalone CLI externally to add a spec with content
+            var addSpecExit = await RunExeAsync(projectDir, cliExe, $"draft spec add {agentCompId} text --raw \"Live agent note.\" --workspace \"{projectDir}\" --signal --json");
+            Assert.True(addSpecExit.ExitCode == 0, $"CLI spec add failed ({addSpecExit.ExitCode}): {addSpecExit.StdOut}\n{addSpecExit.StdErr}");
 
             // Reorder components (move Agent Article to index 0)
             var moveCompResp = await CallRpcAsync(router, "draft.mutate", new
@@ -1291,7 +1294,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var preRead = await CallRpcAsync(router, "workspace.agents.read", new { workspacePath = wsDir, container = "session" });
             Assert.True(preRead.GetProperty("ok").GetBoolean(), preRead.GetRawText());
             Assert.False(preRead.GetProperty("data").GetProperty("exists").GetBoolean());
-            Assert.Contains("Live GUI Control Bridge", preRead.GetProperty("data").GetProperty("content").GetString()!);
+            Assert.Contains("Meloberry GUI MCP Server", preRead.GetProperty("data").GetProperty("content").GetString()!);
 
             // After activation, reads the actual AGENTS.md from disk (including Section 5).
             var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session" });
@@ -1301,7 +1304,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(diskRead.GetProperty("ok").GetBoolean(), diskRead.GetRawText());
             Assert.True(diskRead.GetProperty("data").GetProperty("exists").GetBoolean());
             var diskContent = diskRead.GetProperty("data").GetProperty("content").GetString()!;
-            Assert.Contains("## 5. Live GUI Control Bridge", diskContent);
+            Assert.Contains("## 5. Live GUI MCP Server & CLI Fallback", diskContent);
             Assert.Equal(await File.ReadAllTextAsync(Path.Combine(wsDir, "AGENTS.md")), diskContent);
         }
     }
@@ -1432,9 +1435,9 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
-    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunCmdAsync(string workingDir, string command)
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunExeAsync(string workingDir, string exePath, string arguments)
     {
-        var psi = new ProcessStartInfo("cmd.exe", $"/c {command}")
+        var psi = new ProcessStartInfo(exePath, arguments)
         {
             WorkingDirectory = workingDir,
             RedirectStandardOutput = true,

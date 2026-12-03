@@ -3,6 +3,7 @@ using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Packaging;
 using Meloberry.Domain.Common;
+using Meloberry.Gui.Mcp;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -14,7 +15,8 @@ public sealed class WorkflowRpcController(
     IViewerSessionManager viewerSessionManager,
     LocalServerSessionStore serverStore,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
-    IWorkspaceSignalWatcher signalWatcher) : IRpcController
+    IWorkspaceSignalWatcher signalWatcher,
+    IMcpServerStatusProvider? mcpServer = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -43,7 +45,8 @@ public sealed class WorkflowRpcController(
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
                     EnsureDefaultComponent: RpcParams.GetBool(parameters, "ensureDefaultComponent", defaultValue: true),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
-                    Source: "gui");
+                    Source: "gui",
+                    McpEndpointUrl: mcpServer?.EndpointUrl);
 
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
@@ -59,6 +62,8 @@ public sealed class WorkflowRpcController(
                     controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
+                    mcpEndpointUrl = mcpServer?.EndpointUrl,
+                    mcpRunning = mcpServer?.IsRunning ?? false,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
                     watchedDirectory = signalWatcher.WatchedDirectory
                 });
@@ -91,6 +96,8 @@ public sealed class WorkflowRpcController(
                     controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
+                    mcpEndpointUrl = mcpServer?.EndpointUrl,
+                    mcpRunning = mcpServer?.IsRunning ?? false,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
                     watchedDirectory = signalWatcher.WatchedDirectory
                 });

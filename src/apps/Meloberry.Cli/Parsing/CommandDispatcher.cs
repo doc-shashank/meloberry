@@ -20,7 +20,7 @@ public sealed class CommandDispatcher(
         "signal-dir", "dir",
         "title", "desc", "mode", "use-melomg", "allow-placeholders", "source-text",
         "qty", "notes", "modes", "raw", "file", "caption", "alt", "blueprint",
-        "comp", "name", "kind", "source", "input", "out-parent"
+        "comp", "name", "kind", "source", "input", "out-parent", "pace-ms"
     };
 
     private static readonly HashSet<string> GlobalKnownFlagOptions = new(StringComparer.OrdinalIgnoreCase)
@@ -28,7 +28,7 @@ public sealed class CommandDispatcher(
         "json", "help", "version", "dry-run", "preview", "no-wait", "include-layout", "all", "live",
         "quiet", "verbose", "headless", "verify", "static-only", "ephemeral", "icons", "nested",
         "templates", "md", "placeholders", "apply", "all-themes", "web", "signal",
-        "readiness", "plain-text", "clear", "save", "wrapper-shim"
+        "readiness", "plain-text", "clear", "save", "wrapper-shim", "no-pace", "no-validate", "sync-draft"
     };
 
     internal static bool IsKnownValueOption(string optionName) =>

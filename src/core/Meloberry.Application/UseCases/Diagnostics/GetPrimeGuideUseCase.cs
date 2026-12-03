@@ -21,7 +21,8 @@ public sealed record GetPrimeGuideQuery(
     string? Mode = null,
     bool WrapperShim = false,
     bool PlainText = false,
-    IReadOnlyList<string>? ExtraSections = null);
+    IReadOnlyList<string>? ExtraSections = null,
+    string? McpEndpointUrl = null);
 
 public sealed record GetPrimeGuideResponse(
     string Version,
@@ -39,7 +40,8 @@ public sealed class GetPrimeGuideHandler(
     IHostMetadataProvider metadataProvider,
     IWorkingDirectoryProvider workingDirectoryProvider,
     GetSchemaHandler? schemaHandler = null,
-    IDraftRepository? draftRepository = null)
+    IDraftRepository? draftRepository = null,
+    IDraftContentValidator? contentValidator = null)
 {
     private static readonly JsonSerializerOptions ExampleJsonOptions = new()
     {
@@ -345,7 +347,9 @@ public sealed class GetPrimeGuideHandler(
         }
 
         var finalSnapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists);
-        var readiness = draft.EvaluateReadiness();
+        var rawReadiness = draft.EvaluateReadiness();
+        var readiness = await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
+            workingDirectoryProvider, contentValidator, draft, effectiveWorkspace, rawReadiness, cancellationToken);
         var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? meta.ExecutableName : query.CliPrefix.Trim();
 
         var rendered = PromptRenderer.Render(new PromptRenderInput(
@@ -353,7 +357,8 @@ public sealed class GetPrimeGuideHandler(
             Readiness: readiness,
             CliPrefix: cliPrefix,
             UsesWrapperShim: query.WrapperShim,
-            ModeOverride: modeOverride));
+            ModeOverride: modeOverride,
+            McpEndpointUrl: query.McpEndpointUrl));
 
         var outputText = query.PlainText ? rendered.PlainText : rendered.Markdown;
         var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, outputText, cancellationToken);

@@ -52,7 +52,8 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.True(res1.IsSuccess, res1.Error?.Description);
         Assert.True(Directory.Exists(ws));
         Assert.True(File.Exists(res1.Value.AgentsMdPath));
-        Assert.True(File.Exists(res1.Value.ControlBatPath));
+        Assert.Null(res1.Value.ControlBatPath);
+        Assert.False(File.Exists(Path.Combine(ws, "mby-pc.bat")));
         Assert.True(res1.Value.CliResolved);
         Assert.Equal(Path.GetFullPath(fakeCliExe), res1.Value.CliPath);
         Assert.Equal(BlueprintContainerKind.Session, res1.Value.Draft.Container);
@@ -60,16 +61,10 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.True(res1.Value.Draft.AgentsMdExists);
 
         var agentsMd = await File.ReadAllTextAsync(res1.Value.AgentsMdPath);
-        Assert.Contains(@".\mby-pc.bat", agentsMd);
-        Assert.Contains("Live GUI Control Bridge", agentsMd);
-        Assert.Contains("draft spec add", agentsMd);
-
-        var batText = await File.ReadAllTextAsync(res1.Value.ControlBatPath);
-        Assert.Contains("MBY_AGENT=1", batText);
-        Assert.Contains("MBY_SIGNAL=1", batText);
-        Assert.Contains("MBY_SIGNAL_DIR=%MBY_WS%", batText);
-        Assert.Contains("--workspace \"%MBY_WS%\"", batText);
-        Assert.Contains(Path.GetFullPath(fakeCliExe), batText);
+        Assert.DoesNotContain("mby-pc.bat", agentsMd);
+        Assert.Contains("Meloberry GUI MCP Server", agentsMd);
+        Assert.Contains("meloberry_apply_plan", agentsMd);
+        Assert.Contains("draft batch", agentsMd);
 
         // Add custom component then re-activate idempotently — existing components must survive
         var addComp = await mutate.HandleAsync(new MutateDraftCommand(
@@ -302,7 +297,8 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal("Cardiovascular Physiology", openRes.Value.Draft.Title);
         Assert.True(openRes.Value.CopiedAssetCount >= 1);
         Assert.True(File.Exists(openRes.Value.AgentsMdPath));
-        Assert.True(File.Exists(openRes.Value.ControlBatPath));
+        Assert.Null(openRes.Value.ControlBatPath);
+        Assert.False(File.Exists(Path.Combine(editWs, "mby-pc.bat")));
 
         var comps = openRes.Value.Draft.Components!;
         Assert.Equal(2, comps.Count);

@@ -24,7 +24,9 @@ public sealed record DraftSpecReadinessItem(
     string? Subtype,
     bool IsFilled,
     BlueprintContentMode ContentMode,
-    string? Reason = null);
+    string? Reason = null,
+    bool IsValid = true,
+    string? ValidationErrorCode = null);
 
 public sealed record DraftComponentReadiness(
     string ComponentId,
@@ -40,7 +42,8 @@ public sealed record DraftReadinessReport(
     int TotalSpecs,
     int FilledSpecs,
     int MissingSpecs,
-    IReadOnlyList<DraftComponentReadiness> Components);
+    IReadOnlyList<DraftComponentReadiness> Components,
+    int InvalidSpecs = 0);
 
 public sealed record WorkspaceDraftSnapshot(
     BlueprintContainerKind Container = BlueprintContainerKind.Session,

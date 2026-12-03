@@ -86,6 +86,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     const modal = document.getElementById("agentPromptModal");
     const codeEl = document.getElementById("agentPromptCode");
     const btnCopy = document.getElementById("btnCopyAgentPrompt");
+    const btnCopyMcp = document.getElementById("btnCopyMcpConfig");
     const btnOpenOrg = document.getElementById("btnOpenOrganizeFromPrompt");
     const btnDone = document.getElementById("btnDoneAgentPromptModal");
     const btnClose = document.getElementById("btnCloseAgentPromptModal");
@@ -112,18 +113,29 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         toast("Clipboard unavailable.", "warn");
       }
     };
+    if (btnCopyMcp) {
+      btnCopyMcp.onclick = async () => {
+        try {
+          const status = await rpc.call("mcp.status");
+          await navigator.clipboard.writeText(status?.clientConfigJson || "");
+          toast("Copied MCP config JSON.", "ok");
+        } catch {
+          toast("Clipboard unavailable.", "warn");
+        }
+      };
+    }
 
     try {
       const res = await rpc.call("prime.generate", {
         container: container || "session",
         format: "prompt",
         mode: "liveAgent",
-        cliPrefix: ".\\mby-pc.bat",
+        cliPrefix: "mby",
         workspacePath: workspacePath || undefined,
-        wrapperShim: true,
-        plainText: true
+        wrapperShim: false,
+        plainText: false
       });
-      codeEl.textContent = res?.plainText || res?.guide || "No prompt content returned.";
+      codeEl.textContent = res?.guide || res?.plainText || "No prompt content returned.";
     } catch (err) {
       codeEl.textContent = `Error generating prompt: ${err.message}`;
     }
@@ -205,12 +217,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               ${busy ? "Activating..." : "Activate Project"}
             </button>
           </div>
-
-          ${act && !act.cliResolved ? `
-            <div class="outdated-bar mt-8" style="border-radius:8px;">
-              <span><strong>CLI notice:</strong> <code>mby</code> executable was not found automatically on PATH. <code>mby-pc.bat</code> was exported and will fall back to <code>mby</code> on PATH.</span>
-            </div>
-          ` : ""}
         </section>
       </div>
     `;

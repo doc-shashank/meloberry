@@ -96,7 +96,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             InlineBlueprintJson: rawJson,
             Mode: "classicPrompt"));
         Assert.True(classic.IsSuccess, classic.Error?.Description);
-        Assert.Contains("AGENTS.md Detected", classic.Value.Guide);
+        Assert.Contains("AGENTS.md Ready", classic.Value.Guide);
         Assert.Contains("melomg extract <pdf>", classic.Value.Guide);
         Assert.Contains("Exact Sequence", classic.Value.Guide);
         Assert.Contains("5 `mcq`", classic.Value.Guide);
@@ -114,17 +114,18 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.Contains("Direct Build Readiness", direct.Value.Guide);
         Assert.Contains("draft finalize", direct.Value.Guide);
 
-        // LiveAgent with wrapper shim
+        // LiveAgent (MCP-first + CLI fallback)
         var live = await prime.HandleAsync(new GetPrimeGuideQuery(
             Format: "prompt",
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
-            CliPrefix: @".\mby-pc.bat mby",
-            WrapperShim: true));
+            CliPrefix: "mby",
+            WrapperShim: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
-        Assert.Contains("Live Agent Task", live.Value.Guide);
-        Assert.Contains("mby-pc.bat", live.Value.Guide);
-        Assert.Contains("check --readiness", live.Value.Guide);
+        Assert.Contains("Meloberry Live Agent Task", live.Value.Guide);
+        Assert.Contains("meloberry_apply_plan", live.Value.Guide);
+        Assert.Contains("meloberry_check_readiness", live.Value.Guide);
+        Assert.DoesNotContain("mby-pc.bat", live.Value.Guide);
     }
 
     [Fact]

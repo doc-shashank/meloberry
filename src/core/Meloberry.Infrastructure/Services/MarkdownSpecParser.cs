@@ -239,9 +239,13 @@ internal static partial class MarkdownSpecParser
         var t = topic.Trim().ToLowerInvariant();
         var wrapped = Domain.Scaffolding.MarkdownSmartWrapper.SmartWrapSingleFragment(t, subtype, rawBody, imagePath, caption, alt, out _);
         bool isArticleBlock = t is "text" or "image" or "callout" or "table" or "diagram-explore" or "reveal" or "link";
-        var docText = isArticleBlock
-            ? $"---\nkind: article\ntitle: \"Fragment\"\n---\n\n{wrapped}"
-            : $"---\nkind: quiz\nquizType: mixed\ntitle: \"Fragment\"\n---\n\n{wrapped}";
+        string docText;
+        if (t == "link")
+            docText = $"---\nkind: article\ntitle: \"Fragment\"\n---\n\nReference\n\n{wrapped}";
+        else if (isArticleBlock)
+            docText = $"---\nkind: article\ntitle: \"Fragment\"\n---\n\n{wrapped}";
+        else
+            docText = $"---\nkind: quiz\nquizType: mixed\ntitle: \"Fragment\"\n---\n\n{wrapped}";
         return ParseSingleSpec(docText, $"<fragment:{t}>");
     }
 
@@ -809,11 +813,16 @@ internal static partial class MarkdownSpecParser
                     }
                 }
 
+                var hint = trimmed.Equals(":::", StringComparison.Ordinal)
+                    ? "Sub-sections (':::explanation', ':::front', ':::back', ':::footnote', ':::layout') are inline dividers and do not take their own closing ':::'. Close the parent directive once with a single ':::'."
+                    : null;
+
                 return new Error(
                     "Markdown.UnexpectedContentInQuiz",
                     $"Unexpected text outside a question directive at line {i + 1} of '{sourceLabel}'. Wrap quiz items in ':::mcq', ':::flashcard', ':::fill-blank', ':::assertion-reason', ':::spot-error', ':::diff', ':::mechanism', ':::relabel', ':::case', ':::classify', ':::match', or ':::numeric'.",
                     ErrorType.Validation,
-                    Path: $"markdown:{i + 1}");
+                    Path: $"markdown:{i + 1}",
+                    Hint: hint);
             }
 
             // Standalone Markdown image: ![alt](path "caption") or ![alt](<path with spaces> "caption")
@@ -1387,11 +1396,16 @@ internal static partial class MarkdownSpecParser
                 continue;
             }
 
+            var mcqHint = trimmed.StartsWith('>')
+                ? "Use ':::explanation' instead of '> Explanation' inside ':::mcq'. Close the entire ':::mcq' block once with a single ':::'."
+                : null;
+
             return new Error(
                 "Markdown.InvalidMcq",
                 $"Unexpected line '{trimmed}' inside ':::mcq' options at directive line {openLine} of '{sourceLabel}'. Prefix options with '- [ ]' or '- [x]', or indent continuation lines.",
                 ErrorType.Validation,
-                Path: $"markdown:{openLine}");
+                Path: $"markdown:{openLine}",
+                Hint: mcqHint);
         }
 
         var promptText = string.Join('\n', promptLines).Trim();

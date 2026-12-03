@@ -96,7 +96,8 @@ public sealed record FinalizeDraftResponse(
     string? SignalPath = null,
     string? PackagePath = null,
     IReadOnlyList<string>? PackageWarnings = null,
-    DraftExportTarget ExportTarget = DraftExportTarget.WebApp);
+    DraftExportTarget ExportTarget = DraftExportTarget.WebApp,
+    string? Title = null);
 
 internal static class DraftValidationHelpers
 {
@@ -680,6 +681,8 @@ public sealed class FinalizeDraftHandler(
             }
         }
 
+        bool succeeded = false;
+        string? preservedStageBackup = null;
         try
         {
             using var tx = transactionManager.Begin();
@@ -697,11 +700,17 @@ public sealed class FinalizeDraftHandler(
                 cancellationToken);
 
             if (!scaffoldRes.IsSuccess)
-                return scaffoldRes.Error!;
+            {
+                preservedStageBackup = BackupStageBeforeRollback(stageDir);
+                return AttachStageHint(scaffoldRes.Error!, stageDir);
+            }
 
             var applied = scaffoldRes.Value.Applied;
             if (applied is null || string.IsNullOrWhiteSpace(applied.TargetId))
-                return new Error("Draft.FinalizeFailed", "Scaffold did not produce a target workspace ID.", ErrorType.Failure);
+            {
+                preservedStageBackup = BackupStageBeforeRollback(stageDir);
+                return AttachStageHint(new Error("Draft.FinalizeFailed", "Scaffold did not produce a target workspace ID.", ErrorType.Failure), stageDir);
+            }
 
             BuildWebAppResponse? webBuilt = null;
             if (buildWebApp)
@@ -721,7 +730,10 @@ public sealed class FinalizeDraftHandler(
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)
-                    return buildRes.Error!;
+                {
+                    preservedStageBackup = BackupStageBeforeRollback(stageDir);
+                    return AttachStageHint(buildRes.Error!, stageDir);
+                }
                 webBuilt = buildRes.Value;
             }
 
@@ -737,11 +749,15 @@ public sealed class FinalizeDraftHandler(
                     cancellationToken);
 
                 if (!pkgRes.IsSuccess)
-                    return pkgRes.Error!;
+                {
+                    preservedStageBackup = BackupStageBeforeRollback(stageDir);
+                    return AttachStageHint(pkgRes.Error!, stageDir);
+                }
                 pkgExported = pkgRes.Value;
             }
 
             tx.Commit();
+            succeeded = true;
 
             var lintSummary = webBuilt?.Lint
                 ?? (pkgExported is not null
@@ -760,14 +776,104 @@ public sealed class FinalizeDraftHandler(
                 SignalPath: webBuilt?.SignalPath,
                 PackagePath: pkgExported?.PackagePath,
                 PackageWarnings: pkgExported?.Warnings,
-                ExportTarget: command.ExportTarget);
+                ExportTarget: command.ExportTarget,
+                Title: normalizedDraft.Title);
         }
         finally
         {
-            if (Directory.Exists(stageDir))
+            if (succeeded)
             {
-                try { Directory.Delete(stageDir, recursive: true); } catch { }
+                if (Directory.Exists(stageDir))
+                {
+                    try { Directory.Delete(stageDir, recursive: true); } catch { }
+                }
+            }
+            else
+            {
+                RestoreStageAfterRollback(preservedStageBackup, stageDir);
+                PruneOldFailedStages(Path.GetDirectoryName(stageDir), maxKeep: 3);
             }
         }
+    }
+
+    private static string? BackupStageBeforeRollback(string stageDir)
+    {
+        if (!Directory.Exists(stageDir))
+            return null;
+
+        try
+        {
+            var tempBackup = Path.Combine(Path.GetTempPath(), $"mby_failed_stage_{Guid.NewGuid():N}");
+            CopyDirectoryRecursive(stageDir, tempBackup);
+            return tempBackup;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void RestoreStageAfterRollback(string? backupDir, string stageDir)
+    {
+        if (string.IsNullOrWhiteSpace(backupDir) || !Directory.Exists(backupDir))
+            return;
+
+        try
+        {
+            if (!Directory.Exists(stageDir))
+                CopyDirectoryRecursive(backupDir, stageDir);
+        }
+        catch { }
+        finally
+        {
+            try { Directory.Delete(backupDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
+    {
+        Directory.CreateDirectory(targetDir);
+        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(sourceDir, file);
+            var dst = Path.Combine(targetDir, rel);
+            var parent = Path.GetDirectoryName(dst);
+            if (!string.IsNullOrWhiteSpace(parent))
+                Directory.CreateDirectory(parent);
+            File.Copy(file, dst, overwrite: true);
+        }
+    }
+
+    private static Error AttachStageHint(Error err, string stageDir)
+    {
+        if (!Directory.Exists(stageDir))
+            return err;
+
+        var stageNote = $"Preserved staging files for inspection at: {stageDir}";
+        var combinedHint = string.IsNullOrWhiteSpace(err.Hint)
+            ? stageNote
+            : $"{err.Hint} {stageNote}";
+        return err with { Hint = combinedHint };
+    }
+
+    private static void PruneOldFailedStages(string? buildSrcRoot, int maxKeep)
+    {
+        if (string.IsNullOrWhiteSpace(buildSrcRoot) || !Directory.Exists(buildSrcRoot))
+            return;
+
+        try
+        {
+            var oldStages = new DirectoryInfo(buildSrcRoot)
+                .GetDirectories("stage_*", SearchOption.TopDirectoryOnly)
+                .OrderByDescending(d => d.LastWriteTimeUtc)
+                .Skip(maxKeep)
+                .ToList();
+
+            foreach (var dir in oldStages)
+            {
+                try { dir.Delete(recursive: true); } catch { }
+            }
+        }
+        catch { }
     }
 }

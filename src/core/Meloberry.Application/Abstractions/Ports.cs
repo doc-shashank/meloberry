@@ -401,15 +401,30 @@ public interface IBuildSignalWriter
 }
 
 public sealed record WorkspaceAgentBridgeWriteResult(
-    string ControlBatPath,
-    bool CliResolved,
-    string? CliPath);
+    string? ControlBatPath = null,
+    bool CliResolved = false,
+    string? CliPath = null);
 
 public interface IWorkspaceAgentBridgeWriter
 {
     string? ResolveCliExecutablePath();
 
     Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(
+        string workspaceDirectory,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record DraftSpecValidationIssue(
+    string ComponentId,
+    string SpecId,
+    string ErrorCode,
+    string Message,
+    string? Hint = null);
+
+public interface IDraftContentValidator
+{
+    Task<IReadOnlyList<DraftSpecValidationIssue>> ValidateDraftAsync(
+        WorkspaceDraft draft,
         string workspaceDirectory,
         CancellationToken cancellationToken = default);
 }
@@ -500,7 +515,10 @@ public static class EngineCapabilities
         "prime.prompt",
         "check.readiness",
         "asset.markdown",
-        "signal.draftUpdated"
+        "signal.draftUpdated",
+        "draft.batch",
+        "draft.sync",
+        "mcp.gui"
     ];
 }
 

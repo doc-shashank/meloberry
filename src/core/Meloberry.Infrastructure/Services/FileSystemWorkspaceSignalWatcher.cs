@@ -23,13 +23,14 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
     private string? _signalFilePath;
     private string? _draftFilePath;
     private string? _lastDraftHash;
+    private string? _lastSeenBuildKey;
     private bool _pendingSignalCheck;
     private bool _pendingDraftCheck;
     private bool _disposed;
 
     [ActivatorUtilitiesConstructor]
     public FileSystemWorkspaceSignalWatcher(IWorkspaceEventBus eventBus)
-        : this(eventBus, debounceMs: 120)
+        : this(eventBus, debounceMs: 45)
     {
     }
 
@@ -78,6 +79,13 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                     var fields = ParseKeyValueLines(initialSignal);
                     if (fields.TryGetValue("id", out var existingId) && !string.IsNullOrWhiteSpace(existingId))
                         RememberSignalIdLocked(existingId);
+
+                    fields.TryGetValue("event", out var initEvent);
+                    var initBuildKey = TryExtractBuildKey(
+                        fields,
+                        string.Equals(initEvent, "webapp_built", StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrWhiteSpace(initBuildKey))
+                        _lastSeenBuildKey = initBuildKey;
                 }
             }
 
@@ -85,7 +93,8 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
 
             _guiEchoSubscription = _eventBus.SubscribeDraftUpdated(evt =>
             {
-                if (!string.Equals(evt.Source, "gui", StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(evt.Source, "gui", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(evt.Source, "mcp", StringComparison.OrdinalIgnoreCase))
                     return;
 
                 lock (_gate)
@@ -162,6 +171,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         _signalFilePath = null;
         _draftFilePath = null;
         _lastDraftHash = null;
+        _lastSeenBuildKey = null;
         _pendingSignalCheck = false;
         _pendingDraftCheck = false;
         _seenSignalIds.Clear();
@@ -271,13 +281,20 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                 {
                     var currentDraftHash = draftPath is not null ? TryComputeFileHash(draftPath) : null;
 
-                    if (string.Equals(source, "gui", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(source, "gui", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(source, "mcp", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Suppress self-originated GUI signals and sync draft hash to prevent companion file echoes.
+                        // Suppress self-originated GUI/MCP signals, sync draft hash, and record any embedded build key
+                        // so subsequent external signals do not re-emit the same build.
+                        var suppressedBuildKey = TryExtractBuildKey(
+                            fields,
+                            string.Equals(eventType, "webapp_built", StringComparison.OrdinalIgnoreCase));
                         lock (_gate)
                         {
                             if (currentDraftHash is not null)
                                 _lastDraftHash = currentDraftHash;
+                            if (!string.IsNullOrWhiteSpace(suppressedBuildKey))
+                                _lastSeenBuildKey = suppressedBuildKey;
                         }
                         draftHandledBySignal = true;
                     }
@@ -304,20 +321,67 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                             TargetSpecId: string.IsNullOrWhiteSpace(specId) ? null : specId,
                             Source: string.IsNullOrWhiteSpace(source) ? "external" : source,
                             SignalPath: signalPath);
+
+                        if (fields.TryGetValue("latest_build_path", out var latestBuildPath) &&
+                            !string.IsNullOrWhiteSpace(latestBuildPath))
+                        {
+                            var buildKey = TryExtractBuildKey(fields, isWebAppBuiltEvent: false);
+                            bool shouldPublishBuild = false;
+                            if (!string.IsNullOrWhiteSpace(buildKey))
+                            {
+                                lock (_gate)
+                                {
+                                    if (!string.Equals(_lastSeenBuildKey, buildKey, StringComparison.Ordinal))
+                                    {
+                                        _lastSeenBuildKey = buildKey;
+                                        shouldPublishBuild = true;
+                                    }
+                                }
+                            }
+
+                            if (shouldPublishBuild)
+                            {
+                                fields.TryGetValue("latest_build_workspace_id", out var latestWsId);
+                                fields.TryGetValue("latest_build_title", out var latestTitle);
+                                webAppToPublish = new WebAppBuiltEvent(
+                                    WorkspaceId: latestWsId ?? string.Empty,
+                                    StorageDirectory: watchedDir,
+                                    WebOutputDirectory: latestBuildPath,
+                                    Title: string.IsNullOrWhiteSpace(latestTitle) ? (latestWsId ?? "WebApp") : latestTitle,
+                                    SignalPath: signalPath,
+                                    Source: string.IsNullOrWhiteSpace(source) ? "external" : source);
+                            }
+                        }
                     }
                     else if (string.Equals(eventType, "webapp_built", StringComparison.OrdinalIgnoreCase))
                     {
-                        fields.TryGetValue("workspace_id", out var wsId);
-                        fields.TryGetValue("path", out var webPath);
-                        fields.TryGetValue("title", out var title);
+                        var buildKey = TryExtractBuildKey(fields, isWebAppBuiltEvent: true);
+                        bool shouldPublishBuild = true;
+                        if (!string.IsNullOrWhiteSpace(buildKey))
+                        {
+                            lock (_gate)
+                            {
+                                if (string.Equals(_lastSeenBuildKey, buildKey, StringComparison.Ordinal))
+                                    shouldPublishBuild = false;
+                                else
+                                    _lastSeenBuildKey = buildKey;
+                            }
+                        }
 
-                        webAppToPublish = new WebAppBuiltEvent(
-                            WorkspaceId: wsId ?? string.Empty,
-                            StorageDirectory: watchedDir,
-                            WebOutputDirectory: webPath ?? string.Empty,
-                            Title: string.IsNullOrWhiteSpace(title) ? (wsId ?? "WebApp") : title,
-                            SignalPath: signalPath,
-                            Source: string.IsNullOrWhiteSpace(source) ? "external" : source);
+                        if (shouldPublishBuild)
+                        {
+                            fields.TryGetValue("workspace_id", out var wsId);
+                            fields.TryGetValue("path", out var webPath);
+                            fields.TryGetValue("title", out var title);
+
+                            webAppToPublish = new WebAppBuiltEvent(
+                                WorkspaceId: wsId ?? string.Empty,
+                                StorageDirectory: watchedDir,
+                                WebOutputDirectory: webPath ?? string.Empty,
+                                Title: string.IsNullOrWhiteSpace(title) ? (wsId ?? "WebApp") : title,
+                                SignalPath: signalPath,
+                                Source: string.IsNullOrWhiteSpace(source) ? "external" : source);
+                        }
                     }
                 }
             }
@@ -371,6 +435,24 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         }
 
         return true;
+    }
+
+    private static string? TryExtractBuildKey(IReadOnlyDictionary<string, string> fields, bool isWebAppBuiltEvent)
+    {
+        if (isWebAppBuiltEvent)
+        {
+            if (fields.TryGetValue("id", out var id) && !string.IsNullOrWhiteSpace(id))
+                return id;
+            if (fields.TryGetValue("timestamp", out var ts) && !string.IsNullOrWhiteSpace(ts))
+                return ts;
+            return null;
+        }
+
+        if (fields.TryGetValue("latest_build_id", out var buildId) && !string.IsNullOrWhiteSpace(buildId))
+            return buildId;
+        if (fields.TryGetValue("latest_build_timestamp", out var buildTs) && !string.IsNullOrWhiteSpace(buildTs))
+            return buildTs;
+        return null;
     }
 
     private static Dictionary<string, string> ParseKeyValueLines(string raw)

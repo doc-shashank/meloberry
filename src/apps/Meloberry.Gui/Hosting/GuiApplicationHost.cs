@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
+using Meloberry.Gui.Mcp;
 using Meloberry.Gui.Windowing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,6 +24,8 @@ public static class GuiApplicationHost
             opts.InitialWorkspaceDirectory = parsed.WorkspaceDirectory;
             opts.BorderlessChrome = parsed.BorderlessChrome;
             opts.AutoInstallMelomgRuntime = false;
+            opts.EnableMcpServer = parsed.EnableMcp;
+            opts.McpPort = parsed.McpPort;
         });
 
         services.AddSingleton<IShellWindowBridge>(window);
@@ -41,6 +44,8 @@ public static class GuiApplicationHost
             var serverStore = provider.GetRequiredService<LocalServerSessionStore>();
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
+            var mcpServer = provider.GetRequiredService<GuiMcpHttpServer>();
+            try { mcpServer.Start(); } catch { }
 
             window.Resized += (width, height) => webViewHost.Resize(width, height, window.GetWebViewInset());
             window.MaximizedStateChanged += maximized => webViewHost.PostEvent("shell.window.stateChanged", new { maximized });
@@ -121,6 +126,7 @@ public static class GuiApplicationHost
             SynchronizationContext.SetSynchronizationContext(null);
 
             signalWatcher.Stop();
+            mcpServer.Dispose();
             viewerSessions.CloseAsync().GetAwaiter().GetResult();
             serverStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
             webViewHost.Dispose();
@@ -182,7 +188,9 @@ public static class GuiApplicationHost
         string? AppDataDirectory,
         string? WorkspaceDirectory,
         bool BorderlessChrome,
-        string? SmokeReportPath);
+        string? SmokeReportPath,
+        bool EnableMcp,
+        int McpPort);
 
     private static ParsedGuiArgs ParseArgs(string[] args)
     {
@@ -190,6 +198,8 @@ public static class GuiApplicationHost
         string? workspace = null;
         bool borderless = true;
         string? smokeReport = null;
+        bool enableMcp = true;
+        int? mcpPort = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -201,6 +211,18 @@ public static class GuiApplicationHost
             else if (token.Equals("--native-frame", StringComparison.OrdinalIgnoreCase))
             {
                 borderless = false;
+            }
+            else if (token.Equals("--no-mcp", StringComparison.OrdinalIgnoreCase))
+            {
+                enableMcp = false;
+            }
+            else if (token.Equals("--mcp-port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                if (int.TryParse(args[++i], out int p) && p >= 0 && p <= 65535) mcpPort = p;
+            }
+            else if (token.StartsWith("--mcp-port=", StringComparison.OrdinalIgnoreCase))
+            {
+                if (int.TryParse(token["--mcp-port=".Length..], out int p) && p >= 0 && p <= 65535) mcpPort = p;
             }
             else if (token.Equals("--app-data", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
@@ -228,6 +250,7 @@ public static class GuiApplicationHost
             }
         }
 
-        return new ParsedGuiArgs(appData, workspace, borderless, smokeReport);
+        int resolvedMcpPort = mcpPort ?? (!string.IsNullOrWhiteSpace(smokeReport) ? 0 : 47821);
+        return new ParsedGuiArgs(appData, workspace, borderless, smokeReport, enableMcp, resolvedMcpPort);
     }
 }

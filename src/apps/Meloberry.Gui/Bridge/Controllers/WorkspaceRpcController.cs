@@ -6,6 +6,7 @@ using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Json;
 using Meloberry.Application.UseCases.Quizzes;
 using Meloberry.Domain.Common;
+using Meloberry.Gui.Mcp;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -25,7 +26,8 @@ public sealed class WorkspaceRpcController(
     GetSchemaHandler getSchemaHandler,
     GetPrimeGuideHandler getPrimeGuideHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
-    IWorkspaceSignalWatcher? signalWatcher = null) : IRpcController
+    IWorkspaceSignalWatcher? signalWatcher = null,
+    IMcpServerStatusProvider? mcpServer = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -233,7 +235,8 @@ public sealed class WorkspaceRpcController(
                     InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
                     Mode: RpcParams.GetString(parameters, "mode"),
                     WrapperShim: RpcParams.GetBool(parameters, "wrapperShim"),
-                    PlainText: RpcParams.GetBool(parameters, "plainText"));
+                    PlainText: RpcParams.GetBool(parameters, "plainText"),
+                    McpEndpointUrl: mcpServer?.EndpointUrl);
                 return RpcParams.Box(await getPrimeGuideHandler.HandleAsync(query, cancellationToken));
             }
 
@@ -271,15 +274,16 @@ public sealed class WorkspaceRpcController(
                     "standalonequiz" or "standalone-quiz" or "standalone_quiz" or "quiz" => "quiz",
                     _ => "session"
                 };
-                var cliPrefix = RpcParams.GetString(parameters, "cliPrefix") ?? ".\\mby-pc.bat";
+                var cliPrefix = RpcParams.GetString(parameters, "cliPrefix") ?? "mby";
                 var fallback = await getPrimeGuideHandler.HandleAsync(
                     new GetPrimeGuideQuery(
                         Container: containerWire,
                         Format: "agents-md",
                         CliPrefix: cliPrefix,
                         WorkspacePath: wsDir,
-                        WrapperShim: true,
-                        ExtraSections: [ActivateWorkspaceHandler.BuildLiveGuiControlSection(cliPrefix, containerWire)]),
+                        WrapperShim: false,
+                        ExtraSections: [ActivateWorkspaceHandler.BuildLiveGuiControlSection(cliPrefix, containerWire, mcpServer?.EndpointUrl)],
+                        McpEndpointUrl: mcpServer?.EndpointUrl),
                     cancellationToken);
                 if (!fallback.IsSuccess) return fallback.Error!;
 
