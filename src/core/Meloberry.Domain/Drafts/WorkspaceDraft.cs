@@ -338,6 +338,33 @@ public sealed class WorkspaceDraft
         return new DraftMutationOutcome("patch-meta", summary, null, null, ToSnapshot());
     }
 
+    public DraftMutationOutcome ReplaceFrom(WorkspaceDraft source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        Container = source.Container;
+        Title = source.Title;
+        Description = source.Description;
+        WorkflowMode = source.WorkflowMode;
+        AuthoringFormat = source.AuthoringFormat;
+        WorkingDirectory = source.WorkingDirectory;
+        SourceText = source.SourceText;
+        UseMelomgForPdfs = source.UseMelomgForPdfs;
+        AllowPlaceholdersOnFinalize = source.AllowPlaceholdersOnFinalize;
+        AgentsMdExists = source.AgentsMdExists;
+
+        _attachments.Clear();
+        _attachments.AddRange(source._attachments);
+
+        _copiedFolders.Clear();
+        _copiedFolders.AddRange(source._copiedFolders);
+
+        _components.Clear();
+        _components.AddRange(source._components);
+
+        return new DraftMutationOutcome("replace", "Replaced workspace draft.", null, null, ToSnapshot());
+    }
+
     public Result<DraftMutationOutcome> RenameComponent(string componentId, string newTitle)
     {
         var idx = FindComponentIndex(componentId);

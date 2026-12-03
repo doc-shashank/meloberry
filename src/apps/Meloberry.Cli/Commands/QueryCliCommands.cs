@@ -296,12 +296,14 @@ public sealed class CheckCliCommand : CliCommand
         private static string FormatReadiness(DraftReadinessReport report)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"Readiness: {(report.IsReady ? "READY" : "INCOMPLETE")} ({report.FilledSpecs}/{report.TotalSpecs} filled, {report.MissingSpecs} missing)");
+            sb.AppendLine($"Readiness: {(report.IsReady ? "READY" : "INCOMPLETE")} ({report.FilledSpecs}/{report.TotalSpecs} filled, {report.MissingSpecs} missing, {report.InvalidSpecs} invalid)");
             foreach (var comp in report.Components)
             {
                 sb.AppendLine($"  {comp.Title} [{comp.ComponentId}]: {comp.FilledSpecs}/{comp.TotalSpecs} {(comp.IsReady ? "ready" : "incomplete")}");
                 foreach (var spec in comp.Specs.Where(s => !s.IsFilled))
                     sb.AppendLine($"    - missing {spec.SpecId} ({spec.Topic}): {spec.Reason}");
+                foreach (var spec in comp.Specs.Where(s => s.IsFilled && !s.IsValid))
+                    sb.AppendLine($"    - [INVALID] {spec.SpecId} ({spec.Topic}) [{spec.ValidationErrorCode}]: {spec.Reason}");
             }
             return sb.ToString().TrimEnd();
         }

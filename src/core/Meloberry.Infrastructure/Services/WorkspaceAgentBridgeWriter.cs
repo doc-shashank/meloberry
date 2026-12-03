@@ -68,42 +68,31 @@ public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOp
         return null;
     }
 
-    public async Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(
+    public Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(
         string workspaceDirectory,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(workspaceDirectory))
-            return new Error("Workspace.InvalidDirectory", "Workspace directory cannot be empty.", ErrorType.Validation);
+            return Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Failure(
+                new Error("Workspace.InvalidDirectory", "Workspace directory cannot be empty.", ErrorType.Validation)));
 
-        string fullWs;
         try
         {
-            fullWs = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceDirectory.Trim()));
+            var fullWs = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceDirectory.Trim()));
             Directory.CreateDirectory(fullWs);
         }
         catch (Exception ex)
         {
-            return new Error("Workspace.InvalidDirectory", $"Invalid workspace directory '{workspaceDirectory}': {ex.Message}", ErrorType.Validation);
+            return Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Failure(
+                new Error("Workspace.InvalidDirectory", $"Invalid workspace directory '{workspaceDirectory}': {ex.Message}", ErrorType.Validation)));
         }
 
         var resolvedCli = ResolveCliExecutablePath();
-        var batPath = Path.Combine(fullWs, ControlBatFileName);
-        var script = RenderControlBatchScript(resolvedCli);
-
-        var tempPath = $"{batPath}.{Guid.NewGuid():N}.tmp";
-        await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-        await using (var writer = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
-        {
-            await writer.WriteAsync(script);
-            await writer.FlushAsync(cancellationToken);
-            await fs.FlushAsync(cancellationToken);
-        }
-
-        File.Move(tempPath, batPath, overwrite: true);
-        return new WorkspaceAgentBridgeWriteResult(
-            ControlBatPath: batPath,
-            CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
-            CliPath: resolvedCli);
+        return Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(
+            new WorkspaceAgentBridgeWriteResult(
+                ControlBatPath: null,
+                CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
+                CliPath: resolvedCli)));
     }
 
     public static string RenderControlBatchScript(string? resolvedCliPath)

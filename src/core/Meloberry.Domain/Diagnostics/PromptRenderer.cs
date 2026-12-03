@@ -11,7 +11,8 @@ public sealed record PromptRenderInput(
     DraftReadinessReport Readiness,
     string CliPrefix = "mby",
     bool UsesWrapperShim = false,
-    DraftWorkflowMode? ModeOverride = null);
+    DraftWorkflowMode? ModeOverride = null,
+    string? McpEndpointUrl = null);
 
 public sealed record PromptRenderResult(
     string Markdown,
@@ -45,7 +46,7 @@ public static partial class PromptRenderer
         var markdown = mode switch
         {
             DraftWorkflowMode.Direct => RenderDirect(draft, input.Readiness, cmd),
-            DraftWorkflowMode.LiveAgent => RenderLiveAgent(draft, input.Readiness, cmd, input.UsesWrapperShim),
+            DraftWorkflowMode.LiveAgent => RenderLiveAgent(draft, input.Readiness, cmd, input.McpEndpointUrl),
             _ => RenderClassicPrompt(draft, cmd)
         };
 
@@ -126,37 +127,49 @@ public static partial class PromptRenderer
         return sb.ToString().TrimEnd() + "\n";
     }
 
-    private static string RenderLiveAgent(WorkspaceDraftSnapshot draft, DraftReadinessReport readiness, string cmd, bool usesWrapperShim)
+    private static string RenderLiveAgent(WorkspaceDraftSnapshot draft, DraftReadinessReport readiness, string cmd, string? mcpEndpointUrl)
     {
         var sb = new StringBuilder();
         var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
+        var mcpUrl = string.IsNullOrWhiteSpace(mcpEndpointUrl) ? "http://127.0.0.1:47821/mcp" : mcpEndpointUrl.Trim();
 
-        sb.AppendLine($"# Live Agent Task — {title}");
+        sb.AppendLine($"# Meloberry Live Agent Task — {title}");
         sb.AppendLine();
+        sb.AppendLine("You are an expert medical/STEM educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.");
+        sb.AppendLine();
+        sb.AppendLine("## Workspace Context");
         sb.AppendLine($"- **Container**: {FormatContainer(draft.Container)}");
         if (!string.IsNullOrWhiteSpace(draft.Description))
             sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
-        sb.AppendLine($"- **Current Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing)");
+        sb.AppendLine($"- **Meloberry MCP Endpoint**: `{mcpUrl}`");
+        sb.AppendLine($"- **Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing, {readiness.InvalidSpecs} invalid)");
         sb.AppendLine();
 
-        if (draft.AgentsMdExists)
-        {
-            sb.AppendLine("> **Workspace Contract Ready:** `./AGENTS.md` already contains exact CLI prefixes and topic schemas. Follow `./AGENTS.md` directly without redundant `prime` or `spec` calls.");
-            sb.AppendLine();
-        }
+        AppendQualityAndStructureRules(sb, draft);
 
-        sb.AppendLine("## Live Control Protocol");
+        sb.AppendLine("## One-Shot Execution Workflow (Meloberry MCP)");
         sb.AppendLine();
-        if (usesWrapperShim)
-        {
-            sb.AppendLine("- Drive the active draft through the workspace shim (`./mby-pc.bat`) or native `draft` commands so the desktop UI stays synchronized in real time.");
-        }
-        sb.AppendLine($"- Inspect live draft: `{cmd} draft get --json`");
-        sb.AppendLine($"- Check build readiness: `{cmd} check --readiness --json`");
-        sb.AppendLine($"- Add or update spec content (pipe Markdown via stdin): `{cmd} draft spec set-content <compId> <specId> --raw - --signal --json`");
-        sb.AppendLine($"- Finalize & verify WebApp: `{cmd} draft finalize --all-themes --verify --signal --json`");
+        sb.AppendLine("Do **NOT** call mutations one card at a time just to animate the UI. Author one complete batch plan and let `meloberry_apply_plan` validate upfront and animate the GUI smoothly.");
+        sb.AppendLine();
+        sb.AppendLine("1. **Inspect workspace**: Call `meloberry_get_workspace` to verify active component/spec IDs and attached files.");
+        sb.AppendLine("2. **Extract PDF figures (if needed)**: Call `meloberry_pdf_index` -> `meloberry_pdf_extract` (and `meloberry_pdf_masks` for `relabel`/`diagram-explore`).");
+        sb.AppendLine("3. **Verify topic syntax**: Call `meloberry_get_topic_syntax` for any topic you are unsure about (or read `./AGENTS.md`).");
+        sb.AppendLine("4. **Apply one-shot plan**: Call `meloberry_apply_plan` once with all component/spec mutations and complete fenced Markdown:");
+        sb.AppendLine("```json");
+        sb.AppendLine("{");
+        sb.AppendLine("  \"steps\": [");
+        sb.AppendLine("    { \"op\": \"patch-meta\", \"title\": \"Module Title\" },");
+        sb.AppendLine("    { \"op\": \"add-comp\", \"kind\": \"quiz\", \"title\": \"Concept Check\" },");
+        sb.AppendLine("    { \"op\": \"add-spec\", \"componentId\": \"$prev.compId\", \"topic\": \"mcq\", \"rawMarkdown\": \":::mcq\\nStem?\\n- [x] Correct\\n- [ ] Distractor\\n:::explanation\\nRationale.\\n:::\" }");
+        sb.AppendLine("  ]");
+        sb.AppendLine("}");
+        sb.AppendLine("```");
+        sb.AppendLine("5. **Verify readiness**: Call `meloberry_check_readiness` (confirm `isReady: true` and `invalidSpecs: 0`).");
+        sb.AppendLine("6. **Finalize & verify**: Call `meloberry_finalize` (`includeAllThemes: true`, `verify: true`).");
+        sb.AppendLine();
+        sb.AppendLine($"_Non-MCP CLI fallback: write `./draft-plan.json` and run `{cmd} draft batch ./draft-plan.json --json` -> `{cmd} check --readiness --json` -> `{cmd} draft finalize --all-themes --verify --json`._");
         sb.AppendLine();
 
         AppendSourceMaterial(sb, draft, includeMelomgHint: draft.UseMelomgForPdfs);
@@ -172,6 +185,9 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"# Author Meloberry Study Module — {title}");
         sb.AppendLine();
+        sb.AppendLine("You are an expert medical/STEM educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.");
+        sb.AppendLine();
+        sb.AppendLine("## Workspace Context");
         sb.AppendLine($"- **Target Container**: {FormatContainer(draft.Container)}");
         sb.AppendLine($"- **Authoring Format**: {FormatAuthoring(draft.AuthoringFormat)}");
         if (!string.IsNullOrWhiteSpace(draft.Description))
@@ -182,10 +198,11 @@ public static partial class PromptRenderer
 
         if (draft.AgentsMdExists)
         {
-            sb.AppendLine("> **AGENTS.md Detected:** Read `./AGENTS.md` in this workspace for full CLI syntax and exact topic schemas instead of running exploratory `prime` or `spec` commands.");
+            sb.AppendLine("> **AGENTS.md Ready:** Read `./AGENTS.md` in this workspace for exact CLI syntax and finalizable topic templates.");
             sb.AppendLine();
         }
 
+        AppendQualityAndStructureRules(sb, draft);
         AppendSourceMaterial(sb, draft, includeMelomgHint: draft.UseMelomgForPdfs);
         AppendComponentBlueprint(sb, draft);
 
@@ -196,13 +213,34 @@ public static partial class PromptRenderer
             _ => "./study_src/"
         };
 
-        sb.AppendLine("## Build & Verification Commands");
+        sb.AppendLine("## Build, Sync & Verification Commands");
         sb.AppendLine();
         sb.AppendLine("```bash");
-        sb.AppendLine($"{cmd} build {sourceTarget} -o ./dist_web --all-themes --verify --signal --json");
+        sb.AppendLine($"{cmd} build {sourceTarget} -o ./dist_web --all-themes --verify --sync-draft --signal --json");
         sb.AppendLine("```");
 
         return sb.ToString().TrimEnd() + "\n";
+    }
+
+    private static void AppendQualityAndStructureRules(StringBuilder sb, WorkspaceDraftSnapshot draft)
+    {
+        var rehydrated = WorkspaceDraft.Rehydrate(draft);
+        var active = rehydrated.ResolveActiveComponents();
+        bool hasExplicitSpecs = active.Any(c => c.OrderedItems is { Count: > 0 } || c.Selections.Any(s => s.Enabled));
+
+        sb.AppendLine("## Authoring & Structure Rules");
+        sb.AppendLine();
+        if (hasExplicitSpecs)
+        {
+            sb.AppendLine("- **Structure Rule**: The target components and spec IDs below are already configured — fill those exact IDs/subtypes (and add extra specs only if needed to cover the material).");
+        }
+        else
+        {
+            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — design a complete, logical curriculum fitting `{FormatContainer(draft.Container)}` using well-structured articles and active-recall quizzes.");
+        }
+        sb.AppendLine("- **Markdown Fence Rules**: Wrap each block/question in `:::<topic>{attrs}` ... `:::`. Sub-sections (`:::explanation`, `:::front`, `:::back`, `:::footnote`, `:::layout`) are inline dividers closed once by a single trailing `:::`. Never use `> Explanation:` inside `:::mcq`.");
+        sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (`assets/...`).");
+        sb.AppendLine();
     }
 
     private static void AppendSourceMaterial(StringBuilder sb, WorkspaceDraftSnapshot draft, bool includeMelomgHint)

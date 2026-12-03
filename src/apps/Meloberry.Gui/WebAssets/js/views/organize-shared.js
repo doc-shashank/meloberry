@@ -631,7 +631,7 @@ export function renderOrganizeView(hostEl, options = {}) {
 
         <div class="org-comp-body">
           <div class="org-spec-list" data-spec-list="${esc(comp.id)}">
-            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via <code>mby-pc.bat</code>.</div>` : ""}
+            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via Meloberry MCP.</div>` : ""}
             ${specs.map((spec) => renderSpecTile(comp.id, spec, pulseIds)).join("")}
           </div>
 
@@ -1533,13 +1533,13 @@ export function renderFinalizeView(hostEl, options = {}) {
         container,
         format: "prompt",
         mode: aiMode === "live" ? "liveAgent" : "classicPrompt",
-        cliPrefix: aiMode === "live" ? ".\\mby-pc.bat" : "mby",
+        cliPrefix: "mby",
         workspacePath: appState.activeWorkspaceDir || undefined,
-        wrapperShim: aiMode === "live",
-        plainText: true
+        wrapperShim: false,
+        plainText: false
       });
       if (disposed || reqId !== aiReqId) return;
-      aiPreviewText = res?.plainText || res?.guide || JSON.stringify(res, null, 2);
+      aiPreviewText = res?.guide || res?.plainText || JSON.stringify(res, null, 2);
     } catch (err) {
       if (disposed || reqId !== aiReqId) return;
       aiPreviewText = "";
@@ -1562,11 +1562,15 @@ export function renderFinalizeView(hostEl, options = {}) {
     const total = readiness.totalSpecs ?? 0;
     const filled = readiness.filledSpecs ?? 0;
     const missing = readiness.missingSpecs ?? 0;
+    const invalid = readiness.invalidSpecs ?? 0;
     if (total === 0) {
       return `<span class="pill pill-warn">No specs defined</span>`;
     }
-    if (readiness.isReady && missing === 0) {
+    if (readiness.isReady && missing === 0 && invalid === 0) {
       return `<span class="pill pill-ok">Ready &middot; ${filled}/${total} filled</span>`;
+    }
+    if (invalid > 0) {
+      return `<span class="pill pill-err">${invalid} invalid &middot; ${missing} missing &middot; ${filled}/${total} filled</span>`;
     }
     return `<span class="pill pill-warn">${missing} missing &middot; ${filled}/${total} filled</span>`;
   };
@@ -1605,13 +1609,18 @@ export function renderFinalizeView(hostEl, options = {}) {
               const def = getTopicDefinition(spec.topic);
               const label = def?.displayName || spec.topic;
               const filled = Boolean(spec.isFilled);
+              const valid = spec.isValid !== false;
+              const pillCls = !filled ? "pill-warn" : (valid ? "pill-ok" : "pill-err");
+              const pillText = !filled
+                ? esc(spec.reason || "Empty")
+                : (valid ? "Filled" : esc(spec.reason || spec.validationErrorCode || "Invalid"));
               return `
                 <div class="readiness-spec-row ${filled ? "" : "is-empty"}">
                   <div class="row gap-6 wrap">
                     <span>${esc(label)} #${spec.instanceNumber ?? 1}</span>
                     ${spec.subtype ? `<span class="muted">(${esc(spec.subtype)})</span>` : ""}
                   </div>
-                  <span class="pill ${filled ? "pill-ok" : "pill-warn"}">${filled ? "Filled" : esc(spec.reason || "Empty")}</span>
+                  <span class="pill ${pillCls}">${pillText}</span>
                 </div>
               `;
             }).join("")}
@@ -1748,7 +1757,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           <section class="card review-actions-bar">
             <div class="row gap-8 wrap">
               <div class="segmented segmented-inline">
-                <button class="seg-btn ${aiMode === "live" ? "active" : ""}" type="button" data-ai-mode="live">Live Agent (mby-pc.bat)</button>
+                <button class="seg-btn ${aiMode === "live" ? "active" : ""}" type="button" data-ai-mode="live">Live Agent (MCP)</button>
                 <button class="seg-btn ${aiMode === "oneshot" ? "active" : ""}" type="button" data-ai-mode="oneshot">One-Shot Prompt</button>
               </div>
               <button class="btn btn-h30 btn-ghost" type="button" id="fin-ai-refresh" ${aiBusy ? "disabled" : ""}>
@@ -1764,7 +1773,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           <section class="card preview-card review-preview-card">
             <div class="live-handoff-banner">
               ${aiMode === "live"
-                ? `<strong>Live Sync:</strong> AI agents running <code>.\\mby-pc.bat</code> in your workspace update the Organize board automatically in real time.`
+                ? `<strong>Live Sync (MCP):</strong> AI agents connected to the Meloberry GUI MCP server update the Organize board automatically in real time.`
                 : `<strong>One-Shot Prompt:</strong> Copy or save this self-contained classic <code>mby</code> prompt to paste into any AI chat or CLI session.`}
             </div>
             <pre class="prompt-preview review-preview-box">${esc(aiPreviewText || (aiBusy ? "Generating AI handoff prompt..." : "Click Refresh Prompt to generate the AI handoff instructions."))}</pre>
@@ -1905,10 +1914,10 @@ export function renderFinalizeView(hostEl, options = {}) {
           container: appState.draft?.container || "session",
           format: "prompt",
           mode: aiMode === "live" ? "liveAgent" : "classicPrompt",
-          cliPrefix: aiMode === "live" ? ".\\mby-pc.bat" : "mby",
+          cliPrefix: "mby",
           workspacePath: appState.activeWorkspaceDir || undefined,
           outputFilePath: appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\HANDOFF.md` : "HANDOFF.md",
-          wrapperShim: aiMode === "live",
+          wrapperShim: false,
           plainText: false
         });
         toast(`Saved ${saved?.writtenPath || "HANDOFF.md"}.`, "ok");

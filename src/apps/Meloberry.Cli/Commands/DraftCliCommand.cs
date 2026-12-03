@@ -1,6 +1,9 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Cli.Abstractions;
+using Meloberry.Domain.Common;
 using Meloberry.Domain.Drafts;
 using Meloberry.Domain.Scaffolding;
 
@@ -10,25 +13,34 @@ public sealed class DraftCliCommand : CliCommand
 {
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "verify", "static-only", "signal", "clear"
+        "placeholders", "all-themes", "verify", "static-only", "signal", "clear", "no-pace", "no-validate"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "workspace", "title", "desc", "container", "format", "authoring-format", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
-        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir"
+        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir", "pace-ms"
+    };
+
+    private static readonly JsonSerializerOptions BatchJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     public DraftCliCommand()
         : base(new CommandDescriptor(
             Verb: "draft",
-            Usage: "draft <get|replace|patch|comp|spec|finalize> [args...] [--workspace dir] [--signal]",
+            Usage: "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir] [--signal]",
             Description: "Manages the workspace study draft (.meloberry/draft.json) and atomically finalizes it into a compiled WebApp.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
+            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'batch <file|->', 'sync <src|wsId>', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
             OptionsHelp:
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
@@ -73,7 +85,9 @@ public sealed class DraftCliCommand : CliCommand
         GetDraftHandler getHandler,
         ReplaceDraftHandler replaceHandler,
         MutateDraftHandler mutateHandler,
-        FinalizeDraftHandler finalizeHandler) : ICommandHandler
+        FinalizeDraftHandler finalizeHandler,
+        BatchDraftMutationsHandler batchHandler,
+        SyncDraftFromSourceHandler syncHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -119,6 +133,22 @@ public sealed class DraftCliCommand : CliCommand
                 case "spec":
                     return await HandleSpecAsync(context, workspace, emitSignal, signalDir, source);
 
+                case "batch":
+                    return await HandleBatchAsync(context, workspace, emitSignal, signalDir, source);
+
+                case "sync":
+                {
+                    if (context.PositionalArgs.Count != 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <src|wsId> [--workspace dir] [--signal]", context.GlobalOptions.Json);
+
+                    return await CliCommandHelpers.FinishAsync(
+                        context,
+                        syncHandler.HandleAsync(
+                            new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source),
+                            context.CancellationToken),
+                        FormatGetDraft);
+                }
+
                 case "finalize":
                 {
                     if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
@@ -146,9 +176,80 @@ public sealed class DraftCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown draft subcommand '{sub}'. Use 'get', 'replace', 'patch', 'comp', 'spec', or 'finalize'.",
+                        $"Unknown draft subcommand '{sub}'. Use 'get', 'replace', 'patch', 'comp', 'spec', 'batch', 'sync', or 'finalize'.",
                         context.GlobalOptions.Json);
             }
+        }
+
+        private async Task<int> HandleBatchAsync(
+            CliInvocationContext context,
+            string? workspace,
+            bool emitSignal,
+            string? signalDir,
+            string? source)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft batch <file|-> [--pace-ms <0..2000>] [--no-pace] [--no-validate] [--workspace dir] [--signal]", context.GlobalOptions.Json);
+
+            var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
+            if (errExit is not null) return errExit.Value;
+
+            string rawJson = inlineJson ?? await File.ReadAllTextAsync(filePath!, context.CancellationToken);
+            rawJson = rawJson.TrimStart('\uFEFF');
+            if (string.IsNullOrWhiteSpace(rawJson))
+                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", "Batch plan JSON cannot be empty.", context.GlobalOptions.Json);
+
+            IReadOnlyList<DraftBatchStep>? steps = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(rawJson, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(rawJson, BatchJsonOptions);
+                }
+                else if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("steps", out var stepsEl))
+                {
+                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(stepsEl.GetRawText(), BatchJsonOptions);
+                }
+                else
+                {
+                    return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", "Batch JSON must be an array of steps or an object with a 'steps' array.", context.GlobalOptions.Json);
+                }
+            }
+            catch (JsonException ex)
+            {
+                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch JSON: {ex.Message}", context.GlobalOptions.Json);
+            }
+
+            int paceMs = 0;
+            if (!context.HasFlag("no-pace"))
+            {
+                var rawPace = context.GetOptionValue("pace-ms");
+                if (!string.IsNullOrWhiteSpace(rawPace))
+                {
+                    if (!int.TryParse(rawPace, out paceMs) || paceMs < 0 || paceMs > 2000)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--pace-ms' must be an integer between 0 and 2000.", context.GlobalOptions.Json);
+                }
+                else if (emitSignal)
+                {
+                    paceMs = 180;
+                }
+            }
+
+            var cmd = new BatchDraftMutationsCommand(
+                WorkspacePath: workspace,
+                Steps: steps ?? [],
+                PaceMs: paceMs,
+                EmitSignal: emitSignal,
+                SignalDirectory: signalDir,
+                Source: source,
+                ValidateContent: !context.HasFlag("no-validate"),
+                PublishBusEvents: true);
+
+            return await CliCommandHelpers.FinishAsync(
+                context,
+                batchHandler.HandleAsync(cmd, context.CancellationToken),
+                r => $"Applied {r.StepsApplied} batch step(s). Readiness: {(r.Readiness.IsReady ? "READY" : "INCOMPLETE")}");
         }
 
         private async Task<int> HandlePatchAsync(
@@ -221,10 +322,7 @@ public sealed class DraftCliCommand : CliCommand
                 SignalDirectory: signalDir,
                 Source: source);
 
-            return await CliCommandHelpers.FinishAsync(
-                context,
-                mutateHandler.HandleAsync(cmd, context.CancellationToken),
-                r => r.Summary);
+            return await FinishMutateAsync(context, mutateHandler.HandleAsync(cmd, context.CancellationToken));
         }
 
         private async Task<int> HandleCompAsync(
@@ -249,12 +347,11 @@ public sealed class DraftCliCommand : CliCommand
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid component kind '{context.PositionalArgs[2]}'. Use 'article' or 'quiz'.", context.GlobalOptions.Json);
 
                     var title = context.GetOptionValue("title") ?? (context.PositionalArgs.Count >= 4 ? context.PositionalArgs[3] : null);
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("add-comp", workspace, Title: title, ComponentKind: kind, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "rename":
@@ -267,12 +364,11 @@ public sealed class DraftCliCommand : CliCommand
                     if (string.IsNullOrWhiteSpace(title))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Component rename requires a non-empty title (positional arg or --title).", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("rename-comp", workspace, Title: title, ComponentId: compId, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "rm":
@@ -280,12 +376,11 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count != 3)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp rm <compId>", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("rm-comp", workspace, ComponentId: context.PositionalArgs[2], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "move":
@@ -293,12 +388,11 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count != 4 || !int.TryParse(context.PositionalArgs[3], out int targetIdx))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp move <compId> <0-based-index>", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("move-comp", workspace, ComponentId: context.PositionalArgs[2], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 default:
@@ -338,7 +432,7 @@ public sealed class DraftCliCommand : CliCommand
                     var hasModes = context.NamedOptions.ContainsKey("modes");
                     var modes = hasModes ? ParseModes(context.GetOptionValues("modes")) : null;
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
@@ -362,8 +456,7 @@ public sealed class DraftCliCommand : CliCommand
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "update":
@@ -374,7 +467,7 @@ public sealed class DraftCliCommand : CliCommand
                     var hasModes = context.NamedOptions.ContainsKey("modes");
                     var modes = hasModes ? ParseModes(context.GetOptionValues("modes")) : null;
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
@@ -391,8 +484,7 @@ public sealed class DraftCliCommand : CliCommand
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "rm":
@@ -400,12 +492,11 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count != 4)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec rm <compId> <specId>", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("rm-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "move":
@@ -413,12 +504,11 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count != 5 || !int.TryParse(context.PositionalArgs[4], out int targetIdx))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec move <compId> <specId> <0-based-index>", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("move-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "clone":
@@ -426,12 +516,11 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count != 4)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec clone <compId> <specId>", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand("clone-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "move-to":
@@ -447,7 +536,7 @@ public sealed class DraftCliCommand : CliCommand
                         targetIdx = parsed;
                     }
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
@@ -460,8 +549,7 @@ public sealed class DraftCliCommand : CliCommand
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 case "set-content":
@@ -474,7 +562,7 @@ public sealed class DraftCliCommand : CliCommand
                     if (!contentMode.HasValue)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify --clear, --raw <text|->, --file <path>, or --image <path>.", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
+                    return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
@@ -491,8 +579,7 @@ public sealed class DraftCliCommand : CliCommand
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source),
-                            context.CancellationToken),
-                        r => r.Summary);
+                            context.CancellationToken));
                 }
 
                 default:
@@ -574,6 +661,28 @@ public sealed class DraftCliCommand : CliCommand
                 }
             }
             return result;
+        }
+
+        private static async Task<int> FinishMutateAsync(
+            CliInvocationContext context,
+            Task<Result<MutateDraftResponse>> task)
+        {
+            var result = await task;
+            if (!result.IsSuccess)
+                return result.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            if (context.GlobalOptions.Json && context.GlobalOptions.Quiet)
+            {
+                var r = result.Value;
+                CliCommandHelpers.WriteOutput(
+                    context,
+                    new { op = r.Op, summary = r.Summary, targetComponentId = r.TargetComponentId, targetSpecId = r.TargetSpecId },
+                    r.Summary);
+                return ExitCodes.Success;
+            }
+
+            CliCommandHelpers.WriteOutput(context, result.Value, result.Value.Summary);
+            return ExitCodes.Success;
         }
 
         private static string FormatGetDraft(GetDraftResponse res)

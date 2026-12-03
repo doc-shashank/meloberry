@@ -6,7 +6,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class ApplyCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "dry-run", "verify", "static-only", "all-themes", "signal" };
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "dry-run", "verify", "static-only", "all-themes", "signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "build", "export", "timeout", "at", "signal-dir" };
 
     public ApplyCliCommand()
@@ -24,6 +24,7 @@ public sealed class ApplyCliCommand : CliCommand
                 "--at <idx>               Insert appended item(s) starting at 1-based index <idx>.",
                 "--build <webDir>         Also compile the study WebApp into <webDir>.",
                 "--all-themes             When --build is set, emit all 4 CSS themes + postMessage theme bridge.",
+                "--sync-draft             Sync .meloberry/draft.json after applying spec.",
                 "--signal                 When --build is set, write atomic .mby-signal.txt notification.",
                 "--signal-dir <dir>       Write .mby-signal.txt into <dir> (implies --signal when --build is set).",
                 "--verify                 Run headless verification on --build output.",
@@ -85,7 +86,8 @@ public sealed class ApplyCliCommand : CliCommand
                 InsertAtIndex: insertAt,
                 IncludeAllThemes: context.HasFlag("all-themes"),
                 EmitSignal: emitSignal,
-                SignalDirectory: signalDir);
+                SignalDirectory: signalDir,
+                SyncDraft: context.HasFlag("sync-draft"));
 
             return await CliCommandHelpers.FinishAsync(
                 context,

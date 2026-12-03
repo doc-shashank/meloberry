@@ -10,6 +10,7 @@ public sealed class FileBuildSignalWriter(
     IWorkingDirectoryProvider? workingDirectoryProvider = null) : IBuildSignalWriter
 {
     public const string SignalFileName = ".mby-signal.txt";
+    private const string LastBuildFileName = "last-build.signal.txt";
 
     public async Task<string> WriteWebAppBuiltSignalAsync(
         BuildSignalRequest request,
@@ -28,14 +29,17 @@ public sealed class FileBuildSignalWriter(
         var targetPath = Path.Combine(signalDir, SignalFileName);
         var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
         var meta = metadataProvider.GetMetadata();
+        var signalId = Guid.NewGuid().ToString("N");
+        var ts = DateTimeOffset.UtcNow.ToString("O");
+        var fullWebOut = Path.GetFullPath(request.WebOutputDirectory);
 
         var sb = new StringBuilder();
         sb.AppendLine("version=1");
         sb.AppendLine("event=webapp_built");
-        sb.AppendLine($"id={Guid.NewGuid():N}");
-        sb.AppendLine($"timestamp={DateTimeOffset.UtcNow:O}");
+        sb.AppendLine($"id={signalId}");
+        sb.AppendLine($"timestamp={ts}");
         sb.AppendLine($"workspace_id={SanitizeLineValue(request.WorkspaceId)}");
-        sb.AppendLine($"path={SanitizeLineValue(Path.GetFullPath(request.WebOutputDirectory))}");
+        sb.AppendLine($"path={SanitizeLineValue(fullWebOut)}");
         sb.AppendLine($"title={SanitizeLineValue(request.Title)}");
         if (!string.IsNullOrWhiteSpace(request.Source))
             sb.AppendLine($"source={SanitizeLineValue(request.Source)}");
@@ -43,6 +47,21 @@ public sealed class FileBuildSignalWriter(
 
         transactionManager?.BackupFileForRollback(targetPath);
         await WriteAtomicAsync(tempPath, targetPath, sb.ToString(), cancellationToken);
+
+        // Persist latest build metadata in .meloberry/last-build.signal.txt so subsequent draft_updated writes never clobber it.
+        var lastBuildDir = Path.Combine(signalDir, ".meloberry");
+        Directory.CreateDirectory(lastBuildDir);
+        var lastBuildPath = Path.Combine(lastBuildDir, LastBuildFileName);
+        var lastBuildTemp = $"{lastBuildPath}.{Guid.NewGuid():N}.tmp";
+        var lastSb = new StringBuilder();
+        lastSb.AppendLine($"latest_build_id={signalId}");
+        lastSb.AppendLine($"latest_build_workspace_id={SanitizeLineValue(request.WorkspaceId)}");
+        lastSb.AppendLine($"latest_build_path={SanitizeLineValue(fullWebOut)}");
+        lastSb.AppendLine($"latest_build_title={SanitizeLineValue(request.Title)}");
+        lastSb.AppendLine($"latest_build_timestamp={ts}");
+        transactionManager?.BackupFileForRollback(lastBuildPath);
+        await WriteAtomicAsync(lastBuildTemp, lastBuildPath, lastSb.ToString(), cancellationToken);
+
         return targetPath;
     }
 
@@ -79,6 +98,21 @@ public sealed class FileBuildSignalWriter(
         if (!string.IsNullOrWhiteSpace(request.Source))
             sb.AppendLine($"source={SanitizeLineValue(request.Source)}");
         sb.AppendLine($"producer={SanitizeLineValue($"{meta.ExecutableName}/{meta.Version}")}");
+
+        var lastBuildPath = Path.Combine(signalDir, ".meloberry", LastBuildFileName);
+        if (File.Exists(lastBuildPath))
+        {
+            try
+            {
+                var lines = await File.ReadAllLinesAsync(lastBuildPath, cancellationToken);
+                foreach (var line in lines)
+                {
+                    if (line.StartsWith("latest_build_", StringComparison.Ordinal))
+                        sb.AppendLine(line);
+                }
+            }
+            catch { }
+        }
 
         transactionManager?.BackupFileForRollback(targetPath);
         await WriteAtomicAsync(tempPath, targetPath, sb.ToString(), cancellationToken);

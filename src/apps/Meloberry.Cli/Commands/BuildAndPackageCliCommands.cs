@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Diagnostics;
+using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Json;
 using Meloberry.Application.UseCases.Layouts;
 using Meloberry.Application.UseCases.Packaging;
@@ -11,7 +12,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "signal" };
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
 
     [GeneratedRegex(@"^(Session|Set)_\d{8}_\d{6}_\d{3}$", RegexOptions.Compiled)]
@@ -33,6 +34,7 @@ public sealed partial class BuildCliCommand : CliCommand
                 "--static-only        Check static HTML/JS/CSS/asset integrity without launching a browser.",
                 "--ephemeral          For one-shot builds, compile inside a temporary workspace and delete it afterwards.",
                 "--all-themes         Emit all 4 CSS themes (berry, light, dark, paper) and the postMessage theme override bridge.",
+                "--sync-draft         Sync .meloberry/draft.json from the built source/workspace.",
                 "--signal             Atomically emit .mby-signal.txt (webapp_built) when build succeeds.",
                 "--signal-dir <dir>   Target directory for .mby-signal.txt (implies --signal).",
                 "--timeout <sec>      Headless browser verification timeout in seconds (default 30, range 5..180).",
@@ -52,7 +54,8 @@ public sealed partial class BuildCliCommand : CliCommand
         ApplySpecHandler applyHandler,
         BuildWebAppHandler buildWebHandler,
         ILocalPreviewHost previewHost,
-        IWorkingDirectoryProvider workingDirectoryProvider) : ICommandHandler
+        IWorkingDirectoryProvider workingDirectoryProvider,
+        SyncDraftFromSourceHandler? syncDraftHandler = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -67,6 +70,7 @@ public sealed partial class BuildCliCommand : CliCommand
             bool staticOnly = context.HasFlag("static-only");
             bool ephemeral = context.HasFlag("ephemeral");
             bool allThemes = context.HasFlag("all-themes");
+            bool syncDraft = context.HasFlag("sync-draft");
             var signalDir = context.GetOptionValue("signal-dir");
             bool emitSignal = context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir);
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
@@ -100,7 +104,8 @@ public sealed partial class BuildCliCommand : CliCommand
                         Ephemeral: ephemeral,
                         IncludeAllThemes: allThemes,
                         EmitSignal: emitSignal,
-                        SignalDirectory: signalDir),
+                        SignalDirectory: signalDir,
+                        SyncDraft: syncDraft),
                     context.CancellationToken);
                 if (!applyRes.IsSuccess) return applyRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -127,6 +132,19 @@ public sealed partial class BuildCliCommand : CliCommand
                     new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, emitSignal, signalDir),
                     context.CancellationToken);
                 if (!buildRes.IsSuccess) return buildRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                if (syncDraft && syncDraftHandler is not null)
+                {
+                    var syncRes = await syncDraftHandler.HandleAsync(
+                        new SyncDraftFromSourceCommand(
+                            Target: effectiveWsId,
+                            WorkspacePath: workingDirectoryProvider.GetCurrentDirectory(),
+                            EmitSignal: emitSignal,
+                            SignalDirectory: signalDir,
+                            Source: "build"),
+                        context.CancellationToken);
+                    if (!syncRes.IsSuccess) return syncRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+                }
 
                 webOutDir = buildRes.Value.OutputDirectory;
                 if (!preview)

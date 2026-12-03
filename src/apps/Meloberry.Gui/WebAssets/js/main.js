@@ -313,6 +313,13 @@ function openSettingsModal() {
           <span>Active Workspace</span>
           <code>${esc(appState.activeWorkspaceDir || "None selected")}</code>
         </div>
+        <div class="field field-span2">
+          <span>MCP Server</span>
+          <div class="row-between gap-8 wrap">
+            <code>${esc(appState.mcpStatus?.running ? appState.mcpStatus.url : (appState.mcpStatus?.error || "Not running"))}</code>
+            ${appState.mcpStatus?.clientConfigJson ? `<button id="btnCopySettingsMcpConfig" class="btn btn-xs btn-ghost" type="button">Copy MCP Config</button>` : ""}
+          </div>
+        </div>
         ${meta?.productName ? `
           <div class="field field-span2">
             <span>Product</span>
@@ -329,6 +336,15 @@ function openSettingsModal() {
       openSettingsModal();
     });
   }
+
+  body.querySelector("#btnCopySettingsMcpConfig")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(appState.mcpStatus?.clientConfigJson || "");
+      toast("Copied MCP config JSON.", "ok");
+    } catch {
+      toast("Clipboard unavailable.", "warn");
+    }
+  });
 
   modal.classList.remove("hidden");
 }
@@ -349,7 +365,7 @@ async function openInspectAgentsModal() {
     const res = await rpc.call("workspace.agents.read", {
       workspacePath: appState.activeWorkspaceDir || undefined,
       container: appState.draft?.container || "session",
-      cliPrefix: ".\\mby-pc.bat"
+      cliPrefix: "mby"
     });
     code.textContent = res?.content || "No AGENTS.md content returned.";
   } catch (err) {
@@ -656,7 +672,6 @@ function bindLiveEvents() {
 
     setState({ draft: nextDraft, lastPulseIds: pulseIds }, "draft-external");
     controllers[appState.activeView]?.onDraftExternalUpdate?.();
-    toast(payload.summary || "Workspace updated externally.", "info");
   });
 
   rpc.on("workspace.webappBuilt", (payload) => {
@@ -713,14 +728,16 @@ async function boot() {
     return;
   }
 
-  const [hostInfoRes, workspaceListRes, runtimeRes] = await Promise.allSettled([
+  const [hostInfoRes, workspaceListRes, runtimeRes, mcpRes] = await Promise.allSettled([
     rpc.call("shell.host.info"),
     rpc.call("workspace.list", { includeAll: true }),
-    rpc.call("melomg.runtime.status")
+    rpc.call("melomg.runtime.status"),
+    rpc.call("mcp.status")
   ]);
 
   const hostInfo = hostInfoRes.status === "fulfilled" ? hostInfoRes.value : null;
   const runtime = runtimeRes.status === "fulfilled" ? runtimeRes.value : null;
+  const mcpStatus = mcpRes.status === "fulfilled" ? mcpRes.value : null;
 
   if (hostInfoRes.status === "rejected") {
     const msg = hostInfoRes.reason?.message || "Failed to load host info.";
@@ -759,7 +776,8 @@ async function boot() {
     draft: initialDraft,
     melomgAvailable: Boolean(runtime?.available),
     melomgChecked: true,
-    melomgStatus: runtime?.status || null
+    melomgStatus: runtime?.status || null,
+    mcpStatus
   }, "boot");
 
   if (initialWorkspaceDir) {

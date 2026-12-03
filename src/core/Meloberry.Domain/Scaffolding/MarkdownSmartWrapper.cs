@@ -25,8 +25,17 @@ public static partial class MarkdownSmartWrapper
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex YamlImageLineRegex();
 
-    [GeneratedRegex(@"\b(?:image|imagePath)\s*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<prefix>\b(?:image|imagePath)\s*=\s*)(?:""(?<dq>[^""]*)""|'(?<sq>[^']*)'|(?<uq>[^\s}]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExistingImageAttrRegex();
+
+    [GeneratedRegex(@"\b([A-Za-z_][A-Za-z0-9_-]*)\s*=", RegexOptions.CultureInvariant)]
+    private static partial Regex AttributeKeyRegex();
+
+    private static readonly string[] InnerSubSectionMarkers =
+        [":::explanation", ":::front", ":::back", ":::footnote", ":::layout"];
+
+    private static readonly HashSet<string> PlaceholderAssetPaths = new(StringComparer.OrdinalIgnoreCase)
+        { "assets/placeholder.png", "assets/fig1.png", "assets/figure.png" };
 
     public static string FormatMarkdownImageTarget(string relPath) =>
         relPath.Any(c => char.IsWhiteSpace(c) || c is '(' or ')') ? $"<{relPath}>" : relPath;
@@ -56,7 +65,9 @@ public static partial class MarkdownSmartWrapper
             content.StartsWith("{", StringComparison.Ordinal) ||
             (t == "image" && content.StartsWith("![", StringComparison.Ordinal)))
         {
-            return content;
+            return StartsWithOuterDirective(content, t)
+                ? ReconcileSubtypeAttributes(t, subtype, content)
+                : content;
         }
 
         if (t == "text")
@@ -100,7 +111,9 @@ public static partial class MarkdownSmartWrapper
         var header = attrs.Count == 0
             ? $":::{t}"
             : $":::{t}{{{string.Join(" ", attrs)}}}";
-        return $"{header}\n{content}\n:::";
+        return HasSubSectionAndClosingFence(content)
+            ? $"{header}\n{content}"
+            : $"{header}\n{content}\n:::";
     }
 
     private static string WrapWithAttachedImage(
@@ -157,11 +170,18 @@ public static partial class MarkdownSmartWrapper
         }
 
         if (StartsWithOuterDirective(body, topic))
-            return InjectImageIntoPrefencedDirective(body, relImg);
+        {
+            var withImage = InjectImageIntoPrefencedDirective(body, relImg);
+            return ReconcileSubtypeAttributes(topic, subtype, withImage);
+        }
 
         var attrs = BuildDefaultDirectiveAttributes(topic, subtype, relImg, ref requiresPlaceholderImage);
         var header = attrs.Count == 0 ? $":::{topic}" : $":::{topic}{{{string.Join(" ", attrs)}}}";
-        return string.IsNullOrWhiteSpace(body) ? $"{header}\n:::" : $"{header}\n{body}\n:::";
+        if (string.IsNullOrWhiteSpace(body))
+            return $"{header}\n:::";
+        return HasSubSectionAndClosingFence(body)
+            ? $"{header}\n{body}"
+            : $"{header}\n{body}\n:::";
     }
 
     public static List<string> BuildDefaultDirectiveAttributes(
@@ -282,7 +302,92 @@ public static partial class MarkdownSmartWrapper
         var nlIdx = content.IndexOf('\n');
         var firstLine = (nlIdx >= 0 ? content[..nlIdx] : content).TrimEnd('\r').Trim();
         return firstLine.Equals(":::front", StringComparison.OrdinalIgnoreCase) ||
-               firstLine.Equals(":::back", StringComparison.OrdinalIgnoreCase);
+               firstLine.Equals(":::back", StringComparison.OrdinalIgnoreCase) ||
+               firstLine.Equals(":::explanation", StringComparison.OrdinalIgnoreCase) ||
+               firstLine.Equals(":::footnote", StringComparison.OrdinalIgnoreCase) ||
+               firstLine.Equals(":::layout", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasSubSectionAndClosingFence(string content)
+    {
+        if (!EndsWithStandaloneClosingFence(content))
+            return false;
+
+        foreach (var marker in InnerSubSectionMarkers)
+        {
+            if (content.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool EndsWithStandaloneClosingFence(string content)
+    {
+        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            var t = lines[i].Trim();
+            if (t.Length == 0) continue;
+            return t.Equals(":::", StringComparison.Ordinal);
+        }
+        return false;
+    }
+
+    public static string ReconcileSubtypeAttributes(string topic, string? subtype, string content)
+    {
+        if (string.IsNullOrWhiteSpace(subtype) || string.IsNullOrWhiteSpace(content))
+            return content;
+
+        var t = topic.Trim().ToLowerInvariant();
+        bool dummy = false;
+        var defaultAttrs = BuildDefaultDirectiveAttributes(t, subtype, explicitImage: null, ref dummy)
+            .Where(a => !a.StartsWith("image=", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (defaultAttrs.Count == 0)
+            return content;
+
+        var nlIdx = content.IndexOf('\n');
+        var firstLine = nlIdx >= 0 ? content[..nlIdx] : content;
+        var rest = nlIdx >= 0 ? content[nlIdx..] : string.Empty;
+        var cleanFirst = firstLine.TrimEnd('\r').TrimEnd();
+
+        var existingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int openBrace = FindUnquotedOpenBrace(cleanFirst);
+        if (openBrace >= 0 && cleanFirst.EndsWith('}') && cleanFirst.Length - 1 > openBrace)
+        {
+            var inner = cleanFirst[(openBrace + 1)..^1];
+            foreach (Match m in AttributeKeyRegex().Matches(inner))
+                existingKeys.Add(m.Groups[1].Value);
+        }
+
+        var missingAttrs = new List<string>();
+        foreach (var attr in defaultAttrs)
+        {
+            var eqIdx = attr.IndexOf('=');
+            if (eqIdx <= 0) continue;
+            var key = attr[..eqIdx].Trim();
+            if (!existingKeys.Contains(key))
+                missingAttrs.Add(attr);
+        }
+
+        if (missingAttrs.Count == 0)
+            return content;
+
+        string updatedFirst;
+        if (openBrace >= 0 && cleanFirst.EndsWith('}') && cleanFirst.Length - 1 > openBrace)
+        {
+            var inner = cleanFirst[..^1].TrimEnd();
+            var sep = inner.EndsWith('{') ? string.Empty : " ";
+            updatedFirst = $"{inner}{sep}{string.Join(" ", missingAttrs)}}}";
+        }
+        else
+        {
+            updatedFirst = $"{cleanFirst}{{{string.Join(" ", missingAttrs)}}}";
+        }
+
+        var suffix = firstLine.EndsWith('\r') ? "\r" : string.Empty;
+        return $"{updatedFirst}{suffix}{rest}";
     }
 
     private static string InjectImageIntoFlashcardFront(string content, string imgLine)
@@ -305,8 +410,24 @@ public static partial class MarkdownSmartWrapper
         var firstLine = nlIdx >= 0 ? body[..nlIdx] : body;
         var rest = nlIdx >= 0 ? body[nlIdx..] : string.Empty;
         var cleanFirst = firstLine.TrimEnd('\r');
-        if (ExistingImageAttrRegex().IsMatch(cleanFirst))
-            return body;
+        var existingMatch = ExistingImageAttrRegex().Match(cleanFirst);
+        if (existingMatch.Success)
+        {
+            var rawVal = existingMatch.Groups["dq"].Success
+                ? existingMatch.Groups["dq"].Value
+                : existingMatch.Groups["sq"].Success
+                    ? existingMatch.Groups["sq"].Value
+                    : existingMatch.Groups["uq"].Value;
+            var existingVal = rawVal.Trim().Replace('\\', '/');
+            if (!PlaceholderAssetPaths.Contains(existingVal))
+                return body;
+
+            var replacedFirst = cleanFirst[..existingMatch.Index] +
+                                $"{existingMatch.Groups["prefix"].Value}\"{EscapeAttr(relImg)}\"" +
+                                cleanFirst[(existingMatch.Index + existingMatch.Length)..];
+            var rSuffix = firstLine.EndsWith('\r') ? "\r" : string.Empty;
+            return $"{replacedFirst}{rSuffix}{rest}";
+        }
 
         var trimmedFirst = cleanFirst.TrimEnd();
         int openBrace = FindUnquotedOpenBrace(trimmedFirst);

@@ -2,6 +2,7 @@ using Meloberry.Application;
 using Meloberry.Application.Abstractions;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
+using Meloberry.Gui.Mcp;
 using Meloberry.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -16,6 +17,8 @@ public sealed class GuiHostOptions
     public bool BorderlessChrome { get; set; }
     public string? WebAssetsDirectory { get; set; }
     public string? MelomgExecutablePath { get; set; }
+    public bool EnableMcpServer { get; set; } = true;
+    public int McpPort { get; set; } = 47821;
 }
 
 public static class GuiServiceRegistration
@@ -49,6 +52,13 @@ public static class GuiServiceRegistration
 
         services.AddSingleton<LocalServerSessionStore>();
         services.AddSingleton<WorkspaceEventBridge>();
+        services.AddSingleton<GuiMcpToolDispatcher>();
+        services.AddSingleton<GuiMcpHttpServer>(sp => new GuiMcpHttpServer(
+            sp.GetRequiredService<GuiMcpToolDispatcher>(),
+            sp.GetRequiredService<IHostMetadataProvider>(),
+            enabled: options.EnableMcpServer,
+            requestedPort: options.McpPort));
+        services.AddSingleton<IMcpServerStatusProvider>(sp => sp.GetRequiredService<GuiMcpHttpServer>());
         services.AddSingleton<RpcRouter>();
 
         RegisterController<WorkflowRpcController>(services, WorkflowRpcController.SupportedMethods);
@@ -58,6 +68,7 @@ public static class GuiServiceRegistration
         RegisterController<LayoutRpcController>(services, LayoutRpcController.SupportedMethods);
         RegisterController<MelomgRpcController>(services, MelomgRpcController.SupportedMethods);
         RegisterController<ShellRpcController>(services, ShellRpcController.SupportedMethods);
+        RegisterController<McpRpcController>(services, McpRpcController.SupportedMethods);
 
         return services;
     }

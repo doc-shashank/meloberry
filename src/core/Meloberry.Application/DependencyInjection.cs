@@ -45,6 +45,8 @@ public static class DependencyInjection
         typeof(GetDraftHandler),
         typeof(ReplaceDraftHandler),
         typeof(MutateDraftHandler),
+        typeof(BatchDraftMutationsHandler),
+        typeof(SyncDraftFromSourceHandler),
         typeof(FinalizeDraftHandler),
         typeof(CheckDraftReadinessHandler),
         typeof(ActivateWorkspaceHandler),

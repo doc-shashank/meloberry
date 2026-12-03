@@ -52,10 +52,12 @@ public static class AgentsMdRenderer
         sb.AppendLine($"Generated natively by **{input.ExecutableName} v{input.Version}**. Use the exact command prefix and live topic schemas below directly without wasting turns on exploratory `prime` or `spec` calls.");
         sb.AppendLine();
 
+        var isJsonMode = string.Equals(NormalizeAuthoringFormat(input.AuthoringFormat), "json", StringComparison.OrdinalIgnoreCase);
+
         AppendToolsetSection(sb, input, cmd);
         AppendContractSection(sb, cmd);
         AppendWorkflowSection(sb, input, cmd);
-        AppendSchemasSection(sb, input.SelectedSchemas, cmd);
+        AppendSchemasSection(sb, input.SelectedSchemas, cmd, isJsonMode);
 
         if (input.ExtraSections is { Count: > 0 })
         {
@@ -94,6 +96,11 @@ public static class AgentsMdRenderer
         sb.AppendLine("- **Strict Schemas**: camelCase keys only (`disallowUnmappedProperties`); unknown keys fail with exit `2`. Every `imagePath` must be workspace-relative and pass magic-byte verification (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`).");
         sb.AppendLine($"- **Media & Reorganization**: stage images with `{cmd} asset add <wsId|dir> <file> --json`, reorder/move with `{cmd} patch <addr> --to <target> [--at <idx>] --order <ids>`, duplicate with `{cmd} clone <addr> --json`.");
         sb.AppendLine("- **Lint Invariants**: sessions need >=1 component; articles >=1 non-empty block; `table` column widths & 1-based `hideableCols` must align; MCQs need 2..26 options & >=1 `isCorrect`; flashcards need non-empty front/back text or image; `spot-error` needs >=2 `[span]` tokens.");
+        sb.AppendLine("- **Markdown Fence & Sub-Section Grammar**:");
+        sb.AppendLine("  - Outer directives use `:::<topic>{attrs}` ... `:::`.");
+        sb.AppendLine("  - Sub-sections (`:::explanation`, `:::front`, `:::back`, `:::footnote`, `:::layout`) are **inline dividers**, NOT separate fenced blocks — close the entire parent directive **once** with a single `:::`.");
+        sb.AppendLine("  - Inside `:::mcq`, **never** use `> Explanation:` (use `:::explanation`).");
+        sb.AppendLine("  - Inside `:::case`, use 4-colon nested blocks (`::::mcq` ... `::::`).");
         sb.AppendLine("- **Never block on servers**: pass `--no-wait` on `build --preview` or `layout edit`.");
         sb.AppendLine();
     }
@@ -112,8 +119,9 @@ public static class AgentsMdRenderer
             _ => "./study_src/"
         };
 
-        sb.AppendLine($"- **One-Shot Compile & Verify**: `{cmd} build {sourceTarget} -o ./dist_web --verify --all-themes --signal --json`");
-        sb.AppendLine($"- **Persistent Workspace & Package Flow**: `{cmd} apply {sourceTarget} --json` -> `{cmd} check <wsId> --json` -> `{cmd} build <wsId> -o ./dist_web --all-themes --signal --json` -> `{cmd} pkg export <wsId> android ./out.mbypkg --json`");
+        sb.AppendLine($"- **One-Shot Compile & Verify**: `{cmd} build {sourceTarget} -o ./dist_web --verify --all-themes --sync-draft --signal --json`");
+        sb.AppendLine($"- **One-Shot Draft Batch & Finalize**: `{cmd} draft batch ./draft-plan.json --json` -> `{cmd} check --readiness --json` -> `{cmd} draft finalize --all-themes --verify --json`");
+        sb.AppendLine($"- **Persistent Workspace & Sync Flow**: `{cmd} apply {sourceTarget} --sync-draft --json` -> `{cmd} draft sync {sourceTarget} --json` -> `{cmd} pkg export <wsId> android ./out.mbypkg --json`");
         sb.AppendLine($"- **Headless QA**: `{cmd} analyze ./dist_web --headless --json`");
         sb.AppendLine();
     }
@@ -121,7 +129,8 @@ public static class AgentsMdRenderer
     private static void AppendSchemasSection(
         StringBuilder sb,
         IReadOnlyList<AgentsMdTopicSchema> schemas,
-        string cmd)
+        string cmd,
+        bool isJsonMode)
     {
         sb.AppendLine("## 4. Targeted Live Schemas");
         sb.AppendLine();
@@ -133,6 +142,12 @@ public static class AgentsMdRenderer
             return;
         }
 
+        if (!isJsonMode)
+        {
+            sb.AppendLine($"_Markdown authoring mode: showing finalizable fenced Markdown templates. Run `{cmd} spec <topic> --json` for raw JSON schemas._");
+            sb.AppendLine();
+        }
+
         foreach (var spec in schemas)
         {
             sb.AppendLine($"### `{spec.Topic}` ({spec.Category})");
@@ -141,17 +156,17 @@ public static class AgentsMdRenderer
                 sb.AppendLine($"{spec.Summary}  ");
             }
 
-            if (!string.IsNullOrWhiteSpace(spec.Command))
+            if (isJsonMode && !string.IsNullOrWhiteSpace(spec.Command))
             {
                 sb.AppendLine($"Command: `{spec.Command}`");
             }
 
             if (!string.IsNullOrWhiteSpace(spec.MarkdownHint))
             {
-                sb.AppendLine($"Markdown hint: {spec.MarkdownHint}");
+                sb.AppendLine($"Hint: {spec.MarkdownHint}");
             }
 
-            if (!string.IsNullOrWhiteSpace(spec.CompactSignature))
+            if ((isJsonMode || string.IsNullOrWhiteSpace(spec.MarkdownStarter)) && !string.IsNullOrWhiteSpace(spec.CompactSignature))
             {
                 var sigFence = TokenEstimator.MakeCodeFence(spec.CompactSignature);
                 sb.AppendLine($"{sigFence}text");
@@ -167,7 +182,7 @@ public static class AgentsMdRenderer
                 sb.AppendLine(mdFence);
             }
 
-            if (spec.Fields.Count > 0)
+            if (isJsonMode && spec.Fields.Count > 0)
             {
                 sb.AppendLine("Fields:");
                 foreach (var field in spec.Fields)
@@ -199,7 +214,7 @@ public static class AgentsMdRenderer
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(spec.ExampleJson))
+            if (isJsonMode && !string.IsNullOrWhiteSpace(spec.ExampleJson))
             {
                 var exFence = TokenEstimator.MakeCodeFence(spec.ExampleJson);
                 sb.AppendLine("<details><summary>Example JSON</summary>");

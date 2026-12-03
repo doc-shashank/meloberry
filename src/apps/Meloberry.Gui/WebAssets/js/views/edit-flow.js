@@ -105,7 +105,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
           <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
             <label class="check-label">
               <input type="checkbox" id="edit-agent-bridge" ${activateAgentBridge ? "checked" : ""} />
-              Export AGENTS.md &amp; mby-pc.bat for AI-assisted editing
+              Export AGENTS.md for AI-assisted editing
             </label>
             <button class="btn btn-h32 btn-primary" type="button" id="edit-open-btn" ${busy || !packagePath ? "disabled" : ""}>
               ${busy ? "Opening..." : "Open for Editing"}
@@ -115,7 +115,6 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
           ${editSession ? `
             <div class="row gap-6 wrap mt-8">
               ${editSession.agentsMdPath ? `<span class="pill pill-ok">AGENTS.md ready</span>` : ""}
-              ${editSession.controlBatPath ? `<span class="pill pill-ok">mby-pc.bat ready</span>` : ""}
               ${appState.liveSyncActive ? `<span class="pill pill-ok">Live Sync On</span>` : ""}
             </div>
           ` : ""}

@@ -29,7 +29,8 @@ public sealed record ApplySpecCommand(
     int? InsertAtIndex = null,
     bool IncludeAllThemes = false,
     bool EmitSignal = false,
-    string? SignalDirectory = null);
+    string? SignalDirectory = null,
+    bool SyncDraft = false);
 
 public sealed record AppliedComponentSummary(
     string P,
@@ -69,7 +70,8 @@ public sealed class ApplySpecHandler(
     EntityAddressResolver addressResolver,
     LintHandler lintHandler,
     BuildWebAppHandler buildWebHandler,
-    ExportPackageHandler exportHandler)
+    ExportPackageHandler exportHandler,
+    Drafts.SyncDraftFromSourceHandler? syncDraftHandler = null)
 {
     public async Task<Result<ApplySpecResponse>> HandleAsync(ApplySpecCommand command, CancellationToken cancellationToken = default)
     {
@@ -214,6 +216,31 @@ public sealed class ApplySpecHandler(
                 if (!expRes.IsSuccess) return expRes.Error!;
                 pkgOut = expRes.Value.PackagePath;
                 lintSummary = new ApplyLintSummary(expRes.Value.LintReport.IsClean, expRes.Value.LintReport.ErrorCount, expRes.Value.LintReport.WarningCount);
+            }
+
+            if (command.SyncDraft && !command.DryRun && syncDraftHandler is not null)
+            {
+                var syncWsDir = !string.IsNullOrWhiteSpace(command.WorkingDirectory)
+                    ? workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory)
+                    : cwd;
+                if (workingDirectoryProvider.DirectoryExists(syncWsDir))
+                {
+                    var syncTarget = !command.Ephemeral && !string.IsNullOrWhiteSpace(res.TargetId)
+                        ? res.TargetId
+                        : (command.JsonFilePath ?? string.Empty);
+                    if (!string.IsNullOrWhiteSpace(syncTarget))
+                    {
+                        var syncRes = await syncDraftHandler.HandleAsync(
+                            new Drafts.SyncDraftFromSourceCommand(
+                                Target: syncTarget,
+                                WorkspacePath: syncWsDir,
+                                EmitSignal: command.EmitSignal,
+                                SignalDirectory: command.SignalDirectory,
+                                Source: "apply"),
+                            cancellationToken);
+                        if (!syncRes.IsSuccess) return syncRes.Error!;
+                    }
+                }
             }
 
             return res with
