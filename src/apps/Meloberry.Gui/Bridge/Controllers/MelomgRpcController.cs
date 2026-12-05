@@ -7,7 +7,8 @@ namespace Meloberry.Gui.Bridge.Controllers;
 public sealed class MelomgRpcController(
     IPdfFigureExtractionPort pdfPort,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IWebMessageTransport transport) : IRpcController
+    IWebMessageTransport transport,
+    IBuildSignalWriter? signalWriter = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -15,7 +16,9 @@ public sealed class MelomgRpcController(
         "melomg.runtime.install",
         "melomg.pdf.ingest",
         "melomg.pdf.extract",
-        "melomg.figure.automask"
+        "melomg.figure.automask",
+        "melomg.cache.status",
+        "melomg.cache.clear"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -84,12 +87,42 @@ public sealed class MelomgRpcController(
                     IgnoreSavedMasks: RpcParams.GetBool(parameters, "ignoreSavedMasks"),
                     ObfuscateStyle: RpcParams.GetString(parameters, "obfuscateStyle"),
                     ObfuscateColorHex: RpcParams.GetString(parameters, "obfuscateColorHex"),
-                    IncludeMetadata: RpcParams.GetBool(parameters, "includeMetadata", defaultValue: true),
-                    RetainDatabase: RpcParams.GetBool(parameters, "retainDatabase", defaultValue: true),
+                    IncludeMetadata: RpcParams.GetBool(parameters, "includeMetadata", defaultValue: false),
+                    RetainDatabase: RpcParams.GetBool(
+                        parameters,
+                        "retainDatabase",
+                        defaultValue: target.StartsWith("Doc_", StringComparison.OrdinalIgnoreCase) ||
+                                      target.StartsWith("Fig_", StringComparison.OrdinalIgnoreCase)),
                     Offline: RpcParams.GetBool(parameters, "offline"),
                     ConfidenceThreshold: RpcParams.GetNullableDouble(parameters, "confidenceThreshold"));
 
                 var res = await pdfPort.ExtractFiguresAsync(request, cancellationToken);
+                if (res.IsSuccess && signalWriter is not null && res.Value.Count > 0)
+                {
+                    var activeWorkspace = workingDirectoryProvider.GetCurrentDirectory();
+                    if (!string.IsNullOrWhiteSpace(activeWorkspace))
+                    {
+                        var normWs = Path.GetFullPath(activeWorkspace).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                        var changedAssets = res.Value
+                            .Select(f => f.ImagePath)
+                            .Where(p => !string.IsNullOrWhiteSpace(p))
+                            .Select(Path.GetFullPath)
+                            .Where(p => p.StartsWith(normWs, StringComparison.OrdinalIgnoreCase))
+                            .Select(p => Path.GetRelativePath(activeWorkspace, p).Replace('\\', '/'))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        if (changedAssets.Count > 0)
+                        {
+                            await signalWriter.WriteAssetsUpdatedSignalAsync(
+                                new AssetsSignalRequest(
+                                    WorkspacePath: activeWorkspace,
+                                    ChangedRelativePaths: changedAssets,
+                                    Source: "gui",
+                                    SignalDirectory: activeWorkspace),
+                                cancellationToken);
+                        }
+                    }
+                }
                 return RpcParams.Box(res);
             }
 
@@ -99,6 +132,18 @@ public sealed class MelomgRpcController(
                 if (string.IsNullOrWhiteSpace(figureId)) return RpcParams.MissingParam("figureId");
 
                 var res = await pdfPort.AutoMaskFigureAsync(figureId, cancellationToken);
+                return RpcParams.Box(res);
+            }
+
+            case "melomg.cache.status":
+            {
+                var res = await pdfPort.GetCacheStatusAsync(cancellationToken);
+                return RpcParams.Box(res);
+            }
+
+            case "melomg.cache.clear":
+            {
+                var res = await pdfPort.ClearCacheAsync(cancellationToken);
                 return RpcParams.Box(res);
             }
 

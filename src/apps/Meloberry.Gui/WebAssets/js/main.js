@@ -347,8 +347,12 @@ function openSettingsModal() {
           <span>MELOMG PDF Extractor</span>
           <div class="row-between gap-8 wrap">
             <code>${esc(melomgBinText)}</code>
-            ${tc.melomgInstalled && !tc.melomgRuntimeReady ? `<button id="btnSettingsDownloadRuntime" class="btn btn-xs btn-primary" type="button">Download Runtime</button>` : ""}
+            <div class="row gap-6">
+              ${tc.melomgInstalled && !tc.melomgRuntimeReady ? `<button id="btnSettingsDownloadRuntime" class="btn btn-xs btn-primary" type="button">Download Runtime</button>` : ""}
+              ${tc.melomgInstalled ? `<button id="btnSettingsClearMelomgCache" class="btn btn-xs btn-ghost" type="button">Clear Cache</button>` : ""}
+            </div>
           </div>
+          ${tc.melomgInstalled ? `<div id="settingsMelomgCacheInfo" class="muted" style="font-size:11.5px;margin-top:4px;">Checking document cache...</div>` : ""}
         </div>
         <div class="field field-span2">
           <span>Active Workspace</span>
@@ -395,6 +399,48 @@ function openSettingsModal() {
       if (dlBtn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
         dlBtn.disabled = false;
         dlBtn.textContent = "Download Runtime";
+      }
+    }
+  });
+
+  if (tc.melomgInstalled) {
+    rpc.call("melomg.cache.status")
+      .then((cs) => {
+        if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+        const infoEl = body.querySelector("#settingsMelomgCacheInfo");
+        if (!infoEl) return;
+        const docs = Number(cs?.cachedDocumentCount || 0);
+        const temps = Number(cs?.orphanTempCount || 0);
+        const bytes = Number(cs?.totalBytes || 0);
+        const sizeLabel = bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+        infoEl.textContent = `Document cache: ${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} (${sizeLabel})`;
+      })
+      .catch(() => {
+        if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+        const infoEl = body.querySelector("#settingsMelomgCacheInfo");
+        if (infoEl) infoEl.textContent = "";
+      });
+  }
+
+  body.querySelector("#btnSettingsClearMelomgCache")?.addEventListener("click", async () => {
+    const clrBtn = body.querySelector("#btnSettingsClearMelomgCache");
+    if (clrBtn) {
+      clrBtn.disabled = true;
+      clrBtn.textContent = "Clearing...";
+    }
+    try {
+      const res = await rpc.call("melomg.cache.clear");
+      controllers.extractor?.clearIngestState?.();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const bytes = Number(res?.freedBytes || 0);
+      const sizeLabel = bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+      toast(`Cleared ${res?.removedDocuments || 0} cached doc(s) (${sizeLabel} freed).`, "ok");
+      openSettingsModal();
+    } catch (err) {
+      toast(err.message, "error");
+      if (clrBtn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        clrBtn.disabled = false;
+        clrBtn.textContent = "Clear Cache";
       }
     }
   });

@@ -26,7 +26,7 @@ public sealed class ProcessMelomgAdapter(
         if (exe is null)
         {
             var runtimeDir = Path.Combine(storagePathProvider.AppDataDirectory, "melomg", "runtime");
-            var pretrainedPath = Path.Combine(runtimeDir, "doclayout_yolo_docstructbench_imgsz1024.onnx");
+            var pretrainedPath = Path.Combine(storagePathProvider.AppDataDirectory, "melomg", "models", "doclayout_yolo_docstructbench_imgsz1024.onnx");
             return new PdfRuntimeStatusDto(
                 IsInstalled: false,
                 InstalledProvider: "none",
@@ -75,17 +75,7 @@ public sealed class ProcessMelomgAdapter(
         var exe = ResolveExecutablePath();
         if (exe is null) return MissingExecutableError();
 
-        var args = new List<string> { "ingest", pdfPath, "--retain-db" };
-        if (!string.IsNullOrWhiteSpace(workspaceDirectory))
-        {
-            args.Add("-o");
-            args.Add(workspaceDirectory);
-        }
-        if (confidenceOverride.HasValue)
-        {
-            args.Add("--confidence");
-            args.Add(confidenceOverride.Value.ToString("0.###", CultureInfo.InvariantCulture));
-        }
+        var args = BuildIngestArguments(pdfPath, confidenceOverride);
 
         var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
         if (!exec.IsSuccess) return exec.Error!;
@@ -275,6 +265,51 @@ public sealed class ProcessMelomgAdapter(
         }
 
         return masks;
+    }
+
+    public static IReadOnlyList<string> BuildIngestArguments(string pdfPath, double? confidenceOverride = null)
+    {
+        var args = new List<string> { "ingest", pdfPath, "--retain-db" };
+        if (confidenceOverride.HasValue)
+        {
+            args.Add("--confidence");
+            args.Add(confidenceOverride.Value.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+        return args;
+    }
+
+    public async Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var exec = await RunJsonCommandAsync(exe, ["cache", "status"], onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var data = exec.Value;
+        return new PdfCacheStatusDto(
+            CachedDocumentCount: GetInt(data, "cachedDocumentCount"),
+            OrphanTempCount: GetInt(data, "orphanTempCount"),
+            StaleRegistryCount: GetInt(data, "staleRegistryCount"),
+            TotalBytes: GetLong(data, "totalBytes"),
+            CacheDirectory: GetString(data, "cacheDirectory") ?? string.Empty);
+    }
+
+    public async Task<Result<PdfCacheClearResultDto>> ClearCacheAsync(CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var exec = await RunJsonCommandAsync(exe, ["cache", "clear"], onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var data = exec.Value;
+        return new PdfCacheClearResultDto(
+            RemovedDocuments: GetInt(data, "removedDocuments"),
+            RemovedTempDirs: GetInt(data, "removedTempDirs"),
+            PrunedRegistryEntries: GetInt(data, "prunedRegistryEntries"),
+            FreedBytes: GetLong(data, "freedBytes"),
+            CacheDirectory: GetString(data, "cacheDirectory") ?? string.Empty);
     }
 
     public static string? ResolveExecutablePath(
