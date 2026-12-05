@@ -12,7 +12,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "signal", "sync-draft" };
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "signal", "no-signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
 
     [GeneratedRegex(@"^(Session|Set)_\d{8}_\d{6}_\d{3}$", RegexOptions.Compiled)]
@@ -35,8 +35,9 @@ public sealed partial class BuildCliCommand : CliCommand
                 "--ephemeral          For one-shot builds, compile inside a temporary workspace and delete it afterwards.",
                 "--all-themes         Emit all 4 CSS themes (berry, light, dark, paper) and the postMessage theme override bridge.",
                 "--sync-draft         Sync .meloberry/draft.json from the built source/workspace.",
-                "--signal             Atomically emit .mby-signal.txt (webapp_built) when build succeeds.",
-                "--signal-dir <dir>   Target directory for .mby-signal.txt (implies --signal).",
+                "--signal             Append webapp_built event to .meloberry/events.jsonl when build succeeds.",
+                "--no-signal          Suppress .meloberry/events.jsonl event emission.",
+                "--signal-dir <dir>   Target directory for .meloberry/events.jsonl (implies --signal).",
                 "--timeout <sec>      Headless browser verification timeout in seconds (default 30, range 5..180).",
                 "--preview            Serve built WebApp locally.",
                 "--no-wait            Exit immediately after printing preview URL (useful with --preview)."
@@ -72,7 +73,8 @@ public sealed partial class BuildCliCommand : CliCommand
             bool allThemes = context.HasFlag("all-themes");
             bool syncDraft = context.HasFlag("sync-draft");
             var signalDir = context.GetOptionValue("signal-dir");
-            bool emitSignal = context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir);
+            bool suppressSignal = context.HasFlag("no-signal");
+            bool emitSignal = !suppressSignal && (context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir));
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                 return timeoutErr!.Value;
 
@@ -129,7 +131,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     ? Path.GetDirectoryName(Path.GetFullPath(trimmedTarget))
                     : null;
                 var buildRes = await buildWebHandler.HandleAsync(
-                    new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, emitSignal, signalDir),
+                    new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, emitSignal, signalDir, SuppressSignal: suppressSignal),
                     context.CancellationToken);
                 if (!buildRes.IsSuccess) return buildRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -141,7 +143,8 @@ public sealed partial class BuildCliCommand : CliCommand
                             WorkspacePath: workingDirectoryProvider.GetCurrentDirectory(),
                             EmitSignal: emitSignal,
                             SignalDirectory: signalDir,
-                            Source: "build"),
+                            Source: "build",
+                            SuppressSignal: suppressSignal),
                         context.CancellationToken);
                     if (!syncRes.IsSuccess) return syncRes.ToExitCode(context.Console, context.GlobalOptions.Json);
                 }

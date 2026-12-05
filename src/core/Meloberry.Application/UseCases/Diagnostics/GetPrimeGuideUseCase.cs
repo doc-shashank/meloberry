@@ -22,7 +22,8 @@ public sealed record GetPrimeGuideQuery(
     bool WrapperShim = false,
     bool PlainText = false,
     IReadOnlyList<string>? ExtraSections = null,
-    string? McpEndpointUrl = null);
+    bool IncludeMelomgGuidance = true,
+    bool MelomgRuntimeReady = true);
 
 public sealed record GetPrimeGuideResponse(
     string Version,
@@ -53,7 +54,7 @@ public sealed class GetPrimeGuideHandler(
         ["session", "article", "quiz", "text", "image", "mcq", "flashcard", "layouts", "callout", "link", "markdown", "analyze", "pkg", "build", "batch", "patch", "table", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "diagram-explore", "reveal", "case", "classify", "match", "numeric"];
 
     private static readonly string[] V2Commands =
-        ["prime", "spec", "draft", "preset", "apply", "patch", "clone", "get", "ls", "rm", "check", "asset", "scaffold", "build", "batch", "pkg", "layout", "analyze", "version"];
+        ["prime", "spec", "draft", "preset", "pdf", "apply", "patch", "clone", "get", "ls", "rm", "check", "asset", "scaffold", "build", "batch", "pkg", "layout", "analyze", "version"];
 
     public async Task<Result<GetPrimeGuideResponse>> HandleAsync(
         GetPrimeGuideQuery query,
@@ -79,8 +80,8 @@ public sealed class GetPrimeGuideHandler(
                 Cmds:
                  prime [--topics..] [--format card|agents-md|prompt]
                  spec [t|@grp..] {{topics}} [--templates]
-                 draft <get|replace|patch|comp|spec|finalize> [--workspace d] [--signal]
-                 preset <list|apply|export|import|save|rm> [--workspace d] [-o f]
+                 draft <get|replace|patch|comp|spec|finalize> [--workspace d] [--no-signal]
+                 preset <list|apply|export|import|save|rm> [-o f] | pdf <status|install|index|extract|masks>
                  apply [ws|comp] <src|-> [--at n] [-o d] [--build d] [--verify] [--dry-run]
                  patch <addr> [f|-] [--set k=v] [--to <addr> [--at n]] [--order ..] [--md]
                  clone <addr> [--to <addr>] [--at n]
@@ -356,9 +357,9 @@ public sealed class GetPrimeGuideHandler(
             Draft: finalSnapshot,
             Readiness: readiness,
             CliPrefix: cliPrefix,
-            UsesWrapperShim: query.WrapperShim,
             ModeOverride: modeOverride,
-            McpEndpointUrl: query.McpEndpointUrl));
+            MelomgAvailable: query.IncludeMelomgGuidance,
+            MelomgRuntimeReady: query.MelomgRuntimeReady));
 
         var outputText = query.PlainText ? rendered.PlainText : rendered.Markdown;
         var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, outputText, cancellationToken);

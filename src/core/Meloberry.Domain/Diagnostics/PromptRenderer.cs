@@ -10,9 +10,9 @@ public sealed record PromptRenderInput(
     WorkspaceDraftSnapshot Draft,
     DraftReadinessReport Readiness,
     string CliPrefix = "mby",
-    bool UsesWrapperShim = false,
     DraftWorkflowMode? ModeOverride = null,
-    string? McpEndpointUrl = null);
+    bool MelomgAvailable = true,
+    bool MelomgRuntimeReady = true);
 
 public sealed record PromptRenderResult(
     string Markdown,
@@ -46,8 +46,8 @@ public static partial class PromptRenderer
         var markdown = mode switch
         {
             DraftWorkflowMode.Direct => RenderDirect(draft, input.Readiness, cmd),
-            DraftWorkflowMode.LiveAgent => RenderLiveAgent(draft, input.Readiness, cmd, input.McpEndpointUrl),
-            _ => RenderClassicPrompt(draft, cmd)
+            DraftWorkflowMode.LiveAgent => RenderLiveAgent(draft, input.Readiness, cmd, input.MelomgAvailable, input.MelomgRuntimeReady),
+            _ => RenderClassicPrompt(draft, cmd, input.MelomgAvailable, input.MelomgRuntimeReady)
         };
 
         var plain = ToPlainText(markdown);
@@ -127,11 +127,15 @@ public static partial class PromptRenderer
         return sb.ToString().TrimEnd() + "\n";
     }
 
-    private static string RenderLiveAgent(WorkspaceDraftSnapshot draft, DraftReadinessReport readiness, string cmd, string? mcpEndpointUrl)
+    private static string RenderLiveAgent(
+        WorkspaceDraftSnapshot draft,
+        DraftReadinessReport readiness,
+        string cmd,
+        bool melomgAvailable,
+        bool melomgRuntimeReady)
     {
         var sb = new StringBuilder();
         var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
-        var mcpUrl = string.IsNullOrWhiteSpace(mcpEndpointUrl) ? "http://127.0.0.1:47821/mcp" : mcpEndpointUrl.Trim();
 
         sb.AppendLine($"# Meloberry Live Agent Task — {title}");
         sb.AppendLine();
@@ -143,20 +147,31 @@ public static partial class PromptRenderer
             sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
-        sb.AppendLine($"- **Meloberry MCP Endpoint**: `{mcpUrl}`");
+        sb.AppendLine($"- **Primary Tool**: `{cmd}` (workspace-scoped CLI; appends `.meloberry/events.jsonl` for live Meloberry Studio sync automatically)");
         sb.AppendLine($"- **Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing, {readiness.InvalidSpecs} invalid)");
         sb.AppendLine();
 
         AppendQualityAndStructureRules(sb, draft);
 
-        sb.AppendLine("## One-Shot Execution Workflow (Meloberry MCP)");
+        sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
-        sb.AppendLine("Do **NOT** call mutations one card at a time just to animate the UI. Author one complete batch plan and let `meloberry_apply_plan` validate upfront and animate the GUI smoothly.");
+        sb.AppendLine("Author one complete batch plan in `./draft-plan.json` and commit it atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
         sb.AppendLine();
-        sb.AppendLine("1. **Inspect workspace**: Call `meloberry_get_workspace` to verify active component/spec IDs and attached files.");
-        sb.AppendLine("2. **Extract PDF figures (if needed)**: Call `meloberry_pdf_index` -> `meloberry_pdf_extract` (and `meloberry_pdf_masks` for `relabel`/`diagram-explore`).");
-        sb.AppendLine("3. **Verify topic syntax**: Call `meloberry_get_topic_syntax` for any topic you are unsure about (or read `./AGENTS.md`).");
-        sb.AppendLine("4. **Apply one-shot plan**: Call `meloberry_apply_plan` once with all component/spec mutations and complete fenced Markdown:");
+        sb.AppendLine($"1. **Inspect workspace**: Run `{cmd} draft get --workspace . --json` to verify active component/spec IDs and attached files.");
+        if (melomgAvailable && draft.UseMelomgForPdfs)
+        {
+            var runtimeNote = melomgRuntimeReady
+                ? string.Empty
+                : $" *(Run `{cmd} pdf install` first if the ONNX runtime/model has not been downloaded yet.)*";
+            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...]` (and `{cmd} pdf masks <figureId>` for `relabel`/`diagram-explore`).{runtimeNote}");
+            sb.AppendLine($"3. **Verify topic syntax**: Read `./AGENTS.md` or run `{cmd} spec <topic> --templates`.");
+            sb.AppendLine($"4. **Apply atomic batch plan**: Write `./draft-plan.json` and run `{cmd} draft batch ./draft-plan.json --workspace . --json`:");
+        }
+        else
+        {
+            sb.AppendLine($"2. **Verify topic syntax**: Read `./AGENTS.md` or run `{cmd} spec <topic> --templates`.");
+            sb.AppendLine($"3. **Apply atomic batch plan**: Write `./draft-plan.json` and run `{cmd} draft batch ./draft-plan.json --workspace . --json`:");
+        }
         sb.AppendLine("```json");
         sb.AppendLine("{");
         sb.AppendLine("  \"steps\": [");
@@ -166,19 +181,23 @@ public static partial class PromptRenderer
         sb.AppendLine("  ]");
         sb.AppendLine("}");
         sb.AppendLine("```");
-        sb.AppendLine("5. **Verify readiness**: Call `meloberry_check_readiness` (confirm `isReady: true` and `invalidSpecs: 0`).");
-        sb.AppendLine("6. **Finalize & verify**: Call `meloberry_finalize` (`includeAllThemes: true`, `verify: true`).");
-        sb.AppendLine();
-        sb.AppendLine($"_Non-MCP CLI fallback: write `./draft-plan.json` and run `{cmd} draft batch ./draft-plan.json --json` -> `{cmd} check --readiness --json` -> `{cmd} draft finalize --all-themes --verify --json`._");
+        var checkStep = melomgAvailable && draft.UseMelomgForPdfs ? 5 : 4;
+        var finalizeStep = checkStep + 1;
+        sb.AppendLine($"{checkStep}. **Verify readiness**: Run `{cmd} check --readiness --workspace . --json` (confirm `isReady: true` and `invalidSpecs: 0`).");
+        sb.AppendLine($"{finalizeStep}. **Finalize & verify**: Run `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
         sb.AppendLine();
 
-        AppendSourceMaterial(sb, draft, includeMelomgHint: draft.UseMelomgForPdfs);
+        AppendSourceMaterial(sb, draft, cmd, includeMelomgHint: melomgAvailable && draft.UseMelomgForPdfs, melomgRuntimeReady: melomgRuntimeReady);
         AppendComponentBlueprint(sb, draft);
 
         return sb.ToString().TrimEnd() + "\n";
     }
 
-    private static string RenderClassicPrompt(WorkspaceDraftSnapshot draft, string cmd)
+    private static string RenderClassicPrompt(
+        WorkspaceDraftSnapshot draft,
+        string cmd,
+        bool melomgAvailable,
+        bool melomgRuntimeReady)
     {
         var sb = new StringBuilder();
         var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
@@ -203,7 +222,7 @@ public static partial class PromptRenderer
         }
 
         AppendQualityAndStructureRules(sb, draft);
-        AppendSourceMaterial(sb, draft, includeMelomgHint: draft.UseMelomgForPdfs);
+        AppendSourceMaterial(sb, draft, cmd, includeMelomgHint: melomgAvailable && draft.UseMelomgForPdfs, melomgRuntimeReady: melomgRuntimeReady);
         AppendComponentBlueprint(sb, draft);
 
         var sourceTarget = draft.AuthoringFormat switch
@@ -216,7 +235,7 @@ public static partial class PromptRenderer
         sb.AppendLine("## Build, Sync & Verification Commands");
         sb.AppendLine();
         sb.AppendLine("```bash");
-        sb.AppendLine($"{cmd} build {sourceTarget} -o ./dist_web --all-themes --verify --sync-draft --signal --json");
+        sb.AppendLine($"{cmd} build {sourceTarget} -o ./dist_web --all-themes --verify --sync-draft --json");
         sb.AppendLine("```");
 
         return sb.ToString().TrimEnd() + "\n";
@@ -243,7 +262,7 @@ public static partial class PromptRenderer
         sb.AppendLine();
     }
 
-    private static void AppendSourceMaterial(StringBuilder sb, WorkspaceDraftSnapshot draft, bool includeMelomgHint)
+    private static void AppendSourceMaterial(StringBuilder sb, WorkspaceDraftSnapshot draft, string cmd, bool includeMelomgHint, bool melomgRuntimeReady)
     {
         bool hasText = !string.IsNullOrWhiteSpace(draft.SourceText);
         bool hasAttachments = draft.Attachments is { Count: > 0 };
@@ -276,10 +295,12 @@ public static partial class PromptRenderer
 
         if (includeMelomgHint)
         {
-            sb.AppendLine("### PDF Figure Extraction (`melomg`)");
-            sb.AppendLine("Extract referenced textbook figures before embedding image/relabel/diagram-explore specs:");
+            sb.AppendLine("### PDF Figure Extraction (`mby pdf`)");
+            sb.AppendLine("Extract referenced textbook figures into `./assets` before embedding image/relabel/diagram-explore specs:");
+            if (!melomgRuntimeReady)
+                sb.AppendLine($"> **Note:** MELOMG ONNX runtime/model is not downloaded yet — run `{cmd} pdf install` before indexing/extracting.");
             sb.AppendLine("```bash");
-            sb.AppendLine("melomg extract <pdf> \"Figure X.Y\" -o ./assets --retain-db --offline --json");
+            sb.AppendLine($"{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json");
             sb.AppendLine("```");
             sb.AppendLine();
         }

@@ -60,10 +60,10 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal("Renal Physiology", res1.Value.Draft.Title);
         Assert.True(res1.Value.Draft.AgentsMdExists);
 
-        var agentsMd = await File.ReadAllTextAsync(res1.Value.AgentsMdPath);
+        var agentsMd = await File.ReadAllTextAsync(res1.Value.AgentsMdPath!);
         Assert.DoesNotContain("mby-pc.bat", agentsMd);
-        Assert.Contains("Meloberry GUI MCP Server", agentsMd);
-        Assert.Contains("meloberry_apply_plan", agentsMd);
+        Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
+        Assert.Contains("events.jsonl", agentsMd);
         Assert.Contains("draft batch", agentsMd);
 
         // Add custom component then re-activate idempotently — existing components must survive
@@ -164,7 +164,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             SignalDirectory: ws));
 
         var gotDraft = await WaitUntilAsync(() => !draftEvents.IsEmpty, TimeSpan.FromSeconds(4));
-        Assert.True(gotDraft, "Expected DraftUpdatedEvent from external .mby-signal.txt");
+        Assert.True(gotDraft, "Expected DraftUpdatedEvent from external .meloberry/events.jsonl");
         Assert.True(draftEvents.TryDequeue(out var draftEvt));
         Assert.Equal("add-spec", draftEvt.Op);
         Assert.Equal("a1", draftEvt.TargetComponentId);
@@ -186,12 +186,12 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             Source: "cli"));
 
         var gotWeb = await WaitUntilAsync(() => !webEvents.IsEmpty, TimeSpan.FromSeconds(4));
-        Assert.True(gotWeb, "Expected WebAppBuiltEvent from external .mby-signal.txt");
+        Assert.True(gotWeb, "Expected WebAppBuiltEvent from external .meloberry/events.jsonl");
         Assert.True(webEvents.TryDequeue(out var webEvt));
         Assert.Equal("Session_123", webEvt.WorkspaceId);
         Assert.Equal("Cardio Deck", webEvt.Title);
 
-        // 4. Direct external edit to .meloberry/draft.json without writing .mby-signal.txt triggers fallback event
+        // 4. Direct external edit to .meloberry/draft.json without writing .meloberry/events.jsonl triggers fallback event
         await File.WriteAllTextAsync(Path.Combine(mbyDir, "draft.json"), """{"title":"Direct External Edit"}""");
         var gotFallback = await WaitUntilAsync(() => !draftEvents.IsEmpty, TimeSpan.FromSeconds(4));
         Assert.True(gotFallback, "Expected fallback DraftUpdatedEvent on direct .meloberry/draft.json edit");

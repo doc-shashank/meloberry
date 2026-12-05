@@ -390,6 +390,13 @@ public sealed record DraftSignalRequest(
     string? TargetComponentId = null,
     string? TargetSpecId = null,
     string? Source = null,
+    string? SignalDirectory = null,
+    IReadOnlyList<string>? ChangedIds = null);
+
+public sealed record AssetsSignalRequest(
+    string WorkspacePath,
+    IReadOnlyList<string> ChangedRelativePaths,
+    string? Source = null,
     string? SignalDirectory = null);
 
 public interface IBuildSignalWriter
@@ -397,6 +404,9 @@ public interface IBuildSignalWriter
     Task<string> WriteWebAppBuiltSignalAsync(BuildSignalRequest request, CancellationToken cancellationToken = default);
 
     Task<string> WriteDraftUpdatedSignalAsync(DraftSignalRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(string.Empty);
+
+    Task<string> WriteAssetsUpdatedSignalAsync(AssetsSignalRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(string.Empty);
 }
 
@@ -517,8 +527,7 @@ public static class EngineCapabilities
         "asset.markdown",
         "signal.draftUpdated",
         "draft.batch",
-        "draft.sync",
-        "mcp.gui"
+        "draft.sync"
     ];
 }
 

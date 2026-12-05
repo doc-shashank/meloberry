@@ -277,8 +277,12 @@ function openSettingsModal() {
   ];
 
   const meta = appState.hostInfo?.metadata;
-  const engine = appState.melomgAvailable
-    ? appState.melomgStatus?.activeInferenceEngine || "Ready"
+  const tc = appState.toolchain || {};
+  const cliStatusText = tc.cliInstalled
+    ? `Installed (${tc.cliPath || "mby"})`
+    : "Not Detected (Agentic Pipeline disabled)";
+  const melomgBinText = tc.melomgInstalled
+    ? (tc.melomgRuntimeReady ? `Ready (${tc.melomgEngine || "ONNX"})` : "Installed — ONNX Runtime/Model Not Downloaded")
     : "Not Detected";
 
   body.innerHTML = `
@@ -299,26 +303,29 @@ function openSettingsModal() {
     </section>
 
     <section class="card settings-block">
-      <h3>Host &amp; Runtime Information</h3>
+      <div class="row-between gap-8 wrap" style="margin-bottom:8px;">
+        <h3 style="margin:0;">Toolchain &amp; Runtime Status</h3>
+        <button id="btnRecheckToolchain" class="btn btn-xs btn-ghost" type="button">Re-check Toolchain</button>
+      </div>
       <div class="form-grid">
         <div class="field">
           <span>Host Version</span>
           <code>${esc(appState.hostVersion)}</code>
         </div>
         <div class="field">
-          <span>MELOMG Runtime</span>
-          <code>${esc(engine)}</code>
+          <span>Meloberry CLI (mby)</span>
+          <code>${esc(cliStatusText)}</code>
+        </div>
+        <div class="field field-span2">
+          <span>MELOMG PDF Extractor</span>
+          <div class="row-between gap-8 wrap">
+            <code>${esc(melomgBinText)}</code>
+            ${tc.melomgInstalled && !tc.melomgRuntimeReady ? `<button id="btnSettingsDownloadRuntime" class="btn btn-xs btn-primary" type="button">Download Runtime</button>` : ""}
+          </div>
         </div>
         <div class="field field-span2">
           <span>Active Workspace</span>
           <code>${esc(appState.activeWorkspaceDir || "None selected")}</code>
-        </div>
-        <div class="field field-span2">
-          <span>MCP Server</span>
-          <div class="row-between gap-8 wrap">
-            <code>${esc(appState.mcpStatus?.running ? appState.mcpStatus.url : (appState.mcpStatus?.error || "Not running"))}</code>
-            ${appState.mcpStatus?.clientConfigJson ? `<button id="btnCopySettingsMcpConfig" class="btn btn-xs btn-ghost" type="button">Copy MCP Config</button>` : ""}
-          </div>
         </div>
         ${meta?.productName ? `
           <div class="field field-span2">
@@ -337,12 +344,29 @@ function openSettingsModal() {
     });
   }
 
-  body.querySelector("#btnCopySettingsMcpConfig")?.addEventListener("click", async () => {
+  body.querySelector("#btnRecheckToolchain")?.addEventListener("click", async () => {
+    await refreshToolchainStatus();
+    openSettingsModal();
+    toast("Toolchain status refreshed.", "ok");
+  });
+
+  body.querySelector("#btnSettingsDownloadRuntime")?.addEventListener("click", async () => {
+    const dlBtn = body.querySelector("#btnSettingsDownloadRuntime");
+    if (dlBtn) {
+      dlBtn.disabled = true;
+      dlBtn.textContent = "Downloading...";
+    }
     try {
-      await navigator.clipboard.writeText(appState.mcpStatus?.clientConfigJson || "");
-      toast("Copied MCP config JSON.", "ok");
-    } catch {
-      toast("Clipboard unavailable.", "warn");
+      await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
+      await refreshToolchainStatus();
+      openSettingsModal();
+      toast("MELOMG ONNX runtime downloaded.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+      if (dlBtn) {
+        dlBtn.disabled = false;
+        dlBtn.textContent = "Download Runtime";
+      }
     }
   });
 
@@ -502,7 +526,7 @@ function bindShellControls() {
             activation: null,
             lastEditPackagePath: "",
             pendingExternalDraft: null,
-            lastPulseIds: new Set()
+            lastPulseIds: new Map()
           }, "ws-switched");
 
           notifyWorkspaceSwitched();
@@ -616,22 +640,66 @@ function bindShellControls() {
   }
 }
 
-function diffAddedDraftIds(prevDraft, nextDraft) {
-  const added = new Set();
+function diffChangedDraftIds(prevDraft, nextDraft) {
+  const changed = new Map();
+  let idx = 0;
+  const mark = (id) => {
+    if (id && !changed.has(id)) {
+      changed.set(id, idx++);
+    }
+  };
+  const specSignature = (s) => {
+    const c = s?.content || {};
+    return JSON.stringify([
+      s?.topic || "",
+      s?.subtype || "",
+      s?.notes || "",
+      c.mode || "",
+      c.rawText || "",
+      c.markdownFilePath || "",
+      c.imagePath || "",
+      c.caption || "",
+      c.altText || ""
+    ]);
+  };
+
   const prevComps = new Map((prevDraft?.components || []).map((c) => [c.id, c]));
   for (const comp of nextDraft?.components || []) {
     const prevComp = prevComps.get(comp.id);
     if (!prevComp) {
-      added.add(comp.id);
-      for (const s of comp.orderedItems || []) added.add(s.id);
+      mark(comp.id);
+      for (const s of comp.orderedItems || []) mark(s.id);
       continue;
     }
-    const prevSpecs = new Set((prevComp.orderedItems || []).map((s) => s.id));
+    const prevSpecs = new Map((prevComp.orderedItems || []).map((s) => [s.id, s]));
     for (const s of comp.orderedItems || []) {
-      if (!prevSpecs.has(s.id)) added.add(s.id);
+      const prevSpec = prevSpecs.get(s.id);
+      if (!prevSpec || specSignature(prevSpec) !== specSignature(s)) {
+        mark(s.id);
+      }
     }
   }
-  return added;
+  return changed;
+}
+
+async function refreshToolchainStatus() {
+  if (!rpc.isAvailable) return appState.toolchain;
+  try {
+    const tc = await rpc.call("shell.toolchain.status");
+    const nextToolchain = {
+      checked: true,
+      cliInstalled: Boolean(tc?.cliInstalled),
+      cliPath: tc?.cliPath || null,
+      melomgInstalled: Boolean(tc?.melomgInstalled),
+      melomgRuntimeReady: Boolean(tc?.melomgRuntimeReady),
+      melomgEngine: tc?.melomgEngine || "",
+      melomgDiagnostic: tc?.melomgDiagnostic || ""
+    };
+    setState({ toolchain: nextToolchain }, "toolchain");
+    return nextToolchain;
+  } catch {
+    return appState.toolchain;
+  }
 }
 
 function normalizeWorkspacePath(p) {
@@ -654,9 +722,14 @@ function bindLiveEvents() {
     const nextDraft = payload.draft;
     if (!nextDraft) return;
 
-    const pulseIds = diffAddedDraftIds(appState.draft, nextDraft);
-    if (payload.targetComponentId) pulseIds.add(payload.targetComponentId);
-    if (payload.targetSpecId) pulseIds.add(payload.targetSpecId);
+    const pulseIds = diffChangedDraftIds(appState.draft, nextDraft);
+    let nextIdx = pulseIds.size;
+    if (payload.targetComponentId && !pulseIds.has(payload.targetComponentId)) {
+      pulseIds.set(payload.targetComponentId, nextIdx++);
+    }
+    if (payload.targetSpecId && !pulseIds.has(payload.targetSpecId)) {
+      pulseIds.set(payload.targetSpecId, nextIdx++);
+    }
 
     addActivityEntry({
       summary: payload.summary || "External draft mutation",
@@ -685,6 +758,48 @@ function bindLiveEvents() {
     controllers.viewer?.refreshDiscovered?.();
   });
 
+  rpc.on("workspace.assetsUpdated", (payload) => {
+    if (!payload) return;
+    if (
+      payload.workspacePath &&
+      appState.activeWorkspaceDir &&
+      normalizeWorkspacePath(payload.workspacePath) !== normalizeWorkspacePath(appState.activeWorkspaceDir)
+    ) {
+      return;
+    }
+    const count = Array.isArray(payload.changedPaths) ? payload.changedPaths.length : 0;
+    addActivityEntry({
+      summary: count > 0 ? `Updated ${count} asset(s) in ./assets/` : "Updated workspace assets",
+      source: payload.source || "assets",
+      kind: "ok"
+    });
+    controllers[appState.activeView]?.onAssetsExternalUpdate?.(payload);
+  });
+
+  rpc.on("shell.workspace.switched", async (payload) => {
+    const nextDir = payload?.workspacePath;
+    if (!nextDir) return;
+    let nextDraft = null;
+    try {
+      const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
+      nextDraft = draftRes?.draft || null;
+    } catch {
+      nextDraft = null;
+    }
+    setState({
+      activeWorkspaceDir: nextDir,
+      watchedDirectory: nextDir,
+      liveSyncActive: true,
+      draft: nextDraft,
+      activation: null,
+      lastEditPackagePath: "",
+      pendingExternalDraft: null,
+      lastPulseIds: new Map()
+    }, "ws-switched");
+    notifyWorkspaceSwitched();
+    toast(`Switched workspace: ${nextDir}`, "ok");
+  });
+
   rpc.on("melomg.progress", (payload) => {
     const msg = payload?.message || payload?.stage || "";
     controllers.extractor?.setProgress?.(msg);
@@ -708,12 +823,14 @@ async function boot() {
   controllers.create = createCreateFlowController($("view-create"), {
     onOpenInViewer: openTargetInViewer,
     onStepperUpdate: updateTitlebarCenter,
-    onWorkspaceChanged: () => notifyWorkspaceSwitched("create")
+    onWorkspaceChanged: () => notifyWorkspaceSwitched("create"),
+    onRefreshToolchain: refreshToolchainStatus
   });
   controllers.edit = createEditFlowController($("view-edit"), {
     onOpenInViewer: openTargetInViewer,
     onStepperUpdate: updateTitlebarCenter,
-    onWorkspaceChanged: () => notifyWorkspaceSwitched("edit")
+    onWorkspaceChanged: () => notifyWorkspaceSwitched("edit"),
+    onRefreshToolchain: refreshToolchainStatus
   });
   controllers.viewer = createViewerController($("view-viewer"));
   controllers.extractor = createExtractorController($("view-extractor"));
@@ -728,16 +845,16 @@ async function boot() {
     return;
   }
 
-  const [hostInfoRes, workspaceListRes, runtimeRes, mcpRes] = await Promise.allSettled([
+  const [hostInfoRes, workspaceListRes, runtimeRes, toolchainRes] = await Promise.allSettled([
     rpc.call("shell.host.info"),
     rpc.call("workspace.list", { includeAll: true }),
     rpc.call("melomg.runtime.status"),
-    rpc.call("mcp.status")
+    rpc.call("shell.toolchain.status")
   ]);
 
   const hostInfo = hostInfoRes.status === "fulfilled" ? hostInfoRes.value : null;
   const runtime = runtimeRes.status === "fulfilled" ? runtimeRes.value : null;
-  const mcpStatus = mcpRes.status === "fulfilled" ? mcpRes.value : null;
+  const tc = toolchainRes.status === "fulfilled" ? toolchainRes.value : null;
 
   if (hostInfoRes.status === "rejected") {
     const msg = hostInfoRes.reason?.message || "Failed to load host info.";
@@ -777,7 +894,15 @@ async function boot() {
     melomgAvailable: Boolean(runtime?.available),
     melomgChecked: true,
     melomgStatus: runtime?.status || null,
-    mcpStatus
+    toolchain: {
+      checked: toolchainRes.status === "fulfilled",
+      cliInstalled: Boolean(tc?.cliInstalled),
+      cliPath: tc?.cliPath || null,
+      melomgInstalled: Boolean(tc?.melomgInstalled),
+      melomgRuntimeReady: Boolean(tc?.melomgRuntimeReady),
+      melomgEngine: tc?.melomgEngine || "",
+      melomgDiagnostic: tc?.melomgDiagnostic || ""
+    }
   }, "boot");
 
   if (initialWorkspaceDir) {

@@ -177,7 +177,7 @@ public sealed class DraftAndPresetTests : IDisposable
         var replaced = await replaceDraft.HandleAsync(new ReplaceDraftCommand(ws, InlineJson: replacePayload, EmitSignal: true, Source: "unit-test"));
         Assert.True(replaced.IsSuccess, replaced.Error?.Description);
         Assert.True(File.Exists(Path.Combine(metaDir, "draft.json")));
-        Assert.True(File.Exists(Path.Combine(ws, ".mby-signal.txt")));
+        Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var draftJsonOnDisk = await File.ReadAllTextAsync(Path.Combine(metaDir, "draft.json"));
         Assert.Contains("\"standaloneArticle\"", draftJsonOnDisk);
@@ -281,7 +281,7 @@ public sealed class DraftAndPresetTests : IDisposable
 
             // Signal must NOT be written when EmitSignal == false and MBY_SIGNAL is unset
             Assert.Null(res.Value.SignalPath);
-            Assert.False(File.Exists(Path.Combine(ws, ".mby-signal.txt")));
+            Assert.False(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
             // Transient staging dir must be cleaned up
             var buildSrcDir = Path.Combine(ws, ".meloberry", "build-src");

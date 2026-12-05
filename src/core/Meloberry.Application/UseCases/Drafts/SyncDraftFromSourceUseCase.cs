@@ -15,7 +15,8 @@ public sealed record SyncDraftFromSourceCommand(
     string? WorkspacePath = null,
     bool EmitSignal = false,
     string? SignalDirectory = null,
-    string? Source = null);
+    string? Source = null,
+    bool SuppressSignal = false);
 
 public sealed class SyncDraftFromSourceHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
@@ -93,7 +94,7 @@ public sealed class SyncDraftFromSourceHandler(
 
         string? signalPath = null;
         bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
+        bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
         if (shouldEmit && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(

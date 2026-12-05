@@ -6,7 +6,6 @@ using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Json;
 using Meloberry.Application.UseCases.Quizzes;
 using Meloberry.Domain.Common;
-using Meloberry.Gui.Mcp;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -27,7 +26,7 @@ public sealed class WorkspaceRpcController(
     GetPrimeGuideHandler getPrimeGuideHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
     IWorkspaceSignalWatcher? signalWatcher = null,
-    IMcpServerStatusProvider? mcpServer = null) : IRpcController
+    IPdfFigureExtractionPort? pdfExtraction = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -223,6 +222,7 @@ public sealed class WorkspaceRpcController(
 
             case "prime.generate":
             {
+                var (melomgInstalled, melomgRuntimeReady) = await ProbeMelomgAsync(cancellationToken);
                 var query = new GetPrimeGuideQuery(
                     Topics: RpcParams.GetStringList(parameters, "topics"),
                     Container: RpcParams.GetString(parameters, "container"),
@@ -236,7 +236,8 @@ public sealed class WorkspaceRpcController(
                     Mode: RpcParams.GetString(parameters, "mode"),
                     WrapperShim: RpcParams.GetBool(parameters, "wrapperShim"),
                     PlainText: RpcParams.GetBool(parameters, "plainText"),
-                    McpEndpointUrl: mcpServer?.EndpointUrl);
+                    IncludeMelomgGuidance: melomgInstalled,
+                    MelomgRuntimeReady: melomgRuntimeReady);
                 return RpcParams.Box(await getPrimeGuideHandler.HandleAsync(query, cancellationToken));
             }
 
@@ -275,6 +276,7 @@ public sealed class WorkspaceRpcController(
                     _ => "session"
                 };
                 var cliPrefix = RpcParams.GetString(parameters, "cliPrefix") ?? "mby";
+                var (melomgInstalled, melomgRuntimeReady) = await ProbeMelomgAsync(cancellationToken);
                 var fallback = await getPrimeGuideHandler.HandleAsync(
                     new GetPrimeGuideQuery(
                         Container: containerWire,
@@ -282,8 +284,9 @@ public sealed class WorkspaceRpcController(
                         CliPrefix: cliPrefix,
                         WorkspacePath: wsDir,
                         WrapperShim: false,
-                        ExtraSections: [ActivateWorkspaceHandler.BuildLiveGuiControlSection(cliPrefix, containerWire, mcpServer?.EndpointUrl)],
-                        McpEndpointUrl: mcpServer?.EndpointUrl),
+                        ExtraSections: [ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(cliPrefix, containerWire, melomgInstalled, melomgRuntimeReady)],
+                        IncludeMelomgGuidance: melomgInstalled,
+                        MelomgRuntimeReady: melomgRuntimeReady),
                     cancellationToken);
                 if (!fallback.IsSuccess) return fallback.Error!;
 
@@ -321,5 +324,21 @@ public sealed class WorkspaceRpcController(
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported workspace method '{method}'.", ErrorType.NotFound);
         }
+    }
+
+    private async Task<(bool MelomgInstalled, bool MelomgRuntimeReady)> ProbeMelomgAsync(CancellationToken cancellationToken)
+    {
+        if (pdfExtraction is null)
+            return (false, false);
+
+        var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
+        if (!statusRes.IsSuccess)
+            return (false, false);
+
+        var st = statusRes.Value;
+        bool installed = pdfExtraction.IsAvailable &&
+            !string.Equals(st.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
+        bool ready = installed && st.IsInstalled && st.PretrainedModelInstalled;
+        return (installed, ready);
     }
 }

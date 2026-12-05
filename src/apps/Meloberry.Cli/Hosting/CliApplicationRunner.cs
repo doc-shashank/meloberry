@@ -36,6 +36,7 @@ public static class CliServiceRegistration
             new SpecCliCommand(),
             new DraftCliCommand(),
             new PresetCliCommand(),
+            new PdfCliCommand(),
             new GetCliCommand(),
             new LsCliCommand(),
             new CheckCliCommand(),
@@ -63,6 +64,7 @@ public static class CliApplicationRunner
             if (!string.IsNullOrWhiteSpace(appDataDirectory))
                 opts.AppDataDirectory = Path.GetFullPath(appDataDirectory);
         });
+        services.AddProcessMelomgExtraction();
         services.AddCli();
         return services.BuildServiceProvider();
     }

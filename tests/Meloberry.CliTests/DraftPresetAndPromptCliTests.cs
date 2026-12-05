@@ -158,7 +158,13 @@ public sealed class DraftPresetAndPromptCliTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["preset", "apply", "custom-cli-stdin", "--workspace", ws, "--signal", "--json"],
             applyC, _fx.AppDataDir));
-        Assert.True(File.Exists(Path.Combine(ws, ".mby-signal.txt")));
+        Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
+
+        // mby pdf status works without WinRT/ONNX and emits clear warning when melomg.exe is not found
+        var pdfStatusC = new TestConsole();
+        var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "status", "--json"], pdfStatusC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, pdfExit);
+        Assert.Contains("\"warnings\"", pdfStatusC.StandardOutput);
 
         // asset add --dir <ws> <note.md> --kind markdown
         var noteSrc = Path.Combine(_fx.WorkDir, "my_notes.md");

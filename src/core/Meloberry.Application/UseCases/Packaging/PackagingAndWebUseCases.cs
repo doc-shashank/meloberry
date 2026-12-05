@@ -30,7 +30,8 @@ public sealed record BuildWebAppCommand(
     bool IncludeAllThemes = false,
     bool EmitSignal = false,
     string? SignalDirectory = null,
-    string? Source = null);
+    string? Source = null,
+    bool SuppressSignal = false);
 public sealed record BuildWebAppResponse(string TargetId, string OutputDirectory, string IndexHtmlPath, ApplyLintSummary Lint, LintReportResponse? LintReport = null, WebAppVerificationReport? Verify = null, string? SignalPath = null);
 
 public sealed class ExportPackageHandler(
@@ -225,7 +226,7 @@ public sealed class BuildWebAppHandler(
             : (string.IsNullOrWhiteSpace(ws.Quiz!.Name) ? ws.Quiz.Id : ws.Quiz.Name);
 
         string? signalPath = null;
-        bool shouldEmitSignal = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || signalPolicy?.IsAutoSignalEnabled == true;
+        bool shouldEmitSignal = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || signalPolicy?.IsAutoSignalEnabled == true);
         if (shouldEmitSignal && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteWebAppBuiltSignalAsync(

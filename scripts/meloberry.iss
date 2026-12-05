@@ -1,24 +1,28 @@
 ; Meloberry Installer Script (Inno Setup 6)
-; Builds CLI and GUI installers separately via /DVariant=cli or /DVariant=gui
+; Builds Master Suite (GUI + optional CLI + optional MELOMG) or Standalone CLI
 ;
 ; Examples:
+;   iscc /DVariant=suite /DAppVersion=0.1.0 /DMelomgVersion=2.4.0 scripts\meloberry.iss
 ;   iscc /DVariant=cli /DAppVersion=0.1.0 scripts\meloberry.iss
-;   iscc /DVariant=gui /DAppVersion=0.1.0 scripts\meloberry.iss
 
 #ifndef Variant
-  #define Variant "gui"
+  #define Variant "suite"
 #endif
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
 
+#ifndef MelomgVersion
+  #define MelomgVersion "2.4.0"
+#endif
+
 #ifndef OutputDir
   #define OutputDir "..\app\installers"
 #endif
 
-#if Variant != "cli" && Variant != "gui"
-  #error Variant must be either "cli" or "gui" (pass /DVariant=cli or /DVariant=gui).
+#if Variant != "cli" && Variant != "suite"
+  #error Variant must be either "cli" or "suite" (pass /DVariant=cli or /DVariant=suite).
 #endif
 
 #if Variant == "cli"
@@ -30,9 +34,9 @@
 #else
   #define MyAppId "{{3A91C7F4-7B22-4C61-B19E-5F04D829B202}"
   #define MyAppName "Meloberry"
-  #define MyAppExeName "Meloberry.exe"
-  #define MyDefaultDir "{autopf}\Meloberry\GUI"
-  #define MyOutputBase "Meloberry-GUI-" + AppVersion + "-Setup"
+  #define MyAppExeName "GUI\Meloberry.exe"
+  #define MyDefaultDir "{autopf}\Meloberry"
+  #define MyOutputBase "Meloberry-" + AppVersion + "-Setup"
 #endif
 
 [Setup]
@@ -54,19 +58,25 @@ SolidCompression=yes
 WizardStyle=modern
 OutputDir={#OutputDir}
 OutputBaseFilename={#MyOutputBase}
-#if Variant == "cli"
 ChangesEnvironment=yes
-#endif
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+#if Variant == "suite"
+[Components]
+Name: "gui"; Description: "Meloberry GUI Studio"; Types: full compact custom; Flags: fixed
+Name: "cli"; Description: "Meloberry CLI (mby) — Required for AI Agentic Pipeline"; Types: full custom
+Name: "melomg"; Description: "Meloberry MELOMG — Recommended for low-token PDF figure extraction"; Types: full custom
+#endif
 
 [Tasks]
 #if Variant == "cli"
 Name: "addtopath"; Description: "Add Meloberry CLI (mby) to PATH"; GroupDescription: "Environment:"
 #else
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "addtopath"; Description: "Add selected CLI / MELOMG tools to PATH"; GroupDescription: "Environment:"
 #endif
 
 [Files]
@@ -74,26 +84,28 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\app\mby-cli-{#AppVersion}.exe"; DestDir: "{app}"; DestName: "mby.exe"; Flags: ignoreversion
 Source: "..\docs\cli\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 #else
-Source: "..\app\gui\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\app\gui\*"; DestDir: "{app}\GUI"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui
+Source: "..\app\mby-cli-{#AppVersion}.exe"; DestDir: "{app}\CLI"; DestName: "mby.exe"; Flags: ignoreversion; Components: cli
+Source: "..\docs\cli\*.md"; DestDir: "{app}\CLI\docs"; Flags: ignoreversion; Components: cli
+Source: "..\app\meloberry-melomg-{#MelomgVersion}.exe"; DestDir: "{app}\MELOMG"; DestName: "melomg.exe"; Flags: ignoreversion; Components: melomg
 #endif
 
 [Icons]
-#if Variant == "gui"
+#if Variant == "suite"
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 #endif
 
 [Run]
-#if Variant == "gui"
+#if Variant == "suite"
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 #endif
 
-#if Variant == "cli"
 [Code]
-procedure ModifyPath(Add: Boolean);
+procedure UpdatePathEntry(TargetDir: string; Add: Boolean);
 var
   RootKey: Integer;
-  SubKey, CurPath, TargetDir, UpperPath, UpperTarget: string;
+  SubKey, CurPath, UpperPath, UpperTarget: string;
   P: Integer;
 begin
   if IsAdminInstallMode then
@@ -110,7 +122,6 @@ begin
   if not RegQueryStringValue(RootKey, SubKey, 'Path', CurPath) then
     CurPath := '';
 
-  TargetDir := ExpandConstant('{app}');
   UpperPath := ';' + Uppercase(CurPath) + ';';
   UpperTarget := ';' + Uppercase(TargetDir) + ';';
 
@@ -140,12 +151,27 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
-    ModifyPath(True);
+  begin
+#if Variant == "cli"
+    UpdatePathEntry(ExpandConstant('{app}'), True);
+#else
+    if WizardIsComponentSelected('cli') then
+      UpdatePathEntry(ExpandConstant('{app}\CLI'), True);
+    if WizardIsComponentSelected('melomg') then
+      UpdatePathEntry(ExpandConstant('{app}\MELOMG'), True);
+#endif
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
-    ModifyPath(False);
-end;
+  begin
+#if Variant == "cli"
+    UpdatePathEntry(ExpandConstant('{app}'), False);
+#else
+    UpdatePathEntry(ExpandConstant('{app}\CLI'), False);
+    UpdatePathEntry(ExpandConstant('{app}\MELOMG'), False);
 #endif
+  end;
+end;

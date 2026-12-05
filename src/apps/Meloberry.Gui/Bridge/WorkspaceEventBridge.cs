@@ -12,6 +12,7 @@ public sealed class WorkspaceEventBridge : IDisposable
     private readonly IWebMessageTransport _transport;
     private readonly IDisposable _draftSubscription;
     private readonly IDisposable _webAppSubscription;
+    private readonly IDisposable _assetsSubscription;
     private readonly Channel<DraftUpdatedEvent> _externalChannel = Channel.CreateUnbounded<DraftUpdatedEvent>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly CancellationTokenSource _cts = new();
@@ -35,6 +36,7 @@ public sealed class WorkspaceEventBridge : IDisposable
         _scopeFactory = scopeFactory;
         _draftSubscription = eventBus.SubscribeDraftUpdated(OnDraftUpdated);
         _webAppSubscription = eventBus.SubscribeWebAppBuilt(OnWebAppBuilt);
+        _assetsSubscription = eventBus.SubscribeAssetsUpdated(OnAssetsUpdated);
         _ = Task.Run(ProcessExternalDraftUpdatesAsync);
     }
 
@@ -59,6 +61,19 @@ public sealed class WorkspaceEventBridge : IDisposable
             return;
 
         _transport.PostEvent("workspace.webappBuilt", evt);
+    }
+
+    private void OnAssetsUpdated(WorkspaceAssetsUpdatedEvent evt)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        _transport.PostEvent("workspace.assetsUpdated", new
+        {
+            workspacePath = evt.WorkspacePath,
+            changedPaths = evt.ChangedRelativePaths,
+            source = evt.Source
+        });
     }
 
     private void OnDraftUpdated(DraftUpdatedEvent evt)
@@ -193,6 +208,7 @@ public sealed class WorkspaceEventBridge : IDisposable
 
         _draftSubscription.Dispose();
         _webAppSubscription.Dispose();
+        _assetsSubscription.Dispose();
 
         lock (_ctsGate)
         {

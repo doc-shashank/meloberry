@@ -9,7 +9,8 @@ namespace Meloberry.Gui.Windowing;
 
 public sealed class Win32Window : IShellWindowBridge, IDisposable
 {
-    private const string WindowClassName = "MeloberryGuiHostWindowClass";
+    internal const string WindowClassName = "MeloberryGuiHostWindowClass";
+    internal static readonly nint WorkspaceHandoffCopyDataToken = new(0x4D425901);
     private static readonly ConcurrentDictionary<nint, Win32Window> ActiveWindows = new();
     private static int _classRegistered;
 
@@ -27,6 +28,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
     public event Action<int, int>? Resized;
     public event Action<bool>? MaximizedStateChanged;
+    public event Action<string>? WorkspaceHandoffRequested;
     public event Action? Closed;
 
     public Win32Window(string title, int width = 1280, int height = 820, bool borderlessChrome = false)
@@ -284,6 +286,33 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
+    internal static unsafe bool TryFocusExistingAndHandoffWorkspace(string? workspacePath)
+    {
+        var existingHwnd = NativeMethods.FindWindowW(WindowClassName, null);
+        if (existingHwnd == 0)
+            return false;
+
+        _ = NativeMethods.ShowWindow(existingHwnd, NativeMethods.SW_RESTORE);
+        _ = NativeMethods.SetForegroundWindow(existingHwnd);
+
+        if (!string.IsNullOrWhiteSpace(workspacePath))
+        {
+            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspacePath.Trim()));
+            fixed (char* pStr = normalized)
+            {
+                var cds = new NativeMethods.COPYDATASTRUCT
+                {
+                    DwData = WorkspaceHandoffCopyDataToken,
+                    CbData = (normalized.Length + 1) * sizeof(char),
+                    LpData = (nint)pStr
+                };
+                _ = NativeMethods.SendMessageW(existingHwnd, NativeMethods.WM_COPYDATA, 0, (nint)(&cds));
+            }
+        }
+
+        return true;
+    }
+
     private unsafe nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
         switch (msg)
@@ -291,6 +320,25 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
             case NativeMethods.WM_APP_INVOKE:
                 SyncContext?.DrainPending();
                 return 0;
+
+            case NativeMethods.WM_COPYDATA:
+            {
+                if (lParam != 0)
+                {
+                    var cds = *(NativeMethods.COPYDATASTRUCT*)lParam;
+                    if (cds.DwData == WorkspaceHandoffCopyDataToken && cds.LpData != 0 && cds.CbData >= sizeof(char))
+                    {
+                        var charCount = Math.Max(0, (cds.CbData / sizeof(char)) - 1);
+                        var raw = new string((char*)cds.LpData, 0, charCount).TrimEnd('\0');
+                        if (!string.IsNullOrWhiteSpace(raw))
+                        {
+                            SyncContext?.Post(_ => WorkspaceHandoffRequested?.Invoke(raw), null);
+                        }
+                        return 1;
+                    }
+                }
+                return 0;
+            }
 
             case NativeMethods.WM_ERASEBKGND:
                 if (_backgroundBrush != 0 && NativeMethods.GetClientRect(hwnd, out var eraseRect))

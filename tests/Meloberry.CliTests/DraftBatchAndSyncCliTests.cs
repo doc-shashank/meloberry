@@ -28,12 +28,20 @@ public sealed class DraftBatchAndSyncCliTests : IDisposable
         }
         """);
 
-        // 1. draft batch
+        // 0. Removed --pace-ms / --no-pace options are rejected as unknown options
+        var unknownPaceC = new TestConsole();
+        var unknownPaceExit = await CliApplicationRunner.ExecuteAsync(
+            ["draft", "batch", planPath, "--workspace", ws, "--no-pace", "--json"],
+            unknownPaceC, _fx.AppDataDir);
+        Assert.NotEqual(ExitCodes.Success, unknownPaceExit);
+
+        // 1. draft batch (atomic, single-save, appends .meloberry/events.jsonl by default)
         var batchC = new TestConsole();
         var batchExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "batch", planPath, "--workspace", ws, "--no-pace", "--json"],
+            ["draft", "batch", planPath, "--workspace", ws, "--json"],
             batchC, _fx.AppDataDir);
         Assert.True(batchExit == ExitCodes.Success, $"draft batch failed ({batchExit}): {batchC.StandardOutput}\n{batchC.StandardError}");
+        Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
         using (var doc = JsonDocument.Parse(batchC.StandardOutput))
         {
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());

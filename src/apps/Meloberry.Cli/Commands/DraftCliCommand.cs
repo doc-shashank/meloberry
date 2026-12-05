@@ -13,14 +13,14 @@ public sealed class DraftCliCommand : CliCommand
 {
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "verify", "static-only", "signal", "clear", "no-pace", "no-validate"
+        "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "no-validate"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "workspace", "title", "desc", "container", "format", "authoring-format", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
-        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir", "pace-ms"
+        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir"
     };
 
     private static readonly JsonSerializerOptions BatchJsonOptions = new()
@@ -65,7 +65,8 @@ public sealed class DraftCliCommand : CliCommand
                 "--out-parent <dir>            Parent directory for '<slug>_web' output on 'draft finalize'.",
                 "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
-                "--signal / --signal-dir <d>   Emit atomic .mby-signal.txt (draft_updated or webapp_built).",
+                "--signal / --no-signal        Emit (default) or suppress .meloberry/events.jsonl signal.",
+                "--signal-dir <dir>            Override directory for .meloberry/events.jsonl.",
                 "--source <label>              Optional producer source tag for draft_updated signals."
             ],
             Examples:
@@ -97,7 +98,8 @@ public sealed class DraftCliCommand : CliCommand
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             var workspace = context.GetOptionValue("workspace");
             var signalDir = context.GetOptionValue("signal-dir");
-            bool emitSignal = context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir);
+            bool suppressSignal = context.HasFlag("no-signal");
+            bool emitSignal = !suppressSignal && (context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir));
             var source = context.GetOptionValue("source");
 
             switch (sub)
@@ -119,32 +121,32 @@ public sealed class DraftCliCommand : CliCommand
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         replaceHandler.HandleAsync(
-                            new ReplaceDraftCommand(workspace, filePath, inlineJson, emitSignal, signalDir, source),
+                            new ReplaceDraftCommand(workspace, filePath, inlineJson, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken),
                         FormatGetDraft);
                 }
 
                 case "patch":
-                    return await HandlePatchAsync(context, workspace, emitSignal, signalDir, source);
+                    return await HandlePatchAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
 
                 case "comp":
-                    return await HandleCompAsync(context, workspace, emitSignal, signalDir, source);
+                    return await HandleCompAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
 
                 case "spec":
-                    return await HandleSpecAsync(context, workspace, emitSignal, signalDir, source);
+                    return await HandleSpecAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
 
                 case "batch":
-                    return await HandleBatchAsync(context, workspace, emitSignal, signalDir, source);
+                    return await HandleBatchAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
 
                 case "sync":
                 {
                     if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <src|wsId> [--workspace dir] [--signal]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <src|wsId> [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
 
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         syncHandler.HandleAsync(
-                            new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source),
+                            new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken),
                         FormatGetDraft);
                 }
@@ -167,7 +169,9 @@ public sealed class DraftCliCommand : CliCommand
                                 StaticVerifyOnly: context.HasFlag("static-only"),
                                 VerifyTimeoutSeconds: timeout,
                                 EmitSignal: emitSignal,
-                                SignalDirectory: signalDir),
+                                SignalDirectory: signalDir,
+                                Source: source,
+                                SuppressSignal: suppressSignal),
                             context.CancellationToken),
                         r => $"Finalized {r.TargetId} -> {r.WebAppDirectory}");
                 }
@@ -186,10 +190,11 @@ public sealed class DraftCliCommand : CliCommand
             string? workspace,
             bool emitSignal,
             string? signalDir,
-            string? source)
+            string? source,
+            bool suppressSignal)
         {
             if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft batch <file|-> [--pace-ms <0..2000>] [--no-pace] [--no-validate] [--workspace dir] [--signal]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft batch <file|-> [--no-validate] [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
 
             var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
             if (errExit is not null) return errExit.Value;
@@ -221,30 +226,15 @@ public sealed class DraftCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch JSON: {ex.Message}", context.GlobalOptions.Json);
             }
 
-            int paceMs = 0;
-            if (!context.HasFlag("no-pace"))
-            {
-                var rawPace = context.GetOptionValue("pace-ms");
-                if (!string.IsNullOrWhiteSpace(rawPace))
-                {
-                    if (!int.TryParse(rawPace, out paceMs) || paceMs < 0 || paceMs > 2000)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--pace-ms' must be an integer between 0 and 2000.", context.GlobalOptions.Json);
-                }
-                else if (emitSignal)
-                {
-                    paceMs = 180;
-                }
-            }
-
             var cmd = new BatchDraftMutationsCommand(
                 WorkspacePath: workspace,
                 Steps: steps ?? [],
-                PaceMs: paceMs,
                 EmitSignal: emitSignal,
                 SignalDirectory: signalDir,
                 Source: source,
                 ValidateContent: !context.HasFlag("no-validate"),
-                PublishBusEvents: true);
+                PublishBusEvents: true,
+                SuppressSignal: suppressSignal);
 
             return await CliCommandHelpers.FinishAsync(
                 context,
@@ -257,7 +247,8 @@ public sealed class DraftCliCommand : CliCommand
             string? workspace,
             bool emitSignal,
             string? signalDir,
-            string? source)
+            string? source,
+            bool suppressSignal)
         {
             BlueprintContainerKind? container = null;
             if (context.NamedOptions.ContainsKey("container"))
@@ -320,7 +311,8 @@ public sealed class DraftCliCommand : CliCommand
                 HasSourceText: context.NamedOptions.ContainsKey("source-text"),
                 EmitSignal: emitSignal,
                 SignalDirectory: signalDir,
-                Source: source);
+                Source: source,
+                SuppressSignal: suppressSignal);
 
             return await FinishMutateAsync(context, mutateHandler.HandleAsync(cmd, context.CancellationToken));
         }
@@ -330,7 +322,8 @@ public sealed class DraftCliCommand : CliCommand
             string? workspace,
             bool emitSignal,
             string? signalDir,
-            string? source)
+            string? source,
+            bool suppressSignal)
         {
             if (context.PositionalArgs.Count < 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp <add|rename|rm|move> ...", context.GlobalOptions.Json);
@@ -350,7 +343,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("add-comp", workspace, Title: title, ComponentKind: kind, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("add-comp", workspace, Title: title, ComponentKind: kind, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -367,7 +360,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("rename-comp", workspace, Title: title, ComponentId: compId, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("rename-comp", workspace, Title: title, ComponentId: compId, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -379,7 +372,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("rm-comp", workspace, ComponentId: context.PositionalArgs[2], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("rm-comp", workspace, ComponentId: context.PositionalArgs[2], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -391,7 +384,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("move-comp", workspace, ComponentId: context.PositionalArgs[2], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("move-comp", workspace, ComponentId: context.PositionalArgs[2], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -405,7 +398,8 @@ public sealed class DraftCliCommand : CliCommand
             string? workspace,
             bool emitSignal,
             string? signalDir,
-            string? source)
+            string? source,
+            bool suppressSignal)
         {
             if (context.PositionalArgs.Count < 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec <add|update|rm|move|clone|move-to|set-content> ...", context.GlobalOptions.Json);
@@ -455,7 +449,8 @@ public sealed class DraftCliCommand : CliCommand
                                 AltText: context.GetOptionValue("alt"),
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
-                                Source: source),
+                                Source: source,
+                                SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -483,7 +478,8 @@ public sealed class DraftCliCommand : CliCommand
                                 HasModes: hasModes,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
-                                Source: source),
+                                Source: source,
+                                SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -495,7 +491,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("rm-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("rm-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -507,7 +503,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("move-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("move-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -519,7 +515,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("clone-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source),
+                            new MutateDraftCommand("clone-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -548,7 +544,8 @@ public sealed class DraftCliCommand : CliCommand
                                 TargetIndex: targetIdx,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
-                                Source: source),
+                                Source: source,
+                                SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -578,7 +575,8 @@ public sealed class DraftCliCommand : CliCommand
                                 AltText: context.GetOptionValue("alt"),
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
-                                Source: source),
+                                Source: source,
+                                SuppressSignal: suppressSignal),
                             context.CancellationToken));
                 }
 

@@ -495,7 +495,8 @@
 
 .org-comp-card.agent-touched,
 .org-spec-tile.agent-touched {
-  animation: agentTouchPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: agentTouchPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--pulse-delay, 0ms);
   border-color: var(--accent);
 }
 .org-comp-card.kind-quiz.agent-touched,
