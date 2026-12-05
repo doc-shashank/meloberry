@@ -90,6 +90,36 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   let maskCounts = {};
   let progressText = "";
   let busy = false;
+  let cacheStatus = null;
+  let cacheStatusLoading = false;
+
+  const refreshCacheStatus = async () => {
+    if (!appState.melomgAvailable) {
+      cacheStatus = null;
+      return;
+    }
+    cacheStatusLoading = true;
+    try {
+      cacheStatus = await rpc.call("melomg.cache.status");
+    } catch {
+      cacheStatus = null;
+    } finally {
+      cacheStatusLoading = false;
+      const infoEl = containerEl.querySelector("#ext-cache-summary");
+      if (infoEl) {
+        infoEl.textContent = formatCacheSummary();
+      }
+    }
+  };
+
+  const formatCacheSummary = () => {
+    if (cacheStatusLoading) return "Checking cache...";
+    if (!cacheStatus) return "Cache: unknown";
+    const docs = Number(cacheStatus.cachedDocumentCount || 0);
+    const temps = Number(cacheStatus.orphanTempCount || 0);
+    const bytes = formatByteSize(cacheStatus.totalBytes) || "0 B";
+    return `${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} · ${bytes}`;
+  };
 
   const formatByteSize = (bytes) => {
     const n = Number(bytes);
@@ -301,6 +331,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
               </label>
               <label class="check-label"><input type="checkbox" id="ext-include-model" ${includeModel ? "checked" : ""} /> Include Detection Model</label>
               <button class="btn btn-h30 btn-primary full-width" type="button" id="ext-install-runtime" ${busy ? "disabled" : ""}>Install / Update Runtime</button>
+              ${appState.melomgAvailable ? `
+                <div class="menu-divider"></div>
+                <div class="row-between gap-6">
+                  <span id="ext-cache-summary" class="muted" style="font-size:11.5px;">${esc(formatCacheSummary())}</span>
+                  <button class="btn btn-xs btn-ghost" type="button" id="ext-clear-cache" ${busy ? "disabled" : ""}>Clear Cache</button>
+                </div>
+              ` : ""}
             </div>
           </div>
         </section>
@@ -501,6 +538,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       containerEl.querySelector("#ext-runtime-menu")?.classList.toggle("hidden", !showRuntimeSetup);
       containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
       containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
+      if (showRuntimeSetup) void refreshCacheStatus();
     });
 
     containerEl.querySelector("#ext-scan-opts-btn")?.addEventListener("click", (e) => {
@@ -653,6 +691,26 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         }, "melomg-installed");
         await onRefreshToolchain?.();
         toast(nextStatus?.isInstalled ? "MELOMG runtime updated." : "MELOMG runtime check finished.", nextStatus?.isInstalled ? "ok" : "warn");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        busy = false;
+        setProgress("");
+        if (active) render();
+      }
+    });
+
+    containerEl.querySelector("#ext-clear-cache")?.addEventListener("click", async () => {
+      busy = true;
+      render();
+      try {
+        const res = await rpc.call("melomg.cache.clear");
+        clearIngestState();
+        const freed = formatByteSize(res?.freedBytes) || "0 B";
+        const docs = Number(res?.removedDocuments || 0);
+        const temps = Number(res?.removedTempDirs || 0);
+        await refreshCacheStatus();
+        toast(`Cleared ${docs} doc(s), ${temps} temp folder(s) (${freed} freed).`, "ok");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -878,6 +936,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   return {
     render,
     setProgress,
+    clearIngestState: () => {
+      clearIngestState();
+      cacheStatus = null;
+      if (active) render();
+    },
     onActivate: () => {
       active = true;
       void discoverWorkspacePdfs({ autoPromptIfEmpty: true });

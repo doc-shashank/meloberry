@@ -74,6 +74,20 @@ public sealed record PdfExtractRequest(
     bool Offline = false,
     double? ConfidenceThreshold = null);
 
+public sealed record PdfCacheStatusDto(
+    int CachedDocumentCount,
+    int OrphanTempCount,
+    int StaleRegistryCount,
+    long TotalBytes,
+    string CacheDirectory);
+
+public sealed record PdfCacheClearResultDto(
+    int RemovedDocuments,
+    int RemovedTempDirs,
+    int PrunedRegistryEntries,
+    long FreedBytes,
+    string CacheDirectory);
+
 public interface IPdfFigureExtractionPort
 {
     bool IsAvailable { get; }
@@ -82,6 +96,18 @@ public interface IPdfFigureExtractionPort
     Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default);
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default);
     Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default);
+
+    Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>
+        Task.FromResult(Result<PdfCacheStatusDto>.Failure(new Error(
+            "PdfExtraction.Unavailable",
+            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            ErrorType.Failure)));
+
+    Task<Result<PdfCacheClearResultDto>> ClearCacheAsync(CancellationToken ct = default) =>
+        Task.FromResult(Result<PdfCacheClearResultDto>.Failure(new Error(
+            "PdfExtraction.Unavailable",
+            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            ErrorType.Failure)));
 }
 
 public sealed class NullPdfFigureExtractionPort : IPdfFigureExtractionPort

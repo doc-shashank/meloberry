@@ -1324,10 +1324,109 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
+    [Fact]
+    public async Task MelomgRpcController_CacheStatusClear_And_ExtractDefaultsAndSignal()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_melomg_hygiene");
+        var wsDir = fixture.SubDir("ws_hygiene");
+        var fakePort = new FakePdfExtractionPort(wsDir);
+        var fakeSignalWriter = new RecordingBuildSignalWriter();
+        var (provider, router, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(fakePort));
+            services.Replace(ServiceDescriptor.Singleton<IBuildSignalWriter>(fakeSignalWriter));
+        });
+
+        await using (provider)
+        {
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = false });
+            Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+
+            var statusRes = await CallRpcAsync(router, "melomg.cache.status");
+            Assert.True(statusRes.GetProperty("ok").GetBoolean(), statusRes.GetRawText());
+            Assert.Equal(2, statusRes.GetProperty("data").GetProperty("cachedDocumentCount").GetInt32());
+
+            var clearRes = await CallRpcAsync(router, "melomg.cache.clear");
+            Assert.True(clearRes.GetProperty("ok").GetBoolean(), clearRes.GetRawText());
+            Assert.Equal(2, clearRes.GetProperty("data").GetProperty("removedDocuments").GetInt32());
+
+            var extractRes = await CallRpcAsync(router, "melomg.pdf.extract", new
+            {
+                target = Path.Combine(wsDir, "book.pdf"),
+                selectors = new[] { "2.1" }
+            });
+            Assert.True(extractRes.GetProperty("ok").GetBoolean(), extractRes.GetRawText());
+            Assert.NotNull(fakePort.LastExtractRequest);
+            Assert.False(fakePort.LastExtractRequest!.IncludeMetadata);
+            Assert.False(fakePort.LastExtractRequest.RetainDatabase);
+            Assert.Single(fakeSignalWriter.AssetSignals);
+            Assert.Contains("assets/fig_2.1.png", fakeSignalWriter.AssetSignals[0].ChangedRelativePaths);
+        }
+    }
+
+    [Fact]
+    public void ProcessMelomgAdapter_BuildIngestArguments_OmitsWorkspaceOutputFlag()
+    {
+        var argsDefault = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf");
+        Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db"], argsDefault);
+        Assert.DoesNotContain("-o", argsDefault);
+        Assert.DoesNotContain("--output", argsDefault);
+
+        var argsConf = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.42);
+        Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db", "--confidence", "0.42"], argsConf);
+        Assert.DoesNotContain("-o", argsConf);
+    }
+
     private sealed class FakeAgentBridgeWriter(string? cliPath) : IWorkspaceAgentBridgeWriter
     {
         public string? ResolveCliExecutablePath() => cliPath;
         public Task<Result<WorkspaceAgentBridgeWriteResult>> ResolveCliBridgeAsync(string workspaceDirectory, CancellationToken cancellationToken = default) =>
             Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(new WorkspaceAgentBridgeWriteResult(!string.IsNullOrWhiteSpace(cliPath), cliPath)));
+    }
+
+    private sealed class FakePdfExtractionPort(string workspaceRoot) : IPdfFigureExtractionPort
+    {
+        public PdfExtractRequest? LastExtractRequest { get; private set; }
+        public bool IsAvailable => true;
+
+        public Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default) =>
+            Task.FromResult(Result<PdfRuntimeStatusDto>.Success(new PdfRuntimeStatusDto(true, "cpu", "onnxruntime-cpu", "1.20.1", workspaceRoot, "doclayout", null, true, "", 1024)));
+
+        public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default) =>
+            GetRuntimeStatusAsync(ct);
+
+        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default) =>
+            Task.FromResult(Result<PdfDocumentSummaryDto>.Success(new PdfDocumentSummaryDto("Doc_1", "Book", workspaceRoot, pdfPath, 1, 1, "heuristic-fallback", 0.35, "managed-fallback", [])));
+
+        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default)
+        {
+            LastExtractRequest = request;
+            IReadOnlyList<PdfExtractedFigureDto> list =
+            [
+                new PdfExtractedFigureDto("Fig_1", 2, Path.Combine(workspaceRoot, "assets", "fig_2.1.png"), 400, 300, null, "Fig. 2.1", "2.1", [])
+            ];
+            return Task.FromResult(Result<IReadOnlyList<PdfExtractedFigureDto>>.Success(list));
+        }
+
+        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default) =>
+            Task.FromResult(Result<IReadOnlyList<NormalizedMaskBoxDto>>.Success(Array.Empty<NormalizedMaskBoxDto>()));
+
+        public Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>
+            Task.FromResult(Result<PdfCacheStatusDto>.Success(new PdfCacheStatusDto(2, 1, 0, 4096, Path.Combine(workspaceRoot, "cache"))));
+
+        public Task<Result<PdfCacheClearResultDto>> ClearCacheAsync(CancellationToken ct = default) =>
+            Task.FromResult(Result<PdfCacheClearResultDto>.Success(new PdfCacheClearResultDto(2, 1, 0, 4096, Path.Combine(workspaceRoot, "cache"))));
+    }
+
+    private sealed class RecordingBuildSignalWriter : IBuildSignalWriter
+    {
+        public List<AssetsSignalRequest> AssetSignals { get; } = [];
+        public Task<string> WriteWebAppBuiltSignalAsync(BuildSignalRequest request, CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
+        public Task<string> WriteDraftUpdatedSignalAsync(DraftSignalRequest request, CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
+        public Task<string> WriteAssetsUpdatedSignalAsync(AssetsSignalRequest request, CancellationToken cancellationToken = default)
+        {
+            AssetSignals.Add(request);
+            return Task.FromResult(Path.Combine(request.WorkspacePath, ".meloberry", "events.jsonl"));
+        }
     }
 }
