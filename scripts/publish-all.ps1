@@ -113,7 +113,8 @@ try {
     Get-ChildItem -Path $appDir -Depth 1 | ForEach-Object {
         $rel = $_.FullName.Substring($repoRoot.Length + 1)
         if ($_.PSIsContainer) {
-            $dirBytes = (Get-ChildItem -Path $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            $dirFiles = @(Get-ChildItem -Path $_.FullName -Recurse -File -ErrorAction SilentlyContinue)
+            $dirBytes = if ($dirFiles.Count -gt 0) { ($dirFiles | Measure-Object -Property Length -Sum).Sum } else { 0 }
             $dirMb = [Math]::Round($dirBytes / 1MB, 2)
             Write-Host "  [dir]  $rel ($dirMb MB)"
         }

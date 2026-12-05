@@ -43,13 +43,23 @@ async function copyTextToClipboard(text) {
   return ok;
 }
 
-export function createExtractorController(containerEl) {
+export function createExtractorController(containerEl, { onRefreshToolchain } = {}) {
+  let active = false;
   let showRuntimeSetup = false;
   let runtimeSetupTouched = false;
   let scanOptsOpen = false;
   let exportOptsOpen = false;
+  let selectedProvider = "directml";
+  let includeModel = true;
   let pdfPath = "";
   let scannedPdfPath = "";
+  let discoveredPdfs = [];
+  let scanningWorkspacePdfs = false;
+  let workspaceScanEmpty = false;
+  let promptedBrowseKey = "";
+  let pdfDiscoveryReqId = 0;
+  let ingestReqId = 0;
+  let extractReqId = 0;
   let confidence = 0.35;
   let ingestSummary = null;
   let selectedFigureIds = new Set();
@@ -81,7 +91,89 @@ export function createExtractorController(containerEl) {
   let progressText = "";
   let busy = false;
 
+  const formatByteSize = (bytes) => {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  const browseForPdf = async () => {
+    captureFormValues();
+    try {
+      const res = await rpc.call("shell.dialog.openFile", {
+        title: "Select Source PDF",
+        filter: "PDF Documents (*.pdf)|*.pdf"
+      });
+      if (res?.path) {
+        if (normPath(res.path) !== normPath(pdfPath)) {
+          clearIngestState();
+        }
+        pdfPath = res.path;
+        render();
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+
+  const discoverWorkspacePdfs = async ({ autoPromptIfEmpty = true } = {}) => {
+    const reqId = ++pdfDiscoveryReqId;
+    const wsDir = appState.activeWorkspaceDir || "";
+
+    if (!wsDir) {
+      discoveredPdfs = [];
+      scanningWorkspacePdfs = false;
+      workspaceScanEmpty = true;
+      if (active) render();
+      if (autoPromptIfEmpty && !pdfPath && promptedBrowseKey !== "__no_ws__") {
+        promptedBrowseKey = "__no_ws__";
+        await browseForPdf();
+      }
+      return;
+    }
+
+    scanningWorkspacePdfs = true;
+    workspaceScanEmpty = false;
+    if (active) render();
+
+    try {
+      const res = await rpc.call("workspace.discoverPdfs", { directory: wsDir });
+      if (reqId !== pdfDiscoveryReqId) return;
+      discoveredPdfs = Array.isArray(res) ? res : [];
+      scanningWorkspacePdfs = false;
+
+      if (discoveredPdfs.length > 0) {
+        workspaceScanEmpty = false;
+        const firstPath = discoveredPdfs[0].fullPath || discoveredPdfs[0].path || "";
+        if (!pdfPath && firstPath) {
+          pdfPath = firstPath;
+        }
+        if (active) render();
+      } else {
+        workspaceScanEmpty = true;
+        if (active) render();
+        const wsKey = normPath(wsDir);
+        if (autoPromptIfEmpty && !pdfPath && promptedBrowseKey !== wsKey) {
+          promptedBrowseKey = wsKey;
+          await browseForPdf();
+        }
+      }
+    } catch {
+      if (reqId !== pdfDiscoveryReqId) return;
+      discoveredPdfs = [];
+      scanningWorkspacePdfs = false;
+      workspaceScanEmpty = true;
+      if (active) render();
+    }
+  };
+
   const captureFormValues = () => {
+    const provEl = containerEl.querySelector("#ext-provider");
+    if (provEl) selectedProvider = provEl.value;
+    const incEl = containerEl.querySelector("#ext-include-model");
+    if (incEl) includeModel = incEl.checked;
     const pdfEl = containerEl.querySelector("#ext-pdf-path");
     if (pdfEl) pdfPath = pdfEl.value.trim();
     const confEl = containerEl.querySelector("#ext-conf");
@@ -169,6 +261,7 @@ export function createExtractorController(containerEl) {
   };
 
   const render = () => {
+    active = true;
     const status = appState.melomgStatus;
     if (!runtimeSetupTouched) {
       showRuntimeSetup = false;
@@ -202,11 +295,11 @@ export function createExtractorController(containerEl) {
               <label class="field">
                 <span>Inference Provider</span>
                 <select id="ext-provider" class="select select-h30 full-width">
-                  <option value="directml">DirectML (GPU)</option>
-                  <option value="cpu">CPU</option>
+                  <option value="directml" ${selectedProvider === "directml" ? "selected" : ""}>DirectML (GPU)</option>
+                  <option value="cpu" ${selectedProvider === "cpu" ? "selected" : ""}>CPU</option>
                 </select>
               </label>
-              <label class="check-label"><input type="checkbox" id="ext-include-model" checked /> Include Detection Model</label>
+              <label class="check-label"><input type="checkbox" id="ext-include-model" ${includeModel ? "checked" : ""} /> Include Detection Model</label>
               <button class="btn btn-h30 btn-primary full-width" type="button" id="ext-install-runtime" ${busy ? "disabled" : ""}>Install / Update Runtime</button>
             </div>
           </div>
@@ -228,6 +321,29 @@ export function createExtractorController(containerEl) {
               <input class="input" style="flex:1 1 auto" type="text" id="ext-pdf-path" value="${esc(pdfPath)}" placeholder="Choose a PDF file..." />
               <button class="btn btn-h30 btn-ghost" type="button" id="ext-browse-pdf">Browse</button>
             </div>
+
+            ${scanningWorkspacePdfs ? `
+              <div class="muted" style="font-size:12px;">Scanning active workspace for PDFs...</div>
+            ` : discoveredPdfs.length > 0 ? `
+              <div class="row gap-6">
+                <select id="ext-pdf-dropdown" class="select select-h30" style="flex:1 1 auto;min-width:0;" aria-label="Workspace PDFs">
+                  <option value="">Workspace PDFs (${discoveredPdfs.length} found)...</option>
+                  ${discoveredPdfs.map((item) => {
+                    const full = item.fullPath || "";
+                    const rel = item.relativePath || item.fileName || full;
+                    const size = formatByteSize(item.sizeBytes);
+                    const isSelected = Boolean(pdfPath) && normPath(full) === normPath(pdfPath);
+                    return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(rel)}${size ? ` (${esc(size)})` : ""}</option>`;
+                  }).join("")}
+                </select>
+                <button class="btn btn-h30 btn-ghost" type="button" id="ext-rescan-pdfs" title="Rescan workspace for PDFs">Rescan</button>
+              </div>
+            ` : workspaceScanEmpty ? `
+              <div class="row-between gap-8" style="font-size:12px;">
+                <span class="muted">${appState.activeWorkspaceDir ? "No PDFs found in the active workspace." : "No active workspace selected."} Browse to choose a PDF.</span>
+                ${appState.activeWorkspaceDir ? `<button class="btn btn-xs btn-ghost" type="button" id="ext-rescan-pdfs">Rescan</button>` : ""}
+              </div>
+            ` : ""}
 
             <div class="row-between gap-8 wrap">
               <div class="menu-wrap" id="extScanOptsWrap">
@@ -428,6 +544,26 @@ export function createExtractorController(containerEl) {
       }
       syncActionButtons();
     });
+    containerEl.querySelector("#ext-provider")?.addEventListener("change", (e) => {
+      selectedProvider = e.target.value;
+    });
+    containerEl.querySelector("#ext-include-model")?.addEventListener("change", (e) => {
+      includeModel = e.target.checked;
+    });
+    containerEl.querySelector("#ext-pdf-dropdown")?.addEventListener("change", (e) => {
+      const next = e.target.value;
+      if (!next) return;
+      if (normPath(next) !== normPath(pdfPath)) {
+        clearIngestState();
+      }
+      pdfPath = next;
+      const inputEl = containerEl.querySelector("#ext-pdf-path");
+      if (inputEl) inputEl.value = next;
+      render();
+    });
+    containerEl.querySelector("#ext-rescan-pdfs")?.addEventListener("click", () => {
+      void discoverWorkspacePdfs({ autoPromptIfEmpty: false });
+    });
     containerEl.querySelector("#ext-conf")?.addEventListener("input", (e) => {
       const val = parseFloat(e.target.value);
       if (Number.isFinite(val)) confidence = val;
@@ -500,12 +636,12 @@ export function createExtractorController(containerEl) {
 
     containerEl.querySelector("#ext-install-runtime")?.addEventListener("click", async () => {
       captureFormValues();
-      const provider = containerEl.querySelector("#ext-provider").value;
-      const includeModel = containerEl.querySelector("#ext-include-model").checked;
+      const provider = selectedProvider;
+      const withModel = includeModel;
       busy = true;
       render();
       try {
-        const nextStatus = await rpc.call("melomg.runtime.install", { provider, includeModel });
+        const nextStatus = await rpc.call("melomg.runtime.install", { provider, includeModel: withModel });
         const cliAvailable = Boolean(
           nextStatus &&
           String(nextStatus.activeInferenceEngine || "").toLowerCase() !== "melomg-cli-missing"
@@ -515,33 +651,19 @@ export function createExtractorController(containerEl) {
           melomgAvailable: cliAvailable,
           melomgChecked: true
         }, "melomg-installed");
+        await onRefreshToolchain?.();
         toast(nextStatus?.isInstalled ? "MELOMG runtime updated." : "MELOMG runtime check finished.", nextStatus?.isInstalled ? "ok" : "warn");
       } catch (err) {
         toast(err.message, "error");
       } finally {
         busy = false;
         setProgress("");
-        render();
+        if (active) render();
       }
     });
 
-    containerEl.querySelector("#ext-browse-pdf")?.addEventListener("click", async () => {
-      captureFormValues();
-      try {
-        const res = await rpc.call("shell.dialog.openFile", {
-          title: "Select Source PDF",
-          filter: "PDF Documents (*.pdf)|*.pdf"
-        });
-        if (res?.path) {
-          if (normPath(res.path) !== normPath(pdfPath)) {
-            clearIngestState();
-          }
-          pdfPath = res.path;
-          render();
-        }
-      } catch (err) {
-        toast(err.message, "error");
-      }
+    containerEl.querySelector("#ext-browse-pdf")?.addEventListener("click", () => {
+      void browseForPdf();
     });
 
     containerEl.querySelector("#ext-browse-out")?.addEventListener("click", async () => {
@@ -575,23 +697,30 @@ export function createExtractorController(containerEl) {
       pdfPath = containerEl.querySelector("#ext-pdf-path").value.trim();
       const confidenceOverride = parseFloat(containerEl.querySelector("#ext-conf").value);
       if (Number.isFinite(confidenceOverride)) confidence = confidenceOverride;
+      const reqId = ++ingestReqId;
       busy = true;
       render();
       try {
-        ingestSummary = await rpc.call("melomg.pdf.ingest", {
+        const res = await rpc.call("melomg.pdf.ingest", {
           pdfPath,
+          workspaceDirectory: appState.activeWorkspaceDir || undefined,
           confidenceOverride: Number.isFinite(confidenceOverride) ? confidenceOverride : undefined
         });
+        if (reqId !== ingestReqId) return;
+        ingestSummary = res;
         scannedPdfPath = pdfPath;
         selectedFigureIds = new Set();
         figureFilter = "";
         toast(`Detected ${ingestSummary?.figureCount ?? 0} figures.`, "ok");
       } catch (err) {
+        if (reqId !== ingestReqId) return;
         toast(err.message, "error");
       } finally {
-        busy = false;
-        setProgress("");
-        render();
+        if (reqId === ingestReqId) {
+          busy = false;
+          setProgress("");
+          if (active) render();
+        }
       }
     });
 
@@ -624,6 +753,7 @@ export function createExtractorController(containerEl) {
           .filter(Boolean);
       }
 
+      const reqId = ++extractReqId;
       busy = true;
       render();
       try {
@@ -638,6 +768,7 @@ export function createExtractorController(containerEl) {
           obfuscateLabelPatterns: maskMode === "pattern" ? maskPattern : undefined,
           obfuscateStyle: maskMode !== "off" ? maskStyle : undefined
         });
+        if (reqId !== extractReqId) return;
 
         extracted = Array.isArray(res) ? res : [];
         previewUrls = {};
@@ -646,18 +777,21 @@ export function createExtractorController(containerEl) {
         const filePaths = extracted.map((x) => x.imagePath).filter(Boolean);
         if (filePaths.length) {
           const mapped = await rpc.call("shell.assets.map", {
-            directoryPath: outputDir || undefined,
             filePaths
           });
+          if (reqId !== extractReqId) return;
           previewUrls = mapped?.files || {};
         }
         toast(`Extracted ${extracted.length} figure(s).`, "ok");
       } catch (err) {
+        if (reqId !== extractReqId) return;
         toast(err.message, "error");
       } finally {
-        busy = false;
-        setProgress("");
-        render();
+        if (reqId === extractReqId) {
+          busy = false;
+          setProgress("");
+          if (active) render();
+        }
       }
     });
 
@@ -744,15 +878,38 @@ export function createExtractorController(containerEl) {
   return {
     render,
     setProgress,
+    onActivate: () => {
+      active = true;
+      void discoverWorkspacePdfs({ autoPromptIfEmpty: true });
+    },
+    onDeactivate: () => {
+      active = false;
+      closeExtractorDropdowns();
+    },
     onEscape: () => {
       const anyOpen = showRuntimeSetup || scanOptsOpen || exportOptsOpen;
       closeExtractorDropdowns();
       return anyOpen;
     },
     onWorkspaceSwitched: (isActive = true) => {
+      pdfDiscoveryReqId++;
+      ingestReqId++;
+      extractReqId++;
+      pdfPath = "";
+      clearIngestState();
+      extracted = [];
+      previewUrls = {};
       addedRelativePaths = {};
+      maskCounts = {};
       outputDir = "";
-      if (isActive) render();
+      discoveredPdfs = [];
+      scanningWorkspacePdfs = false;
+      workspaceScanEmpty = false;
+      promptedBrowseKey = "";
+      if (isActive) {
+        render();
+        void discoverWorkspacePdfs({ autoPromptIfEmpty: true });
+      }
     }
   };
 }

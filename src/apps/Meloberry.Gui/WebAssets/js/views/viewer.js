@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState } from "../state.js";
 import { hydrateIcons } from "../icons.js";
+import { createSlidingPager } from "../nav-transition.js";
 
 export function createViewerController(containerEl) {
   let session = null;
@@ -11,6 +12,7 @@ export function createViewerController(containerEl) {
 
   let discoveredReqId = 0;
   let openReqId = 0;
+  const pager = createSlidingPager(containerEl, { pageClass: "wf-viewer-page" });
 
   const loadDiscovered = async () => {
     const reqId = ++discoveredReqId;
@@ -40,6 +42,7 @@ export function createViewerController(containerEl) {
 
   const openTarget = async (targetPath) => {
     if (!targetPath) return;
+    const hadSession = Boolean(session);
     const reqId = ++openReqId;
     busy = true;
     menuOpen = false;
@@ -64,7 +67,7 @@ export function createViewerController(containerEl) {
       if (reqId === openReqId) {
         busy = false;
         if (sessionChanged || !containerEl.querySelector("#vw-loading-overlay")) {
-          render(sessionChanged);
+          render(sessionChanged, sessionChanged && !hadSession ? "forward" : "none");
         } else {
           syncBusyOverlay();
         }
@@ -78,8 +81,9 @@ export function createViewerController(containerEl) {
     try {
       menuOpen = false;
       await rpc.call("viewer.close");
+      const hadSession = Boolean(session);
       session = null;
-      render();
+      render(false, hadSession ? "back" : "none");
     } catch (err) {
       toast(err.message, "error");
     }
@@ -155,11 +159,12 @@ export function createViewerController(containerEl) {
     }
   };
 
-  const render = (forceReload = false) => {
+  const render = (forceReload = false, slideDirection = "none") => {
     const existingShell = containerEl.querySelector(".viewer-full");
     const existingFrame = containerEl.querySelector("#vw-frame");
     if (
       !forceReload &&
+      slideDirection === "none" &&
       existingShell &&
       session &&
       existingFrame &&
@@ -172,7 +177,11 @@ export function createViewerController(containerEl) {
       return;
     }
 
-    containerEl.innerHTML = `
+    pager.transitionTo((pageHost) => renderIntoPage(pageHost), slideDirection);
+  };
+
+  const renderIntoPage = (pageHost) => {
+    pageHost.innerHTML = `
       <div class="viewer-full">
         <div id="vw-loading-overlay" class="viewer-loading-overlay ${busy ? "" : "hidden"}">
           <div class="viewer-spinner"></div>
@@ -242,7 +251,7 @@ export function createViewerController(containerEl) {
       </div>
     `;
 
-    hydrateIcons(containerEl);
+    hydrateIcons(pageHost);
     renderDiscoveredSubmenu();
 
     const pickFolder = async () => {
@@ -270,15 +279,15 @@ export function createViewerController(containerEl) {
       }
     };
 
-    containerEl.querySelector("#vw-empty-folder")?.addEventListener("click", pickFolder);
-    containerEl.querySelector("#vw-empty-pkg")?.addEventListener("click", pickPkg);
-    containerEl.querySelector("#vw-menu-folder")?.addEventListener("click", pickFolder);
-    containerEl.querySelector("#vw-menu-pkg")?.addEventListener("click", pickPkg);
-    containerEl.querySelector("#vw-menu-close")?.addEventListener("click", closeTarget);
-    containerEl.querySelector("#vw-menu-reload")?.addEventListener("click", () => {
+    pageHost.querySelector("#vw-empty-folder")?.addEventListener("click", pickFolder);
+    pageHost.querySelector("#vw-empty-pkg")?.addEventListener("click", pickPkg);
+    pageHost.querySelector("#vw-menu-folder")?.addEventListener("click", pickFolder);
+    pageHost.querySelector("#vw-menu-pkg")?.addEventListener("click", pickPkg);
+    pageHost.querySelector("#vw-menu-close")?.addEventListener("click", closeTarget);
+    pageHost.querySelector("#vw-menu-reload")?.addEventListener("click", () => {
       menuOpen = false;
       renderFabPopovers();
-      const frame = containerEl.querySelector("#vw-frame");
+      const frame = pageHost.querySelector("#vw-frame");
       if (!frame) return;
       const baseUrl = session?.url || frame.src;
       try {
@@ -294,14 +303,14 @@ export function createViewerController(containerEl) {
       }
     });
 
-    containerEl.querySelector("#vw-fab-menu")?.addEventListener("click", (e) => {
+    pageHost.querySelector("#vw-fab-menu")?.addEventListener("click", (e) => {
       e.stopPropagation();
       menuOpen = !menuOpen;
       helpOpen = false;
       renderFabPopovers();
     });
 
-    containerEl.querySelector("#vw-fab-help")?.addEventListener("click", (e) => {
+    pageHost.querySelector("#vw-fab-help")?.addEventListener("click", (e) => {
       e.stopPropagation();
       helpOpen = !helpOpen;
       menuOpen = false;
@@ -315,6 +324,12 @@ export function createViewerController(containerEl) {
       void loadDiscovered();
     },
     openTarget,
+    canGoBack: () => Boolean(session),
+    goBack: () => {
+      if (!session) return false;
+      void closeTarget();
+      return true;
+    },
     refreshDiscovered: () => {
       void loadDiscovered();
     },

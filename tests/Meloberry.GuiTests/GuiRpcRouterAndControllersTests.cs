@@ -109,7 +109,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
         public Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default) =>
             Task.FromResult(Result<PdfRuntimeStatusDto>.Success(new PdfRuntimeStatusDto(
-                true, "directml", "directml", "2.4.0", outputDir, "pretrained", Path.Combine(outputDir, "model.onnx"), true, Path.Combine(outputDir, "model.onnx"), 2048)));
+                true, "directml", "directml", "2.4.1", outputDir, "pretrained", Path.Combine(outputDir, "model.onnx"), true, Path.Combine(outputDir, "model.onnx"), 2048)));
 
         public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default)
         {
@@ -226,7 +226,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
             Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
-            Assert.Equal("0.1.0", primeResp.GetProperty("data").GetProperty("version").GetString());
+            Assert.Equal("0.2.0", primeResp.GetProperty("data").GetProperty("version").GetString());
         }
     }
 
@@ -1248,6 +1248,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(tcRes.GetProperty("ok").GetBoolean(), tcRes.GetRawText());
             Assert.False(tcRes.GetProperty("data").GetProperty("cliInstalled").GetBoolean());
             Assert.False(tcRes.GetProperty("data").GetProperty("melomgInstalled").GetBoolean());
+            Assert.False(tcRes.GetProperty("data").TryGetProperty("melomgStatus", out _));
 
             // 2. Agentic activation and package-edit bridge fail with Toolchain.CliRequired when CLI is missing
             var wsDir = fixture.SubDir("ws_manual");
@@ -1284,6 +1285,42 @@ public sealed class GuiRpcRouterAndControllersTests
             var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoMelomg, "AGENTS.md"));
             Assert.DoesNotContain("PDF Figure Extraction (`mby pdf`)", agentsText);
             Assert.Contains("`melomg` is not installed in this environment", agentsText);
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceDiscoverPdfs_ScansTopLevelAndShallowSubdirs_IgnoresHiddenAndBuildDirs()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_discover_pdfs");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+        await using (provider)
+        {
+            var emptyDir = fixture.SubDir("empty_ws");
+            var emptyRes = await CallRpcAsync(router, "workspace.discoverPdfs", new { directory = emptyDir });
+            Assert.True(emptyRes.GetProperty("ok").GetBoolean(), emptyRes.GetRawText());
+            Assert.Equal(0, emptyRes.GetProperty("data").GetArrayLength());
+
+            var scanDir = fixture.SubDir("scan_ws");
+            var docsDir = Path.Combine(scanDir, "docs");
+            var hiddenDir = Path.Combine(scanDir, ".meloberry");
+            var binDir = Path.Combine(scanDir, "bin");
+            Directory.CreateDirectory(docsDir);
+            Directory.CreateDirectory(hiddenDir);
+            Directory.CreateDirectory(binDir);
+
+            await File.WriteAllBytesAsync(Path.Combine(scanDir, "zeta.pdf"), "%PDF-1.4\n"u8.ToArray());
+            await File.WriteAllBytesAsync(Path.Combine(docsDir, "alpha.pdf"), "%PDF-1.4\n"u8.ToArray());
+            await File.WriteAllBytesAsync(Path.Combine(scanDir, "notes.txt"), "ignore"u8.ToArray());
+            await File.WriteAllBytesAsync(Path.Combine(hiddenDir, "hidden.pdf"), "%PDF-1.4\n"u8.ToArray());
+            await File.WriteAllBytesAsync(Path.Combine(binDir, "ignored.pdf"), "%PDF-1.4\n"u8.ToArray());
+
+            var scanRes = await CallRpcAsync(router, "workspace.discoverPdfs", new { directory = scanDir });
+            Assert.True(scanRes.GetProperty("ok").GetBoolean(), scanRes.GetRawText());
+
+            var items = scanRes.GetProperty("data").EnumerateArray().ToList();
+            Assert.Equal(2, items.Count);
+            Assert.Equal("zeta.pdf", items[0].GetProperty("relativePath").GetString());
+            Assert.Equal("docs/alpha.pdf", items[1].GetProperty("relativePath").GetString());
         }
     }
 

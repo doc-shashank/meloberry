@@ -413,30 +413,3 @@
 .agent-activity-msg { font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
 .agent-activity-meta { font-size: 10.5px; white-space: nowrap; flex-shrink: 0; }
 .agent-activity-detail { font-size: 11px; font-family: 'Cascadia Code', Consolas, monospace; overflow-wrap: anywhere; }
-
-/* 19-Spec Layout Editor Modal */
-.layout-editor-modal {
-  width: min(1240px, 94vw);
-  max-width: none;
-  height: min(860px, 90vh);
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-.layout-editor-modal .modal-head {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.layout-editor-frame-wrap {
-  flex: 1 1 auto;
-  min-height: 0;
-  background: var(--bg);
-}
-.layout-editor-iframe {
-  width: 100%;
-  height: 100%;
-  border: none;
-  display: block;
-}

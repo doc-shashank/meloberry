@@ -727,7 +727,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var appDir = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
-        var versionedCli = Path.Combine(appDir, "mby-cli-0.1.0.exe");
+        var versionedCli = Path.Combine(appDir, "mby-cli-0.2.0.exe");
         File.WriteAllText(versionedCli, "versioned");
         Assert.Equal(versionedCli, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 

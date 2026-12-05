@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
+import { createSlidingPager } from "../nav-transition.js";
 
 const CONTAINERS = [
   { id: "session", name: "Session", desc: "Combine multiple Articles and Quizzes in one study deck." },
@@ -23,6 +24,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   let renderToken = 0;
   let cleanupStage = null;
   let slideDir = null;
+  const pager = createSlidingPager(containerEl);
 
   const syncContainerFromDraft = () => {
     const raw = String(appState.draft?.container || "").trim();
@@ -46,7 +48,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     if (reason === "preset-applied" || reason === "draft-external") {
       inputsSynced = false;
     } else if (reason === "toolchain" && active && stage === "setup") {
-      renderSetup(containerEl);
+      const page = pager.getActivePage();
+      if (page) renderSetup(page);
     }
   });
 
@@ -64,24 +67,23 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   };
 
   const setStage = (nextStage) => {
+    if (nextStage === stage) return;
     const prevIdx = STAGE_ORDER.indexOf(stage);
     const nextIdx = STAGE_ORDER.indexOf(nextStage);
     slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
-      ? (nextIdx > prevIdx ? "right" : "left")
-      : null;
+      ? (nextIdx > prevIdx ? "forward" : "back")
+      : "none";
     stage = nextStage;
     render();
   };
 
-  const applyStageSlide = () => {
-    if (!slideDir) return;
-    const root = containerEl.firstElementChild;
-    if (root) {
-      root.classList.remove("stage-slide-in-right", "stage-slide-in-left");
-      void root.offsetWidth;
-      root.classList.add(slideDir === "right" ? "stage-slide-in-right" : "stage-slide-in-left");
-    }
-    slideDir = null;
+  const canGoBack = () => STAGE_ORDER.indexOf(stage) > 0;
+
+  const goBack = () => {
+    const idx = STAGE_ORDER.indexOf(stage);
+    if (idx <= 0) return false;
+    setStage(STAGE_ORDER[idx - 1]);
+    return true;
   };
 
   const openAgentPromptModal = async (workspacePath, container) => {
@@ -138,21 +140,25 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     cleanupStage = null;
     onStepperUpdate?.(getStepper());
 
-    if (stage === "setup") {
-      renderSetup(containerEl);
-    } else if (stage === "organize") {
-      cleanupStage = renderOrganizeView(containerEl, {
-        onBack: () => setStage("setup"),
-        onContinueToFinalize: () => setStage("finalize")
-      });
-    } else {
-      cleanupStage = renderFinalizeView(containerEl, {
-        defaultTarget: "webApp",
-        onBack: () => setStage("organize"),
-        onOpenInViewer
-      });
-    }
-    applyStageSlide();
+    const direction = slideDir || "none";
+    slideDir = null;
+
+    pager.transitionTo((pageHost) => {
+      if (stage === "setup") {
+        renderSetup(pageHost);
+      } else if (stage === "organize") {
+        cleanupStage = renderOrganizeView(pageHost, {
+          onBack: () => setStage("setup"),
+          onContinueToFinalize: () => setStage("finalize")
+        });
+      } else {
+        cleanupStage = renderFinalizeView(pageHost, {
+          defaultTarget: "webApp",
+          onBack: () => setStage("organize"),
+          onOpenInViewer
+        });
+      }
+    }, direction);
   };
 
   const renderSetup = (host) => {
@@ -250,10 +256,13 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       renderSetup(host);
     });
     host.querySelector("#setup-recheck-tc")?.addEventListener("click", async () => {
+      const token = renderToken;
       await onRefreshToolchain?.();
+      if (!active || token !== renderToken || stage !== "setup") return;
       renderSetup(host);
     });
     host.querySelector("#setup-download-runtime")?.addEventListener("click", async (e) => {
+      const token = renderToken;
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = "Downloading...";
@@ -264,7 +273,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       } catch (err) {
         toast(err.message, "error");
       } finally {
-        renderSetup(host);
+        if (active && token === renderToken && stage === "setup") {
+          renderSetup(host);
+        }
       }
     });
 
@@ -272,11 +283,13 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       const token = renderToken;
       try {
         const res = await rpc.call("shell.dialog.openFolder", { title: "Select Project Directory" });
+        if (!active || token !== renderToken || stage !== "setup") return;
         if (res?.path) {
           const norm = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
           const changed = norm(res.path) !== norm(appState.activeWorkspaceDir);
           if (changed) {
             const dirRes = await rpc.call("workspace.directory.set", { directory: res.path });
+            if (!active || token !== renderToken || stage !== "setup") return;
             const nextDir = dirRes?.directory || res.path;
             dirInput = nextDir;
 
@@ -287,6 +300,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
             } catch {
               nextDraft = null;
             }
+            if (!active || token !== renderToken || stage !== "setup") return;
 
             titleInput = nextDraft?.title || "";
             descInput = nextDraft?.description || "";
@@ -391,6 +405,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   return {
     render,
     setStage,
+    canGoBack,
+    goBack,
     getStepper,
     onDeactivate: () => {
       active = false;
@@ -411,7 +427,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       if (stage === "setup") {
         if (active) {
           onStepperUpdate?.(getStepper());
-          renderSetup(containerEl);
+          const page = pager.getActivePage();
+          if (page) renderSetup(page);
         }
       } else if (stage === "organize" || stage === "finalize") {
         if (cleanupStage?.onExternalDraftUpdate) {

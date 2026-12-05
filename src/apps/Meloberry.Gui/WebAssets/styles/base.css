@@ -84,6 +84,7 @@ code { font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; backgroun
 .pill-accent { background: var(--accent-soft); color: var(--accent); }
 .pill-ok { background: rgba(25, 135, 84, 0.14); color: var(--ok); border-color: rgba(25, 135, 84, 0.35); }
 .pill-warn { background: rgba(217, 119, 6, 0.14); color: var(--warn); border-color: rgba(217, 119, 6, 0.35); }
+.pill-err { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 38%, transparent); }
 
 .card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
 

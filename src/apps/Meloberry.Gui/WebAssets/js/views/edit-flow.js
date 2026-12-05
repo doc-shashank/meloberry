@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
+import { createSlidingPager } from "../nav-transition.js";
 
 const STAGE_ORDER = ["pick", "organize", "finalize"];
 
@@ -16,10 +17,12 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   let renderToken = 0;
   let cleanupStage = null;
   let slideDir = null;
+  const pager = createSlidingPager(containerEl);
 
   subscribe((_state, reason) => {
     if (reason === "toolchain" && active && stage === "pick") {
-      renderPicker(containerEl);
+      const page = pager.getActivePage();
+      if (page) renderPicker(page);
     }
   });
 
@@ -37,24 +40,23 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   };
 
   const setStage = (nextStage) => {
+    if (nextStage === stage) return;
     const prevIdx = STAGE_ORDER.indexOf(stage);
     const nextIdx = STAGE_ORDER.indexOf(nextStage);
     slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
-      ? (nextIdx > prevIdx ? "right" : "left")
-      : null;
+      ? (nextIdx > prevIdx ? "forward" : "back")
+      : "none";
     stage = nextStage;
     render();
   };
 
-  const applyStageSlide = () => {
-    if (!slideDir) return;
-    const root = containerEl.firstElementChild;
-    if (root) {
-      root.classList.remove("stage-slide-in-right", "stage-slide-in-left");
-      void root.offsetWidth;
-      root.classList.add(slideDir === "right" ? "stage-slide-in-right" : "stage-slide-in-left");
-    }
-    slideDir = null;
+  const canGoBack = () => STAGE_ORDER.indexOf(stage) > 0;
+
+  const goBack = () => {
+    const idx = STAGE_ORDER.indexOf(stage);
+    if (idx <= 0) return false;
+    setStage(STAGE_ORDER[idx - 1]);
+    return true;
   };
 
   const render = () => {
@@ -64,22 +66,26 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
     cleanupStage = null;
     onStepperUpdate?.(getStepper());
 
-    if (stage === "pick") {
-      renderPicker(containerEl);
-    } else if (stage === "organize") {
-      cleanupStage = renderOrganizeView(containerEl, {
-        onBack: () => setStage("pick"),
-        onContinueToFinalize: () => setStage("finalize")
-      });
-    } else {
-      cleanupStage = renderFinalizeView(containerEl, {
-        defaultTarget: "mbypkg",
-        originalPackagePath: appState.lastEditPackagePath,
-        onBack: () => setStage("organize"),
-        onOpenInViewer
-      });
-    }
-    applyStageSlide();
+    const direction = slideDir || "none";
+    slideDir = null;
+
+    pager.transitionTo((pageHost) => {
+      if (stage === "pick") {
+        renderPicker(pageHost);
+      } else if (stage === "organize") {
+        cleanupStage = renderOrganizeView(pageHost, {
+          onBack: () => setStage("pick"),
+          onContinueToFinalize: () => setStage("finalize")
+        });
+      } else {
+        cleanupStage = renderFinalizeView(pageHost, {
+          defaultTarget: "mbypkg",
+          originalPackagePath: appState.lastEditPackagePath,
+          onBack: () => setStage("organize"),
+          onOpenInViewer
+        });
+      }
+    }, direction);
   };
 
   const renderPicker = (host) => {
@@ -169,10 +175,13 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       renderPicker(host);
     });
     host.querySelector("#edit-recheck-tc")?.addEventListener("click", async () => {
+      const token = renderToken;
       await onRefreshToolchain?.();
+      if (!active || token !== renderToken || stage !== "pick") return;
       renderPicker(host);
     });
     host.querySelector("#edit-download-runtime")?.addEventListener("click", async (e) => {
+      const token = renderToken;
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = "Downloading...";
@@ -183,7 +192,9 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       } catch (err) {
         toast(err.message, "error");
       } finally {
-        renderPicker(host);
+        if (active && token === renderToken && stage === "pick") {
+          renderPicker(host);
+        }
       }
     });
 
@@ -192,7 +203,11 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       e.preventDefault();
       dropZone.classList.add("drop-target-active");
     });
-    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drop-target-active"));
+    dropZone.addEventListener("dragleave", (e) => {
+      if (!dropZone.contains(e.relatedTarget)) {
+        dropZone.classList.remove("drop-target-active");
+      }
+    });
     dropZone.addEventListener("drop", async (e) => {
       e.preventDefault();
       dropZone.classList.remove("drop-target-active");
@@ -312,6 +327,8 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   return {
     render,
     setStage,
+    canGoBack,
+    goBack,
     getStepper,
     onDeactivate: () => {
       active = false;

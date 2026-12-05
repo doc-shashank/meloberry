@@ -43,6 +43,7 @@ public static class DependencyInjection
         services.AddScoped<FileBuildSignalWriter>();
         services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
         services.AddScoped<IAnalysisReportStore, AnalysisReportStore>();
+        services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
         services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
         services.AddScoped<IDraftContentValidator, DraftContentValidator>();
 
