@@ -56,6 +56,14 @@ const WORKFLOWS = [
   }
 ];
 
+const LAYOUT_EDITOR_CARD = {
+  id: "layout-editor",
+  title: "Layout Editor",
+  desc: "Customize typography, spacing, and visual styling across all 19 specs.",
+  icon: "ui/nav-settings",
+  cta: "Open Editor"
+};
+
 function getTimeGreeting(date = new Date()) {
   const hour = date.getHours();
   if (hour >= 5 && hour < 12) return "Good Morning!";
@@ -128,24 +136,43 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
           <p class="landing-sub">Choose what you want to do from the 4 workflows here.</p>
         </header>
 
-        <div class="landing-grid">
-          ${WORKFLOWS.map((wf) => `
-            <div class="landing-card ${wf.accentBlue ? "accent-blue" : ""}" role="button" tabindex="0" data-wf-card="${wf.id}">
-              <div class="landing-card-top">
-                <span class="landing-icon" data-icon="${wf.icon}"></span>
+        <div class="landing-layout">
+          <div class="landing-grid">
+            ${WORKFLOWS.map((wf) => `
+              <div class="landing-card ${wf.accentBlue ? "accent-blue" : ""}" role="button" tabindex="0" data-wf-card="${wf.id}">
+                <div class="landing-card-top">
+                  <span class="landing-icon" data-icon="${wf.icon}"></span>
+                </div>
+                <div class="landing-card-body">
+                  <div class="landing-card-title">${esc(wf.title)}</div>
+                  <div class="landing-card-desc">${wf.descHtml}</div>
+                </div>
+                <div class="landing-card-foot">
+                  <span class="landing-card-cta">
+                    <span>${esc(wf.cta)}</span>
+                    <span class="icon-slot" data-icon="ui/chevron-right"></span>
+                  </span>
+                </div>
               </div>
-              <div class="landing-card-body">
-                <div class="landing-card-title">${esc(wf.title)}</div>
-                <div class="landing-card-desc">${wf.descHtml}</div>
-              </div>
-              <div class="landing-card-foot">
-                <span class="landing-card-cta">
-                  <span>${esc(wf.cta)}</span>
-                  <span class="icon-slot" data-icon="ui/chevron-right"></span>
-                </span>
-              </div>
+            `).join("")}
+          </div>
+
+          <div class="landing-card landing-layout-editor-card" role="button" tabindex="0" data-wf-card="${LAYOUT_EDITOR_CARD.id}">
+            <div class="landing-card-top">
+              <span class="landing-icon" data-icon="${LAYOUT_EDITOR_CARD.icon}"></span>
+              <span class="pill">Studio Tool</span>
             </div>
-          `).join("")}
+            <div class="landing-card-body">
+              <div class="landing-card-title">${esc(LAYOUT_EDITOR_CARD.title)}</div>
+              <div class="landing-card-desc">${esc(LAYOUT_EDITOR_CARD.desc)}</div>
+            </div>
+            <div class="landing-card-foot">
+              <span class="landing-card-cta">
+                <span>${esc(LAYOUT_EDITOR_CARD.cta)}</span>
+                <span class="icon-slot" data-icon="ui/chevron-right"></span>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     `;

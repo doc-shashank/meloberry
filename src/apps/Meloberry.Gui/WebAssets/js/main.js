@@ -5,21 +5,23 @@ import {
   setState,
   setTheme,
   ensureSchemaCatalog,
+  recordRecentWorkspace,
   addNotification,
   addActivityEntry
 } from "./state.js";
 import { hydrateIcons, preloadCommonIcons } from "./icons.js";
+import { transitionViewPanels } from "./nav-transition.js";
 import { createLandingController } from "./views/landing.js";
 import { createCreateFlowController } from "./views/create-flow.js";
 import { createEditFlowController } from "./views/edit-flow.js";
 import { createViewerController } from "./views/viewer.js";
 import { createExtractorController } from "./views/extractor.js";
-import { initLayoutEditorModal } from "./views/layout-editor.js";
+import { createLayoutEditorController } from "./views/layout-editor.js";
 
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor"];
+const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "layout-editor"];
 
 function updateTitlebarCenter(stepperCfg) {
   const centerEl = $("titlebarCenter");
@@ -30,8 +32,13 @@ function updateTitlebarCenter(stepperCfg) {
     return;
   }
 
-  if (appState.activeView === "viewer" || appState.activeView === "extractor") {
-    const label = appState.activeView === "viewer" ? "Viewer" : "Image Extractor";
+  if (appState.activeView === "viewer" || appState.activeView === "extractor" || appState.activeView === "layout-editor") {
+    const label =
+      appState.activeView === "viewer"
+        ? "Viewer"
+        : appState.activeView === "layout-editor"
+          ? "Layout Editor"
+          : "Image Extractor";
     centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${label}</span>`;
     return;
   }
@@ -124,30 +131,45 @@ function syncChromeOffset() {
   viewport.style.setProperty("--chrome-offset", `${Math.max(42, stripHeight)}px`);
 }
 
+function closeOverlayModals() {
+  for (const id of ["settingsModal", "inspectAgentsModal", "agentPromptModal", "glossaryPopover"]) {
+    $(id)?.classList.add("hidden");
+  }
+}
+
 function switchView(viewName) {
-  const prevIdx = VIEW_ORDER.indexOf(appState.activeView);
+  const prevView = appState.activeView;
+  const prevIdx = VIEW_ORDER.indexOf(prevView);
   const nextIdx = VIEW_ORDER.indexOf(viewName);
   closeHeaderPopovers();
-  $("glossaryPopover")?.classList.add("hidden");
-  if (appState.activeView && appState.activeView !== viewName) {
-    controllers[appState.activeView]?.onDeactivate?.();
+  closeOverlayModals();
+
+  if (prevView && prevView !== viewName) {
+    controllers[prevView]?.onDeactivate?.();
   }
   appState.activeView = viewName;
   document.body.classList.toggle("in-workflow", viewName !== "landing");
+  $("btnOpenLayoutEditor")?.classList.toggle("active", viewName === "layout-editor");
 
-  for (const sec of document.querySelectorAll(".view-panel")) {
-    const isTarget = sec.id === `view-${viewName}`;
-    sec.classList.remove("slide-in-right", "slide-in-left");
-    sec.classList.toggle("active", isTarget);
-    if (isTarget && prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
-      sec.classList.add(nextIdx > prevIdx ? "slide-in-right" : "slide-in-left");
-    }
+  let direction = "none";
+  if (prevView && prevView !== viewName) {
+    if (viewName === "landing") direction = "back";
+    else if (prevView === "landing") direction = "forward";
+    else if (prevIdx >= 0 && nextIdx >= 0) direction = nextIdx > prevIdx ? "forward" : "back";
   }
+
+  const viewport = $("viewsViewport");
+  const prevPanel = prevView ? $(`view-${prevView}`) : null;
+  const nextPanel = $(`view-${viewName}`);
+  transitionViewPanels(viewport, prevPanel, nextPanel, direction);
 
   syncChromeOffset();
 
   controllers[viewName]?.render?.();
-  if (viewName === "landing" || viewName === "viewer" || viewName === "extractor") {
+  if (prevView !== viewName) {
+    controllers[viewName]?.onActivate?.();
+  }
+  if (viewName === "landing" || viewName === "viewer" || viewName === "extractor" || viewName === "layout-editor") {
     updateTitlebarCenter(null);
   }
 }
@@ -174,7 +196,7 @@ function updateChrome() {
   }
 
   const versionEl = $("host-version");
-  if (versionEl) versionEl.textContent = appState.hostVersion || "v0.1.0";
+  if (versionEl) versionEl.textContent = appState.hostVersion || "v0.2.0";
 
   document.body.classList.toggle("borderless", Boolean(appState.borderlessChrome));
   const winControls = $("win-controls");
@@ -265,10 +287,14 @@ function renderActivityList() {
     .join("");
 }
 
+let settingsReqId = 0;
+let inspectAgentsReqId = 0;
+
 function openSettingsModal() {
   const modal = $("settingsModal");
   const body = $("settingsModalBody");
   if (!modal || !body) return;
+  const myReqId = ++settingsReqId;
 
   const themes = [
     { id: "berry", name: "Berry", desc: "Warm plum & rose accent (Default)" },
@@ -347,6 +373,7 @@ function openSettingsModal() {
 
   body.querySelector("#btnRecheckToolchain")?.addEventListener("click", async () => {
     await refreshToolchainStatus();
+    if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
     openSettingsModal();
     toast("Toolchain status refreshed.", "ok");
   });
@@ -360,11 +387,12 @@ function openSettingsModal() {
     try {
       await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
       await refreshToolchainStatus();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
       openSettingsModal();
       toast("MELOMG ONNX runtime downloaded.", "ok");
     } catch (err) {
       toast(err.message, "error");
-      if (dlBtn) {
+      if (dlBtn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
         dlBtn.disabled = false;
         dlBtn.textContent = "Download Runtime";
       }
@@ -379,6 +407,7 @@ async function openInspectAgentsModal() {
   const code = $("inspectModalCode");
   const desc = $("inspectModalDesc");
   if (!modal || !code) return;
+  const myReqId = ++inspectAgentsReqId;
 
   desc.textContent = appState.activeWorkspaceDir
     ? `Workspace contract for ${appState.activeWorkspaceDir}`
@@ -392,8 +421,10 @@ async function openInspectAgentsModal() {
       container: appState.draft?.container || "session",
       cliPrefix: "mby"
     });
+    if (myReqId !== inspectAgentsReqId || modal.classList.contains("hidden")) return;
     code.textContent = res?.content || "No AGENTS.md content returned.";
   } catch (err) {
+    if (myReqId !== inspectAgentsReqId || modal.classList.contains("hidden")) return;
     code.textContent = `Error: ${err.message}`;
   }
 }
@@ -461,6 +492,11 @@ function bindShellControls() {
     if (e.button !== 0) return;
     if (e.target.closest("button, input, select, a, .notif-popover")) return;
     toggleWindowMaximize();
+  });
+
+  $("btnOpenLayoutEditor")?.addEventListener("click", () => {
+    closeHeaderPopovers();
+    switchView("layout-editor");
   });
 
   $("btnOpenSettings")?.addEventListener("click", () => {
@@ -586,6 +622,13 @@ function bindShellControls() {
   });
 
   window.addEventListener("keydown", (e) => {
+    if (e.altKey && e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (!controllers[appState.activeView]?.goBack?.() && appState.activeView !== "landing") {
+        switchView("landing");
+      }
+      return;
+    }
     if (e.key !== "Escape") return;
     const inputPromptModal = $("inputPromptModal");
     if (inputPromptModal && !inputPromptModal.classList.contains("hidden")) {
@@ -696,7 +739,13 @@ async function refreshToolchainStatus() {
       melomgEngine: tc?.melomgEngine || "",
       melomgDiagnostic: tc?.melomgDiagnostic || ""
     };
-    setState({ toolchain: nextToolchain }, "toolchain");
+    const patch = { toolchain: nextToolchain };
+    if (tc?.melomgStatus) {
+      patch.melomgStatus = tc.melomgStatus;
+      patch.melomgAvailable = Boolean(tc.melomgInstalled);
+      patch.melomgChecked = true;
+    }
+    setState(patch, "toolchain");
     return nextToolchain;
   } catch {
     return appState.toolchain;
@@ -787,10 +836,11 @@ function bindLiveEvents() {
     } catch {
       nextDraft = null;
     }
+    recordRecentWorkspace(nextDir);
     setState({
       activeWorkspaceDir: nextDir,
       watchedDirectory: nextDir,
-      liveSyncActive: true,
+      liveSyncActive: Boolean(payload?.liveSyncActive ?? true),
       draft: nextDraft,
       activation: null,
       lastEditPackagePath: "",
@@ -834,12 +884,14 @@ async function boot() {
     onRefreshToolchain: refreshToolchainStatus
   });
   controllers.viewer = createViewerController($("view-viewer"));
-  controllers.extractor = createExtractorController($("view-extractor"));
+  controllers.extractor = createExtractorController($("view-extractor"), {
+    onRefreshToolchain: refreshToolchainStatus
+  });
+  controllers["layout-editor"] = createLayoutEditorController($("view-layout-editor"));
 
   subscribe(updateChrome);
   bindShellControls();
   bindLiveEvents();
-  initLayoutEditorModal();
 
   if (!rpc.isAvailable) {
     updateChrome();
@@ -887,7 +939,7 @@ async function boot() {
 
   setState({
     hostInfo,
-    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.1.0",
+    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.2.0",
     borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
     activeWorkspaceDir: initialWorkspaceDir,
     watchedDirectory: hostInfo?.watchedDirectory || "",

@@ -461,6 +461,20 @@ public sealed record DiscoveredWebAppDto(
     int ReportCount,
     string? LatestCompletedAtUtc);
 
+public sealed record DiscoveredWorkspacePdfDto(
+    string FileName,
+    string FullPath,
+    string RelativePath,
+    long SizeBytes,
+    DateTimeOffset LastWriteTimeUtc);
+
+public interface IWorkspacePdfDiscoveryService
+{
+    Task<Result<IReadOnlyList<DiscoveredWorkspacePdfDto>>> DiscoverPdfsAsync(
+        string? directory,
+        CancellationToken cancellationToken = default);
+}
+
 public sealed record SavedAnalysisFiles(string JsonPath, string MarkdownPath, SessionAnalysisReport Report);
 
 public sealed record WebAppVerificationReport(

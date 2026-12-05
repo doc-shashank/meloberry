@@ -361,7 +361,7 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
 .outdated-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 14px; background: rgba(217, 119, 6, 0.12); border-bottom: 1px solid rgba(217, 119, 6, 0.4); font-size: 12.5px; flex-shrink: 0; }
 .incompatible-bar { background: rgba(220, 38, 38, 0.14); border-bottom: 1px solid rgba(220, 38, 38, 0.48); color: var(--text); }
 
-/* Sliding View Panels */
+/* Sliding View Panels & Android Navigation-like Transitions */
 .views-viewport {
   position: absolute;
   inset: 0;
@@ -374,24 +374,134 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
   overflow: auto;
   padding: 12px 14px;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transform: translateX(0);
+  background: var(--bg);
 }
-#view-create, #view-edit, #view-extractor {
+#view-extractor {
   padding-top: calc(var(--chrome-offset, 42px) + 12px);
+}
+#view-create,
+#view-edit,
+#view-viewer,
+#view-layout-editor {
+  padding: 0;
+  overflow: hidden;
 }
 .view-panel.active {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   z-index: 2;
 }
-.view-panel.slide-in-right { animation: slideInRight 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-.view-panel.slide-in-left { animation: slideInLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-.stage-slide-in-right { animation: slideInRight 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-.stage-slide-in-left { animation: slideInLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-@keyframes slideInRight { from { opacity: 0.2; transform: translateX(34px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes slideInLeft { from { opacity: 0.2; transform: translateX(-34px); } to { opacity: 1; transform: translateX(0); } }
-#view-viewer { padding: 0; overflow: hidden; }
+.view-panel.animating-out {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.wf-nav-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.wf-nav-page {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  padding-top: calc(var(--chrome-offset, 42px) + 12px);
+  background: var(--bg);
+  z-index: 2;
+}
+.wf-subtab-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.wf-subtab-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  background: var(--surface);
+  z-index: 2;
+}
+.wf-viewer-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+  z-index: 2;
+}
+
+.layout-editor-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+.layout-editor-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.nav-enter-forward {
+  z-index: 4 !important;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+  animation: navEnterForward 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+.nav-exit-forward {
+  z-index: 2 !important;
+  pointer-events: none;
+  animation: navExitForward 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+.nav-enter-back {
+  z-index: 2 !important;
+  animation: navEnterBack 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+.nav-exit-back {
+  z-index: 4 !important;
+  pointer-events: none;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+  animation: navExitBack 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+@keyframes navEnterForward {
+  from { transform: translateX(100%); opacity: 0.92; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes navExitForward {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(-24%); opacity: 0.55; }
+}
+@keyframes navEnterBack {
+  from { transform: translateX(-24%); opacity: 0.55; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes navExitBack {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(100%); opacity: 0.92; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-enter-forward,
+  .nav-exit-forward,
+  .nav-enter-back,
+  .nav-exit-back {
+    animation: none !important;
+    box-shadow: none !important;
+  }
+}
 
 @media (max-width: 780px) {
   .workspace-strip { height: auto; min-height: 42px; padding: 6px 12px; flex-wrap: wrap; }

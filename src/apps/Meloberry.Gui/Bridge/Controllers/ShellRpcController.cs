@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Domain.Common;
 using Meloberry.Gui.Hosting;
 
@@ -9,11 +10,10 @@ public sealed class ShellRpcController(
     IShellWindowBridge windowBridge,
     IHostMetadataProvider hostMetadataProvider,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
+    GetToolchainStatusHandler toolchainStatusHandler,
     IWorkspaceSignalWatcher? signalWatcher = null,
     IAssetPreviewHost? assetPreviewHost = null,
-    GuiHostOptions? hostOptions = null,
-    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
-    IPdfFigureExtractionPort? pdfExtraction = null) : IRpcController
+    GuiHostOptions? hostOptions = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -78,40 +78,20 @@ public sealed class ShellRpcController(
 
     private async Task<Result<object?>> HandleToolchainStatusAsync(CancellationToken cancellationToken)
     {
-        var cliPath = agentBridgeWriter?.ResolveCliExecutablePath();
-        bool cliInstalled = !string.IsNullOrWhiteSpace(cliPath);
+        var res = await toolchainStatusHandler.HandleAsync(cancellationToken);
+        if (!res.IsSuccess)
+            return res.Error!;
 
-        bool melomgInstalled = false;
-        bool melomgRuntimeReady = false;
-        string melomgEngine = "unavailable";
-        string? melomgDiagnostic = null;
-
-        if (pdfExtraction is not null)
-        {
-            var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
-            if (statusRes.IsSuccess)
-            {
-                var st = statusRes.Value;
-                melomgInstalled = pdfExtraction.IsAvailable &&
-                    !string.Equals(st.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
-                melomgRuntimeReady = melomgInstalled && st.IsInstalled && st.PretrainedModelInstalled;
-                melomgEngine = st.ActiveInferenceEngine;
-                melomgDiagnostic = st.DiagnosticMessage;
-            }
-            else
-            {
-                melomgDiagnostic = statusRes.Error?.Description;
-            }
-        }
-
+        var tc = res.Value;
         return Result<object?>.Success(new
         {
-            cliInstalled,
-            cliPath,
-            melomgInstalled,
-            melomgRuntimeReady,
-            melomgEngine,
-            melomgDiagnostic
+            cliInstalled = tc.CliInstalled,
+            cliPath = tc.CliPath,
+            melomgInstalled = tc.MelomgInstalled,
+            melomgRuntimeReady = tc.MelomgRuntimeReady,
+            melomgEngine = tc.MelomgEngine,
+            melomgDiagnostic = tc.MelomgDiagnostic,
+            melomgStatus = tc.MelomgStatus
         });
     }
 

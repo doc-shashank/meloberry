@@ -159,7 +159,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         nint lParam = 0;
         if (NativeMethods.GetCursorPos(out var pt))
         {
-            lParam = (nint)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+            lParam = (nint)(uint)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
         }
 
         _ = NativeMethods.ReleaseCapture();
@@ -195,20 +195,34 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
         if (File.Exists(fullPath))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
+            try
             {
-                UseShellExecute = true
-            });
-            return true;
+                using var proc = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
+                {
+                    UseShellExecute = true
+                });
+                return proc is not null;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         if (Directory.Exists(fullPath))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{fullPath}\"")
+            try
             {
-                UseShellExecute = true
-            });
-            return true;
+                using var proc = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{fullPath}\"")
+                {
+                    UseShellExecute = true
+                });
+                return proc is not null;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         return false;
@@ -292,21 +306,31 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         if (existingHwnd == 0)
             return false;
 
-        _ = NativeMethods.ShowWindow(existingHwnd, NativeMethods.SW_RESTORE);
+        if (NativeMethods.IsIconic(existingHwnd))
+        {
+            _ = NativeMethods.ShowWindow(existingHwnd, NativeMethods.SW_RESTORE);
+        }
         _ = NativeMethods.SetForegroundWindow(existingHwnd);
 
         if (!string.IsNullOrWhiteSpace(workspacePath))
         {
-            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspacePath.Trim()));
-            fixed (char* pStr = normalized)
+            try
             {
-                var cds = new NativeMethods.COPYDATASTRUCT
+                var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspacePath.Trim()));
+                fixed (char* pStr = normalized)
                 {
-                    DwData = WorkspaceHandoffCopyDataToken,
-                    CbData = (normalized.Length + 1) * sizeof(char),
-                    LpData = (nint)pStr
-                };
-                _ = NativeMethods.SendMessageW(existingHwnd, NativeMethods.WM_COPYDATA, 0, (nint)(&cds));
+                    var cds = new NativeMethods.COPYDATASTRUCT
+                    {
+                        DwData = WorkspaceHandoffCopyDataToken,
+                        CbData = (normalized.Length + 1) * sizeof(char),
+                        LpData = (nint)pStr
+                    };
+                    _ = NativeMethods.SendMessageW(existingHwnd, NativeMethods.WM_COPYDATA, 0, (nint)(&cds));
+                }
+            }
+            catch
+            {
+                // Ignore malformed handoff path.
             }
         }
 

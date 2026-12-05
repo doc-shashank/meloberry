@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Packaging;
 using Meloberry.Domain.Common;
@@ -11,11 +12,11 @@ public sealed class WorkflowRpcController(
     OpenPackageForEditingHandler openPackageForEditingHandler,
     OpenViewerTargetHandler openViewerTargetHandler,
     CloseViewerTargetHandler closeViewerTargetHandler,
+    GetToolchainStatusHandler toolchainStatusHandler,
     LocalServerSessionStore serverStore,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceSignalWatcher signalWatcher,
-    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
-    IPdfFigureExtractionPort? pdfExtraction = null) : IRpcController
+    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -49,7 +50,9 @@ public sealed class WorkflowRpcController(
                         ErrorType.Validation);
                 }
 
-                var (melomgInstalled, melomgRuntimeReady) = await ProbeMelomgAsync(cancellationToken);
+                var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
+                bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
+                bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
 
                 var command = new ActivateWorkspaceCommand(
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
@@ -68,8 +71,9 @@ public sealed class WorkflowRpcController(
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 
-                workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
-                signalWatcher.Watch(res.Value.WorkspacePath);
+                var setDirRes = workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
+                if (setDirRes.IsSuccess)
+                    signalWatcher.Watch(setDirRes.Value);
 
                 return Result<object?>.Success(new
                 {
@@ -97,7 +101,9 @@ public sealed class WorkflowRpcController(
                         ErrorType.Validation);
                 }
 
-                var (melomgInstalled, melomgRuntimeReady) = await ProbeMelomgAsync(cancellationToken);
+                var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
+                bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
+                bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
 
                 var command = new OpenPackageForEditingCommand(
                     PackagePath: packagePath,
@@ -109,8 +115,9 @@ public sealed class WorkflowRpcController(
                 var res = await openPackageForEditingHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 
-                workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
-                signalWatcher.Watch(res.Value.WorkspacePath);
+                var setDirRes = workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
+                if (setDirRes.IsSuccess)
+                    signalWatcher.Watch(setDirRes.Value);
 
                 return Result<object?>.Success(new
                 {
@@ -153,21 +160,5 @@ public sealed class WorkflowRpcController(
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported workflow method '{method}'.", ErrorType.NotFound);
         }
-    }
-
-    private async Task<(bool MelomgInstalled, bool MelomgRuntimeReady)> ProbeMelomgAsync(CancellationToken cancellationToken)
-    {
-        if (pdfExtraction is null)
-            return (false, false);
-
-        var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
-        if (!statusRes.IsSuccess)
-            return (false, false);
-
-        var st = statusRes.Value;
-        bool installed = pdfExtraction.IsAvailable &&
-            !string.Equals(st.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
-        bool ready = installed && st.IsInstalled && st.PretrainedModelInstalled;
-        return (installed, ready);
     }
 }
