@@ -7,7 +7,9 @@ namespace Meloberry.Application.UseCases.Drafts;
 public sealed record OpenPackageForEditingCommand(
     string PackagePath,
     string? WorkingDirectory = null,
-    bool ActivateAgentBridge = false);
+    bool ActivateAgentBridge = false,
+    bool IncludeMelomgGuidance = true,
+    bool MelomgRuntimeReady = true);
 
 public sealed record OpenPackageForEditingResponse(
     string WorkspacePath,
@@ -120,7 +122,10 @@ public sealed class OpenPackageForEditingHandler(
                     new ActivateWorkspaceCommand(
                         WorkspacePath: workDir,
                         EnsureDefaultComponent: false,
-                        EmitSignal: false),
+                        EmitSignal: false,
+                        WriteAgentsMd: true,
+                        IncludeMelomgGuidance: command.IncludeMelomgGuidance,
+                        MelomgRuntimeReady: command.MelomgRuntimeReady),
                     cancellationToken);
                 if (!actRes.IsSuccess)
                     return actRes.Error!;

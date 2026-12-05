@@ -34,6 +34,15 @@ export const appState = {
   melomgAvailable: false,
   melomgChecked: false,
   melomgStatus: null,
+  toolchain: {
+    checked: false,
+    cliInstalled: false,
+    cliPath: null,
+    melomgInstalled: false,
+    melomgRuntimeReady: false,
+    melomgEngine: "",
+    melomgDiagnostic: ""
+  },
   draft: null,
   activation: null,
   lastEditPackagePath: "",
@@ -54,7 +63,7 @@ export const appState = {
   },
   isDragging: false,
   pendingExternalDraft: null,
-  lastPulseIds: new Set()
+  lastPulseIds: new Map()
 };
 
 const listeners = new Set();

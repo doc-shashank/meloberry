@@ -290,11 +290,13 @@ public sealed class ProcessMelomgAdapter(
             return Path.GetFullPath(envExecutable);
 
         string baseDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
-        var candidateDirs = new List<string> { baseDir };
-        var parentDir = Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName;
+        var trimmedBase = baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var candidateDirs = new List<string> { trimmedBase, Path.Combine(trimmedBase, "MELOMG") };
+        var parentDir = Directory.GetParent(trimmedBase)?.FullName;
         if (!string.IsNullOrWhiteSpace(parentDir))
         {
             candidateDirs.Add(parentDir);
+            candidateDirs.Add(Path.Combine(parentDir, "app"));
             candidateDirs.Add(Path.Combine(parentDir, "MELOMG"));
         }
 

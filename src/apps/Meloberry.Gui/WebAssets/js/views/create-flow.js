@@ -10,7 +10,7 @@ const CONTAINERS = [
 
 const STAGE_ORDER = ["setup", "organize", "finalize"];
 
-export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged }) {
+export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged, onRefreshToolchain }) {
   let stage = "setup";
   let selectedContainer = "session";
   let dirInput = "";
@@ -45,6 +45,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   subscribe((_state, reason) => {
     if (reason === "preset-applied" || reason === "draft-external") {
       inputsSynced = false;
+    } else if (reason === "toolchain" && active && stage === "setup") {
+      renderSetup(containerEl);
     }
   });
 
@@ -86,7 +88,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     const modal = document.getElementById("agentPromptModal");
     const codeEl = document.getElementById("agentPromptCode");
     const btnCopy = document.getElementById("btnCopyAgentPrompt");
-    const btnCopyMcp = document.getElementById("btnCopyMcpConfig");
     const btnOpenOrg = document.getElementById("btnOpenOrganizeFromPrompt");
     const btnDone = document.getElementById("btnDoneAgentPromptModal");
     const btnClose = document.getElementById("btnCloseAgentPromptModal");
@@ -113,17 +114,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         toast("Clipboard unavailable.", "warn");
       }
     };
-    if (btnCopyMcp) {
-      btnCopyMcp.onclick = async () => {
-        try {
-          const status = await rpc.call("mcp.status");
-          await navigator.clipboard.writeText(status?.clientConfigJson || "");
-          toast("Copied MCP config JSON.", "ok");
-        } catch {
-          toast("Clipboard unavailable.", "warn");
-        }
-      };
-    }
 
     try {
       const res = await rpc.call("prime.generate", {
@@ -167,7 +157,30 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
   const renderSetup = (host) => {
     if (!inputsSynced) syncInputsFromState();
-    const act = appState.activation;
+    const tc = appState.toolchain || {};
+    const cliReady = !tc.checked || tc.cliInstalled;
+    if (!cliReady) buildManually = true;
+
+    let toolchainBanner = "";
+    if (tc.checked && !tc.cliInstalled) {
+      toolchainBanner = `
+        <div class="outdated-bar incompatible-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
+          <span><strong>Meloberry CLI (mby) not detected.</strong> Agentic Pipeline is disabled and Manual Studio mode is locked (no <code>AGENTS.md</code> will be written).</span>
+          <button class="btn btn-xs btn-ghost" type="button" id="setup-recheck-tc">Re-check</button>
+        </div>`;
+    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !buildManually) {
+      toolchainBanner = `
+        <div class="outdated-bar mt-8" style="border-radius:8px;">
+          <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
+        </div>`;
+    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !buildManually) {
+      toolchainBanner = `
+        <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
+          <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
+          <button class="btn btn-xs btn-primary" type="button" id="setup-download-runtime">Download Runtime</button>
+        </div>`;
+    }
+
     host.innerHTML = `
       <div class="setup-grid">
         <header class="step-hero">
@@ -208,10 +221,12 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
             `).join("")}
           </div>
 
+          ${toolchainBanner}
+
           <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
             <label class="check-label">
-              <input type="checkbox" id="setup-build-manually" ${buildManually ? "checked" : ""} />
-              Build manually
+              <input type="checkbox" id="setup-build-manually" ${buildManually ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
+              Build manually (skip AGENTS.md)
             </label>
             <button class="btn btn-h32 btn-primary" type="button" id="setup-activate" ${busy ? "disabled" : ""}>
               ${busy ? "Activating..." : "Activate Project"}
@@ -232,6 +247,25 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     });
     host.querySelector("#setup-build-manually")?.addEventListener("change", (e) => {
       buildManually = e.target.checked;
+      renderSetup(host);
+    });
+    host.querySelector("#setup-recheck-tc")?.addEventListener("click", async () => {
+      await onRefreshToolchain?.();
+      renderSetup(host);
+    });
+    host.querySelector("#setup-download-runtime")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Downloading...";
+      try {
+        await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
+        await onRefreshToolchain?.();
+        toast("MELOMG ONNX runtime downloaded.", "ok");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        renderSetup(host);
+      }
     });
 
     host.querySelector("#setup-browse")?.addEventListener("click", async () => {
@@ -265,7 +299,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               activation: null,
               lastEditPackagePath: "",
               pendingExternalDraft: null,
-              lastPulseIds: new Set()
+              lastPulseIds: new Map()
             }, "dir-picked");
             syncContainerFromDraft();
             onWorkspaceChanged?.();
@@ -311,7 +345,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           workspacePath: dir,
           container: selectedContainer,
           title: titleInput,
-          description: descInput
+          description: descInput,
+          agenticMode: !buildManually
         });
 
         dirInput = res.workspacePath || dir;
@@ -384,6 +419,11 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         } else {
           render();
         }
+      }
+    },
+    onAssetsExternalUpdate: () => {
+      if (stage === "organize" || stage === "finalize") {
+        cleanupStage?.onAssetsExternalUpdate?.();
       }
     }
   };

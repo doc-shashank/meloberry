@@ -9,8 +9,10 @@ public sealed class EnvironmentSignalPolicy : ISignalPolicy
         get
         {
             var raw = Environment.GetEnvironmentVariable("MBY_SIGNAL");
-            return string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(raw))
+                return true;
+            return !string.Equals(raw.Trim(), "0", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(raw.Trim(), "false", StringComparison.OrdinalIgnoreCase);
         }
     }
 

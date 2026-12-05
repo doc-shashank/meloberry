@@ -1,10 +1,10 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState, setState, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
+import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
 
 const STAGE_ORDER = ["pick", "organize", "finalize"];
 
-export function createEditFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged }) {
+export function createEditFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged, onRefreshToolchain }) {
   let stage = "pick";
   let packagePath = "";
   let workingDirectory = "";
@@ -16,6 +16,12 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   let renderToken = 0;
   let cleanupStage = null;
   let slideDir = null;
+
+  subscribe((_state, reason) => {
+    if (reason === "toolchain" && active && stage === "pick") {
+      renderPicker(containerEl);
+    }
+  });
 
   const getStepper = () => {
     const loaded = Boolean(appState.draft && (appState.lastEditPackagePath || stage !== "pick"));
@@ -77,6 +83,30 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   };
 
   const renderPicker = (host) => {
+    const tc = appState.toolchain || {};
+    const cliReady = !tc.checked || tc.cliInstalled;
+    if (!cliReady) activateAgentBridge = false;
+
+    let toolchainBanner = "";
+    if (tc.checked && !tc.cliInstalled) {
+      toolchainBanner = `
+        <div class="outdated-bar incompatible-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
+          <span><strong>Meloberry CLI (mby) not detected.</strong> Exporting <code>AGENTS.md</code> is disabled until <code>mby</code> is installed.</span>
+          <button class="btn btn-xs btn-ghost" type="button" id="edit-recheck-tc">Re-check</button>
+        </div>`;
+    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && activateAgentBridge) {
+      toolchainBanner = `
+        <div class="outdated-bar mt-8" style="border-radius:8px;">
+          <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
+        </div>`;
+    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && activateAgentBridge) {
+      toolchainBanner = `
+        <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
+          <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
+          <button class="btn btn-xs btn-primary" type="button" id="edit-download-runtime">Download Runtime</button>
+        </div>`;
+    }
+
     host.innerHTML = `
       <div class="setup-grid">
         <header class="step-hero">
@@ -102,9 +132,11 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
             </div>
           </label>
 
+          ${toolchainBanner}
+
           <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
             <label class="check-label">
-              <input type="checkbox" id="edit-agent-bridge" ${activateAgentBridge ? "checked" : ""} />
+              <input type="checkbox" id="edit-agent-bridge" ${activateAgentBridge ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
               Export AGENTS.md for AI-assisted editing
             </label>
             <button class="btn btn-h32 btn-primary" type="button" id="edit-open-btn" ${busy || !packagePath ? "disabled" : ""}>
@@ -134,6 +166,25 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
     });
     host.querySelector("#edit-agent-bridge")?.addEventListener("change", (e) => {
       activateAgentBridge = e.target.checked;
+      renderPicker(host);
+    });
+    host.querySelector("#edit-recheck-tc")?.addEventListener("click", async () => {
+      await onRefreshToolchain?.();
+      renderPicker(host);
+    });
+    host.querySelector("#edit-download-runtime")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Downloading...";
+      try {
+        await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
+        await onRefreshToolchain?.();
+        toast("MELOMG ONNX runtime downloaded.", "ok");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        renderPicker(host);
+      }
     });
 
     const dropZone = host.querySelector("#edit-drop-zone");
@@ -283,6 +334,11 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         } else {
           render();
         }
+      }
+    },
+    onAssetsExternalUpdate: () => {
+      if (stage === "organize" || stage === "finalize") {
+        cleanupStage?.onAssetsExternalUpdate?.();
       }
     }
   };

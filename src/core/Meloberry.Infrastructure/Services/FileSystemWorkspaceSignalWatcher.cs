@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -6,22 +8,34 @@ namespace Meloberry.Infrastructure.Services;
 
 public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
 {
-    private const int MaxSeenSignalIds = 256;
+    private const int MaxSeenSignalIds = 512;
+    private const int AssetDebounceMs = 250;
+
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static readonly HashSet<string> WatchedAssetExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"
+    };
 
     private readonly IWorkspaceEventBus _eventBus;
     private readonly int _debounceMs;
     private readonly object _gate = new();
     private readonly HashSet<string> _seenSignalIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> _seenSignalOrder = new();
+    private readonly HashSet<string> _pendingAssetPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _recentSignalAssets = new(StringComparer.OrdinalIgnoreCase);
 
     private FileSystemWatcher? _watcher;
     private Timer? _debounceTimer;
+    private Timer? _assetDebounceTimer;
     private IDisposable? _guiEchoSubscription;
     private string? _watchedDirectory;
-    private string? _signalFilePath;
+    private string? _eventsFilePath;
     private string? _draftFilePath;
+    private string? _assetsDirectoryPath;
+    private long _lastEventsOffset;
     private string? _lastDraftHash;
     private string? _lastSeenBuildKey;
     private bool _pendingSignalCheck;
@@ -65,36 +79,24 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             StopCoreLocked();
 
             _watchedDirectory = fullWs;
-            _signalFilePath = Path.Combine(fullWs, FileBuildSignalWriter.SignalFileName);
+            _eventsFilePath = FileBuildSignalWriter.ResolveEventsFilePath(fullWs);
             _draftFilePath = Path.Combine(fullWs, ".meloberry", "draft.json");
+            _assetsDirectoryPath = Path.Combine(fullWs, "assets");
             _pendingSignalCheck = false;
             _pendingDraftCheck = false;
+            _lastEventsOffset = 0;
 
-            // Seed initial state so pre-existing files do not trigger stale startup events.
-            if (File.Exists(_signalFilePath))
+            // EOF seeding: record existing event IDs & byte offset without emitting prior entries.
+            if (File.Exists(_eventsFilePath))
             {
-                var initialSignal = TryReadTextWithRetry(_signalFilePath);
-                if (!string.IsNullOrWhiteSpace(initialSignal))
-                {
-                    var fields = ParseKeyValueLines(initialSignal);
-                    if (fields.TryGetValue("id", out var existingId) && !string.IsNullOrWhiteSpace(existingId))
-                        RememberSignalIdLocked(existingId);
-
-                    fields.TryGetValue("event", out var initEvent);
-                    var initBuildKey = TryExtractBuildKey(
-                        fields,
-                        string.Equals(initEvent, "webapp_built", StringComparison.OrdinalIgnoreCase));
-                    if (!string.IsNullOrWhiteSpace(initBuildKey))
-                        _lastSeenBuildKey = initBuildKey;
-                }
+                SeedExistingEventsLocked(_eventsFilePath);
             }
 
             _lastDraftHash = TryComputeFileHash(_draftFilePath);
 
             _guiEchoSubscription = _eventBus.SubscribeDraftUpdated(evt =>
             {
-                if (!string.Equals(evt.Source, "gui", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(evt.Source, "mcp", StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(evt.Source, "gui", StringComparison.OrdinalIgnoreCase))
                     return;
 
                 lock (_gate)
@@ -111,6 +113,8 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             });
 
             _debounceTimer = new Timer(_ => FlushPendingChanges(), null, Timeout.Infinite, Timeout.Infinite);
+            _assetDebounceTimer = new Timer(_ => FlushPendingAssets(), null, Timeout.Infinite, Timeout.Infinite);
+
             var watcher = new FileSystemWatcher(fullWs)
             {
                 IncludeSubdirectories = true,
@@ -119,6 +123,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             };
             watcher.Created += OnFileChanged;
             watcher.Changed += OnFileChanged;
+            watcher.Deleted += OnFileChanged;
             watcher.Renamed += OnFileRenamed;
             watcher.EnableRaisingEvents = true;
             _watcher = watcher;
@@ -150,6 +155,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             _watcher.EnableRaisingEvents = false;
             _watcher.Created -= OnFileChanged;
             _watcher.Changed -= OnFileChanged;
+            _watcher.Deleted -= OnFileChanged;
             _watcher.Renamed -= OnFileRenamed;
             _watcher.Dispose();
             _watcher = null;
@@ -167,15 +173,59 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             _debounceTimer = null;
         }
 
+        if (_assetDebounceTimer is not null)
+        {
+            _assetDebounceTimer.Dispose();
+            _assetDebounceTimer = null;
+        }
+
         _watchedDirectory = null;
-        _signalFilePath = null;
+        _eventsFilePath = null;
         _draftFilePath = null;
+        _assetsDirectoryPath = null;
+        _lastEventsOffset = 0;
         _lastDraftHash = null;
         _lastSeenBuildKey = null;
         _pendingSignalCheck = false;
         _pendingDraftCheck = false;
         _seenSignalIds.Clear();
         _seenSignalOrder.Clear();
+        _pendingAssetPaths.Clear();
+        _recentSignalAssets.Clear();
+    }
+
+    private void SeedExistingEventsLocked(string eventsPath)
+    {
+        try
+        {
+            using var fs = new FileStream(eventsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            _lastEventsOffset = fs.Length;
+            using var reader = new StreamReader(fs, Encoding.UTF8);
+            while (reader.ReadLine() is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    var entry = JsonSerializer.Deserialize<FileBuildSignalWriter.WorkspaceEventLogEntry>(line, FileBuildSignalWriter.JsonLineOptions);
+                    if (entry is null) continue;
+                    if (!string.IsNullOrWhiteSpace(entry.Id))
+                        RememberSignalIdLocked(entry.Id);
+                    if (string.Equals(entry.Event, "webapp_built", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var key = !string.IsNullOrWhiteSpace(entry.Id) ? entry.Id : entry.Timestamp;
+                        if (!string.IsNullOrWhiteSpace(key))
+                            _lastSeenBuildKey = key;
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+        catch
+        {
+            _lastEventsOffset = 0;
+        }
     }
 
     private void OnFileChanged(object sender, FileSystemEventArgs e) =>
@@ -204,38 +254,52 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                 return;
             }
 
-            bool matched = false;
-            if (_signalFilePath is not null && string.Equals(normalized, _signalFilePath, PathComparison))
+            if (_eventsFilePath is not null && string.Equals(normalized, _eventsFilePath, PathComparison))
             {
                 _pendingSignalCheck = true;
-                matched = true;
-            }
-            else if (_draftFilePath is not null && string.Equals(normalized, _draftFilePath, PathComparison))
-            {
-                _pendingDraftCheck = true;
-                matched = true;
+                try { _debounceTimer?.Change(_debounceMs, Timeout.Infinite); } catch (ObjectDisposedException) { }
+                return;
             }
 
-            if (matched)
+            if (_draftFilePath is not null && string.Equals(normalized, _draftFilePath, PathComparison))
             {
-                try
-                {
-                    _debounceTimer?.Change(_debounceMs, Timeout.Infinite);
-                }
-                catch (ObjectDisposedException)
-                {
-                }
+                _pendingDraftCheck = true;
+                try { _debounceTimer?.Change(_debounceMs, Timeout.Infinite); } catch (ObjectDisposedException) { }
+                return;
+            }
+
+            if (_assetsDirectoryPath is not null && IsWatchedAssetFile(normalized, _assetsDirectoryPath))
+            {
+                var relPath = Path.GetRelativePath(_watchedDirectory, normalized).Replace('\\', '/');
+                _pendingAssetPaths.Add(relPath);
+                try { _assetDebounceTimer?.Change(AssetDebounceMs, Timeout.Infinite); } catch (ObjectDisposedException) { }
             }
         }
+    }
+
+    private static bool IsWatchedAssetFile(string normalizedFullPath, string assetsDirectoryPath)
+    {
+        var prefix = assetsDirectoryPath.EndsWith(Path.DirectorySeparatorChar)
+            ? assetsDirectoryPath
+            : assetsDirectoryPath + Path.DirectorySeparatorChar;
+        if (!normalizedFullPath.StartsWith(prefix, PathComparison))
+            return false;
+
+        if (normalizedFullPath.EndsWith(".masks.json", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var ext = Path.GetExtension(normalizedFullPath);
+        return !string.IsNullOrWhiteSpace(ext) && WatchedAssetExtensions.Contains(ext);
     }
 
     private void FlushPendingChanges()
     {
         string? watchedDir;
-        string? signalPath;
+        string? eventsPath;
         string? draftPath;
         bool checkSignal;
         bool checkDraft;
+        long startOffset;
 
         lock (_gate)
         {
@@ -243,10 +307,11 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                 return;
 
             watchedDir = _watchedDirectory;
-            signalPath = _signalFilePath;
+            eventsPath = _eventsFilePath;
             draftPath = _draftFilePath;
             checkSignal = _pendingSignalCheck;
             checkDraft = _pendingDraftCheck;
+            startOffset = _lastEventsOffset;
             _pendingSignalCheck = false;
             _pendingDraftCheck = false;
         }
@@ -254,51 +319,72 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         if (!checkSignal && !checkDraft)
             return;
 
-        DraftUpdatedEvent? draftToPublish = null;
-        WebAppBuiltEvent? webAppToPublish = null;
+        var draftEvents = new List<DraftUpdatedEvent>();
+        var webAppEvents = new List<WebAppBuiltEvent>();
+        var assetEvents = new List<WorkspaceAssetsUpdatedEvent>();
         bool draftHandledBySignal = false;
 
-        if ((checkSignal || checkDraft) && signalPath is not null && File.Exists(signalPath))
+        if ((checkSignal || checkDraft) && eventsPath is not null && File.Exists(eventsPath))
         {
-            var raw = TryReadTextWithRetry(signalPath);
-            if (!string.IsNullOrWhiteSpace(raw))
+            var (newLines, nextOffset) = TryReadAppendedLinesWithRetry(eventsPath, startOffset);
+            lock (_gate)
             {
-                var fields = ParseKeyValueLines(raw);
-                fields.TryGetValue("id", out var signalId);
-                fields.TryGetValue("event", out var eventType);
-                fields.TryGetValue("source", out var source);
+                if (_disposed || !string.Equals(_watchedDirectory, watchedDir, PathComparison))
+                    return;
+                _lastEventsOffset = nextOffset;
+            }
 
-                bool isNewSignal;
-                lock (_gate)
+            if (newLines.Count > 0)
+            {
+                var currentDraftHash = draftPath is not null ? TryComputeFileHash(draftPath) : null;
+
+                foreach (var line in newLines)
                 {
-                    if (_disposed || !string.Equals(_watchedDirectory, watchedDir, PathComparison))
-                        return;
-
-                    isNewSignal = string.IsNullOrWhiteSpace(signalId) || RememberSignalIdLocked(signalId);
-                }
-
-                if (isNewSignal)
-                {
-                    var currentDraftHash = draftPath is not null ? TryComputeFileHash(draftPath) : null;
-
-                    if (string.Equals(source, "gui", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(source, "mcp", StringComparison.OrdinalIgnoreCase))
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    FileBuildSignalWriter.WorkspaceEventLogEntry? entry;
+                    try
                     {
-                        // Suppress self-originated GUI/MCP signals, sync draft hash, and record any embedded build key
-                        // so subsequent external signals do not re-emit the same build.
-                        var suppressedBuildKey = TryExtractBuildKey(
-                            fields,
-                            string.Equals(eventType, "webapp_built", StringComparison.OrdinalIgnoreCase));
+                        entry = JsonSerializer.Deserialize<FileBuildSignalWriter.WorkspaceEventLogEntry>(line, FileBuildSignalWriter.JsonLineOptions);
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (entry is null) continue;
+
+                    bool isNewSignal;
+                    lock (_gate)
+                    {
+                        if (_disposed || !string.Equals(_watchedDirectory, watchedDir, PathComparison))
+                            return;
+                        isNewSignal = string.IsNullOrWhiteSpace(entry.Id) || RememberSignalIdLocked(entry.Id);
+                    }
+
+                    if (!isNewSignal) continue;
+
+                    if (string.Equals(entry.Source, "gui", StringComparison.OrdinalIgnoreCase))
+                    {
                         lock (_gate)
                         {
                             if (currentDraftHash is not null)
                                 _lastDraftHash = currentDraftHash;
-                            if (!string.IsNullOrWhiteSpace(suppressedBuildKey))
-                                _lastSeenBuildKey = suppressedBuildKey;
+                            if (string.Equals(entry.Event, "webapp_built", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var suppressedKey = !string.IsNullOrWhiteSpace(entry.Id) ? entry.Id : entry.Timestamp;
+                                if (!string.IsNullOrWhiteSpace(suppressedKey))
+                                    _lastSeenBuildKey = suppressedKey;
+                            }
+                            if (string.Equals(entry.Event, "assets_updated", StringComparison.OrdinalIgnoreCase) && entry.ChangedAssets is { Count: > 0 })
+                            {
+                                RecordSignalAssetsLocked(entry.ChangedAssets);
+                            }
                         }
                         draftHandledBySignal = true;
+                        continue;
                     }
-                    else if (string.Equals(eventType, "draft_updated", StringComparison.OrdinalIgnoreCase))
+
+                    if (string.Equals(entry.Event, "draft_updated", StringComparison.OrdinalIgnoreCase))
                     {
                         lock (_gate)
                         {
@@ -307,55 +393,18 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                         }
                         draftHandledBySignal = true;
 
-                        fields.TryGetValue("workspace_path", out var wsPath);
-                        fields.TryGetValue("op", out var op);
-                        fields.TryGetValue("summary", out var summary);
-                        fields.TryGetValue("target_component_id", out var compId);
-                        fields.TryGetValue("target_spec_id", out var specId);
-
-                        draftToPublish = new DraftUpdatedEvent(
-                            WorkspacePath: string.IsNullOrWhiteSpace(wsPath) ? watchedDir : wsPath,
-                            Op: string.IsNullOrWhiteSpace(op) ? "external" : op,
-                            Summary: string.IsNullOrWhiteSpace(summary) ? "Workspace draft updated externally." : summary,
-                            TargetComponentId: string.IsNullOrWhiteSpace(compId) ? null : compId,
-                            TargetSpecId: string.IsNullOrWhiteSpace(specId) ? null : specId,
-                            Source: string.IsNullOrWhiteSpace(source) ? "external" : source,
-                            SignalPath: signalPath);
-
-                        if (fields.TryGetValue("latest_build_path", out var latestBuildPath) &&
-                            !string.IsNullOrWhiteSpace(latestBuildPath))
-                        {
-                            var buildKey = TryExtractBuildKey(fields, isWebAppBuiltEvent: false);
-                            bool shouldPublishBuild = false;
-                            if (!string.IsNullOrWhiteSpace(buildKey))
-                            {
-                                lock (_gate)
-                                {
-                                    if (!string.Equals(_lastSeenBuildKey, buildKey, StringComparison.Ordinal))
-                                    {
-                                        _lastSeenBuildKey = buildKey;
-                                        shouldPublishBuild = true;
-                                    }
-                                }
-                            }
-
-                            if (shouldPublishBuild)
-                            {
-                                fields.TryGetValue("latest_build_workspace_id", out var latestWsId);
-                                fields.TryGetValue("latest_build_title", out var latestTitle);
-                                webAppToPublish = new WebAppBuiltEvent(
-                                    WorkspaceId: latestWsId ?? string.Empty,
-                                    StorageDirectory: watchedDir,
-                                    WebOutputDirectory: latestBuildPath,
-                                    Title: string.IsNullOrWhiteSpace(latestTitle) ? (latestWsId ?? "WebApp") : latestTitle,
-                                    SignalPath: signalPath,
-                                    Source: string.IsNullOrWhiteSpace(source) ? "external" : source);
-                            }
-                        }
+                        draftEvents.Add(new DraftUpdatedEvent(
+                            WorkspacePath: string.IsNullOrWhiteSpace(entry.WorkspacePath) ? watchedDir : entry.WorkspacePath,
+                            Op: string.IsNullOrWhiteSpace(entry.Op) ? "external" : entry.Op,
+                            Summary: string.IsNullOrWhiteSpace(entry.Summary) ? "Workspace draft updated externally." : entry.Summary,
+                            TargetComponentId: string.IsNullOrWhiteSpace(entry.TargetComponentId) ? null : entry.TargetComponentId,
+                            TargetSpecId: string.IsNullOrWhiteSpace(entry.TargetSpecId) ? null : entry.TargetSpecId,
+                            Source: string.IsNullOrWhiteSpace(entry.Source) ? "external" : entry.Source,
+                            SignalPath: eventsPath));
                     }
-                    else if (string.Equals(eventType, "webapp_built", StringComparison.OrdinalIgnoreCase))
+                    else if (string.Equals(entry.Event, "webapp_built", StringComparison.OrdinalIgnoreCase))
                     {
-                        var buildKey = TryExtractBuildKey(fields, isWebAppBuiltEvent: true);
+                        var buildKey = !string.IsNullOrWhiteSpace(entry.Id) ? entry.Id : entry.Timestamp;
                         bool shouldPublishBuild = true;
                         if (!string.IsNullOrWhiteSpace(buildKey))
                         {
@@ -370,17 +419,29 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
 
                         if (shouldPublishBuild)
                         {
-                            fields.TryGetValue("workspace_id", out var wsId);
-                            fields.TryGetValue("path", out var webPath);
-                            fields.TryGetValue("title", out var title);
-
-                            webAppToPublish = new WebAppBuiltEvent(
-                                WorkspaceId: wsId ?? string.Empty,
+                            webAppEvents.Add(new WebAppBuiltEvent(
+                                WorkspaceId: entry.WorkspaceId ?? string.Empty,
                                 StorageDirectory: watchedDir,
-                                WebOutputDirectory: webPath ?? string.Empty,
-                                Title: string.IsNullOrWhiteSpace(title) ? (wsId ?? "WebApp") : title,
-                                SignalPath: signalPath,
-                                Source: string.IsNullOrWhiteSpace(source) ? "external" : source);
+                                WebOutputDirectory: entry.WebOutputPath ?? string.Empty,
+                                Title: string.IsNullOrWhiteSpace(entry.Title) ? (entry.WorkspaceId ?? "WebApp") : entry.Title,
+                                SignalPath: eventsPath,
+                                Source: string.IsNullOrWhiteSpace(entry.Source) ? "external" : entry.Source));
+                        }
+                    }
+                    else if (string.Equals(entry.Event, "assets_updated", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var changed = entry.ChangedAssets ?? [];
+                        if (changed.Count > 0)
+                        {
+                            lock (_gate)
+                            {
+                                RecordSignalAssetsLocked(changed);
+                            }
+
+                            assetEvents.Add(new WorkspaceAssetsUpdatedEvent(
+                                WorkspacePath: string.IsNullOrWhiteSpace(entry.WorkspacePath) ? watchedDir : entry.WorkspacePath,
+                                ChangedRelativePaths: changed,
+                                Source: string.IsNullOrWhiteSpace(entry.Source) ? "external" : entry.Source));
                         }
                     }
                 }
@@ -405,21 +466,73 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
 
                 if (changed)
                 {
-                    draftToPublish = new DraftUpdatedEvent(
+                    draftEvents.Add(new DraftUpdatedEvent(
                         WorkspacePath: watchedDir,
                         Op: "external-file",
                         Summary: "Detected external update to .meloberry/draft.json.",
                         Source: "external-file",
-                        SignalPath: draftPath);
+                        SignalPath: draftPath));
                 }
             }
         }
 
-        if (draftToPublish is not null)
-            _eventBus.PublishDraftUpdated(draftToPublish);
+        foreach (var evt in draftEvents)
+            _eventBus.PublishDraftUpdated(evt);
 
-        if (webAppToPublish is not null)
-            _eventBus.PublishWebAppBuilt(webAppToPublish);
+        foreach (var evt in webAppEvents)
+            _eventBus.PublishWebAppBuilt(evt);
+
+        foreach (var evt in assetEvents)
+            _eventBus.PublishAssetsUpdated(evt);
+    }
+
+    private void FlushPendingAssets()
+    {
+        string? watchedDir;
+        List<string> pathsToPublish;
+        var now = DateTime.UtcNow;
+
+        lock (_gate)
+        {
+            if (_disposed || _watchedDirectory is null || _pendingAssetPaths.Count == 0)
+                return;
+
+            watchedDir = _watchedDirectory;
+
+            // Prune stale dedup entries older than 2 seconds
+            var expired = _recentSignalAssets
+                .Where(kv => (now - kv.Value).TotalMilliseconds > 2000)
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var k in expired)
+                _recentSignalAssets.Remove(k);
+
+            pathsToPublish = _pendingAssetPaths
+                .Where(p => !_recentSignalAssets.ContainsKey(p))
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            _pendingAssetPaths.Clear();
+        }
+
+        if (pathsToPublish.Count > 0)
+        {
+            _eventBus.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(
+                WorkspacePath: watchedDir,
+                ChangedRelativePaths: pathsToPublish,
+                Source: "filesystem"));
+        }
+    }
+
+    private void RecordSignalAssetsLocked(IReadOnlyList<string> changedAssets)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var asset in changedAssets)
+        {
+            if (string.IsNullOrWhiteSpace(asset)) continue;
+            var normalized = asset.Replace('\\', '/').Trim();
+            _recentSignalAssets[normalized] = now;
+            _pendingAssetPaths.Remove(normalized);
+        }
     }
 
     private bool RememberSignalIdLocked(string signalId)
@@ -437,49 +550,23 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         return true;
     }
 
-    private static string? TryExtractBuildKey(IReadOnlyDictionary<string, string> fields, bool isWebAppBuiltEvent)
-    {
-        if (isWebAppBuiltEvent)
-        {
-            if (fields.TryGetValue("id", out var id) && !string.IsNullOrWhiteSpace(id))
-                return id;
-            if (fields.TryGetValue("timestamp", out var ts) && !string.IsNullOrWhiteSpace(ts))
-                return ts;
-            return null;
-        }
-
-        if (fields.TryGetValue("latest_build_id", out var buildId) && !string.IsNullOrWhiteSpace(buildId))
-            return buildId;
-        if (fields.TryGetValue("latest_build_timestamp", out var buildTs) && !string.IsNullOrWhiteSpace(buildTs))
-            return buildTs;
-        return null;
-    }
-
-    private static Dictionary<string, string> ParseKeyValueLines(string raw)
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        using var reader = new StringReader(raw);
-        while (reader.ReadLine() is { } line)
-        {
-            var idx = line.IndexOf('=');
-            if (idx <= 0) continue;
-            var key = line[..idx].Trim();
-            var value = line[(idx + 1)..].Trim();
-            if (!string.IsNullOrWhiteSpace(key))
-                map[key] = value;
-        }
-        return map;
-    }
-
-    private static string? TryReadTextWithRetry(string path)
+    private static (List<string> Lines, long NextOffset) TryReadAppendedLinesWithRetry(string path, long startOffset)
     {
         for (int attempt = 0; attempt < 6; attempt++)
         {
             try
             {
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(fs);
-                return reader.ReadToEnd();
+                long effectiveStart = startOffset <= fs.Length ? startOffset : 0;
+                fs.Seek(effectiveStart, SeekOrigin.Begin);
+                using var reader = new StreamReader(fs, Encoding.UTF8);
+                var lines = new List<string>();
+                while (reader.ReadLine() is { } line)
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                        lines.Add(line);
+                }
+                return (lines, fs.Length);
             }
             catch (IOException) when (attempt < 5)
             {
@@ -487,10 +574,10 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             }
             catch
             {
-                return null;
+                return ([], startOffset);
             }
         }
-        return null;
+        return ([], startOffset);
     }
 
     private static string? TryComputeFileHash(string path)

@@ -176,10 +176,10 @@ public sealed class GuiRpcRouterAndControllersTests
             opts.AppDataDirectory = fixture.AppDataDir;
             opts.InitialWorkspaceDirectory = fixture.WorkDir;
             opts.AutoInstallMelomgRuntime = false;
-            opts.McpPort = 0;
         });
         services.AddSingleton<IWebMessageTransport>(transport);
         services.AddSingleton<IShellWindowBridge>(window);
+        services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter("mby.exe")));
         overrides?.Invoke(services);
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions
@@ -636,7 +636,7 @@ public sealed class GuiRpcRouterAndControllersTests
                 TargetComponentId: "c2",
                 TargetSpecId: null,
                 Source: "cli",
-                SignalPath: Path.Combine(fixture.WorkDir, ".mby-signal.txt")));
+                SignalPath: Path.Combine(fixture.WorkDir, ".meloberry", "events.jsonl")));
 
             await eventBridge.WaitForIdleAsync();
 
@@ -1290,11 +1290,11 @@ public sealed class GuiRpcRouterAndControllersTests
         {
             var wsDir = fixture.SubDir("ws_agents");
 
-            // Before activation, fallback still includes Section 5 Live GUI Control Bridge.
+            // Before activation, fallback still includes Section 5 Live CLI & Workspace Sync Workflow.
             var preRead = await CallRpcAsync(router, "workspace.agents.read", new { workspacePath = wsDir, container = "session" });
             Assert.True(preRead.GetProperty("ok").GetBoolean(), preRead.GetRawText());
             Assert.False(preRead.GetProperty("data").GetProperty("exists").GetBoolean());
-            Assert.Contains("Meloberry GUI MCP Server", preRead.GetProperty("data").GetProperty("content").GetString()!);
+            Assert.Contains("Live CLI & Workspace Sync Workflow", preRead.GetProperty("data").GetProperty("content").GetString()!);
 
             // After activation, reads the actual AGENTS.md from disk (including Section 5).
             var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session" });
@@ -1304,7 +1304,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(diskRead.GetProperty("ok").GetBoolean(), diskRead.GetRawText());
             Assert.True(diskRead.GetProperty("data").GetProperty("exists").GetBoolean());
             var diskContent = diskRead.GetProperty("data").GetProperty("content").GetString()!;
-            Assert.Contains("## 5. Live GUI MCP Server & CLI Fallback", diskContent);
+            Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", diskContent);
             Assert.Equal(await File.ReadAllTextAsync(Path.Combine(wsDir, "AGENTS.md")), diskContent);
         }
     }
@@ -1450,5 +1450,68 @@ public sealed class GuiRpcRouterAndControllersTests
         var stderrTask = proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();
         return (proc.ExitCode, await stdoutTask, await stderrTask);
+    }
+
+    [Fact]
+    public async Task ToolchainGating_ManualModeSkipsAgentsMd_AndMissingCliRejectsAgenticMode()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_toolchain_gating");
+        var (provider, router, transport, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter(null)));
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new NullPdfFigureExtractionPort()));
+        });
+
+        await using (provider)
+        {
+            // 1. shell.toolchain.status reports cliInstalled=false and melomgInstalled=false
+            var tcRes = await CallRpcAsync(router, "shell.toolchain.status");
+            Assert.True(tcRes.GetProperty("ok").GetBoolean(), tcRes.GetRawText());
+            Assert.False(tcRes.GetProperty("data").GetProperty("cliInstalled").GetBoolean());
+            Assert.False(tcRes.GetProperty("data").GetProperty("melomgInstalled").GetBoolean());
+
+            // 2. Agentic activation and package-edit bridge fail with Toolchain.CliRequired when CLI is missing
+            var wsDir = fixture.SubDir("ws_manual");
+            var failRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = true });
+            Assert.False(failRes.GetProperty("ok").GetBoolean());
+            Assert.Equal("Toolchain.CliRequired", failRes.GetProperty("error").GetProperty("code").GetString());
+
+            var editFailRes = await CallRpcAsync(router, "workflow.openPackageForEdit", new { packagePath = "dummy.mbypkg", activateAgentBridge = true });
+            Assert.False(editFailRes.GetProperty("ok").GetBoolean());
+            Assert.Equal("Toolchain.CliRequired", editFailRes.GetProperty("error").GetProperty("code").GetString());
+
+            // 3. Manual mode succeeds and skips writing AGENTS.md
+            var okRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = false });
+            Assert.True(okRes.GetProperty("ok").GetBoolean(), okRes.GetRawText());
+            Assert.False(File.Exists(Path.Combine(wsDir, "AGENTS.md")));
+
+            // 4. WorkspaceEventBridge forwards workspace.assetsUpdated
+            var eventBus = provider.GetRequiredService<IWorkspaceEventBus>();
+            eventBus.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(wsDir, ["assets/fig1.png"], "cli"));
+            Assert.Contains(transport.PostedEvents, e => e.EventName == "workspace.assetsUpdated");
+        }
+
+        // 5. When CLI is installed but MELOMG is missing, AGENTS.md omits mby pdf guidance
+        var (providerNoMelomg, routerNoMelomg, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter("mby.exe")));
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new NullPdfFigureExtractionPort()));
+        });
+        await using (providerNoMelomg)
+        {
+            var wsNoMelomg = fixture.SubDir("ws_no_melomg");
+            var actRes = await CallRpcAsync(routerNoMelomg, "workflow.activate", new { workspacePath = wsNoMelomg, container = "session", agenticMode = true });
+            Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+            var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoMelomg, "AGENTS.md"));
+            Assert.DoesNotContain("PDF Figure Extraction (`mby pdf`)", agentsText);
+            Assert.Contains("`melomg` is not installed in this environment", agentsText);
+        }
+    }
+
+    private sealed class FakeAgentBridgeWriter(string? cliPath) : IWorkspaceAgentBridgeWriter
+    {
+        public string? ResolveCliExecutablePath() => cliPath;
+        public Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(string workspaceDirectory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(new WorkspaceAgentBridgeWriteResult(null, !string.IsNullOrWhiteSpace(cliPath), cliPath)));
     }
 }

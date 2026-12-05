@@ -19,7 +19,8 @@ public sealed record ReplaceDraftCommand(
     string? InlineJson = null,
     bool EmitSignal = false,
     string? SignalDirectory = null,
-    string? Source = null);
+    string? Source = null,
+    bool SuppressSignal = false);
 
 public sealed record MutateDraftCommand(
     string Op,
@@ -56,7 +57,8 @@ public sealed record MutateDraftCommand(
     string? AltText = null,
     bool EmitSignal = false,
     string? SignalDirectory = null,
-    string? Source = null);
+    string? Source = null,
+    bool SuppressSignal = false);
 
 public sealed record MutateDraftResponse(
     string WorkspacePath,
@@ -82,7 +84,8 @@ public sealed record FinalizeDraftCommand(
     string? PackageOutputPath = null,
     string TargetPlatform = "desktop",
     bool IncludeLayout = false,
-    string? Source = null);
+    string? Source = null,
+    bool SuppressSignal = false);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -296,7 +299,7 @@ public sealed class ReplaceDraftHandler(
 
         string? signalPath = null;
         bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
+        bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
         if (shouldEmit && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
@@ -452,7 +455,7 @@ public sealed class MutateDraftHandler(
 
         string? signalPath = null;
         bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
+        bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
         if (shouldEmit && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
@@ -648,7 +651,7 @@ public sealed class FinalizeDraftHandler(
         var stageDir = Path.Combine(fullWs, ".meloberry", "build-src", $"stage_{Guid.NewGuid():N}"[..14]);
 
         bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        var effectiveSignalDir = (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal)
+        var effectiveSignalDir = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal)
             ? (command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs)
             : null;
 
@@ -726,7 +729,8 @@ public sealed class FinalizeDraftHandler(
                         IncludeAllThemes: command.IncludeAllThemes,
                         EmitSignal: command.EmitSignal,
                         SignalDirectory: effectiveSignalDir,
-                        Source: command.Source),
+                        Source: command.Source,
+                        SuppressSignal: command.SuppressSignal),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)

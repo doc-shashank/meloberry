@@ -11,7 +11,9 @@ public sealed class ShellRpcController(
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
     IWorkspaceSignalWatcher? signalWatcher = null,
     IAssetPreviewHost? assetPreviewHost = null,
-    GuiHostOptions? hostOptions = null) : IRpcController
+    GuiHostOptions? hostOptions = null,
+    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
+    IPdfFigureExtractionPort? pdfExtraction = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -24,11 +26,15 @@ public sealed class ShellRpcController(
         "shell.dialog.openFolder",
         "shell.openPath",
         "shell.assets.map",
-        "shell.host.info"
+        "shell.host.info",
+        "shell.toolchain.status"
     ];
 
-    public Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
+    public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
     {
+        if (method.Equals("shell.toolchain.status", StringComparison.OrdinalIgnoreCase))
+            return await HandleToolchainStatusAsync(cancellationToken);
+
         Result<object?> result = method.ToLowerInvariant() switch
         {
             "shell.window.minimize" => RunAction(windowBridge.Minimize),
@@ -67,7 +73,46 @@ public sealed class ShellRpcController(
             _ => new Error("Rpc.MethodNotFound", $"Unsupported shell method '{method}'.", ErrorType.NotFound)
         };
 
-        return Task.FromResult(result);
+        return result;
+    }
+
+    private async Task<Result<object?>> HandleToolchainStatusAsync(CancellationToken cancellationToken)
+    {
+        var cliPath = agentBridgeWriter?.ResolveCliExecutablePath();
+        bool cliInstalled = !string.IsNullOrWhiteSpace(cliPath);
+
+        bool melomgInstalled = false;
+        bool melomgRuntimeReady = false;
+        string melomgEngine = "unavailable";
+        string? melomgDiagnostic = null;
+
+        if (pdfExtraction is not null)
+        {
+            var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
+            if (statusRes.IsSuccess)
+            {
+                var st = statusRes.Value;
+                melomgInstalled = pdfExtraction.IsAvailable &&
+                    !string.Equals(st.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
+                melomgRuntimeReady = melomgInstalled && st.IsInstalled && st.PretrainedModelInstalled;
+                melomgEngine = st.ActiveInferenceEngine;
+                melomgDiagnostic = st.DiagnosticMessage;
+            }
+            else
+            {
+                melomgDiagnostic = statusRes.Error?.Description;
+            }
+        }
+
+        return Result<object?>.Success(new
+        {
+            cliInstalled,
+            cliPath,
+            melomgInstalled,
+            melomgRuntimeReady,
+            melomgEngine,
+            melomgDiagnostic
+        });
     }
 
     private Result<object?> HandleOpenPath(JsonElement? parameters)

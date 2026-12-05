@@ -97,7 +97,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             Mode: "classicPrompt"));
         Assert.True(classic.IsSuccess, classic.Error?.Description);
         Assert.Contains("AGENTS.md Ready", classic.Value.Guide);
-        Assert.Contains("melomg extract <pdf>", classic.Value.Guide);
+        Assert.Contains("mby pdf extract <pdf>", classic.Value.Guide);
         Assert.Contains("Exact Sequence", classic.Value.Guide);
         Assert.Contains("5 `mcq`", classic.Value.Guide);
         Assert.False(string.IsNullOrWhiteSpace(classic.Value.PlainText));
@@ -114,18 +114,31 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.Contains("Direct Build Readiness", direct.Value.Guide);
         Assert.Contains("draft finalize", direct.Value.Guide);
 
-        // LiveAgent (MCP-first + CLI fallback)
+        // LiveAgent (CLI-first mby draft + mby pdf)
         var live = await prime.HandleAsync(new GetPrimeGuideQuery(
             Format: "prompt",
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
             CliPrefix: "mby",
-            WrapperShim: false));
+            IncludeMelomgGuidance: true,
+            MelomgRuntimeReady: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
         Assert.Contains("Meloberry Live Agent Task", live.Value.Guide);
-        Assert.Contains("meloberry_apply_plan", live.Value.Guide);
-        Assert.Contains("meloberry_check_readiness", live.Value.Guide);
+        Assert.Contains("mby draft batch", live.Value.Guide);
+        Assert.Contains("mby check --readiness", live.Value.Guide);
+        Assert.Contains("mby pdf install", live.Value.Guide);
         Assert.DoesNotContain("mby-pc.bat", live.Value.Guide);
+        Assert.DoesNotContain("meloberry_apply_plan", live.Value.Guide);
+
+        // When MELOMG is unavailable, prompt omits mby pdf instructions
+        var liveNoMelomg = await prime.HandleAsync(new GetPrimeGuideQuery(
+            Format: "prompt",
+            InlineBlueprintJson: rawJson,
+            Mode: "liveAgent",
+            CliPrefix: "mby",
+            IncludeMelomgGuidance: false));
+        Assert.True(liveNoMelomg.IsSuccess);
+        Assert.DoesNotContain("mby pdf", liveNoMelomg.Value.Guide);
     }
 
     [Fact]

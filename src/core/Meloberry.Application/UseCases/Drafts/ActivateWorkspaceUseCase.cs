@@ -16,12 +16,14 @@ public sealed record ActivateWorkspaceCommand(
     bool EnsureDefaultComponent = true,
     bool EmitSignal = false,
     string? Source = null,
-    string? McpEndpointUrl = null);
+    bool WriteAgentsMd = true,
+    bool IncludeMelomgGuidance = true,
+    bool MelomgRuntimeReady = true);
 
 public sealed record ActivateWorkspaceResponse(
     string WorkspacePath,
     WorkspaceDraftSnapshot Draft,
-    string AgentsMdPath,
+    string? AgentsMdPath,
     string? ControlBatPath,
     bool CliResolved,
     string? CliPath);
@@ -92,21 +94,35 @@ public sealed class ActivateWorkspaceHandler(
 
         var containerWire = MapContainerToPrimeWire(draft.Container);
         var agentsMdPath = Path.Combine(fullWs, "AGENTS.md");
-        var primeRes = await primeGuideHandler.HandleAsync(
-            new GetPrimeGuideQuery(
-                Topics: null,
-                Container: containerWire,
-                Format: "agents-md",
-                CliPrefix: ControlShimInvocation,
-                AuthoringFormat: MapAuthoringFormatToWire(draft.AuthoringFormat),
-                WorkspacePath: fullWs,
-                OutputFilePath: agentsMdPath,
-                ExtraSections: [BuildLiveGuiControlSection(ControlShimInvocation, containerWire, command.McpEndpointUrl)],
-                McpEndpointUrl: command.McpEndpointUrl),
-            cancellationToken);
+        string? writtenAgentsPath = null;
+        bool agentsExists;
 
-        if (!primeRes.IsSuccess)
-            return primeRes.Error!;
+        if (command.WriteAgentsMd)
+        {
+            var primeRes = await primeGuideHandler.HandleAsync(
+                new GetPrimeGuideQuery(
+                    Topics: null,
+                    Container: containerWire,
+                    Format: "agents-md",
+                    CliPrefix: ControlShimInvocation,
+                    AuthoringFormat: MapAuthoringFormatToWire(draft.AuthoringFormat),
+                    WorkspacePath: fullWs,
+                    OutputFilePath: agentsMdPath,
+                    ExtraSections: [BuildLiveCliWorkflowSection(ControlShimInvocation, containerWire, command.IncludeMelomgGuidance, command.MelomgRuntimeReady)],
+                    IncludeMelomgGuidance: command.IncludeMelomgGuidance,
+                    MelomgRuntimeReady: command.MelomgRuntimeReady),
+                cancellationToken);
+
+            if (!primeRes.IsSuccess)
+                return primeRes.Error!;
+
+            writtenAgentsPath = primeRes.Value.WrittenPath ?? agentsMdPath;
+            agentsExists = true;
+        }
+        else
+        {
+            agentsExists = workingDirectoryProvider.FileExists(agentsMdPath);
+        }
 
         var resolvedCli = agentBridgeWriter?.ResolveCliExecutablePath();
 
@@ -133,11 +149,11 @@ public sealed class ActivateWorkspaceHandler(
                 SignalPath: signalPath));
         }
 
-        var snapshot = draft.ToSnapshot(agentsMdExistsOverride: true) with { WorkingDirectory = fullWs };
+        var snapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs };
         return new ActivateWorkspaceResponse(
             WorkspacePath: fullWs,
             Draft: snapshot,
-            AgentsMdPath: primeRes.Value.WrittenPath ?? agentsMdPath,
+            AgentsMdPath: writtenAgentsPath,
             ControlBatPath: null,
             CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
             CliPath: resolvedCli);
@@ -157,21 +173,33 @@ public sealed class ActivateWorkspaceHandler(
         _ => "markdownDirectory"
     };
 
-    public static string BuildLiveGuiControlSection(string cliPrefix, string containerWire, string? mcpEndpointUrl = null)
+    public static string BuildLiveCliWorkflowSection(
+        string cliPrefix,
+        string containerWire,
+        bool includeMelomg = true,
+        bool melomgRuntimeReady = true)
     {
-        var effectiveMcp = string.IsNullOrWhiteSpace(mcpEndpointUrl) ? "http://127.0.0.1:47821/mcp" : mcpEndpointUrl.Trim();
-        return $$"""
-        ## 5. Live GUI MCP Server & CLI Fallback
+        var pdfLines = includeMelomg
+            ? $"""
+              - **PDF Figure Extraction (`{cliPrefix} pdf`)**:
+                - `{cliPrefix} pdf status --json`
+                -{(melomgRuntimeReady ? "" : $" `{cliPrefix} pdf install` *(run once before indexing/extracting)*\n  -")} `{cliPrefix} pdf index <pdf> --workspace . --json`
+                - `{cliPrefix} pdf extract <pdf|docId> [selectors...] --workspace . --json`
+                - `{cliPrefix} pdf masks <figureId> --json`
+              """
+            : "- **PDF Figure Extraction**: `melomg` is not installed in this environment; reference images directly from `./assets/` or ask the user to extract figures in Meloberry Studio.";
 
-        - **Meloberry GUI MCP Server** (`{{effectiveMcp}}`): Primary live bridge when Meloberry GUI is open.
-          - Tools: `meloberry_get_workspace`, `meloberry_get_topic_syntax`, `meloberry_apply_plan`, `meloberry_check_readiness`, `meloberry_finalize`, `meloberry_pdf_index`, `meloberry_pdf_extract`, `meloberry_pdf_masks`.
-          - Always prefer one-shot `meloberry_apply_plan` (upfront dry-run validation + paced live GUI animation) over sequential single-card calls.
-        - **Standalone CLI fallback (`{{cliPrefix}}`)** (container: `{{containerWire}}`):
+        return $$"""
+        ## 5. Live CLI & Workspace Sync Workflow
+
+        - **Primary CLI (`{{cliPrefix}}`)** (container: `{{containerWire}}`, CWD/workspace-scoped):
           - `{{cliPrefix}} draft get --workspace . --json`
-          - `{{cliPrefix}} draft batch ./draft-plan.json --workspace . --signal --json`
+          - `{{cliPrefix}} draft batch ./draft-plan.json --workspace . --json`
           - `{{cliPrefix}} check --readiness --workspace . --json`
           - `{{cliPrefix}} draft finalize --workspace . --all-themes --verify --json`
-          - `{{cliPrefix}} draft sync ./study_src/ --workspace . --signal --json`
+          - `{{cliPrefix}} draft sync ./study_src/ --workspace . --json`
+        - **Live Studio Sync**: `{{cliPrefix}} draft` and `{{cliPrefix}} pdf extract` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
+        {{pdfLines}}
         """;
     }
 }

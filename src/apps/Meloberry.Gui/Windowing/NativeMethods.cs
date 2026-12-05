@@ -12,6 +12,7 @@ internal static unsafe partial class NativeMethods
     internal const uint WM_NCCALCSIZE = 0x0083;
     internal const uint WM_NCHITTEST = 0x0084;
     internal const uint WM_NCLBUTTONDOWN = 0x00A1;
+    internal const uint WM_COPYDATA = 0x004A;
     internal const uint WM_DPICHANGED = 0x02E0;
     internal const uint WM_APP_INVOKE = 0x8001;
 
@@ -113,6 +114,14 @@ internal static unsafe partial class NativeMethods
         public RECT RcMonitor;
         public RECT RcWork;
         public uint DwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct COPYDATASTRUCT
+    {
+        public nint DwData;
+        public int CbData;
+        public nint LpData;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -295,6 +304,13 @@ internal static unsafe partial class NativeMethods
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool EndPaint(nint hWnd, in PAINTSTRUCT lpPaint);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial nint FindWindowW(string? lpClassName, string? lpWindowName);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetForegroundWindow(nint hWnd);
 
     [LibraryImport("user32.dll")]
     internal static partial int FillRect(nint hDC, in RECT lprc, nint hbr);

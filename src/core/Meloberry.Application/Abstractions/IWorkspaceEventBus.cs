@@ -17,12 +17,19 @@ public sealed record DraftUpdatedEvent(
     string? Source = null,
     string? SignalPath = null);
 
+public sealed record WorkspaceAssetsUpdatedEvent(
+    string WorkspacePath,
+    IReadOnlyList<string> ChangedRelativePaths,
+    string? Source = null);
+
 public interface IWorkspaceEventBus
 {
     IDisposable SubscribeWebAppBuilt(Action<WebAppBuiltEvent> handler);
     IDisposable SubscribeDraftUpdated(Action<DraftUpdatedEvent> handler);
+    IDisposable SubscribeAssetsUpdated(Action<WorkspaceAssetsUpdatedEvent> handler);
     void PublishWebAppBuilt(WebAppBuiltEvent evt);
     void PublishDraftUpdated(DraftUpdatedEvent evt);
+    void PublishAssetsUpdated(WorkspaceAssetsUpdatedEvent evt);
 }
 
 public interface IWorkspaceSignalWatcher : IDisposable
@@ -37,6 +44,7 @@ public sealed class InMemoryWorkspaceEventBus : IWorkspaceEventBus
     private readonly object _gate = new();
     private readonly List<Action<WebAppBuiltEvent>> _webAppBuiltHandlers = [];
     private readonly List<Action<DraftUpdatedEvent>> _draftUpdatedHandlers = [];
+    private readonly List<Action<WorkspaceAssetsUpdatedEvent>> _assetsUpdatedHandlers = [];
 
     public IDisposable SubscribeWebAppBuilt(Action<WebAppBuiltEvent> handler)
     {
@@ -52,6 +60,13 @@ public sealed class InMemoryWorkspaceEventBus : IWorkspaceEventBus
         return new Subscription(() => { lock (_gate) _draftUpdatedHandlers.Remove(handler); });
     }
 
+    public IDisposable SubscribeAssetsUpdated(Action<WorkspaceAssetsUpdatedEvent> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        lock (_gate) _assetsUpdatedHandlers.Add(handler);
+        return new Subscription(() => { lock (_gate) _assetsUpdatedHandlers.Remove(handler); });
+    }
+
     public void PublishWebAppBuilt(WebAppBuiltEvent evt)
     {
         ArgumentNullException.ThrowIfNull(evt);
@@ -65,6 +80,14 @@ public sealed class InMemoryWorkspaceEventBus : IWorkspaceEventBus
         ArgumentNullException.ThrowIfNull(evt);
         Action<DraftUpdatedEvent>[] snapshot;
         lock (_gate) snapshot = [.. _draftUpdatedHandlers];
+        foreach (var handler in snapshot) handler(evt);
+    }
+
+    public void PublishAssetsUpdated(WorkspaceAssetsUpdatedEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        Action<WorkspaceAssetsUpdatedEvent>[] snapshot;
+        lock (_gate) snapshot = [.. _assetsUpdatedHandlers];
         foreach (var handler in snapshot) handler(evt);
     }
 

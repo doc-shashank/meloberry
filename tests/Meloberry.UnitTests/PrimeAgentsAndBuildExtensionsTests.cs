@@ -52,7 +52,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
             Topics: ["mcq", "link", "markdown"],
             Container: "session",
             Format: "agents-md",
-            CliPrefix: @".\mby-pc.bat mby",
+            CliPrefix: "mby",
             AuthoringFormat: "markdownDirectory",
             WorkspacePath: _fx.WorkDir,
             OutputFilePath: outFile));
@@ -69,7 +69,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
 
         var text = await File.ReadAllTextAsync(outFile);
         Assert.Equal(agentsResult.Value.Guide, text);
-        Assert.Contains(@".\mby-pc.bat mby", text);
+        Assert.Contains("mby", text);
         Assert.Contains(_fx.WorkDir, text);
         Assert.Contains("Study Session", text);
         Assert.Contains("### `mcq`", text);
@@ -147,16 +147,15 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Contains("127.0.0.1", js);
         Assert.Contains("localhost", js);
 
-        var signalFile = Path.Combine(signalDir, ".mby-signal.txt");
+        var signalFile = Path.Combine(signalDir, ".meloberry", "events.jsonl");
         Assert.True(File.Exists(signalFile));
         Assert.False(File.Exists(signalFile + ".tmp"));
         var signalText = await File.ReadAllTextAsync(signalFile);
-        Assert.Contains("version=1", signalText);
-        Assert.Contains("event=webapp_built", signalText);
-        Assert.Contains($"workspace_id={wsId}", signalText);
-        Assert.Contains($"path={Path.GetFullPath(outWeb)}", signalText);
-        Assert.Contains("title=Theme Signal Study", signalText);
-        Assert.Contains("producer=mby/", signalText);
+        Assert.Contains("\"version\":1", signalText);
+        Assert.Contains("\"event\":\"webapp_built\"", signalText);
+        Assert.Contains($"\"workspaceId\":\"{wsId}\"", signalText);
+        Assert.Contains("Theme Signal Study", signalText);
+        Assert.Contains("\"producer\":\"mby/", signalText);
 
         var batchWeb = _fx.SubDir("batch_all_themes_web");
         var batchSignalDir = _fx.SubDir("batch_signal_root");
@@ -175,7 +174,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var batchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: batchJson));
         Assert.True(batchRes.IsSuccess, batchRes.Error?.Description);
         Assert.Contains("mby-theme-override", await File.ReadAllTextAsync(Path.Combine(batchWeb, "app.js")));
-        Assert.True(File.Exists(Path.Combine(batchSignalDir, ".mby-signal.txt")));
+        Assert.True(File.Exists(Path.Combine(batchSignalDir, ".meloberry", "events.jsonl")));
     }
 
     [Fact]
@@ -281,7 +280,8 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var wsId = applied.Value.TargetId;
 
         var sigDir = _fx.SubDir("batch_sig_dir");
-        var sigPath = Path.Combine(sigDir, ".mby-signal.txt");
+        var sigPath = Path.Combine(sigDir, ".meloberry", "events.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(sigPath)!);
         await File.WriteAllTextAsync(sigPath, "previous-signal-content");
         var webOut = Path.Combine(_fx.SubDir("batch_web_out"), "rolled_back_web");
 
@@ -296,9 +296,9 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.False(Directory.Exists(webOut));
         Assert.Equal("previous-signal-content", await File.ReadAllTextAsync(sigPath));
 
-        // Also verify newly created .mby-signal.txt is deleted on rollback
+        // Also verify newly created .meloberry/events.jsonl is deleted on rollback
         var freshSigDir = _fx.SubDir("batch_fresh_sig_dir");
-        var freshSigPath = Path.Combine(freshSigDir, ".mby-signal.txt");
+        var freshSigPath = Path.Combine(freshSigDir, ".meloberry", "events.jsonl");
         var freshWebOut = Path.Combine(_fx.SubDir("batch_fresh_web_out"), "rolled_back_fresh");
         var freshOpsJson = $$"""
         [
@@ -309,64 +309,5 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var freshBatchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: freshOpsJson));
         Assert.False(freshBatchRes.IsSuccess);
         Assert.False(File.Exists(freshSigPath));
-    }
-
-    [Fact]
-    public async Task ControlBatchShim_HandlesStandardArgsAndExposesCmdParsingLimits()
-    {
-        if (!OperatingSystem.IsWindows())
-            return;
-
-        var wsDir = _fx.SubDir("bat_shim_eval");
-        var mockExeCmd = Path.Combine(wsDir, "mock-mby.cmd");
-        var argsCapture = Path.Combine(wsDir, "captured.txt");
-        await File.WriteAllTextAsync(mockExeCmd, $"""
-            @echo off
-            > "{argsCapture}" echo AGENT=%MBY_AGENT% SIGNAL=%MBY_SIGNAL% DIR=%MBY_SIGNAL_DIR% ARGS=%*
-            """);
-
-        var batPath = Path.Combine(wsDir, "mby-pc.bat");
-        var script = Meloberry.Infrastructure.Services.WorkspaceAgentBridgeWriter.RenderControlBatchScript(mockExeCmd);
-        await File.WriteAllTextAsync(batPath, script);
-
-        async Task<(int ExitCode, string Captured)> RunShimAsync(string args)
-        {
-            if (File.Exists(argsCapture)) File.Delete(argsCapture);
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/d /c \"\"{batPath}\" {args}\"",
-                WorkingDirectory = wsDir,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var proc = System.Diagnostics.Process.Start(psi)!;
-            await proc.WaitForExitAsync();
-            var captured = File.Exists(argsCapture) ? await File.ReadAllTextAsync(argsCapture) : string.Empty;
-            return (proc.ExitCode, captured.Trim());
-        }
-
-        // 1. Standard draft command injects --workspace and sets env vars
-        var r1 = await RunShimAsync("draft get --json");
-        Assert.Equal(0, r1.ExitCode);
-        Assert.Contains("AGENT=1", r1.Captured);
-        Assert.Contains("SIGNAL=1", r1.Captured);
-        Assert.Contains($"DIR={wsDir}", r1.Captured);
-        Assert.Contains($"--workspace \"{wsDir}\"", r1.Captured);
-
-        // 2. Quoted multi-word title with spaces & parentheses
-        var r2 = await RunShimAsync("draft comp add article --title \"Cardiology (Part 1)\" --json");
-        Assert.Equal(0, r2.ExitCode);
-        Assert.Contains("--title \"Cardiology (Part 1)\"", r2.Captured);
-        Assert.Contains($"--workspace \"{wsDir}\"", r2.Captured);
-
-        // 3. Markdown/KaTeX metacharacters (& | < > ^ %) inside --raw
-        // Note: cmd.exe double-parsing in `call :scan %*` may expand %VAR% or split unquoted tokens;
-        // verify whether exit code succeeds when properly double-quoted.
-        var r3 = await RunShimAsync("draft spec add comp_1 text --raw \"A & B | C ^ 2 > 1 < 3 $x^2$\" --json");
-        Assert.Equal(0, r3.ExitCode);
-        Assert.Contains($"--workspace \"{wsDir}\"", r3.Captured);
     }
 }

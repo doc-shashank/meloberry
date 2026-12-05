@@ -3,7 +3,6 @@ using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Application.UseCases.Packaging;
 using Meloberry.Domain.Common;
-using Meloberry.Gui.Mcp;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -16,7 +15,8 @@ public sealed class WorkflowRpcController(
     LocalServerSessionStore serverStore,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceSignalWatcher signalWatcher,
-    IMcpServerStatusProvider? mcpServer = null) : IRpcController
+    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
+    IPdfFigureExtractionPort? pdfExtraction = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -36,6 +36,23 @@ public sealed class WorkflowRpcController(
                 var containerRes = DraftEnumParser.ParseOptionalContainer(RpcParams.GetString(parameters, "container"));
                 if (!containerRes.IsSuccess) return containerRes.Error!;
 
+                bool agenticMode = RpcParams.GetBool(parameters, "agenticMode", defaultValue: true);
+                if (RpcParams.TryGetProperty(parameters, "writeAgentsMd", out _) &&
+                    !RpcParams.GetBool(parameters, "writeAgentsMd", defaultValue: true))
+                {
+                    agenticMode = false;
+                }
+
+                if (agenticMode && string.IsNullOrWhiteSpace(agentBridgeWriter?.ResolveCliExecutablePath()))
+                {
+                    return new Error(
+                        "Toolchain.CliRequired",
+                        "Meloberry CLI (mby) is required for the Agentic Pipeline. Install mby or switch to Manual Studio.",
+                        ErrorType.Validation);
+                }
+
+                var (melomgInstalled, melomgRuntimeReady) = await ProbeMelomgAsync(cancellationToken);
+
                 var command = new ActivateWorkspaceCommand(
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     Container: containerRes.Value,
@@ -46,7 +63,9 @@ public sealed class WorkflowRpcController(
                     EnsureDefaultComponent: RpcParams.GetBool(parameters, "ensureDefaultComponent", defaultValue: true),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     Source: "gui",
-                    McpEndpointUrl: mcpServer?.EndpointUrl);
+                    WriteAgentsMd: agenticMode,
+                    IncludeMelomgGuidance: melomgInstalled,
+                    MelomgRuntimeReady: melomgRuntimeReady);
 
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
@@ -62,8 +81,6 @@ public sealed class WorkflowRpcController(
                     controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
-                    mcpEndpointUrl = mcpServer?.EndpointUrl,
-                    mcpRunning = mcpServer?.IsRunning ?? false,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
                     watchedDirectory = signalWatcher.WatchedDirectory
                 });
@@ -74,10 +91,23 @@ public sealed class WorkflowRpcController(
                 var packagePath = RpcParams.GetString(parameters, "packagePath");
                 if (string.IsNullOrWhiteSpace(packagePath)) return RpcParams.MissingParam("packagePath");
 
+                bool activateBridge = RpcParams.GetBool(parameters, "activateAgentBridge");
+                if (activateBridge && string.IsNullOrWhiteSpace(agentBridgeWriter?.ResolveCliExecutablePath()))
+                {
+                    return new Error(
+                        "Toolchain.CliRequired",
+                        "Meloberry CLI (mby) is required to export AGENTS.md. Install mby or uncheck AGENTS.md export.",
+                        ErrorType.Validation);
+                }
+
+                var (melomgInstalled, melomgRuntimeReady) = await ProbeMelomgAsync(cancellationToken);
+
                 var command = new OpenPackageForEditingCommand(
                     PackagePath: packagePath,
                     WorkingDirectory: RpcParams.GetString(parameters, "workingDirectory"),
-                    ActivateAgentBridge: RpcParams.GetBool(parameters, "activateAgentBridge"));
+                    ActivateAgentBridge: activateBridge,
+                    IncludeMelomgGuidance: melomgInstalled,
+                    MelomgRuntimeReady: melomgRuntimeReady);
 
                 var res = await openPackageForEditingHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
@@ -96,8 +126,6 @@ public sealed class WorkflowRpcController(
                     controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
-                    mcpEndpointUrl = mcpServer?.EndpointUrl,
-                    mcpRunning = mcpServer?.IsRunning ?? false,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
                     watchedDirectory = signalWatcher.WatchedDirectory
                 });
@@ -138,5 +166,21 @@ public sealed class WorkflowRpcController(
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported workflow method '{method}'.", ErrorType.NotFound);
         }
+    }
+
+    private async Task<(bool MelomgInstalled, bool MelomgRuntimeReady)> ProbeMelomgAsync(CancellationToken cancellationToken)
+    {
+        if (pdfExtraction is null)
+            return (false, false);
+
+        var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
+        if (!statusRes.IsSuccess)
+            return (false, false);
+
+        var st = statusRes.Value;
+        bool installed = pdfExtraction.IsAvailable &&
+            !string.Equals(st.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
+        bool ready = installed && st.IsInstalled && st.PretrainedModelInstalled;
+        return (installed, ready);
     }
 }

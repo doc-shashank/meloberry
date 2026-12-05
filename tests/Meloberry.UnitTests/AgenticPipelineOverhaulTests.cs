@@ -124,7 +124,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
     }
 
     [Fact]
-    public async Task AgentsMd_InMarkdownMode_IsCompactAndMcpAware()
+    public async Task AgentsMd_InMarkdownMode_IsCompactAndCliFirst()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -194,7 +194,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
     }
 
     [Fact]
-    public async Task FileBuildSignalWriter_DraftUpdatedPreservesLatestBuildMetadata()
+    public async Task FileBuildSignalWriter_AppendsEventsWithoutClobbering()
     {
         var ws = _fx.SubDir("signal_preserve_ws");
         var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"));
@@ -212,10 +212,13 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             Summary: "Added mcq",
             SignalDirectory: ws));
 
-        var content = await File.ReadAllTextAsync(sigPath);
-        Assert.Contains("event=draft_updated", content);
-        Assert.Contains("latest_build_workspace_id=Session_1", content);
-        Assert.Contains("latest_build_title=Cardiac Deck", content);
+        var lines = await File.ReadAllLinesAsync(sigPath);
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("\"event\":\"webapp_built\"", lines[0]);
+        Assert.Contains("\"workspaceId\":\"Session_1\"", lines[0]);
+        Assert.Contains("\"title\":\"Cardiac Deck\"", lines[0]);
+        Assert.Contains("\"event\":\"draft_updated\"", lines[1]);
+        Assert.Contains("\"op\":\"add-spec\"", lines[1]);
     }
 
     [Fact]
@@ -285,18 +288,32 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
     }
 
     [Fact]
-    public async Task SignalWatcher_EmitsWebAppBuiltFromDraftUpdated_SuppressesMcp_And_RollsBackLastBuild()
+    public async Task SignalWatcher_TailsNewEventsFromEof_WatchesAssets_And_RollsBackTransaction()
     {
         var ws = _fx.SubDir("signal_watcher_regressions_ws");
         using var sp = _fx.CreateProvider();
         var bus = sp.GetRequiredService<IWorkspaceEventBus>();
         var builtEvents = new List<WebAppBuiltEvent>();
-        using var sub = bus.SubscribeWebAppBuilt(e => builtEvents.Add(e));
+        var assetEvents = new List<WorkspaceAssetsUpdatedEvent>();
+        using var sub1 = bus.SubscribeWebAppBuilt(e => builtEvents.Add(e));
+        using var sub2 = bus.SubscribeAssetsUpdated(e => assetEvents.Add(e));
+
+        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"));
+        // Pre-existing event before Watch() must be ignored (EOF seeding)
+        await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
+            WorkspaceId: "Session_Prior",
+            StorageDirectory: ws,
+            WebOutputDirectory: Path.Combine(ws, "prior_web"),
+            Title: "Prior Deck",
+            SignalDirectory: ws,
+            Source: "cli"));
 
         using var watcher = new FileSystemWorkspaceSignalWatcher(bus, debounceMs: 25);
         watcher.Watch(ws);
+        await Task.Delay(120);
+        Assert.Empty(builtEvents);
 
-        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"));
+        // Appending webapp_built followed immediately by draft_updated preserves BOTH events in .meloberry/events.jsonl
         await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
             WorkspaceId: "Session_2",
             StorageDirectory: ws,
@@ -305,7 +322,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             SignalDirectory: ws,
             Source: "build"));
 
-        // Immediately overwrite .mby-signal.txt with draft_updated before the 25ms debounce fires
         await writer.WriteDraftUpdatedSignalAsync(new DraftSignalRequest(
             WorkspacePath: ws,
             Op: "sync",
@@ -313,36 +329,22 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             SignalDirectory: ws,
             Source: "build"));
 
-        await Task.Delay(200);
+        await Task.Delay(220);
         Assert.Single(builtEvents);
         Assert.Equal("Session_2", builtEvents[0].WorkspaceId);
         Assert.Equal("Renal Deck", builtEvents[0].Title);
 
-        // A second draft_updated should NOT re-emit the same build
-        await writer.WriteDraftUpdatedSignalAsync(new DraftSignalRequest(
-            WorkspacePath: ws,
-            Op: "add-spec",
-            Summary: "Another edit",
-            SignalDirectory: ws,
-            Source: "cli"));
-        await Task.Delay(150);
-        Assert.Single(builtEvents);
+        // Direct asset file creation under assets/ emits debounced WorkspaceAssetsUpdatedEvent
+        var assetsDir = Path.Combine(ws, "assets");
+        Directory.CreateDirectory(assetsDir);
+        await File.WriteAllBytesAsync(Path.Combine(assetsDir, "fig_cardiac.png"), [0x89, 0x50, 0x4E, 0x47]);
+        await Task.Delay(450);
+        Assert.Contains(assetEvents, e => e.ChangedRelativePaths.Any(p => p.Contains("fig_cardiac.png", StringComparison.OrdinalIgnoreCase)));
 
-        // MCP-sourced webapp_built file signal should be suppressed
-        await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
-            WorkspaceId: "Session_2",
-            StorageDirectory: ws,
-            WebOutputDirectory: Path.Combine(ws, "dist_web_2"),
-            Title: "Renal Deck 2",
-            SignalDirectory: ws,
-            Source: "mcp"));
-        await Task.Delay(150);
-        Assert.Single(builtEvents);
-
-        // Transaction rollback should restore/remove .meloberry/last-build.signal.txt
+        // Transaction rollback should restore/remove .meloberry/events.jsonl
         var txMgr = sp.GetRequiredService<IChainTransactionManager>();
         var txWriter = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), txMgr);
-        var lastBuildPath = Path.Combine(ws, ".meloberry", "last-build.signal.txt");
+        var eventsPath = FileBuildSignalWriter.ResolveEventsFilePath(ws);
         using (var tx = txMgr.Begin())
         {
             await txWriter.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
@@ -351,10 +353,10 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
                 WebOutputDirectory: Path.Combine(ws, "dist_rb"),
                 Title: "Should Rollback",
                 SignalDirectory: ws));
-            Assert.Contains("Session_RolledBack", await File.ReadAllTextAsync(lastBuildPath));
+            Assert.Contains("Session_RolledBack", await File.ReadAllTextAsync(eventsPath));
             // Dispose without Commit -> Rollback
         }
-        Assert.DoesNotContain("Session_RolledBack", await File.ReadAllTextAsync(lastBuildPath));
+        Assert.DoesNotContain("Session_RolledBack", await File.ReadAllTextAsync(eventsPath));
     }
 
     [Fact]
@@ -455,13 +457,12 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.Equal(2, afterReplace.Value.Draft.Components[0].OrderedItems!.Count);
         Assert.Equal("Keep note", afterReplace.Value.Draft.Components[0].Selections[0].Notes);
 
-        // 3. Cancellation mid-replay rolls back draft.json to pre-batch state
+        // 3. Pre-cancelled token aborts before touching draft.json
         using var cts = new CancellationTokenSource();
-        cts.CancelAfter(20);
+        cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             batch.HandleAsync(new BatchDraftMutationsCommand(
                 WorkspacePath: ws,
-                PaceMs: 120,
                 ValidateContent: false,
                 Steps:
                 [

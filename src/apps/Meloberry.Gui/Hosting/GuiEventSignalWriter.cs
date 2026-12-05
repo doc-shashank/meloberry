@@ -20,4 +20,12 @@ public sealed class GuiEventSignalWriter(FileBuildSignalWriter fileSignalWriter)
             request with { Source = effectiveSource },
             cancellationToken);
     }
+
+    public Task<string> WriteAssetsUpdatedSignalAsync(AssetsSignalRequest request, CancellationToken cancellationToken = default)
+    {
+        var effectiveSource = string.IsNullOrWhiteSpace(request.Source) ? "gui" : request.Source;
+        return fileSignalWriter.WriteAssetsUpdatedSignalAsync(
+            request with { Source = effectiveSource },
+            cancellationToken);
+    }
 }

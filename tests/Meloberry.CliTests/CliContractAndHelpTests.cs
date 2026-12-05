@@ -703,7 +703,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["build", wsAddr, "-o", webDir, "--all-themes", "--signal", "--signal-dir", sigDir, "--json"],
             buildC, _fx.AppDataDir));
-        Assert.True(File.Exists(Path.Combine(sigDir, ".mby-signal.txt")));
+        Assert.True(File.Exists(Path.Combine(sigDir, ".meloberry", "events.jsonl")));
         Assert.Contains("mby-theme-override", await File.ReadAllTextAsync(Path.Combine(webDir, "app.js")));
 
         // 7. analyze --ingest - & ls --web

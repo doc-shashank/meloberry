@@ -245,7 +245,7 @@ export function renderOrganizeView(hostEl, options = {}) {
             presetIdOrFilePath: btn.dataset.applyPreset,
             workspacePath: appState.activeWorkspaceDir || undefined
           });
-          if (res?.draft) setState({ draft: res.draft, lastPulseIds: new Set() }, "preset-applied");
+          if (res?.draft) setState({ draft: res.draft, lastPulseIds: new Map() }, "preset-applied");
           toast("Preset applied.", "ok");
           if (!disposed) paint();
         } catch (err) {
@@ -310,7 +310,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         if (params.op === "add-comp" || params.op === "add-spec" || params.op === "clone-spec") {
           diffNewIds(prevDraft, res.draft);
         }
-        setState({ draft: res.draft, lastPulseIds: new Set() }, "draft-mutated");
+        setState({ draft: res.draft, lastPulseIds: new Map() }, "draft-mutated");
       }
       if (!disposed) {
         if (closeActiveModal) {
@@ -611,11 +611,13 @@ export function renderOrganizeView(hostEl, options = {}) {
     const kind = String(comp.kind || "article").toLowerCase();
     const specs = Array.isArray(comp.orderedItems) ? comp.orderedItems : [];
     const addLabel = kind === "quiz" ? "Add Question" : "Add Block";
-    const touched = pulseIds.has(comp.id) ? " agent-touched" : "";
+    const pulseIdx = pulseIds instanceof Map ? pulseIds.get(comp.id) : (pulseIds.has(comp.id) ? 0 : undefined);
+    const touched = pulseIdx !== undefined ? " agent-touched" : "";
+    const pulseStyle = pulseIdx !== undefined ? ` style="--pulse-delay:${Math.min(pulseIdx * 75, 1200)}ms"` : "";
     const animAdd = lastAddedCompId === comp.id ? " animate-add" : "";
 
     return `
-      <article class="org-comp-card kind-${esc(kind)}${touched}${animAdd}" data-comp-id="${esc(comp.id)}" data-comp-kind="${esc(kind)}">
+      <article class="org-comp-card kind-${esc(kind)}${touched}${animAdd}"${pulseStyle} data-comp-id="${esc(comp.id)}" data-comp-kind="${esc(kind)}">
         <div class="org-comp-header" title="Drag header to reorder card">
           <div class="org-comp-header-left">
             <span class="org-comp-icon" data-icon="ui/${kind === "quiz" ? "quiz" : "article"}"></span>
@@ -631,7 +633,7 @@ export function renderOrganizeView(hostEl, options = {}) {
 
         <div class="org-comp-body">
           <div class="org-spec-list" data-spec-list="${esc(comp.id)}">
-            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via Meloberry MCP.</div>` : ""}
+            ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via <code>mby draft</code>.</div>` : ""}
             ${specs.map((spec) => renderSpecTile(comp.id, spec, pulseIds)).join("")}
           </div>
 
@@ -649,11 +651,13 @@ export function renderOrganizeView(hostEl, options = {}) {
     const label = def?.displayName || spec.topic;
     const filled = isSpecFilled(spec);
     const snippet = getSpecSnippet(spec);
-    const touched = pulseIds.has(spec.id) ? " agent-touched" : "";
+    const pulseIdx = pulseIds instanceof Map ? pulseIds.get(spec.id) : (pulseIds.has(spec.id) ? 0 : undefined);
+    const touched = pulseIdx !== undefined ? " agent-touched" : "";
+    const pulseStyle = pulseIdx !== undefined ? ` style="--pulse-delay:${Math.min(pulseIdx * 75, 1200)}ms"` : "";
     const animAdd = lastAddedSpecIds.has(spec.id) ? " animate-add" : "";
 
     return `
-      <div class="org-spec-tile${touched}${animAdd}" data-spec-id="${esc(spec.id)}" data-comp-id="${esc(compId)}">
+      <div class="org-spec-tile${touched}${animAdd}"${pulseStyle} data-spec-id="${esc(spec.id)}" data-comp-id="${esc(compId)}">
         <div class="org-spec-tile-left">
           <span class="org-spec-tile-icon">${getTopicIconSvg(spec.topic)}</span>
           <div class="org-spec-tile-meta">
@@ -712,7 +716,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     const currentDraft = appState.draft;
     const isSession = String(currentDraft?.container || "session").toLowerCase() === "session";
     const comps = Array.isArray(currentDraft?.components) ? currentDraft.components : [];
-    const pulseIds = appState.lastPulseIds || new Set();
+    const pulseIds = appState.lastPulseIds || new Map();
     const flipBefore = pendingFlipRects;
     pendingFlipRects = null;
 
@@ -950,6 +954,14 @@ export function renderOrganizeView(hostEl, options = {}) {
     if (disposed) return;
     if (closeActiveModal) {
       // Avoid tearing down the board behind an open Spec Content modal; repaint once closed.
+      pendingPaintAfterModal = true;
+      return;
+    }
+    paint();
+  };
+  cleanup.onAssetsExternalUpdate = () => {
+    if (disposed) return;
+    if (closeActiveModal) {
       pendingPaintAfterModal = true;
       return;
     }
@@ -1757,7 +1769,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           <section class="card review-actions-bar">
             <div class="row gap-8 wrap">
               <div class="segmented segmented-inline">
-                <button class="seg-btn ${aiMode === "live" ? "active" : ""}" type="button" data-ai-mode="live">Live Agent (MCP)</button>
+                <button class="seg-btn ${aiMode === "live" ? "active" : ""}" type="button" data-ai-mode="live">Live CLI (mby)</button>
                 <button class="seg-btn ${aiMode === "oneshot" ? "active" : ""}" type="button" data-ai-mode="oneshot">One-Shot Prompt</button>
               </div>
               <button class="btn btn-h30 btn-ghost" type="button" id="fin-ai-refresh" ${aiBusy ? "disabled" : ""}>
@@ -1773,7 +1785,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           <section class="card preview-card review-preview-card">
             <div class="live-handoff-banner">
               ${aiMode === "live"
-                ? `<strong>Live Sync (MCP):</strong> AI agents connected to the Meloberry GUI MCP server update the Organize board automatically in real time.`
+                ? `<strong>Live CLI Sync (<code>mby</code>):</strong> AI agents running workspace-scoped <code>mby</code> commands append to <code>.meloberry/events.jsonl</code> and update Meloberry Studio in real time.`
                 : `<strong>One-Shot Prompt:</strong> Copy or save this self-contained classic <code>mby</code> prompt to paste into any AI chat or CLI session.`}
             </div>
             <pre class="prompt-preview review-preview-box">${esc(aiPreviewText || (aiBusy ? "Generating AI handoff prompt..." : "Click Refresh Prompt to generate the AI handoff instructions."))}</pre>
@@ -1936,6 +1948,9 @@ export function renderFinalizeView(hostEl, options = {}) {
     aiReqId++;
   };
   cleanup.onExternalDraftUpdate = () => {
+    if (!disposed) void loadReadiness();
+  };
+  cleanup.onAssetsExternalUpdate = () => {
     if (!disposed) void loadReadiness();
   };
   return cleanup;

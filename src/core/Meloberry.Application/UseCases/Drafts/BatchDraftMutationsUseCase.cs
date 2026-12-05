@@ -42,12 +42,12 @@ public sealed record DraftBatchStep(
 public sealed record BatchDraftMutationsCommand(
     string? WorkspacePath,
     IReadOnlyList<DraftBatchStep> Steps,
-    int PaceMs = 0,
     bool EmitSignal = false,
     string? SignalDirectory = null,
     string? Source = null,
     bool ValidateContent = true,
-    bool PublishBusEvents = true);
+    bool PublishBusEvents = true,
+    bool SuppressSignal = false);
 
 public sealed record BatchDraftStepResult(
     int StepIndex,
@@ -115,106 +115,62 @@ public sealed class BatchDraftMutationsHandler(
             }
         }
 
-        // Phase 2: Paced replay onto the live draft, emitting live GUI events per step.
-        int effectivePaceMs = command.PaceMs <= 0
-            ? 0
-            : Math.Min(command.PaceMs, Math.Max(40, 8000 / Math.Max(1, command.Steps.Count)));
+        // Phase 2: Atomic single-save commit + single event emission.
+        await draftRepository.SaveAsync(fullWs, dryClone, cancellationToken);
 
-        bool isMcp = string.Equals(command.Source, "mcp", StringComparison.OrdinalIgnoreCase);
-        bool autoSignal = !isMcp && signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmitFileSignal = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal;
+        var changedIds = new List<string>();
+        var seenChangedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var stepResult in dryResults)
+        {
+            if (!string.IsNullOrWhiteSpace(stepResult.TargetComponentId) && seenChangedIds.Add(stepResult.TargetComponentId))
+                changedIds.Add(stepResult.TargetComponentId);
+            if (!string.IsNullOrWhiteSpace(stepResult.TargetSpecId) && seenChangedIds.Add(stepResult.TargetSpecId))
+                changedIds.Add(stepResult.TargetSpecId);
+        }
+
+        var lastOutcome = dryResults[^1];
+        var batchSummary = $"Applied {dryResults.Count} batch step(s).";
+
+        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
+        bool shouldEmitFileSignal = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
         var effectiveSignalDir = command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs;
 
-        var preBatchSnapshot = liveDraft.ToSnapshot();
-        var replayResults = new List<BatchDraftStepResult>(command.Steps.Count);
-        bool anyStepSaved = false;
-        try
+        string? signalPath = null;
+        if (shouldEmitFileSignal && signalWriter is not null)
         {
-            for (int i = 0; i < command.Steps.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var stepRes = ApplyStep(liveDraft, fullWs, i, command.Steps[i], replayResults);
-                if (!stepRes.IsSuccess)
-                    return stepRes.Error!;
-
-                var outcome = stepRes.Value;
-                replayResults.Add(outcome);
-
-                await draftRepository.SaveAsync(fullWs, liveDraft, cancellationToken);
-                anyStepSaved = true;
-
-                string? signalPath = null;
-                if (shouldEmitFileSignal && signalWriter is not null)
-                {
-                    signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                        new DraftSignalRequest(
-                            WorkspacePath: fullWs,
-                            Op: outcome.Op,
-                            Summary: outcome.Summary,
-                            TargetComponentId: outcome.TargetComponentId,
-                            TargetSpecId: outcome.TargetSpecId,
-                            Source: command.Source ?? "batch",
-                            SignalDirectory: effectiveSignalDir),
-                        cancellationToken);
-                }
-
-                if (command.PublishBusEvents)
-                {
-                    eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-                        WorkspacePath: fullWs,
-                        Op: outcome.Op,
-                        Summary: outcome.Summary,
-                        TargetComponentId: outcome.TargetComponentId,
-                        TargetSpecId: outcome.TargetSpecId,
-                        Source: command.Source ?? "batch",
-                        SignalPath: signalPath));
-                }
-
-                if (effectivePaceMs > 0 && i < command.Steps.Count - 1)
-                    await Task.Delay(effectivePaceMs, cancellationToken);
-            }
-        }
-        catch
-        {
-            if (anyStepSaved)
-            {
-                var restored = WorkspaceDraft.Rehydrate(preBatchSnapshot, workingDirectoryOverride: fullWs);
-                await draftRepository.SaveAsync(fullWs, restored, CancellationToken.None);
-
-                string? rollbackSignalPath = null;
-                if (shouldEmitFileSignal && signalWriter is not null)
-                {
-                    rollbackSignalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                        new DraftSignalRequest(
-                            WorkspacePath: fullWs,
-                            Op: "rollback",
-                            Summary: "Rolled back interrupted batch draft update.",
-                            Source: command.Source ?? "batch",
-                            SignalDirectory: effectiveSignalDir),
-                        CancellationToken.None);
-                }
-
-                if (command.PublishBusEvents)
-                {
-                    eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-                        WorkspacePath: fullWs,
-                        Op: "rollback",
-                        Summary: "Rolled back interrupted batch draft update.",
-                        Source: command.Source ?? "batch",
-                        SignalPath: rollbackSignalPath));
-                }
-            }
-            throw;
+            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
+                new DraftSignalRequest(
+                    WorkspacePath: fullWs,
+                    Op: "batch",
+                    Summary: batchSummary,
+                    TargetComponentId: lastOutcome.TargetComponentId,
+                    TargetSpecId: lastOutcome.TargetSpecId,
+                    Source: command.Source ?? "batch",
+                    SignalDirectory: effectiveSignalDir,
+                    ChangedIds: changedIds),
+                cancellationToken);
         }
 
-        var rawReadiness = liveDraft.EvaluateReadiness();
+        if (command.PublishBusEvents)
+        {
+            eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
+                WorkspacePath: fullWs,
+                Op: "batch",
+                Summary: batchSummary,
+                TargetComponentId: lastOutcome.TargetComponentId,
+                TargetSpecId: lastOutcome.TargetSpecId,
+                Source: command.Source ?? "batch",
+                SignalPath: signalPath));
+        }
+
+        var rawReadiness = dryClone.EvaluateReadiness();
         var enrichedReadiness = await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
-            workingDirectoryProvider, contentValidator, liveDraft, fullWs, rawReadiness, cancellationToken);
+            workingDirectoryProvider, contentValidator, dryClone, fullWs, rawReadiness, cancellationToken);
 
         return new BatchDraftMutationsResponse(
             WorkspacePath: fullWs,
-            StepsApplied: replayResults.Count,
-            Results: replayResults,
+            StepsApplied: dryResults.Count,
+            Results: dryResults,
             Readiness: enrichedReadiness);
     }
 

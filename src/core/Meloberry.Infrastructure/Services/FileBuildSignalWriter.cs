@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Meloberry.Application.Abstractions;
 using Meloberry.Infrastructure.Packaging;
 
@@ -9,8 +11,19 @@ public sealed class FileBuildSignalWriter(
     IChainTransactionManager? transactionManager = null,
     IWorkingDirectoryProvider? workingDirectoryProvider = null) : IBuildSignalWriter
 {
-    public const string SignalFileName = ".mby-signal.txt";
-    private const string LastBuildFileName = "last-build.signal.txt";
+    public const string EventsRelativePath = ".meloberry/events.jsonl";
+    public const int TrimThresholdLines = 250;
+    public const int RetainLineCount = 200;
+
+    internal static readonly JsonSerializerOptions JsonLineOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = false
+    };
+
+    public static string ResolveEventsFilePath(string signalDirectory) =>
+        Path.Combine(signalDirectory, ".meloberry", "events.jsonl");
 
     public async Task<string> WriteWebAppBuiltSignalAsync(
         BuildSignalRequest request,
@@ -24,45 +37,28 @@ public sealed class FileBuildSignalWriter(
                 ? MbypkgExporter.ResolveDefaultOutputBaseDirectory(request.StorageDirectory, workingDirectoryProvider)
                 : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
 
-        Directory.CreateDirectory(signalDir);
-
-        var targetPath = Path.Combine(signalDir, SignalFileName);
-        var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
         var meta = metadataProvider.GetMetadata();
-        var signalId = Guid.NewGuid().ToString("N");
-        var ts = DateTimeOffset.UtcNow.ToString("O");
         var fullWebOut = Path.GetFullPath(request.WebOutputDirectory);
 
-        var sb = new StringBuilder();
-        sb.AppendLine("version=1");
-        sb.AppendLine("event=webapp_built");
-        sb.AppendLine($"id={signalId}");
-        sb.AppendLine($"timestamp={ts}");
-        sb.AppendLine($"workspace_id={SanitizeLineValue(request.WorkspaceId)}");
-        sb.AppendLine($"path={SanitizeLineValue(fullWebOut)}");
-        sb.AppendLine($"title={SanitizeLineValue(request.Title)}");
-        if (!string.IsNullOrWhiteSpace(request.Source))
-            sb.AppendLine($"source={SanitizeLineValue(request.Source)}");
-        sb.AppendLine($"producer={SanitizeLineValue($"{meta.ExecutableName}/{meta.Version}")}");
+        var entry = new WorkspaceEventLogEntry(
+            Version: 1,
+            Id: Guid.NewGuid().ToString("N"),
+            Timestamp: DateTimeOffset.UtcNow.ToString("O"),
+            Event: "webapp_built",
+            Source: NormalizeOptional(request.Source),
+            Producer: $"{meta.ExecutableName}/{meta.Version}",
+            WorkspacePath: null,
+            Op: null,
+            Summary: null,
+            TargetComponentId: null,
+            TargetSpecId: null,
+            ChangedIds: null,
+            WorkspaceId: SanitizeValue(request.WorkspaceId),
+            WebOutputPath: SanitizeValue(fullWebOut),
+            Title: SanitizeValue(request.Title),
+            ChangedAssets: null);
 
-        transactionManager?.BackupFileForRollback(targetPath);
-        await WriteAtomicAsync(tempPath, targetPath, sb.ToString(), cancellationToken);
-
-        // Persist latest build metadata in .meloberry/last-build.signal.txt so subsequent draft_updated writes never clobber it.
-        var lastBuildDir = Path.Combine(signalDir, ".meloberry");
-        Directory.CreateDirectory(lastBuildDir);
-        var lastBuildPath = Path.Combine(lastBuildDir, LastBuildFileName);
-        var lastBuildTemp = $"{lastBuildPath}.{Guid.NewGuid():N}.tmp";
-        var lastSb = new StringBuilder();
-        lastSb.AppendLine($"latest_build_id={signalId}");
-        lastSb.AppendLine($"latest_build_workspace_id={SanitizeLineValue(request.WorkspaceId)}");
-        lastSb.AppendLine($"latest_build_path={SanitizeLineValue(fullWebOut)}");
-        lastSb.AppendLine($"latest_build_title={SanitizeLineValue(request.Title)}");
-        lastSb.AppendLine($"latest_build_timestamp={ts}");
-        transactionManager?.BackupFileForRollback(lastBuildPath);
-        await WriteAtomicAsync(lastBuildTemp, lastBuildPath, lastSb.ToString(), cancellationToken);
-
-        return targetPath;
+        return await AppendEventEntryAsync(signalDir, entry, cancellationToken);
     }
 
     public async Task<string> WriteDraftUpdatedSignalAsync(
@@ -77,65 +73,155 @@ public sealed class FileBuildSignalWriter(
                 ? Path.GetFullPath(request.WorkspacePath.Trim())
                 : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
 
-        Directory.CreateDirectory(signalDir);
-
-        var targetPath = Path.Combine(signalDir, SignalFileName);
-        var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
         var meta = metadataProvider.GetMetadata();
+        var entry = new WorkspaceEventLogEntry(
+            Version: 1,
+            Id: Guid.NewGuid().ToString("N"),
+            Timestamp: DateTimeOffset.UtcNow.ToString("O"),
+            Event: "draft_updated",
+            Source: NormalizeOptional(request.Source),
+            Producer: $"{meta.ExecutableName}/{meta.Version}",
+            WorkspacePath: SanitizeValue(Path.GetFullPath(request.WorkspacePath)),
+            Op: SanitizeValue(request.Op),
+            Summary: SanitizeValue(request.Summary),
+            TargetComponentId: NormalizeOptional(request.TargetComponentId),
+            TargetSpecId: NormalizeOptional(request.TargetSpecId),
+            ChangedIds: request.ChangedIds is { Count: > 0 } ? request.ChangedIds : null,
+            WorkspaceId: null,
+            WebOutputPath: null,
+            Title: null,
+            ChangedAssets: null);
 
-        var sb = new StringBuilder();
-        sb.AppendLine("version=1");
-        sb.AppendLine("event=draft_updated");
-        sb.AppendLine($"id={Guid.NewGuid():N}");
-        sb.AppendLine($"timestamp={DateTimeOffset.UtcNow:O}");
-        sb.AppendLine($"workspace_path={SanitizeLineValue(Path.GetFullPath(request.WorkspacePath))}");
-        sb.AppendLine($"op={SanitizeLineValue(request.Op)}");
-        sb.AppendLine($"summary={SanitizeLineValue(request.Summary)}");
-        if (!string.IsNullOrWhiteSpace(request.TargetComponentId))
-            sb.AppendLine($"target_component_id={SanitizeLineValue(request.TargetComponentId)}");
-        if (!string.IsNullOrWhiteSpace(request.TargetSpecId))
-            sb.AppendLine($"target_spec_id={SanitizeLineValue(request.TargetSpecId)}");
-        if (!string.IsNullOrWhiteSpace(request.Source))
-            sb.AppendLine($"source={SanitizeLineValue(request.Source)}");
-        sb.AppendLine($"producer={SanitizeLineValue($"{meta.ExecutableName}/{meta.Version}")}");
+        return await AppendEventEntryAsync(signalDir, entry, cancellationToken);
+    }
 
-        var lastBuildPath = Path.Combine(signalDir, ".meloberry", LastBuildFileName);
-        if (File.Exists(lastBuildPath))
+    public async Task<string> WriteAssetsUpdatedSignalAsync(
+        AssetsSignalRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
+            ? Path.GetFullPath(request.SignalDirectory.Trim())
+            : !string.IsNullOrWhiteSpace(request.WorkspacePath)
+                ? Path.GetFullPath(request.WorkspacePath.Trim())
+                : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+
+        var meta = metadataProvider.GetMetadata();
+        var entry = new WorkspaceEventLogEntry(
+            Version: 1,
+            Id: Guid.NewGuid().ToString("N"),
+            Timestamp: DateTimeOffset.UtcNow.ToString("O"),
+            Event: "assets_updated",
+            Source: NormalizeOptional(request.Source),
+            Producer: $"{meta.ExecutableName}/{meta.Version}",
+            WorkspacePath: SanitizeValue(Path.GetFullPath(request.WorkspacePath)),
+            Op: null,
+            Summary: null,
+            TargetComponentId: null,
+            TargetSpecId: null,
+            ChangedIds: null,
+            WorkspaceId: null,
+            WebOutputPath: null,
+            Title: null,
+            ChangedAssets: request.ChangedRelativePaths is { Count: > 0 } ? request.ChangedRelativePaths : []);
+
+        return await AppendEventEntryAsync(signalDir, entry, cancellationToken);
+    }
+
+    private async Task<string> AppendEventEntryAsync(
+        string signalDir,
+        WorkspaceEventLogEntry entry,
+        CancellationToken cancellationToken)
+    {
+        var targetPath = ResolveEventsFilePath(signalDir);
+        var parentDir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrWhiteSpace(parentDir))
+            Directory.CreateDirectory(parentDir);
+
+        transactionManager?.BackupFileForRollback(targetPath);
+
+        var jsonLine = JsonSerializer.Serialize(entry, JsonLineOptions) + "\n";
+        var lineBytes = new UTF8Encoding(false).GetBytes(jsonLine);
+
+        for (int attempt = 0; attempt < 6; attempt++)
         {
             try
             {
-                var lines = await File.ReadAllLinesAsync(lastBuildPath, cancellationToken);
-                foreach (var line in lines)
+                await using (var fs = new FileStream(targetPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true))
                 {
-                    if (line.StartsWith("latest_build_", StringComparison.Ordinal))
-                        sb.AppendLine(line);
+                    fs.Seek(0, SeekOrigin.End);
+                    await fs.WriteAsync(lineBytes, cancellationToken);
+                    await fs.FlushAsync(cancellationToken);
                 }
+
+                await TrimIfNeededAsync(targetPath, cancellationToken);
+                return targetPath;
             }
-            catch { }
+            catch (IOException) when (attempt < 5)
+            {
+                await Task.Delay(25, cancellationToken);
+            }
         }
 
-        transactionManager?.BackupFileForRollback(targetPath);
-        await WriteAtomicAsync(tempPath, targetPath, sb.ToString(), cancellationToken);
         return targetPath;
     }
 
-    private static async Task WriteAtomicAsync(
-        string tempPath,
-        string targetPath,
-        string content,
-        CancellationToken cancellationToken)
+    private static async Task TrimIfNeededAsync(string targetPath, CancellationToken cancellationToken)
     {
-        await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-        await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)))
+        try
         {
-            await writer.WriteAsync(content);
-            await writer.FlushAsync(cancellationToken);
-            await fs.FlushAsync(cancellationToken);
-        }
+            var lines = await File.ReadAllLinesAsync(targetPath, cancellationToken);
+            if (lines.Length <= TrimThresholdLines)
+                return;
 
-        File.Move(tempPath, targetPath, overwrite: true);
+            var retained = lines
+                .Where(l => !string.IsNullOrWhiteSpace(l))
+                .TakeLast(RetainLineCount)
+                .ToArray();
+
+            var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+            var content = string.Join('\n', retained) + "\n";
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)))
+            {
+                await writer.WriteAsync(content);
+                await writer.FlushAsync(cancellationToken);
+                await fs.FlushAsync(cancellationToken);
+            }
+
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        catch
+        {
+            // Non-fatal: trimming is best-effort housekeeping.
+        }
     }
 
-    private static string SanitizeLineValue(string? value) =>
+    private static string? NormalizeOptional(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return SanitizeValue(value);
+    }
+
+    private static string SanitizeValue(string? value) =>
         (value ?? string.Empty).Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal).Trim();
+
+    internal sealed record WorkspaceEventLogEntry(
+        int Version,
+        string Id,
+        string Timestamp,
+        string Event,
+        string? Source,
+        string? Producer,
+        string? WorkspacePath,
+        string? Op,
+        string? Summary,
+        string? TargetComponentId,
+        string? TargetSpecId,
+        IReadOnlyList<string>? ChangedIds,
+        string? WorkspaceId,
+        string? WebOutputPath,
+        string? Title,
+        IReadOnlyList<string>? ChangedAssets);
 }
