@@ -411,7 +411,6 @@ public interface IBuildSignalWriter
 }
 
 public sealed record WorkspaceAgentBridgeWriteResult(
-    string? ControlBatPath = null,
     bool CliResolved = false,
     string? CliPath = null);
 
@@ -419,7 +418,7 @@ public interface IWorkspaceAgentBridgeWriter
 {
     string? ResolveCliExecutablePath();
 
-    Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(
+    Task<Result<WorkspaceAgentBridgeWriteResult>> ResolveCliBridgeAsync(
         string workspaceDirectory,
         CancellationToken cancellationToken = default);
 }

@@ -84,9 +84,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("X-Mby-Editor-Token", editorHtml);
         Assert.Contains("mby v0.1.0", editorHtml);
         Assert.Contains("data-theme=\"paper\"", editorHtml);
-        foreach (var targetId in new[] { "article-text", "callout", "table", "image", "mcq-question", "mcq-options", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "flashcard" })
+        foreach (var targetId in LayoutBoundsCatalog.AllSpecTargets)
             Assert.Contains($"id: '{targetId}'", editorHtml);
-        _ = setHandler;
     }
 
     [Fact]
@@ -770,5 +769,74 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var quizBundleJs = await File.ReadAllTextAsync(Path.Combine(webOut, "components", "aux", "quiz-bundle.js"));
         Assert.Contains("const answered = Boolean(", quizBundleJs);
+    }
+
+    [Fact]
+    public async Task LayoutSystem_SupportsAll19Specs_TwoTierInheritance_Persistence_And_MbypkgV2RoundTrip()
+    {
+        using var sp = _fx.CreateProvider();
+        var setHandler = sp.GetRequiredService<SetLayoutPropertyHandler>();
+        var getBounds = sp.GetRequiredService<GetLayoutBoundsHandler>();
+        var resetHandler = sp.GetRequiredService<ResetLayoutProfileHandler>();
+        var apply = sp.GetRequiredService<ApplySpecHandler>();
+        var buildWebApp = sp.GetRequiredService<BuildWebAppHandler>();
+        var exportPkg = sp.GetRequiredService<ExportPackageHandler>();
+        var importPkg = sp.GetRequiredService<ImportPackageHandler>();
+
+        Assert.Equal(19, LayoutBoundsCatalog.AllSpecTargets.Count);
+
+        // Tier-1 base update propagates to uncustomized Tier-2 spec queries
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("article", "cardMaxWidthPx", "980"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "cardPaddingPx", "40"))).IsSuccess);
+
+        var diagramBounds = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("diagram-explore"))).Value.Properties;
+        Assert.Equal("980", diagramBounds.First(p => p.Property == "cardMaxWidthPx").CurrentValue);
+        Assert.Equal("26", diagramBounds.First(p => p.Property == "hotspotPinSizePx").CurrentValue);
+
+        var classifyBounds = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties;
+        Assert.Equal("40", classifyBounds.First(p => p.Property == "cardPaddingPx").CurrentValue);
+        Assert.Equal("2", classifyBounds.First(p => p.Property == "bucketColumns").CurrentValue);
+
+        // Set all 8 new spec-specific properties
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("diagram-explore", "hotspotPinSizePx", "34"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("reveal", "revealStepGapPx", "22"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("link", "linkCardMaxWidthPx", "640"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("fill-blank", "blankInputMinWidthPx", "160"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("classify", "bucketColumns", "3"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("match", "matchGapPx", "18"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("numeric", "numericInputWidthPx", "240"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("case", "caseStemMaxHeightPx", "480"))).IsSuccess);
+
+        // Verify IncludeAllSpecs query returns base + all 19 specs
+        var allSpecs = (await getBounds.HandleAsync(new GetLayoutBoundsQuery(null, IncludeAllSpecs: true))).Value.Properties;
+        foreach (var spec in LayoutBoundsCatalog.AllSpecTargets)
+            Assert.Contains(allSpecs, p => p.TargetType == spec);
+
+        // Export .mbypkg with --include-layout, build WebApp, reset DB, then import and verify per-spec overrides survive
+        var ws = await apply.HandleAsync(new ApplySpecCommand(null, null, "---\ntitle: Spec Layout Pkg\n---\n\nHello.\n", _fx.WorkDir));
+        Assert.True(ws.IsSuccess);
+        var webOut = Path.Combine(_fx.TempRoot, "spec_layouts_web");
+        var buildRes = await buildWebApp.HandleAsync(new BuildWebAppCommand(ws.Value.TargetId, webOut));
+        Assert.True(buildRes.IsSuccess, buildRes.Error?.Description);
+        var appJs = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
+        Assert.Contains("\"hotspotPinSizePx\":\"34\"", appJs);
+        Assert.Contains("\"revealStepGapPx\":\"22\"", appJs);
+        Assert.Contains("\"linkCardMaxWidthPx\":\"640\"", appJs);
+        Assert.Contains("applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind))", appJs);
+
+        var pkgPath = Path.Combine(_fx.TempRoot, "spec_layouts.mbypkg");
+        var expRes = await exportPkg.HandleAsync(new ExportPackageCommand(ws.Value.TargetId, pkgPath, "desktop", IncludeLayout: true));
+        Assert.True(expRes.IsSuccess, expRes.Error?.Description);
+
+        foreach (var t in LayoutBoundsCatalog.AllValidTargets)
+            Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand(t))).IsSuccess);
+
+        Assert.Equal("2", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties.First(p => p.Property == "bucketColumns").CurrentValue);
+
+        var impRes = await importPkg.HandleAsync(new ImportPackageCommand(pkgPath, Path.Combine(_fx.TempRoot, "imported_spec_pkg")));
+        Assert.True(impRes.IsSuccess);
+        Assert.Equal("34", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("diagram-explore"))).Value.Properties.First(p => p.Property == "hotspotPinSizePx").CurrentValue);
+        Assert.Equal("3", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties.First(p => p.Property == "bucketColumns").CurrentValue);
+        Assert.Equal("480", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("case"))).Value.Properties.First(p => p.Property == "caseStemMaxHeightPx").CurrentValue);
     }
 }

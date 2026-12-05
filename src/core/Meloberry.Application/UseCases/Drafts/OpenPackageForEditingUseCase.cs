@@ -18,7 +18,6 @@ public sealed record OpenPackageForEditingResponse(
     WorkspaceDraftSnapshot Draft,
     int CopiedAssetCount,
     string? AgentsMdPath = null,
-    string? ControlBatPath = null,
     bool CliResolved = false,
     string? CliPath = null);
 
@@ -111,7 +110,6 @@ public sealed class OpenPackageForEditingHandler(
             importedId = null;
 
             string? agentsMdPath = null;
-            string? controlBatPath = null;
             bool cliResolved = false;
             string? cliPath = null;
             WorkspaceDraftSnapshot finalSnapshot;
@@ -131,7 +129,6 @@ public sealed class OpenPackageForEditingHandler(
                     return actRes.Error!;
 
                 agentsMdPath = actRes.Value.AgentsMdPath;
-                controlBatPath = actRes.Value.ControlBatPath;
                 cliResolved = actRes.Value.CliResolved;
                 cliPath = actRes.Value.CliPath;
                 finalSnapshot = actRes.Value.Draft;
@@ -149,7 +146,6 @@ public sealed class OpenPackageForEditingHandler(
                 Draft: finalSnapshot,
                 CopiedAssetCount: copiedAssets,
                 AgentsMdPath: agentsMdPath,
-                ControlBatPath: controlBatPath,
                 CliResolved: cliResolved,
                 CliPath: cliPath);
         }

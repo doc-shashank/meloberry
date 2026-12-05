@@ -76,16 +76,36 @@ function escapeHtml(value) {
 }
 function applySlideLayoutVars(el, l) {
   if (!l) return;
-  const map = { cardMaxWidthPx: ['--card-max-width', 'px'], cardPaddingPx: ['--card-padding', 'px'], promptFontSizePx: ['--prompt-font-size', 'px'], bodyFontSizePx: ['--body-font-size', 'px'], imageMaxHeightPx: ['--image-max-height', 'px'], contentAlign: ['--content-align', ''], optionColumns: ['--option-columns', ''], optionGapPx: ['--option-gap', 'px'], blockSpacingPx: ['--block-spacing', 'px'] };
+  const map = {
+    cardMaxWidthPx: ['--card-max-width', 'px'],
+    cardPaddingPx: ['--card-padding', 'px'],
+    promptFontSizePx: ['--prompt-font-size', 'px'],
+    bodyFontSizePx: ['--body-font-size', 'px'],
+    imageMaxHeightPx: ['--image-max-height', 'px'],
+    contentAlign: ['--content-align', ''],
+    optionColumns: ['--option-columns', ''],
+    optionGapPx: ['--option-gap', 'px'],
+    blockSpacingPx: ['--block-spacing', 'px'],
+    hotspotPinSizePx: ['--hotspot-pin-size', 'px'],
+    revealStepGapPx: ['--reveal-step-gap', 'px'],
+    linkCardMaxWidthPx: ['--link-card-max-width', 'px'],
+    blankInputMinWidthPx: ['--blank-input-min-width', 'px'],
+    bucketColumns: ['--bucket-columns', ''],
+    matchGapPx: ['--match-gap', 'px'],
+    numericInputWidthPx: ['--numeric-input-width', 'px'],
+    caseStemMaxHeightPx: ['--case-stem-max-height', 'px']
+  };
   Object.entries(map).forEach(([k, [cssVar, unit]]) => { if (l[k]) el.style.setProperty(cssVar, l[k] + unit); });
   if (l.contentAlign) {
     const alignMap = { left: 'flex-start', center: 'center', right: 'flex-end' };
     el.style.setProperty('--media-align', alignMap[l.contentAlign] || 'flex-start');
   }
 }
-function resolveSlideLayout(slide, baseProfileKey) {
+function resolveSlideLayout(slide, baseProfileKey, specKey) {
   const key = baseProfileKey || (slide.kind === 'article' ? 'article' : (slide.kind === 'flashcard' ? 'flashcard' : 'mcq'));
-  return { ...(typeof DATA !== 'undefined' && DATA.profiles?.[key] || {}), ...(slide.layoutOverrides || {}) };
+  const sk = specKey || slide.questionType || slide.kind;
+  const profiles = typeof DATA !== 'undefined' && DATA.profiles ? DATA.profiles : {};
+  return { ...(profiles[key] || {}), ...(sk && sk !== key ? (profiles[sk] || {}) : {}), ...(slide.layoutOverrides || {}) };
 }
 function createUpperTab(label) { return mk('div', 'mby-type-tab', label); }
 """;

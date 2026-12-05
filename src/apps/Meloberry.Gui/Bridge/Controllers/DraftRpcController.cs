@@ -7,29 +7,23 @@ namespace Meloberry.Gui.Bridge.Controllers;
 
 public sealed class DraftRpcController(
     GetDraftHandler getDraftHandler,
-    ReplaceDraftHandler replaceDraftHandler,
     MutateDraftHandler mutateDraftHandler,
     CheckDraftReadinessHandler checkDraftReadinessHandler,
     FinalizeDraftHandler finalizeDraftHandler,
     ListPresetsHandler listPresetsHandler,
     SavePresetHandler savePresetHandler,
     DeletePresetHandler deletePresetHandler,
-    ImportPresetHandler importPresetHandler,
-    ExportPresetHandler exportPresetHandler,
     ApplyPresetHandler applyPresetHandler) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
         "draft.get",
-        "draft.replace",
         "draft.mutate",
         "draft.readiness",
         "draft.finalize",
         "preset.list",
         "preset.save",
         "preset.delete",
-        "preset.import",
-        "preset.export",
         "preset.apply"
     ];
 
@@ -41,17 +35,6 @@ public sealed class DraftRpcController(
                 return RpcParams.Box(await getDraftHandler.HandleAsync(
                     new GetDraftQuery(RpcParams.GetString(parameters, "workspacePath")),
                     cancellationToken));
-
-            case "draft.replace":
-            {
-                var command = new ReplaceDraftCommand(
-                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    InputFilePath: RpcParams.GetString(parameters, "inputFilePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "draft") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
-                    Source: "gui");
-                return RpcParams.Box(await replaceDraftHandler.HandleAsync(command, cancellationToken));
-            }
 
             case "draft.mutate":
             {
@@ -158,29 +141,6 @@ public sealed class DraftRpcController(
                 var presetId = RpcParams.GetString(parameters, "presetId");
                 if (string.IsNullOrWhiteSpace(presetId)) return RpcParams.MissingParam("presetId");
                 return RpcParams.Box(await deletePresetHandler.HandleAsync(new DeletePresetCommand(presetId), cancellationToken));
-            }
-
-            case "preset.import":
-            {
-                var filePath = RpcParams.GetString(parameters, "filePath");
-                if (string.IsNullOrWhiteSpace(filePath)) return RpcParams.MissingParam("filePath");
-                return RpcParams.Box(await importPresetHandler.HandleAsync(new ImportPresetCommand(filePath), cancellationToken));
-            }
-
-            case "preset.export":
-            {
-                var outputFilePath = RpcParams.GetString(parameters, "outputFilePath");
-                if (string.IsNullOrWhiteSpace(outputFilePath)) return RpcParams.MissingParam("outputFilePath");
-                var command = new ExportPresetCommand(
-                    OutputFilePath: outputFilePath,
-                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    ComponentId: RpcParams.GetString(parameters, "componentId"),
-                    InputFilePath: RpcParams.GetString(parameters, "inputFilePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "preset"),
-                    Name: RpcParams.GetString(parameters, "name"),
-                    Description: RpcParams.GetString(parameters, "description"),
-                    SaveToLibrary: RpcParams.GetBool(parameters, "saveToLibrary"));
-                return RpcParams.Box(await exportPresetHandler.HandleAsync(command, cancellationToken));
             }
 
             case "preset.apply":

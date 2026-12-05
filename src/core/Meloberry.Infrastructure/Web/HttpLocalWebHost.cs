@@ -32,7 +32,7 @@ public sealed class HttpLocalWebHost(
         {
             return new Error(
                 "Layout.InvalidTargetType",
-                $"Invalid target '{rawTarget}'. Use 'article-text', 'callout', 'table', 'image', 'diagram-explore', 'reveal', 'mcq-question', 'mcq-options', 'fill-blank', 'assertion-reason', 'spot-error', 'diff', 'mechanism', 'relabel', 'classify', 'match', 'numeric', 'case', 'flashcard' (or legacy 'article', 'mcq').",
+                $"Invalid target '{rawTarget}'. Use one of the 19 content specs ('text', 'image', 'callout', 'table', 'diagram-explore', 'reveal', 'link', 'mcq', 'flashcard', 'fill-blank', 'assertion-reason', 'spot-error', 'diff', 'mechanism', 'relabel', 'classify', 'match', 'numeric', 'case') or base profiles ('article', 'mcq', 'flashcard').",
                 ErrorType.Validation);
         }
 
@@ -172,7 +172,7 @@ public sealed class HttpLocalWebHost(
                         {
                             using var scope = scopeFactory.CreateScope();
                             var handler = scope.ServiceProvider.GetRequiredService<GetLayoutBoundsHandler>();
-                            var res = await handler.HandleAsync(new GetLayoutBoundsQuery(null), linkedCts.Token);
+                            var res = await handler.HandleAsync(new GetLayoutBoundsQuery(null, IncludeAllSpecs: true), linkedCts.Token);
                             if (!res.IsSuccess)
                             {
                                 await TryWriteJsonAsync(ctx.Response, 400, res.Error, linkedCts.Token);
@@ -517,7 +517,7 @@ public sealed class HttpLocalWebHost(
         }
 
         if (targetsToReset.Count == 0)
-            targetsToReset.AddRange(LayoutBoundsCatalog.SupportedTargets);
+            targetsToReset.AddRange(LayoutBoundsCatalog.AllValidTargets);
 
         var preErrors = new List<string>();
         if (keysToReset is not null)
@@ -738,67 +738,25 @@ public sealed class HttpLocalWebHost(
 
     private static bool TryResolveComponentTarget(string rawTarget, out string initialComponent, out string defaultProfile)
     {
-        switch (rawTarget.Trim().ToLowerInvariant())
+        var normalized = rawTarget.Trim().ToLowerInvariant();
+        if (LayoutBoundsCatalog.AllSpecTargets.Contains(normalized, StringComparer.OrdinalIgnoreCase))
         {
-            case "article-text":
+            initialComponent = normalized;
+            defaultProfile = normalized;
+            return true;
+        }
+
+        switch (normalized)
+        {
             case "article":
-            case "diagram-explore":
-            case "reveal":
-                initialComponent = "article-text";
-                defaultProfile = "article";
-                return true;
-            case "callout":
-                initialComponent = "callout";
-                defaultProfile = "article";
-                return true;
-            case "table":
-                initialComponent = "table";
-                defaultProfile = "article";
-                return true;
-            case "image":
-                initialComponent = "image";
-                defaultProfile = "article";
+            case "article-text":
+                initialComponent = "text";
+                defaultProfile = "text";
                 return true;
             case "mcq-question":
-            case "mcq":
-            case "classify":
-            case "match":
-            case "numeric":
-            case "case":
-                initialComponent = "mcq-question";
-                defaultProfile = "mcq";
-                return true;
             case "mcq-options":
-                initialComponent = "mcq-options";
+                initialComponent = "mcq";
                 defaultProfile = "mcq";
-                return true;
-            case "fill-blank":
-                initialComponent = "fill-blank";
-                defaultProfile = "mcq";
-                return true;
-            case "assertion-reason":
-                initialComponent = "assertion-reason";
-                defaultProfile = "mcq";
-                return true;
-            case "spot-error":
-                initialComponent = "spot-error";
-                defaultProfile = "mcq";
-                return true;
-            case "diff":
-                initialComponent = "diff";
-                defaultProfile = "mcq";
-                return true;
-            case "mechanism":
-                initialComponent = "mechanism";
-                defaultProfile = "mcq";
-                return true;
-            case "relabel":
-                initialComponent = "relabel";
-                defaultProfile = "mcq";
-                return true;
-            case "flashcard":
-                initialComponent = "flashcard";
-                defaultProfile = "flashcard";
                 return true;
             default:
                 initialComponent = string.Empty;

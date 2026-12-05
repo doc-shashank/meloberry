@@ -255,11 +255,11 @@ public sealed class LayoutCliCommand : CliCommand
     public LayoutCliCommand()
         : base(new CommandDescriptor(
             Verb: "layout",
-            Usage: "layout <get [mcq|flashcard|article] | set <mcq|flashcard|article> <prop> <val> | reset [mcq|flashcard|article] [prop...] | edit [target] [--no-wait]>",
-            Description: "Reads layout bounds, updates or resets global profile properties, or launches the local GUI layout editor.",
+            Usage: "layout <get [target] | set <target> <prop> <val> | reset [target] [prop...] | edit [target] [--no-wait]>",
+            Description: "Reads layout bounds, updates or resets base ('article', 'mcq', 'flashcard') or per-spec (19 content specs) profile properties, or launches the local GUI layout editor.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
-            Prerequisites: "Global layout profiles persist in <app-data>/app_settings.db. 'themeMode' and 'slideTransitionMs' are deck-global only and synchronize across all three profiles ('article', 'mcq', 'flashcard').",
+            Prerequisites: "Global layout profiles persist in <app-data>/app_settings.db. Tier-1 base profiles ('article', 'mcq', 'flashcard') provide defaults inherited by Tier-2 per-spec profiles ('text'..'case'). 'themeMode' and 'slideTransitionMs' are deck-global.",
             OptionsHelp:
             [
                 "--no-wait   Exit immediately after printing the local GUI editor URL (used with 'layout edit')."
@@ -323,7 +323,7 @@ public sealed class LayoutCliCommand : CliCommand
             {
                 if (context.PositionalArgs.Count == 1)
                 {
-                    var targets = Meloberry.Domain.Layouts.LayoutBoundsCatalog.SupportedTargets;
+                    var targets = Meloberry.Domain.Layouts.LayoutBoundsCatalog.AllValidTargets;
                     var resetTargets = new List<string>(targets.Count);
                     foreach (var target in targets)
                     {
@@ -360,7 +360,7 @@ public sealed class LayoutCliCommand : CliCommand
                 if (context.PositionalArgs.Count > 2)
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout edit [target] [--no-wait]", context.GlobalOptions.Json);
 
-                var targetType = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : "article-text";
+                var targetType = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : "text";
                 return await previewHost.ServeLayoutEditorAsync(targetType, context.Console, context.HasFlag("no-wait"), context.GlobalOptions.Json, silent: context.GlobalOptions.Quiet, context.CancellationToken);
             }
 

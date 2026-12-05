@@ -22,13 +22,30 @@ public sealed class SqliteLayoutRepository(MeloberryStorageOptions options) : IL
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT TargetType, PropertiesJson FROM LayoutProfiles;";
 
+        var rawRows = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             var targetType = reader.GetString(0);
             var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(1));
             if (dict is not null && LayoutBoundsCatalog.IsValidTargetType(targetType))
-                profiles[targetType.ToLowerInvariant()] = LayoutProfile.Rehydrate(targetType, dict);
+                rawRows[targetType.ToLowerInvariant()] = dict;
+        }
+
+        // First rehydrate Tier 1 base profiles, then Tier 2 per-spec profiles inheriting from their base.
+        foreach (var baseTarget in LayoutBoundsCatalog.SupportedTargets)
+        {
+            if (rawRows.TryGetValue(baseTarget, out var dict))
+                profiles[baseTarget] = LayoutProfile.Rehydrate(baseTarget, dict);
+        }
+
+        foreach (var (targetType, dict) in rawRows)
+        {
+            if (LayoutBoundsCatalog.IsBaseProfileTarget(targetType))
+                continue;
+            var baseTarget = LayoutBoundsCatalog.GetBaseProfileForTarget(targetType);
+            profiles.TryGetValue(baseTarget, out var baseProfile);
+            profiles[targetType] = LayoutProfile.Rehydrate(targetType, dict, baseProfile);
         }
         return profiles;
     }

@@ -24,7 +24,6 @@ public sealed record ActivateWorkspaceResponse(
     string WorkspacePath,
     WorkspaceDraftSnapshot Draft,
     string? AgentsMdPath,
-    string? ControlBatPath,
     bool CliResolved,
     string? CliPath);
 
@@ -154,7 +153,6 @@ public sealed class ActivateWorkspaceHandler(
             WorkspacePath: fullWs,
             Draft: snapshot,
             AgentsMdPath: writtenAgentsPath,
-            ControlBatPath: null,
             CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
             CliPath: resolvedCli);
     }

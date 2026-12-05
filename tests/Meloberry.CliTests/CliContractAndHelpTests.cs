@@ -105,6 +105,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("prime")]
     [InlineData("spec")]
     [InlineData("draft")]
+    [InlineData("pdf")]
     [InlineData("preset")]
     [InlineData("apply")]
     [InlineData("patch")]
@@ -608,7 +609,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         var agentsOut = Path.Combine(_fx.WorkDir, "AGENTS.md");
         var primeC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "--topics", "mcq,link", "--container", "article", "--format", "agents-md", "--cli-prefix", ".\\mby-pc.bat mby", "-o", agentsOut, "--json"],
+            ["prime", "--topics", "mcq,link", "--container", "article", "--format", "agents-md", "--cli-prefix", ".\\custom-mby", "-o", agentsOut, "--json"],
             primeC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(primeC.StandardOutput))
         {
@@ -813,6 +814,24 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["prime", "--format", "agents-md", "--container", "invalid", "--json"], primeBadContainerC, _fx.AppDataDir));
         Assert.Contains("\"code\":\"Prime.InvalidContainer\"", primeBadContainerC.StandardError);
+    }
+
+    [Fact]
+    public async Task PdfCli_ValidatesSubcommandsAndMissingFilesInJson()
+    {
+        var missingArgsC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["pdf", "--json"], missingArgsC, _fx.AppDataDir));
+        Assert.Contains("\"success\":false", missingArgsC.StandardError);
+
+        var unknownSubC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["pdf", "bogus", "--json"], unknownSubC, _fx.AppDataDir));
+        Assert.Contains("\"success\":false", unknownSubC.StandardError);
+
+        var missingPdfC = new TestConsole();
+        var missingPdfPath = Path.Combine(_fx.TempRoot, "does_not_exist.pdf");
+        var missingPdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "ingest", missingPdfPath, "--json"], missingPdfC, _fx.AppDataDir);
+        Assert.NotEqual(ExitCodes.Success, missingPdfExit);
+        Assert.Contains("\"success\":false", missingPdfC.StandardError);
     }
 
     private sealed class ThrowingTestCommand() : CliCommand(new CommandDescriptor("boom", "boom", "Test throwing command", typeof(ThrowingHandler)))

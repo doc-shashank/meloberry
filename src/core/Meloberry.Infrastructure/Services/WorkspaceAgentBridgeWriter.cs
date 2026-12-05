@@ -66,7 +66,7 @@ public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOp
         return null;
     }
 
-    public Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(
+    public Task<Result<WorkspaceAgentBridgeWriteResult>> ResolveCliBridgeAsync(
         string workspaceDirectory,
         CancellationToken cancellationToken = default)
     {
@@ -88,7 +88,6 @@ public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOp
         var resolvedCli = ResolveCliExecutablePath();
         return Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(
             new WorkspaceAgentBridgeWriteResult(
-                ControlBatPath: null,
                 CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
                 CliPath: resolvedCli)));
     }

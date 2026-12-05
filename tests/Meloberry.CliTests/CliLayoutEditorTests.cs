@@ -311,4 +311,57 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
             Assert.Equal(ExitCodes.Success, await serverTask);
         }
     }
+
+    [Fact]
+    public async Task CliLayout_And_HttpApi_SupportAll19ContentSpecs()
+    {
+        var specsAndProps = new (string Spec, string Prop, string Val)[]
+        {
+            ("diagram-explore", "hotspotPinSizePx", "32"),
+            ("reveal", "revealStepGapPx", "20"),
+            ("link", "linkCardMaxWidthPx", "620"),
+            ("fill-blank", "blankInputMinWidthPx", "150"),
+            ("classify", "bucketColumns", "3"),
+            ("match", "matchGapPx", "16"),
+            ("numeric", "numericInputWidthPx", "220"),
+            ("case", "caseStemMaxHeightPx", "420")
+        };
+
+        foreach (var (spec, prop, val) in specsAndProps)
+        {
+            var setC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "set", spec, prop, val, "--json"], setC, _appDataDir));
+            var getC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "get", spec, "--json"], getC, _appDataDir));
+            using var doc = JsonDocument.Parse(getC.StandardOutput);
+            var props = doc.RootElement.GetProperty("data").GetProperty("properties").EnumerateArray().ToList();
+            Assert.Contains(props, p => p.GetProperty("property").GetString() == prop && p.GetProperty("currentValue").GetString() == val);
+        }
+
+        using var provider = CliApplicationRunner.BuildServiceProvider(_appDataDir);
+        var host = provider.GetRequiredService<ILocalPreviewHost>();
+        var console = new ObservableConsole();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var serverTask = host.ServeLayoutEditorAsync("diagram-explore", console, noWait: false, json: false, silent: false, cts.Token);
+        try
+        {
+            var firstLine = await console.WaitForFirstLineAsync(TimeSpan.FromSeconds(5));
+            var urlMatch = Regex.Match(firstLine, @"http://[^\s]+/");
+            Assert.True(urlMatch.Success, $"Could not parse editor URL from: {firstLine}");
+
+            using var http = new HttpClient { BaseAddress = new Uri(urlMatch.Value) };
+            var apiJson = await http.GetStringAsync("/api/layout");
+            using var apiDoc = JsonDocument.Parse(apiJson);
+            Assert.Equal("diagram-explore", apiDoc.RootElement.GetProperty("initialComponent").GetString());
+            var profiles = apiDoc.RootElement.GetProperty("profiles");
+            foreach (var spec in new[] { "text", "image", "callout", "table", "diagram-explore", "reveal", "link", "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "classify", "match", "numeric", "case" })
+                Assert.True(profiles.TryGetProperty(spec, out _), $"Missing profile '{spec}' in /api/layout.");
+        }
+        finally
+        {
+            cts.Cancel();
+            Assert.Equal(ExitCodes.Success, await serverTask);
+        }
+    }
 }

@@ -223,7 +223,7 @@ internal static class BlockSpecs
 .mby-diagram-title { font-size: 15px; font-weight: 800; color: var(--text); }
 .mby-diagram-stage { position: relative; display: block; width: fit-content; max-width: 100%; margin: 0 auto; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
 .mby-diagram-img { display: block; max-width: 100%; max-height: var(--image-max-height, 360px); width: auto; height: auto; }
-.mby-diagram-hotspot { position: absolute; box-sizing: border-box; border-radius: 8px; border: 2px solid var(--select); background: rgba(157, 23, 77, 0.14); color: var(--text); cursor: pointer; padding: 0; transition: transform 140ms ease, background 140ms ease, box-shadow 140ms ease; }
+.mby-diagram-hotspot { position: absolute; box-sizing: border-box; min-width: var(--hotspot-pin-size, 26px); min-height: var(--hotspot-pin-size, 26px); border-radius: 8px; border: 2px solid var(--select); background: rgba(157, 23, 77, 0.14); color: var(--text); cursor: pointer; padding: 0; transition: transform 140ms ease, background 140ms ease, box-shadow 140ms ease; }
 .mby-diagram-hotspot:hover, .mby-diagram-hotspot.active { background: rgba(157, 23, 77, 0.28); box-shadow: 0 0 0 3px var(--select-soft); transform: scale(1.02); }
 .mby-diagram-pin { position: absolute; top: 3px; left: 3px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--select); color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
 .mby-diagram-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -349,7 +349,7 @@ internal static class BlockSpecs
 .mby-reveal-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .mby-reveal-title { font-size: 15px; font-weight: 800; color: var(--text); }
 .mby-reveal-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.mby-reveal-steps { display: flex; flex-direction: column; gap: 8px; }
+.mby-reveal-steps { display: flex; flex-direction: column; gap: var(--reveal-step-gap, 8px); }
 .mby-reveal-step { border-radius: 12px; border: 1px solid var(--border); background: var(--surface); padding: 11px 14px; transition: border-color 140ms ease, opacity 140ms ease; }
 .mby-reveal-step.is-locked { opacity: 0.55; border-style: dashed; }
 .mby-reveal-step.is-next { opacity: 1; border-color: var(--select); background: var(--select-soft); }

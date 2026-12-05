@@ -3,7 +3,6 @@ using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Common;
 using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Application.UseCases.Json;
 using Meloberry.Application.UseCases.Quizzes;
 using Meloberry.Domain.Common;
 
@@ -11,17 +10,7 @@ namespace Meloberry.Gui.Bridge.Controllers;
 
 public sealed class WorkspaceRpcController(
     ListWorkspacesHandler listWorkspacesHandler,
-    InspectEntityHandler inspectEntityHandler,
-    ApplySpecHandler applySpecHandler,
-    PatchEntityHandler patchEntityHandler,
-    CloneEntityHandler cloneEntityHandler,
-    DeleteEntityHandler deleteEntityHandler,
-    LintHandler lintHandler,
-    ListAssetsHandler listAssetsHandler,
     AddAssetHandler addAssetHandler,
-    PruneAssetsHandler pruneAssetsHandler,
-    ScaffoldHandler scaffoldHandler,
-    BatchOperationsHandler batchOperationsHandler,
     GetSchemaHandler getSchemaHandler,
     GetPrimeGuideHandler getPrimeGuideHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
@@ -32,21 +21,10 @@ public sealed class WorkspaceRpcController(
     [
         "workspace.list",
         "workspace.discoverWebApps",
-        "workspace.get",
-        "workspace.apply",
-        "workspace.patch",
-        "workspace.clone",
-        "workspace.delete",
-        "workspace.check",
-        "workspace.assets.list",
         "workspace.assets.add",
-        "workspace.assets.prune",
-        "workspace.scaffold",
-        "workspace.batch",
         "spec.get",
         "prime.generate",
         "workspace.agents.read",
-        "workspace.directory.get",
         "workspace.directory.set"
     ];
 
@@ -68,102 +46,6 @@ public sealed class WorkspaceRpcController(
                 return RpcParams.Box(await listWorkspacesHandler.DiscoverWebAppsAsync(dir, cancellationToken));
             }
 
-            case "workspace.get":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-
-                var rawView = RpcParams.GetString(parameters, "view") ?? "outline";
-                var view = rawView.Trim().ToLowerInvariant() switch
-                {
-                    "full" => InspectViewMode.Full,
-                    "ids" => InspectViewMode.Ids,
-                    "spec" => InspectViewMode.Spec,
-                    "markdown" or "md" => InspectViewMode.Markdown,
-                    _ => InspectViewMode.Outline
-                };
-
-                var query = new InspectEntityQuery(address, view, RpcParams.GetString(parameters, "outputDirectory"));
-                return RpcParams.Box(await inspectEntityHandler.HandleAsync(query, cancellationToken));
-            }
-
-            case "workspace.apply":
-            {
-                var command = new ApplySpecCommand(
-                    TargetAddress: RpcParams.GetString(parameters, "targetAddress"),
-                    JsonFilePath: RpcParams.GetString(parameters, "filePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "spec") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"),
-                    WorkingDirectory: RpcParams.GetString(parameters, "workingDirectory"),
-                    DryRun: RpcParams.GetBool(parameters, "dryRun"),
-                    BuildOutDir: RpcParams.GetString(parameters, "buildOutDir"),
-                    ExportSpec: RpcParams.GetString(parameters, "exportSpec"),
-                    Quiet: RpcParams.GetBool(parameters, "quiet"),
-                    Verbose: RpcParams.GetBool(parameters, "verbose"),
-                    VerifyWeb: RpcParams.GetBool(parameters, "verifyWeb"),
-                    StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
-                    AssetBaseDirectoryOverride: RpcParams.GetString(parameters, "assetBaseDirectory"),
-                    InsertAtIndex: RpcParams.GetNullableInt(parameters, "insertAtIndex"),
-                    IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal"));
-                return RpcParams.Box(await applySpecHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.patch":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-
-                var command = new PatchEntityCommand(
-                    Address: address,
-                    JsonFilePath: RpcParams.GetString(parameters, "filePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "patch") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"),
-                    SetPairs: RpcParams.GetStringList(parameters, "set"),
-                    MoveSpec: RpcParams.GetString(parameters, "move"),
-                    AssetBaseDirectoryOverride: RpcParams.GetString(parameters, "assetBaseDirectory"),
-                    MoveToTargetAddress: RpcParams.GetString(parameters, "moveTo"),
-                    MoveToIndex: RpcParams.GetNullableInt(parameters, "moveToIndex"),
-                    ExactOrderIds: RpcParams.GetStringList(parameters, "exactOrder"),
-                    IsMarkdown: RpcParams.GetBool(parameters, "isMarkdown"),
-                    MarkdownSubtype: RpcParams.GetString(parameters, "markdownSubtype"),
-                    AttachedImagePath: RpcParams.GetString(parameters, "attachedImagePath"));
-                return RpcParams.Box(await patchEntityHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.clone":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-
-                var command = new CloneEntityCommand(
-                    Address: address,
-                    TargetContainerAddress: RpcParams.GetString(parameters, "targetContainerAddress") ?? RpcParams.GetString(parameters, "to"),
-                    InsertAtIndex: RpcParams.GetNullableInt(parameters, "insertAtIndex") ?? RpcParams.GetNullableInt(parameters, "at"),
-                    NewRef: RpcParams.GetString(parameters, "newRef") ?? RpcParams.GetString(parameters, "ref"));
-                return RpcParams.Box(await cloneEntityHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.delete":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-                return RpcParams.Box(await deleteEntityHandler.HandleAsync(new DeleteEntityCommand(address), cancellationToken));
-            }
-
-            case "workspace.check":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-                var command = new LintCommand(address, RpcParams.GetBool(parameters, "quiet"), RpcParams.GetBool(parameters, "verbose"));
-                return RpcParams.Box(await lintHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.assets.list":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-                return RpcParams.Box(await listAssetsHandler.HandleAsync(new ListAssetsQuery(address), cancellationToken));
-            }
-
             case "workspace.assets.add":
             {
                 var sourceFile = RpcParams.GetString(parameters, "sourceFilePath");
@@ -174,36 +56,6 @@ public sealed class WorkspaceRpcController(
                     TargetDirectory: RpcParams.GetString(parameters, "targetDirectory"),
                     Kind: RpcParams.GetString(parameters, "kind") ?? "auto");
                 return RpcParams.Box(await addAssetHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.assets.prune":
-            {
-                var address = RpcParams.GetString(parameters, "address");
-                if (string.IsNullOrWhiteSpace(address)) return RpcParams.MissingParam("address");
-                var command = new PruneAssetsCommand(address, RpcParams.GetBool(parameters, "dryRun"));
-                return RpcParams.Box(await pruneAssetsHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.scaffold":
-            {
-                var command = new ScaffoldCommand(
-                    InputFilePath: RpcParams.GetString(parameters, "inputFilePath") ?? RpcParams.GetString(parameters, "filePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "blueprint") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"),
-                    Format: RpcParams.GetString(parameters, "format") ?? "md",
-                    OutputPath: RpcParams.GetString(parameters, "outputPath"),
-                    Apply: RpcParams.GetBool(parameters, "apply"),
-                    AllowPlaceholders: RpcParams.GetBool(parameters, "allowPlaceholders"),
-                    ApplyWorkingDirectory: RpcParams.GetString(parameters, "applyWorkingDirectory"),
-                    BaseDirectoryOverride: RpcParams.GetString(parameters, "baseDirectory"));
-                return RpcParams.Box(await scaffoldHandler.HandleAsync(command, cancellationToken));
-            }
-
-            case "workspace.batch":
-            {
-                var command = new BatchOperationsCommand(
-                    JsonFilePath: RpcParams.GetString(parameters, "filePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "operations") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"));
-                return RpcParams.Box(await batchOperationsHandler.HandleAsync(command, cancellationToken));
             }
 
             case "spec.get":
@@ -297,9 +149,6 @@ public sealed class WorkspaceRpcController(
                     content = fallback.Value.Guide
                 });
             }
-
-            case "workspace.directory.get":
-                return Result<object?>.Success(new { directory = activeWorkspaceDirectory.ActiveDirectory });
 
             case "workspace.directory.set":
             {
