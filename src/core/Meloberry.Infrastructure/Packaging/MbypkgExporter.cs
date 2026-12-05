@@ -204,13 +204,15 @@ public sealed class MbypkgExporter(
                 foreach (var (target, importedProfile) in validatedProfileMap)
                     existingProfiles[target] = importedProfile;
 
-                // Synchronize deck-global keys consistently across all 3 profiles using the canonical resolver
+                // Synchronize deck-global keys consistently across base + imported profiles using the canonical resolver
                 var resolvedTheme = LayoutBoundsCatalog.ResolveDeckGlobalValue(validatedProfileMap, "themeMode", "berry");
                 var resolvedSlideMs = LayoutBoundsCatalog.ResolveDeckGlobalValue(validatedProfileMap, "slideTransitionMs", "380");
-                foreach (var target in LayoutBoundsCatalog.SupportedTargets)
+                foreach (var target in LayoutBoundsCatalog.AllValidTargets)
                 {
+                    bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(target);
                     if (!existingProfiles.TryGetValue(target, out var p))
                     {
+                        if (!isBase) continue;
                         p = LayoutProfile.CreateDefault(target).Value;
                         existingProfiles[target] = p;
                     }

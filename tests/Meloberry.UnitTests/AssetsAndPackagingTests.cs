@@ -1,18 +1,296 @@
-using System.IO.Compression;
-using System.Text;
-using System.Text.Json;
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Common;
 using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Application.UseCases.Json;
 using Meloberry.Application.UseCases.Packaging;
 using Meloberry.Application.UseCases.Quizzes;
+using Meloberry.Domain.Common;
 using Meloberry.Domain.Sessions;
+using Meloberry.Infrastructure.Services;
 using Meloberry.TestSupport;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text;
 using Xunit;
 
 namespace Meloberry.UnitTests;
+
+public sealed class AssetMarkdownTests : IDisposable
+{
+    private readonly WorkspaceTestFixture _fx = new("mby_asset_md");
+
+    public void Dispose() => _fx.Dispose();
+
+    [Fact]
+    public async Task AddAsset_MarkdownAndAuto_Deduplicates_RejectsEmptyOrBinary_AndRollsBackStagedFile()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var addAsset = scope.ServiceProvider.GetRequiredService<AddAssetHandler>();
+        var batch = scope.ServiceProvider.GetRequiredService<BatchOperationsHandler>();
+
+        var srcDir = _fx.SubDir("md_src");
+        var stageDir = _fx.SubDir("md_stage");
+
+        var noteFile = Path.Combine(srcDir, "chapter1.md");
+        await File.WriteAllTextAsync(noteFile, "# Chapter 1\n\nDetailed study notes.");
+
+        // 1. Explicit --kind markdown stages into notes/<stem>_<hash8>.md and deduplicates
+        var first = await addAsset.HandleAsync(new AddAssetCommand(null, noteFile, stageDir, Kind: "markdown"));
+        Assert.True(first.IsSuccess, first.Error?.Description);
+        Assert.False(first.Value.AlreadyExisted);
+        Assert.StartsWith("notes/chapter1_", first.Value.RelativeAssetPath);
+        Assert.EndsWith(".md", first.Value.RelativeAssetPath);
+        Assert.True(File.Exists(first.Value.FullPath));
+
+        var second = await addAsset.HandleAsync(new AddAssetCommand(null, noteFile, stageDir, Kind: "auto"));
+        Assert.True(second.IsSuccess, second.Error?.Description);
+        Assert.True(second.Value.AlreadyExisted);
+        Assert.Equal(first.Value.RelativeAssetPath, second.Value.RelativeAssetPath);
+
+        // 2. Reject 0-byte markdown file
+        var emptyMd = Path.Combine(srcDir, "empty.md");
+        await File.WriteAllTextAsync(emptyMd, string.Empty);
+        var emptyRes = await addAsset.HandleAsync(new AddAssetCommand(null, emptyMd, stageDir, Kind: "markdown"));
+        Assert.False(emptyRes.IsSuccess);
+        Assert.Equal("File.Empty", emptyRes.Error!.Code);
+
+        // 3. Reject binary file disguised as .md
+        var binMd = Path.Combine(srcDir, "corrupt.md");
+        await File.WriteAllBytesAsync(binMd, [0x00, 0xFF, 0xFE, 0x00, 0x89]);
+        var binRes = await addAsset.HandleAsync(new AddAssetCommand(null, binMd, stageDir, Kind: "markdown"));
+        Assert.False(binRes.IsSuccess);
+        Assert.Equal("File.InvalidMarkdown", binRes.Error!.Code);
+
+        // 4. Reject default --kind image on .md file (preserves existing behavior)
+        var defaultKindRes = await addAsset.HandleAsync(new AddAssetCommand(null, noteFile, stageDir));
+        Assert.False(defaultKindRes.IsSuccess);
+        Assert.Equal("File.InvalidImage", defaultKindRes.Error!.Code);
+
+        // 5. Rollback deletes newly staged markdown file
+        var rollbackNote = Path.Combine(srcDir, "rollback_me.md");
+        await File.WriteAllTextAsync(rollbackNote, "# Rollback Test");
+        var rollbackStageDir = _fx.SubDir("rollback_stage");
+
+        var failBatch = $$"""
+        [
+          { "op": "asset-add", "dir": {{System.Text.Json.JsonSerializer.Serialize(rollbackStageDir)}}, "file": {{System.Text.Json.JsonSerializer.Serialize(rollbackNote)}}, "kind": "markdown" },
+          { "op": "check", "addr": "Session_99999999_000000_000" }
+        ]
+        """;
+        var batchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: failBatch));
+        Assert.False(batchRes.IsSuccess);
+
+        var notesDir = Path.Combine(rollbackStageDir, "notes");
+        if (Directory.Exists(notesDir))
+            Assert.Empty(Directory.GetFiles(notesDir, "rollback_me_*.md"));
+    }
+
+    [Fact]
+    public async Task DiscoverWebApps_SingleBundleDirectory_CountsAnalysisReportsAndExcludesVerifyLatestJson()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
+
+        var singleBundle = _fx.SubDir("single_webapp_bundle");
+        await File.WriteAllTextAsync(Path.Combine(singleBundle, "index.html"), "<html></html>");
+        await File.WriteAllTextAsync(Path.Combine(singleBundle, "app.js"), "console.log('ok');");
+
+        var reportsDir = Path.Combine(singleBundle, "reports");
+        Directory.CreateDirectory(reportsDir);
+
+        await File.WriteAllTextAsync(Path.Combine(reportsDir, "verify.latest.json"), """{"passed":true}""");
+        await File.WriteAllTextAsync(Path.Combine(reportsDir, "run1.analysis.json"), """
+        {
+          "schemaVersion": "1.0",
+          "workspaceId": "Session_20261129_100000_000",
+          "title": "Single Bundle",
+          "startedAtUtc": "2026-11-29T09:00:00Z",
+          "completedAtUtc": "2026-11-29T09:05:00Z",
+          "totalDurationMs": 1000,
+          "summary": { "totalSlides": 1, "mcqTotal": 0, "mcqCorrectFirstTry": 0, "mcqCorrectFinal": 0, "mcqAccuracyPercent": 0, "flashcardTotal": 0, "flashcardKnown": 0, "flashcardNeedsReview": 0, "articleSlidesViewed": 1 },
+          "slides": [],
+          "weakItemIds": []
+        }
+        """);
+
+        var discovered = await list.DiscoverWebAppsAsync(singleBundle);
+        Assert.True(discovered.IsSuccess, discovered.Error?.Description);
+        var item = Assert.Single(discovered.Value);
+        Assert.Equal(Path.GetFullPath(singleBundle), Path.GetFullPath(item.Path));
+        Assert.Equal(1, item.ReportCount);
+        Assert.Equal("2026-11-29T09:05:00Z", item.LatestCompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task DiscoverWebApps_CountsRootAndReportsAnalysisFiles_AndIgnoresMalformedReports()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
+
+        var bundleDir = _fx.SubDir("root_and_reports_bundle");
+        await File.WriteAllTextAsync(Path.Combine(bundleDir, "index.html"), "<html></html>");
+        await File.WriteAllTextAsync(Path.Combine(bundleDir, "app.js"), "console.log('ok');");
+
+        // Valid root-level analysis report
+        await File.WriteAllTextAsync(Path.Combine(bundleDir, "root_run.analysis.json"), """
+        {
+          "schemaVersion": "1.0",
+          "workspaceId": "Session_20261129_100000_000",
+          "title": "Bundle",
+          "startedAtUtc": "2026-11-29T08:00:00Z",
+          "completedAtUtc": "2026-11-29T08:05:00Z",
+          "totalDurationMs": 1000,
+          "summary": { "totalSlides": 1, "mcqTotal": 1, "mcqCorrectFirstTry": 1, "mcqCorrectFinal": 1, "mcqAccuracyPercent": 100, "flashcardTotal": 0, "flashcardKnown": 0, "flashcardNeedsReview": 0, "articleSlidesViewed": 0 },
+          "slides": [],
+          "weakItemIds": []
+        }
+        """);
+
+        // Malformed root-level analysis file must be ignored rather than inflating reportCount
+        await File.WriteAllTextAsync(Path.Combine(bundleDir, "corrupt.analysis.json"), "{bad json");
+
+        var reportsDir = Path.Combine(bundleDir, "reports");
+        Directory.CreateDirectory(reportsDir);
+        await File.WriteAllTextAsync(Path.Combine(reportsDir, "sub_run.analysis.json"), """
+        {
+          "schemaVersion": "1.0",
+          "workspaceId": "Session_20261129_100000_000",
+          "title": "Bundle",
+          "startedAtUtc": "2026-11-29T10:00:00Z",
+          "completedAtUtc": "2026-11-29T10:15:00Z",
+          "totalDurationMs": 1500,
+          "summary": { "totalSlides": 1, "mcqTotal": 1, "mcqCorrectFirstTry": 1, "mcqCorrectFinal": 1, "mcqAccuracyPercent": 100, "flashcardTotal": 0, "flashcardKnown": 0, "flashcardNeedsReview": 0, "articleSlidesViewed": 0 },
+          "slides": [],
+          "weakItemIds": []
+        }
+        """);
+
+        var discovered = await list.DiscoverWebAppsAsync(bundleDir);
+        Assert.True(discovered.IsSuccess, discovered.Error?.Description);
+        var item = Assert.Single(discovered.Value);
+        Assert.Equal(2, item.ReportCount);
+        Assert.Equal("2026-11-29T10:15:00Z", item.LatestCompletedAtUtc);
+    }
+}
+
+public sealed class FileContentInspectorTests : IDisposable
+{
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), $"mby_inspector_{Guid.NewGuid():N}");
+    private readonly FileContentInspector _inspector = new();
+
+    public FileContentInspectorTests() => Directory.CreateDirectory(_tempDir);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempDir))
+            Directory.Delete(_tempDir, recursive: true);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00 }, ".png")]
+    [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 }, ".jpg")]
+    [InlineData(new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 0x01, 0x00 }, ".gif")]
+    [InlineData(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 0, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P' }, ".webp")]
+    [InlineData(new byte[] { (byte)'B', (byte)'M', 0x20, 0x00 }, ".bmp")]
+    public async Task ResolveInputAsync_DetectsImagesByMagicBytes_WithoutFileExtension(byte[] headerBytes, string expectedExt)
+    {
+        var fileWithoutExt = Path.Combine(_tempDir, $"upload_{Guid.NewGuid():N}");
+        await File.WriteAllBytesAsync(fileWithoutExt, headerBytes);
+
+        var workspaceDir = Path.Combine(_tempDir, "ws");
+        var res = await _inspector.ResolveInputAsync(ContentInputMethod.Path, fileWithoutExt, workspaceDir);
+
+        Assert.True(res.IsSuccess);
+        Assert.Equal(ResolvedContentKind.Image, res.Value.Kind);
+        Assert.NotNull(res.Value.RelativeAssetPath);
+        Assert.EndsWith(expectedExt, res.Value.RelativeAssetPath, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(workspaceDir, res.Value.RelativeAssetPath)));
+    }
+
+    [Fact]
+    public async Task ResolveInputAsync_DetectsSvgAndUtf8MarkdownCorrectly()
+    {
+        var svgFile = Path.Combine(_tempDir, "vector_no_ext");
+        await File.WriteAllTextAsync(svgFile, "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"10\"/></svg>", Encoding.UTF8);
+
+        var mdFile = Path.Combine(_tempDir, "notes_no_ext");
+        await File.WriteAllTextAsync(mdFile, "# Heading\n\nSome **Markdown** text.", Encoding.UTF8);
+
+        var ws = Path.Combine(_tempDir, "ws2");
+        var svgRes = await _inspector.ResolveInputAsync(ContentInputMethod.Path, svgFile, ws);
+        var mdRes = await _inspector.ResolveInputAsync(ContentInputMethod.Path, mdFile, ws);
+
+        Assert.True(svgRes.IsSuccess);
+        Assert.Equal(ResolvedContentKind.Image, svgRes.Value.Kind);
+        Assert.EndsWith(".svg", svgRes.Value.RelativeAssetPath);
+
+        Assert.True(mdRes.IsSuccess);
+        Assert.Equal(ResolvedContentKind.Text, mdRes.Value.Kind);
+        Assert.Contains("**Markdown**", mdRes.Value.TextContent);
+    }
+
+    [Fact]
+    public async Task ResolveInputAsync_RejectsUnrecognizedBinaryFiles()
+    {
+        var binFile = Path.Combine(_tempDir, "random.dat");
+        await File.WriteAllBytesAsync(binFile, [0x00, 0xFF, 0xFE, 0x7F, 0x01, 0x00]);
+
+        var res = await _inspector.ResolveInputAsync(ContentInputMethod.Path, binFile, Path.Combine(_tempDir, "ws3"));
+        Assert.False(res.IsSuccess);
+        Assert.Equal(ErrorType.Validation, res.Error!.Type);
+        Assert.Equal("File.UnsupportedFormat", res.Error.Code);
+    }
+
+    [Fact]
+    public async Task StreamingCopyAndHeaderOnlyVerify_HandleLargeRasterAssets()
+    {
+        var largePng = Path.Combine(_tempDir, "large_diagram.png");
+        var payload = new byte[256 * 1024];
+        byte[] pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        pngSig.CopyTo(payload, 0);
+        for (int i = 8; i < payload.Length; i++)
+            payload[i] = (byte)(i & 0xFF);
+        await File.WriteAllBytesAsync(largePng, payload);
+
+        var ws = Path.Combine(_tempDir, "ws_large");
+        var resolved = await _inspector.ResolveInputAsync(ContentInputMethod.Path, largePng, ws, requireImageOnly: true);
+        Assert.True(resolved.IsSuccess);
+        Assert.Equal(ResolvedContentKind.Image, resolved.Value.Kind);
+        Assert.EndsWith(".png", resolved.Value.RelativeAssetPath);
+
+        var verify = await _inspector.VerifyStoredAssetAsync(ws, resolved.Value.RelativeAssetPath!);
+        Assert.True(verify.IsSuccess);
+    }
+
+    [Fact]
+    public async Task CopyAndVerifyImageAsync_IsIdempotent_ForAlreadyHashedFilename()
+    {
+        var srcPng = Path.Combine(_tempDir, "fig.png");
+        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03, 0x04];
+        await File.WriteAllBytesAsync(srcPng, pngBytes);
+
+        var ws1 = Path.Combine(_tempDir, "ws_idem_1");
+        var first = await _inspector.CopyAndVerifyImageAsync(srcPng, ws1);
+        Assert.True(first.IsSuccess);
+        Assert.StartsWith("assets/fig_", first.Value, StringComparison.Ordinal);
+        Assert.EndsWith(".png", first.Value, StringComparison.Ordinal);
+
+        var hashedFullPath = Path.Combine(ws1, first.Value.Replace('/', Path.DirectorySeparatorChar));
+        var secondSameWs = await _inspector.CopyAndVerifyImageAsync(hashedFullPath, ws1);
+        Assert.True(secondSameWs.IsSuccess);
+        Assert.Equal(first.Value, secondSameWs.Value);
+
+        var ws2 = Path.Combine(_tempDir, "ws_idem_2");
+        var secondOtherWs = await _inspector.CopyAndVerifyImageAsync(hashedFullPath, ws2);
+        Assert.True(secondOtherWs.IsSuccess);
+        Assert.Equal(first.Value, secondOtherWs.Value);
+    }
+}
 
 public sealed class PersistenceAndPackagingTests : IDisposable
 {

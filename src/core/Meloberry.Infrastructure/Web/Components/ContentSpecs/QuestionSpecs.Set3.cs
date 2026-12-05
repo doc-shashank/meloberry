@@ -29,7 +29,7 @@ internal static class QuestionSpecsSet3
   function buildMechanismCard(slide, ctx, onAnswered) {
     const m = ctx.metricById.get(slide.id), mech = slide.mechanism;
     const card = mk('div', 'mby-card', null, [createUpperTab('MECHANISM ARRANGEMENT')]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'mechanism'));
 
     if (!ctx.gradedStateMap.has(slide.id)) {
       const shuffled = MBY.helpers.deterministicShuffle(mech.steps || [], `${slide.id}:mech`, s => String(s.stepId));
@@ -320,7 +320,8 @@ internal static class QuestionSpecsSet3
     private const string ClassifyCss = """
 .mby-classify-wrap { display: flex; flex-direction: column; gap: 10px; }
 .mby-classify-pool { display: flex; flex-wrap: wrap; gap: 8px; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1.5px dashed var(--border); background: var(--bg); align-items: center; }
-.mby-classify-buckets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.mby-classify-buckets { display: grid; grid-template-columns: repeat(var(--bucket-columns, 2), minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 560px) { .mby-classify-buckets { grid-template-columns: 1fr; } }
 .mby-classify-bucket { display: flex; flex-direction: column; gap: 8px; min-height: 96px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--bg); cursor: pointer; }
 .mby-classify-bucket.target-ready { border-color: var(--select); background: var(--select-soft); }
 .mby-classify-bucket-title { font-size: 13px; font-weight: 800; color: var(--select); text-transform: uppercase; letter-spacing: 0.03em; }
@@ -336,7 +337,7 @@ internal static class QuestionSpecsSet3
 (function (MBY) {
   function buildClassifyCard(slide, ctx, onAnswered) {
     const cl = slide.classify;
-    const card = mk('div', 'mby-card', null, [createUpperTab('CLASSIFICATION')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    const card = mk('div', 'mby-card', null, [createUpperTab('CLASSIFICATION')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'classify'));
     const st = ctx.gradedStateMap.get(slide.id) || {
       placements: {},
       selectedItemId: null,
@@ -498,7 +499,7 @@ internal static class QuestionSpecsSet3
 
     private const string MatchCss = """
 .mby-match-wrap { display: flex; flex-direction: column; gap: 10px; }
-.mby-match-rows { display: flex; flex-direction: column; gap: 8px; }
+.mby-match-rows { display: flex; flex-direction: column; gap: var(--match-gap, 8px); }
 .mby-match-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: stretch; }
 @media (max-width: 560px) { .mby-match-row { grid-template-columns: 1fr; } }
 .mby-match-left { padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); font-weight: 650; font-size: 14px; display: flex; align-items: center; }
@@ -517,7 +518,7 @@ internal static class QuestionSpecsSet3
 (function (MBY) {
   function buildMatchCard(slide, ctx, onAnswered) {
     const mt = slide.match;
-    const card = mk('div', 'mby-card', null, [createUpperTab('MATCHING')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    const card = mk('div', 'mby-card', null, [createUpperTab('MATCHING')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'match'));
     const st = ctx.gradedStateMap.get(slide.id) || {
       assignments: {},
       selectedOptId: null,
@@ -700,7 +701,7 @@ internal static class QuestionSpecsSet3
     private const string CaseCss = """
 .mby-case-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 @media (min-width: 900px) { .mby-case-layout.has-split { grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.08fr); align-items: start; } }
-.mby-case-stem { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+.mby-case-stem { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); display: flex; flex-direction: column; gap: 8px; max-height: var(--case-stem-max-height, 320px); overflow-y: auto; }
 .mby-case-stem-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mby-case-stem-badge { align-self: flex-start; padding: 2px 9px; border-radius: 999px; background: var(--select-soft); color: var(--select); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
 .mby-case-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -719,7 +720,7 @@ internal static class QuestionSpecsSet3
     const cs = slide.caseGroup;
     const subQuestions = cs.questions || [];
     const card = mk('div', 'mby-card', null, [createUpperTab(cs.title ? 'CASE STUDY • ' + cs.title : 'CASE STUDY')]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'case'));
 
     const st = ctx.gradedStateMap.get(slide.id) || { activePartIdx: 0, checked: false, isCorrect: null };
     ctx.gradedStateMap.set(slide.id, st);

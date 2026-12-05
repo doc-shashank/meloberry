@@ -18,27 +18,56 @@ public sealed record LayoutPropertySpec(
 public static class LayoutBoundsCatalog
 {
     public static readonly IReadOnlyList<string> SupportedTargets = ["mcq", "flashcard", "article"];
+    public static readonly IReadOnlyList<string> BaseProfileTargets = SupportedTargets;
+    public static readonly IReadOnlyList<string> ArticleSpecTargets = ["text", "image", "callout", "table", "diagram-explore", "reveal", "link"];
+    public static readonly IReadOnlyList<string> QuizSpecTargets = ["mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "classify", "match", "numeric", "case"];
+    public static readonly IReadOnlyList<string> AllSpecTargets = [.. ArticleSpecTargets, .. QuizSpecTargets];
+    public static readonly IReadOnlyList<string> AllValidTargets = [.. SupportedTargets, .. ArticleSpecTargets, .. QuizSpecTargets.Where(t => !SupportedTargets.Contains(t, StringComparer.OrdinalIgnoreCase))];
     public static readonly IReadOnlyList<string> GlobalOnlyProperties = ["themeMode", "slideTransitionMs"];
+
+    private static readonly IReadOnlyList<string> ArticleAndSpecTargets = ["article", .. ArticleSpecTargets];
 
     private static readonly IReadOnlyList<LayoutPropertySpec> AllSpecs =
     [
-        new("cardMaxWidthPx", "Maximum card container width in pixels", LayoutPropertyType.Integer, 480, 1400, [], "840", SupportedTargets),
-        new("cardPaddingPx", "Inner card padding in pixels", LayoutPropertyType.Integer, 12, 64, [], "32", SupportedTargets),
-        new("promptFontSizePx", "Prompt / heading font size in pixels", LayoutPropertyType.Integer, 14, 42, [], "22", SupportedTargets),
-        new("bodyFontSizePx", "Body / option font size in pixels", LayoutPropertyType.Integer, 12, 28, [], "16", SupportedTargets),
-        new("imageMaxHeightPx", "Maximum rendered image height in pixels", LayoutPropertyType.Integer, 120, 800, [], "360", SupportedTargets),
-        new("slideTransitionMs", "Horizontal slide animation duration in milliseconds", LayoutPropertyType.Integer, 100, 1200, [], "380", SupportedTargets),
-        new("contentAlign", "Horizontal text and content alignment", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "left", SupportedTargets),
-        new("themeMode", "WebApp color theme", LayoutPropertyType.Enum, null, null, ["berry", "light", "dark", "paper"], "berry", SupportedTargets),
-        new("optionColumns", "Number of columns for MCQ options", LayoutPropertyType.Integer, 1, 2, [], "1", ["mcq"]),
-        new("optionGapPx", "Vertical/grid gap between MCQ options in pixels", LayoutPropertyType.Integer, 6, 32, [], "12", ["mcq"]),
+        new("cardMaxWidthPx", "Maximum card container width in pixels", LayoutPropertyType.Integer, 480, 1400, [], "840", AllValidTargets),
+        new("cardPaddingPx", "Inner card padding in pixels", LayoutPropertyType.Integer, 12, 64, [], "32", AllValidTargets),
+        new("promptFontSizePx", "Prompt / heading font size in pixels", LayoutPropertyType.Integer, 14, 42, [], "22", AllValidTargets),
+        new("bodyFontSizePx", "Body / option font size in pixels", LayoutPropertyType.Integer, 12, 28, [], "16", AllValidTargets),
+        new("imageMaxHeightPx", "Maximum rendered image height in pixels", LayoutPropertyType.Integer, 120, 800, [], "360", AllValidTargets),
+        new("slideTransitionMs", "Horizontal slide animation duration in milliseconds", LayoutPropertyType.Integer, 100, 1200, [], "380", AllValidTargets),
+        new("contentAlign", "Horizontal text and content alignment", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "left", AllValidTargets),
+        new("themeMode", "WebApp color theme", LayoutPropertyType.Enum, null, null, ["berry", "light", "dark", "paper"], "berry", AllValidTargets),
+        new("optionColumns", "Number of columns for MCQ options", LayoutPropertyType.Integer, 1, 2, [], "1", ["mcq", "assertion-reason"]),
+        new("optionGapPx", "Vertical/grid gap between MCQ options in pixels", LayoutPropertyType.Integer, 6, 32, [], "12", ["mcq", "assertion-reason"]),
         new("defaultTextPosition", "Default flashcard text vs image stacking", LayoutPropertyType.Enum, null, null, ["belowImage", "aboveImage"], "belowImage", ["flashcard"]),
         new("flipDurationMs", "Flashcard 3D flip animation duration in milliseconds", LayoutPropertyType.Integer, 150, 1000, [], "450", ["flashcard"]),
-        new("blockSpacingPx", "Vertical spacing between article blocks in pixels", LayoutPropertyType.Integer, 8, 48, [], "20", ["article"])
+        new("blockSpacingPx", "Vertical spacing between article blocks in pixels", LayoutPropertyType.Integer, 8, 48, [], "20", ArticleAndSpecTargets),
+        new("hotspotPinSizePx", "Hotspot pin diameter in pixels for diagram-explore", LayoutPropertyType.Integer, 16, 40, [], "26", ["diagram-explore"]),
+        new("revealStepGapPx", "Vertical gap between reveal steps in pixels", LayoutPropertyType.Integer, 6, 32, [], "14", ["reveal"]),
+        new("linkCardMaxWidthPx", "Maximum width of link popover cards in pixels", LayoutPropertyType.Integer, 320, 900, [], "560", ["link"]),
+        new("blankInputMinWidthPx", "Minimum width of fill-blank input fields in pixels", LayoutPropertyType.Integer, 72, 260, [], "120", ["fill-blank"]),
+        new("bucketColumns", "Number of bucket columns for classify questions", LayoutPropertyType.Integer, 1, 3, [], "2", ["classify"]),
+        new("matchGapPx", "Vertical gap between matching pairs in pixels", LayoutPropertyType.Integer, 6, 28, [], "12", ["match"]),
+        new("numericInputWidthPx", "Width of numeric answer input in pixels", LayoutPropertyType.Integer, 100, 360, [], "180", ["numeric"]),
+        new("caseStemMaxHeightPx", "Maximum scrollable height of case vignette stem in pixels", LayoutPropertyType.Integer, 160, 640, [], "320", ["case"])
     ];
 
-    public static bool IsValidTargetType(string targetType) =>
+    public static bool IsBaseProfileTarget(string targetType) =>
         SupportedTargets.Contains(targetType.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    public static string GetBaseProfileForTarget(string targetType)
+    {
+        var normalized = targetType.Trim().ToLowerInvariant();
+        if (string.Equals(normalized, "flashcard", StringComparison.Ordinal))
+            return "flashcard";
+        if (string.Equals(normalized, "article", StringComparison.Ordinal) ||
+            ArticleSpecTargets.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+            return "article";
+        return "mcq";
+    }
+
+    public static bool IsValidTargetType(string targetType) =>
+        AllValidTargets.Contains(targetType.Trim(), StringComparer.OrdinalIgnoreCase);
 
     public static bool IsGlobalOnlyProperty(string propertyName) =>
         GlobalOnlyProperties.Contains(propertyName.Trim(), StringComparer.OrdinalIgnoreCase);

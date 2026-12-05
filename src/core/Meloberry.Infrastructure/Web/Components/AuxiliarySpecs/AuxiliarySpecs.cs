@@ -135,7 +135,7 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
     private const string LinksCss = """
 .mby-native-link { color: var(--select); font-weight: 650; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-decoration-thickness: 1.5px; border-radius: 4px; padding: 0 2px; transition: background 140ms ease, color 140ms ease; }
 .mby-native-link:hover, .mby-native-link:focus-visible { background: var(--select-soft); text-decoration-style: solid; outline: none; }
-.mby-link-popover { position: fixed; z-index: 70; width: min(370px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 18px 44px rgba(15, 10, 20, 0.24); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
+.mby-link-popover { position: fixed; z-index: 70; width: min(var(--link-card-max-width, 370px), calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 18px 44px rgba(15, 10, 20, 0.24); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
 .mby-link-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mby-link-popover-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--select-soft); color: var(--select); font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
 .mby-link-popover-title { font-size: 15px; font-weight: 800; color: var(--text); line-height: 1.3; }

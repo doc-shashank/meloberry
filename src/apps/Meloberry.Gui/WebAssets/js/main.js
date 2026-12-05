@@ -14,6 +14,7 @@ import { createCreateFlowController } from "./views/create-flow.js";
 import { createEditFlowController } from "./views/edit-flow.js";
 import { createViewerController } from "./views/viewer.js";
 import { createExtractorController } from "./views/extractor.js";
+import { initLayoutEditorModal } from "./views/layout-editor.js";
 
 const $ = (id) => document.getElementById(id);
 const controllers = {};
@@ -838,6 +839,7 @@ async function boot() {
   subscribe(updateChrome);
   bindShellControls();
   bindLiveEvents();
+  initLayoutEditorModal();
 
   if (!rpc.isAvailable) {
     updateChrome();

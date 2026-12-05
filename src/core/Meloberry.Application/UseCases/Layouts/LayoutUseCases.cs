@@ -5,7 +5,7 @@ using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.UseCases.Layouts;
 
-public sealed record GetLayoutBoundsQuery(string? TargetType = null);
+public sealed record GetLayoutBoundsQuery(string? TargetType = null, bool IncludeAllSpecs = false);
 public sealed record LayoutPropertyBoundDto(string TargetType, string Property, string ValueType, string CurrentValue, string DefaultValue, string AllowedBounds, string Description);
 public sealed record LayoutBoundsResponse(IReadOnlyList<LayoutPropertyBoundDto> Properties);
 public sealed record SetLayoutPropertyCommand(string TargetType, string Property, string Value);
@@ -29,11 +29,13 @@ internal static class GlobalLayoutSyncHelper
         if (toSync.Count == 0 || !allProfiles.TryGetValue(sourceTarget, out var sourceProfile))
             return;
 
-        foreach (var otherTarget in LayoutBoundsCatalog.SupportedTargets)
+        foreach (var otherTarget in LayoutBoundsCatalog.AllValidTargets)
         {
             if (string.Equals(otherTarget, sourceTarget, StringComparison.OrdinalIgnoreCase)) continue;
+            bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(otherTarget);
             if (!allProfiles.TryGetValue(otherTarget, out var other))
             {
+                if (!isBase) continue;
                 other = LayoutProfile.CreateDefault(otherTarget).Value;
                 allProfiles[otherTarget] = other;
             }
@@ -53,7 +55,7 @@ public sealed class GetLayoutBoundsHandler(ILayoutRepository layoutRepository)
     public async Task<Result<LayoutBoundsResponse>> HandleAsync(GetLayoutBoundsQuery query, CancellationToken cancellationToken = default)
     {
         var targets = string.IsNullOrWhiteSpace(query.TargetType)
-            ? LayoutBoundsCatalog.SupportedTargets
+            ? (query.IncludeAllSpecs ? LayoutBoundsCatalog.AllValidTargets : LayoutBoundsCatalog.SupportedTargets)
             : [query.TargetType.Trim().ToLowerInvariant()];
 
         foreach (var target in targets)
@@ -63,7 +65,7 @@ public sealed class GetLayoutBoundsHandler(ILayoutRepository layoutRepository)
         var items = new List<LayoutPropertyBoundDto>();
         foreach (var target in targets)
         {
-            var profile = allProfiles.TryGetValue(target, out var p) ? p : LayoutProfile.CreateDefault(target).Value;
+            var profile = ResolveEffectiveProfile(allProfiles, target);
             foreach (var spec in LayoutBoundsCatalog.GetSpecsForTarget(target))
             {
                 var boundsText = spec.ValueType == LayoutPropertyType.Integer ? $"{spec.MinValue}..{spec.MaxValue}" : string.Join(" | ", spec.AllowedValues);
@@ -72,6 +74,21 @@ public sealed class GetLayoutBoundsHandler(ILayoutRepository layoutRepository)
             }
         }
         return new LayoutBoundsResponse(items);
+    }
+
+    internal static LayoutProfile ResolveEffectiveProfile(IReadOnlyDictionary<string, LayoutProfile> allProfiles, string target)
+    {
+        if (allProfiles.TryGetValue(target, out var existing))
+            return existing;
+
+        if (!LayoutBoundsCatalog.IsBaseProfileTarget(target))
+        {
+            var baseTarget = LayoutBoundsCatalog.GetBaseProfileForTarget(target);
+            if (allProfiles.TryGetValue(baseTarget, out var baseProfile))
+                return LayoutProfile.Rehydrate(target, new Dictionary<string, string>(), baseProfile);
+        }
+
+        return LayoutProfile.CreateDefault(target).Value;
     }
 }
 
@@ -91,7 +108,7 @@ public sealed class SetLayoutPropertyHandler(ILayoutRepository layoutRepository)
 
         if (!allProfiles.TryGetValue(normalizedType, out var profile))
         {
-            profile = LayoutProfile.CreateDefault(normalizedType).Value;
+            profile = GetLayoutBoundsHandler.ResolveEffectiveProfile(allProfiles, normalizedType);
             allProfiles[normalizedType] = profile;
         }
 
@@ -157,7 +174,7 @@ public sealed class SaveLayoutProfilesHandler(ILayoutRepository layoutRepository
         {
             if (!allProfiles.TryGetValue(target, out var profile))
             {
-                profile = LayoutProfile.CreateDefault(target).Value;
+                profile = GetLayoutBoundsHandler.ResolveEffectiveProfile(allProfiles, target);
                 allProfiles[target] = profile;
             }
 
@@ -169,10 +186,12 @@ public sealed class SaveLayoutProfilesHandler(ILayoutRepository layoutRepository
 
         if (globalOverrides.Count > 0)
         {
-            foreach (var target in LayoutBoundsCatalog.SupportedTargets)
+            foreach (var target in LayoutBoundsCatalog.AllValidTargets)
             {
+                bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(target);
                 if (!allProfiles.TryGetValue(target, out var profile))
                 {
+                    if (!isBase) continue;
                     profile = LayoutProfile.CreateDefault(target).Value;
                     allProfiles[target] = profile;
                 }
@@ -230,7 +249,7 @@ public sealed class ResetLayoutProfileHandler(ILayoutRepository layoutRepository
         {
             updated = allProfiles.TryGetValue(normalizedType, out var existing)
                 ? existing
-                : LayoutProfile.CreateDefault(normalizedType).Value;
+                : GetLayoutBoundsHandler.ResolveEffectiveProfile(allProfiles, normalizedType);
             allProfiles[normalizedType] = updated;
 
             foreach (var canonical in canonicalKeysToReset)

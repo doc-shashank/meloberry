@@ -87,7 +87,9 @@ public sealed class LayoutRpcController(
 
             case "layout.editor.start":
             {
-                var targetComponent = RpcParams.GetString(parameters, "targetComponent") ?? "article";
+                var targetComponent = RpcParams.GetString(parameters, "targetComponent")
+                    ?? RpcParams.GetString(parameters, "target")
+                    ?? "text";
                 var startRes = await localWebHost.StartLayoutEditorAsync(targetComponent, cancellationToken);
                 if (!startRes.IsSuccess) return startRes.Error!;
 

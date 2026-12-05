@@ -116,7 +116,7 @@ internal static class QuestionSpecsSet1
     const m = ctx.metricById.get(slide.id), ar = slide.assertionReason;
     const options = ar.options || (String(ar.scheme || '').toLowerCase() === '5opt' ? AR_OPTIONS_5 : AR_OPTIONS_4);
     const card = mk('div', 'mby-card', null, [createUpperTab('ASSERTION — REASON')]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'assertion-reason'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { selectedCode: null, checked: false, isCorrect: null });
     const st = ctx.gradedStateMap.get(slide.id);
 
@@ -333,7 +333,7 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
 
     private const string NumericCss = """
 .mby-numeric-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mby-numeric-input { width: 170px; max-width: 100%; padding: 9px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; }
+.mby-numeric-input { width: var(--numeric-input-width, 170px); max-width: 100%; padding: 9px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; }
 .mby-numeric-input:focus { outline: none; border-color: var(--select); }
 .mby-numeric-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-numeric-input.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
@@ -345,7 +345,7 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
 (function (MBY) {
   function buildNumericCard(slide, ctx, onAnswered) {
     const num = slide.numeric;
-    const card = mk('div', 'mby-card', null, [createUpperTab('NUMERIC')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    const card = mk('div', 'mby-card', null, [createUpperTab('NUMERIC')]); applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'numeric'));
     const st = ctx.gradedStateMap.get(slide.id) || { value: '', checked: false, isCorrect: null };
     ctx.gradedStateMap.set(slide.id, st);
 

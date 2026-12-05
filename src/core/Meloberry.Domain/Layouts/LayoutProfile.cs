@@ -27,9 +27,14 @@ public sealed class LayoutProfile
         return new LayoutProfile(normalized, defaults);
     }
 
-    public static LayoutProfile Rehydrate(string targetType, IReadOnlyDictionary<string, string> storedValues)
+    public static LayoutProfile Rehydrate(string targetType, IReadOnlyDictionary<string, string> storedValues, LayoutProfile? baseProfile = null)
     {
         var profile = CreateDefault(targetType).Value;
+        if (baseProfile is not null)
+        {
+            foreach (var (key, value) in baseProfile.Values)
+                profile.SetProperty(key, value);
+        }
         foreach (var (key, value) in storedValues)
             profile.SetProperty(key, value);
         return profile;

@@ -52,7 +52,10 @@ html, body { height: 100%; overflow: hidden; }
   html, body, .ed-shell { height: auto; min-height: 100vh; overflow: visible; }
   .ed-workspace { grid-template-rows: auto auto; }
 }
-.ed-comp-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px; max-height: 150px; overflow-y: auto; border-bottom: 1px solid var(--border); background: var(--bg); }
+.ed-comp-tabs { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; max-height: 210px; overflow-y: auto; border-bottom: 1px solid var(--border); background: var(--bg); }
+.ed-comp-group { display: flex; flex-direction: column; gap: 5px; }
+.ed-comp-group-label { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ed-comp-group-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .ed-comp-tab { padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, color 140ms ease; }
 .ed-comp-tab.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 .ed-inspector-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
@@ -153,32 +156,46 @@ html, body { height: 100%; overflow: hidden; }
     const INITIAL_COMPONENT = {{encodedInitial}};
     const EDITOR_CSRF_TOKEN = {{encodedCsrf}};
     const COMPONENTS = [
-      { id: 'article-text', label: 'Article Text Block', profile: 'article', description: 'Controls vertical Markdown headings, body copy, inline code, fenced code blocks, figure framing, and inter-block spacing inside Article slides.',
+      // Article Blocks (7)
+      { id: 'text', group: 'article', label: 'Text', profile: 'text', description: 'Controls vertical Markdown headings, body copy, inline code, fenced code blocks, and inter-block spacing inside Article slides.',
         fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Heading Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Body Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Figure Image Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'callout', label: 'Callout', profile: 'article', description: 'Previews Pearl, Clinical, and Warning callout blocks inheriting the Article profile.',
-        fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Callout Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'table', label: 'Table', profile: 'article', description: 'Previews interactive study tables (sticky first column, hideable recall column, caption & footnote) inheriting the Article profile.',
-        fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Table Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'image', label: 'Image Block', profile: 'scoped', description: 'Controls image height uniformly across all card types, or select a specific profile below to tune its framing and media alignment.',
+      { id: 'image', group: 'article', label: 'Image', profile: 'image', description: 'Controls image height uniformly across all card types, or select a specific profile below to tune its framing and media alignment.',
         fields: [{ key: 'imageMaxHeightPx', label: 'Image Max Height', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'contentAlign', label: 'Media Alignment', unit: '' }] },
-      { id: 'mcq-question', label: 'MCQ Question', profile: 'mcq', description: 'Controls the MCQ card frame, padding, alignment, and prompt heading size above the answer choices.',
-        fields: [{ key: 'cardMaxWidthPx', label: 'MCQ Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Question Prompt Size', unit: 'px' }, { key: 'contentAlign', label: 'Prompt Alignment', unit: '' }] },
-      { id: 'mcq-options', label: 'MCQ Options', profile: 'mcq', description: 'Controls answer option grid columns (1 vertical stack vs. 2 columns), option spacing, option text size, and embedded option image cap.',
-        fields: [{ key: 'optionColumns', label: 'Option Grid Columns', unit: 'cols' }, { key: 'optionGapPx', label: 'Option Gap', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Option Text Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Option Image Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Option Text Alignment', unit: '' }] },
-      { id: 'fill-blank', label: 'Fill-in-the-Blank', profile: 'mcq', description: 'Previews inline fill-blank prompts and inputs inheriting the MCQ profile.',
-        fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Prompt Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Body Text Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'assertion-reason', label: 'Assertion-Reason', profile: 'mcq', description: 'Previews Assertion (A) / Reason (R) stacks and option grids inheriting the MCQ profile.',
+      { id: 'callout', group: 'article', label: 'Callout', profile: 'callout', description: 'Tunes Pearl, Clinical, and Warning callout blocks.',
+        fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Callout Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'table', group: 'article', label: 'Table', profile: 'table', description: 'Tunes interactive study tables (sticky first column, hideable recall column, caption & footnote).',
+        fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Table Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'diagram-explore', group: 'article', label: 'Diagram Explore', profile: 'diagram-explore', description: 'Tunes interactive diagram hotspot pin size, image height, and card framing.',
+        fields: [{ key: 'hotspotPinSizePx', label: 'Hotspot Pin Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Diagram Max Height', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Note Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'reveal', group: 'article', label: 'Reveal', profile: 'reveal', description: 'Tunes progressive step-reveal cards and inter-step vertical spacing.',
+        fields: [{ key: 'revealStepGapPx', label: 'Reveal Step Gap', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Step Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'link', group: 'article', label: 'Link', profile: 'link', description: 'Tunes inline reference link popover card width and typography.',
+        fields: [{ key: 'linkCardMaxWidthPx', label: 'Link Popover Max Width', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Popover Text Size', unit: 'px' }, { key: 'blockSpacingPx', label: 'Block Vertical Spacing', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      // Quiz Questions (12)
+      { id: 'mcq', group: 'quiz', label: 'MCQ', profile: 'mcq', description: 'Controls MCQ card frame, prompt size, option grid columns, option spacing, and option image height.',
+        fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Question Prompt Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Option Text Size', unit: 'px' }, { key: 'optionColumns', label: 'Option Grid Columns', unit: 'cols' }, { key: 'optionGapPx', label: 'Option Gap', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Image Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'flashcard', group: 'quiz', label: 'Flashcard', profile: 'flashcard', description: 'Controls front/back panel dimensions, typography, media height, text vs. image order, and 3D flip duration.',
+        fields: [{ key: 'cardMaxWidthPx', label: 'Flashcard Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Heading Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Face Text Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Media Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Face Alignment', unit: '' }, { key: 'defaultTextPosition', label: 'Text vs Image Placement', unit: '' }, { key: 'flipDurationMs', label: 'Flip Animation Duration', unit: 'ms' }] },
+      { id: 'fill-blank', group: 'quiz', label: 'Fill-Blank', profile: 'fill-blank', description: 'Tunes inline fill-in-the-blank prompts and minimum blank input width.',
+        fields: [{ key: 'blankInputMinWidthPx', label: 'Blank Input Min Width', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Prompt Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Body Text Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'assertion-reason', group: 'quiz', label: 'Assertion-Reason', profile: 'assertion-reason', description: 'Tunes Assertion (A) / Reason (R) stacks and option grids.',
         fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Body & Option Size', unit: 'px' }, { key: 'optionColumns', label: 'Option Grid Columns', unit: 'cols' }, { key: 'optionGapPx', label: 'Option Gap', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'spot-error', label: 'Spot-the-Error', profile: 'mcq', description: 'Previews clickable error-span chips and No-Error controls inheriting the MCQ profile.',
+      { id: 'spot-error', group: 'quiz', label: 'Spot-Error', profile: 'spot-error', description: 'Tunes clickable error-span chips and No-Error controls.',
         fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Statement Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Control Text Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'diff', label: 'Differentiation', profile: 'mcq', description: 'Previews comparison matrix tables and word banks inheriting the MCQ profile.',
+      { id: 'diff', group: 'quiz', label: 'Diff', profile: 'diff', description: 'Tunes comparison matrix tables and word banks.',
         fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Title Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Table Cell Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'mechanism', label: 'Mechanism', profile: 'mcq', description: 'Previews ordered pathway step banks and sequence slots inheriting the MCQ profile.',
+      { id: 'mechanism', group: 'quiz', label: 'Mechanism', profile: 'mechanism', description: 'Tunes ordered pathway step banks and sequence slots.',
         fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Title Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Step Text Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'relabel', label: 'Relabel', profile: 'mcq', description: 'Previews interactive image-occlusion masks and diagram scaling inheriting the MCQ profile.',
+      { id: 'relabel', group: 'quiz', label: 'Relabel', profile: 'relabel', description: 'Tunes interactive image-occlusion masks and diagram scaling.',
         fields: [{ key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Prompt Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Label Text Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Diagram Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
-      { id: 'flashcard', label: 'Flashcard', profile: 'flashcard', description: 'Controls front/back panel dimensions, heading & body typography, media height, text vs. image order, and 3D flip duration.',
-        fields: [{ key: 'cardMaxWidthPx', label: 'Flashcard Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Heading Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Face Text Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Media Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Face Alignment', unit: '' }, { key: 'defaultTextPosition', label: 'Text vs Image Placement', unit: '' }, { key: 'flipDurationMs', label: 'Flip Animation Duration', unit: 'ms' }] }
+      { id: 'classify', group: 'quiz', label: 'Classify', profile: 'classify', description: 'Tunes classification bucket columns and item chip layout.',
+        fields: [{ key: 'bucketColumns', label: 'Bucket Grid Columns', unit: 'cols' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Title Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Item Text Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'match', group: 'quiz', label: 'Match', profile: 'match', description: 'Tunes left/right matching row gap and chip bank layout.',
+        fields: [{ key: 'matchGapPx', label: 'Match Row Gap', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Title Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Pair Text Size', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'numeric', group: 'quiz', label: 'Numeric', profile: 'numeric', description: 'Tunes numeric question prompt and answer input width.',
+        fields: [{ key: 'numericInputWidthPx', label: 'Numeric Input Width', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Prompt Font Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Body Text Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Image Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] },
+      { id: 'case', group: 'quiz', label: 'Case', profile: 'case', description: 'Tunes clinical/case vignette stem max height and sub-question framing.',
+        fields: [{ key: 'caseStemMaxHeightPx', label: 'Case Stem Max Height', unit: 'px' }, { key: 'cardMaxWidthPx', label: 'Card Max Width', unit: 'px' }, { key: 'cardPaddingPx', label: 'Inner Card Padding', unit: 'px' }, { key: 'promptFontSizePx', label: 'Title Size', unit: 'px' }, { key: 'bodyFontSizePx', label: 'Vignette Text Size', unit: 'px' }, { key: 'imageMaxHeightPx', label: 'Image Max Height', unit: 'px' }, { key: 'contentAlign', label: 'Content Alignment', unit: '' }] }
     ];
     const SAMPLE_DIAGRAM_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260"><rect width="640" height="260" rx="18" fill="#fce8ef"/>' +
@@ -194,15 +211,17 @@ html, body { height: 100%; overflow: hidden; }
       '<text x="531" y="122" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" fill="#1f1722" text-anchor="middle">WebApp</text>' +
       '<text x="531" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="#6c5b70" text-anchor="middle">Sliding HTML</text></svg>');
 
-    let activeComponentId = COMPONENTS.some(c => c.id === INITIAL_COMPONENT) ? INITIAL_COMPONENT : 'article-text';
+    let activeComponentId = COMPONENTS.some(c => c.id === INITIAL_COMPONENT) ? INITIAL_COMPONENT : 'text';
     let imageScope = 'all', previewMcqSelected = new Set([1]), previewMcqChecked = false, previewFcFlipped = false, previewFcRating = 'known';
     let previewArSelected = 1, previewSpotIdx = 0, previewSpotNoError = false, previewTableHidden = true;
     let previewMechOrder = ['Step 1: Stimulus binds receptor', 'Step 2: Second messenger cascade'], previewRelabelRevealed = new Set();
+    let previewDiagramIdx = 0, previewRevealUnlocked = 1, previewClassifyBucket = 0, previewMatchSelected = 0;
     let triggerPreviewFlashcardFlip = () => {}, cancelPreviewFlashcardFlip = () => {}, previewRenderToken = 0;
     let testSlideTimer = null, isDirty = false, isBusy = false, zoomScale = 1;
-    const specsByProfile = { article: {}, mcq: {}, flashcard: {} };
-    const valuesByProfile = { article: {}, mcq: {}, flashcard: {} };
-    const savedValuesByProfile = { article: {}, mcq: {}, flashcard: {} };
+    let allProfileKeys = ['article', 'mcq', 'flashcard'];
+    const specsByProfile = {};
+    const valuesByProfile = {};
+    const savedValuesByProfile = {};
     const $ = id => document.getElementById(id);
     const componentTabsEl = $('componentTabs'), inspectorBodyEl = $('inspectorBody'), previewStageEl = $('previewStage');
     const specChipsEl = $('specChips'), stageQuickActionsEl = $('stageQuickActions'), activeProfileHintEl = $('activeProfileHint');
@@ -229,7 +248,7 @@ html, body { height: 100%; overflow: hidden; }
     window.addEventListener('beforeunload', e => { if (isDirty) { e.preventDefault(); e.returnValue = ''; } });
 
     function hasUnsavedChanges() {
-      return ['article', 'mcq', 'flashcard'].some(p => {
+      return allProfileKeys.some(p => {
         const keys = new Set([...Object.keys(valuesByProfile[p] || {}), ...Object.keys(savedValuesByProfile[p] || {})]);
         return Array.from(keys).some(k => String(valuesByProfile[p]?.[k] ?? '') !== String(savedValuesByProfile[p]?.[k] ?? ''));
       });
@@ -275,15 +294,24 @@ html, body { height: 100%; overflow: hidden; }
     }
     function renderTabs() {
       componentTabsEl.innerHTML = '';
-      COMPONENTS.forEach(comp => {
-        const isActive = comp.id === activeComponentId;
-        const btn = mk('button', 'ed-comp-tab' + (isActive ? ' active' : ''), comp.label);
-        btn.type = 'button';
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(isActive));
-        btn.dataset.component = comp.id;
-        btn.addEventListener('click', () => { activeComponentId = comp.id; renderTabs(); renderInspector(); renderPreview(); });
-        componentTabsEl.appendChild(btn);
+      [
+        { key: 'article', title: 'Article Blocks (7)' },
+        { key: 'quiz', title: 'Quiz Questions (12)' }
+      ].forEach(grp => {
+        const box = mk('div', 'ed-comp-group', null, [mk('div', 'ed-comp-group-label', grp.title)]);
+        const row = mk('div', 'ed-comp-group-row');
+        COMPONENTS.filter(c => c.group === grp.key).forEach(comp => {
+          const isActive = comp.id === activeComponentId;
+          const btn = mk('button', 'ed-comp-tab' + (isActive ? ' active' : ''), comp.label);
+          btn.type = 'button';
+          btn.setAttribute('role', 'tab');
+          btn.setAttribute('aria-selected', String(isActive));
+          btn.dataset.component = comp.id;
+          btn.addEventListener('click', () => { activeComponentId = comp.id; renderTabs(); renderInspector(); renderPreview(); });
+          row.appendChild(btn);
+        });
+        box.appendChild(row);
+        componentTabsEl.appendChild(box);
       });
     }
     function renderInspector() {
@@ -357,10 +385,18 @@ html, body { height: 100%; overflow: hidden; }
     function renderStageHeader(comp, vals) {
       specChipsEl.innerHTML = ''; stageQuickActionsEl.innerHTML = '';
       const chips = [['width', (vals.cardMaxWidthPx || '840') + 'px'], ['padding', (vals.cardPaddingPx || '32') + 'px'], ['align', vals.contentAlign || 'left']];
-      if (['image', 'article-text', 'mcq-options', 'relabel'].includes(comp.id)) chips.push(['imgMaxH', (vals.imageMaxHeightPx || '360') + 'px']);
-      if (['article-text', 'callout', 'table'].includes(comp.id)) chips.push(['spacing', (vals.blockSpacingPx || '20') + 'px']);
-      if (['mcq-options', 'assertion-reason'].includes(comp.id)) chips.push(['cols', vals.optionColumns || '1'], ['gap', (vals.optionGapPx || '12') + 'px']);
+      if (['image', 'text', 'diagram-explore', 'mcq', 'relabel', 'numeric', 'case'].includes(comp.id)) chips.push(['imgMaxH', (vals.imageMaxHeightPx || '360') + 'px']);
+      if (comp.group === 'article') chips.push(['spacing', (vals.blockSpacingPx || '20') + 'px']);
+      if (['mcq', 'assertion-reason'].includes(comp.id)) chips.push(['cols', vals.optionColumns || '1'], ['gap', (vals.optionGapPx || '12') + 'px']);
       if (comp.id === 'flashcard') chips.push(['pos', vals.defaultTextPosition || 'belowImage'], ['flip', (vals.flipDurationMs || '450') + 'ms']);
+      if (comp.id === 'diagram-explore') chips.push(['pinSize', (vals.hotspotPinSizePx || '26') + 'px']);
+      if (comp.id === 'reveal') chips.push(['stepGap', (vals.revealStepGapPx || '14') + 'px']);
+      if (comp.id === 'link') chips.push(['linkMaxW', (vals.linkCardMaxWidthPx || '560') + 'px']);
+      if (comp.id === 'fill-blank') chips.push(['blankMinW', (vals.blankInputMinWidthPx || '120') + 'px']);
+      if (comp.id === 'classify') chips.push(['buckets', vals.bucketColumns || '2']);
+      if (comp.id === 'match') chips.push(['matchGap', (vals.matchGapPx || '12') + 'px']);
+      if (comp.id === 'numeric') chips.push(['numW', (vals.numericInputWidthPx || '180') + 'px']);
+      if (comp.id === 'case') chips.push(['stemMaxH', (vals.caseStemMaxHeightPx || '320') + 'px']);
       chips.forEach(([k, v]) => specChipsEl.appendChild(mk('span', 'ed-spec-chip', k + ': ' + v)));
       if (comp.id === 'flashcard') {
         const flipBtn = mk('button', 'ed-mini-btn', previewFcFlipped ? 'Show Front ↻' : 'Flip to Back ↻');
@@ -419,17 +455,71 @@ html, body { height: 100%; overflow: hidden; }
 
       const card = mk('div', 'mby-card'); applySlideLayoutVars(card, vals);
       const body = mk('div', 'mby-card-body');
-      if (comp.id === 'article-text') {
+      if (comp.id === 'text') {
         const stack = mk('div', 'mby-article-blocks');
         const intro = mk('div');
         intro.innerHTML = '<h2>Clean Architecture Overview</h2><p>Inline code pills like <code>mby build</code> stay crisp while fenced blocks keep syntax alignment left-anchored across themes.</p>';
         const codeBlock = mk('div');
-        codeBlock.innerHTML = '<pre><code>mby layout set article blockSpacingPx ' + (vals.blockSpacingPx || '20') + '</code></pre>';
+        codeBlock.innerHTML = '<pre><code>mby layout set text blockSpacingPx ' + (vals.blockSpacingPx || '20') + '</code></pre>';
         const fig = mk('figure', 'mby-figure', null, [createDiagramNode(), mk('figcaption', 'mby-figcaption', 'Figure 1: Semantic figure & figcaption alignment follows contentAlign.')]);
         const outro = mk('div');
         outro.innerHTML = '<p>Second article paragraph demonstrating vertical spacing between blocks and maximum readable card line width.</p>';
         stack.appendChild(intro); stack.appendChild(codeBlock); stack.appendChild(fig); stack.appendChild(outro);
-        card.appendChild(createUpperTab('ARTICLE')); body.appendChild(stack);
+        card.appendChild(createUpperTab('ARTICLE · TEXT')); body.appendChild(stack);
+      } else if (comp.id === 'diagram-explore') {
+        card.appendChild(createUpperTab('ARTICLE · DIAGRAM EXPLORE'));
+        const wrap = mk('div', 'mby-diagram-wrap');
+        const stage = mk('div', 'mby-diagram-stage');
+        const img = Object.assign(mk('img', 'mby-diagram-img'), { src: SAMPLE_DIAGRAM_SVG, alt: 'Interactive diagram explore' });
+        stage.appendChild(img);
+        [
+          { label: 'Domain Layer', note: 'Zero external NuGet dependencies; defines LayoutBoundsCatalog.', left: '16%', top: '44%' },
+          { label: 'mby CLI', note: 'Thin CLI host publishing mby-cli executables.', left: '49%', top: '44%' },
+          { label: 'WebApp', note: 'Self-contained sliding HTML/CSS/JS study deck.', left: '81%', top: '44%' }
+        ].forEach((hs, idx) => {
+          const pin = mk('button', 'mby-diagram-hotspot' + (previewDiagramIdx === idx ? ' active' : ''), String(idx + 1));
+          pin.type = 'button';
+          Object.assign(pin.style, { left: hs.left, top: hs.top, width: 'var(--hotspot-pin-size, 26px)', height: 'var(--hotspot-pin-size, 26px)' });
+          pin.addEventListener('click', () => { previewDiagramIdx = idx; renderPreview(); });
+          stage.appendChild(pin);
+        });
+        wrap.appendChild(stage);
+        const activeHs = ['Domain Layer — Pure C# invariants', 'mby CLI — Command-line orchestration', 'WebApp — 1:1 Layout preview'][previewDiagramIdx];
+        wrap.appendChild(mk('div', 'mby-diagram-card', null, [mk('div', 'mby-diagram-card-title', (previewDiagramIdx + 1) + ' / 3 • ' + activeHs)]));
+        body.appendChild(wrap);
+      } else if (comp.id === 'reveal') {
+        card.appendChild(createUpperTab('ARTICLE · REVEAL'));
+        const wrap = mk('div', 'mby-reveal-block');
+        wrap.appendChild(mk('div', 'mby-reveal-header', null, [mk('div', 'mby-reveal-title', 'Stepwise Mechanism Reveal')]));
+        const steps = mk('div', 'mby-reveal-steps');
+        ['1. Receptor Activation', '2. Second Messenger', '3. Physiological Response'].forEach((title, idx) => {
+          const unlocked = idx < previewRevealUnlocked;
+          const step = mk('div', 'mby-reveal-step ' + (unlocked ? 'is-unlocked' : (idx === previewRevealUnlocked ? 'is-next' : 'is-locked')));
+          step.appendChild(mk('div', 'mby-reveal-step-head', title));
+          if (unlocked) step.appendChild(mk('div', 'mby-reveal-step-body', 'Revealed step content demonstrating revealStepGapPx (' + (vals.revealStepGapPx || '14') + 'px).'));
+          else if (idx === previewRevealUnlocked) {
+            const btn = mk('button', 'mby-reveal-unlock-btn', 'Reveal Step ' + (idx + 1));
+            btn.type = 'button';
+            btn.addEventListener('click', () => { previewRevealUnlocked = Math.min(3, idx + 1); renderPreview(); });
+            step.appendChild(btn);
+          }
+          steps.appendChild(step);
+        });
+        wrap.appendChild(steps);
+        body.appendChild(wrap);
+      } else if (comp.id === 'link') {
+        card.appendChild(createUpperTab('ARTICLE · LINK'));
+        const intro = mk('div');
+        intro.innerHTML = '<p>Inline <a href="#preview" class="mby-inline-link">Reference Link</a> opens a floating popover card bounded by <code>linkCardMaxWidthPx</code>.</p>';
+        body.appendChild(intro);
+        const pop = mk('div', 'mby-link-popover', null, [
+          mk('div', 'mby-link-popover-head', null, [mk('span', 'mby-link-popover-badge', 'Reference Card')]),
+          mk('div', 'mby-link-popover-title', 'Clean Architecture Reference'),
+          mk('div', 'mby-link-popover-body', null, [mk('p', null, 'Popover width is controlled by linkCardMaxWidthPx (' + (vals.linkCardMaxWidthPx || '560') + 'px).')]),
+          mk('div', 'mby-link-popover-footer', null, [mk('span', null, 'Click link to open target slide')])
+        ]);
+        Object.assign(pop.style, { position: 'static', marginTop: '12px' });
+        body.appendChild(pop);
       } else if (comp.id === 'callout') {
         const stack = mk('div', 'mby-article-blocks');
         const makeCallout = (tone, title, text) => mk('div', 'mby-callout mby-callout-' + tone, null, [
@@ -472,20 +562,17 @@ html, body { height: 100%; overflow: hidden; }
         body.appendChild(mk('div', 'mby-prompt', 'Diagram & Media Scaling Preview'));
         body.appendChild(mk('figure', 'mby-figure', null, [createDiagramNode(), mk('figcaption', 'mby-figcaption', 'Click diagram to test lightbox zoom; alignment follows contentAlign when tuned per profile.')]));
         body.appendChild(mk('div', 'ed-mcq-question-note', 'Constrained to max-height: ' + (vals.imageMaxHeightPx || '360') + 'px.'));
-      } else if (comp.id === 'mcq-question') {
+      } else if (comp.id === 'mcq') {
+        card.appendChild(createUpperTab('MCQ'));
         const prompt = mk('div', 'mby-prompt');
-        prompt.innerHTML = '<p>Which layer in Clean CLI defines abstract ports such as <code>IWebAppGenerator</code> while remaining free of SQLite or Markdig dependencies?</p>';
-        card.appendChild(createUpperTab('MCQ')); body.appendChild(prompt);
-        body.appendChild(mk('div', 'ed-mcq-question-note', 'Previewing Question Prompt framing (switch to "MCQ Options" tab to tune option grid & spacing).'));
-      } else if (comp.id === 'mcq-options') {
-        card.appendChild(createUpperTab('MCQ (OPTIONS)'));
-        body.appendChild(mk('div', 'mby-prompt', 'Click options and test 1-column vs 2-column grid layout:'));
+        prompt.innerHTML = '<p>Which layer in Clean CLI defines abstract ports such as <code>IWebAppGenerator</code>?</p>';
+        body.appendChild(prompt);
         const grid = mk('div', 'mby-options-grid');
         [
-          { idx: 1, text: '<strong>Option 1:</strong> Unified via <code>Directory.Build.props</code>', correct: true, hasImg: false },
-          { idx: 2, text: '<strong>Option 2:</strong> Image-backed architectural choice', correct: false, hasImg: true },
-          { idx: 3, text: '<strong>Option 3:</strong> Horizontal slider responsiveness', correct: false, hasImg: false },
-          { idx: 4, text: '<strong>Option 4:</strong> Interactive Check Answer state', correct: false, hasImg: false }
+          { idx: 1, text: '<strong>Option 1:</strong> <code>Meloberry.Application</code>', correct: true, hasImg: false },
+          { idx: 2, text: '<strong>Option 2:</strong> Image-backed choice', correct: false, hasImg: true },
+          { idx: 3, text: '<strong>Option 3:</strong> <code>Meloberry.Infrastructure</code>', correct: false, hasImg: false },
+          { idx: 4, text: '<strong>Option 4:</strong> <code>Meloberry.Cli</code>', correct: false, hasImg: false }
         ].forEach(opt => {
           const btn = mk('button', 'mby-option-btn'); btn.type = 'button';
           if (previewMcqSelected.has(opt.idx)) btn.classList.add('selected');
@@ -600,19 +687,63 @@ html, body { height: 100%; overflow: hidden; }
         });
         stageWrap.appendChild(stage); layout.appendChild(stageWrap);
         body.appendChild(layout);
+      } else if (comp.id === 'classify') {
+        card.appendChild(createUpperTab('CLASSIFICATION'));
+        const wrap = mk('div', 'mby-classify-wrap');
+        wrap.appendChild(mk('div', 'mby-prompt', 'Classify Clean Architecture Layers'));
+        const buckets = mk('div', 'mby-classify-buckets');
+        ['Pure Core', 'Adapters', 'Hosts'].forEach((bName, idx) => {
+          const b = mk('div', 'mby-classify-bucket' + (previewClassifyBucket === idx ? ' target-ready' : ''), null, [
+            mk('div', 'mby-classify-bucket-head', bName),
+            mk('div', 'mby-classify-bucket-items', null, [mk('span', 'mby-classify-chip', idx === 0 ? 'Domain' : (idx === 1 ? 'Infrastructure' : 'CLI / GUI'))])
+          ]);
+          b.addEventListener('click', () => { previewClassifyBucket = idx; renderPreview(); });
+          buckets.appendChild(b);
+        });
+        wrap.appendChild(buckets);
+        body.appendChild(wrap);
+      } else if (comp.id === 'match') {
+        card.appendChild(createUpperTab('MATCHING'));
+        const wrap = mk('div', 'mby-match-wrap');
+        wrap.appendChild(mk('div', 'mby-prompt', 'Match Spec to Layout Property'));
+        const rows = mk('div', 'mby-match-rows');
+        [['diagram-explore', 'hotspotPinSizePx'], ['classify', 'bucketColumns'], ['case', 'caseStemMaxHeightPx']].forEach(([l, r], idx) => {
+          const slot = mk('button', 'mby-match-slot filled' + (previewMatchSelected === idx ? ' target-ready' : ''), r);
+          slot.type = 'button';
+          slot.addEventListener('click', () => { previewMatchSelected = idx; renderPreview(); });
+          rows.appendChild(mk('div', 'mby-match-row', null, [mk('div', 'mby-match-left', l), slot]));
+        });
+        wrap.appendChild(rows);
+        body.appendChild(wrap);
+      } else if (comp.id === 'numeric') {
+        card.appendChild(createUpperTab('NUMERIC'));
+        body.appendChild(mk('div', 'mby-prompt', 'How many content specs are supported by Meloberry Core?'));
+        const row = mk('div', 'mby-numeric-row', null, [
+          Object.assign(mk('input', 'mby-numeric-input'), { type: 'number', value: '19', readOnly: true }),
+          mk('span', 'mby-numeric-unit', 'specs')
+        ]);
+        body.appendChild(row);
+      } else if (comp.id === 'case') {
+        card.appendChild(createUpperTab('CASE STUDY'));
+        const stem = mk('div', 'mby-case-stem', null, [
+          mk('div', 'mby-case-stem-head', null, [mk('span', 'mby-case-stem-badge', 'Case Stem')]),
+          mk('p', null, 'A 45-year-old developer configures per-spec layouts in app_settings.db. The case vignette stem scrolls smoothly when exceeding caseStemMaxHeightPx (' + (vals.caseStemMaxHeightPx || '320') + 'px).'),
+          mk('p', null, 'Sub-questions below inherit the case layout framing.')
+        ]);
+        body.appendChild(stem);
       }
       card.appendChild(body); previewStageEl.appendChild(card);
     }
 
     document.querySelectorAll('#themeSeg button').forEach(btn => btn.addEventListener('click', () => {
-      ['article', 'mcq', 'flashcard'].forEach(p => { valuesByProfile[p].themeMode = btn.dataset.themeVal; });
+      allProfileKeys.forEach(p => { if (valuesByProfile[p]) valuesByProfile[p].themeMode = btn.dataset.themeVal; });
       syncDirtyState(); syncGlobalControlsUi();
     }));
     function applyGlobalSlideInput(raw) {
       const p = parseInt(raw, 10);
       if (Number.isNaN(p)) { globalSlideNum.value = globalSlideRange.value; return; }
       const norm = String(Math.max(100, Math.min(1200, p)));
-      ['article', 'mcq', 'flashcard'].forEach(prof => { valuesByProfile[prof].slideTransitionMs = norm; });
+      allProfileKeys.forEach(prof => { if (valuesByProfile[prof]) valuesByProfile[prof].slideTransitionMs = norm; });
       syncDirtyState(); syncGlobalControlsUi();
     }
     globalSlideRange.addEventListener('input', () => applyGlobalSlideInput(globalSlideRange.value));
@@ -637,7 +768,7 @@ html, body { height: 100%; overflow: hidden; }
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.saved) {
-          ['article', 'mcq', 'flashcard'].forEach(p => { savedValuesByProfile[p] = { ...valuesByProfile[p] }; });
+          allProfileKeys.forEach(p => { savedValuesByProfile[p] = { ...valuesByProfile[p] }; });
           syncDirtyState(); setStatus('All component layouts saved.', 'ok');
         } else {
           setStatus('Save error: ' + ((data.errors && data.errors.join(', ')) || ('HTTP ' + res.status)), 'err');
@@ -689,7 +820,8 @@ html, body { height: 100%; overflow: hidden; }
       const res = await fetch('/api/layout');
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
-      ['article', 'mcq', 'flashcard'].forEach(k => {
+      allProfileKeys = Object.keys(data.profiles || {});
+      allProfileKeys.forEach(k => {
         specsByProfile[k] = {}; valuesByProfile[k] = {}; savedValuesByProfile[k] = {};
         (data.profiles?.[k] || []).forEach(p => {
           specsByProfile[k][p.property] = p;

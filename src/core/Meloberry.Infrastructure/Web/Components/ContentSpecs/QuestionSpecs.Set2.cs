@@ -69,7 +69,7 @@ internal static class QuestionSpecsSet2
 
     private const string BlankInputCss = """
 .mby-blank-wrap { display: inline-flex; flex-direction: column; vertical-align: baseline; margin: 0 3px; }
-.mby-blank-input { font: inherit; font-size: 0.92em; padding: 3px 10px; min-width: 110px; max-width: 240px; border-radius: 8px; border: 2px solid var(--border); background: var(--bg); color: var(--text); outline: none; transition: border-color 140ms ease, background 140ms ease; }
+.mby-blank-input { font: inherit; font-size: 0.92em; padding: 3px 10px; min-width: var(--blank-input-min-width, 110px); max-width: 240px; border-radius: 8px; border: 2px solid var(--border); background: var(--bg); color: var(--text); outline: none; transition: border-color 140ms ease, background 140ms ease; }
 .mby-blank-input:focus { border-color: var(--select); background: var(--surface); }
 .mby-blank-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-blank-input.fuzzy-ok { border-color: var(--callout-pearl); background: var(--callout-pearl-bg); }
@@ -94,7 +94,7 @@ internal static class QuestionSpecsSet2
   function buildFillBlankCard(slide, ctx, onAnswered) {
     const m = ctx.metricById.get(slide.id), fb = slide.fillBlank;
     const card = mk('div', 'mby-card', null, [createUpperTab('FILL IN THE BLANK')]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'fill-blank'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { values: [], checked: false, isCorrect: null, overridden: false });
     const st = ctx.gradedStateMap.get(slide.id);
 
@@ -211,7 +211,7 @@ internal static class QuestionSpecsSet2
   function buildSpotErrorCard(slide, ctx, onAnswered) {
     const m = ctx.metricById.get(slide.id), se = slide.spotError;
     const card = mk('div', 'mby-card', null, [createUpperTab('SPOT THE ERROR')]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'spot-error'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { selectedSpans: new Set(), pickedNoError: false, fixes: {}, checked: false, isCorrect: null });
     const st = ctx.gradedStateMap.get(slide.id);
 
@@ -396,7 +396,7 @@ internal static class QuestionSpecsSet2
     const m = ctx.metricById.get(slide.id), d = slide.differentiation;
     const tabLabel = 'DIFFERENTIATION • ' + (d.mode || 'diff').toUpperCase();
     const card = mk('div', 'mby-card', null, [createUpperTab(tabLabel)]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'diff'));
 
     if (!ctx.gradedStateMap.has(slide.id)) {
       const initRearr = (d.rowsHtml || []).map((row, rIdx) => {
@@ -886,7 +886,7 @@ internal static class QuestionSpecsSet2
     const mode = rel.mode || 'bank', styleCls = 'mby-mask-' + (rel.style || 'solid');
     const boxes = rel.boxes || [];
     const card = mk('div', 'mby-card', null, [createUpperTab('RELABEL THE IMAGE • ' + mode.toUpperCase())]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq'));
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'relabel'));
 
     if (!ctx.gradedStateMap.has(slide.id)) {
       const bankPool = mode === 'bank'

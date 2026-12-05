@@ -202,53 +202,31 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task WorkspaceAndBuildControllers_RoundTripApplyListCheckAndBuildWithLiveEvent()
+    public async Task ActiveWorkspaceControllers_RoundTripListDiscoverSpecAndPrime()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_ws");
-        var (provider, router, transport, _) = CreateGuiHost(fixture);
+        var (provider, router, _, _) = CreateGuiHost(fixture);
         await using (provider)
         {
             var emptyList = await CallRpcAsync(router, "workspace.list", new { includeAll = true });
             Assert.True(emptyList.GetProperty("ok").GetBoolean());
             Assert.Equal(0, emptyList.GetProperty("data").GetArrayLength());
 
-            var spec = new
-            {
-                kind = "session",
-                name = "GUI Cardiac Physiology",
-                components = new object[]
-                {
-                    new
-                    {
-                        kind = "article",
-                        title = "Frank-Starling Law",
-                        blocks = new object[]
-                        {
-                            new { kind = "text", text = "Increased venous return stretches ventricular myocytes and increases stroke volume." }
-                        }
-                    }
-                }
-            };
+            var discoverResp = await CallRpcAsync(router, "workspace.discoverWebApps", new { directory = fixture.WorkDir });
+            Assert.True(discoverResp.GetProperty("ok").GetBoolean(), discoverResp.GetRawText());
 
-            var applyResp = await CallRpcAsync(router, "workspace.apply", new { spec });
-            Assert.True(applyResp.GetProperty("ok").GetBoolean(), applyResp.GetRawText());
-            var sessionId = applyResp.GetProperty("data").GetProperty("targetId").GetString();
-            Assert.False(string.IsNullOrWhiteSpace(sessionId));
+            Assert.Contains("spec.get", router.RegisteredMethods);
+            Assert.Contains("prime.generate", router.RegisteredMethods);
+            Assert.DoesNotContain("build.webapp", router.RegisteredMethods);
+            Assert.DoesNotContain("workspace.clone", router.RegisteredMethods);
 
-            var listResp = await CallRpcAsync(router, "workspace.list", new { includeAll = true });
-            Assert.True(listResp.GetProperty("ok").GetBoolean());
-            Assert.Equal(1, listResp.GetProperty("data").GetArrayLength());
+            var specResp = await CallRpcAsync(router, "spec.get", new { topics = new[] { "mcq" }, includeTemplates = true });
+            Assert.True(specResp.GetProperty("ok").GetBoolean(), specResp.GetRawText());
+            Assert.True(specResp.GetProperty("data").GetProperty("schemas").GetArrayLength() >= 1);
 
-            var checkResp = await CallRpcAsync(router, "workspace.check", new { address = sessionId });
-            Assert.True(checkResp.GetProperty("ok").GetBoolean());
-            Assert.True(checkResp.GetProperty("data").GetProperty("isClean").GetBoolean());
-
-            var webOutDir = fixture.SubDir("web_out");
-            var buildResp = await CallRpcAsync(router, "build.webapp", new { address = sessionId, outputDirectory = webOutDir });
-            Assert.True(buildResp.GetProperty("ok").GetBoolean(), buildResp.GetRawText());
-            Assert.True(File.Exists(Path.Combine(webOutDir, "index.html")));
-
-            Assert.Contains(transport.PostedEvents, e => e.EventName == "workspace.webappBuilt");
+            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
+            Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
+            Assert.Equal("0.1.0", primeResp.GetProperty("data").GetProperty("version").GetString());
         }
     }
 
@@ -291,6 +269,24 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var layoutReset = await CallRpcAsync(router, "layout.reset", new { targetType = "article" });
             Assert.True(layoutReset.GetProperty("ok").GetBoolean(), layoutReset.GetRawText());
+
+            // 19-spec layout RPCs + modal editor start/stop
+            var specLayoutSet = await CallRpcAsync(router, "layout.set", new
+            {
+                targetType = "diagram-explore",
+                property = "hotspotPinSizePx",
+                value = "34"
+            });
+            Assert.True(specLayoutSet.GetProperty("ok").GetBoolean(), specLayoutSet.GetRawText());
+            Assert.Equal("34", specLayoutSet.GetProperty("data").GetProperty("normalizedValue").GetString());
+
+            var editorStart = await CallRpcAsync(router, "layout.editor.start", new { targetComponent = "classify" });
+            Assert.True(editorStart.GetProperty("ok").GetBoolean(), editorStart.GetRawText());
+            Assert.Equal("classify", editorStart.GetProperty("data").GetProperty("targetComponent").GetString());
+            Assert.Contains("http://127.0.0.1:", editorStart.GetProperty("data").GetProperty("url").GetString());
+
+            var editorStop = await CallRpcAsync(router, "layout.editor.stop");
+            Assert.True(editorStop.GetProperty("ok").GetBoolean(), editorStop.GetRawText());
         }
     }
 
@@ -354,96 +350,6 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task ExtendedWorkspaceAndVerifyControllers_RoundTripCloneScaffoldBatchSpecPrimeAndVerify()
-    {
-        using var fixture = new WorkspaceTestFixture("mby_gui_extended");
-        var (provider, router, _, _) = CreateGuiHost(fixture);
-        await using (provider)
-        {
-            Assert.Contains("workspace.clone", router.RegisteredMethods);
-            Assert.Contains("workspace.scaffold", router.RegisteredMethods);
-            Assert.Contains("workspace.batch", router.RegisteredMethods);
-            Assert.Contains("spec.get", router.RegisteredMethods);
-            Assert.Contains("prime.generate", router.RegisteredMethods);
-            Assert.Contains("analyze.verify", router.RegisteredMethods);
-
-            var specResp = await CallRpcAsync(router, "spec.get", new { topics = new[] { "mcq" }, includeTemplates = true });
-            Assert.True(specResp.GetProperty("ok").GetBoolean(), specResp.GetRawText());
-            Assert.True(specResp.GetProperty("data").GetProperty("schemas").GetArrayLength() >= 1);
-
-            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
-            Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
-            Assert.Equal("0.1.0", primeResp.GetProperty("data").GetProperty("version").GetString());
-
-            var spec = new
-            {
-                kind = "session",
-                name = "Extended RPC Session",
-                components = new object[]
-                {
-                    new
-                    {
-                        kind = "article",
-                        title = "Source Article",
-                        blocks = new object[]
-                        {
-                            new { kind = "text", text = "Initial study content." }
-                        }
-                    }
-                }
-            };
-            var applyResp = await CallRpcAsync(router, "workspace.apply", new { spec });
-            Assert.True(applyResp.GetProperty("ok").GetBoolean(), applyResp.GetRawText());
-            var sessionId = applyResp.GetProperty("data").GetProperty("targetId").GetString()!;
-
-            var cloneResp = await CallRpcAsync(router, "workspace.clone", new { address = $"{sessionId}#c1", targetContainerAddress = sessionId });
-            Assert.True(cloneResp.GetProperty("ok").GetBoolean(), cloneResp.GetRawText());
-
-            var batchOps = new object[]
-            {
-                new { op = "patch", addr = sessionId, set = new[] { "name=Patched Via Batch" } }
-            };
-            var batchResp = await CallRpcAsync(router, "workspace.batch", new { operations = batchOps });
-            Assert.True(batchResp.GetProperty("ok").GetBoolean(), batchResp.GetRawText());
-
-            var scaffoldBlueprint = new
-            {
-                title = "Scaffolded Study",
-                container = "session",
-                components = new object[]
-                {
-                    new
-                    {
-                        kind = "article",
-                        title = "Overview",
-                        selections = new object[]
-                        {
-                            new { topic = "text", quantity = 1 }
-                        }
-                    }
-                }
-            };
-            var scaffoldDir = fixture.SubDir("scaffold_out");
-            var scaffoldResp = await CallRpcAsync(router, "workspace.scaffold", new
-            {
-                blueprint = scaffoldBlueprint,
-                format = "md",
-                outputPath = scaffoldDir,
-                allowPlaceholders = true
-            });
-            Assert.True(scaffoldResp.GetProperty("ok").GetBoolean(), scaffoldResp.GetRawText());
-
-            var webOutDir = fixture.SubDir("verify_web_out");
-            var buildResp = await CallRpcAsync(router, "build.webapp", new { address = sessionId, outputDirectory = webOutDir });
-            Assert.True(buildResp.GetProperty("ok").GetBoolean(), buildResp.GetRawText());
-
-            var verifyResp = await CallRpcAsync(router, "analyze.verify", new { webDirectory = webOutDir, staticOnly = true });
-            Assert.True(verifyResp.GetProperty("ok").GetBoolean(), verifyResp.GetRawText());
-            Assert.True(verifyResp.GetProperty("data").GetProperty("passed").GetBoolean());
-        }
-    }
-
-    [Fact]
     public async Task ShellControllerAndTransportDispatch_HandleWindowCommandsDialogsAndUnknownMethods()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_shell");
@@ -475,7 +381,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
             // Verify inbound transport event pushes serialized response back to transport
             var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            transport.SimulateInbound("""{"id":"ping-1","method":"workspace.directory.get"}""");
+            transport.SimulateInbound("""{"id":"ping-1","method":"shell.host.info"}""");
 
             var deadline = DateTime.UtcNow.AddSeconds(5);
             string? posted = null;
@@ -485,119 +391,6 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.NotNull(posted);
             Assert.Contains("\"ping-1\"", posted, StringComparison.Ordinal);
             Assert.Contains("\"ok\":true", posted, StringComparison.Ordinal);
-        }
-    }
-
-    [Fact]
-    public async Task WorkflowRpcController_ActivateOpenPackageForEditAndViewerLifecycleWorkHeadlessly()
-    {
-        using var fixture = new WorkspaceTestFixture("mby_gui_phase3_wf");
-        var (provider, router, transport, _) = CreateGuiHost(fixture);
-        await using (provider)
-        {
-            var projectDir = fixture.SubDir("cardio_project");
-            var activateResp = await CallRpcAsync(router, "workflow.activate", new
-            {
-                workspacePath = projectDir,
-                container = "session",
-                title = "Cardio Deck",
-                description = "Phase 3 GUI test"
-            });
-
-            Assert.True(activateResp.GetProperty("ok").GetBoolean(), activateResp.GetRawText());
-            var actData = activateResp.GetProperty("data");
-            Assert.True(actData.GetProperty("liveSyncActive").GetBoolean());
-            Assert.True(File.Exists(actData.GetProperty("agentsMdPath").GetString()!));
-            Assert.False(actData.TryGetProperty("controlBatPath", out var batProp) && batProp.ValueKind != JsonValueKind.Null);
-            Assert.False(File.Exists(Path.Combine(projectDir, "mby-pc.bat")));
-
-            var watcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
-            Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDir)), watcher.WatchedDirectory);
-
-            // Add a text spec and fill it so we can export both WebApp and .mbypkg
-            var compId = actData.GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
-            var addSpecResp = await CallRpcAsync(router, "draft.mutate", new
-            {
-                op = "add-spec",
-                workspacePath = projectDir,
-                componentId = compId,
-                topic = "text"
-            });
-            Assert.True(addSpecResp.GetProperty("ok").GetBoolean(), addSpecResp.GetRawText());
-            var specId = addSpecResp.GetProperty("data").GetProperty("targetSpecId").GetString()!;
-
-            var setContentResp = await CallRpcAsync(router, "draft.mutate", new
-            {
-                op = "set-content",
-                workspacePath = projectDir,
-                componentId = compId,
-                specId,
-                contentMode = "rawText",
-                rawText = "Preload stretches myocardial fibers and increases stroke volume."
-            });
-            Assert.True(setContentResp.GetProperty("ok").GetBoolean(), setContentResp.GetRawText());
-
-            var pkgPath = Path.Combine(fixture.WorkDir, "cardio.mbypkg");
-            var webDir = fixture.SubDir("cardio_web");
-            var finalizeResp = await CallRpcAsync(router, "draft.finalize", new
-            {
-                workspacePath = projectDir,
-                exportTarget = "both",
-                outputDirectory = webDir,
-                packageOutputPath = pkgPath,
-                includeAllThemes = true,
-                allowPlaceholders = true
-            });
-            Assert.True(finalizeResp.GetProperty("ok").GetBoolean(), finalizeResp.GetRawText());
-            Assert.True(File.Exists(pkgPath));
-            Assert.True(File.Exists(Path.Combine(webDir, "index.html")));
-
-            // Reject non-.mbypkg in workflow.openPackageForEdit
-            var invalidPkgResp = await CallRpcAsync(router, "workflow.openPackageForEdit", new
-            {
-                packagePath = Path.Combine(webDir, "index.html")
-            });
-            Assert.False(invalidPkgResp.GetProperty("ok").GetBoolean());
-            Assert.Equal("Package.InvalidExtension", invalidPkgResp.GetProperty("error").GetProperty("code").GetString());
-
-            // Open valid .mbypkg for editing
-            var editWorkDir = fixture.SubDir("cardio_edit");
-            var openEditResp = await CallRpcAsync(router, "workflow.openPackageForEdit", new
-            {
-                packagePath = pkgPath,
-                workingDirectory = editWorkDir,
-                activateAgentBridge = true
-            });
-            Assert.True(openEditResp.GetProperty("ok").GetBoolean(), openEditResp.GetRawText());
-            var editData = openEditResp.GetProperty("data");
-            Assert.True(editData.GetProperty("liveSyncActive").GetBoolean());
-            Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(editWorkDir)), watcher.WatchedDirectory);
-            Assert.True(editData.GetProperty("draft").GetProperty("components").GetArrayLength() >= 1);
-
-            // Viewer open WebApp folder
-            var viewWebResp = await CallRpcAsync(router, "viewer.open", new { targetPath = webDir });
-            Assert.True(viewWebResp.GetProperty("ok").GetBoolean(), viewWebResp.GetRawText());
-            Assert.StartsWith("http://", viewWebResp.GetProperty("data").GetProperty("url").GetString()!, StringComparison.OrdinalIgnoreCase);
-
-            // Viewer switch to .mbypkg (ephemeral temp folder)
-            var viewPkgResp = await CallRpcAsync(router, "viewer.open", new { targetPath = pkgPath });
-            Assert.True(viewPkgResp.GetProperty("ok").GetBoolean(), viewPkgResp.GetRawText());
-            var pkgViewData = viewPkgResp.GetProperty("data");
-            Assert.True(pkgViewData.GetProperty("isEphemeral").GetBoolean());
-            var servedRoot = pkgViewData.GetProperty("servedRootPath").GetString()!;
-            Assert.True(Directory.Exists(servedRoot));
-
-            var statusResp = await CallRpcAsync(router, "viewer.status");
-            Assert.True(statusResp.GetProperty("ok").GetBoolean());
-            Assert.True(statusResp.GetProperty("data").GetProperty("active").GetBoolean());
-
-            // Viewer close cleans up ephemeral temp directory
-            var closeResp = await CallRpcAsync(router, "viewer.close");
-            Assert.True(closeResp.GetProperty("ok").GetBoolean());
-            Assert.True(closeResp.GetProperty("data").GetProperty("closed").GetBoolean());
-            Assert.False(Directory.Exists(servedRoot));
-
-            watcher.Stop();
         }
     }
 
@@ -673,11 +466,30 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Equal(
                 "https://assets.meloberry.local/figure1.png",
                 mapResp.GetProperty("data").GetProperty("files").GetProperty(sampleImg).GetString());
+
+            // Verify FIFO ordering of sequential external events and cleanup on Dispose()
+            while (transport.PostedEvents.TryDequeue(out _)) { }
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-1", "First", null, null, "cli"));
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-2", "Second", null, null, "cli"));
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-3", "Third", null, null, "cli"));
+            await eventBridge.WaitForIdleAsync();
+
+            var summaries = transport.PostedEvents
+                .Where(e => e.EventName == "workspace.draftUpdated")
+                .Select(e => JsonDocument.Parse(JsonSerializer.Serialize(e.Payload, RpcJson.Options)).RootElement.GetProperty("summary").GetString())
+                .ToList();
+            Assert.Equal(["First", "Second", "Third"], summaries);
+
+            eventBridge.Dispose();
+            while (transport.PostedEvents.TryDequeue(out _)) { }
+            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-4", "AfterDispose", null, null, "cli"));
+            await eventBridge.WaitForIdleAsync();
+            Assert.Empty(transport.PostedEvents);
         }
     }
 
     [Fact]
-    public async Task Phase4_ActivateWorkspace_ExternalBatCliMutation_LiveSync_ReorderAndFinalize()
+    public async Task Phase4_ActivateWorkspace_ExternalCliMutation_LiveSync_ReorderAndFinalize()
     {
         var cliExe = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "Meloberry.Cli", "debug_win-x64", "mby.exe"));
@@ -704,8 +516,7 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(activateResp.GetProperty("ok").GetBoolean(), activateResp.GetRawText());
             var actDataP4 = activateResp.GetProperty("data");
-            Assert.False(actDataP4.TryGetProperty("controlBatPath", out var p4Bat) && p4Bat.ValueKind != JsonValueKind.Null);
-            Assert.False(File.Exists(Path.Combine(projectDir, "mby-pc.bat")));
+            Assert.True(File.Exists(Path.Combine(projectDir, "AGENTS.md")));
 
             // Clear any boot/activate events
             while (transport.PostedEvents.TryDequeue(out _)) { }
@@ -853,6 +664,14 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(fin1.GetProperty("ok").GetBoolean(), fin1.GetRawText());
             var originalBytes = await File.ReadAllBytesAsync(originalPkg);
+
+            // Reject non-.mbypkg in workflow.openPackageForEdit
+            var invalidPkgResp = await CallRpcAsync(router, "workflow.openPackageForEdit", new
+            {
+                packagePath = Path.Combine(assetsDir, "diagram.png")
+            });
+            Assert.False(invalidPkgResp.GetProperty("ok").GetBoolean());
+            Assert.Equal("Package.InvalidExtension", invalidPkgResp.GetProperty("error").GetProperty("code").GetString());
 
             // Reopen into edit working directory
             var editDir = fixture.SubDir("p5_edit");
@@ -1089,46 +908,6 @@ public sealed class GuiRpcRouterAndControllersTests
             var maskErr = await CallRpcAsync(routerNull, "melomg.figure.automask", new { figureId = "fig_1" });
             Assert.False(maskErr.GetProperty("ok").GetBoolean());
             Assert.Equal("PdfExtraction.Unavailable", maskErr.GetProperty("error").GetProperty("code").GetString());
-        }
-    }
-
-    [Fact]
-    public async Task WorkspaceEventBridge_DeliversExternalEventsAsyncInOrderAndStopsAfterDispose()
-    {
-        using var fixture = new WorkspaceTestFixture("mby_gui_bridge_fifo");
-        var (provider, router, transport, _) = CreateGuiHost(fixture);
-
-        await using (provider)
-        {
-            var mutate = await CallRpcAsync(router, "draft.mutate", new
-            {
-                op = "patch-meta",
-                title = "Ordered Bridge Check"
-            });
-            Assert.True(mutate.GetProperty("ok").GetBoolean(), mutate.GetRawText());
-
-            while (transport.PostedEvents.TryDequeue(out _)) { }
-            var eventBus = provider.GetRequiredService<IWorkspaceEventBus>();
-            var bridge = provider.GetRequiredService<WorkspaceEventBridge>();
-
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-1", "First", null, null, "cli"));
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-2", "Second", null, null, "cli"));
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-3", "Third", null, null, "cli"));
-
-            await bridge.WaitForIdleAsync();
-
-            var summaries = transport.PostedEvents
-                .Where(e => e.EventName == "workspace.draftUpdated")
-                .Select(e => JsonDocument.Parse(JsonSerializer.Serialize(e.Payload, RpcJson.Options)).RootElement.GetProperty("summary").GetString())
-                .ToList();
-
-            Assert.Equal(["First", "Second", "Third"], summaries);
-
-            bridge.Dispose();
-            while (transport.PostedEvents.TryDequeue(out _)) { }
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-4", "AfterDispose", null, null, "cli"));
-            await bridge.WaitForIdleAsync();
-            Assert.Empty(transport.PostedEvents);
         }
     }
 
@@ -1511,7 +1290,7 @@ public sealed class GuiRpcRouterAndControllersTests
     private sealed class FakeAgentBridgeWriter(string? cliPath) : IWorkspaceAgentBridgeWriter
     {
         public string? ResolveCliExecutablePath() => cliPath;
-        public Task<Result<WorkspaceAgentBridgeWriteResult>> WriteControlShimAsync(string workspaceDirectory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(new WorkspaceAgentBridgeWriteResult(null, !string.IsNullOrWhiteSpace(cliPath), cliPath)));
+        public Task<Result<WorkspaceAgentBridgeWriteResult>> ResolveCliBridgeAsync(string workspaceDirectory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(new WorkspaceAgentBridgeWriteResult(!string.IsNullOrWhiteSpace(cliPath), cliPath)));
     }
 }

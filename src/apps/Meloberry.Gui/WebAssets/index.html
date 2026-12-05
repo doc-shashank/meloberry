@@ -53,6 +53,10 @@
           </div>
         </div>
 
+        <button id="btnOpenLayoutEditor" class="tb-btn icon-only-btn" type="button" title="19-Spec Layout Editor" aria-label="Layout Editor">
+          <span class="icon-slot" data-icon="ui/wand"></span>
+        </button>
+
         <button id="btnOpenSettings" class="tb-btn icon-only-btn" type="button" title="Settings &amp; Theme" aria-label="Settings">
           <span class="icon-slot" data-icon="ui/nav-settings"></span>
         </button>
@@ -317,6 +321,19 @@
       <div class="modal-foot">
         <button id="btnInputModalCancel" class="btn btn-h30 btn-ghost" type="button">Cancel</button>
         <button id="btnInputModalOk" class="btn btn-h30 btn-primary" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 19-Spec Layout Editor Modal -->
+  <div id="layoutEditorModal" class="modal-backdrop hidden">
+    <div class="modal-card layout-editor-modal">
+      <div class="modal-head">
+        <h3>19-Spec Layout Editor</h3>
+        <button id="btnCloseLayoutEditorModal" class="btn btn-xs btn-ghost" type="button">Close</button>
+      </div>
+      <div class="layout-editor-frame-wrap">
+        <iframe id="layoutEditorFrame" class="layout-editor-iframe" title="Meloberry 19-Spec Layout Editor"></iframe>
       </div>
     </div>
   </div>

@@ -1202,7 +1202,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
     private static IReadOnlyList<SchemaLayoutPropertySpec> BuildLayoutSpecs()
     {
         var seen = new Dictionary<string, (LayoutPropertySpec Spec, HashSet<string> Targets)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in LayoutBoundsCatalog.SupportedTargets)
+        foreach (var target in LayoutBoundsCatalog.AllValidTargets)
         {
             foreach (var spec in LayoutBoundsCatalog.GetSpecsForTarget(target))
             {

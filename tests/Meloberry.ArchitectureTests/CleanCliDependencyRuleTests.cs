@@ -254,7 +254,6 @@ public sealed class CleanCliDependencyRuleTests
         var forbiddenAssemblies = new[]
         {
             typeof(MeloberryStorageOptions).Assembly,
-            typeof(Meloberry.Integrations.Melomg.MelomgPdfFigureExtractionAdapter).Assembly,
             typeof(Melomg.Infrastructure.DependencyInjection).Assembly,
             typeof(Melomg.Application.DependencyInjection).Assembly,
             typeof(Melomg.Domain.Common.Result).Assembly

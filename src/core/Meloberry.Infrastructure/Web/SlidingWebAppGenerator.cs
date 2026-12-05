@@ -616,6 +616,12 @@ public sealed partial class SlidingWebAppGenerator(
             var profile = layouts.TryGetValue(target, out var p) ? p : LayoutProfile.CreateDefault(target).Value;
             map[target] = LayoutBoundsCatalog.StripGlobalOnlyProperties(profile.Values);
         }
+        foreach (var (target, profile) in layouts)
+        {
+            if (LayoutBoundsCatalog.IsBaseProfileTarget(target) || !LayoutBoundsCatalog.IsValidTargetType(target))
+                continue;
+            map[target.ToLowerInvariant()] = LayoutBoundsCatalog.StripGlobalOnlyProperties(profile.Values);
+        }
         return map;
     }
 
@@ -1522,7 +1528,7 @@ function ensureSlideRendered(idx, eagerImages = false) {
     const slide = DATA.slides[idx];
     if (slide.kind === 'article') {
       const card = mk('div', 'mby-card', null, [createUpperTab(slide.title ? 'ARTICLE • ' + slide.title : 'ARTICLE')]);
-      applySlideLayoutVars(card, resolveSlideLayout(slide, 'article'));
+      applySlideLayoutVars(card, resolveSlideLayout(slide, 'article', 'text'));
       const stack = mk('div', 'mby-article-blocks', null, (slide.articleBlocks || []).map(b => {
         if (b.kind === 'text' && b.textHtml) {
           const d = mk('div');
@@ -1542,10 +1548,14 @@ function ensureSlideRendered(idx, eagerImages = false) {
           }
           const fig = mk('figure', 'mby-figure', null, figChildren);
           fig.dataset.blockId = b.id;
+          applySlideLayoutVars(fig, resolveSlideLayout(slide, 'article', 'image'));
           return fig;
         }
         const blockBuilder = MBY.blocks[b.kind];
-        return blockBuilder ? blockBuilder(b, ctx) : null;
+        if (!blockBuilder) return null;
+        const blockEl = blockBuilder(b, ctx);
+        if (blockEl) applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind));
+        return blockEl;
       }));
       card.appendChild(mk('div', 'mby-card-body', null, [stack]));
       slideEl.appendChild(card);
@@ -1598,6 +1608,9 @@ function navigateNext() {
 
 function renderSlides() {
   document.documentElement.style.setProperty('--slide-ms', (DATA.slideTransitionMs || '380') + 'ms');
+  if (DATA.profiles?.link?.linkCardMaxWidthPx) {
+    document.documentElement.style.setProperty('--link-card-max-width', DATA.profiles.link.linkCardMaxWidthPx + 'px');
+  }
   const articleCount = DATA.slides.filter(s => s.kind === 'article').length;
   const questionCount = leafSlides.filter(s => s.kind !== 'article').length;
   const greetingParts = [];

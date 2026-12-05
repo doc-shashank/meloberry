@@ -11,7 +11,6 @@ public sealed class WorkflowRpcController(
     OpenPackageForEditingHandler openPackageForEditingHandler,
     OpenViewerTargetHandler openViewerTargetHandler,
     CloseViewerTargetHandler closeViewerTargetHandler,
-    IViewerSessionManager viewerSessionManager,
     LocalServerSessionStore serverStore,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceSignalWatcher signalWatcher,
@@ -23,8 +22,7 @@ public sealed class WorkflowRpcController(
         "workflow.activate",
         "workflow.openPackageForEdit",
         "viewer.open",
-        "viewer.close",
-        "viewer.status"
+        "viewer.close"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -78,7 +76,6 @@ public sealed class WorkflowRpcController(
                     workspacePath = res.Value.WorkspacePath,
                     draft = res.Value.Draft,
                     agentsMdPath = res.Value.AgentsMdPath,
-                    controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
@@ -123,7 +120,6 @@ public sealed class WorkflowRpcController(
                     draft = res.Value.Draft,
                     copiedAssetCount = res.Value.CopiedAssetCount,
                     agentsMdPath = res.Value.AgentsMdPath,
-                    controlBatPath = res.Value.ControlBatPath,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
@@ -152,15 +148,6 @@ public sealed class WorkflowRpcController(
                 return res.IsSuccess
                     ? Result<object?>.Success(new { closed = res.Value })
                     : Result<object?>.Failure(res.Error!);
-            }
-
-            case "viewer.status":
-            {
-                return Result<object?>.Success(new
-                {
-                    active = viewerSessionManager.ActiveSession is not null,
-                    session = viewerSessionManager.ActiveSession
-                });
             }
 
             default:
