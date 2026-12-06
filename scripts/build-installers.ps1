@@ -2,6 +2,7 @@
 param(
     [switch]$SkipPublish,
     [switch]$SkipCli,
+    [switch]$SkipGui,
     [switch]$SkipSuite,
     [switch]$SkipMelomg,
     [string]$IsccPath
@@ -13,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $installersDir = Join-Path $repoRoot 'app\installers'
 $buildSuite = -not $SkipSuite
+$buildGui = -not $SkipGui
 $buildCli = -not $SkipCli
 $buildMelomg = -not $SkipMelomg
 
@@ -58,7 +60,7 @@ if (-not $SkipPublish) {
     $publishArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'publish-all.ps1'), '-CleanGuiOutput', '-PruneOldCli')
     if (-not $buildSuite) {
         if (-not $buildCli) { $publishArgs += '-SkipCli' }
-        $publishArgs += '-SkipGui'
+        if (-not $buildGui) { $publishArgs += '-SkipGui' }
         if (-not $buildMelomg) { $publishArgs += '-SkipMelomg' }
     }
 
@@ -74,9 +76,16 @@ $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
 
 if ($buildSuite) {
     Write-Host ""
-    Write-Host "==> Building Meloberry Master Suite Installer (v$meloberryVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
+    Write-Host "==> Building Meloberry Complete Suite Installer (GUI/CLI v$meloberryVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
     & $iscc "/DVariant=suite" "/DAppVersion=$meloberryVersion" "/DMelomgVersion=$melomgVersion" "/DOutputDir=$installersDir" $meloberryIss
-    if ($LASTEXITCODE -ne 0) { throw "Master Suite installer build failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "Complete Suite installer build failed with exit code $LASTEXITCODE." }
+}
+
+if ($buildGui) {
+    Write-Host ""
+    Write-Host "==> Building Meloberry Standalone GUI Installer (v$meloberryVersion)" -ForegroundColor Cyan
+    & $iscc "/DVariant=gui" "/DAppVersion=$meloberryVersion" "/DOutputDir=$installersDir" $meloberryIss
+    if ($LASTEXITCODE -ne 0) { throw "GUI installer build failed with exit code $LASTEXITCODE." }
 }
 
 if ($buildCli) {

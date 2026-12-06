@@ -39,8 +39,9 @@ Meloberry/
 │   ├── build.ps1                            # Builds Meloberry.sln + modules/melomg/Melomg.sln in Debug (default) or Release profile
 │   ├── verify-all.ps1                       # Runs Meloberry.sln + modules/melomg/Melomg.sln tests + submodule cleanliness check
 │   ├── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and app/meloberry-melomg-*.exe
-│   ├── meloberry.iss                        # Inno Setup 6 script building Master Suite (/DVariant=suite) and Standalone CLI (/DVariant=cli) installers
-│   ├── build-installers.ps1                 # Publishes all 3 apps and compiles Master Suite, Standalone CLI, and Standalone MELOMG installers into app/installers/
+│   ├── icons/                               # Component & installer .ico assets (complete, gui, cli, melomg)
+│   ├── meloberry.iss                        # Inno Setup 6 script building Complete Suite (/DVariant=suite), Standalone GUI (/DVariant=gui), and Standalone CLI (/DVariant=cli) installers
+│   ├── build-installers.ps1                 # Publishes all 3 apps and compiles Complete Suite, Standalone GUI, Standalone CLI, and Standalone MELOMG installers into app/installers/
 │   └── closing.ps1                          # End-of-day cleanup: removes build/test artifacts while preserving published exes and installers in app/
 ├── docs/
 │   ├── ARCHITECTURE.md                      # Clean Architecture layers, DI, SQLite schemas, rollback & WebApp tree-shaking
@@ -116,7 +117,7 @@ git -C modules/melomg status
 # Publish CLI (app/mby-cli-<ver>.exe), GUI (app/gui/Meloberry.exe), and MELOMG (app/meloberry-melomg-<ver>.exe)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -CleanGuiOutput -PruneOldCli
 
-# Publish all 3 apps and build all 3 Inno Setup installers into app/installers/
+# Publish all 3 apps and build all 4 Inno Setup installers into app/installers/
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
 
 # End-of-day cleanup: delete build caches (artifacts/, modules/melomg/bin/, obj/) while preserving app/

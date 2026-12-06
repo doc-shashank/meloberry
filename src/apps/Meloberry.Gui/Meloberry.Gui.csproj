@@ -12,6 +12,7 @@
     <RootNamespace>Meloberry.Gui</RootNamespace>
     <Product>Meloberry</Product>
     <Description>Lightweight Win32 + WebView2 desktop host for Meloberry study workspaces and MELOMG PDF figure extraction.</Description>
+    <ApplicationIcon>..\..\..\scripts\icons\meloberry-gui.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

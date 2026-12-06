@@ -10,7 +10,7 @@
 | `scripts/build.ps1` | Builds `Meloberry.sln` and `modules/melomg/Melomg.sln` in `Debug` (default) or `Release` configuration. |
 | `scripts/verify-all.ps1` | Runs all tests in `Meloberry.sln` and `modules/melomg/Melomg.sln` and verifies `git -C modules/melomg status` is clean. |
 | `scripts/publish-all.ps1` | Publishes framework-dependent/self-contained binaries into `app/`: `mby-cli-<ver>.exe`, `app/gui/Meloberry.exe`, and `app/meloberry-melomg-<ver>.exe`. Supports `-CleanGuiOutput` and `-PruneOldCli`. |
-| `scripts/build-installers.ps1` | Runs `publish-all.ps1` and compiles all 3 Inno Setup 6 installers into `app/installers/`. |
+| `scripts/build-installers.ps1` | Runs `publish-all.ps1` and compiles all 4 Inno Setup 6 installers into `app/installers/`. |
 | `scripts/closing.ps1` | End-of-day cleanup: deletes `artifacts/` and `modules/melomg/bin/` / `obj/` caches while preserving `app/`. |
 
 ### Common Commands
@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 # Publish all 3 apps
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -CleanGuiOutput -PruneOldCli
 
-# Build all 3 Inno Setup installers
+# Build all 4 Inno Setup installers
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
 
 # GUI headless smoke test
@@ -37,11 +37,12 @@ Requires Inno Setup 6 (`iscc.exe`).
 
 | Variant | Command | Output | Bundled Docs |
 | :--- | :--- | :--- | :--- |
-| **Master Suite** | `iscc /DVariant=suite /DAppVersion=0.2.0 /DMelomgVersion=2.4.1 scripts\meloberry.iss` | `app/installers/Meloberry-<ver>-Setup.exe` | `GUI\docs\GUI.md` (with `gui`), `CLI\docs\*.md` (with `cli`) |
+| **Complete Suite** | `iscc /DVariant=suite /DAppVersion=0.2.0 /DMelomgVersion=2.4.1 scripts\meloberry.iss` | `app/installers/meloberry-complete-Setup.exe` | `GUI\docs\GUI.md` (with `gui`), `CLI\docs\*.md` (with `cli`) |
+| **Standalone GUI** | `iscc /DVariant=gui /DAppVersion=0.2.0 scripts\meloberry.iss` | `app/installers/meloberry-GUI-<ver>-Setup.exe` | `{app}\docs\GUI.md` |
 | **Standalone CLI** | `iscc /DVariant=cli /DAppVersion=0.2.0 scripts\meloberry.iss` | `app/installers/Meloberry-CLI-<ver>-Setup.exe` | `{app}\docs\*.md` (`docs/cli/*.md`) |
-| **Standalone MELOMG** | Built via `modules/melomg` installer script invoked by `build-installers.ps1` | `app/installers/Meloberry-MELOMG-<ver>-Setup.exe` | — |
+| **Standalone MELOMG** | Built via `modules/melomg` installer script invoked by `build-installers.ps1` | `app/installers/Meloberry-MELOMG-<ver>-Setup.exe` | `{app}\docs\*.md` |
 
-Both Meloberry installers enforce scope consistency (Current User vs All Users), check `.NET 10` (and `WebView2` for Master Suite), and support optional `PATH` registration and Windows Explorer context menu integration.
+All 4 installers enforce scope consistency (Current User vs All Users), include a **Program Maintenance** page when re-running the same version (Modify/Repair/Uninstall/Exit for Complete Suite; Repair/Uninstall/Exit for standalone installers), support independent toggling of GUI Studio, CLI, and MELOMG in Complete Suite with `[Installed]` / `[Not installed]` annotations and component version labels, detect cross-installer conflicts (Complete Suite <-> standalone), check `.NET 10` (and `WebView2` when GUI is selected), and use component-specific `.ico` icons (`scripts/icons/` and `modules/melomg/scripts/icons/`).
 
 ---
 
