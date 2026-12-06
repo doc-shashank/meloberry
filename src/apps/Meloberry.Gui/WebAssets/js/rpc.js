@@ -80,16 +80,6 @@ class MeloberryRpcClient {
           }
         }
       }
-      const wildcard = this._listeners.get("*");
-      if (wildcard) {
-        for (const h of wildcard) {
-          try {
-            h(msg);
-          } catch (err) {
-            console.error("RPC wildcard handler error:", err);
-          }
-        }
-      }
       return;
     }
 
@@ -109,7 +99,6 @@ class MeloberryRpcClient {
 }
 
 export const rpc = new MeloberryRpcClient();
-window.meloberryRpc = rpc;
 
 export function toast(message, kind = "info") {
   const stack = document.getElementById("toastContainer") || document.getElementById("toast-stack");

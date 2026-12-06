@@ -476,7 +476,7 @@
   color: var(--accent);
   font-size: 10px;
   font-weight: 700;
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-family: var(--font-mono);
   cursor: pointer;
   flex-shrink: 0;
 }

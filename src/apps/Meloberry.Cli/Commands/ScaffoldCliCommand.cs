@@ -5,13 +5,14 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class ScaffoldCliCommand : CliCommand
 {
+    private const string UsageText = "scaffold <blueprint.json|preset.mbypreset|-> [--format md|json] [-o outDir|file] [--apply] [--placeholders]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "apply", "placeholders" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "format", "out" };
 
     public ScaffoldCliCommand()
         : base(new CommandDescriptor(
             Verb: "scaffold",
-            Usage: "scaffold <blueprint.json|preset.mbypreset|-> [--format md|json] [-o outDir|file] [--apply] [--placeholders]",
+            Usage: UsageText,
             Description: "Generates lint-clean JSON or Modular Markdown scaffolds from a .mbypreset or PromptDraft blueprint.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -37,7 +38,7 @@ public sealed class ScaffoldCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new ScaffoldCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[0]);
             if (errExit is not null) return errExit.Value;

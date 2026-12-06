@@ -28,7 +28,6 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public event Action<string>? MessageReceived;
-    public event Action? NavigationCompleted;
 
     public WebViewHost(
         IStoragePathProvider storagePathProvider,
@@ -87,7 +86,6 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         _webView.WebResourceRequested += OnAssetWebResourceRequested;
 
         _webView.WebMessageReceived += OnWebMessageReceived;
-        _webView.NavigationCompleted += OnNavigationCompleted;
         _webView.Navigate($"https://{VirtualHostName}/index.html");
     }
 
@@ -200,17 +198,6 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         var info = new FileInfo(fullFile);
         var version = $"{info.LastWriteTimeUtc.Ticks}-{info.Length}";
         return $"https://{AssetsVirtualHostName}{AssetFileRoutePrefix}{token}/{Uri.EscapeDataString(fileName)}?v={version}";
-    }
-
-    internal static bool IsPathInsideDirectory(string fullFilePath, string rootDirectory)
-    {
-        var normalizedRoot = Path.GetFullPath(rootDirectory);
-        if (!normalizedRoot.EndsWith(Path.DirectorySeparatorChar) &&
-            !normalizedRoot.EndsWith(Path.AltDirectorySeparatorChar))
-        {
-            normalizedRoot += Path.DirectorySeparatorChar;
-        }
-        return fullFilePath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizeDirectoryPath(string path)
@@ -379,12 +366,6 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         }
     }
 
-    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
-    {
-        if (e.IsSuccess)
-            NavigationCompleted?.Invoke();
-    }
-
     private void InvokeOnUiThread(Action action)
     {
         if (_uiSyncContext is null || SynchronizationContext.Current == _uiSyncContext)
@@ -424,7 +405,6 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         {
             _webView.WebResourceRequested -= OnAssetWebResourceRequested;
             _webView.WebMessageReceived -= OnWebMessageReceived;
-            _webView.NavigationCompleted -= OnNavigationCompleted;
             _webView = null;
         }
         _controller?.Close();

@@ -1,4 +1,5 @@
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Common;
 using Meloberry.Domain.Common;
 using Meloberry.Domain.Drafts;
 
@@ -106,7 +107,11 @@ public sealed class OpenPackageForEditingHandler(
             await draftRepository.SaveAsync(workDir, projectedDraft, cancellationToken);
 
             // Clean up the temporary imported workspace entry before optional activation.
-            await CleanupTemporaryImportedWorkspaceAsync(importedId, importedKind, cancellationToken);
+            await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+                workspaceRepository,
+                string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                tempDirectory: null);
             importedId = null;
 
             string? agentsMdPath = null;
@@ -151,26 +156,12 @@ public sealed class OpenPackageForEditingHandler(
         }
         finally
         {
-            if (!string.IsNullOrWhiteSpace(importedId) && !string.IsNullOrWhiteSpace(importedKind))
-            {
-                try { await CleanupTemporaryImportedWorkspaceAsync(importedId, importedKind, CancellationToken.None); }
-                catch { }
-            }
-
-            if (Directory.Exists(importStageDir))
-            {
-                try { Directory.Delete(importStageDir, recursive: true); }
-                catch { }
-            }
+            await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+                workspaceRepository,
+                string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                importStageDir);
         }
-    }
-
-    private async Task CleanupTemporaryImportedWorkspaceAsync(string id, string kind, CancellationToken ct)
-    {
-        if (string.Equals(kind, "session", StringComparison.OrdinalIgnoreCase))
-            await workspaceRepository.DeleteSessionAsync(id, ct);
-        else if (string.Equals(kind, "quiz", StringComparison.OrdinalIgnoreCase))
-            await workspaceRepository.DeleteQuizAsync(id, ct);
     }
 
     private static int CopyAssetsToWorkspace(string sourceStorageDir, string targetWorkspaceDir)

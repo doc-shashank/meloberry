@@ -67,3 +67,38 @@ public sealed record GeneratedScaffoldOutput(
     IReadOnlyList<string> PlaceholderSpecsUsed,
     bool RequiresPlaceholderImage,
     IReadOnlyList<string> Warnings);
+
+public static class BlueprintComponentHelpers
+{
+    public static IReadOnlyList<BlueprintComponent> ResolveActiveComponents(
+        BlueprintContainerKind container,
+        IReadOnlyList<BlueprintComponent>? components)
+    {
+        var list = components ?? [];
+        return container switch
+        {
+            BlueprintContainerKind.StandaloneArticle => list.Where(c => c.Kind == BlueprintComponentKind.Article).Take(1).ToList(),
+            BlueprintContainerKind.StandaloneQuiz => list.Where(c => c.Kind == BlueprintComponentKind.Quiz).Take(1).ToList(),
+            _ => list.ToList()
+        };
+    }
+
+    public static IReadOnlyList<BlueprintComponent> BuildFromLegacySelections(
+        BlueprintContainerKind container,
+        string fallbackTitle,
+        IReadOnlyList<BlueprintSelection>? selections)
+    {
+        if (selections is not { Count: > 0 })
+            return [];
+
+        bool isQuiz = container == BlueprintContainerKind.StandaloneQuiz;
+        return
+        [
+            new BlueprintComponent(
+                isQuiz ? "q1" : "a1",
+                isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
+                fallbackTitle,
+                selections)
+        ];
+    }
+}

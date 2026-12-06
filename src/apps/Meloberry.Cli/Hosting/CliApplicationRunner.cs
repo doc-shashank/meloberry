@@ -11,6 +11,30 @@ namespace Meloberry.Cli.Hosting;
 
 public static class CliServiceRegistration
 {
+    internal static readonly CliCommand[] RegisteredCommands =
+    [
+        new ApplyCliCommand(),
+        new ScaffoldCliCommand(),
+        new PatchCliCommand(),
+        new CloneCliCommand(),
+        new AssetCliCommand(),
+        new BatchCliCommand(),
+        new RmCliCommand(),
+        new BuildCliCommand(),
+        new PkgCliCommand(),
+        new LayoutCliCommand(),
+        new AnalyzeCliCommand(),
+        new PrimeCliCommand(),
+        new SpecCliCommand(),
+        new DraftCliCommand(),
+        new PresetCliCommand(),
+        new PdfCliCommand(),
+        new GetCliCommand(),
+        new LsCliCommand(),
+        new CheckCliCommand(),
+        new VersionCliCommand()
+    ];
+
     public static IServiceCollection AddCli(this IServiceCollection services)
     {
         services.AddSingleton<IHostMetadataProvider>(
@@ -19,31 +43,7 @@ public static class CliServiceRegistration
         services.AddSingleton<ILocalPreviewHost, LocalPreviewHost>();
         services.AddSingleton<CommandDispatcher>();
 
-        CliCommand[] commands =
-        [
-            new ApplyCliCommand(),
-            new ScaffoldCliCommand(),
-            new PatchCliCommand(),
-            new CloneCliCommand(),
-            new AssetCliCommand(),
-            new BatchCliCommand(),
-            new RmCliCommand(),
-            new BuildCliCommand(),
-            new PkgCliCommand(),
-            new LayoutCliCommand(),
-            new AnalyzeCliCommand(),
-            new PrimeCliCommand(),
-            new SpecCliCommand(),
-            new DraftCliCommand(),
-            new PresetCliCommand(),
-            new PdfCliCommand(),
-            new GetCliCommand(),
-            new LsCliCommand(),
-            new CheckCliCommand(),
-            new VersionCliCommand()
-        ];
-
-        foreach (var cmd in commands)
+        foreach (var cmd in RegisteredCommands)
         {
             services.AddSingleton(cmd);
             services.AddScoped(cmd.Descriptor.HandlerType);
@@ -83,6 +83,9 @@ public static class CliApplicationRunner
         return dispatcher.ExecuteAsync(args, console, cancellationToken);
     }
 
+    private static readonly HashSet<string> KnownValueOptions =
+        CommandDispatcher.BuildKnownValueOptions(CliServiceRegistration.RegisteredCommands);
+
     private static string? ExtractAppDataArg(string[] args)
     {
         string? resolved = null;
@@ -108,7 +111,7 @@ public static class CliApplicationRunner
                 else if (i + 1 < args.Length)
                     resolved = args[++i];
             }
-            else if (eqIdx < 0 && CommandDispatcher.GlobalKnownValueOptions.Contains(opt))
+            else if (eqIdx < 0 && KnownValueOptions.Contains(opt))
             {
                 if (i + 1 < args.Length) i++;
             }

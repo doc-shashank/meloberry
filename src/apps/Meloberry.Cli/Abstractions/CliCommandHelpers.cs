@@ -1,19 +1,12 @@
+using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using Meloberry.Application.Abstractions;
 using Meloberry.Domain.Common;
 
 namespace Meloberry.Cli.Abstractions;
 
 internal static class CliCommandHelpers
 {
-    internal static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = false,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
-
     public static async Task<(string? FilePath, string? InlineJson, int? ErrorExit)> ReadJsonInputAsync(
         CliInvocationContext context,
         string fileOrDash)
@@ -36,6 +29,17 @@ internal static class CliCommandHelpers
         return (fileOrDash, null, null);
     }
 
+    public static async Task<(string? FilePath, string? InlineJson, int? ErrorExit)> ReadOptionalJsonOptionAsync(
+        CliInvocationContext context,
+        string optionName)
+    {
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw))
+            return (null, null, null);
+
+        return await ReadJsonInputAsync(context, raw);
+    }
+
     public static async Task<int> FinishAsync<T>(
         CliInvocationContext context, Task<Result<T>> task, Func<T, string> formatText)
     {
@@ -48,7 +52,7 @@ internal static class CliCommandHelpers
     public static void WriteOutput<T>(CliInvocationContext context, T payload, string humanReadableText)
     {
         context.Console.Out.WriteLine(context.GlobalOptions.Json
-            ? JsonSerializer.Serialize(new { success = true, data = payload }, JsonOptions)
+            ? JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull)
             : humanReadableText);
     }
 
@@ -67,5 +71,57 @@ internal static class CliCommandHelpers
             return false;
         }
         return true;
+    }
+
+    public static bool TryParsePositiveIntOption(CliInvocationContext context, string optionName, out int? value, out int? errorExit)
+    {
+        value = null;
+        errorExit = null;
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        if (!int.TryParse(raw, out int parsed))
+        {
+            errorExit = CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Cli.InvalidArgs",
+                $"Invalid --{optionName} value '{raw}'. Pass a 1-based integer.",
+                context.GlobalOptions.Json);
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    public static bool TryParseConfidenceOption(CliInvocationContext context, out double? confidence, out int? errorExit)
+    {
+        confidence = null;
+        errorExit = null;
+        var raw = context.GetOptionValue("confidence");
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || parsed < 0 || parsed > 1)
+        {
+            errorExit = CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Cli.InvalidArgs",
+                "Option '--confidence' must be a number between 0 and 1.",
+                context.GlobalOptions.Json);
+            return false;
+        }
+
+        confidence = parsed;
+        return true;
+    }
+
+    public static (bool EmitSignal, bool SuppressSignal, string? SignalDirectory) ResolveSignalOptions(CliInvocationContext context)
+    {
+        var signalDir = context.GetOptionValue("signal-dir");
+        bool suppressSignal = context.HasFlag("no-signal");
+        bool emitSignal = !suppressSignal && (context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir));
+        return (emitSignal, suppressSignal, signalDir);
     }
 }

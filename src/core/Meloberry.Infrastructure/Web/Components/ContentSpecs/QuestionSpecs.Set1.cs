@@ -90,8 +90,7 @@ internal static class QuestionSpecsSet1
     q.mcq.options.forEach(o => { if (o.textHtml) parts.push(ctx.htmlToPlainText(o.textHtml)); });
     if (q.mcq.explanationHtml) parts.push(ctx.htmlToPlainText(q.mcq.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string AssertionReasonCss = """
 .mby-ar-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
@@ -114,7 +113,7 @@ internal static class QuestionSpecsSet1
 
   function buildAssertionReasonCard(slide, ctx, onAnswered) {
     const m = ctx.metricById.get(slide.id), ar = slide.assertionReason;
-    const options = ar.options || (String(ar.scheme || '').toLowerCase() === '5opt' ? AR_OPTIONS_5 : AR_OPTIONS_4);
+    const options = String(ar.scheme || '').toLowerCase() === '5opt' ? AR_OPTIONS_5 : AR_OPTIONS_4;
     const card = mk('div', 'mby-card', null, [createUpperTab('ASSERTION — REASON')]);
     applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'assertion-reason'));
     if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { selectedCode: null, checked: false, isCorrect: null });
@@ -186,8 +185,7 @@ internal static class QuestionSpecsSet1
     parts.push(ctx.htmlToPlainText(q.assertionReason.reasonHtml));
     if (q.assertionReason.explanationHtml) parts.push(ctx.htmlToPlainText(q.assertionReason.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     internal const string FlashcardFlipJs = """
 function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipped, setFlipped, onFlipStart, onFlipEnd) {
@@ -251,10 +249,6 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
 .mby-flashcard-scene.is-flipping .mby-flashcard-body { min-height: 0; overflow: hidden; }
 .mby-flashcard-scene.is-flipping .mby-flashcard-back { transform: rotateY(180deg); }
 .mby-flashcard-body { flex: 1; padding: 16px var(--card-padding, 32px) 16px; display: flex; flex-direction: column; gap: 14px; }
-.mby-flashcard-body h1 { margin: 0.35em 0 0.25em; font-size: calc(var(--prompt-font-size, 22px) * 1.25); line-height: 1.25; font-weight: 800; }
-.mby-flashcard-body h2 { margin: 0.35em 0 0.2em; font-size: var(--prompt-font-size, 22px); line-height: 1.3; font-weight: 750; }
-.mby-flashcard-body h3 { margin: 0.3em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * 0.88); line-height: 1.35; font-weight: 700; }
-.mby-flashcard-body h4 { margin: 0.25em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * 0.8); line-height: 1.4; font-weight: 700; }
 .mby-flashcard-side-label { text-align: center; padding: 6px 16px 16px; font-size: 12px; font-weight: 600; color: var(--gray-label); }
 """;
 
@@ -328,8 +322,7 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
     parts.push(ctx.htmlToPlainText(q.flashcard.front.textHtml));
     parts.push(ctx.htmlToPlainText(q.flashcard.back.textHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string NumericCss = """
 .mby-numeric-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -447,8 +440,7 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
     if (q.numeric.unit) parts.push(q.numeric.unit);
     if (q.numeric.explanationHtml) parts.push(ctx.htmlToPlainText(q.numeric.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [

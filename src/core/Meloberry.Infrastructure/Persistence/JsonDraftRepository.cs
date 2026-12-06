@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Meloberry.Application.Abstractions;
 using Meloberry.Domain.Drafts;
 
@@ -12,16 +10,7 @@ public sealed class JsonDraftRepository : IDraftRepository
     public const string DraftRelativePath = ".meloberry/draft.json";
     public const string LegacyDraftRelativePath = ".meloberry/pc-draft.json";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -37,8 +26,8 @@ public sealed class JsonDraftRepository : IDraftRepository
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var draftPath = Path.Combine(normWs, ".meloberry", "draft.json");
-            var legacyPath = Path.Combine(normWs, ".meloberry", "pc-draft.json");
+            var draftPath = Path.Combine(normWs, DraftRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            var legacyPath = Path.Combine(normWs, LegacyDraftRelativePath.Replace('/', Path.DirectorySeparatorChar));
 
             string? pathToRead = File.Exists(draftPath)
                 ? draftPath
@@ -81,24 +70,10 @@ public sealed class JsonDraftRepository : IDraftRepository
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var dir = Path.Combine(normWs, ".meloberry");
-            Directory.CreateDirectory(dir);
-
-            var targetPath = Path.Combine(dir, "draft.json");
-            var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
-
+            var targetPath = Path.Combine(normWs, DraftRelativePath.Replace('/', Path.DirectorySeparatorChar));
             var snapshot = draft.ToSnapshot() with { WorkingDirectory = normWs };
             var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-
-            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-            await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)))
-            {
-                await writer.WriteAsync(json);
-                await writer.FlushAsync(cancellationToken);
-                await fs.FlushAsync(cancellationToken);
-            }
-
-            File.Move(tempPath, targetPath, overwrite: true);
+            await AtomicFileWriter.WriteUtf8Async(targetPath, json, cancellationToken);
         }
         finally
         {

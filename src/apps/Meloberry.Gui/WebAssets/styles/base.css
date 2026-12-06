@@ -14,8 +14,8 @@
 }
 ::-webkit-scrollbar-corner { background: transparent; }
 
-html, body { margin: 0; padding: 0; height: 100%; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); font-size: 13.5px; }
-code { font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 5px; font-size: 0.88em; }
+html, body { margin: 0; padding: 0; height: 100%; font-family: var(--font-sans); background: var(--bg); color: var(--text); font-size: 13.5px; }
+code { font-family: var(--font-mono); background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 5px; font-size: 0.88em; }
 .hidden { display: none !important; }
 .muted { color: var(--muted); font-size: 12px; }
 .orange-text { color: var(--warn); font-size: 12px; font-weight: 700; }
@@ -155,7 +155,7 @@ html.theme-switching *::after {
 .step-hero-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .step-hero-title {
   margin: 0;
-  font-family: 'Segoe Script', 'Gabriola', 'Brush Script MT', cursive;
+  font-family: var(--font-display);
   font-style: italic;
   font-weight: 400;
   font-size: clamp(24px, 2.5vw, 31px);
@@ -187,4 +187,12 @@ html.theme-switching *::after {
 @keyframes labelWipeIn {
   from { clip-path: inset(0 100% 0 0); opacity: 0.2; transform: translateX(-6px); }
   to { clip-path: inset(0 0 0 0); opacity: 1; transform: translateX(0); }
+}
+
+.setup-grid { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.check-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.settings-block h3 { margin: 0 0 8px 0; font-size: 14px; }
+
+@media (max-width: 640px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
 }

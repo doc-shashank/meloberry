@@ -19,7 +19,6 @@ public sealed record GetPrimeGuideQuery(
     string? BlueprintFilePath = null,
     string? InlineBlueprintJson = null,
     string? Mode = null,
-    bool WrapperShim = false,
     bool PlainText = false,
     IReadOnlyList<string>? ExtraSections = null,
     bool IncludeMelomgGuidance = true,
@@ -44,14 +43,13 @@ public sealed class GetPrimeGuideHandler(
     IDraftRepository? draftRepository = null,
     IDraftContentValidator? contentValidator = null)
 {
-    private static readonly JsonSerializerOptions ExampleJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
-    private static readonly string[] ImplementedSpecTopics =
-        ["session", "article", "quiz", "text", "image", "mcq", "flashcard", "layouts", "callout", "link", "markdown", "analyze", "pkg", "build", "batch", "patch", "table", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "diagram-explore", "reveal", "case", "classify", "match", "numeric"];
+    private static readonly IReadOnlyList<string> ImplementedSpecTopics =
+    [
+        "session", "article", "quiz", "text", "image", "mcq", "flashcard", "layouts",
+        "callout", "table", "fill-blank", "assertion-reason", "spot-error",
+        "diff", "mechanism", "relabel", "diagram-explore", "reveal", "case", "classify", "match", "numeric", "link",
+        "markdown", "patch", "batch", "pkg", "build", "analyze"
+    ];
 
     private static readonly string[] V2Commands =
         ["prime", "spec", "draft", "preset", "pdf", "apply", "patch", "clone", "get", "ls", "rm", "check", "asset", "scaffold", "build", "batch", "pkg", "layout", "analyze", "version"];
@@ -74,26 +72,25 @@ public sealed class GetPrimeGuideHandler(
         {
             var topics = string.Join('|', ImplementedSpecTopics);
             var guide = $$"""
-                {{meta.ExecutableName}} v{{meta.Version}} - Study WebApp Compiler (agent:content; mby:layout/render)
-                Flags:--json|--app-data <d>|--quiet|--verbose | Env:MBY_AGENT=1, MBY_APP_DATA
+                {{meta.ExecutableName}} v{{meta.Version}} - Study WebApp Compiler (agent:content; mby:layout)
+                Flags:--json|--app-data <d>|--quiet|--verbose | Env:MBY_AGENT=1,MBY_APP_DATA,MBY_SIGNAL,MELOMG_EXE
                 Stdin:'-' | Addr:<id>|<ws>#<ref|c<n>[.b<m>|.q<m>]>|<setId>#q<m> | Help:mby <cmd> -h
                 Cmds:
                  prime [--topics..] [--format card|agents-md|prompt]
                  spec [t|@grp..] {{topics}} [--templates]
-                 draft <get|replace|patch|comp|spec|finalize> [--workspace d] [--no-signal]
+                 draft <get|replace|patch|comp|spec|batch|sync|finalize> [--workspace d] [--no-signal]
                  preset <list|apply|export|import|save|rm> [-o f] | pdf <status|install|index|extract|masks>
                  apply [ws|comp] <src|-> [--at n] [-o d] [--build d] [--verify] [--dry-run]
-                 patch <addr> [f|-] [--set k=v] [--to <addr> [--at n]] [--order ..] [--md]
-                 clone <addr> [--to <addr>] [--at n]
-                 get <addr> [--view outline|full|ids|spec|markdown] [-o d]
-                 ls [dir] [--all|--web] | rm <addr> | check <addr|--readiness>
+                 patch <addr> [f|-] [--set k=v] [--to addr[:n]] [--order ..] [--md]
+                 clone <addr> [--to addr] [--at n] | rm <addr> | check <addr|--readiness>
+                 get <addr> [--view outline|full|ids|spec|markdown] [-o d] | ls [d] [--all|--web]
                  asset add <ws|--dir d> <f> [--kind image|markdown|auto] | ls|prune <ws>
                  scaffold <blueprint|-> [-o d] [--apply] [--placeholders]
-                 build <target|-> [-o d] [--verify] [--static-only] [--all-themes] [--signal]
-                 batch <file|-> | pkg export|import | layout get|set|reset|edit
-                 analyze <dir|f> [--headless] [--static-only] [--ingest f|-] | version
-                <src>=f|d. apply emits data.lint (check/build/pkg exit 2). DB:.meloberry/workspaces.
-                Exit:0=ok 1=err 2=lint/val 3=notFound 4=conflict
+                 build <t|-> [-o d] [--verify|--static-only] [--all-themes] [--no-signal] [--sync-draft]
+                 batch <f|-> | pkg export|import | layout get|set|reset|edit
+                 analyze <d|f> [--headless|--static-only] [--ingest f|-] | version
+                <src>=f|d. apply->data.lint; check/build/pkg=exit 2. DB:.meloberry/workspaces.
+                Exit:0=ok 1=err 2=lint/val 3=notFound 4=conflict 5=unauth
                 """;
 
             var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, guide, cancellationToken);
@@ -185,17 +182,8 @@ public sealed class GetPrimeGuideHandler(
                 s.Summary,
                 s.Command,
                 s.CompactSignature,
-                s.Fields.Select(f => new AgentsMdTopicField(
-                    f.Name,
-                    f.Type,
-                    f.Required,
-                    f.Description,
-                    f.AllowedValues,
-                    f.MaxLength,
-                    f.Pattern,
-                    f.MinValue,
-                    f.MaxValue)).ToArray(),
-                s.Example is null ? null : JsonSerializer.Serialize(s.Example, ExampleJsonOptions),
+                s.Fields,
+                s.Example is null ? null : JsonSerializer.Serialize(s.Example, MeloberryJsonOptions.IndentedCamelCase),
                 s.MarkdownHint,
                 s.MarkdownStarter))
             .ToList();
@@ -211,7 +199,7 @@ public sealed class GetPrimeGuideHandler(
             });
 
             var layoutFields = layoutProps
-                .Select(p => new AgentsMdTopicField(
+                .Select(p => new TopicFieldSpec(
                     p.Name,
                     p.ValueType,
                     Required: false,
@@ -227,7 +215,7 @@ public sealed class GetPrimeGuideHandler(
                 Topic: "layouts",
                 Category: "format",
                 DisplayName: "Layouts",
-                Summary: "Global and entity layout profile bounds (`article`, `mcq`, `flashcard`).",
+                Summary: "Global and entity layout profile bounds (`article`, `mcq`, `flashcard`, and Tier-2 per-spec targets).",
                 Command: "mby layout get|set|reset|edit",
                 CompactSignature: string.Join('\n', compactLines),
                 Fields: layoutFields,

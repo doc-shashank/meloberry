@@ -6,11 +6,13 @@ import {
   getTopicsForComponentKind,
   getTopicDefinition,
   getTopicIconSvg,
+  resolveSpecIconSvg,
   addNotification
 } from "../state.js";
 import { hydrateIcons } from "../icons.js";
 import { attachDragBoard } from "../drag-board.js";
 import { createSlidingPager } from "../nav-transition.js";
+import { positionPopover, copyToClipboard } from "../utils.js";
 
 function isSpecFilled(spec) {
   const mode = String(spec?.content?.mode || "none").toLowerCase();
@@ -29,19 +31,6 @@ function getSpecSnippet(spec) {
   if (mode === "markdownfile") return spec?.content?.markdownFilePath || "";
   if (mode === "imagefile") return spec?.content?.imagePath || "";
   return "";
-}
-
-function positionPopover(popEl, anchorEl) {
-  const r = anchorEl.getBoundingClientRect();
-  const pw = popEl.offsetWidth || 320;
-  const ph = popEl.offsetHeight || 360;
-  let left = Math.min(window.innerWidth - pw - 12, Math.max(12, r.left));
-  let top = r.bottom + 6;
-  if (top + ph > window.innerHeight - 12) {
-    top = Math.max(12, r.top - ph - 6);
-  }
-  popEl.style.left = `${left}px`;
-  popEl.style.top = `${top}px`;
 }
 
 export function openInputPromptModal({ title, message, placeholder = "", initialValue = "" }) {
@@ -486,7 +475,8 @@ export function renderOrganizeView(hostEl, options = {}) {
                     .map(
                       (opt) => `
                       <button type="button" class="mode-chip ${selectedModes.has(opt.key) ? "active" : ""}" data-sub-mode-key="${esc(opt.key)}" data-group-idx="${gIdx}">
-                        ${esc(opt.label || opt.key)}
+                        <span class="spec-icon-wrap">${getTopicIconSvg(opt.iconKey || def.topic)}</span>
+                        <span>${esc(opt.label || opt.key)}</span>
                       </button>
                     `
                     )
@@ -660,7 +650,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     return `
       <div class="org-spec-tile${touched}${animAdd}"${pulseStyle} data-spec-id="${esc(spec.id)}" data-comp-id="${esc(compId)}">
         <div class="org-spec-tile-left">
-          <span class="org-spec-tile-icon">${getTopicIconSvg(spec.topic)}</span>
+          <span class="org-spec-tile-icon">${resolveSpecIconSvg(spec.topic, spec.subtype)}</span>
           <div class="org-spec-tile-meta">
             <div class="org-spec-tile-head-row">
               <span class="org-spec-tile-label">${esc(label)} #${spec.instanceNumber ?? 1}</span>
@@ -1880,10 +1870,9 @@ export function renderFinalizeView(hostEl, options = {}) {
     tabRoot.querySelector("#fin-ai-refresh")?.addEventListener("click", generateAiPrime);
     tabRoot.querySelector("#fin-ai-copy")?.addEventListener("click", async () => {
       if (!aiPreviewText) return;
-      try {
-        await navigator.clipboard.writeText(aiPreviewText);
+      if (await copyToClipboard(aiPreviewText)) {
         toast("Copied handoff prompt.", "ok");
-      } catch {
+      } else {
         toast("Clipboard unavailable.", "warn");
       }
     });

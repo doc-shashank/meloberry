@@ -314,8 +314,7 @@ internal static class QuestionSpecsSet3
     (q.mechanism.steps || []).forEach(s => parts.push(ctx.htmlToPlainText(s.html)));
     if (q.mechanism.explanationHtml) parts.push(ctx.htmlToPlainText(q.mechanism.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string ClassifyCss = """
 .mby-classify-wrap { display: flex; flex-direction: column; gap: 10px; }
@@ -360,8 +359,8 @@ internal static class QuestionSpecsSet3
 
     const poolEl = mk('div', 'mby-classify-pool');
     const bucketsEl = mk('div', 'mby-classify-buckets');
-    body.appendChild(poolEl);
-    body.appendChild(bucketsEl);
+    const classifyWrap = mk('div', 'mby-classify-wrap', null, [poolEl, bucketsEl]);
+    body.appendChild(classifyWrap);
 
     const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
     const feedback = mk('span');
@@ -494,8 +493,7 @@ internal static class QuestionSpecsSet3
     (q.classify.items || []).forEach(it => parts.push(ctx.htmlToPlainText(it.html)));
     if (q.classify.explanationHtml) parts.push(ctx.htmlToPlainText(q.classify.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string MatchCss = """
 .mby-match-wrap { display: flex; flex-direction: column; gap: 10px; }
@@ -695,8 +693,7 @@ internal static class QuestionSpecsSet3
     (q.match.pairs || []).forEach(p => { parts.push(ctx.htmlToPlainText(p.leftHtml)); parts.push(ctx.htmlToPlainText(p.rightHtml)); });
     if (q.match.explanationHtml) parts.push(ctx.htmlToPlainText(q.match.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string CaseCss = """
 .mby-case-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -854,8 +851,7 @@ internal static class QuestionSpecsSet3
     (q.caseGroup.questions || []).forEach(sq => MBY.search[sq.kind]?.(sq, parts, ctx));
     if (q.caseGroup.explanationHtml) parts.push(ctx.htmlToPlainText(q.caseGroup.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [

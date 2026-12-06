@@ -10,8 +10,7 @@ public sealed class LayoutRpcController(
     SetLayoutPropertyHandler setLayoutPropertyHandler,
     SaveLayoutProfilesHandler saveLayoutProfilesHandler,
     ResetLayoutProfileHandler resetLayoutProfileHandler,
-    ILocalWebHost localWebHost,
-    LocalServerSessionStore serverStore) : IRpcController
+    GetLayoutEditorHtmlHandler getLayoutEditorHtmlHandler) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -19,8 +18,7 @@ public sealed class LayoutRpcController(
         "layout.set",
         "layout.save",
         "layout.reset",
-        "layout.editor.start",
-        "layout.editor.stop"
+        "layout.editor.html"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -29,7 +27,9 @@ public sealed class LayoutRpcController(
         {
             case "layout.get":
                 return RpcParams.Box(await getLayoutBoundsHandler.HandleAsync(
-                    new GetLayoutBoundsQuery(RpcParams.GetString(parameters, "targetType")),
+                    new GetLayoutBoundsQuery(
+                        RpcParams.GetString(parameters, "targetType"),
+                        RpcParams.GetBool(parameters, "includeAllSpecs")),
                     cancellationToken));
 
             case "layout.set":
@@ -85,26 +85,14 @@ public sealed class LayoutRpcController(
                     cancellationToken));
             }
 
-            case "layout.editor.start":
+            case "layout.editor.html":
             {
                 var targetComponent = RpcParams.GetString(parameters, "targetComponent")
                     ?? RpcParams.GetString(parameters, "target")
                     ?? "text";
-                var startRes = await localWebHost.StartLayoutEditorAsync(targetComponent, cancellationToken);
-                if (!startRes.IsSuccess) return startRes.Error!;
-
-                var handle = await serverStore.SetLayoutEditorHandleAsync(startRes.Value);
-                return Result<object?>.Success(new
-                {
-                    url = handle.BaseUrl.ToString(),
-                    targetComponent
-                });
-            }
-
-            case "layout.editor.stop":
-            {
-                bool stopped = await serverStore.StopLayoutEditorAsync();
-                return Result<object?>.Success(new { stopped });
+                return RpcParams.Box(await getLayoutEditorHtmlHandler.HandleAsync(
+                    new GetLayoutEditorHtmlQuery(targetComponent, LayoutEditorTransportMode.HostBridge),
+                    cancellationToken));
             }
 
             default:

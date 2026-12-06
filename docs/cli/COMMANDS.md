@@ -1,39 +1,109 @@
-# Command Reference
+# `mby` Command Reference
 
-All commands are verb-first, stateless, and non-interactive. Pass `-` for any `<file|->` argument to read JSON from `stdin`.
+All 20 commands support `--json`, `--app-data <dir>`, `--quiet`, `--verbose`, `-h`/`--help`, and `--` end-of-options.
 
-| Command | Syntax | Description |
+---
+
+## Command Summary (20 Commands)
+
+| Command | Usage | Indexing / Notes |
 | :--- | :--- | :--- |
-| `prime` | `mby prime [--topics <t1,t2\|@grp>] [--container session\|article\|quiz] [--format card\|agents-md\|prompt] [--mode direct\|liveAgent\|classicPrompt] [--blueprint file\|-] [--cli-prefix cmd] [--authoring-format fmt] [--workspace dir] [--wrapper-shim] [--plain-text] [-o file]` | Print compact AI-agent grammar card (`card`), generate targeted `AGENTS.md` playbook (`agents-md`), or compose structured workflow prompt (`prompt`) |
-| `help` | `mby <cmd> --help` *(or `mby <cmd> -h` / `mby help <cmd>`)* | Print command-specific usage, prerequisites, flags, and examples |
-| `spec` | `mby spec [type\|@group...] [--icons] [--nested] [--templates]` | Print schemas with exact limits (grouped by `@content` vs. `@other`; `--icons` SVGs, `--nested` sub-schemas, `--templates` markdown hints & starters) |
-| `draft` | `mby draft <get\|replace\|patch\|comp\|spec\|finalize> [args...] [--workspace dir] [--no-signal] [--signal-dir dir]` | Manage workspace study draft (`.meloberry/draft.json`), mutate components/specs/content, append `draft_updated` events to `.meloberry/events.jsonl` by default, and atomically finalize into a verified WebApp |
-| `preset` | `mby preset <list\|apply\|export\|import\|save\|rm> [args...] [--workspace dir] [--comp id] [--input file\|-] [-o file] [--save] [--signal]` | List 9 built-in + custom presets, export/import `.mbypreset` v1 blueprints (workflow or component scope), and apply presets to a workspace draft |
-| `apply` | `mby apply [addr] <file\|dir\|-> [-o dir] [--at idx] [--build dir] [--all-themes] [--signal] [--signal-dir dir] [--verify] [--static-only] [--timeout n] [--export plat[:path]] [--dry-run] [--quiet\|--verbose]` | Create workspace or append to `session`/`component`/`quiz` (`--at` inserts at 1-based index); writes drafts and returns `data.lint` |
-| `patch` | `mby patch <addr> [file\|-] [--set k=v] [--move idx:shift\|exchange] [--to <targetComp> [--at idx]] [--order id1,id2,...] [--md] [--subtype type] [--image path]` | Surgically update fields, smart-wrap raw Markdown fragments (`--md`), move blocks/questions across components (`--to`/`--at`), or apply exact ordering (`--order`) |
-| `clone` | `mby clone <addr> [--to <targetAddr>] [--at idx] [--ref slug]` | Duplicate component/block/question in place or into another compatible target with auto-deduped `ref` slugs |
-| `get` | `mby get <addr> [--view outline\|full\|ids\|spec\|markdown] [-o dir]` | Inspect entity by ID, `#path`, `#ref`, or direct workspace folder path (`markdown` projects Modular Markdown, copying assets when `-o` is given) |
-| `ls` | `mby ls [dir] [--all\|--web]` | List workspaces in CWD + `.meloberry/workspaces/` (`--all` global workspaces; `--web` compiled WebApp bundles + telemetry counts) |
-| `rm` | `mby rm <addr>` | Delete workspace, component, block, or question immediately |
-| `check` | `mby check <addr> [--quiet\|--verbose]`<br>`mby check --readiness [--workspace dir] [--blueprint file\|-]` | Run mandatory SQLite workspace lint validation (`<addr>`) or evaluate Direct-build draft readiness (`--readiness`, always exits `0` on valid drafts) |
-| `asset` | `mby asset add <addr\|--dir d> <file> [--kind image\|markdown\|auto] \| ls <addr> \| prune <addr> [--dry-run]` | Stage content-hashed workspace images (`assets/`) or Markdown notes (`notes/` via `--kind markdown\|auto`), audit references, or prune orphans |
-| `scaffold` | `mby scaffold <blueprint\|-> [-o dir] [--format md\|json] [--apply] [--placeholders]` | Materialize modular Markdown/JSON skeletons across all 19 types from `WorkflowBlueprint`, `.mbypreset`, or `PromptDraft` |
-| `build` | `mby build <addr\|spec\|dir\|-> [-o dir] [--all-themes] [--signal] [--no-signal] [--signal-dir dir] [--verify] [--static-only] [--ephemeral] [--timeout n] [--preview] [--no-wait]` | Lint and generate WebApp with optional 4-theme bundle + `postMessage` bridge (`--all-themes`), `.meloberry/events.jsonl` emission (default-on; `--no-signal` to opt out), and verification |
-| `pdf` | `mby pdf <status\|install\|index\|extract\|masks> [target] [--workspace dir] [--json]` | Thin WinRT-free PDF figure extraction facade over standalone `melomg.exe` (emits `assets_updated` to `.meloberry/events.jsonl` by default) |
-| `batch` | `mby batch <file\|->` | Execute JSON operations array atomically (`apply`, `patch`, `move`, `reorder`, `clone`, `rm`, `check`, `asset-add`, `asset-prune`, `scaffold`, `build`, `pkg`, `layout`) |
-| `pkg` | `mby pkg export <wsId> <desktop\|android> [outPath] [--include-layout]`<br>`mby pkg import <file> [destDir]` | Export `.mbypkg` v2.0 archive (defaults to project root or parent dir; `[outPath]` ending in `/` or `\` or an existing dir writes `<dir>/<wsId>.mbypkg`) or import `v1.0`/`v2.0` (defaults to CWD) |
-| `layout` | `mby layout get [mcq\|flashcard\|article]`<br>`mby layout set <mcq\|flashcard\|article> <prop> <val>`<br>`mby layout reset [mcq\|flashcard\|article] [prop...]`<br>`mby layout edit [target] [--no-wait]` | Query bounds, update or reset global layout profiles, or serve GUI layout editor |
-| `analyze` | `mby analyze <webDir\|report.json> [--headless] [--static-only] [--timeout n] [--ingest f\|-] [--all] [--live] [--no-wait]` | Run zero-touch headless/static WebApp verification, ingest external telemetry payloads (`--ingest`), or analyze captured telemetry reports |
-| `version` | `mby version` *(or `-v` / `--version`)* | Print CLI version, .NET runtime, and supported `data.capabilities` (in `--json`) |
+| `prime` | `prime [--topics t1,t2\|@grp] [--container session\|article\|quiz] [--format card\|agents-md\|prompt] [--mode direct\|liveAgent\|classicPrompt] [--blueprint f\|-] [--cli-prefix cmd] [--authoring-format fmt] [--workspace d] [--wrapper-shim] [--plain-text] [-o f]` | `card` stays under 1550 CRLF chars; `--wrapper-shim` accepted for compatibility |
+| `spec` | `spec [topic\|@group...] [--templates] [--nested] [--icons]` | Groups: `@content`, `@containers`, `@blocks`, `@questions`, `@other`, `@formats`, `@workflows` |
+| `draft` | `draft <get\|replace\|patch\|comp\|spec\|batch\|sync\|finalize> [args...] [--workspace d] [--signal\|--no-signal]` | `comp move`, `spec move`, `spec move-to` use **0-based** indices |
+| `preset` | `preset <list\|apply\|export\|import\|save\|rm> [args...] [--workspace d] [-o f]` | Alias: `ls` for `list`; includes 9 built-in presets |
+| `pdf` | `pdf <status\|install\|index\|extract\|masks> [args...] [--workspace d]` | Subprocess bridge over `melomg.exe --json`; `extract` emits `assets_updated` unless `--no-signal` |
+| `apply` | `apply [addr] <file\|dir\|-> [-o d] [--at idx] [--build d] [--verify] [--static-only] [--all-themes] [--signal] [--signal-dir d] [--sync-draft] [--timeout 30] [--export plat[:path]] [--dry-run]` | `--at` is **1-based**; `apply` emits `data.lint` without failing unless `--build` or `--export` is set |
+| `patch` | `patch <addr> [file\|-] [--set k=v] [--move idx:shift\|exchange] [--to compAddr[:idx]] [--at idx] [--order id1,id2,...] [--md] [--subtype s] [--image path]` | `--move` and `--at` are **1-based** |
+| `clone` | `clone <addr> [--to compAddr] [--at idx] [--ref slug]` | `--at` is **1-based** |
+| `get` | `get <addr> [--view outline\|full\|ids\|spec\|markdown] [-o dir]` | Inspects workspace/entity; `--view markdown -o <dir>` exports modular Markdown + assets |
+| `ls` | `ls [dir] [--all] [--web]` | Discovers workspaces (`Session_*`/`Set_*`) or built WebApps (`--web`) |
+| `rm` | `rm <addr>` | Deletes a workspace, component, block, or question |
+| `check` | `check <addr> \| check --readiness [--workspace d] [--blueprint f\|-]` | Mandatory lint gate (exits `2` on lint errors) or draft readiness check |
+| `asset` | `asset <add\|ls\|prune> <wsAddr\|--dir d> [file] [--kind image\|markdown\|auto] [--dry-run]` | Stages/hashes images into `assets/` or Markdown into `notes/` |
+| `scaffold` | `scaffold <blueprint\|preset\|-> [--format md\|json] [-o path] [--apply] [--placeholders]` | Generates lint-clean Markdown or JSON scaffolds |
+| `build` | `build <addr\|file\|dir\|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--signal\|--no-signal] [--signal-dir d] [--sync-draft] [--timeout 30] [--preview] [--no-wait]` | Emits `webapp_built` signal by default unless `--no-signal` / `MBY_SIGNAL=0` |
+| `batch` | `batch <file\|->` | Atomic 13-op transaction with `$0.id` / `$prev.id` substitution |
+| `pkg` | `pkg export <wsId> <desktop\|android> [outPath] [--include-layout] \| pkg import <file.mbypkg> [destDir]` | Mandatory lint runs before export |
+| `layout` | `layout <get [target] \| set <target> <prop> <val> \| reset [target] [prop...] \| edit [target] [--no-wait]>` | Targets: 3 Tier-1 base profiles + 17 Tier-2 spec profiles (`20` total) |
+| `analyze` | `analyze <webDir\|report.json> [--headless] [--static-only] [--timeout 30] [--ingest f\|-] [--live] [--no-wait] [--all]` | CDP verification, telemetry ingestion, or report aggregation |
+| `version` | `version` | Prints CLI version and .NET runtime |
 
-## Spec Classification (`mby spec`)
+---
 
-Topics are split into **Session & Quiz Content Specs** (`scope: "content"`) and **Other Specs** (`scope: "other"`). Query individual topics or `@group` selectors *(quote `'@group'` in PowerShell because `@word` is PowerShell's splatting operator)*:
+## `mby draft` Subcommands & `draft batch` (14 Ops)
 
-| Tier (`scope`) | Subcategory (`category`) | Group Selector(s) | Implemented Topics (29) |
-| :--- | :--- | :--- | :--- |
-| **Session & Quiz Content Specs** (`content`) | `container` | `@content` / `@containers` | `session`, `article`, `quiz` |
-| | `block` | `@content` / `@blocks` | `text`, `image`, `callout`, `link`, `table`, `diagram-explore`, `reveal` |
-| | `question` | `@content` / `@questions` | `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric` |
-| **Other Specs** (`other`) | `format` | `@other` / `@formats` | `markdown`, `layouts` |
-| | `workflow` | `@other` / `@workflows` | `patch`, `batch`, `pkg`, `build`, `analyze` |
+Subcommands:
+- `draft get [--workspace d]`
+- `draft replace <file|-> [--workspace d] [--no-signal]`
+- `draft patch [--title s] [--desc s] [--container kind] [--format fmt] [--mode m] [--use-melomg bool] [--allow-placeholders bool] [--source-text s]`
+- `draft comp add <article|quiz> [--title s]`
+- `draft comp rename <compId> --title s`
+- `draft comp rm <compId>`
+- `draft comp move <compId> <0-based-index>`
+- `draft spec add <compId> <topic> [--qty 1..50] [--subtype s] [--modes csv] [--notes s] [--raw text|-] [--file rel] [--image rel]`
+- `draft spec update <compId> <specId> [--subtype s] [--modes csv] [--notes s]`
+- `draft spec rm <compId> <specId>`
+- `draft spec move <compId> <specId> <0-based-index>`
+- `draft spec clone <compId> <specId>`
+- `draft spec move-to <srcCompId> <specId> <dstCompId> [0-based-index]`
+- `draft spec set-content <compId> <specId> [--clear | --raw text|- | --file rel | --image rel [--raw text|-] [--caption c] [--alt a]]`
+- `draft batch <file|-> [--no-validate] [--workspace d] [--no-signal]`
+- `draft sync <src|wsId> [--workspace d] [--no-signal]`
+- `draft finalize [--workspace d] [--placeholders] [-o webDir] [--out-parent d] [--all-themes] [--verify] [--static-only] [--timeout 30] [--no-signal]`
+
+### All 14 `draft batch` Operations
+Passed as a JSON array `[...]` or `{ "steps": [...] }`:
+1. `patch-meta` (`title?`, `description?`, `container?`, `authoringFormat?`, `workflowMode?`, `useMelomgForPdfs?`, `allowPlaceholdersOnFinalize?`, `sourceText?`)
+2. `add-comp` (`kind`: `"article"`|`"quiz"`, `title?`)
+3. `rename-comp` (`componentId`, `title`)
+4. `rm-comp` (`componentId`)
+5. `move-comp` (`componentId`, `index` 0-based)
+6. `add-spec` (`componentId`, `topic`, `quantity?`, `subtype?`, `modes?`, `notes?`, `rawMarkdown?`, `filePath?`, `imagePath?`, `caption?`, `alt?`)
+7. `update-spec` (`componentId`, `specId`, `subtype?`, `modes?`, `notes?`)
+8. `rm-spec` (`componentId`, `specId`)
+9. `move-spec` (`componentId`, `specId`, `index` 0-based)
+10. `clone-spec` (`componentId`, `specId`)
+11. `move-spec-to` (`componentId`, `specId`, `targetComponentId`, `index?` 0-based)
+12. `set-content` (`componentId`, `specId`, `clearContent?`, `rawMarkdown?`, `filePath?`, `imagePath?`, `caption?`, `alt?`)
+13. `clear-components` (no extra fields)
+14. `replace` (`replacementDraft`: full `WorkspaceDraftSnapshot`)
+
+---
+
+## `mby batch` (13 Atomic Operations)
+
+Executed inside `ChainTransactionManager` (all steps roll back on any failure). Supports `$0.id`..`$N.id` and `$prev.id` in `addr`/`target`/`to`:
+
+| `op` | Required / Key Fields |
+| :--- | :--- |
+| `apply` | `spec` or `file`, optional `addr`, `out`, `at`, `build`, `verify`, `staticOnly`, `timeout`, `export`, `dryRun` |
+| `scaffold` | `spec` or `file`, optional `out`, `apply`, `placeholders` |
+| `patch` | `addr`, and one or more of `data`/`patch`/`file`, `set` (`string[]`), `move` (`"idx:shift\|exchange"`), `to`, `at`, `order` (`string[]`), `md`, `subtype`, `image` |
+| `move` | `addr`, `to` (alias `target`), optional `at` |
+| `reorder` | `addr`, `order` (`string[]`) |
+| `clone` | `addr`, optional `to`, `at`, `ref` |
+| `asset-add` | `addr` (or `dir`), `file`, optional `kind` |
+| `asset-prune` | `addr`, optional `dryRun` |
+| `rm` | `addr` |
+| `check` | `addr` |
+| `build` | `addr`, optional `out`, `verify`, `staticOnly`, `timeout`, `allThemes` |
+| `pkg` | `addr`, optional `platform` (`desktop`\|`android`), `out`, `includeLayout` |
+| `layout` | `target`, `property`, `value` |
+
+---
+
+## Built-in Presets (`mby preset list`, 9 Workflow Presets)
+
+- **Session Presets (3):**
+  1. `session-standard-study` — Standard Study Session
+  2. `session-visual-clinical` — Visual & Clinical Deep-Dive
+  3. `session-rapid-revision` — Rapid High-Yield Revision
+- **Standalone Article Presets (3):**
+  4. `article-concept-guide` — Structured Concept Guide
+  5. `article-visual-atlas` — Visual Atlas & Diagram Walkthrough
+  6. `article-clinical-notes` — High-Yield Clinical Notes
+- **Standalone Quiz Presets (3):**
+  7. `quiz-exam-drill` — Exam Practice Drill
+  8. `quiz-active-recall` — Active Recall & Flashcard Deck
+  9. `quiz-mechanism-lab` — Mechanisms & Visual Lab Quiz

@@ -1,9 +1,11 @@
 using System.Text;
 using Meloberry.Domain.Common;
+using Meloberry.Domain.Drafts;
+using Meloberry.Domain.Scaffolding;
 
 namespace Meloberry.Domain.Diagnostics;
 
-public sealed record AgentsMdTopicField(
+public sealed record TopicFieldSpec(
     string Name,
     string Type,
     bool Required,
@@ -21,7 +23,7 @@ public sealed record AgentsMdTopicSchema(
     string Summary,
     string Command,
     string CompactSignature,
-    IReadOnlyList<AgentsMdTopicField> Fields,
+    IReadOnlyList<TopicFieldSpec> Fields,
     string? ExampleJson = null,
     string? MarkdownHint = null,
     string? MarkdownStarter = null);
@@ -119,7 +121,7 @@ public static class AgentsMdRenderer
             _ => "./study_src/"
         };
 
-        sb.AppendLine($"- **One-Shot Compile & Verify**: `{cmd} build {sourceTarget} -o ./dist_web --verify --all-themes --sync-draft --signal --json`");
+        sb.AppendLine($"- **One-Shot Compile & Verify**: `{cmd} build {sourceTarget} -o ./dist_web --verify --all-themes --sync-draft --json`");
         sb.AppendLine($"- **One-Shot Draft Batch & Finalize**: `{cmd} draft batch ./draft-plan.json --json` -> `{cmd} check --readiness --json` -> `{cmd} draft finalize --all-themes --verify --json`");
         sb.AppendLine($"- **Persistent Workspace & Sync Flow**: `{cmd} apply {sourceTarget} --sync-draft --json` -> `{cmd} draft sync {sourceTarget} --json` -> `{cmd} pkg export <wsId> android ./out.mbypkg --json`");
         sb.AppendLine($"- **Headless QA**: `{cmd} analyze ./dist_web --headless --json`");
@@ -150,7 +152,11 @@ public static class AgentsMdRenderer
 
         foreach (var spec in schemas)
         {
-            sb.AppendLine($"### `{spec.Topic}` ({spec.Category})");
+            var titleSuffix = !string.IsNullOrWhiteSpace(spec.DisplayName) &&
+                              !string.Equals(spec.DisplayName, spec.Topic, StringComparison.OrdinalIgnoreCase)
+                ? $" — {spec.DisplayName}"
+                : string.Empty;
+            sb.AppendLine($"### `{spec.Topic}`{titleSuffix} ({spec.Category})");
             if (!string.IsNullOrWhiteSpace(spec.Summary))
             {
                 sb.AppendLine($"{spec.Summary}  ");
@@ -229,15 +235,12 @@ public static class AgentsMdRenderer
         }
     }
 
-    private static string FormatContainerLabel(string? container)
+    private static string FormatContainerLabel(string? container) => (container ?? string.Empty).Trim().ToLowerInvariant() switch
     {
-        return (container ?? string.Empty).Trim().ToLowerInvariant() switch
-        {
-            "article" or "standalonearticle" => "Standalone Article",
-            "quiz" or "standalonequiz" => "Standalone Quiz",
-            _ => "Study Session (Articles + Quizzes)"
-        };
-    }
+        "article" or "standalonearticle" => DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.StandaloneArticle, includeStudySubtitle: true),
+        "quiz" or "standalonequiz" => DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.StandaloneQuiz, includeStudySubtitle: true),
+        _ => DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.Session, includeStudySubtitle: true)
+    };
 
     private static string NormalizeAuthoringFormat(string? authoringFormat)
     {
@@ -249,13 +252,10 @@ public static class AgentsMdRenderer
         };
     }
 
-    private static string FormatAuthoringLabel(string? authoringFormat)
+    private static string FormatAuthoringLabel(string? authoringFormat) => NormalizeAuthoringFormat(authoringFormat) switch
     {
-        return NormalizeAuthoringFormat(authoringFormat) switch
-        {
-            "singleMarkdown" => "Single Markdown File (`./study.md`)",
-            "json" => "JSON (`./spec.json`)",
-            _ => "Modular Markdown Directory (`./study_src/`)"
-        };
-    }
+        "singleMarkdown" => DraftDisplayLabels.FormatAuthoringLabel(DraftAuthoringFormat.SingleMarkdown, includePaths: true),
+        "json" => DraftDisplayLabels.FormatAuthoringLabel(DraftAuthoringFormat.Json, includePaths: true),
+        _ => DraftDisplayLabels.FormatAuthoringLabel(DraftAuthoringFormat.MarkdownDirectory, includePaths: true)
+    };
 }

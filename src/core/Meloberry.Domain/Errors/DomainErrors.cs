@@ -49,7 +49,6 @@ public static class QuestionErrors
 {
     public static Error NotFound(string questionId) => new("Question.NotFound", $"Question '{questionId}' was not found.", ErrorType.NotFound);
     public static Error InvalidType(string type) => new("Question.InvalidType", $"Invalid question type '{type}'. Supported types: 'mcq', 'flashcard', 'fill-blank', 'assertion-reason', 'spot-error', 'diff', 'mechanism', 'relabel', 'case', 'classify', 'match', 'numeric'.", ErrorType.Validation);
-    public static Error WrongQuestionType(string questionId, string expectedType) => new("Question.WrongType", $"Question '{questionId}' is not a {expectedType} question.", ErrorType.Conflict);
     public static Error InvalidMaxOptions(int requested) => new("Question.InvalidMaxOptions", $"Option count {requested} is invalid. Must be between 2 and 26.", ErrorType.Validation);
     public static Error CannotShrinkOptionNumBelowPopulated(int requested, int highestPopulatedIndex) => new("Question.CannotShrinkOptionNum", $"Cannot set max options to {requested} because option index {highestPopulatedIndex} already exists.", ErrorType.Conflict);
     public static Error OptionEmpty(int optionIndex) => new("Question.OptionEmpty", $"Option {optionIndex} must contain text, an image, or both.", ErrorType.Validation);
@@ -61,7 +60,7 @@ public static class QuestionErrors
 
 public static class LayoutErrors
 {
-    public static Error InvalidTargetType(string targetType) => new("Layout.InvalidTargetType", $"Invalid layout target type '{targetType}'. Supported types: 'mcq', 'flashcard', 'article'.", ErrorType.Validation);
+    public static Error InvalidTargetType(string targetType) => new("Layout.InvalidTargetType", $"Invalid layout target type '{targetType}'. Supported targets: {string.Join(", ", Meloberry.Domain.Layouts.LayoutBoundsCatalog.AllValidTargets)}.", ErrorType.Validation);
     public static Error UnknownProperty(string targetType, string property) => new("Layout.UnknownProperty", $"Layout property '{property}' is not valid for target '{targetType}'.", ErrorType.Validation);
     public static Error OutOfBounds(string property, string value, string allowedBounds) => new("Layout.OutOfBounds", $"Value '{value}' for layout property '{property}' is out of bounds. Allowed: {allowedBounds}.", ErrorType.Validation);
     public static Error EntityGlobalPropertyNotAllowed(string property) => new(

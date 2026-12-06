@@ -62,10 +62,8 @@ internal static class QuestionSpecsSet2
   }
 
   MBY.helpers.normalizeRecallAnswer = normalizeRecallAnswer;
-  MBY.helpers.levenshtein = levenshtein;
   MBY.helpers.evaluateRecallMatch = evaluateRecallMatch;
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string BlankInputCss = """
 .mby-blank-wrap { display: inline-flex; flex-direction: column; vertical-align: baseline; margin: 0 3px; }
@@ -187,8 +185,7 @@ internal static class QuestionSpecsSet2
     (q.fillBlank.blanks || []).forEach(b => parts.push((b.answers || []).join(' ')));
     if (q.fillBlank.explanationHtml) parts.push(ctx.htmlToPlainText(q.fillBlank.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string SpotErrorCss = """
 .mby-spot-statement { font-size: var(--prompt-font-size, 22px); font-weight: 500; line-height: 2.0; margin-bottom: 16px; }
@@ -358,8 +355,7 @@ internal static class QuestionSpecsSet2
     (q.spotError.segments || []).forEach(s => { parts.push(ctx.htmlToPlainText(s.html)); if (s.corrections) parts.push(s.corrections.join(' ')); });
     if (q.spotError.explanationHtml) parts.push(ctx.htmlToPlainText(q.spotError.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string DiffCss = """
 .mby-diff-wrap { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
@@ -838,8 +834,7 @@ internal static class QuestionSpecsSet2
     (q.differentiation.specialCells || []).forEach(sc => { if (sc.answers) parts.push(sc.answers.join(' ')); if (sc.corrections) parts.push(sc.corrections.join(' ')); });
     if (q.differentiation.explanationHtml) parts.push(ctx.htmlToPlainText(q.differentiation.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string RelabelCss = """
 .mby-relabel-layout { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
@@ -1265,8 +1260,7 @@ internal static class QuestionSpecsSet2
     (q.relabel.boxes || []).forEach(b => { parts.push(b.label); if (b.aliases) parts.push(b.aliases.join(' ')); });
     if (q.relabel.explanationHtml) parts.push(ctx.htmlToPlainText(q.relabel.explanationHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [

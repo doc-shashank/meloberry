@@ -5,6 +5,8 @@ namespace Meloberry.Infrastructure.Web.Components;
 
 internal static class WebComponentCatalog
 {
+    public const string IifeFooter = "})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });";
+
     public static IReadOnlyList<WebComponentModule> AllModules { get; } =
     [
         .. AuxiliarySpecsCatalog.Modules,

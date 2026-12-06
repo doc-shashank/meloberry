@@ -22,14 +22,10 @@ public sealed class MbypkgExporter(
 {
     private const long MaxEntryBytes = 50L * 1024 * 1024;
     private const long MaxTotalBytes = 250L * 1024 * 1024;
-    internal const string CurrentPackageVersion = "2.0";
+    private const string CurrentPackageVersion = "2.0";
     private static readonly HashSet<string> SupportedImportPackageVersions = new(StringComparer.Ordinal) { "1.0", "2.0" };
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.IndentedCamelCase;
 
     public Task<Result<string>> ExportSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
@@ -338,7 +334,7 @@ public sealed class MbypkgExporter(
         string? outputPath, string targetPlatform, bool includeLayouts, CancellationToken cancellationToken)
     {
         var normalizedPlatform = string.Equals(targetPlatform, "android", StringComparison.OrdinalIgnoreCase) ? "android" : "desktop";
-        var resolvedOut = ResolvePackageOutputPath(id, storageDirectory, outputPath);
+        var resolvedOut = ResolvePackageOutputPath(id, storageDirectory, outputPath, workingDirectoryProvider);
         transactionManager?.NotifyOutputFileMutating(resolvedOut);
         var outDir = Path.GetDirectoryName(resolvedOut);
         if (!string.IsNullOrWhiteSpace(outDir)) Directory.CreateDirectory(outDir);
@@ -389,10 +385,10 @@ public sealed class MbypkgExporter(
         }
     }
 
-    private static string ResolvePackageOutputPath(string id, string storageDirectory, string? outputPath)
+    private static string ResolvePackageOutputPath(string id, string storageDirectory, string? outputPath, IWorkingDirectoryProvider? workingDirectoryProvider)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
-            return Path.Combine(ResolveDefaultOutputBaseDirectory(storageDirectory), $"{id}.mbypkg");
+            return Path.Combine(ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}.mbypkg");
 
         var trimmed = outputPath.Trim();
         bool endsWithDirSep = trimmed.EndsWith(Path.DirectorySeparatorChar) || trimmed.EndsWith(Path.AltDirectorySeparatorChar);

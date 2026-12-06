@@ -10,10 +10,15 @@ namespace Meloberry.Infrastructure.Web;
 /// </summary>
 public sealed class LayoutEditorPageBuilder : ILayoutEditorPageBuilder
 {
-    public string BuildHtml(string initialComponent, HostMetadata toolMetadata, string? csrfToken = null)
+    public string BuildHtml(
+        string initialComponent,
+        HostMetadata toolMetadata,
+        string? csrfToken = null,
+        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http)
     {
         var encodedInitial = JsonSerializer.Serialize(initialComponent);
         var encodedCsrf = JsonSerializer.Serialize(csrfToken ?? string.Empty);
+        var encodedTransport = JsonSerializer.Serialize(transportMode == LayoutEditorTransportMode.HostBridge ? "bridge" : "http");
         var encodedTitleVersion = WebUtility.HtmlEncode($"{toolMetadata.ExecutableName} v{toolMetadata.Version}");
 
         return $$"""
@@ -155,6 +160,62 @@ html, body { height: 100%; overflow: hidden; }
 {{WebAppSharedStyles.BuildEditorCoreJs()}}
     const INITIAL_COMPONENT = {{encodedInitial}};
     const EDITOR_CSRF_TOKEN = {{encodedCsrf}};
+    const TRANSPORT_MODE = {{encodedTransport}};
+    let _bridgeSeq = 0;
+    const _bridgePending = new Map();
+    if (TRANSPORT_MODE === 'bridge') {
+      window.addEventListener('message', e => {
+        if (e.source !== window.parent) return;
+        const msg = e.data;
+        if (!msg || msg.type !== 'mby-layout-rpc-res' || typeof msg.id !== 'number') return;
+        const entry = _bridgePending.get(msg.id);
+        if (!entry) return;
+        _bridgePending.delete(msg.id);
+        clearTimeout(entry.timer);
+        if (msg.error) entry.reject(new Error(msg.error));
+        else entry.resolve(msg.result);
+      });
+    }
+    function callParentBridge(action, payload) {
+      return new Promise((resolve, reject) => {
+        const id = ++_bridgeSeq;
+        const timer = setTimeout(() => {
+          if (_bridgePending.delete(id)) reject(new Error('Layout bridge request timed out.'));
+        }, 15000);
+        _bridgePending.set(id, { resolve, reject, timer });
+        window.parent.postMessage({ type: 'mby-layout-rpc', id, action, payload }, '*');
+      });
+    }
+    const layoutApi = {
+      async loadAll() {
+        if (TRANSPORT_MODE === 'bridge') return await callParentBridge('loadAll', {});
+        const res = await fetch('/api/layout');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.json();
+      },
+      async saveAll(profiles) {
+        if (TRANSPORT_MODE === 'bridge') return await callParentBridge('saveAll', { profiles });
+        const res = await fetch('/api/layout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Mby-Editor-Token': EDITOR_CSRF_TOKEN },
+          body: JSON.stringify({ profiles })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) data._httpStatus = res.status;
+        return data;
+      },
+      async resetTarget(targetType, keys) {
+        if (TRANSPORT_MODE === 'bridge') return await callParentBridge('resetTarget', { targetType, keys });
+        const res = await fetch('/api/layout/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Mby-Editor-Token': EDITOR_CSRF_TOKEN },
+          body: JSON.stringify({ targetType, keys })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) data._httpStatus = res.status;
+        return data;
+      }
+    };
     const COMPONENTS = [
       // Article Blocks (7)
       { id: 'text', group: 'article', label: 'Text', profile: 'text', description: 'Controls vertical Markdown headings, body copy, inline code, fenced code blocks, and inter-block spacing inside Article slides.',
@@ -510,7 +571,7 @@ html, body { height: 100%; overflow: hidden; }
       } else if (comp.id === 'link') {
         card.appendChild(createUpperTab('ARTICLE · LINK'));
         const intro = mk('div');
-        intro.innerHTML = '<p>Inline <a href="#preview" class="mby-inline-link">Reference Link</a> opens a floating popover card bounded by <code>linkCardMaxWidthPx</code>.</p>';
+        intro.innerHTML = '<p>Inline <a href="#preview" class="mby-native-link">Reference Link</a> opens a floating popover card bounded by <code>linkCardMaxWidthPx</code>.</p>';
         body.appendChild(intro);
         const pop = mk('div', 'mby-link-popover', null, [
           mk('div', 'mby-link-popover-head', null, [mk('span', 'mby-link-popover-badge', 'Reference Card')]),
@@ -694,7 +755,7 @@ html, body { height: 100%; overflow: hidden; }
         const buckets = mk('div', 'mby-classify-buckets');
         ['Pure Core', 'Adapters', 'Hosts'].forEach((bName, idx) => {
           const b = mk('div', 'mby-classify-bucket' + (previewClassifyBucket === idx ? ' target-ready' : ''), null, [
-            mk('div', 'mby-classify-bucket-head', bName),
+            mk('div', 'mby-classify-bucket-title', bName),
             mk('div', 'mby-classify-bucket-items', null, [mk('span', 'mby-classify-chip', idx === 0 ? 'Domain' : (idx === 1 ? 'Infrastructure' : 'CLI / GUI'))])
           ]);
           b.addEventListener('click', () => { previewClassifyBucket = idx; renderPreview(); });
@@ -761,17 +822,12 @@ html, body { height: 100%; overflow: hidden; }
       if (isBusy) return;
       setBusy(true); setStatus('Saving...', '');
       try {
-        const res = await fetch('/api/layout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Mby-Editor-Token': EDITOR_CSRF_TOKEN },
-          body: JSON.stringify({ profiles: valuesByProfile })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.saved) {
+        const data = await layoutApi.saveAll(valuesByProfile);
+        if (data && data.saved) {
           allProfileKeys.forEach(p => { savedValuesByProfile[p] = { ...valuesByProfile[p] }; });
           syncDirtyState(); setStatus('All component layouts saved.', 'ok');
         } else {
-          setStatus('Save error: ' + ((data.errors && data.errors.join(', ')) || ('HTTP ' + res.status)), 'err');
+          setStatus('Save error: ' + ((data?.errors && data.errors.join(', ')) || ('HTTP ' + (data?._httpStatus || 'error'))), 'err');
         }
       } catch (err) {
         setStatus('Save failed: ' + (err?.message || String(err)), 'err');
@@ -789,14 +845,9 @@ html, body { height: 100%; overflow: hidden; }
       try {
         const errs = [];
         for (const t of targets) {
-          const res = await fetch('/api/layout/reset', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Mby-Editor-Token': EDITOR_CSRF_TOKEN },
-            body: JSON.stringify({ targetType: t, keys })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data.reset) {
-            errs.push((data.errors && data.errors.join(', ')) || (t + ': HTTP ' + res.status));
+          const data = await layoutApi.resetTarget(t, keys);
+          if (!data || data._httpStatus || !data.reset) {
+            errs.push((data?.errors && data.errors.join(', ')) || (t + ': HTTP ' + (data?._httpStatus || 'error')));
             continue;
           }
           keys.forEach(k => {
@@ -817,9 +868,7 @@ html, body { height: 100%; overflow: hidden; }
       }
     });
     async function loadAllLayouts() {
-      const res = await fetch('/api/layout');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
+      const data = await layoutApi.loadAll();
       allProfileKeys = Object.keys(data.profiles || {});
       allProfileKeys.forEach(k => {
         specsByProfile[k] = {}; valuesByProfile[k] = {}; savedValuesByProfile[k] = {};

@@ -502,19 +502,10 @@ internal static class JsonQuestionMaterializer
 
         if (!string.IsNullOrWhiteSpace(sideSpec.TextPosition))
         {
-            switch (sideSpec.TextPosition.Trim().ToLowerInvariant())
-            {
-                case "aboveimage":
-                case "textaboveimage":
-                    card.SetSidePosition(face, MediaPosition.TextAboveImage);
-                    break;
-                case "belowimage":
-                case "textbelowimage":
-                    card.SetSidePosition(face, MediaPosition.TextBelowImage);
-                    break;
-                default:
-                    return new Error("Json.InvalidPosition", $"Invalid flashcard position '{sideSpec.TextPosition}'. Use 'belowImage' or 'aboveImage'.", ErrorType.Validation);
-            }
+            if (!FlashcardSide.TryParsePosition(sideSpec.TextPosition, out var parsedPos))
+                return new Error("Json.InvalidPosition", $"Invalid flashcard position '{sideSpec.TextPosition}'. Use 'belowImage' or 'aboveImage'.", ErrorType.Validation);
+
+            card.SetSidePosition(face, parsedPos);
         }
 
         return Result.Success();
@@ -571,8 +562,8 @@ internal static class JsonQuestionMaterializer
                     sIdx,
                     "flashcard",
                     Flashcard: new CaseSubFlashcardData(
-                        new(sfc.Front.Text, sfc.Front.ImagePath, sfc.Front.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage"),
-                        new(sfc.Back.Text, sfc.Back.ImagePath, sfc.Back.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage"))));
+                        new(sfc.Front.Text, sfc.Front.ImagePath, FlashcardSide.PositionToWireString(sfc.Front.Position)),
+                        new(sfc.Back.Text, sfc.Back.ImagePath, FlashcardSide.PositionToWireString(sfc.Back.Position)))));
             }
             else if (sq is PayloadQuestion spq)
             {

@@ -1,7 +1,6 @@
 namespace Meloberry.Infrastructure.Web.Components;
 
 internal sealed record WebAppFeatureSet(
-    bool IsSession,
     bool HasMath,
     bool HasArticle,
     bool HasCallout,
@@ -73,7 +72,7 @@ internal sealed record WebAppFeatureSet(
     public bool HasDragAndDrop => HasDiff || HasMechanism || HasRelabel || HasClassify || HasMatch;
 
     public static readonly WebAppFeatureSet All = new(
-        IsSession: true, HasMath: true, HasArticle: true, HasCallout: true, HasTable: true,
+        HasMath: true, HasArticle: true, HasCallout: true, HasTable: true,
         HasDiagramExplore: true, HasReveal: true, HasQuizBundle: true, HasMcq: true,
         HasFlashcard: true, HasFillBlank: true, HasAssertionReason: true, HasSpotError: true,
         HasDiff: true, HasMechanism: true, HasRelabel: true, HasClassify: true, HasMatch: true,
@@ -82,8 +81,7 @@ internal sealed record WebAppFeatureSet(
     public static WebAppFeatureSet Analyze(
         IReadOnlyList<SlidingWebAppGenerator.SlideRenderModel> slides,
         IReadOnlyDictionary<string, SlidingWebAppGenerator.LinkCardRenderModel>? linkCards,
-        IReadOnlyDictionary<string, SlidingWebAppGenerator.SessionPreviewSidecarModel>? externalPreviews,
-        bool isSession)
+        IReadOnlyDictionary<string, SlidingWebAppGenerator.SessionPreviewSidecarModel>? externalPreviews)
     {
         bool hasArticle = false, hasCallout = false, hasTable = false, hasDiag = false, hasReveal = false;
         bool hasQuizBundle = false, hasMcq = false, hasFlashcard = false, hasFillBlank = false;
@@ -238,7 +236,6 @@ internal sealed record WebAppFeatureSet(
                         foreach (var sc in s.Differentiation.SpecialCells)
                         {
                             InspectHtml(sc.PrimaryAnswerHtml);
-                            InspectHtml(sc.WrongHtml);
                             InspectHtml(sc.PrimaryCorrectionHtml);
                         }
                     }
@@ -302,7 +299,7 @@ internal sealed record WebAppFeatureSet(
         foreach (var slide in slides) VisitSlide(slide);
 
         return new WebAppFeatureSet(
-            isSession, hasMath, hasArticle, hasCallout, hasTable, hasDiag, hasReveal,
+            hasMath, hasArticle, hasCallout, hasTable, hasDiag, hasReveal,
             hasQuizBundle, hasMcq, hasFlashcard, hasFillBlank, hasAr, hasSpot, hasDiff,
             hasMech, hasRelabel, hasClassify, hasMatch, hasNumeric, hasCase, hasImages, hasLinks, katexFonts);
     }

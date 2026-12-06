@@ -19,7 +19,8 @@ namespace Meloberry.Infrastructure.Web;
 public sealed partial class SlidingWebAppGenerator(
     IHostMetadataProvider metadataProvider,
     ChainTransactionManager? transactionManager = null,
-    IWorkspaceRepository? workspaceRepository = null) : IWebAppGenerator
+    IWorkspaceRepository? workspaceRepository = null,
+    IWorkingDirectoryProvider? workingDirectoryProvider = null) : IWebAppGenerator
 {
     private static readonly MarkdownPipeline MarkdownPipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().DisableHtml().Build();
 
@@ -32,11 +33,7 @@ public sealed partial class SlidingWebAppGenerator(
     [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
     private static partial Regex WhitespaceCollapseRegex();
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
     private static string RenderSafeMarkdownHtml(string markdown) =>
         MarkdownUrlAttributeRegex().Replace(Markdown.ToHtml(markdown, MarkdownPipeline), static match =>
@@ -82,9 +79,6 @@ public sealed partial class SlidingWebAppGenerator(
             return path;
         return string.Join('/', path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
     }
-
-    private static string ResolveDeckGlobalValue(IReadOnlyDictionary<string, LayoutProfile> layouts, string propertyName, string fallbackValue) =>
-        LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, propertyName, fallbackValue);
 
     public async Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
@@ -412,7 +406,6 @@ public sealed partial class SlidingWebAppGenerator(
                         answers,
                         answers is { Count: > 0 } ? RenderInlineSafeMarkdownHtml(answers[0]) : null,
                         sc.IsError,
-                        !string.IsNullOrWhiteSpace(sc.WrongText) ? RenderInlineSafeMarkdownHtml(sc.WrongText) : null,
                         corrections,
                         corrections is { Count: > 0 } ? RenderInlineSafeMarkdownHtml(corrections[0]) : null);
                 }).ToList();
@@ -625,21 +618,27 @@ public sealed partial class SlidingWebAppGenerator(
         return map;
     }
 
+    private static void CopyValidOverrides(
+        string targetType,
+        IReadOnlyDictionary<string, string>? source,
+        Dictionary<string, string> destination)
+    {
+        if (source is null) return;
+        foreach (var kv in source)
+        {
+            if (LayoutBoundsCatalog.IsValidPropertyForTarget(targetType, kv.Key) && !LayoutBoundsCatalog.IsGlobalOnlyProperty(kv.Key))
+                destination[LayoutBoundsCatalog.GetCanonicalPropertyName(targetType, kv.Key)] = kv.Value;
+        }
+    }
+
     private static Dictionary<string, string> MergeSparseOverrides(
         string targetType,
         IReadOnlyDictionary<string, string>? componentOverrides,
         IReadOnlyDictionary<string, string>? questionOverrides)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in new[] { componentOverrides, questionOverrides })
-        {
-            if (source is null) continue;
-            foreach (var kv in source)
-            {
-                if (LayoutBoundsCatalog.IsValidPropertyForTarget(targetType, kv.Key) && !LayoutBoundsCatalog.IsGlobalOnlyProperty(kv.Key))
-                    result[LayoutBoundsCatalog.GetCanonicalPropertyName(targetType, kv.Key)] = kv.Value;
-            }
-        }
+        CopyValidOverrides(targetType, componentOverrides, result);
+        CopyValidOverrides(targetType, questionOverrides, result);
         return result;
     }
 
@@ -648,11 +647,7 @@ public sealed partial class SlidingWebAppGenerator(
         IReadOnlyDictionary<string, string> overrides)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in overrides)
-        {
-            if (LayoutBoundsCatalog.IsValidPropertyForTarget(targetType, kv.Key) && !LayoutBoundsCatalog.IsGlobalOnlyProperty(kv.Key))
-                result[LayoutBoundsCatalog.GetCanonicalPropertyName(targetType, kv.Key)] = kv.Value;
-        }
+        CopyValidOverrides(targetType, overrides, result);
         return result;
     }
 
@@ -667,15 +662,8 @@ public sealed partial class SlidingWebAppGenerator(
     {
         var baseProfile = layouts.TryGetValue(targetType, out var p) ? p : LayoutProfile.CreateDefault(targetType).Value;
         var result = new Dictionary<string, string>(baseProfile.Values, StringComparer.OrdinalIgnoreCase);
-        foreach (var source in new[] { componentOverrides, questionOverrides })
-        {
-            if (source is null) continue;
-            foreach (var kv in source)
-            {
-                if (LayoutBoundsCatalog.IsValidPropertyForTarget(targetType, kv.Key) && !LayoutBoundsCatalog.IsGlobalOnlyProperty(kv.Key))
-                    result[LayoutBoundsCatalog.GetCanonicalPropertyName(targetType, kv.Key)] = kv.Value;
-            }
-        }
+        CopyValidOverrides(targetType, componentOverrides, result);
+        CopyValidOverrides(targetType, questionOverrides, result);
         return result;
     }
 
@@ -709,7 +697,7 @@ public sealed partial class SlidingWebAppGenerator(
     {
         var outDir = !string.IsNullOrWhiteSpace(outputDirectory)
             ? Path.GetFullPath(outputDirectory)
-            : Path.Combine(Packaging.MbypkgExporter.ResolveDefaultOutputBaseDirectory(storageDirectory), $"{id}_web");
+            : Path.Combine(Packaging.MbypkgExporter.ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}_web");
         transactionManager?.NotifyOutputDirectoryMutating(outDir);
         Directory.CreateDirectory(outDir);
 
@@ -736,14 +724,14 @@ public sealed partial class SlidingWebAppGenerator(
                 Directory.Delete(dstAssets);
         }
 
-        var globalTheme = ResolveDeckGlobalValue(layouts, "themeMode", "berry");
-        var slideMs = ResolveDeckGlobalValue(layouts, "slideTransitionMs", "380");
+        var globalTheme = LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "themeMode", "berry");
+        var slideMs = LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "slideTransitionMs", "380");
         var profiles = BuildProfilesMap(layouts);
         var toolMeta = metadataProvider.GetMetadata();
         var generatorInfo = new WebGeneratorInfoModel(toolMeta.ProductName, toolMeta.ExecutableName, toolMeta.Version, toolMeta.Runtime, DateTimeOffset.UtcNow.ToString("O"), toolMeta.AppName, toolMeta.RepositoryUrl);
         var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews), JsonOptions);
 
-        var features = WebAppFeatureSet.Analyze(slides, linkCards, externalPreviews, isSession);
+        var features = WebAppFeatureSet.Analyze(slides, linkCards, externalPreviews);
         var neededModules = WebComponentCatalog.ResolveNeeded(features);
 
         var katexDir = Path.Combine(outDir, "katex");
@@ -2245,7 +2233,6 @@ renderSlides();
         List<string>? Answers,
         string? PrimaryAnswerHtml,
         bool IsError,
-        string? WrongHtml,
         List<string>? Corrections,
         string? PrimaryCorrectionHtml);
     internal sealed record DifferentiationRenderModel(

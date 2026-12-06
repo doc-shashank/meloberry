@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Common;
 using Meloberry.Application.UseCases.Json;
@@ -104,14 +103,7 @@ public sealed record FinalizeDraftResponse(
 
 internal static class DraftValidationHelpers
 {
-    public static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
+    public static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
 
     private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -165,7 +157,8 @@ internal static class DraftValidationHelpers
         IWorkingDirectoryProvider wd,
         string fullWs,
         WorkspaceDraftSnapshot snapshot,
-        bool requireExists)
+        bool requireExists,
+        IReadOnlySet<string>? activeComponentIds = null)
     {
         if (snapshot.Components is null || snapshot.Components.Count == 0)
             return snapshot;
@@ -173,6 +166,7 @@ internal static class DraftValidationHelpers
         var updatedComponents = new List<BlueprintComponent>(snapshot.Components.Count);
         foreach (var comp in snapshot.Components)
         {
+            bool shouldValidate = activeComponentIds is null || activeComponentIds.Contains(comp.Id);
             if (comp.OrderedItems is null || comp.OrderedItems.Count == 0)
             {
                 updatedComponents.Add(comp);
@@ -192,14 +186,14 @@ internal static class DraftValidationHelpers
                 string? normalizedMd = content.MarkdownFilePath;
                 string? normalizedImg = content.ImagePath;
 
-                if (content.Mode == BlueprintContentMode.MarkdownFile && !string.IsNullOrWhiteSpace(content.MarkdownFilePath))
+                if (shouldValidate && content.Mode == BlueprintContentMode.MarkdownFile && !string.IsNullOrWhiteSpace(content.MarkdownFilePath))
                 {
                     var mdRes = ValidateAndNormalizeWorkspaceFile(wd, fullWs, content.MarkdownFilePath, isImage: false, requireExists: requireExists);
                     if (!mdRes.IsSuccess) return mdRes.Error!;
                     normalizedMd = mdRes.Value;
                 }
 
-                if (content.Mode == BlueprintContentMode.ImageFile && !string.IsNullOrWhiteSpace(content.ImagePath))
+                if (shouldValidate && content.Mode == BlueprintContentMode.ImageFile && !string.IsNullOrWhiteSpace(content.ImagePath))
                 {
                     var imgRes = ValidateAndNormalizeWorkspaceFile(wd, fullWs, content.ImagePath, isImage: true, requireExists: requireExists);
                     if (!imgRes.IsSuccess) return imgRes.Error!;
@@ -297,27 +291,18 @@ public sealed class ReplaceDraftHandler(
         var draft = WorkspaceDraft.Rehydrate(normalizedRes.Value, workingDirectoryOverride: fullWs);
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
-        string? signalPath = null;
-        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
-        if (shouldEmit && signalWriter is not null)
-        {
-            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                new DraftSignalRequest(
-                    WorkspacePath: fullWs,
-                    Op: "replace",
-                    Summary: "Replaced workspace draft.",
-                    Source: command.Source,
-                    SignalDirectory: command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs),
-                cancellationToken);
-        }
-
-        eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-            WorkspacePath: fullWs,
-            Op: "replace",
-            Summary: "Replaced workspace draft.",
-            Source: command.Source,
-            SignalPath: signalPath));
+        await DraftSignalPublisher.PublishAsync(
+            signalWriter,
+            signalPolicy,
+            eventBus,
+            fullWs,
+            op: "replace",
+            summary: "Replaced workspace draft.",
+            source: command.Source,
+            emitSignal: command.EmitSignal,
+            suppressSignal: command.SuppressSignal,
+            signalDirectory: command.SignalDirectory,
+            cancellationToken: cancellationToken);
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         return new GetDraftResponse(fullWs, draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs });
@@ -340,144 +325,83 @@ public sealed class MutateDraftHandler(
         var draft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
         var op = (command.Op ?? string.Empty).Trim().ToLowerInvariant();
 
-        Result<DraftMutationOutcome> outcomeRes;
-        switch (op)
+        BlueprintContentSource? content = null;
+        if (op == "add-spec")
         {
-            case "patch-meta":
-                outcomeRes = draft.PatchMetadata(
-                    command.Title, command.HasTitle,
-                    command.Description, command.HasDescription,
-                    command.Container, command.AuthoringFormat, command.WorkflowMode,
-                    command.UseMelomgForPdfs, command.AllowPlaceholdersOnFinalize,
-                    command.SourceText, command.HasSourceText);
-                break;
-
-            case "rename-comp":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.Title))
-                    return new Error("Cli.InvalidArgs", "'rename-comp' requires componentId and a non-empty title.", ErrorType.Validation);
-                outcomeRes = draft.RenameComponent(command.ComponentId, command.Title);
-                break;
-
-            case "add-comp":
-                outcomeRes = draft.AddComponent(command.ComponentKind ?? BlueprintComponentKind.Article, command.Title);
-                break;
-
-            case "rm-comp":
-                if (string.IsNullOrWhiteSpace(command.ComponentId))
-                    return new Error("Cli.InvalidArgs", "'rm-comp' requires componentId.", ErrorType.Validation);
-                outcomeRes = draft.RemoveComponent(command.ComponentId);
-                break;
-
-            case "move-comp":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || !command.TargetIndex.HasValue)
-                    return new Error("Cli.InvalidArgs", "'move-comp' requires componentId and targetIndex (0-based).", ErrorType.Validation);
-                outcomeRes = draft.MoveComponent(command.ComponentId, command.TargetIndex.Value);
-                break;
-
-            case "add-spec":
-            {
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.Topic))
-                    return new Error("Cli.InvalidArgs", "'add-spec' requires componentId and topic.", ErrorType.Validation);
-
-                BlueprintContentSource? content = null;
-                if (command.ContentMode.HasValue)
-                {
-                    var contentRes = BuildValidatedContent(fullWs, command.ContentMode.Value, command);
-                    if (!contentRes.IsSuccess) return contentRes.Error!;
-                    content = contentRes.Value;
-                }
-
-                outcomeRes = draft.AddSpec(
-                    command.ComponentId,
-                    command.Topic,
-                    command.Quantity,
-                    command.Subtype,
-                    command.Modes,
-                    command.Notes,
-                    content);
-                break;
-            }
-
-            case "update-spec":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId))
-                    return new Error("Cli.InvalidArgs", "'update-spec' requires componentId and specId.", ErrorType.Validation);
-                outcomeRes = draft.UpdateSpec(
-                    command.ComponentId,
-                    command.SpecId,
-                    command.Subtype, command.HasSubtype,
-                    command.Notes, command.HasNotes,
-                    command.Modes, command.HasModes);
-                break;
-
-            case "rm-spec":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId))
-                    return new Error("Cli.InvalidArgs", "'rm-spec' requires componentId and specId.", ErrorType.Validation);
-                outcomeRes = draft.RemoveSpec(command.ComponentId, command.SpecId);
-                break;
-
-            case "move-spec":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId) || !command.TargetIndex.HasValue)
-                    return new Error("Cli.InvalidArgs", "'move-spec' requires componentId, specId, and targetIndex (0-based).", ErrorType.Validation);
-                outcomeRes = draft.MoveSpec(command.ComponentId, command.SpecId, command.TargetIndex.Value);
-                break;
-
-            case "clone-spec":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId))
-                    return new Error("Cli.InvalidArgs", "'clone-spec' requires componentId and specId.", ErrorType.Validation);
-                outcomeRes = draft.CloneSpec(command.ComponentId, command.SpecId);
-                break;
-
-            case "move-spec-to":
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId) || string.IsNullOrWhiteSpace(command.TargetComponentId))
-                    return new Error("Cli.InvalidArgs", "'move-spec-to' requires sourceComponentId, specId, and targetComponentId.", ErrorType.Validation);
-                outcomeRes = draft.MoveSpecTo(command.ComponentId, command.SpecId, command.TargetComponentId, command.TargetIndex);
-                break;
-
-            case "set-content":
-            {
-                if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId))
-                    return new Error("Cli.InvalidArgs", "'set-content' requires componentId and specId.", ErrorType.Validation);
-
-                var mode = command.ContentMode ?? BlueprintContentMode.None;
-                var contentRes = BuildValidatedContent(fullWs, mode, command);
-                if (!contentRes.IsSuccess) return contentRes.Error!;
-                outcomeRes = draft.SetSpecContent(command.ComponentId, command.SpecId, contentRes.Value);
-                break;
-            }
-
-            default:
-                return DraftErrors.InvalidOp(command.Op ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.Topic))
+                return new Error("Cli.InvalidArgs", "'add-spec' requires componentId and topic.", ErrorType.Validation);
         }
+        else if (op == "set-content")
+        {
+            if (string.IsNullOrWhiteSpace(command.ComponentId) || string.IsNullOrWhiteSpace(command.SpecId))
+                return new Error("Cli.InvalidArgs", "'set-content' requires componentId and specId.", ErrorType.Validation);
+        }
+
+        if (op is "add-spec" or "set-content")
+        {
+            if (op == "set-content" || command.ContentMode.HasValue)
+            {
+                var mode = command.ContentMode ?? BlueprintContentMode.None;
+                var contentRes = DraftMutationDispatcher.BuildValidatedContent(
+                    workingDirectoryProvider,
+                    fullWs,
+                    mode,
+                    command.RawText,
+                    command.MarkdownFilePath,
+                    command.ImagePath,
+                    command.Caption,
+                    command.AltText);
+                if (!contentRes.IsSuccess) return contentRes.Error!;
+                content = contentRes.Value;
+            }
+        }
+
+        var outcomeRes = DraftMutationDispatcher.Dispatch(draft, new DraftMutationRequest(
+            Op: op,
+            Title: command.Title,
+            HasTitle: command.HasTitle,
+            Description: command.Description,
+            HasDescription: command.HasDescription,
+            Container: command.Container,
+            AuthoringFormat: command.AuthoringFormat,
+            WorkflowMode: command.WorkflowMode,
+            UseMelomgForPdfs: command.UseMelomgForPdfs,
+            AllowPlaceholdersOnFinalize: command.AllowPlaceholdersOnFinalize,
+            SourceText: command.SourceText,
+            HasSourceText: command.HasSourceText,
+            ComponentKind: command.ComponentKind,
+            ComponentId: command.ComponentId,
+            TargetComponentId: command.TargetComponentId,
+            TargetIndex: command.TargetIndex,
+            SpecId: command.SpecId,
+            Topic: command.Topic,
+            Quantity: command.Quantity,
+            Subtype: command.Subtype,
+            HasSubtype: command.HasSubtype,
+            Notes: command.Notes,
+            HasNotes: command.HasNotes,
+            Modes: command.Modes,
+            HasModes: command.HasModes,
+            Content: content));
 
         if (!outcomeRes.IsSuccess) return outcomeRes.Error!;
 
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
-        string? signalPath = null;
-        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
-        if (shouldEmit && signalWriter is not null)
-        {
-            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                new DraftSignalRequest(
-                    WorkspacePath: fullWs,
-                    Op: outcomeRes.Value.Op,
-                    Summary: outcomeRes.Value.Summary,
-                    TargetComponentId: outcomeRes.Value.TargetComponentId,
-                    TargetSpecId: outcomeRes.Value.TargetSpecId,
-                    Source: command.Source,
-                    SignalDirectory: command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs),
-                cancellationToken);
-        }
-
-        eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-            WorkspacePath: fullWs,
-            Op: outcomeRes.Value.Op,
-            Summary: outcomeRes.Value.Summary,
-            TargetComponentId: outcomeRes.Value.TargetComponentId,
-            TargetSpecId: outcomeRes.Value.TargetSpecId,
-            Source: command.Source,
-            SignalPath: signalPath));
+        var signalPath = await DraftSignalPublisher.PublishAsync(
+            signalWriter,
+            signalPolicy,
+            eventBus,
+            fullWs,
+            op: outcomeRes.Value.Op,
+            summary: outcomeRes.Value.Summary,
+            targetComponentId: outcomeRes.Value.TargetComponentId,
+            targetSpecId: outcomeRes.Value.TargetSpecId,
+            source: command.Source,
+            emitSignal: command.EmitSignal,
+            suppressSignal: command.SuppressSignal,
+            signalDirectory: command.SignalDirectory,
+            cancellationToken: cancellationToken);
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         var snapshot = outcomeRes.Value.Draft with { WorkingDirectory = fullWs, AgentsMdExists = agentsExists };
@@ -490,49 +414,6 @@ public sealed class MutateDraftHandler(
             outcomeRes.Value.TargetSpecId,
             snapshot,
             signalPath);
-    }
-
-    private Result<BlueprintContentSource> BuildValidatedContent(
-        string fullWs,
-        BlueprintContentMode mode,
-        MutateDraftCommand command)
-    {
-        switch (mode)
-        {
-            case BlueprintContentMode.None:
-                return new BlueprintContentSource(BlueprintContentMode.None);
-
-            case BlueprintContentMode.RawText:
-                return new BlueprintContentSource(
-                    Mode: BlueprintContentMode.RawText,
-                    RawText: command.RawText ?? string.Empty);
-
-            case BlueprintContentMode.MarkdownFile:
-            {
-                var mdRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                    workingDirectoryProvider, fullWs, command.MarkdownFilePath, isImage: false, requireExists: true);
-                if (!mdRes.IsSuccess) return mdRes.Error!;
-                return new BlueprintContentSource(
-                    Mode: BlueprintContentMode.MarkdownFile,
-                    MarkdownFilePath: mdRes.Value);
-            }
-
-            case BlueprintContentMode.ImageFile:
-            {
-                var imgRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                    workingDirectoryProvider, fullWs, command.ImagePath, isImage: true, requireExists: true);
-                if (!imgRes.IsSuccess) return imgRes.Error!;
-                return new BlueprintContentSource(
-                    Mode: BlueprintContentMode.ImageFile,
-                    RawText: string.IsNullOrWhiteSpace(command.RawText) ? null : command.RawText,
-                    ImagePath: imgRes.Value,
-                    Caption: string.IsNullOrWhiteSpace(command.Caption) ? null : command.Caption.Trim(),
-                    AltText: string.IsNullOrWhiteSpace(command.AltText) ? null : command.AltText.Trim());
-            }
-
-            default:
-                return DraftErrors.InvalidDraft($"Unsupported content mode '{mode}'.");
-        }
     }
 }
 
@@ -561,62 +442,10 @@ public sealed class FinalizeDraftHandler(
             .Select(c => c.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        if (snapshot.Components is { Count: > 0 })
-        {
-            var normalizedComponents = new List<BlueprintComponent>(snapshot.Components.Count);
-            foreach (var comp in snapshot.Components)
-            {
-                bool isActive = activeIds.Contains(comp.Id);
-                if (comp.OrderedItems is null || comp.OrderedItems.Count == 0)
-                {
-                    normalizedComponents.Add(comp);
-                    continue;
-                }
-
-                var normalizedItems = new List<BlueprintSpecInstance>(comp.OrderedItems.Count);
-                foreach (var inst in comp.OrderedItems)
-                {
-                    var content = inst.Content;
-                    if (content is null)
-                    {
-                        normalizedItems.Add(inst);
-                        continue;
-                    }
-
-                    string? relMd = content.MarkdownFilePath;
-                    string? relImg = content.ImagePath;
-
-                    if (isActive && content.Mode == BlueprintContentMode.MarkdownFile && !string.IsNullOrWhiteSpace(content.MarkdownFilePath))
-                    {
-                        var mdRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                            workingDirectoryProvider, fullWs, content.MarkdownFilePath, isImage: false, requireExists: true);
-                        if (!mdRes.IsSuccess) return mdRes.Error!;
-                        relMd = mdRes.Value;
-                    }
-
-                    if (isActive && content.Mode == BlueprintContentMode.ImageFile && !string.IsNullOrWhiteSpace(content.ImagePath))
-                    {
-                        var imgRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                            workingDirectoryProvider, fullWs, content.ImagePath, isImage: true, requireExists: true);
-                        if (!imgRes.IsSuccess) return imgRes.Error!;
-                        relImg = imgRes.Value;
-                    }
-
-                    normalizedItems.Add(inst with
-                    {
-                        Content = content with
-                        {
-                            MarkdownFilePath = relMd,
-                            ImagePath = relImg
-                        }
-                    });
-                }
-
-                normalizedComponents.Add(comp with { OrderedItems = normalizedItems });
-            }
-
-            snapshot = snapshot with { Components = normalizedComponents };
-        }
+        var normSnapRes = DraftValidationHelpers.NormalizeSnapshotFilePaths(
+            workingDirectoryProvider, fullWs, snapshot, requireExists: true, activeComponentIds: activeIds);
+        if (!normSnapRes.IsSuccess) return normSnapRes.Error!;
+        snapshot = normSnapRes.Value;
 
         var normalizedDraft = WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: fullWs);
         bool effectiveAllowPlaceholders = command.AllowPlaceholders || normalizedDraft.AllowPlaceholdersOnFinalize;
@@ -787,10 +616,7 @@ public sealed class FinalizeDraftHandler(
         {
             if (succeeded)
             {
-                if (Directory.Exists(stageDir))
-                {
-                    try { Directory.Delete(stageDir, recursive: true); } catch { }
-                }
+                TemporaryWorkspaceCleanup.TryDeleteDirectory(stageDir);
             }
             else
             {

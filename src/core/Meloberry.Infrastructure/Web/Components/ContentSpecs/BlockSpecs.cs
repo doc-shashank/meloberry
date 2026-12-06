@@ -4,10 +4,6 @@ internal static class BlockSpecs
 {
     private const string ArticleCss = """
 .mby-article-blocks { display: flex; flex-direction: column; gap: var(--block-spacing, 20px); }
-.mby-article-blocks h1 { margin: 0.35em 0 0.25em; font-size: calc(var(--prompt-font-size, 22px) * 1.25); line-height: 1.25; font-weight: 800; }
-.mby-article-blocks h2 { margin: 0.35em 0 0.2em; font-size: var(--prompt-font-size, 22px); line-height: 1.3; font-weight: 750; }
-.mby-article-blocks h3 { margin: 0.3em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * 0.88); line-height: 1.35; font-weight: 700; }
-.mby-article-blocks h4 { margin: 0.25em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * 0.8); line-height: 1.4; font-weight: 700; }
 .mby-article-blocks table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.94em; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: block; overflow-x: auto; }
 .mby-article-blocks thead { background: var(--accent-soft); color: var(--accent); }
 .mby-article-blocks th, .mby-article-blocks td { padding: 10px 14px; border: 1px solid var(--border); text-align: left; }
@@ -59,8 +55,7 @@ internal static class BlockSpecs
     if (b.title) parts.push(b.title);
     if (b.textHtml) parts.push(ctx.htmlToPlainText(b.textHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string TableCss = """
 .mby-native-table { margin: 6px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow: hidden; }
@@ -214,8 +209,7 @@ internal static class BlockSpecs
     if (b.table.captionHtml) parts.push(ctx.htmlToPlainText(b.table.captionHtml));
     if (b.table.footnoteHtml) parts.push(ctx.htmlToPlainText(b.table.footnoteHtml));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string DiagramExploreCss = """
 .mby-diagram-wrap { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg); }
@@ -341,8 +335,7 @@ internal static class BlockSpecs
     if (b.diagramExplore.title) parts.push(b.diagramExplore.title);
     (b.diagramExplore.hotspots || []).forEach(hs => parts.push(hs.label + ' ' + ctx.htmlToPlainText(hs.noteHtml)));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string RevealCss = """
 .mby-reveal-block { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg); }
@@ -427,8 +420,7 @@ internal static class BlockSpecs
     if (b.reveal.title) parts.push(b.reveal.title);
     (b.reveal.steps || []).forEach(st => parts.push(ctx.htmlToPlainText(st.headingHtml) + ' ' + ctx.htmlToPlainText(st.bodyHtml)));
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [

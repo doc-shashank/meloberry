@@ -2,8 +2,8 @@ namespace Meloberry.Infrastructure.Web.Components.AuxiliarySpecs;
 
 internal static class AuxiliarySpecsCatalog
 {
-    internal const string EditorMediaZoomJs = """
-const MAGNIFIER_ICON_SVG = '<svg class="mby-zoom-icon" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+    private static string BuildCreateZoomableImageNodeJs(string magnifierIconSvgLiteral) => $$"""
+const MAGNIFIER_ICON_SVG = '{{magnifierIconSvgLiteral}}';
 function createZoomableImageNode(src, onZoom, onLoad, alt) {
   const wrap = mk('div', 'mby-media-wrap' + (onZoom ? '' : ' is-static'));
   const img = mk('img', 'mby-media-img');
@@ -23,6 +23,9 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
   return wrap;
 }
 """;
+
+    internal static readonly string EditorMediaZoomJs = BuildCreateZoomableImageNodeJs(
+        @"<svg class=""mby-zoom-icon"" viewBox=""0 0 24 24"" fill=""none"" stroke=""#ffffff"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><circle cx=""11"" cy=""11"" r=""7""/><line x1=""21"" y1=""21"" x2=""16.65"" y2=""16.65""/></svg>");
 
     internal const string EditorGradedFeedbackJs = """
 function renderMcqFeedback(feedbackEl, isCorrect) {
@@ -53,25 +56,7 @@ function renderMcqFeedback(feedbackEl, isCorrect) {
 
     private static string BuildMediaZoomJs() => $$"""
 (function (MBY) {
-const MAGNIFIER_ICON_SVG = '<svg class="mby-zoom-icon" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#mby-ico-zoom"/></svg>';
-function createZoomableImageNode(src, onZoom, onLoad, alt) {
-  const wrap = mk('div', 'mby-media-wrap' + (onZoom ? '' : ' is-static'));
-  const img = mk('img', 'mby-media-img');
-  img.decoding = 'async';
-  img.loading = 'lazy';
-  img.src = src;
-  if (alt) img.alt = alt;
-  if (onLoad) img.addEventListener('load', onLoad);
-  wrap.appendChild(img);
-  if (onZoom) {
-    const hint = mk('span', 'mby-zoom-hint');
-    hint.innerHTML = MAGNIFIER_ICON_SVG;
-    hint.setAttribute('aria-hidden', 'true');
-    wrap.appendChild(hint);
-    wrap.addEventListener('click', e => { e.stopPropagation(); onZoom(src, alt); });
-  }
-  return wrap;
-}
+{{BuildCreateZoomableImageNodeJs(@"<svg class=""mby-zoom-icon"" viewBox=""0 0 24 24"" fill=""none"" stroke=""#ffffff"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><use href=""#mby-ico-zoom""/></svg>")}}
   let zoomScale = 1, zoomTx = 0, zoomTy = 0, isDraggingZoom = false, dragStartX = 0, dragStartY = 0;
 
   function updateZoomTransform() {
@@ -129,8 +114,7 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
   MBY.helpers.openZoomLightbox = openZoomLightbox;
   MBY.helpers.closeZoomLightbox = closeZoomLightbox;
   MBY.helpers.isZoomOpen = isZoomOpen;
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string LinksCss = """
 .mby-native-link { color: var(--select); font-weight: 650; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-decoration-thickness: 1.5px; border-radius: 4px; padding: 0 2px; transition: background 140ms ease, color 140ms ease; }
@@ -420,8 +404,7 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
     return !!(pop && !pop.classList.contains('hidden'));
   };
   MBY.helpers.applyInitialArticleHashRoute = applyInitialArticleHashRoute;
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string QuizBundleCss = """
 .mby-quiz-section-title { font-size: 15px; font-weight: 750; color: var(--text); text-align: center; }
@@ -537,8 +520,7 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
     selectQuestion(ctx.activeQuizQuestionIdx.get(quizSlide.id) || 0, { recordVisit: false, flushPrevious: false, scrollToTop: false });
     return wrap;
   };
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string GradedCoreCss = """
 .mby-prompt-media { margin-bottom: 16px; }
@@ -585,8 +567,7 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
   MBY.helpers.recordGradeAttempt = recordGradeAttempt;
   MBY.helpers.setFeedbackMessage = setFeedbackMessage;
   MBY.helpers.renderMcqFeedback = renderMcqFeedback;
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     private const string RatingRowCss = """
 .mby-rating-row { display: flex; gap: 12px; margin-top: 8px; justify-content: center; }
@@ -642,8 +623,7 @@ function createZoomableImageNode(src, onZoom, onLoad, alt) {
 
   MBY.helpers.bindDropTarget = bindDropTarget;
   MBY.helpers.deterministicShuffle = deterministicShuffle;
-})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });
-""";
+""" + WebComponentCatalog.IifeFooter;
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [

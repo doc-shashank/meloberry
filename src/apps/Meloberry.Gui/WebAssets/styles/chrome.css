@@ -211,7 +211,7 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
 .notif-kind-dot.kind-warn { background: var(--warn); }
 .notif-kind-dot.kind-ok { background: var(--ok); }
 .notif-code-pill {
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
   padding: 1px 5px;
@@ -315,7 +315,7 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
   padding: 6px 10px;
   font-size: 11.5px;
   color: var(--muted);
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-family: var(--font-mono);
   border-bottom: 1px solid var(--border);
   margin-bottom: 3px;
 }

@@ -109,3 +109,27 @@ public static class DraftErrors
     public static Error InvalidDraft(string reason) =>
         new("Draft.InvalidDraft", reason, ErrorType.Validation);
 }
+
+public static class DraftDisplayLabels
+{
+    public static string FormatContainerLabel(BlueprintContainerKind kind, bool includeStudySubtitle = false) => kind switch
+    {
+        BlueprintContainerKind.StandaloneArticle => "Standalone Article",
+        BlueprintContainerKind.StandaloneQuiz => "Standalone Quiz",
+        _ => includeStudySubtitle ? "Study Session (Articles + Quizzes)" : "Study Session"
+    };
+
+    public static string FormatAuthoringLabel(DraftAuthoringFormat fmt, bool includePaths = false) => fmt switch
+    {
+        DraftAuthoringFormat.SingleMarkdown => includePaths ? "Single Markdown File (`./study.md`)" : "Single Markdown",
+        DraftAuthoringFormat.Json => includePaths ? "JSON (`./spec.json`)" : "JSON",
+        _ => includePaths ? "Modular Markdown Directory (`./study_src/`)" : "Modular Markdown Directory"
+    };
+
+    public static string FormatWorkflowLabel(DraftWorkflowMode mode) => mode switch
+    {
+        DraftWorkflowMode.LiveAgent => "Live Agent",
+        DraftWorkflowMode.ClassicPrompt => "Classic Prompt",
+        _ => "Direct Build"
+    };
+}

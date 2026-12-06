@@ -87,7 +87,7 @@ public sealed class ExportPackageHandler(
         var wsId = ws.Session?.Id ?? ws.Quiz!.Id;
 
         List<string>? warnings = null;
-        if (!command.IncludeLayout && await HasActiveLayoutOverridesAsync(ws, layouts))
+        if (!command.IncludeLayout && HasActiveLayoutOverrides(ws, layouts))
         {
             warnings = ["Non-default layouts or entity overrides omitted (pass --include-layout to bundle)."];
         }
@@ -101,23 +101,21 @@ public sealed class ExportPackageHandler(
             : exportRes.Error!;
     }
 
-    private static Task<bool> HasActiveLayoutOverridesAsync(ResolvedWorkspaceLint ws, IReadOnlyDictionary<string, LayoutProfile> profiles)
+    private static bool HasActiveLayoutOverrides(ResolvedWorkspaceLint ws, IReadOnlyDictionary<string, LayoutProfile> profiles)
     {
         bool hasEntityOverrides = ws.Session is not null
             ? ws.Session.Components.Any(c =>
                 c.LayoutOverrides.Count > 0 || (c.Quiz is not null && c.Quiz.Questions.Any(q => q.LayoutOverrides.Count > 0)))
             : ws.Quiz!.Questions.Any(q => q.LayoutOverrides.Count > 0);
 
-        if (hasEntityOverrides) return Task.FromResult(true);
+        if (hasEntityOverrides) return true;
 
-        bool hasGlobal = LayoutBoundsCatalog.SupportedTargets.Any(target =>
+        return LayoutBoundsCatalog.SupportedTargets.Any(target =>
         {
             if (!profiles.TryGetValue(target, out var current)) return false;
             var def = LayoutProfile.CreateDefault(target).Value;
             return def.Values.Any(kv => !string.Equals(current.GetValue(kv.Key), kv.Value, StringComparison.OrdinalIgnoreCase));
         });
-
-        return Task.FromResult(hasGlobal);
     }
 }
 
@@ -230,7 +228,7 @@ public sealed class BuildWebAppHandler(
         if (shouldEmitSignal && signalWriter is not null)
         {
             signalPath = await signalWriter.WriteWebAppBuiltSignalAsync(
-                new BuildSignalRequest(wsId, ws.StorageDirectory, webDir, title, command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory),
+                new BuildSignalRequest(wsId, ws.StorageDirectory, webDir, title, command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory, command.Source),
                 cancellationToken);
         }
 

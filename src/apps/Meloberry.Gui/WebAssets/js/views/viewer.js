@@ -324,7 +324,6 @@ export function createViewerController(containerEl) {
       void loadDiscovered();
     },
     openTarget,
-    canGoBack: () => Boolean(session),
     goBack: () => {
       if (!session) return false;
       void closeTarget();

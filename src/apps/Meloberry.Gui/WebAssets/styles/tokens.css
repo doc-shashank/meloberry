@@ -1,4 +1,7 @@
 :root {
+  --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  --font-display: 'Segoe Script', 'Gabriola', 'Brush Script MT', cursive;
+  --font-mono: "Cascadia Code", "Consolas", "Courier New", monospace;
   --bg: #fdf6f9;
   --surface: #ffffff;
   --text: #1f1722;

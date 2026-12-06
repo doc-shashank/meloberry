@@ -101,7 +101,7 @@ public sealed class SqliteWorkspaceRepository(
             await RemoveWorkspaceFilesAndIndexAsync(quizId, lookup.StorageDirectory, cancellationToken);
     }
 
-    public Task SaveOwnerAsync(QuizOwnerContext owner, CancellationToken cancellationToken = default) =>
+    private Task SaveOwnerAsync(QuizOwnerContext owner, CancellationToken cancellationToken = default) =>
         owner.Session is not null ? SaveSessionAsync(owner.Session, cancellationToken) : SaveQuizAsync(owner.Quiz, cancellationToken);
 
     public async Task UpdateSessionMetadataAsync(StudySession session, CancellationToken cancellationToken = default)
@@ -680,18 +680,8 @@ public sealed class SqliteWorkspaceRepository(
         }
     }
 
-    private static async Task EnsureTableColumnsAsync(SqliteConnection conn, CancellationToken ct, string tableName, params string[] columns)
-    {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using (var pragma = conn.CreateCommand())
-        {
-            pragma.CommandText = $"PRAGMA table_info({tableName});";
-            await using var r = await pragma.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct)) existing.Add(r.GetString(1));
-        }
-        foreach (var col in columns.Where(c => !existing.Contains(c)))
-            await ExecAsync(conn, null, $"ALTER TABLE {tableName} ADD COLUMN {col} TEXT NULL;", ct);
-    }
+    private static Task EnsureTableColumnsAsync(SqliteConnection conn, CancellationToken ct, string tableName, params string[] columns) =>
+        SqliteSchemaHelper.EnsureColumnsAsync(conn, ct, tableName, columns.Select(c => (c, "TEXT NULL")).ToArray());
 
     private static SqliteCommand PrepareInsertComponentCommand(SqliteConnection conn, SqliteTransaction tx)
     {

@@ -184,3 +184,23 @@ export function getTopicIconSvg(topic) {
   const icons = appState.schemaCatalog.icons || {};
   return icons[key] || icons[topic] || "";
 }
+
+export function resolveSpecIconSvg(topic, subtype) {
+  if (!topic) return "";
+  const def = getTopicDefinition(topic);
+  const rawSub = String(subtype || "").trim();
+  if (def && rawSub && Array.isArray(def.modeGroups)) {
+    const tokens = rawSub.split(/[\s,]+/).filter(Boolean).map((t) => t.toLowerCase());
+    if (tokens.length === 1) {
+      for (const grp of def.modeGroups) {
+        if (!Array.isArray(grp?.options)) continue;
+        const match = grp.options.find((o) => String(o?.key || "").toLowerCase() === tokens[0]);
+        if (match?.iconKey) {
+          const svg = getTopicIconSvg(match.iconKey);
+          if (svg) return svg;
+        }
+      }
+    }
+  }
+  return getTopicIconSvg(topic);
+}

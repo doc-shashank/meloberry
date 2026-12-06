@@ -17,11 +17,7 @@ public sealed class HttpLocalWebHost(
 {
     private const int MaxLayoutRequestBodyBytes = 64 * 1024;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-    };
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
     public Uri ReserveEphemeralPreviewUri() =>
         new($"http://127.0.0.1:{WebHostUtilities.FindFreeLoopbackPort()}/");
@@ -90,26 +86,21 @@ public sealed class HttpLocalWebHost(
                     if (string.IsNullOrWhiteSpace(rel))
                         rel = "index.html";
 
-                    if (!PathConfinement.TryResolveInside(fullDir, rel.Replace('/', Path.DirectorySeparatorChar), out var safePath) ||
-                        !File.Exists(safePath))
+                    try
                     {
-                        await TryWriteStatusAsync(ctx.Response, 404, linkedCts.Token);
-                        return false;
+                        if (!await WebHostUtilities.TryServeStaticFileAsync(ctx.Response, fullDir, rel, addSvgSandboxHeader: true, linkedCts.Token))
+                            await TryWriteStatusAsync(ctx.Response, 404, linkedCts.Token);
                     }
-
-                    var ext = Path.GetExtension(safePath);
-                    if (string.Equals(ext, ".svg", StringComparison.OrdinalIgnoreCase))
-                        ctx.Response.AddHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-                    if (IsImmutableHashedAsset(rel))
-                        ctx.Response.AddHeader("Cache-Control", "public, max-age=31536000, immutable");
-
-                    await TryWriteFileStreamAsync(ctx.Response, 200, WebHostUtilities.GetMimeType(ext), safePath, linkedCts.Token);
+                    catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
+                    {
+                        // Client disconnected or listener closed; avoid crashing the server loop.
+                    }
                     return false;
                 });
             }
         }, CancellationToken.None);
 
-        ILocalWebServerHandle handle = new HttpLocalWebServerHandle(new Uri(prefix), fullDir, listener, linkedCts, loopTask);
+        ILocalWebServerHandle handle = new HttpLocalWebServerHandle(new Uri(prefix), listener, linkedCts, loopTask);
         return Task.FromResult(Result<ILocalWebServerHandle>.Success(handle));
     }
 
@@ -233,15 +224,8 @@ public sealed class HttpLocalWebHost(
             }
         }, CancellationToken.None);
 
-        ILocalWebServerHandle handle = new HttpLocalWebServerHandle(new Uri(prefix), initialComponent, listener, linkedCts, loopTask);
+        ILocalWebServerHandle handle = new HttpLocalWebServerHandle(new Uri(prefix), listener, linkedCts, loopTask);
         return Task.FromResult(Result<ILocalWebServerHandle>.Success(handle));
-    }
-
-    private static bool IsImmutableHashedAsset(string relativePath)
-    {
-        var norm = relativePath.Replace('\\', '/').TrimStart('/');
-        return norm.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) ||
-               norm.StartsWith("katex/fonts/", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<bool> HandleAnalysisPostAsync(
@@ -689,31 +673,6 @@ public sealed class HttpLocalWebHost(
         await TryWriteBytesAsync(response, statusCode, "text/plain; charset=utf-8", [], cancellationToken);
     }
 
-    private static async Task TryWriteFileStreamAsync(
-        HttpListenerResponse response,
-        int statusCode,
-        string contentType,
-        string filePath,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await using var fs = new FileStream(
-                filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                bufferSize: 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            response.StatusCode = statusCode;
-            response.ContentType = contentType;
-            response.ContentLength64 = fs.Length;
-            if (fs.Length > 0)
-                await fs.CopyToAsync(response.OutputStream, 81920, cancellationToken);
-            response.Close();
-        }
-        catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
-        {
-            // Client disconnected or listener closed; avoid crashing the server loop.
-        }
-    }
-
     private static async Task TryWriteBytesAsync(
         HttpListenerResponse response,
         int statusCode,
@@ -767,7 +726,6 @@ public sealed class HttpLocalWebHost(
 
     private sealed class HttpLocalWebServerHandle(
         Uri baseUrl,
-        string rootPath,
         HttpListener listener,
         CancellationTokenSource cts,
         Task completion) : ILocalWebServerHandle
@@ -775,7 +733,6 @@ public sealed class HttpLocalWebHost(
         private int _disposed;
 
         public Uri BaseUrl { get; } = baseUrl;
-        public string RootPath { get; } = rootPath;
         public Task Completion { get; } = completion;
 
         public async ValueTask DisposeAsync()

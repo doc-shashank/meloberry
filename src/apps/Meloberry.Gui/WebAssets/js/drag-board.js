@@ -1,5 +1,4 @@
-const FLIP_EASING = "180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
-const flipTimers = new WeakMap();
+import { playFlip } from "./utils.js";
 
 function getUntransformedRect(el) {
   const rect = el.getBoundingClientRect();
@@ -30,39 +29,6 @@ function snapshotRects(elements) {
     map.set(el, el.getBoundingClientRect());
   }
   return map;
-}
-
-function playFlip(elements, beforeRects) {
-  const moved = [];
-  for (const el of elements) {
-    const first = beforeRects.get(el);
-    if (!first) continue;
-    const prevTimer = flipTimers.get(el);
-    if (prevTimer) {
-      clearTimeout(prevTimer);
-      flipTimers.delete(el);
-    }
-    el.style.transition = "none";
-    el.style.transform = "";
-    const last = el.getBoundingClientRect();
-    const dx = first.left - last.left;
-    const dy = first.top - last.top;
-    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-    el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-    moved.push(el);
-  }
-  if (!moved.length) return;
-  void document.body.offsetHeight;
-  for (const el of moved) {
-    el.style.transition = `transform ${FLIP_EASING}`;
-    el.style.transform = "translate3d(0, 0, 0)";
-    const timer = setTimeout(() => {
-      el.style.transition = "";
-      el.style.transform = "";
-      flipTimers.delete(el);
-    }, 210);
-    flipTimers.set(el, timer);
-  }
 }
 
 /**

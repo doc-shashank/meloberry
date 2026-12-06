@@ -35,13 +35,7 @@ public sealed class ScaffoldHandler(
     ApplySpecHandler applyHandler,
     IChainTransactionManager? transactionManager = null)
 {
-    private static readonly JsonSerializerOptions ReadOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
+    private static readonly JsonSerializerOptions ReadOptions = MeloberryJsonOptions.LenientCamelCase;
 
     public async Task<Result<ScaffoldResponse>> HandleAsync(ScaffoldCommand command, CancellationToken cancellationToken = default)
     {
@@ -201,10 +195,7 @@ public sealed class ScaffoldHandler(
         }
         finally
         {
-            if (tempStageDir is not null && Directory.Exists(tempStageDir))
-            {
-                try { Directory.Delete(tempStageDir, recursive: true); } catch { }
-            }
+            Common.TemporaryWorkspaceCleanup.TryDeleteDirectory(tempStageDir);
         }
     }
 
@@ -270,26 +261,10 @@ public sealed class ScaffoldHandler(
         BlueprintContainerKind container,
         string fallbackTitle,
         IReadOnlyList<BlueprintComponent>? components,
-        IReadOnlyList<BlueprintSelection>? selections)
-    {
-        if (components is { Count: > 0 })
-            return components;
-
-        if (selections is { Count: > 0 })
-        {
-            bool isQuiz = container == BlueprintContainerKind.StandaloneQuiz;
-            return
-            [
-                new BlueprintComponent(
-                    isQuiz ? "q1" : "a1",
-                    isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
-                    fallbackTitle,
-                    selections)
-            ];
-        }
-
-        return [];
-    }
+        IReadOnlyList<BlueprintSelection>? selections) =>
+        components is { Count: > 0 }
+            ? components
+            : BlueprintComponentHelpers.BuildFromLegacySelections(container, fallbackTitle, selections);
 
     private static async Task MaterializeAssetsIntoDirectoryAsync(
         string destDir,

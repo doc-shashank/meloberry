@@ -16,17 +16,9 @@ public sealed partial class FileContentInspector(ChainTransactionManager? transa
     [GeneratedRegex(@"<\s*(?:script|foreignObject)\b|\bon[a-z]+\s*=|(?:javascript|vbscript)\s*:|data\s*:\s*text/html", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex DangerousSvgRegex();
 
-    public async Task<Result<ResolvedContent>> ResolveInputAsync(
-        ContentInputMethod method, string valueOrPath, string workspaceStorageDirectory,
-        bool requireImageOnly = false, CancellationToken cancellationToken = default)
+    private async Task<Result<CopiedAssetResult>> ResolveImageInputAsync(
+        string valueOrPath, string workspaceStorageDirectory, CancellationToken cancellationToken = default)
     {
-        if (method == ContentInputMethod.String)
-        {
-            if (requireImageOnly) return new Error("Input.ImagePathRequired", "Expected an image file path.", ErrorType.Validation);
-            if (string.IsNullOrWhiteSpace(valueOrPath)) return new Error("Input.EmptyString", "Text value cannot be empty.", ErrorType.Validation);
-            return new ResolvedContent(ResolvedContentKind.Text, valueOrPath, null);
-        }
-
         if (string.IsNullOrWhiteSpace(valueOrPath) || !File.Exists(valueOrPath))
             return new Error("File.NotFound", $"File '{valueOrPath}' was not found.", ErrorType.NotFound);
 
@@ -42,7 +34,7 @@ public sealed partial class FileContentInspector(ChainTransactionManager? transa
         if (TryDetectRasterImageExtension(headerBuf.AsSpan(0, headerLen), out var rasterExt))
         {
             var (relativeAsset, alreadyExisted) = await CopyRasterStreamToAssetsAsync(fs, valueOrPath, rasterExt, workspaceStorageDirectory, cancellationToken);
-            return new ResolvedContent(ResolvedContentKind.Image, null, relativeAsset, alreadyExisted);
+            return new CopiedAssetResult(relativeAsset, alreadyExisted);
         }
 
         fs.Position = 0;
@@ -52,31 +44,20 @@ public sealed partial class FileContentInspector(ChainTransactionManager? transa
         if (TryDetectImageExtension(bytes, out var imageExt))
         {
             var (relativeAsset, alreadyExisted) = await CopyImageBytesToAssetsAsync(bytes, valueOrPath, imageExt, workspaceStorageDirectory, cancellationToken);
-            return new ResolvedContent(ResolvedContentKind.Image, null, relativeAsset, alreadyExisted);
+            return new CopiedAssetResult(relativeAsset, alreadyExisted);
         }
 
-        if (requireImageOnly)
-            return new Error("File.InvalidImage", $"File '{valueOrPath}' is not a supported or safe image (PNG, JPEG, GIF, WebP, BMP, sanitized SVG).", ErrorType.Validation);
-
-        if (TryDecodeStrictUtf8Text(bytes, out var text))
-            return new ResolvedContent(ResolvedContentKind.Text, text, null);
-
-        return new Error("File.UnsupportedFormat", $"File '{valueOrPath}' is neither a recognized image nor valid UTF-8 text.", ErrorType.Validation);
+        return new Error("File.InvalidImage", $"File '{valueOrPath}' is not a supported or safe image (PNG, JPEG, GIF, WebP, BMP, sanitized SVG).", ErrorType.Validation);
     }
 
     public async Task<Result<string>> CopyAndVerifyImageAsync(string sourceImagePath, string workspaceStorageDirectory, CancellationToken cancellationToken = default)
     {
-        var result = await ResolveInputAsync(ContentInputMethod.Path, sourceImagePath, workspaceStorageDirectory, requireImageOnly: true, cancellationToken);
-        return result.IsSuccess ? result.Value.RelativeAssetPath! : result.Error!;
+        var result = await ResolveImageInputAsync(sourceImagePath, workspaceStorageDirectory, cancellationToken);
+        return result.IsSuccess ? result.Value.RelativeAssetPath : result.Error!;
     }
 
-    public async Task<Result<CopiedAssetResult>> CopyAndVerifyImageWithStatusAsync(string sourceImagePath, string workspaceStorageDirectory, CancellationToken cancellationToken = default)
-    {
-        var result = await ResolveInputAsync(ContentInputMethod.Path, sourceImagePath, workspaceStorageDirectory, requireImageOnly: true, cancellationToken);
-        return result.IsSuccess
-            ? new CopiedAssetResult(result.Value.RelativeAssetPath!, result.Value.AlreadyExisted)
-            : result.Error!;
-    }
+    public Task<Result<CopiedAssetResult>> CopyAndVerifyImageWithStatusAsync(string sourceImagePath, string workspaceStorageDirectory, CancellationToken cancellationToken = default) =>
+        ResolveImageInputAsync(sourceImagePath, workspaceStorageDirectory, cancellationToken);
 
     public async Task<Result<CopiedAssetResult>> CopyAndVerifyMarkdownNoteWithStatusAsync(
         string sourceMarkdownPath,

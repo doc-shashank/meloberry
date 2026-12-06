@@ -1,4 +1,5 @@
 using Meloberry.Application.UseCases.Diagnostics;
+using Meloberry.Domain.Common;
 using Meloberry.Domain.Drafts;
 using Meloberry.Domain.Payloads;
 using Meloberry.Domain.Questions;
@@ -179,18 +180,9 @@ public static class WorkspaceToDraftProjector
             OrderedItems: items);
     }
 
-    private static string MapBlockKindToTopic(ArticleBlockKind kind) => kind switch
-    {
-        ArticleBlockKind.Text => "text",
-        ArticleBlockKind.Image => "image",
-        ArticleBlockKind.Callout => "callout",
-        ArticleBlockKind.Table => "table",
-        ArticleBlockKind.DiagramExplore => "diagram-explore",
-        ArticleBlockKind.Reveal => "reveal",
-        _ => "text"
-    };
+    private static string MapBlockKindToTopic(ArticleBlockKind kind) => ArticleBlock.ToWireString(kind);
 
-    private static string? InferQuestionSubtype(Question question)
+    internal static string? InferQuestionSubtype(Question question)
     {
         if (question is McqQuestion mcq)
             return mcq.IsMultiCorrect ? "multi" : null;
@@ -212,14 +204,6 @@ public static class WorkspaceToDraftProjector
         return null;
     }
 
-    private static string? NormalizeRelativeAssetPath(string? rawPath)
-    {
-        if (string.IsNullOrWhiteSpace(rawPath))
-            return null;
-
-        var normalized = rawPath.Trim().Replace('\\', '/');
-        while (normalized.StartsWith("./", StringComparison.Ordinal))
-            normalized = normalized[2..];
-        return normalized;
-    }
+    private static string? NormalizeRelativeAssetPath(string? rawPath) =>
+        ContentTopicCatalog.NormalizeRelativeAssetPath(rawPath);
 }

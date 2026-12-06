@@ -243,23 +243,9 @@ public sealed class SessionComponent : IIndexedEntity
     public Result AddOrReplaceLinkCard(ArticleLinkCard card)
     {
         if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
-        if (card is null || string.IsNullOrWhiteSpace(card.Id))
-            return new Error("ArticleLink.InvalidId", "Link card requires a non-empty 'id'.", ErrorType.Validation);
-
-        var normRes = ArticleLinkRules.ValidateAndNormalizeCardId(card.Id);
-        if (!normRes.IsSuccess || string.IsNullOrWhiteSpace(normRes.Value))
-            return normRes.Error ?? new Error("ArticleLink.InvalidId", $"Invalid link card id '{card.Id}'.", ErrorType.Validation);
-
-        var text = string.IsNullOrWhiteSpace(card.Text) ? null : card.Text.Trim();
-        var img = string.IsNullOrWhiteSpace(card.ImagePath) ? null : card.ImagePath.Trim();
-        if (text is null && img is null)
-            return new Error("ArticleLink.EmptyContent", $"Link card '{normRes.Value}' must contain text, an image, or both.", ErrorType.Validation);
-
-        var normalizedCard = new ArticleLinkCard(
-            normRes.Value,
-            string.IsNullOrWhiteSpace(card.Title) ? null : card.Title.Trim(),
-            text,
-            img);
+        var validatedRes = ValidateAndNormalizeLinkCard(card);
+        if (!validatedRes.IsSuccess) return validatedRes.Error!;
+        var normalizedCard = validatedRes.Value!;
 
         int existingIdx = _linkCards.FindIndex(c => string.Equals(c.Id, normalizedCard.Id, StringComparison.OrdinalIgnoreCase));
         if (existingIdx >= 0) _linkCards[existingIdx] = normalizedCard;
@@ -278,31 +264,40 @@ public sealed class SessionComponent : IIndexedEntity
 
         foreach (var card in cards)
         {
-            if (card is null || string.IsNullOrWhiteSpace(card.Id))
-                return new Error("ArticleLink.InvalidId", "Link card requires a non-empty 'id'.", ErrorType.Validation);
+            var validatedRes = ValidateAndNormalizeLinkCard(card);
+            if (!validatedRes.IsSuccess) return validatedRes.Error!;
+            var normalizedCard = validatedRes.Value!;
 
-            var normRes = ArticleLinkRules.ValidateAndNormalizeCardId(card.Id);
-            if (!normRes.IsSuccess || string.IsNullOrWhiteSpace(normRes.Value))
-                return normRes.Error ?? new Error("ArticleLink.InvalidId", $"Invalid link card id '{card.Id}'.", ErrorType.Validation);
+            if (!seen.Add(normalizedCard.Id))
+                return new Error("ArticleLink.DuplicateId", $"Duplicate link card id '{normalizedCard.Id}'.", ErrorType.Conflict);
 
-            if (!seen.Add(normRes.Value))
-                return new Error("ArticleLink.DuplicateId", $"Duplicate link card id '{normRes.Value}'.", ErrorType.Conflict);
-
-            var text = string.IsNullOrWhiteSpace(card.Text) ? null : card.Text.Trim();
-            var img = string.IsNullOrWhiteSpace(card.ImagePath) ? null : card.ImagePath.Trim();
-            if (text is null && img is null)
-                return new Error("ArticleLink.EmptyContent", $"Link card '{normRes.Value}' must contain text, an image, or both.", ErrorType.Validation);
-
-            validated.Add(new ArticleLinkCard(
-                normRes.Value,
-                string.IsNullOrWhiteSpace(card.Title) ? null : card.Title.Trim(),
-                text,
-                img));
+            validated.Add(normalizedCard);
         }
 
         _linkCards.Clear();
         _linkCards.AddRange(validated);
         return Result.Success();
+    }
+
+    private static Result<ArticleLinkCard> ValidateAndNormalizeLinkCard(ArticleLinkCard? card)
+    {
+        if (card is null || string.IsNullOrWhiteSpace(card.Id))
+            return new Error("ArticleLink.InvalidId", "Link card requires a non-empty 'id'.", ErrorType.Validation);
+
+        var normRes = ArticleLinkRules.ValidateAndNormalizeCardId(card.Id);
+        if (!normRes.IsSuccess || string.IsNullOrWhiteSpace(normRes.Value))
+            return normRes.Error ?? new Error("ArticleLink.InvalidId", $"Invalid link card id '{card.Id}'.", ErrorType.Validation);
+
+        var text = string.IsNullOrWhiteSpace(card.Text) ? null : card.Text.Trim();
+        var img = string.IsNullOrWhiteSpace(card.ImagePath) ? null : card.ImagePath.Trim();
+        if (text is null && img is null)
+            return new Error("ArticleLink.EmptyContent", $"Link card '{normRes.Value}' must contain text, an image, or both.", ErrorType.Validation);
+
+        return new ArticleLinkCard(
+            normRes.Value,
+            string.IsNullOrWhiteSpace(card.Title) ? null : card.Title.Trim(),
+            text,
+            img);
     }
 
     public Result<(string CanonicalName, string Value)> SetLayoutOverride(string propertyName, string rawValue)

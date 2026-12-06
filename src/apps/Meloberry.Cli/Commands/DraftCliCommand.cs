@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Common;
@@ -11,6 +11,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class DraftCliCommand : CliCommand
 {
+    private const string UsageText = "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir] [--signal|--no-signal]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "no-validate"
@@ -23,19 +24,10 @@ public sealed class DraftCliCommand : CliCommand
         "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir"
     };
 
-    private static readonly JsonSerializerOptions BatchJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
-
     public DraftCliCommand()
         : base(new CommandDescriptor(
             Verb: "draft",
-            Usage: "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir] [--signal]",
+            Usage: UsageText,
             Description: "Manages the workspace study draft (.meloberry/draft.json) and atomically finalizes it into a compiled WebApp.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -66,6 +58,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
                 "--signal / --no-signal        Emit (default) or suppress .meloberry/events.jsonl signal.",
+                "--no-validate                 Skip content validation during 'draft batch'.",
                 "--signal-dir <dir>            Override directory for .meloberry/events.jsonl.",
                 "--source <label>              Optional producer source tag for draft_updated signals."
             ],
@@ -93,13 +86,11 @@ public sealed class DraftCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new DraftCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             var workspace = context.GetOptionValue("workspace");
-            var signalDir = context.GetOptionValue("signal-dir");
-            bool suppressSignal = context.HasFlag("no-signal");
-            bool emitSignal = !suppressSignal && (context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir));
+            var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
             var source = context.GetOptionValue("source");
 
             switch (sub)
@@ -210,11 +201,11 @@ public sealed class DraftCliCommand : CliCommand
                 using var doc = JsonDocument.Parse(rawJson, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
                 if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 {
-                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(rawJson, BatchJsonOptions);
+                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(rawJson, MeloberryJsonOptions.LenientCamelCase);
                 }
                 else if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("steps", out var stepsEl))
                 {
-                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(stepsEl.GetRawText(), BatchJsonOptions);
+                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(stepsEl.GetRawText(), MeloberryJsonOptions.LenientCamelCase);
                 }
                 else
                 {
@@ -420,7 +411,7 @@ public sealed class DraftCliCommand : CliCommand
                     if (rawQty is not null && (!int.TryParse(rawQty, out qty) || qty is < 1 or > 50))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --qty '{rawQty}'. Expected integer 1..50.", context.GlobalOptions.Json);
 
-                    var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context, allowImplicitNone: false);
+                    var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context);
                     if (contentErr is not null) return contentErr.Value;
 
                     var hasModes = context.NamedOptions.ContainsKey("modes");
@@ -554,7 +545,7 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count is < 4 or > 5)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec set-content <compId> <specId> [--clear | --raw text|- | --file path | --image path [--raw text|-] [--caption c] [--alt a]]", context.GlobalOptions.Json);
 
-                    var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context, allowImplicitNone: true);
+                    var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context);
                     if (contentErr is not null) return contentErr.Value;
                     if (!contentMode.HasValue)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify --clear, --raw <text|->, --file <path>, or --image <path>.", context.GlobalOptions.Json);
@@ -586,8 +577,7 @@ public sealed class DraftCliCommand : CliCommand
         }
 
         private static async Task<(BlueprintContentMode? Mode, string? RawText, string? MdFile, string? ImagePath, int? ErrorExit)> ResolveContentOptionsAsync(
-            CliInvocationContext context,
-            bool allowImplicitNone)
+            CliInvocationContext context)
         {
             bool hasClear = context.HasFlag("clear");
             bool hasRaw = context.NamedOptions.ContainsKey("raw");
@@ -639,9 +629,6 @@ public sealed class DraftCliCommand : CliCommand
             {
                 return (BlueprintContentMode.RawText, rawText ?? string.Empty, null, null, null);
             }
-
-            if (!allowImplicitNone)
-                return (null, null, null, null, null);
 
             return (null, null, null, null, null);
         }

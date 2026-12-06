@@ -60,13 +60,6 @@ public sealed class FlashcardQuestion : Question
         return side.Position;
     }
 
-    public MediaPosition SwitchPosition(FlashcardFace face)
-    {
-        var side = GetSide(face);
-        side.SwitchPosition();
-        return side.Position;
-    }
-
     public override Question CloneWithNewId(string newQuestionId, string targetContainerId, string? newRefKey = null) =>
         Rehydrate(
             newQuestionId,

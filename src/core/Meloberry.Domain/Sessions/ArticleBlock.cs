@@ -40,6 +40,32 @@ public sealed class ArticleBlock : IIndexedEntity
         PayloadJson = string.IsNullOrWhiteSpace(payloadJson) ? null : payloadJson.Trim();
     }
 
+    public static string ToWireString(ArticleBlockKind kind) => kind switch
+    {
+        ArticleBlockKind.Text => "text",
+        ArticleBlockKind.Image => "image",
+        ArticleBlockKind.Callout => "callout",
+        ArticleBlockKind.Table => "table",
+        ArticleBlockKind.DiagramExplore => "diagram-explore",
+        ArticleBlockKind.Reveal => "reveal",
+        _ => "text"
+    };
+
+    public static bool TryParseKind(string? raw, out ArticleBlockKind kind)
+    {
+        switch ((raw ?? string.Empty).Trim().ToLowerInvariant())
+        {
+            case "text": kind = ArticleBlockKind.Text; return true;
+            case "image": kind = ArticleBlockKind.Image; return true;
+            case "callout": kind = ArticleBlockKind.Callout; return true;
+            case "table": kind = ArticleBlockKind.Table; return true;
+            case "diagram-explore":
+            case "diagramexplore": kind = ArticleBlockKind.DiagramExplore; return true;
+            case "reveal": kind = ArticleBlockKind.Reveal; return true;
+            default: kind = ArticleBlockKind.Text; return false;
+        }
+    }
+
     public string Id { get; private set; }
     public string ComponentId { get; private set; }
     public int Index { get; private set; }
@@ -184,12 +210,6 @@ public sealed class ArticleBlock : IIndexedEntity
         if (tone.HasValue) CalloutTone = tone.Value;
         if (updateTitle || title is not null)
             CalloutTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
-        return Result.Success();
-    }
-
-    public Result SetPayloadJson(string? payloadJson)
-    {
-        PayloadJson = string.IsNullOrWhiteSpace(payloadJson) ? null : payloadJson.Trim();
         return Result.Success();
     }
 

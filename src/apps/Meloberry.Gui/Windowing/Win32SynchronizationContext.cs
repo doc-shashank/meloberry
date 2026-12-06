@@ -9,9 +9,6 @@ public sealed class Win32SynchronizationContext(nint hwnd) : SynchronizationCont
     private readonly object _closeGate = new();
     private bool _closed;
 
-    public nint Hwnd => hwnd;
-    public bool IsClosed => Volatile.Read(ref _closed);
-
     public void MarkClosed()
     {
         lock (_closeGate)

@@ -6,13 +6,14 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class ApplyCliCommand : CliCommand
 {
+    private const string UsageText = "apply [addr] <file|dir|-> [-o dir] [--at idx] [--build dir] [--verify] [--static-only] [--all-themes] [--sync-draft] [--signal] [--signal-dir dir] [--timeout 30] [--export plat[:path]] [--dry-run] [--quiet|--verbose]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "dry-run", "verify", "static-only", "all-themes", "signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "build", "export", "timeout", "at", "signal-dir" };
 
     public ApplyCliCommand()
         : base(new CommandDescriptor(
             Verb: "apply",
-            Usage: "apply [addr] <file|dir|-> [-o dir] [--at idx] [--build dir] [--verify] [--static-only] [--all-themes] [--signal] [--signal-dir dir] [--timeout 30] [--export plat[:path]] [--dry-run] [--quiet|--verbose]",
+            Usage: UsageText,
             Description: "Creates or appends to a session/quiz/component from JSON, Markdown (.md), a modular directory, or stdin ('-').",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -47,19 +48,13 @@ public sealed class ApplyCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count is < 1 or > 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new ApplyCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                 return timeoutErr!.Value;
 
-            int? insertAt = null;
-            var rawAt = context.GetOptionValue("at");
-            if (!string.IsNullOrWhiteSpace(rawAt))
-            {
-                if (!int.TryParse(rawAt, out int parsedAt))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --at value '{rawAt}'. Pass a 1-based integer.", context.GlobalOptions.Json);
-                insertAt = parsedAt;
-            }
+            if (!CliCommandHelpers.TryParsePositiveIntOption(context, "at", out int? insertAt, out int? atErr))
+                return atErr!.Value;
 
             string? targetAddr = context.PositionalArgs.Count == 2 ? context.PositionalArgs[0] : null;
             string fileOrDash = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : context.PositionalArgs[0];
@@ -67,8 +62,7 @@ public sealed class ApplyCliCommand : CliCommand
             var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, fileOrDash);
             if (errExit is not null) return errExit.Value;
 
-            var signalDir = context.GetOptionValue("signal-dir");
-            bool emitSignal = context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir);
+            var (emitSignal, _, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
 
             var cmd = new ApplySpecCommand(
                 TargetAddress: targetAddr,
@@ -99,13 +93,14 @@ public sealed class ApplyCliCommand : CliCommand
 
 public sealed class PatchCliCommand : CliCommand
 {
+    private const string UsageText = "patch <addr> [file|-] [--set k=v] [--move idx:shift|exchange] [--to compAddr[:idx]] [--at idx] [--order id1,id2,...] [--md] [--subtype s] [--image path]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "md" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "set", "move", "to", "at", "order", "subtype", "image" };
 
     public PatchCliCommand()
         : base(new CommandDescriptor(
             Verb: "patch",
-            Usage: "patch <addr> [file|-] [--set k=v] [--move idx:shift|exchange] [--to compAddr[:idx]] [--at idx] [--order id1,id2,...] [--md] [--subtype s] [--image path]",
+            Usage: UsageText,
             Description: "Surgically updates or reorganizes an entity by ID, path (#c1.b2), or #ref.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -137,7 +132,7 @@ public sealed class PatchCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count is < 1 or > 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new PatchCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             string addr = context.PositionalArgs[0];
             string? filePath = null;
@@ -151,14 +146,8 @@ public sealed class PatchCliCommand : CliCommand
                 inlineJson = ij;
             }
 
-            int? moveToIdx = null;
-            var rawAt = context.GetOptionValue("at");
-            if (!string.IsNullOrWhiteSpace(rawAt))
-            {
-                if (!int.TryParse(rawAt, out int parsedAt))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --at value '{rawAt}'. Pass a 1-based integer.", context.GlobalOptions.Json);
-                moveToIdx = parsedAt;
-            }
+            if (!CliCommandHelpers.TryParsePositiveIntOption(context, "at", out int? moveToIdx, out int? atErr))
+                return atErr!.Value;
 
             IReadOnlyList<string>? orderIds = null;
             var rawOrder = context.GetOptionValue("order");
@@ -190,12 +179,13 @@ public sealed class PatchCliCommand : CliCommand
 
 public sealed class CloneCliCommand : CliCommand
 {
+    private const string UsageText = "clone <addr> [--to <compAddr>] [--at <idx>] [--ref <slug>]";
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "to", "at", "ref" };
 
     public CloneCliCommand()
         : base(new CommandDescriptor(
             Verb: "clone",
-            Usage: "clone <addr> [--to <compAddr>] [--at <idx>] [--ref <slug>]",
+            Usage: UsageText,
             Description: "Duplicates an existing component, article block, or question with fresh IDs and non-colliding refs.",
             HandlerType: typeof(Handler),
             AllowedValueOptions: AllowedValues,
@@ -219,16 +209,10 @@ public sealed class CloneCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new CloneCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
-            int? atIdx = null;
-            var rawAt = context.GetOptionValue("at");
-            if (!string.IsNullOrWhiteSpace(rawAt))
-            {
-                if (!int.TryParse(rawAt, out int parsedAt))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --at value '{rawAt}'. Pass a 1-based integer.", context.GlobalOptions.Json);
-                atIdx = parsedAt;
-            }
+            if (!CliCommandHelpers.TryParsePositiveIntOption(context, "at", out int? atIdx, out int? atErr))
+                return atErr!.Value;
 
             var cmd = new CloneEntityCommand(
                 context.PositionalArgs[0],
@@ -252,7 +236,7 @@ public sealed class BatchCliCommand : CliCommand
             Usage: "batch <file|->",
             Description: "Executes a JSON operations array atomically inside one transaction.",
             HandlerType: typeof(Handler),
-            Prerequisites: "Input must be a non-empty JSON array of operations ('apply', 'patch', 'rm', 'check', 'build', 'pkg', 'layout'). Any failing step rolls back the entire transaction.",
+            Prerequisites: "Input must be a non-empty JSON array of operations ('apply', 'scaffold', 'patch', 'move', 'reorder', 'clone', 'asset-add', 'asset-prune', 'rm', 'check', 'build', 'pkg', 'layout'). Any failing step rolls back the entire transaction.",
             OptionsHelp:
             [
                 "(No command-specific options; supports global --json, --app-data, --quiet, --verbose. See 'mby spec batch' for operation schema.)"

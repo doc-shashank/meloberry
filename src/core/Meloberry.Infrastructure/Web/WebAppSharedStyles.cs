@@ -58,6 +58,11 @@ pre code { background: transparent; color: var(--text); border: none; padding: 0
 .mby-generator-link:hover { text-decoration: underline; }
 .mby-github-icon { width: 15px; height: 15px; fill: currentColor; flex-shrink: 0; }
 .mby-generator-meta { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+.mby-diff-subnote { font-size: 12px; color: var(--muted); }
+.mby-article-blocks h1, .mby-flashcard-body h1 { margin: 0.35em 0 0.25em; font-size: calc(var(--prompt-font-size, 22px) * 1.25); line-height: 1.25; font-weight: 800; }
+.mby-article-blocks h2, .mby-flashcard-body h2 { margin: 0.35em 0 0.2em; font-size: var(--prompt-font-size, 22px); line-height: 1.3; font-weight: 750; }
+.mby-article-blocks h3, .mby-flashcard-body h3 { margin: 0.3em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * 0.88); line-height: 1.35; font-weight: 700; }
+.mby-article-blocks h4, .mby-flashcard-body h4 { margin: 0.25em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * 0.8); line-height: 1.4; font-weight: 700; }
 """;
 
     public static string BuildEditorCss() =>
@@ -103,7 +108,7 @@ function applySlideLayoutVars(el, l) {
 }
 function resolveSlideLayout(slide, baseProfileKey, specKey) {
   const key = baseProfileKey || (slide.kind === 'article' ? 'article' : (slide.kind === 'flashcard' ? 'flashcard' : 'mcq'));
-  const sk = specKey || slide.questionType || slide.kind;
+  const sk = specKey || slide.kind;
   const profiles = typeof DATA !== 'undefined' && DATA.profiles ? DATA.profiles : {};
   return { ...(profiles[key] || {}), ...(sk && sk !== key ? (profiles[sk] || {}) : {}), ...(slide.layoutOverrides || {}) };
 }

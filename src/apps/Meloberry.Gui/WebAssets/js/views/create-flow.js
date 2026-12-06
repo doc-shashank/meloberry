@@ -2,6 +2,7 @@ import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
 import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
 import { createSlidingPager } from "../nav-transition.js";
+import { copyToClipboard } from "../utils.js";
 
 const CONTAINERS = [
   { id: "session", name: "Session", desc: "Combine multiple Articles and Quizzes in one study deck." },
@@ -77,8 +78,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     render();
   };
 
-  const canGoBack = () => STAGE_ORDER.indexOf(stage) > 0;
-
   const goBack = () => {
     const idx = STAGE_ORDER.indexOf(stage);
     if (idx <= 0) return false;
@@ -109,10 +108,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       setStage("organize");
     };
     btnCopy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(codeEl.textContent || "");
+      if (await copyToClipboard(codeEl.textContent || "")) {
         toast("Copied AI handoff prompt.", "ok");
-      } catch {
+      } else {
         toast("Clipboard unavailable.", "warn");
       }
     };
@@ -405,9 +403,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   return {
     render,
     setStage,
-    canGoBack,
     goBack,
-    getStepper,
     onDeactivate: () => {
       active = false;
       renderToken++;

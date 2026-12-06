@@ -136,11 +136,6 @@ internal static partial class MarkdownSpecParser
         "footnote"
     };
 
-    private static readonly HashSet<string> AllowedMcqSubSections = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "explanation", "layout"
-    };
-
     private static readonly HashSet<string> AllowedFlashcardSubSections = new(StringComparer.OrdinalIgnoreCase)
     {
         "front", "back", "layout"
@@ -1146,7 +1141,7 @@ internal static partial class MarkdownSpecParser
             "table" => new("table", true, " Use ':::table{title=\"...\" stickyFirstCol=true hideableCols=\"2,3\"}'.", AllowedTableAttrs, AllowedTableSubSections, ParseArticleBlock: ParseTableDirective),
             "diagram-explore" or "diagramexplore" => new("diagram-explore", true, "", AllowedDiagramExploreAttrs, EmptySubSections, ParseArticleBlock: ParseDiagramExploreDirective),
             "reveal" => new("reveal", true, "", AllowedRevealAttrs, EmptySubSections, ParseArticleBlock: ParseRevealDirective),
-            "mcq" => new("mcq", false, " Use ':::mcq{ref=\"...\" multi=false}'.", AllowedMcqAttrs, AllowedMcqSubSections, ParseQuestion: ParseMcqDirective),
+            "mcq" => new("mcq", false, " Use ':::mcq{ref=\"...\" multi=false}'.", AllowedMcqAttrs, AllowedExplanationLayoutSubSections, ParseQuestion: ParseMcqDirective),
             "flashcard" => new("flashcard", false, " Use ':::flashcard{ref=\"...\" frontPosition=\"belowImage\"}'.", AllowedFlashcardAttrs, AllowedFlashcardSubSections, ParseQuestion: ParseFlashcardDirective),
             "fill-blank" or "fillblank" => new("fill-blank", false, " Use ':::fill-blank{fuzzy=true caseSensitive=false}'.", AllowedFillBlankAttrs, AllowedExplanationLayoutSubSections, ParseQuestion: ParseFillBlankDirective),
             "assertion-reason" or "assertionreason" => new("assertion-reason", false, " Use ':::assertion-reason{answer=\"both-explain\" scheme=\"4opt\"}'.", AllowedAssertionReasonAttrs, AllowedExplanationLayoutSubSections, ParseQuestion: ParseAssertionReasonDirective),
@@ -1273,6 +1268,40 @@ internal static partial class MarkdownSpecParser
             return new Error(errorCode, $"Invalid 'rect' numbers '{raw}' in '{directiveTag}' at line {openLine} of '{sourceLabel}'. Expected 4 invariant floats [x, y, w, h].", ErrorType.Validation, Path: $"markdown:{openLine}");
         }
         return (x, y, w, h);
+    }
+
+    private static Result<bool> TryApplyYamlBoxCoord(
+        string key,
+        string val,
+        string errorCode,
+        string directiveTag,
+        int openLine,
+        string sourceLabel,
+        ref double? x,
+        ref double? y,
+        ref double? w,
+        ref double? h)
+    {
+        if (key == "rect")
+        {
+            var rectRes = ParseYamlRect(val, errorCode, directiveTag, openLine, sourceLabel);
+            if (!rectRes.IsSuccess) return rectRes.Error!;
+            (x, y, w, h) = rectRes.Value;
+            return true;
+        }
+
+        if (key is "x" or "y" or "w" or "h")
+        {
+            if (!double.TryParse(val.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
+                return new Error(errorCode, $"Invalid coordinate '{key}: {val}' in '{directiveTag}' at line {openLine} of '{sourceLabel}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
+            if (key == "x") x = num;
+            else if (key == "y") y = num;
+            else if (key == "w") w = num;
+            else h = num;
+            return true;
+        }
+
+        return false;
     }
 
     private static Result<Dictionary<string, string>?> ParseLayoutSubSection(string? raw, int openLine, string sourceLabel)
@@ -2056,21 +2085,12 @@ internal static partial class MarkdownSpecParser
                     curAliases = alRes.Value;
                     return Result.Success();
                 case "rect":
-                    var rectRes = ParseYamlRect(bVal, "Markdown.InvalidRelabel", ":::relabel", openLine, sourceLabel);
-                    if (!rectRes.IsSuccess) return rectRes.Error!;
-                    (curX, curY, curW, curH) = rectRes.Value;
-                    return Result.Success();
                 case "x":
                 case "y":
                 case "w":
                 case "h":
-                    if (!double.TryParse(bVal.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
-                        return new Error("Markdown.InvalidRelabel", $"Invalid coordinate '{bKey}: {bVal}' in ':::relabel' at line {openLine} of '{sourceLabel}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
-                    if (bKey.Equals("x", StringComparison.OrdinalIgnoreCase)) curX = num;
-                    else if (bKey.Equals("y", StringComparison.OrdinalIgnoreCase)) curY = num;
-                    else if (bKey.Equals("w", StringComparison.OrdinalIgnoreCase)) curW = num;
-                    else curH = num;
-                    return Result.Success();
+                    var coordRes = TryApplyYamlBoxCoord(bKey, bVal, "Markdown.InvalidRelabel", ":::relabel", openLine, sourceLabel, ref curX, ref curY, ref curW, ref curH);
+                    return coordRes.IsSuccess ? Result.Success() : coordRes.Error!;
                 default:
                     return new Error("Markdown.InvalidRelabel", $"Unknown box key '{bKey}' in ':::relabel' at line {openLine} of '{sourceLabel}'. Allowed box keys: label, aliases, rect, x, y, w, h.", ErrorType.Validation, Path: $"markdown:{openLine}");
             }
@@ -2388,29 +2408,12 @@ internal static partial class MarkdownSpecParser
                         : UnquoteYamlScalar(bVal);
                     break;
                 case "rect":
-                    var rectRes = ParseYamlRect(bVal, "Markdown.InvalidDiagramExplore", ":::diagram-explore", openLine, sourceLabel);
-                    if (!rectRes.IsSuccess) return rectRes.Error!;
-                    (curX, curY, curW, curH) = rectRes.Value;
-                    break;
                 case "x":
-                    if (!double.TryParse(bVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var vx))
-                        return new Error("Markdown.InvalidDiagramExplore", $"Invalid 'x' '{bVal}' in ':::diagram-explore' at line {openLine}.", ErrorType.Validation);
-                    curX = vx;
-                    break;
                 case "y":
-                    if (!double.TryParse(bVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var vy))
-                        return new Error("Markdown.InvalidDiagramExplore", $"Invalid 'y' '{bVal}' in ':::diagram-explore' at line {openLine}.", ErrorType.Validation);
-                    curY = vy;
-                    break;
                 case "w":
-                    if (!double.TryParse(bVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var vw))
-                        return new Error("Markdown.InvalidDiagramExplore", $"Invalid 'w' '{bVal}' in ':::diagram-explore' at line {openLine}.", ErrorType.Validation);
-                    curW = vw;
-                    break;
                 case "h":
-                    if (!double.TryParse(bVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var vh))
-                        return new Error("Markdown.InvalidDiagramExplore", $"Invalid 'h' '{bVal}' in ':::diagram-explore' at line {openLine}.", ErrorType.Validation);
-                    curH = vh;
+                    var coordRes = TryApplyYamlBoxCoord(bKey, bVal, "Markdown.InvalidDiagramExplore", ":::diagram-explore", openLine, sourceLabel, ref curX, ref curY, ref curW, ref curH);
+                    if (!coordRes.IsSuccess) return coordRes.Error!;
                     break;
                 default:
                     return new Error("Markdown.InvalidDiagramExplore", $"Unknown box key '{bKey}' in ':::diagram-explore' at line {openLine}. Allowed: label, note, rect, x, y, w, h.", ErrorType.Validation, Path: $"markdown:{openLine}");

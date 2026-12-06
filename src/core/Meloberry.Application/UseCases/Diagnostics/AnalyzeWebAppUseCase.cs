@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Common;
 using Meloberry.Domain.Analysis;
 using Meloberry.Domain.Common;
+using Meloberry.Domain.Errors;
 
 namespace Meloberry.Application.UseCases.Diagnostics;
 
@@ -37,23 +39,19 @@ public sealed class AnalyzeWebAppHandler(IAnalysisReportStore reportStore)
         var fullWebDir = Path.GetFullPath(command.WebAppDirectory.Trim());
         if (!Directory.Exists(fullWebDir))
         {
-            return new Error("Analysis.WebAppOrReportNotFound", $"WebApp directory '{command.WebAppDirectory}' was not found.", ErrorType.NotFound);
+            return AnalysisErrors.WebAppOrReportNotFound(command.WebAppDirectory);
         }
 
         string rawInput;
         if (command.InlineJson is not null)
         {
-            rawInput = command.InlineJson;
+            rawInput = command.InlineJson.TrimStart('\uFEFF').Trim();
         }
         else if (!string.IsNullOrWhiteSpace(command.SourceFilePath))
         {
-            var fullSrc = Path.GetFullPath(command.SourceFilePath.Trim());
-            if (!File.Exists(fullSrc))
-            {
-                return new Error("Analysis.SourceNotFound", $"Analysis payload file '{command.SourceFilePath}' was not found.", ErrorType.NotFound);
-            }
-
-            rawInput = await File.ReadAllTextAsync(fullSrc, cancellationToken);
+            var loadedRes = await JsonInputLoader.ReadInlineOrFileAsync(command.SourceFilePath, cancellationToken, "Analysis.SourceNotFound");
+            if (!loadedRes.IsSuccess) return loadedRes.Error!;
+            rawInput = loadedRes.Value;
         }
         else
         {
@@ -67,14 +65,14 @@ public sealed class AnalyzeWebAppHandler(IAnalysisReportStore reportStore)
             using var doc = JsonDocument.Parse(rawInput);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return new Error("Analysis.InvalidReportFormat", "Analysis ingest payload must be a JSON object.", ErrorType.Validation);
+                return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", "Analysis ingest payload must be a JSON object.");
             }
 
             if (doc.RootElement.TryGetProperty("report", out var reportEl))
             {
                 if (reportEl.ValueKind != JsonValueKind.Object)
                 {
-                    return new Error("Analysis.InvalidReportFormat", "Wrapped 'report' property must be a JSON object.", ErrorType.Validation);
+                    return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", "Wrapped 'report' property must be a JSON object.");
                 }
 
                 rawReportJson = reportEl.GetRawText();
@@ -90,7 +88,7 @@ public sealed class AnalyzeWebAppHandler(IAnalysisReportStore reportStore)
         }
         catch (JsonException ex)
         {
-            return new Error("Analysis.InvalidReportFormat", $"Invalid analysis JSON: {ex.Message}", ErrorType.Validation);
+            return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", $"Invalid analysis JSON: {ex.Message}");
         }
 
         return await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, rawReportJson, rawMarkdown, cancellationToken);

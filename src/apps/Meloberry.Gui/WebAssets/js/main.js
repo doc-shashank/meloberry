@@ -1,4 +1,5 @@
 import { rpc, toast, esc } from "./rpc.js";
+import { normalizePath, formatBytes, copyToClipboard } from "./utils.js";
 import {
   appState,
   subscribe,
@@ -411,8 +412,7 @@ function openSettingsModal() {
         if (!infoEl) return;
         const docs = Number(cs?.cachedDocumentCount || 0);
         const temps = Number(cs?.orphanTempCount || 0);
-        const bytes = Number(cs?.totalBytes || 0);
-        const sizeLabel = bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+        const sizeLabel = formatBytes(cs?.totalBytes);
         infoEl.textContent = `Document cache: ${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} (${sizeLabel})`;
       })
       .catch(() => {
@@ -432,8 +432,7 @@ function openSettingsModal() {
       const res = await rpc.call("melomg.cache.clear");
       controllers.extractor?.clearIngestState?.();
       if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
-      const bytes = Number(res?.freedBytes || 0);
-      const sizeLabel = bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+      const sizeLabel = formatBytes(res?.freedBytes);
       toast(`Cleared ${res?.removedDocuments || 0} cached doc(s) (${sizeLabel} freed).`, "ok");
       openSettingsModal();
     } catch (err) {
@@ -656,10 +655,9 @@ function bindShellControls() {
   $("btnDoneInspectModal")?.addEventListener("click", () => $("inspectAgentsModal")?.classList.add("hidden"));
   $("btnCopyInspectModal")?.addEventListener("click", async () => {
     const text = $("inspectModalCode")?.textContent || "";
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyToClipboard(text)) {
       toast("Copied AGENTS.md.", "ok");
-    } catch {
+    } else {
       toast("Clipboard unavailable.", "warn");
     }
   });
@@ -798,10 +796,6 @@ async function refreshToolchainStatus() {
   }
 }
 
-function normalizeWorkspacePath(p) {
-  return String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
-}
-
 function bindLiveEvents() {
   rpc.on("workspace.draftUpdated", (payload) => {
     if (!payload) return;
@@ -810,7 +804,7 @@ function bindLiveEvents() {
     if (
       payload.workspacePath &&
       appState.activeWorkspaceDir &&
-      normalizeWorkspacePath(payload.workspacePath) !== normalizeWorkspacePath(appState.activeWorkspaceDir)
+      normalizePath(payload.workspacePath) !== normalizePath(appState.activeWorkspaceDir)
     ) {
       return;
     }
@@ -859,7 +853,7 @@ function bindLiveEvents() {
     if (
       payload.workspacePath &&
       appState.activeWorkspaceDir &&
-      normalizeWorkspacePath(payload.workspacePath) !== normalizeWorkspacePath(appState.activeWorkspaceDir)
+      normalizePath(payload.workspacePath) !== normalizePath(appState.activeWorkspaceDir)
     ) {
       return;
     }

@@ -309,16 +309,8 @@ public sealed class SyncDraftFromSourceHandler(
             OrderedItems: items);
     }
 
-    private static ArticleBlockKind MapTopicToBlockKind(string topic) => topic switch
-    {
-        "text" => ArticleBlockKind.Text,
-        "image" => ArticleBlockKind.Image,
-        "callout" => ArticleBlockKind.Callout,
-        "table" => ArticleBlockKind.Table,
-        "diagram-explore" => ArticleBlockKind.DiagramExplore,
-        "reveal" => ArticleBlockKind.Reveal,
-        _ => ArticleBlockKind.Text
-    };
+    private static ArticleBlockKind MapTopicToBlockKind(string topic) =>
+        ArticleBlock.TryParseKind(topic, out var kind) ? kind : ArticleBlockKind.Text;
 
     private static Question? RehydrateSpecToDomainQuestion(
         JsonQuestionSpec q,
@@ -406,8 +398,8 @@ public sealed class SyncDraftFromSourceHandler(
                         sIdx,
                         "flashcard",
                         Flashcard: new CaseSubFlashcardData(
-                            new(sfc.Front.Text, sfc.Front.ImagePath, sfc.Front.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage"),
-                            new(sfc.Back.Text, sfc.Back.ImagePath, sfc.Back.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage"))));
+                            new(sfc.Front.Text, sfc.Front.ImagePath, FlashcardSide.PositionToWireString(sfc.Front.Position)),
+                            new(sfc.Back.Text, sfc.Back.ImagePath, FlashcardSide.PositionToWireString(sfc.Back.Position)))));
                 }
                 else if (subDomain is PayloadQuestion spq)
                 {
@@ -432,42 +424,13 @@ public sealed class SyncDraftFromSourceHandler(
     }
 
     private static MediaPosition ParseMediaPosition(string? raw) =>
-        string.Equals(raw?.Trim(), "aboveImage", StringComparison.OrdinalIgnoreCase)
-            ? MediaPosition.TextAboveImage
-            : MediaPosition.TextBelowImage;
+        FlashcardSide.TryParsePosition(raw, out var pos) ? pos : MediaPosition.TextBelowImage;
 
-    private static string? InferQuestionSubtype(JsonQuestionSpec spec, Question? question)
-    {
-        if (spec.IsMultiCorrect)
-            return "multi";
+    private static string? InferQuestionSubtype(JsonQuestionSpec spec, Question? question) =>
+        spec.IsMultiCorrect
+            ? "multi"
+            : question is not null ? WorkspaceToDraftProjector.InferQuestionSubtype(question) : null;
 
-        if (question is not null &&
-            question.Type == QuestionType.Differentiation &&
-            Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff) &&
-            !string.IsNullOrWhiteSpace(diff?.Mode))
-        {
-            return diff.Mode;
-        }
-
-        if (question is not null &&
-            question.Type == QuestionType.RelabelImage &&
-            Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
-            !string.IsNullOrWhiteSpace(rel?.Mode))
-        {
-            return rel.Mode;
-        }
-
-        return null;
-    }
-
-    private static string? NormalizeRelativeAssetPath(string? rawPath)
-    {
-        if (string.IsNullOrWhiteSpace(rawPath))
-            return null;
-
-        var normalized = rawPath.Trim().Replace('\\', '/');
-        while (normalized.StartsWith("./", StringComparison.Ordinal))
-            normalized = normalized[2..];
-        return normalized;
-    }
+    private static string? NormalizeRelativeAssetPath(string? rawPath) =>
+        ContentTopicCatalog.NormalizeRelativeAssetPath(rawPath);
 }

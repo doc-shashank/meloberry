@@ -9,10 +9,6 @@ using Meloberry.Domain.Sessions;
 
 namespace Meloberry.Application.Abstractions;
 
-public enum ContentInputMethod { String, Path }
-public enum ResolvedContentKind { Text, Image }
-
-public sealed record ResolvedContent(ResolvedContentKind Kind, string? TextContent, string? RelativeAssetPath, bool AlreadyExisted = false);
 public sealed record CopiedAssetResult(string RelativeAssetPath, bool AlreadyExisted);
 public sealed record JsonMcqOptionSpec(int Index, string? Text, string? ImagePath, bool IsCorrect);
 public sealed record JsonFlashcardSideSpec(string? Text, string? ImagePath, string? TextPosition);
@@ -289,10 +285,6 @@ public interface IIdGenerator
 
 public interface IContentInspector
 {
-    Task<Result<ResolvedContent>> ResolveInputAsync(
-        ContentInputMethod method, string valueOrPath, string workspaceStorageDirectory,
-        bool requireImageOnly = false, CancellationToken cancellationToken = default);
-
     Task<Result<string>> CopyAndVerifyImageAsync(
         string sourceImagePath, string workspaceStorageDirectory, CancellationToken cancellationToken = default);
 
@@ -326,7 +318,6 @@ public interface IWorkspaceRepository
     Task<QuizOwnerContext?> FindQuizContainerAsync(string quizOrComponentId, CancellationToken cancellationToken = default);
     Task<QuestionOwnerContext?> FindQuestionOwnerAsync(string questionId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WorkspaceListItem>> ListWorkspacesAsync(string? directoryFilter = null, bool includeAll = false, CancellationToken cancellationToken = default);
-    Task SaveOwnerAsync(QuizOwnerContext owner, CancellationToken cancellationToken = default);
 
     Task UpdateSessionMetadataAsync(StudySession session, CancellationToken cancellationToken = default) =>
         SaveSessionAsync(session, cancellationToken);
@@ -337,8 +328,7 @@ public interface IWorkspaceRepository
     Task UpdateArticleBlockAsync(StudySession session, ArticleBlock block, CancellationToken cancellationToken = default) =>
         SaveSessionAsync(session, cancellationToken);
 
-    Task UpdateQuestionAsync(QuizOwnerContext owner, Question question, CancellationToken cancellationToken = default) =>
-        SaveOwnerAsync(owner, cancellationToken);
+    Task UpdateQuestionAsync(QuizOwnerContext owner, Question question, CancellationToken cancellationToken = default);
 
     Task UpdateComponentAsync(StudySession session, SessionComponent component, CancellationToken cancellationToken = default) =>
         SaveSessionAsync(session, cancellationToken);
@@ -410,17 +400,9 @@ public interface IBuildSignalWriter
         Task.FromResult(string.Empty);
 }
 
-public sealed record WorkspaceAgentBridgeWriteResult(
-    bool CliResolved = false,
-    string? CliPath = null);
-
 public interface IWorkspaceAgentBridgeWriter
 {
     string? ResolveCliExecutablePath();
-
-    Task<Result<WorkspaceAgentBridgeWriteResult>> ResolveCliBridgeAsync(
-        string workspaceDirectory,
-        CancellationToken cancellationToken = default);
 }
 
 public sealed record DraftSpecValidationIssue(
@@ -554,7 +536,16 @@ public sealed record HostMetadata(
     IReadOnlyList<string>? Capabilities = null);
 
 public interface IHostMetadataProvider { HostMetadata GetMetadata(); }
-public interface ILayoutEditorPageBuilder { string BuildHtml(string initialComponent, HostMetadata toolMetadata, string? csrfToken = null); }
+public enum LayoutEditorTransportMode { Http, HostBridge }
+
+public interface ILayoutEditorPageBuilder
+{
+    string BuildHtml(
+        string initialComponent,
+        HostMetadata toolMetadata,
+        string? csrfToken = null,
+        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http);
+}
 public interface ISpecIconProvider { IReadOnlyDictionary<string, string> GetIcons(IEnumerable<string>? topics = null); }
 
 public interface IStoragePathProvider

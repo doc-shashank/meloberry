@@ -1,4 +1,5 @@
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Common;
 using Meloberry.Domain.Common;
 
 namespace Meloberry.Application.UseCases.Packaging;
@@ -170,9 +171,12 @@ public sealed class OpenViewerTargetHandler(
             }
 
             // Immediately unregister the temporary imported workspace; static HTML in webDir is self-contained.
-            await CleanupTemporaryWorkspaceAsync(importedId, importedKind, cancellationToken);
+            await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+                workspaceRepository,
+                string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                importDir);
             importedId = null;
-            TryDeleteDirectory(importDir);
 
             if (!webRes.IsSuccess)
                 return webRes.Error!;
@@ -199,8 +203,11 @@ public sealed class OpenViewerTargetHandler(
         {
             if (!string.IsNullOrWhiteSpace(importedId) && !string.IsNullOrWhiteSpace(importedKind))
             {
-                try { await CleanupTemporaryWorkspaceAsync(importedId, importedKind, CancellationToken.None); }
-                catch { }
+                await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+                    workspaceRepository,
+                    string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                    string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                    tempDirectory: null);
             }
 
             if (!ownershipTransferred)
@@ -210,25 +217,8 @@ public sealed class OpenViewerTargetHandler(
                     try { await startedHandle.DisposeAsync(); }
                     catch { }
                 }
-                TryDeleteDirectory(tempRoot);
+                TemporaryWorkspaceCleanup.TryDeleteDirectory(tempRoot);
             }
-        }
-    }
-
-    private async Task CleanupTemporaryWorkspaceAsync(string id, string kind, CancellationToken ct)
-    {
-        if (string.Equals(kind, "session", StringComparison.OrdinalIgnoreCase))
-            await workspaceRepository.DeleteSessionAsync(id, ct);
-        else if (string.Equals(kind, "quiz", StringComparison.OrdinalIgnoreCase))
-            await workspaceRepository.DeleteQuizAsync(id, ct);
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            try { Directory.Delete(path, recursive: true); }
-            catch { }
         }
     }
 

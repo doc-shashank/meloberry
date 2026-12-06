@@ -5,7 +5,7 @@ export function createLayoutEditorController(containerEl) {
   let activationToken = 0;
   let opQueue = Promise.resolve();
   let currentTarget = "text";
-  let currentUrl = "";
+  let loaded = false;
   let loading = false;
   let errorMsg = "";
 
@@ -27,6 +27,53 @@ export function createLayoutEditorController(containerEl) {
     if (frame) frame.classList.toggle("hidden", Boolean(errorMsg));
   };
 
+  const handleFrameBridgeMessage = async (event) => {
+    const frame = containerEl.querySelector("#layoutEditorFrame");
+    if (!active || !frame || event.source !== frame.contentWindow) return;
+
+    const msg = event.data;
+    if (!msg || msg.type !== "mby-layout-rpc" || typeof msg.id !== "number") return;
+
+    const reply = (result, error = null) => {
+      try {
+        frame.contentWindow?.postMessage(
+          { type: "mby-layout-rpc-res", id: msg.id, result, error },
+          "*"
+        );
+      } catch {
+        // Ignore if iframe already unloaded
+      }
+    };
+
+    try {
+      const payload = msg.payload || {};
+      if (msg.action === "loadAll") {
+        const res = await rpc.call("layout.get", { includeAllSpecs: true });
+        const profiles = {};
+        for (const prop of res?.properties || []) {
+          const target = prop?.targetType;
+          if (!target) continue;
+          if (!profiles[target]) profiles[target] = [];
+          profiles[target].push(prop);
+        }
+        reply({ profiles });
+      } else if (msg.action === "saveAll") {
+        const res = await rpc.call("layout.save", { profiles: payload.profiles || {} });
+        reply(res);
+      } else if (msg.action === "resetTarget") {
+        const res = await rpc.call("layout.reset", {
+          targetType: payload.targetType,
+          keys: payload.keys || null
+        });
+        reply({ reset: true, targetType: payload.targetType, profile: res });
+      } else {
+        reply(null, `Unsupported layout bridge action '${msg.action}'.`);
+      }
+    } catch (err) {
+      reply(null, err?.message || "Layout RPC error.");
+    }
+  };
+
   const render = () => {
     if (containerEl.querySelector(".layout-editor-page")) {
       syncShellState();
@@ -37,7 +84,7 @@ export function createLayoutEditorController(containerEl) {
       <div class="layout-editor-page">
         <div id="le-loading-overlay" class="viewer-loading-overlay ${loading ? "" : "hidden"}">
           <div class="viewer-spinner"></div>
-          <span class="muted">Starting 19-Spec Layout Editor...</span>
+          <span class="muted">Loading 19-Spec Layout Editor...</span>
         </div>
 
         <div id="le-error-box" class="viewer-empty ${errorMsg ? "" : "hidden"}">
@@ -49,15 +96,14 @@ export function createLayoutEditorController(containerEl) {
         <iframe
           id="layoutEditorFrame"
           class="layout-editor-iframe ${errorMsg ? "hidden" : ""}"
-          title="Meloberry 19-Spec Layout Editor"
-          src="${esc(currentUrl || "about:blank")}">
+          title="Meloberry 19-Spec Layout Editor">
         </iframe>
       </div>
     `;
 
     const frame = containerEl.querySelector("#layoutEditorFrame");
     frame?.addEventListener("load", () => {
-      if (currentUrl && frame.getAttribute("src") !== "about:blank") {
+      if (loaded) {
         loading = false;
         syncShellState();
       }
@@ -72,39 +118,42 @@ export function createLayoutEditorController(containerEl) {
     currentTarget = target || "text";
     const myToken = ++activationToken;
     active = true;
+    loaded = false;
     loading = true;
     errorMsg = "";
     render();
 
+    window.removeEventListener("message", handleFrameBridgeMessage);
+    window.addEventListener("message", handleFrameBridgeMessage);
+
     return enqueue(async () => {
       if (!active || myToken !== activationToken) return;
       try {
-        const res = await rpc.call("layout.editor.start", { targetComponent: currentTarget });
-        if (!active || myToken !== activationToken) {
-          try { await rpc.call("layout.editor.stop"); } catch { /* best-effort */ }
-          return;
-        }
-        const url = res?.url;
-        if (!url) {
+        const res = await rpc.call("layout.editor.html", { targetComponent: currentTarget });
+        if (!active || myToken !== activationToken) return;
+
+        const html = res?.html;
+        if (!html) {
           loading = false;
-          errorMsg = "Layout Editor did not return a valid URL.";
+          errorMsg = "Layout Editor did not return valid HTML.";
           syncShellState();
           toast(errorMsg, "error");
           return;
         }
-        currentUrl = url;
+
         const frame = containerEl.querySelector("#layoutEditorFrame");
-        if (frame) frame.src = url;
+        loaded = true;
+        if (frame) frame.srcdoc = html;
         setTimeout(() => {
           if (active && myToken === activationToken && loading) {
             loading = false;
             syncShellState();
           }
-        }, 1200);
+        }, 800);
       } catch (err) {
         if (!active || myToken !== activationToken) return;
         loading = false;
-        errorMsg = err?.message || "Failed to start Layout Editor.";
+        errorMsg = err?.message || "Failed to load Layout Editor.";
         syncShellState();
         toast(errorMsg, "error");
       }
@@ -113,22 +162,15 @@ export function createLayoutEditorController(containerEl) {
 
   const stopEditor = () => {
     active = false;
+    loaded = false;
     activationToken++;
     loading = false;
     errorMsg = "";
-    currentUrl = "";
+    window.removeEventListener("message", handleFrameBridgeMessage);
 
     const frame = containerEl.querySelector("#layoutEditorFrame");
-    if (frame) frame.src = "about:blank";
+    if (frame) frame.removeAttribute("srcdoc");
     syncShellState();
-
-    return enqueue(async () => {
-      try {
-        await rpc.call("layout.editor.stop");
-      } catch {
-        // Best-effort cleanup
-      }
-    });
   };
 
   return {
@@ -137,7 +179,7 @@ export function createLayoutEditorController(containerEl) {
       void startEditor(target);
     },
     onDeactivate: () => {
-      void stopEditor();
+      stopEditor();
     },
     onEscape: () => false
   };

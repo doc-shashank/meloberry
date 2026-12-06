@@ -1,7 +1,7 @@
 const iconCache = new Map();
 const inflight = new Map();
 
-export async function loadUiIcon(name) {
+async function loadUiIcon(name) {
   const clean = String(name || "").replace(/^ui\//i, "").replace(/\.svg$/i, "").trim();
   if (!clean) return "";
   if (iconCache.has(clean)) return iconCache.get(clean);
@@ -33,18 +33,13 @@ export async function hydrateIcons(root = document) {
   );
 }
 
-export function getCachedUiIcon(name) {
-  const clean = String(name || "").replace(/^ui\//i, "").replace(/\.svg$/i, "").trim();
-  return iconCache.get(clean) || "";
-}
-
 export async function preloadCommonIcons() {
   const names = [
-    "article", "quiz", "bell", "nav-settings", "check-circle",
-    "chevron-down", "chevron-right", "chevron-up", "close",
-    "code", "copy", "file", "folder", "folder-open", "pencil",
-    "refresh", "save", "wand", "back", "block-generic",
-    "question-generic", "arrow-up", "nav-viewer", "nav-setup", "nav-prompt"
+    "article", "quiz", "bell", "nav-settings",
+    "chevron-right", "chevron-up", "close",
+    "file", "folder-open", "pencil",
+    "refresh", "save", "wand", "back",
+    "nav-viewer", "nav-setup"
   ];
   await Promise.all(names.map(loadUiIcon));
 }

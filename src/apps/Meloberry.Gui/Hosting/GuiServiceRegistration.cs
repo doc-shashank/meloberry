@@ -12,7 +12,6 @@ public sealed class GuiHostOptions
 {
     public string? AppDataDirectory { get; set; }
     public string? InitialWorkspaceDirectory { get; set; }
-    public bool AutoInstallMelomgRuntime { get; set; }
     public bool BorderlessChrome { get; set; }
     public string? WebAssetsDirectory { get; set; }
     public string? MelomgExecutablePath { get; set; }
@@ -47,7 +46,6 @@ public static class GuiServiceRegistration
         services.Replace(ServiceDescriptor.Singleton<ISignalPolicy>(new DefaultSignalPolicy(isAutoSignalEnabled: true)));
         services.Replace(ServiceDescriptor.Scoped<IBuildSignalWriter, GuiEventSignalWriter>());
 
-        services.AddSingleton<LocalServerSessionStore>();
         services.AddSingleton<WorkspaceEventBridge>();
         services.AddSingleton<RpcRouter>();
 
