@@ -836,7 +836,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
 
         var missingDraftJson = """
         {
-          "container": "StandaloneArticle",
+          "container": "Session",
           "title": "Strict Draft",
           "components": [
             {
@@ -1060,7 +1060,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
     {
         // 8a. diff OrderedItems with Subtype="bank" sets "bank": true in GenerateJson
         var diffBankBlueprint = new NormalizedBlueprint(
-            BlueprintContainerKind.StandaloneQuiz,
+            BlueprintContainerKind.Session,
             "Diff Bank Test",
             null,
             [
@@ -1075,12 +1075,12 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var jsonRes = ScaffoldGenerator.GenerateJson(diffBankBlueprint, allowPlaceholders: true);
         Assert.True(jsonRes.IsSuccess, jsonRes.Error?.Description);
         using var doc = JsonDocument.Parse(jsonRes.Value.RawJson!);
-        var q0 = doc.RootElement.GetProperty("questions")[0];
+        var q0 = doc.RootElement.GetProperty("components")[0].GetProperty("questions")[0];
         Assert.True(q0.TryGetProperty("bank", out var bankEl) && bankEl.GetBoolean());
 
         // 8b. GenerateMarkdown rejects DesiredCount <= 0 with Scaffold.InvalidQty
         var invalidQtyBlueprint = new NormalizedBlueprint(
-            BlueprintContainerKind.StandaloneArticle,
+            BlueprintContainerKind.Session,
             "Zero Qty Test",
             null,
             [
@@ -1119,7 +1119,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
 
         var blueprintJson = """
         {
-          "container": "StandaloneArticle",
+          "container": "Session",
           "title": "Renal Notes",
           "components": [
             {
@@ -1147,7 +1147,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
             BaseDirectoryOverride: srcDir));
         Assert.True(res.IsSuccess, res.Error?.Description);
         using var doc = JsonDocument.Parse(res.Value.RawJson!);
-        var blockText = doc.RootElement.GetProperty("blocks")[0].GetProperty("text").GetString();
+        var blockText = doc.RootElement.GetProperty("components")[0].GetProperty("blocks")[0].GetProperty("text").GetString();
         Assert.Contains("Glomerular filtration rate is regulated by afferent and efferent arterioles.", blockText);
     }
 

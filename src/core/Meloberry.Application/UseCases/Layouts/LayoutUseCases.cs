@@ -91,8 +91,14 @@ public sealed class GetLayoutBoundsHandler(ILayoutRepository layoutRepository)
             var profile = ResolveEffectiveProfile(allProfiles, target);
             foreach (var spec in LayoutBoundsCatalog.GetSpecsForTarget(target))
             {
-                var boundsText = spec.ValueType == LayoutPropertyType.Integer ? $"{spec.MinValue}..{spec.MaxValue}" : string.Join(" | ", spec.AllowedValues);
-                items.Add(new LayoutPropertyBoundDto(target, spec.Name, spec.ValueType == LayoutPropertyType.Integer ? "integer" : "enum",
+                var (valueTypeText, boundsText) = spec.ValueType switch
+                {
+                    LayoutPropertyType.Integer => ("integer", $"{spec.MinValue}..{spec.MaxValue}"),
+                    LayoutPropertyType.Boolean => ("boolean", "true | false"),
+                    LayoutPropertyType.Color => ("color", "theme | #RRGGBB"),
+                    _ => ("enum", string.Join(" | ", spec.AllowedValues))
+                };
+                items.Add(new LayoutPropertyBoundDto(target, spec.Name, valueTypeText,
                     profile.GetValue(spec.Name), spec.DefaultValue, boundsText, spec.Description));
             }
         }

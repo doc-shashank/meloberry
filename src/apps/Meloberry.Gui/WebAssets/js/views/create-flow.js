@@ -1,20 +1,12 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
-import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
+import { renderOrganizeView, renderFinalizeView, openAgentPromptModal } from "./organize-shared.js";
 import { createSlidingPager } from "../nav-transition.js";
-import { copyToClipboard } from "../utils.js";
-
-const CONTAINERS = [
-  { id: "session", name: "Session", desc: "Combine multiple Articles and Quizzes in one study deck." },
-  { id: "standaloneArticle", name: "Article", desc: "Focused single study article with rich blocks and diagrams." },
-  { id: "standaloneQuiz", name: "Quiz", desc: "Standalone practice quiz with interactive question formats." }
-];
 
 const STAGE_ORDER = ["setup", "organize", "finalize"];
 
 export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged, onRefreshToolchain }) {
   let stage = "setup";
-  let selectedContainer = "session";
   let dirInput = "";
   let titleInput = "";
   let descInput = "";
@@ -27,21 +19,10 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   let slideDir = null;
   const pager = createSlidingPager(containerEl);
 
-  const syncContainerFromDraft = () => {
-    const raw = String(appState.draft?.container || "").trim();
-    if (!raw) {
-      selectedContainer = "session";
-      return;
-    }
-    const match = CONTAINERS.find((c) => c.id.toLowerCase() === raw.toLowerCase());
-    selectedContainer = match ? match.id : "session";
-  };
-
   const syncInputsFromState = () => {
     dirInput = appState.activeWorkspaceDir || "";
     titleInput = appState.draft?.title || "";
     descInput = appState.draft?.description || "";
-    syncContainerFromDraft();
     inputsSynced = true;
   };
 
@@ -83,52 +64,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     if (idx <= 0) return false;
     setStage(STAGE_ORDER[idx - 1]);
     return true;
-  };
-
-  const openAgentPromptModal = async (workspacePath, container) => {
-    const modal = document.getElementById("agentPromptModal");
-    const codeEl = document.getElementById("agentPromptCode");
-    const btnCopy = document.getElementById("btnCopyAgentPrompt");
-    const btnOpenOrg = document.getElementById("btnOpenOrganizeFromPrompt");
-    const btnDone = document.getElementById("btnDoneAgentPromptModal");
-    const btnClose = document.getElementById("btnCloseAgentPromptModal");
-    if (!modal || !codeEl) return;
-
-    const closeModal = () => modal.classList.add("hidden");
-    codeEl.textContent = "Generating AI agent handoff prompt...";
-    modal.classList.remove("hidden");
-
-    btnClose.onclick = closeModal;
-    btnDone.onclick = closeModal;
-    modal.onclick = (e) => {
-      if (e.target === modal) closeModal();
-    };
-    btnOpenOrg.onclick = () => {
-      closeModal();
-      setStage("organize");
-    };
-    btnCopy.onclick = async () => {
-      if (await copyToClipboard(codeEl.textContent || "")) {
-        toast("Copied AI handoff prompt.", "ok");
-      } else {
-        toast("Clipboard unavailable.", "warn");
-      }
-    };
-
-    try {
-      const res = await rpc.call("prime.generate", {
-        container: container || "session",
-        format: "prompt",
-        mode: "liveAgent",
-        cliPrefix: "mby",
-        workspacePath: workspacePath || undefined,
-        wrapperShim: false,
-        plainText: false
-      });
-      codeEl.textContent = res?.guide || res?.plainText || "No prompt content returned.";
-    } catch (err) {
-      codeEl.textContent = `Error generating prompt: ${err.message}`;
-    }
   };
 
   const render = () => {
@@ -189,12 +124,12 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       <div class="setup-grid">
         <header class="step-hero">
           <h1 class="step-hero-title">Setup Workspace</h1>
-          <p class="step-hero-sub">Choose a folder as your project workspace and choose the type of WebApp you want to create</p>
+          <p class="step-hero-sub">Choose a project folder for your study session and configure optional metadata.</p>
         </header>
 
         <section class="card">
           <div class="card-head">
-            <h3>1. Project Directory &amp; Metadata</h3>
+            <h3>Project Directory &amp; Metadata</h3>
           </div>
           <div class="row gap-8">
             <input class="input" style="flex:1 1 auto" type="text" id="setup-dir" value="${esc(dirInput)}" placeholder="Choose a project directory..." />
@@ -209,20 +144,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               <span>Description (optional)</span>
               <input class="input" type="text" id="setup-desc" value="${esc(descInput)}" placeholder="Short study overview" />
             </label>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <h3>2. Choose Container</h3>
-          </div>
-          <div class="setup-container-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
-            ${CONTAINERS.map((c) => `
-              <button type="button" class="card ${selectedContainer === c.id ? "drop-target-active" : ""}" style="text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:4px;" data-container="${c.id}">
-                <strong style="font-size:13.5px;color:${selectedContainer === c.id ? "var(--accent)" : "var(--text)"}">${esc(c.name)}</strong>
-                <span class="muted">${esc(c.desc)}</span>
-              </button>
-            `).join("")}
           </div>
 
           ${toolchainBanner}
@@ -313,7 +234,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               pendingExternalDraft: null,
               lastPulseIds: new Map()
             }, "dir-picked");
-            syncContainerFromDraft();
             onWorkspaceChanged?.();
             if (active && token === renderToken) render();
           } else {
@@ -327,16 +247,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         toast(err.message, "error");
       }
     });
-
-    for (const card of host.querySelectorAll("[data-container]")) {
-      card.addEventListener("click", () => {
-        selectedContainer = card.dataset.container;
-        dirInput = host.querySelector("#setup-dir").value;
-        titleInput = host.querySelector("#setup-title").value;
-        descInput = host.querySelector("#setup-desc").value;
-        renderSetup(host);
-      });
-    }
 
     host.querySelector("#setup-activate")?.addEventListener("click", async () => {
       const dir = host.querySelector("#setup-dir").value.trim();
@@ -355,9 +265,10 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         await ensureSchemaCatalog();
         const res = await rpc.call("workflow.activate", {
           workspacePath: dir,
-          container: selectedContainer,
+          container: "session",
           title: titleInput,
           description: descInput,
+          ensureDefaultComponent: false,
           agenticMode: !buildManually
         });
 
@@ -385,7 +296,10 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           } else {
             onStepperUpdate?.(getStepper());
             renderSetup(host);
-            void openAgentPromptModal(res.workspacePath, selectedContainer);
+            void openAgentPromptModal({
+              workspacePath: res.workspacePath,
+              onOpenOrganize: () => setStage("organize")
+            });
           }
         }
       } catch (err) {

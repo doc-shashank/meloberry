@@ -60,22 +60,17 @@ public sealed class WorkspaceDraft
 
     public static WorkspaceDraft CreateDefault(string? workingDirectory = null)
     {
-        var preset = BuiltInPresetsCatalog.All[0];
-        var components = (preset.Components ?? [])
-            .Select(NormalizeComponent)
-            .ToList();
-
         return new WorkspaceDraft(
-            container: preset.Container,
-            title: preset.Name,
-            description: preset.Description,
+            container: BlueprintContainerKind.Session,
+            title: "Untitled Study Session",
+            description: null,
             workflowMode: DraftWorkflowMode.Direct,
             authoringFormat: DraftAuthoringFormat.MarkdownDirectory,
             workingDirectory: string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory.Trim(),
             sourceText: null,
             attachments: [],
             copiedFolders: [],
-            components: components,
+            components: [],
             useMelomgForPdfs: false,
             allowPlaceholdersOnFinalize: false,
             agentsMdExists: false);

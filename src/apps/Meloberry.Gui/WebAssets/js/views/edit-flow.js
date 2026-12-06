@@ -1,6 +1,6 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
-import { renderOrganizeView, renderFinalizeView } from "./organize-shared.js";
+import { renderOrganizeView, renderFinalizeView, openAgentPromptModal } from "./organize-shared.js";
 import { createSlidingPager } from "../nav-transition.js";
 
 const STAGE_ORDER = ["pick", "organize", "finalize"];
@@ -309,7 +309,17 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         toast(`Loaded package (${res.copiedAssetCount || 0} assets copied).`, "ok");
         busy = false;
         if (active && token === renderToken && stage === "pick") {
-          setStage("organize");
+          if (activateAgentBridge && res.agentsMdPath) {
+            onStepperUpdate?.(getStepper());
+            renderPicker(host);
+            void openAgentPromptModal({
+              workspacePath: res.workspacePath,
+              sourcePkgPath: packagePath,
+              onOpenOrganize: () => setStage("organize")
+            });
+          } else {
+            setStage("organize");
+          }
         }
       } catch (err) {
         errorMsg = err.message;

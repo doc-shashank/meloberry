@@ -8,6 +8,9 @@ export function createLayoutEditorController(containerEl) {
   let loaded = false;
   let loading = false;
   let errorMsg = "";
+  let dirty = false;
+  let cmdSeq = 0;
+  const pendingCmds = new Map();
 
   const enqueue = (fn) => {
     opQueue = opQueue.then(fn, fn);
@@ -32,7 +35,21 @@ export function createLayoutEditorController(containerEl) {
     if (!active || !frame || event.source !== frame.contentWindow) return;
 
     const msg = event.data;
-    if (!msg || msg.type !== "mby-layout-rpc" || typeof msg.id !== "number") return;
+    if (!msg) return;
+    if (msg.type === "mby-layout-dirty") {
+      dirty = Boolean(msg.dirty);
+      return;
+    }
+    if (msg.type === "mby-layout-cmd-res" && typeof msg.id === "number") {
+      const pending = pendingCmds.get(msg.id);
+      if (pending) {
+        pendingCmds.delete(msg.id);
+        clearTimeout(pending.timer);
+        pending.resolve({ ok: Boolean(msg.ok), error: msg.error || null });
+      }
+      return;
+    }
+    if (msg.type !== "mby-layout-rpc" || typeof msg.id !== "number") return;
 
     const reply = (result, error = null) => {
       try {
@@ -121,6 +138,7 @@ export function createLayoutEditorController(containerEl) {
     loaded = false;
     loading = true;
     errorMsg = "";
+    dirty = false;
     render();
 
     window.removeEventListener("message", handleFrameBridgeMessage);
@@ -166,6 +184,12 @@ export function createLayoutEditorController(containerEl) {
     activationToken++;
     loading = false;
     errorMsg = "";
+    dirty = false;
+    for (const [, pending] of pendingCmds) {
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, error: "Layout Editor closed." });
+    }
+    pendingCmds.clear();
     window.removeEventListener("message", handleFrameBridgeMessage);
 
     const frame = containerEl.querySelector("#layoutEditorFrame");
@@ -173,8 +197,34 @@ export function createLayoutEditorController(containerEl) {
     syncShellState();
   };
 
+  const saveAndWait = () => {
+    const frame = containerEl.querySelector("#layoutEditorFrame");
+    if (!active || !frame?.contentWindow) {
+      return Promise.resolve({ ok: false, error: "Layout Editor is not active." });
+    }
+    return new Promise((resolve) => {
+      const id = ++cmdSeq;
+      const timer = setTimeout(() => {
+        if (pendingCmds.delete(id)) {
+          resolve({ ok: false, error: "Timed out waiting for Layout Editor to save." });
+        }
+      }, 15000);
+      pendingCmds.set(id, { resolve, timer });
+      try {
+        frame.contentWindow.postMessage({ type: "mby-layout-cmd", action: "saveAndNotify", id }, "*");
+      } catch (err) {
+        if (pendingCmds.delete(id)) {
+          clearTimeout(timer);
+          resolve({ ok: false, error: err?.message || "Failed to contact Layout Editor." });
+        }
+      }
+    });
+  };
+
   return {
     render,
+    isDirty: () => active && dirty,
+    saveAndWait,
     onActivate: (target = "text") => {
       void startEditor(target);
     },

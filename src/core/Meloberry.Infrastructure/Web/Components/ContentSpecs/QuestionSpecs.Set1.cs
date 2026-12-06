@@ -4,9 +4,9 @@ internal static class QuestionSpecsSet1
 {
     private const string ChoiceGridCss = """
 .mby-options-grid { display: grid; grid-template-columns: repeat(var(--option-columns, 1), minmax(0, 1fr)); gap: var(--option-gap, 12px); align-items: stretch; }
-.mby-option-btn { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 10px; width: 100%; height: 100%; text-align: inherit; padding: 14px 16px; border-radius: 12px; border: 2px solid var(--border); background: transparent; color: var(--text); cursor: pointer; font: inherit; transition: border-color 140ms ease, background 140ms ease; }
-.mby-option-btn:hover { border-color: var(--select); }
-.mby-option-btn.selected { border-color: var(--select); background: var(--select-soft); }
+.mby-option-btn { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 10px; width: 100%; height: 100%; text-align: inherit; padding: var(--option-padding, 15px); border-radius: var(--option-radius, 12px); border: 2px solid var(--border); background: transparent; color: var(--text); cursor: pointer; font: inherit; transition: border-color 140ms ease, background 140ms ease; }
+.mby-option-btn:hover { border-color: var(--option-selected-color, var(--select)); }
+.mby-option-btn.selected { border-color: var(--option-selected-color, var(--select)); background: var(--select-soft); }
 .mby-option-btn.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-option-btn.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
 .mby-option-media { width: 100%; display: flex; justify-content: var(--media-align, flex-start); align-items: center; }
@@ -93,9 +93,9 @@ internal static class QuestionSpecsSet1
 """ + WebComponentCatalog.IifeFooter;
 
     private const string AssertionReasonCss = """
-.mby-ar-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
-.mby-ar-box { padding: 12px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
-.mby-ar-label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+.mby-ar-stack { display: flex; flex-direction: column; gap: var(--ar-stack-gap, 10px); margin-bottom: 18px; }
+.mby-ar-box { padding: var(--ar-box-padding, 14px); border-radius: var(--ar-box-radius, 12px); border: 1px solid var(--border); background: var(--bg); }
+.mby-ar-label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ar-label-color, var(--accent)); margin-bottom: 4px; }
 .mby-ar-text { font-size: 1.02em; line-height: 1.5; }
 .mby-ar-text p:first-child { margin-top: 0; }
 .mby-ar-text p:last-child { margin-bottom: 0; }
@@ -243,13 +243,14 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
 .mby-flashcard-scene.is-flipping { perspective: 1200px; }
 .mby-flashcard-inner { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
 .mby-flashcard-scene.is-flipping .mby-flashcard-inner { height: 100%; transform-style: preserve-3d; }
-.mby-flashcard-face { grid-area: 1 / 1; display: none; flex-direction: column; min-height: 270px; }
+.mby-flashcard-face { grid-area: 1 / 1; display: none; flex-direction: column; min-height: var(--flashcard-min-height, 270px); }
 .mby-flashcard-face.is-active { display: flex; }
 .mby-flashcard-scene.is-flipping .mby-flashcard-face { display: flex; height: 100%; backface-visibility: hidden; }
 .mby-flashcard-scene.is-flipping .mby-flashcard-body { min-height: 0; overflow: hidden; }
 .mby-flashcard-scene.is-flipping .mby-flashcard-back { transform: rotateY(180deg); }
 .mby-flashcard-body { flex: 1; padding: 16px var(--card-padding, 32px) 16px; display: flex; flex-direction: column; gap: 14px; }
-.mby-flashcard-side-label { text-align: center; padding: 6px 16px 16px; font-size: 12px; font-weight: 600; color: var(--gray-label); }
+.mby-flashcard-side-label { text-align: center; padding: 6px 16px 16px; font-size: 12px; font-weight: 600; color: var(--side-label-color, var(--gray-label)); }
+[data-show-side-label="false"] .mby-flashcard-side-label { display: none; }
 """;
 
     private static string BuildFlashcardJs() => $$"""
@@ -326,11 +327,11 @@ function attachFlashcardFlip(scene, inner, frontFace, backFace, flipMs, getFlipp
 
     private const string NumericCss = """
 .mby-numeric-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mby-numeric-input { width: var(--numeric-input-width, 170px); max-width: 100%; padding: 9px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; }
+.mby-numeric-input { width: var(--numeric-input-width, 170px); max-width: 100%; padding: 9px 12px; border-radius: var(--numeric-radius, 10px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: var(--numeric-font-size, 15px); font-weight: 650; text-align: var(--numeric-align, left); }
 .mby-numeric-input:focus { outline: none; border-color: var(--select); }
 .mby-numeric-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-numeric-input.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
-.mby-numeric-unit { padding: 4px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); font-size: 13px; font-weight: 700; color: var(--muted); }
+.mby-numeric-unit { padding: 4px 10px; border-radius: 999px; background: var(--numeric-unit-bg, var(--bg)); border: 1px solid var(--border); font-size: 13px; font-weight: 700; color: var(--numeric-unit-color, var(--muted)); }
 .mby-numeric-range { font-size: 13px; color: var(--muted); font-weight: 600; }
 """;
 

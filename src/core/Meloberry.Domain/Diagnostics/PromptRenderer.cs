@@ -326,14 +326,7 @@ public static partial class PromptRenderer
 
         if (active.Count == 0)
         {
-            if (draft.Container == BlueprintContainerKind.StandaloneQuiz)
-            {
-                sb.AppendLine("- Default Quiz fallback: author **5 `mcq`** questions covering key concepts from the source material.");
-            }
-            else
-            {
-                sb.AppendLine("- _No components specified yet._");
-            }
+            sb.AppendLine("- _No components specified yet._");
             sb.AppendLine();
             return;
         }

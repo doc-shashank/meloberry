@@ -2,16 +2,16 @@
 ; Builds Complete Suite (GUI + CLI + MELOMG), Standalone GUI, or Standalone CLI
 ;
 ; Examples:
-;   iscc /DVariant=suite /DAppVersion=0.2.0 /DMelomgVersion=2.4.1 scripts\meloberry.iss
-;   iscc /DVariant=gui /DAppVersion=0.2.0 scripts\meloberry.iss
-;   iscc /DVariant=cli /DAppVersion=0.2.0 scripts\meloberry.iss
+;   iscc /DVariant=suite /DAppVersion=0.3.0 /DMelomgVersion=2.4.1 scripts\meloberry.iss
+;   iscc /DVariant=gui /DAppVersion=0.3.0 scripts\meloberry.iss
+;   iscc /DVariant=cli /DAppVersion=0.3.0 scripts\meloberry.iss
 
 #ifndef Variant
   #define Variant "suite"
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.3.0"
 #endif
 
 #ifndef MelomgVersion

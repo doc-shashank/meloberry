@@ -84,7 +84,8 @@ public sealed record FinalizeDraftCommand(
     string TargetPlatform = "desktop",
     bool IncludeLayout = false,
     string? Source = null,
-    bool SuppressSignal = false);
+    bool SuppressSignal = false,
+    string? ThemeOverride = null);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -559,7 +560,8 @@ public sealed class FinalizeDraftHandler(
                         EmitSignal: command.EmitSignal,
                         SignalDirectory: effectiveSignalDir,
                         Source: command.Source,
-                        SuppressSignal: command.SuppressSignal),
+                        SuppressSignal: command.SuppressSignal,
+                        ThemeOverride: command.ThemeOverride),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)

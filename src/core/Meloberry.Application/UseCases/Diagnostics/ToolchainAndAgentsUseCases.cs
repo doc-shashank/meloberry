@@ -100,15 +100,7 @@ public sealed class ReadWorkspaceAgentsContractHandler(
             }
         }
 
-        var container = string.IsNullOrWhiteSpace(query.Container) ? "session" : query.Container;
-        var containerWire = DraftEnumParser.TryParseContainer(container, out var parsedContainer)
-            ? parsedContainer switch
-            {
-                BlueprintContainerKind.StandaloneArticle => "article",
-                BlueprintContainerKind.StandaloneQuiz => "quiz",
-                _ => "session"
-            }
-            : "session";
+        var containerWire = "session";
         var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? "mby" : query.CliPrefix;
 
         var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);

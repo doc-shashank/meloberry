@@ -395,12 +395,6 @@ public sealed class GetPrimeGuideHandler(
             case "session":
                 normalized = "session";
                 return true;
-            case "article" or "standalonearticle" or "standalone-article" or "standalone_article":
-                normalized = "article";
-                return true;
-            case "quiz" or "standalonequiz" or "standalone-quiz" or "standalone_quiz":
-                normalized = "quiz";
-                return true;
             default:
                 normalized = "session";
                 return false;

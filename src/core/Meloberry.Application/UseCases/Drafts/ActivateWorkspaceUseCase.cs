@@ -13,12 +13,13 @@ public sealed record ActivateWorkspaceCommand(
     bool HasTitle = false,
     string? Description = null,
     bool HasDescription = false,
-    bool EnsureDefaultComponent = true,
+    bool EnsureDefaultComponent = false,
     bool EmitSignal = false,
     string? Source = null,
     bool WriteAgentsMd = true,
     bool IncludeMelomgGuidance = true,
-    bool MelomgRuntimeReady = true);
+    bool MelomgRuntimeReady = true,
+    string? SourcePackagePath = null);
 
 public sealed record ActivateWorkspaceResponse(
     string WorkspacePath,
@@ -80,24 +81,29 @@ public sealed class ActivateWorkspaceHandler(
 
         if (command.EnsureDefaultComponent && draft.ResolveActiveComponents().Count == 0)
         {
-            var defaultKind = draft.Container == BlueprintContainerKind.StandaloneQuiz
-                ? BlueprintComponentKind.Quiz
-                : BlueprintComponentKind.Article;
-            var defaultTitle = defaultKind == BlueprintComponentKind.Quiz ? "Quiz 1" : "Article 1";
-            var addRes = draft.AddComponent(defaultKind, defaultTitle);
+            var addRes = draft.AddComponent(BlueprintComponentKind.Article, "Article 1");
             if (!addRes.IsSuccess)
                 return addRes.Error!;
         }
 
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
-        var containerWire = MapContainerToPrimeWire(draft.Container);
+        const string containerWire = "session";
         var agentsMdPath = Path.Combine(fullWs, "AGENTS.md");
         string? writtenAgentsPath = null;
         bool agentsExists;
 
         if (command.WriteAgentsMd)
         {
+            var extraSections = new List<string>
+            {
+                BuildLiveCliWorkflowSection(ControlShimInvocation, containerWire, command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
+            };
+            if (!string.IsNullOrWhiteSpace(command.SourcePackagePath))
+            {
+                extraSections.Add(BuildEditingExistingPackageSection(ControlShimInvocation, command.SourcePackagePath.Trim()));
+            }
+
             var primeRes = await primeGuideHandler.HandleAsync(
                 new GetPrimeGuideQuery(
                     Topics: null,
@@ -107,7 +113,7 @@ public sealed class ActivateWorkspaceHandler(
                     AuthoringFormat: MapAuthoringFormatToWire(draft.AuthoringFormat),
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
-                    ExtraSections: [BuildLiveCliWorkflowSection(ControlShimInvocation, containerWire, command.IncludeMelomgGuidance, command.MelomgRuntimeReady)],
+                    ExtraSections: extraSections,
                     IncludeMelomgGuidance: command.IncludeMelomgGuidance,
                     MelomgRuntimeReady: command.MelomgRuntimeReady),
                 cancellationToken);
@@ -150,13 +156,6 @@ public sealed class ActivateWorkspaceHandler(
             CliPath: resolvedCli);
     }
 
-    private static string MapContainerToPrimeWire(BlueprintContainerKind container) => container switch
-    {
-        BlueprintContainerKind.StandaloneArticle => "article",
-        BlueprintContainerKind.StandaloneQuiz => "quiz",
-        _ => "session"
-    };
-
     private static string MapAuthoringFormatToWire(DraftAuthoringFormat format) => format switch
     {
         DraftAuthoringFormat.SingleMarkdown => "singleMarkdown",
@@ -193,4 +192,17 @@ public sealed class ActivateWorkspaceHandler(
         {{pdfLines}}
         """;
     }
+
+    public static string BuildEditingExistingPackageSection(string cliPrefix, string sourcePackagePath) =>
+        $$"""
+        ## 6. Editing Existing `.mbypkg` Package
+
+        - **Source Package**: `{{sourcePackagePath}}`
+        - This workspace was unpacked from an existing `.mbypkg` archive into `.meloberry/draft.json` and `./assets/`.
+        - Inspect and edit the draft using `{{cliPrefix}} draft get --workspace . --json` and `{{cliPrefix}} draft batch ./draft-plan.json --workspace . --json`.
+        - **Re-export & overwrite the original `.mbypkg`**:
+          - `{{cliPrefix}} draft finalize --workspace . --export-target mbypkg --package-out "{{sourcePackagePath}}" --include-layout --json`
+        - **Export to a new `.mbypkg` + WebApp** (without overwriting the original):
+          - `{{cliPrefix}} draft finalize --workspace . --export-target both --all-themes --include-layout --json`
+        """;
 }

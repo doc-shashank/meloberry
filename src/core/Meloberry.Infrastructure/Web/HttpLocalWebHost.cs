@@ -417,8 +417,12 @@ public sealed class HttpLocalWebHost(
                 map[prop.Name] = prop.Value.GetString() ?? string.Empty;
             else if (prop.Value.ValueKind == JsonValueKind.Number)
                 map[prop.Name] = prop.Value.GetRawText();
+            else if (prop.Value.ValueKind == JsonValueKind.True)
+                map[prop.Name] = "true";
+            else if (prop.Value.ValueKind == JsonValueKind.False)
+                map[prop.Name] = "false";
             else
-                errors.Add($"{targetLabel}.{prop.Name}: Value must be a string or number.");
+                errors.Add($"{targetLabel}.{prop.Name}: Value must be a string, number, or boolean.");
         }
         return map;
     }

@@ -77,11 +77,35 @@ public sealed class ExtractPdfFiguresHandler(
                 return new Error("Pdf.InvalidOutputPath", $"Output directory '{relSubdir}' escapes workspace root.", ErrorType.Validation);
             fullOutDir = resolvedOutDir;
         }
+        else if (hasWorkspace)
+        {
+            fullOutDir = Path.Combine(fullWorkspace, "assets");
+        }
+        else if (File.Exists(command.PdfPath))
+        {
+            var pdfFull = Path.GetFullPath(command.PdfPath);
+            var pdfDir = Path.GetDirectoryName(pdfFull) ?? Path.GetTempPath();
+            var stem = Path.GetFileNameWithoutExtension(pdfFull);
+            fullOutDir = Path.Combine(pdfDir, string.IsNullOrWhiteSpace(stem) ? "extracted_figures" : $"{stem}_figures");
+        }
+        else
+        {
+            fullOutDir = Path.Combine(Path.GetTempPath(), "meloberry-extracted-figures");
+        }
+
+        if (!string.IsNullOrWhiteSpace(command.PdfPath))
+        {
+            Directory.CreateDirectory(fullOutDir);
+        }
+
+        IReadOnlyList<string> effectiveSelectors = command.Selectors is { Count: > 0 }
+            ? command.Selectors
+            : ["all"];
 
         var extractRes = await pdfPort.ExtractFiguresAsync(
             new PdfExtractRequest(
                 Target: command.PdfPath,
-                Selectors: command.Selectors,
+                Selectors: effectiveSelectors,
                 OutputDirectory: fullOutDir,
                 Format: string.IsNullOrWhiteSpace(command.Format) ? "png" : command.Format.Trim().ToLowerInvariant(),
                 Dpi: command.Dpi,

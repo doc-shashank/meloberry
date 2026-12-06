@@ -19,12 +19,6 @@ public static class DraftEnumParser
             case "session":
                 value = BlueprintContainerKind.Session;
                 return true;
-            case "article" or "standalonearticle":
-                value = BlueprintContainerKind.StandaloneArticle;
-                return true;
-            case "quiz" or "standalonequiz":
-                value = BlueprintContainerKind.StandaloneQuiz;
-                return true;
             default:
                 value = default;
                 return false;
@@ -38,7 +32,7 @@ public static class DraftEnumParser
 
         return TryParseContainer(raw, out var value)
             ? Result<BlueprintContainerKind?>.Success(value)
-            : InvalidEnumError("container", raw, "session, standaloneArticle, standaloneQuiz");
+            : InvalidEnumError("container", raw, "session");
     }
 
     public static bool TryParseComponentKind(string? raw, out BlueprintComponentKind value)

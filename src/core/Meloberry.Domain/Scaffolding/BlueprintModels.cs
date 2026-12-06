@@ -1,6 +1,37 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Meloberry.Domain.Scaffolding;
 
-public enum BlueprintContainerKind { Session, StandaloneArticle, StandaloneQuiz }
+[JsonConverter(typeof(BlueprintContainerKindJsonConverter))]
+public enum BlueprintContainerKind { Session }
+
+public sealed class BlueprintContainerKindJsonConverter : JsonConverter<BlueprintContainerKind>
+{
+    public override BlueprintContainerKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var raw = (reader.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+            return raw switch
+            {
+                "session"
+                    or "article" or "standalonearticle" or "standalone-article" or "standalone_article"
+                    or "quiz" or "standalonequiz" or "standalone-quiz" or "standalone_quiz"
+                    => BlueprintContainerKind.Session,
+                _ => throw new JsonException($"Invalid BlueprintContainerKind value '{raw}'.")
+            };
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num) && num is 0 or 1 or 2)
+            return BlueprintContainerKind.Session;
+
+        throw new JsonException($"Unexpected token '{reader.TokenType}' when parsing BlueprintContainerKind.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, BlueprintContainerKind value, JsonSerializerOptions options) =>
+        writer.WriteStringValue("session");
+}
 
 public enum BlueprintComponentKind { Article, Quiz }
 
@@ -72,16 +103,8 @@ public static class BlueprintComponentHelpers
 {
     public static IReadOnlyList<BlueprintComponent> ResolveActiveComponents(
         BlueprintContainerKind container,
-        IReadOnlyList<BlueprintComponent>? components)
-    {
-        var list = components ?? [];
-        return container switch
-        {
-            BlueprintContainerKind.StandaloneArticle => list.Where(c => c.Kind == BlueprintComponentKind.Article).Take(1).ToList(),
-            BlueprintContainerKind.StandaloneQuiz => list.Where(c => c.Kind == BlueprintComponentKind.Quiz).Take(1).ToList(),
-            _ => list.ToList()
-        };
-    }
+        IReadOnlyList<BlueprintComponent>? components) =>
+        (components ?? []).ToList();
 
     public static IReadOnlyList<BlueprintComponent> BuildFromLegacySelections(
         BlueprintContainerKind container,
@@ -91,12 +114,11 @@ public static class BlueprintComponentHelpers
         if (selections is not { Count: > 0 })
             return [];
 
-        bool isQuiz = container == BlueprintContainerKind.StandaloneQuiz;
         return
         [
             new BlueprintComponent(
-                isQuiz ? "q1" : "a1",
-                isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
+                "a1",
+                BlueprintComponentKind.Article,
                 fallbackTitle,
                 selections)
         ];

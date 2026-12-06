@@ -82,7 +82,7 @@ public sealed partial class SlidingWebAppGenerator(
 
     public async Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, CancellationToken cancellationToken = default)
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default)
     {
         var slides = new List<SlideRenderModel>();
         var linkCards = new Dictionary<string, LinkCardRenderModel>(StringComparer.OrdinalIgnoreCase);
@@ -145,17 +145,18 @@ public sealed partial class SlidingWebAppGenerator(
             externalPreviews.Count > 0 ? externalPreviews : null,
             isSession: true,
             includeAllThemes,
+            themeOverride,
             cancellationToken);
     }
 
     public Task<Result<string>> GenerateForQuizAsync(
         Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, CancellationToken cancellationToken = default)
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default)
     {
         var title = string.IsNullOrWhiteSpace(quiz.Name) ? "Meloberry Quiz" : quiz.Name;
         var desc = string.IsNullOrWhiteSpace(quiz.Description) ? $"Standalone quiz ({quiz.Questions.Count} questions)" : quiz.Description;
         return WriteWebAppBundleAsync(quiz.Id, title, desc, storageDirectory,
-            quiz.Questions.Select(q => BuildQuestionSlide(q, layouts, null)).ToList(), layouts, WorkspaceAssetCollector.CollectQuizAssets(quiz), outputDirectory, null, null, isSession: false, includeAllThemes, cancellationToken);
+            quiz.Questions.Select(q => BuildQuestionSlide(q, layouts, null)).ToList(), layouts, WorkspaceAssetCollector.CollectQuizAssets(quiz), outputDirectory, null, null, isSession: false, includeAllThemes, themeOverride, cancellationToken);
     }
 
     private static SlideRenderModel BuildArticleSlide(SessionComponent comp, IReadOnlyDictionary<string, LayoutProfile> layouts) =>
@@ -693,6 +694,7 @@ public sealed partial class SlidingWebAppGenerator(
         Dictionary<string, SessionPreviewSidecarModel>? externalPreviews,
         bool isSession,
         bool includeAllThemes,
+        string? themeOverride,
         CancellationToken cancellationToken)
     {
         var outDir = !string.IsNullOrWhiteSpace(outputDirectory)
@@ -724,7 +726,10 @@ public sealed partial class SlidingWebAppGenerator(
                 Directory.Delete(dstAssets);
         }
 
-        var globalTheme = LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "themeMode", "berry");
+        var normalizedOverride = themeOverride?.Trim().ToLowerInvariant() is "berry" or "light" or "dark" or "paper"
+            ? themeOverride.Trim().ToLowerInvariant()
+            : null;
+        var globalTheme = normalizedOverride ?? LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "themeMode", "berry");
         var slideMs = LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "slideTransitionMs", "380");
         var profiles = BuildProfilesMap(layouts);
         var toolMeta = metadataProvider.GetMetadata();
@@ -1596,8 +1601,8 @@ function navigateNext() {
 
 function renderSlides() {
   document.documentElement.style.setProperty('--slide-ms', (DATA.slideTransitionMs || '380') + 'ms');
-  if (DATA.profiles?.link?.linkCardMaxWidthPx) {
-    document.documentElement.style.setProperty('--link-card-max-width', DATA.profiles.link.linkCardMaxWidthPx + 'px');
+  if (DATA.profiles?.link) {
+    applyLinkRootLayoutVars(DATA.profiles.link);
   }
   const articleCount = DATA.slides.filter(s => s.kind === 'article').length;
   const questionCount = leafSlides.filter(s => s.kind !== 'article').length;

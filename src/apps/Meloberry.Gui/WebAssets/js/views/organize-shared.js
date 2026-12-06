@@ -11,7 +11,6 @@ import {
 } from "../state.js";
 import { hydrateIcons } from "../icons.js";
 import { attachDragBoard } from "../drag-board.js";
-import { createSlidingPager } from "../nav-transition.js";
 import { positionPopover, copyToClipboard } from "../utils.js";
 
 function isSpecFilled(spec) {
@@ -1450,35 +1449,81 @@ function isSamePath(a, b) {
   return norm(a) === norm(b);
 }
 
+export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", onOpenOrganize } = {}) {
+  const modal = document.getElementById("agentPromptModal");
+  const codeEl = document.getElementById("agentPromptCode");
+  const btnCopy = document.getElementById("btnCopyAgentPrompt");
+  const btnOpenOrg = document.getElementById("btnOpenOrganizeFromPrompt");
+  const btnDone = document.getElementById("btnDoneAgentPromptModal");
+  const btnClose = document.getElementById("btnCloseAgentPromptModal");
+  if (!modal || !codeEl) return;
+
+  const closeModal = () => modal.classList.add("hidden");
+  codeEl.textContent = "Generating AI agent handoff prompt...";
+  modal.classList.remove("hidden");
+
+  btnClose.onclick = closeModal;
+  btnDone.onclick = closeModal;
+  modal.onclick = (e) => {
+    if (e.target === modal) closeModal();
+  };
+  btnOpenOrg.onclick = () => {
+    closeModal();
+    onOpenOrganize?.();
+  };
+  btnCopy.onclick = async () => {
+    if (await copyToClipboard(codeEl.textContent || "")) {
+      toast("Copied AI handoff prompt.", "ok");
+    } else {
+      toast("Clipboard unavailable.", "warn");
+    }
+  };
+
+  try {
+    const res = await rpc.call("prime.generate", {
+      container: "session",
+      format: "prompt",
+      mode: "liveAgent",
+      cliPrefix: "mby",
+      workspacePath: workspacePath || undefined,
+      wrapperShim: false,
+      plainText: false
+    });
+    const basePrompt = res?.guide || res?.plainText || "No prompt content returned.";
+    const pkgNote = sourcePkgPath
+      ? `\n\n## Editing Existing .mbypkg Package\n- Source package: \`${sourcePkgPath}\`\n- Re-export & overwrite original package when done:\n  \`mby draft finalize --workspace . --export-target mbypkg --package-out "${sourcePkgPath}" --include-layout --json\`\n`
+      : "";
+    codeEl.textContent = basePrompt + pkgNote;
+  } catch (err) {
+    codeEl.textContent = `Error generating prompt: ${err.message}`;
+  }
+}
+
 export function renderFinalizeView(hostEl, options = {}) {
-  const { defaultTarget = "webApp", originalPackagePath = "", onBack, onOpenInViewer } = options;
+  const { defaultTarget = "webApp", originalPackagePath = "", onOpenInViewer } = options;
   let disposed = false;
-  let activeTab = "direct";
   let exportTarget = defaultTarget;
   let readiness = null;
   let lastResult = null;
   let busy = false;
   let allowPlaceholders = null;
   let outDir = "";
+  let defaultTheme = appState.theme || "berry";
   let includeAllThemes = true;
   let verifyWeb = false;
   let pkgPath = "";
   let targetPlatform = "desktop";
   let includeLayout = true;
-  let aiMode = "live";
-  let aiPreviewText = "";
-  let aiBusy = false;
   let readinessLoading = false;
   let readinessReqId = 0;
-  let aiReqId = 0;
-  let pendingTabSlideDir = "none";
-  let subtabPager = null;
 
   const captureFormValues = () => {
     const phEl = hostEl.querySelector("#fin-allow-placeholders");
     if (phEl) allowPlaceholders = phEl.checked;
     const outEl = hostEl.querySelector("#fin-out-dir");
     if (outEl) outDir = outEl.value;
+    const themeEl = hostEl.querySelector("#fin-theme");
+    if (themeEl) defaultTheme = themeEl.value;
     const themesEl = hostEl.querySelector("#fin-all-themes");
     if (themesEl) includeAllThemes = themesEl.checked;
     const verifyEl = hostEl.querySelector("#fin-verify");
@@ -1527,36 +1572,6 @@ export function renderFinalizeView(hostEl, options = {}) {
     }
   };
 
-  const generateAiPrime = async () => {
-    const reqId = ++aiReqId;
-    aiBusy = true;
-    aiPreviewText = "";
-    paint();
-    try {
-      const container = appState.draft?.container || "session";
-      const res = await rpc.call("prime.generate", {
-        container,
-        format: "prompt",
-        mode: aiMode === "live" ? "liveAgent" : "classicPrompt",
-        cliPrefix: "mby",
-        workspacePath: appState.activeWorkspaceDir || undefined,
-        wrapperShim: false,
-        plainText: false
-      });
-      if (disposed || reqId !== aiReqId) return;
-      aiPreviewText = res?.guide || res?.plainText || JSON.stringify(res, null, 2);
-    } catch (err) {
-      if (disposed || reqId !== aiReqId) return;
-      aiPreviewText = "";
-      toast(err.message, "error");
-    } finally {
-      if (!disposed && reqId === aiReqId) {
-        aiBusy = false;
-        paint();
-      }
-    }
-  };
-
   const renderReadinessSummaryPill = () => {
     if (readinessLoading && !readiness) {
       return `<span class="pill">Checking readiness...</span>`;
@@ -1580,61 +1595,6 @@ export function renderFinalizeView(hostEl, options = {}) {
     return `<span class="pill pill-warn">${missing} missing &middot; ${filled}/${total} filled</span>`;
   };
 
-  const renderReadinessBreakdown = () => {
-    if (readinessLoading && !readiness) {
-      return `<div class="readiness-empty-state">Checking workspace readiness...</div>`;
-    }
-    if (!readiness) {
-      return `<div class="readiness-empty-state">Click <strong>Re-check</strong> to inspect draft readiness.</div>`;
-    }
-    const comps = Array.isArray(readiness.components) ? readiness.components : [];
-    if (!comps.length) {
-      return `<div class="readiness-empty-state">No Articles or Quizzes in this draft yet. Return to Organize to add components.</div>`;
-    }
-    return comps
-      .map((comp) => {
-        const specs = Array.isArray(comp.specs) ? comp.specs : [];
-        const kindLabel = String(comp.kind || "").toLowerCase() === "quiz" ? "Quiz" : "Article";
-        const compReady = Boolean(comp.isReady);
-        return `
-          <div class="readiness-comp-group">
-            <div class="readiness-comp-head">
-              <div class="row gap-6 wrap">
-                <strong>${esc(comp.title || kindLabel)}</strong>
-                <span class="muted">${esc(kindLabel)}</span>
-              </div>
-              <span class="pill ${compReady ? "pill-ok" : "pill-warn"}">${comp.filledSpecs ?? 0}/${comp.totalSpecs ?? specs.length} filled</span>
-            </div>
-            ${specs.length === 0 ? `
-              <div class="readiness-spec-row is-empty">
-                <span class="muted">No elements in this ${esc(kindLabel.toLowerCase())}.</span>
-                <span class="pill pill-warn">Empty</span>
-              </div>
-            ` : specs.map((spec) => {
-              const def = getTopicDefinition(spec.topic);
-              const label = def?.displayName || spec.topic;
-              const filled = Boolean(spec.isFilled);
-              const valid = spec.isValid !== false;
-              const pillCls = !filled ? "pill-warn" : (valid ? "pill-ok" : "pill-err");
-              const pillText = !filled
-                ? esc(spec.reason || "Empty")
-                : (valid ? "Filled" : esc(spec.reason || spec.validationErrorCode || "Invalid"));
-              return `
-                <div class="readiness-spec-row ${filled ? "" : "is-empty"}">
-                  <div class="row gap-6 wrap">
-                    <span>${esc(label)} #${spec.instanceNumber ?? 1}</span>
-                    ${spec.subtype ? `<span class="muted">(${esc(spec.subtype)})</span>` : ""}
-                  </div>
-                  <span class="pill ${pillCls}">${pillText}</span>
-                </div>
-              `;
-            }).join("")}
-          </div>
-        `;
-      })
-      .join("");
-  };
-
   const renderResultBadges = (res) => {
     const badges = [`<span class="pill pill-ok">Success</span>`];
     if (res?.lint) {
@@ -1651,121 +1611,8 @@ export function renderFinalizeView(hostEl, options = {}) {
     return badges.join("");
   };
 
-  const renderDirectTabHtml = (missing, placeholdersChecked, viewerTarget, folderTarget) => `
-    <section class="card review-actions-bar">
-      <div class="row gap-8 wrap">
-        <div class="segmented segmented-inline">
-          <button class="seg-btn ${exportTarget === "webApp" ? "active" : ""}" type="button" data-fin-target="webApp">WebApp</button>
-          <button class="seg-btn ${exportTarget === "mbypkg" ? "active" : ""}" type="button" data-fin-target="mbypkg">.mbypkg</button>
-          <button class="seg-btn ${exportTarget === "both" ? "active" : ""}" type="button" data-fin-target="both">Both</button>
-        </div>
-        <label class="check-label"><input type="checkbox" id="fin-allow-placeholders" ${placeholdersChecked ? "checked" : ""} /> Allow Placeholders</label>
-      </div>
-      <div class="row gap-8">
-        <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh" ${readinessLoading ? "disabled" : ""}>${readinessLoading ? "Checking..." : "Re-check"}</button>
-        <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy ? "disabled" : ""}>
-          ${busy ? "Finalizing..." : "Finalize & Export"}
-        </button>
-      </div>
-    </section>
-
-    <section class="card preview-card review-preview-card">
-      <div class="card-head">
-        <h3>Export Options &amp; Readiness</h3>
-        ${renderReadinessSummaryPill()}
-      </div>
-
-      <div class="direct-readiness-panel">
-        <div class="form-grid">
-          ${exportTarget !== "mbypkg" ? `
-            <label class="field field-span2">
-              <span>WebApp Output Directory (optional)</span>
-              <div class="row gap-6">
-                <input class="input" type="text" id="fin-out-dir" value="${esc(outDir)}" placeholder="Defaults inside active project folder" style="flex:1 1 auto" />
-                <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-out-dir">Browse</button>
-              </div>
-            </label>
-          ` : ""}
-          ${exportTarget !== "webApp" ? `
-            <label class="field field-span2">
-              <span>.mbypkg Save Path (optional)</span>
-              <div class="row gap-6">
-                <input class="input" type="text" id="fin-pkg-path" value="${esc(pkgPath)}" placeholder="Defaults inside active project folder" style="flex:1 1 auto" />
-                <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-pkg-path">Browse</button>
-              </div>
-            </label>
-          ` : ""}
-        </div>
-
-        ${exportTarget !== "webApp" ? `
-          <div id="fin-pkg-overwrite-warn" class="outdated-bar ${isSamePath(pkgPath, originalPackagePath) ? "" : "hidden"}">This will overwrite the original <code>.mbypkg</code> archive.</div>
-        ` : ""}
-
-        <div class="row gap-12 wrap">
-          ${exportTarget !== "mbypkg" ? `
-            <label class="check-label"><input type="checkbox" id="fin-all-themes" ${includeAllThemes ? "checked" : ""} /> All Themes</label>
-            <label class="check-label"><input type="checkbox" id="fin-verify" ${verifyWeb ? "checked" : ""} /> Verify WebApp</label>
-          ` : ""}
-          ${exportTarget !== "webApp" ? `
-            <label class="row gap-6 muted">
-              <span>Platform</span>
-              <select id="fin-platform" class="select select-h30">
-                <option value="desktop" ${targetPlatform === "desktop" ? "selected" : ""}>Desktop</option>
-                <option value="android" ${targetPlatform === "android" ? "selected" : ""}>Android</option>
-              </select>
-            </label>
-            <label class="check-label"><input type="checkbox" id="fin-layout" ${includeLayout ? "checked" : ""} /> Include Layout</label>
-          ` : ""}
-        </div>
-
-        ${lastResult ? `
-          <div class="readiness-comp-group" style="padding:10px 12px;">
-            <div class="row-between wrap gap-8">
-              <div class="row gap-6 wrap">${renderResultBadges(lastResult)}</div>
-              <div class="row gap-8">
-                ${viewerTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : ""}
-                ${folderTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
-              </div>
-            </div>
-            ${lastResult.webAppDirectory ? `<div class="muted mt-8">WebApp: <code>${esc(lastResult.webAppDirectory)}</code></div>` : ""}
-            ${lastResult.packagePath ? `<div class="muted mt-8">Package: <code>${esc(lastResult.packagePath)}</code></div>` : ""}
-          </div>
-        ` : ""}
-
-        ${renderReadinessBreakdown()}
-      </div>
-    </section>
-  `;
-
-  const renderAiTabHtml = () => `
-    <section class="card review-actions-bar">
-      <div class="row gap-8 wrap">
-        <div class="segmented segmented-inline">
-          <button class="seg-btn ${aiMode === "live" ? "active" : ""}" type="button" data-ai-mode="live">Live CLI (mby)</button>
-          <button class="seg-btn ${aiMode === "oneshot" ? "active" : ""}" type="button" data-ai-mode="oneshot">One-Shot Prompt</button>
-        </div>
-        <button class="btn btn-h30 btn-ghost" type="button" id="fin-ai-refresh" ${aiBusy ? "disabled" : ""}>
-          ${aiBusy ? "Generating..." : "Refresh Prompt"}
-        </button>
-      </div>
-      <div class="row gap-8">
-        <button class="btn btn-h30 btn-ghost" type="button" id="fin-ai-save" ${aiBusy || !aiPreviewText ? "disabled" : ""}>Save .md</button>
-        <button class="btn btn-h32 btn-primary" type="button" id="fin-ai-copy" ${aiBusy || !aiPreviewText ? "disabled" : ""}>Copy Handoff Prompt</button>
-      </div>
-    </section>
-
-    <section class="card preview-card review-preview-card">
-      <div class="live-handoff-banner">
-        ${aiMode === "live"
-          ? `<strong>Live CLI Sync (<code>mby</code>):</strong> AI agents running workspace-scoped <code>mby</code> commands append to <code>.meloberry/events.jsonl</code> and update Meloberry Studio in real time.`
-          : `<strong>One-Shot Prompt:</strong> Copy or save this self-contained classic <code>mby</code> prompt to paste into any AI chat or CLI session.`}
-      </div>
-      <pre class="prompt-preview review-preview-box">${esc(aiPreviewText || (aiBusy ? "Generating AI handoff prompt..." : "Click Refresh Prompt to generate the AI handoff instructions."))}</pre>
-    </section>
-  `;
-
-  const bindTabContentEvents = (tabRoot, viewerTarget, folderTarget) => {
-    for (const btn of tabRoot.querySelectorAll("[data-fin-target]")) {
+  const bindEvents = (viewerTarget, folderTarget) => {
+    for (const btn of hostEl.querySelectorAll("[data-fin-target]")) {
       btn.addEventListener("click", () => {
         captureFormValues();
         exportTarget = btn.dataset.finTarget;
@@ -1773,18 +1620,19 @@ export function renderFinalizeView(hostEl, options = {}) {
       });
     }
 
-    tabRoot.querySelector("#fin-pkg-path")?.addEventListener("input", (e) => {
+    hostEl.querySelector("#fin-pkg-path")?.addEventListener("input", (e) => {
       pkgPath = e.target.value;
-      const warn = tabRoot.querySelector("#fin-pkg-overwrite-warn");
+      const warn = hostEl.querySelector("#fin-pkg-overwrite-warn");
       if (warn) {
         warn.classList.toggle("hidden", !isSamePath(pkgPath, originalPackagePath));
       }
     });
 
-    tabRoot.querySelector("#fin-refresh")?.addEventListener("click", () => {
+    hostEl.querySelector("#fin-refresh")?.addEventListener("click", () => {
       void loadReadiness({ manual: true });
     });
-    tabRoot.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
+
+    hostEl.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
       try {
         const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Output Folder" });
         if (disposed) return;
@@ -1798,7 +1646,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       }
     });
 
-    tabRoot.querySelector("#fin-pick-pkg-path")?.addEventListener("click", async () => {
+    hostEl.querySelector("#fin-pick-pkg-path")?.addEventListener("click", async () => {
       try {
         const res = await rpc.call("shell.dialog.saveFile", {
           title: "Save Meloberry Package (.mbypkg)",
@@ -1816,7 +1664,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       }
     });
 
-    tabRoot.querySelector("#fin-run")?.addEventListener("click", async () => {
+    hostEl.querySelector("#fin-run")?.addEventListener("click", async () => {
       captureFormValues();
       busy = true;
       paint();
@@ -1826,6 +1674,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           allowPlaceholders: Boolean(allowPlaceholders),
           exportTarget,
           outputDirectory: exportTarget !== "mbypkg" ? (outDir.trim() || undefined) : undefined,
+          themeOverride: exportTarget !== "mbypkg" ? (defaultTheme || undefined) : undefined,
           includeAllThemes,
           verifyWeb,
           packageOutputPath: exportTarget !== "webApp" ? (pkgPath.trim() || undefined) : undefined,
@@ -1846,52 +1695,17 @@ export function renderFinalizeView(hostEl, options = {}) {
       }
     });
 
-    tabRoot.querySelector("#fin-open-viewer")?.addEventListener("click", () => {
+    hostEl.querySelector("#fin-open-viewer")?.addEventListener("click", () => {
       if (viewerTarget) onOpenInViewer?.(viewerTarget);
     });
 
-    tabRoot.querySelector("#fin-open-folder")?.addEventListener("click", async () => {
+    hostEl.querySelector("#fin-open-folder")?.addEventListener("click", async () => {
       if (folderTarget) {
         try {
           await rpc.call("shell.openPath", { path: folderTarget });
         } catch (err) {
           toast(err.message, "error");
         }
-      }
-    });
-
-    for (const btn of tabRoot.querySelectorAll("[data-ai-mode]")) {
-      btn.addEventListener("click", () => {
-        aiMode = btn.dataset.aiMode;
-        generateAiPrime();
-      });
-    }
-
-    tabRoot.querySelector("#fin-ai-refresh")?.addEventListener("click", generateAiPrime);
-    tabRoot.querySelector("#fin-ai-copy")?.addEventListener("click", async () => {
-      if (!aiPreviewText) return;
-      if (await copyToClipboard(aiPreviewText)) {
-        toast("Copied handoff prompt.", "ok");
-      } else {
-        toast("Clipboard unavailable.", "warn");
-      }
-    });
-    tabRoot.querySelector("#fin-ai-save")?.addEventListener("click", async () => {
-      if (!aiPreviewText) return;
-      try {
-        const saved = await rpc.call("prime.generate", {
-          container: appState.draft?.container || "session",
-          format: "prompt",
-          mode: aiMode === "live" ? "liveAgent" : "classicPrompt",
-          cliPrefix: "mby",
-          workspacePath: appState.activeWorkspaceDir || undefined,
-          outputFilePath: appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\HANDOFF.md` : "HANDOFF.md",
-          wrapperShim: false,
-          plainText: false
-        });
-        toast(`Saved ${saved?.writtenPath || "HANDOFF.md"}.`, "ok");
-      } catch (err) {
-        toast(err.message, "error");
       }
     });
   };
@@ -1904,60 +1718,109 @@ export function renderFinalizeView(hostEl, options = {}) {
     const viewerTarget = lastResult?.webAppDirectory || lastResult?.packagePath || lastResult?.workspacePath || "";
     const folderTarget = lastResult?.packagePath || lastResult?.webAppDirectory || lastResult?.workspacePath || "";
 
-    if (!hostEl.querySelector("#fin-subtab-host")) {
-      hostEl.innerHTML = `
-        <div class="step-centered-grid review-grid">
-          <div class="step-hero-row">
-            <header class="step-hero">
-              <h1 class="step-hero-title">Finalize &amp; Build</h1>
-              <p class="step-hero-sub">Verify readiness and export your offline WebApp or <code>.mbypkg</code>, or hand off to an AI agent.</p>
-            </header>
-            <div class="row gap-8">
-              <div class="segmented segmented-inline" role="tablist">
-                <button class="seg-btn ${activeTab === "direct" ? "active" : ""}" type="button" data-fin-tab="direct">Build Directly</button>
-                <button class="seg-btn ${activeTab === "ai" ? "active" : ""}" type="button" data-fin-tab="ai">Hand Off to AI</button>
-              </div>
-            </div>
-          </div>
-          <div id="fin-subtab-host" class="wf-subtab-viewport"></div>
+    hostEl.innerHTML = `
+      <div class="step-centered-grid review-grid">
+        <div class="step-hero-row">
+          <header class="step-hero">
+            <h1 class="step-hero-title">Finalize &amp; Export</h1>
+            <p class="step-hero-sub">Configure export options and build your offline WebApp or <code>.mbypkg</code> archive.</p>
+          </header>
         </div>
-      `;
 
-      const subtabHost = hostEl.querySelector("#fin-subtab-host");
-      subtabPager = createSlidingPager(subtabHost, {
-        viewportClass: "wf-nav-viewport",
-        pageClass: "wf-subtab-page"
-      });
+        <section class="card review-actions-bar">
+          <div class="row gap-8 wrap">
+            <div class="segmented segmented-inline">
+              <button class="seg-btn ${exportTarget === "webApp" ? "active" : ""}" type="button" data-fin-target="webApp">WebApp</button>
+              <button class="seg-btn ${exportTarget === "mbypkg" ? "active" : ""}" type="button" data-fin-target="mbypkg">.mbypkg</button>
+              <button class="seg-btn ${exportTarget === "both" ? "active" : ""}" type="button" data-fin-target="both">Both</button>
+            </div>
+            <label class="check-label"><input type="checkbox" id="fin-allow-placeholders" ${placeholdersChecked ? "checked" : ""} /> Allow Placeholders</label>
+          </div>
+          <div class="row gap-8">
+            <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh" ${readinessLoading ? "disabled" : ""}>${readinessLoading ? "Checking..." : "Re-check"}</button>
+            <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy ? "disabled" : ""}>
+              ${busy ? "Finalizing..." : "Finalize & Export"}
+            </button>
+          </div>
+        </section>
 
-      hostEl.querySelector("#fin-back")?.addEventListener("click", () => onBack?.());
-      for (const tab of hostEl.querySelectorAll("[data-fin-tab]")) {
-        tab.addEventListener("click", () => {
-          const nextTab = tab.dataset.finTab;
-          if (nextTab === activeTab) return;
-          captureFormValues();
-          pendingTabSlideDir = nextTab === "ai" ? "forward" : "back";
-          activeTab = nextTab;
-          if (activeTab === "ai" && !aiPreviewText) {
-            generateAiPrime();
-          } else {
-            paint();
-          }
-        });
-      }
-    } else {
-      for (const tab of hostEl.querySelectorAll("[data-fin-tab]")) {
-        tab.classList.toggle("active", tab.dataset.finTab === activeTab);
-      }
-    }
+        <section class="card preview-card review-preview-card">
+          <div class="card-head">
+            <h3>Export Options</h3>
+            ${renderReadinessSummaryPill()}
+          </div>
 
-    const slideDir = pendingTabSlideDir;
-    pendingTabSlideDir = "none";
-    subtabPager.transitionTo((pageEl) => {
-      pageEl.innerHTML = activeTab === "direct"
-        ? renderDirectTabHtml(missing, placeholdersChecked, viewerTarget, folderTarget)
-        : renderAiTabHtml();
-      bindTabContentEvents(pageEl, viewerTarget, folderTarget);
-    }, slideDir);
+          <div class="direct-readiness-panel">
+            <div class="form-grid">
+              ${exportTarget !== "mbypkg" ? `
+                <label class="field field-span2">
+                  <span>WebApp Output Directory (optional)</span>
+                  <div class="row gap-6">
+                    <input class="input" type="text" id="fin-out-dir" value="${esc(outDir)}" placeholder="Defaults inside active project folder" style="flex:1 1 auto" />
+                    <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-out-dir">Browse</button>
+                  </div>
+                </label>
+              ` : ""}
+              ${exportTarget !== "webApp" ? `
+                <label class="field field-span2">
+                  <span>.mbypkg Save Path (optional)</span>
+                  <div class="row gap-6">
+                    <input class="input" type="text" id="fin-pkg-path" value="${esc(pkgPath)}" placeholder="Defaults inside active project folder" style="flex:1 1 auto" />
+                    <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-pkg-path">Browse</button>
+                  </div>
+                </label>
+              ` : ""}
+            </div>
+
+            ${exportTarget !== "webApp" ? `
+              <div id="fin-pkg-overwrite-warn" class="outdated-bar ${isSamePath(pkgPath, originalPackagePath) ? "" : "hidden"}">This will overwrite the original <code>.mbypkg</code> archive.</div>
+            ` : ""}
+
+            <div class="row gap-12 wrap">
+              ${exportTarget !== "mbypkg" ? `
+                <label class="row gap-6 muted">
+                  <span>Default Theme</span>
+                  <select id="fin-theme" class="select select-h30">
+                    <option value="berry" ${defaultTheme === "berry" ? "selected" : ""}>Berry</option>
+                    <option value="light" ${defaultTheme === "light" ? "selected" : ""}>Light</option>
+                    <option value="dark" ${defaultTheme === "dark" ? "selected" : ""}>Dark</option>
+                    <option value="paper" ${defaultTheme === "paper" ? "selected" : ""}>Paper</option>
+                  </select>
+                </label>
+                <label class="check-label"><input type="checkbox" id="fin-all-themes" ${includeAllThemes ? "checked" : ""} /> All Themes</label>
+                <label class="check-label"><input type="checkbox" id="fin-verify" ${verifyWeb ? "checked" : ""} /> Verify WebApp</label>
+              ` : ""}
+              ${exportTarget !== "webApp" ? `
+                <label class="row gap-6 muted">
+                  <span>Platform</span>
+                  <select id="fin-platform" class="select select-h30">
+                    <option value="desktop" ${targetPlatform === "desktop" ? "selected" : ""}>Desktop</option>
+                    <option value="android" ${targetPlatform === "android" ? "selected" : ""}>Android</option>
+                  </select>
+                </label>
+                <label class="check-label"><input type="checkbox" id="fin-layout" ${includeLayout ? "checked" : ""} /> Include Layout</label>
+              ` : ""}
+            </div>
+
+            ${lastResult ? `
+              <div class="readiness-comp-group" style="padding:10px 12px;">
+                <div class="row-between wrap gap-8">
+                  <div class="row gap-6 wrap">${renderResultBadges(lastResult)}</div>
+                  <div class="row gap-8">
+                    ${viewerTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : ""}
+                    ${folderTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
+                  </div>
+                </div>
+                ${lastResult.webAppDirectory ? `<div class="muted mt-8">WebApp: <code>${esc(lastResult.webAppDirectory)}</code></div>` : ""}
+                ${lastResult.packagePath ? `<div class="muted mt-8">Package: <code>${esc(lastResult.packagePath)}</code></div>` : ""}
+              </div>
+            ` : ""}
+          </div>
+        </section>
+      </div>
+    `;
+
+    bindEvents(viewerTarget, folderTarget);
   };
 
   readinessLoading = true;
@@ -1966,7 +1829,6 @@ export function renderFinalizeView(hostEl, options = {}) {
   const cleanup = () => {
     disposed = true;
     readinessReqId++;
-    aiReqId++;
   };
   cleanup.onExternalDraftUpdate = () => {
     if (!disposed) void loadReadiness();

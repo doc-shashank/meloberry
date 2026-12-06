@@ -111,7 +111,7 @@ public static class AgentsMdRenderer
     {
         sb.AppendLine("## 3. Target Container & Build Flow");
         sb.AppendLine();
-        sb.AppendLine($"- **Target Container**: {FormatContainerLabel(input.Container)}");
+        sb.AppendLine($"- **Target Container**: {FormatContainerLabel()}");
         sb.AppendLine($"- **Authoring Format**: {FormatAuthoringLabel(input.AuthoringFormat)}");
 
         var sourceTarget = NormalizeAuthoringFormat(input.AuthoringFormat) switch
@@ -235,12 +235,8 @@ public static class AgentsMdRenderer
         }
     }
 
-    private static string FormatContainerLabel(string? container) => (container ?? string.Empty).Trim().ToLowerInvariant() switch
-    {
-        "article" or "standalonearticle" => DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.StandaloneArticle, includeStudySubtitle: true),
-        "quiz" or "standalonequiz" => DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.StandaloneQuiz, includeStudySubtitle: true),
-        _ => DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.Session, includeStudySubtitle: true)
-    };
+    private static string FormatContainerLabel() =>
+        DraftDisplayLabels.FormatContainerLabel(BlueprintContainerKind.Session, includeStudySubtitle: true);
 
     private static string NormalizeAuthoringFormat(string? authoringFormat)
     {

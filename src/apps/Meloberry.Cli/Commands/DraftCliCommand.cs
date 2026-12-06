@@ -37,7 +37,7 @@ public sealed class DraftCliCommand : CliCommand
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
-                "--container <kind>            'session', 'standaloneArticle'/'article', or 'standaloneQuiz'/'quiz'.",
+                "--container <kind>            'session'.",
                 "--format / --authoring-format 'markdownDirectory', 'singleMarkdown', or 'json'.",
                 "--mode <mode>                 Workflow mode: 'direct', 'liveAgent', or 'classicPrompt'.",
                 "--use-melomg <true|false>     Enable or disable melomg PDF figure extraction guidance.",
@@ -246,7 +246,7 @@ public sealed class DraftCliCommand : CliCommand
             {
                 var raw = context.GetOptionValue("container") ?? string.Empty;
                 if (!DraftEnumParser.TryParseContainer(raw, out var parsed))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --container '{raw}'. Use 'session', 'standaloneArticle', or 'standaloneQuiz'.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --container '{raw}'. Use 'session'.", context.GlobalOptions.Json);
                 container = parsed;
             }
 

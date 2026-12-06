@@ -31,7 +31,8 @@ public sealed record BuildWebAppCommand(
     bool EmitSignal = false,
     string? SignalDirectory = null,
     string? Source = null,
-    bool SuppressSignal = false);
+    bool SuppressSignal = false,
+    string? ThemeOverride = null);
 public sealed record BuildWebAppResponse(string TargetId, string OutputDirectory, string IndexHtmlPath, ApplyLintSummary Lint, LintReportResponse? LintReport = null, WebAppVerificationReport? Verify = null, string? SignalPath = null);
 
 public sealed class ExportPackageHandler(
@@ -188,8 +189,8 @@ public sealed class BuildWebAppHandler(
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
         var wsId = ws.Session?.Id ?? ws.Quiz!.Id;
         var webRes = ws.Session is not null
-            ? await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, cancellationToken)
-            : await webAppGenerator.GenerateForQuizAsync(ws.Quiz!, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, cancellationToken);
+            ? await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken)
+            : await webAppGenerator.GenerateForQuizAsync(ws.Quiz!, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken);
 
         if (!webRes.IsSuccess) return webRes.Error!;
         var webDir = Path.GetDirectoryName(webRes.Value) ?? webRes.Value;

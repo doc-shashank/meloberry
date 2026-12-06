@@ -146,7 +146,8 @@ public sealed class OpenViewerTargetHandler(
                     layouts,
                     webDir,
                     includeAllThemes: true,
-                    cancellationToken);
+                    themeOverride: null,
+                    cancellationToken: cancellationToken);
             }
             else if (string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase))
             {
@@ -163,7 +164,8 @@ public sealed class OpenViewerTargetHandler(
                     layouts,
                     webDir,
                     includeAllThemes: true,
-                    cancellationToken);
+                    themeOverride: null,
+                    cancellationToken: cancellationToken);
             }
             else
             {
