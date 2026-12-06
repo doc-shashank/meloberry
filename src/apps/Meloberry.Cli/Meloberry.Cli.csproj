@@ -8,6 +8,7 @@
     <AssemblyName>mby</AssemblyName>
     <AssemblyName Condition="'$(Configuration)' == 'Release'">mby-cli-$(Version)</AssemblyName>
     <RootNamespace>Meloberry.Cli</RootNamespace>
+    <ApplicationIcon>..\..\..\scripts\icons\meloberry-cli.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
