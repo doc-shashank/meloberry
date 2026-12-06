@@ -45,6 +45,7 @@ try {
 
     foreach ($scanRoot in @(
         (Join-Path $repoRoot 'src'),
+        (Join-Path $repoRoot 'tools'),
         (Join-Path $repoRoot 'tests'),
         (Join-Path $repoRoot 'modules\melomg\src'),
         (Join-Path $repoRoot 'modules\melomg\tests')

@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddSingleton<IDraftRepository, JsonDraftRepository>();
         services.AddSingleton<IPresetRepository, JsonPresetRepository>();
         services.AddSingleton<ILayoutEditorPageBuilder, LayoutEditorPageBuilder>();
+        services.AddSingleton<IDraftCanvasPageBuilder, DraftCanvasPageBuilder>();
         services.AddSingleton<ILocalWebHost, HttpLocalWebHost>();
         services.AddSingleton<IViewerSessionManager, ViewerSessionManager>();
         services.AddSingleton<ISpecIconProvider, EmbeddedSpecIconProvider>();

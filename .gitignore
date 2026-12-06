@@ -19,6 +19,10 @@ TestResults/
 # Published release binaries & debug symbols
 app/
 
+# Release notes (direct & drafts)
+release-notes/
+RELEASE_NOTES_*.md
+
 # OS / logs
 .DS_Store
 Thumbs.db

@@ -211,6 +211,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
             if (!active || token !== renderToken || stage !== "setup") return;
             const nextDir = dirRes?.directory || res.path;
             dirInput = nextDir;
+            recordRecentWorkspace(nextDir);
 
             let nextDraft = null;
             try {

@@ -10,6 +10,12 @@
 | `scripts/build.ps1` | Builds `Meloberry.sln` and `modules/melomg/Melomg.sln` in `Debug` (default) or `Release` configuration. |
 | `scripts/verify-all.ps1` | Runs all tests in `Meloberry.sln` and `modules/melomg/Melomg.sln` and verifies `git -C modules/melomg status` is clean. |
 | `scripts/publish-all.ps1` | Publishes framework-dependent/self-contained binaries into `app/`: `mby-cli-<ver>.exe`, `app/gui/Meloberry.exe`, and `app/meloberry-melomg-<ver>.exe`. Supports `-CleanGuiOutput` and `-PruneOldCli`. |
+| `scripts/change-version.ps1` | Bumps SemVer for `core`, `gui`, `cli`, or `melomg` (`change-version <subproject> <X.Y.Z> [--force]`; alias `chgver`). Halts on SemVer downgrade unless `--force` is passed. |
+| `scripts/test-version.ps1` | Prints all 4 component versions (`core`, `gui`, `cli`, `melomg`) and verifies cross-file sync (`meloberry.iss`, `melomg.iss`, `index.html`, `main.js`). Supports `--json` (alias `chkver`). |
+| `scripts/release-notes.ps1` | Generates GitHub Release `.md` notes in `release-notes/<component>/v<ver>/` from `release-notes/templates/UNRELEASED.md`, component versions, system requirements, and SHA-256 checksums (alias `relnotes`). |
+| `scripts/probe-codebase-var.ps1` | Scans C# files in `src/` (or targeted layer/path) and lists types, methods, properties, constants, and fields with line numbers (`--json` supported; aliases `probe-var`, `pvar`). |
+| `scripts/probe-codebase-relationship.ps1` | Extracts C# class/interface dependencies and outputs a Mermaid `flowchart LR` or `classDiagram` (`-Focus <Type>` supported; aliases `probe-rel`, `prel`). |
+| `scripts/sync-submodule.ps1` | Audits `modules/melomg` git cleanliness, parent gitlink, version sync, and submodule tests (`--skip-tests`, `--json`; alias `subsync`). |
 | `scripts/build-installers.ps1` | Runs `publish-all.ps1` and compiles all 4 Inno Setup 6 installers into `app/installers/`. |
 | `scripts/closing.ps1` | End-of-day cleanup: deletes `artifacts/` and `modules/melomg/bin/` / `obj/` caches while preserving `app/`. |
 
@@ -37,19 +43,23 @@ Requires Inno Setup 6 (`iscc.exe`).
 
 | Variant | Command | Output | Bundled Docs |
 | :--- | :--- | :--- | :--- |
-| **Complete Suite** | `iscc /DVariant=suite /DAppVersion=0.3.0 /DMelomgVersion=2.4.1 scripts\meloberry.iss` | `app/installers/meloberry-complete-Setup.exe` | `GUI\docs\GUI.md` (with `gui`), `CLI\docs\*.md` (with `cli`) |
-| **Standalone GUI** | `iscc /DVariant=gui /DAppVersion=0.3.0 scripts\meloberry.iss` | `app/installers/meloberry-GUI-<ver>-Setup.exe` | `{app}\docs\GUI.md` |
-| **Standalone CLI** | `iscc /DVariant=cli /DAppVersion=0.3.0 scripts\meloberry.iss` | `app/installers/Meloberry-CLI-<ver>-Setup.exe` | `{app}\docs\*.md` (`docs/cli/*.md`) |
+| **Complete Suite** | `iscc /DVariant=suite /DGuiVersion=0.3.0 /DCliVersion=0.3.0 /DMelomgVersion=2.4.2 scripts\meloberry.iss` | `app/installers/meloberry-complete-Setup.exe` | `GUI\docs\GUI.md` (with `gui`), `CLI\docs\*.md` (with `cli`) |
+| **Standalone GUI** | `iscc /DVariant=gui /DGuiVersion=0.3.0 scripts\meloberry.iss` | `app/installers/meloberry-GUI-<ver>-Setup.exe` | `{app}\docs\GUI.md` |
+| **Standalone CLI** | `iscc /DVariant=cli /DCliVersion=0.3.0 scripts\meloberry.iss` | `app/installers/Meloberry-CLI-<ver>-Setup.exe` | `{app}\docs\*.md` (`docs/cli/*.md`) |
 | **Standalone MELOMG** | Built via `modules/melomg` installer script invoked by `build-installers.ps1` | `app/installers/Meloberry-MELOMG-<ver>-Setup.exe` | `{app}\docs\*.md` |
 
-All 4 installers enforce scope consistency (Current User vs All Users), include a **Program Maintenance** page when re-running the same version (Modify/Repair/Uninstall/Exit for Complete Suite; Repair/Uninstall/Exit for standalone installers), support independent toggling of GUI Studio, CLI, and MELOMG in Complete Suite with `[Installed]` / `[Not installed]` annotations and component version labels, detect cross-installer conflicts (Complete Suite <-> standalone), check `.NET 10` (and `WebView2` when GUI is selected), and use component-specific `.ico` icons (`scripts/icons/` and `modules/melomg/scripts/icons/`).
+All 4 installers enforce scope consistency (Current User vs All Users), include a **Program Maintenance** page when re-running the same version (Modify/Repair/Uninstall/Exit for Complete Suite; Repair/Uninstall/Exit for standalone installers), support independent toggling of GUI Studio, CLI, and MELOMG in Complete Suite with `[Installed]` / `[Not installed]` annotations and component version labels, detect cross-installer conflicts (Complete Suite <-> standalone), check `.NET 10` (and `WebView2` when GUI is selected), and use component-specific `.ico` icons (`icons/` and `modules/melomg/scripts/icons/`).
 
 ---
 
-## Release Version-Bump Checklist
+## Release Version-Bump & GitHub Release Checklist
 
-1. Update `<Version>`, `<VersionPrefix>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` in `src/Directory.Build.props`.
-2. If `modules/melomg` changed, bump `modules/melomg/Directory.Build.props` independently inside the submodule and commit it there first.
-3. Update default `#define AppVersion` / `#define MelomgVersion` in `scripts/meloberry.iss` if needed (or pass `/DAppVersion=...`).
+- **Unified Suite Releases (`vX.Y.Z`):** Attach all installers (Complete Suite, GUI, CLI, MELOMG) with `release-notes -Target suite`.
+- **Standalone Hotfix Releases (`gui-vX.Y.Z` / `cli-vX.Y.Z`):** Attach only that standalone installer with `release-notes -Target gui` or `-Target cli`.
+
+1. Run `change-version <core|gui|cli|melomg> <X.Y.Z>` (via `scripts/run.bat` or `scripts/change-version.ps1`).
+2. Run `test-version` (`chkver`) to confirm all 4 component versions and installer/UI references are synchronized.
+3. If `melomg` was bumped, commit the changes inside `modules/melomg` independently before updating the parent gitlink.
 4. Run `scripts/verify-all.ps1` and confirm 0 warnings, 0 failures, and clean submodule status.
 5. Run `scripts/build-installers.ps1` and smoke-test the generated installers and `Meloberry.exe --smoke-report`.
+6. Update `release-notes/templates/UNRELEASED.md` and run `release-notes` (`relnotes`) to generate `release-notes/<component>/v<ver>/RELEASE_NOTES_<tag>.md`.

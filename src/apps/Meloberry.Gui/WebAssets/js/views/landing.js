@@ -139,7 +139,7 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
         <div class="landing-layout">
           <div class="landing-grid">
             ${WORKFLOWS.map((wf) => `
-              <div class="landing-card ${wf.accentBlue ? "accent-blue" : ""}" role="button" tabindex="0" data-wf-card="${wf.id}">
+              <div class="landing-card ${wf.id === "create" ? "landing-card-featured" : ""} ${wf.accentBlue ? "accent-blue" : ""}" role="button" tabindex="0" data-wf-card="${wf.id}">
                 <div class="landing-card-top">
                   <span class="landing-icon" data-icon="${wf.icon}"></span>
                 </div>
@@ -160,7 +160,6 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
           <div class="landing-card landing-layout-editor-card" role="button" tabindex="0" data-wf-card="${LAYOUT_EDITOR_CARD.id}">
             <div class="landing-card-top">
               <span class="landing-icon" data-icon="${LAYOUT_EDITOR_CARD.icon}"></span>
-              <span class="pill">Studio Tool</span>
             </div>
             <div class="landing-card-body">
               <div class="landing-card-title">${esc(LAYOUT_EDITOR_CARD.title)}</div>

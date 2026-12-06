@@ -223,9 +223,13 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(specResp.GetProperty("ok").GetBoolean(), specResp.GetRawText());
             Assert.True(specResp.GetProperty("data").GetProperty("schemas").GetArrayLength() >= 1);
 
+            var canvasResp = await CallRpcAsync(router, "draft.canvas.html", new { workspacePath = fixture.WorkDir, appTheme = "paper" });
+            Assert.True(canvasResp.GetProperty("ok").GetBoolean(), canvasResp.GetRawText());
+            Assert.Contains("data-app-theme=\"paper\"", canvasResp.GetProperty("data").GetProperty("html").GetString());
+
             var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
             Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
-            Assert.Equal("0.3.0", primeResp.GetProperty("data").GetProperty("version").GetString());
+            Assert.Matches(@"^\d+\.\d+\.\d+", primeResp.GetProperty("data").GetProperty("version").GetString() ?? "");
         }
     }
 
@@ -1338,7 +1342,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(extractRes.GetProperty("ok").GetBoolean(), extractRes.GetRawText());
             Assert.NotNull(fakePort.LastExtractRequest);
             Assert.False(fakePort.LastExtractRequest!.IncludeMetadata);
-            Assert.False(fakePort.LastExtractRequest.RetainDatabase);
+            Assert.True(fakePort.LastExtractRequest.RetainDatabase);
             Assert.Single(fakeSignalWriter.AssetSignals);
             Assert.Contains("assets/fig_2.1.png", fakeSignalWriter.AssetSignals[0].ChangedRelativePaths);
         }

@@ -6,7 +6,9 @@ import {
   setState,
   setTheme,
   ensureSchemaCatalog,
+  loadLastWorkspace,
   recordRecentWorkspace,
+  removeRecentWorkspace,
   addNotification,
   addActivityEntry
 } from "./state.js";
@@ -212,11 +214,22 @@ function openTargetInViewer(targetPath) {
   controllers.viewer?.openTarget?.(targetPath);
 }
 
+function formatWorkspaceLabel(dirPath, emptyLabel = "No Active Workspace") {
+  const clean = String(dirPath || "").trim().replace(/[\\/]+$/, "");
+  if (!clean) return emptyLabel;
+  const parts = clean.split(/[\\/]+/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : clean;
+}
+
 function updateChrome() {
   const pathEl = $("workspace-path-label");
+  const wsBtn = $("activeWsBtn");
   const wsDot = $("wsStatusDot");
   if (pathEl) {
-    pathEl.textContent = appState.activeWorkspaceDir || "No Active Workspace";
+    pathEl.textContent = formatWorkspaceLabel(appState.activeWorkspaceDir);
+  }
+  if (wsBtn) {
+    wsBtn.title = appState.activeWorkspaceDir || "Active project workspace";
   }
   if (wsDot) {
     wsDot.classList.toggle("ready", Boolean(appState.activeWorkspaceDir));
@@ -330,20 +343,19 @@ function openSettingsModal() {
   const myReqId = ++settingsReqId;
 
   const themes = [
-    { id: "berry", name: "Berry", desc: "Warm plum & rose accent (Default)" },
-    { id: "light", name: "Light", desc: "Crisp neutral daylight" },
-    { id: "dark", name: "Dark", desc: "Low-glare slate night mode" },
-    { id: "paper", name: "Paper", desc: "Warm editorial study paper" }
+    { id: "berry", name: "Berry", desc: "Warm plum & rose accent (Default)", swatches: ["#fdf6f9", "#ffffff", "#b8295b"] },
+    { id: "light", name: "Light", desc: "Crisp neutral daylight", swatches: ["#f6f8fa", "#ffffff", "#2563eb"] },
+    { id: "dark", name: "Dark", desc: "Low-glare slate night mode", swatches: ["#0f1117", "#181b24", "#f43f5e"] },
+    { id: "paper", name: "Paper", desc: "Warm editorial study paper", swatches: ["#f7f3e9", "#fffdf8", "#9a3412"] }
   ];
 
   const meta = appState.hostInfo?.metadata;
   const tc = appState.toolchain || {};
-  const cliStatusText = tc.cliInstalled
-    ? `Installed (${tc.cliPath || "mby"})`
-    : "Not Detected (Agentic Pipeline disabled)";
-  const melomgBinText = tc.melomgInstalled
-    ? (tc.melomgRuntimeReady ? `Ready (${tc.melomgEngine || "ONNX"})` : "Installed — ONNX Runtime/Model Not Downloaded")
-    : "Not Detected";
+  const cliPath = tc.cliPath || "";
+  const activeWs = appState.activeWorkspaceDir || "";
+  const productMetaText = meta?.productName
+    ? `${meta.productName} · ${meta.runtime || meta.runtimeDescription || ".NET Desktop"}`
+    : "";
 
   body.innerHTML = `
     <section class="card settings-block">
@@ -352,9 +364,14 @@ function openSettingsModal() {
         ${themes
           .map(
             (t) => `
-          <button type="button" class="card ${appState.theme === t.id ? "drop-target-active" : ""}" style="text-align:left;cursor:pointer;" data-pick-theme="${t.id}">
-            <strong>${esc(t.name)}</strong>
-            <div class="muted">${esc(t.desc)}</div>
+          <button type="button" class="card settings-theme-card ${appState.theme === t.id ? "drop-target-active" : ""}" data-pick-theme="${t.id}">
+            <div>
+              <strong>${esc(t.name)}</strong>
+              <div class="muted">${esc(t.desc)}</div>
+            </div>
+            <span class="settings-theme-swatches" aria-hidden="true">
+              ${t.swatches.map((hex) => `<span class="settings-theme-swatch" style="background:${hex};"></span>`).join("")}
+            </span>
           </button>
         `
           )
@@ -363,43 +380,89 @@ function openSettingsModal() {
     </section>
 
     <section class="card settings-block">
-      <div class="row-between gap-8 wrap" style="margin-bottom:8px;">
+      <div class="row-between gap-8 wrap" style="margin-bottom:10px;">
         <h3 style="margin:0;">Toolchain &amp; Runtime Status</h3>
         <button id="btnRecheckToolchain" class="btn btn-xs btn-ghost" type="button">Re-check Toolchain</button>
       </div>
-      <div class="form-grid">
-        <div class="field">
-          <span>Host Version</span>
-          <code>${esc(appState.hostVersion)}</code>
+      <div class="settings-status-list">
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Host Version</span>
+            <div class="row gap-8 wrap">
+              <span class="pill pill-accent">${esc(appState.hostVersion)}</span>
+              ${productMetaText ? `<span class="muted" style="font-size:12px;">${esc(productMetaText)}</span>` : ""}
+            </div>
+          </div>
         </div>
-        <div class="field">
-          <span>Meloberry CLI (mby)</span>
-          <code>${esc(cliStatusText)}</code>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Meloberry CLI (mby)</span>
+            <span class="pill ${tc.cliInstalled ? "pill-ok" : "pill-warn"}">${tc.cliInstalled ? "Installed" : "Not Detected"}</span>
+          </div>
+          ${tc.cliInstalled && cliPath ? `
+            <div class="settings-path-row">
+              <span class="settings-path-text" title="${esc(cliPath)}">${esc(cliPath)}</span>
+              <button id="btnSettingsCopyCliPath" class="btn btn-xs btn-ghost" type="button">Copy</button>
+            </div>
+          ` : (!tc.cliInstalled ? `<div class="muted" style="font-size:11.5px;">Agentic Pipeline disabled until <code>mby</code> is installed.</div>` : "")}
         </div>
-        <div class="field field-span2">
-          <span>MELOMG PDF Extractor</span>
-          <div class="row-between gap-8 wrap">
-            <code>${esc(melomgBinText)}</code>
-            <div class="row gap-6">
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">MELOMG PDF Extractor</span>
+            <div class="row gap-6 wrap">
+              <span class="pill ${tc.melomgInstalled && tc.melomgRuntimeReady ? "pill-ok" : "pill-warn"}">
+                ${tc.melomgInstalled ? (tc.melomgRuntimeReady ? "Ready" : "Runtime Missing") : "Not Detected"}
+              </span>
+              ${tc.melomgInstalled && tc.melomgRuntimeReady ? `<span class="pill">${esc(tc.melomgEngine || "ONNX")}</span>` : ""}
               ${tc.melomgInstalled && !tc.melomgRuntimeReady ? `<button id="btnSettingsDownloadRuntime" class="btn btn-xs btn-primary" type="button">Download Runtime</button>` : ""}
               ${tc.melomgInstalled ? `<button id="btnSettingsClearMelomgCache" class="btn btn-xs btn-ghost" type="button">Clear Cache</button>` : ""}
             </div>
           </div>
-          ${tc.melomgInstalled ? `<div id="settingsMelomgCacheInfo" class="muted" style="font-size:11.5px;margin-top:4px;">Checking document cache...</div>` : ""}
+          ${tc.melomgInstalled ? `<div id="settingsMelomgCacheInfo" class="muted" style="font-size:11.5px;">Checking document cache...</div>` : ""}
         </div>
-        <div class="field field-span2">
-          <span>Active Workspace</span>
-          <code>${esc(appState.activeWorkspaceDir || "None selected")}</code>
-        </div>
-        ${meta?.productName ? `
-          <div class="field field-span2">
-            <span>Product</span>
-            <span class="muted">${esc(meta.productName)} (${esc(meta.runtime || meta.runtimeDescription || ".NET Desktop")})</span>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Active Workspace</span>
+            <div class="row gap-6 wrap">
+              <strong style="font-size:12.5px;" title="${esc(activeWs || "None selected")}">${esc(formatWorkspaceLabel(activeWs, "None selected"))}</strong>
+              ${activeWs ? `<button id="btnSettingsCopyWsPath" class="btn btn-xs btn-ghost" type="button">Copy</button>` : ""}
+              ${activeWs ? `<button id="btnSettingsOpenWsFolder" class="btn btn-xs btn-ghost" type="button">Open Folder</button>` : ""}
+            </div>
           </div>
-        ` : ""}
+          ${activeWs ? `<div class="settings-path-text" title="${esc(activeWs)}">${esc(activeWs)}</div>` : ""}
+        </div>
       </div>
     </section>
   `;
+
+  body.querySelector("#btnSettingsCopyCliPath")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard?.writeText(cliPath);
+      toast("CLI path copied to clipboard.", "ok");
+    } catch {
+      toast("Could not copy CLI path.", "warn");
+    }
+  });
+
+  body.querySelector("#btnSettingsCopyWsPath")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard?.writeText(activeWs);
+      toast("Workspace path copied to clipboard.", "ok");
+    } catch {
+      toast("Could not copy workspace path.", "warn");
+    }
+  });
+
+  body.querySelector("#btnSettingsOpenWsFolder")?.addEventListener("click", async () => {
+    try {
+      await rpc.call("shell.openPath", { path: activeWs });
+    } catch (err) {
+      toast(`Could not open folder: ${err.message}`, "err");
+    }
+  });
 
   for (const btn of body.querySelectorAll("[data-pick-theme]")) {
     btn.addEventListener("click", () => {
@@ -657,24 +720,35 @@ function bindShellControls() {
     renderNotifications();
   });
 
-  $("activeWsBtn")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeHeaderPopovers("wsRecentMenu");
-    const menu = $("wsRecentMenu");
-    if (!menu) return;
-    const isHidden = menu.classList.contains("hidden");
+  const renderRecentWsMenu = (menu) => {
     menu.innerHTML = appState.recentWorkspaces.length
       ? appState.recentWorkspaces
-          .map((p) => `<button type="button" class="dropdown-item" data-recent-ws="${esc(p)}"><span>${esc(p.split(/[\\/]/).pop() || p)}</span><small>${esc(p)}</small></button>`)
+          .map((p) => `
+            <div class="dropdown-item dropdown-item-row" role="button" tabindex="0" data-recent-ws="${esc(p)}">
+              <div style="display:flex;flex-direction:column;min-width:0;flex:1 1 auto;">
+                <span>${esc(p.split(/[\\/]/).pop() || p)}</span>
+                <small style="overflow:hidden;text-overflow:ellipsis;">${esc(p)}</small>
+              </div>
+              <button type="button" class="preset-del-btn" data-remove-recent-ws="${esc(p)}" title="Remove from recent">&times;</button>
+            </div>
+          `)
           .join("")
       : `<div class="muted" style="padding:8px 10px;">No recent workspaces</div>`;
+    for (const delBtn of menu.querySelectorAll("[data-remove-recent-ws]")) {
+      delBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        removeRecentWorkspace(delBtn.dataset.removeRecentWs);
+        renderRecentWsMenu(menu);
+      });
+    }
     for (const item of menu.querySelectorAll("[data-recent-ws]")) {
-      item.addEventListener("click", async () => {
+      const selectRecentWs = async () => {
         menu.classList.add("hidden");
         const targetDir = item.dataset.recentWs;
         try {
           const dirRes = await rpc.call("workspace.directory.set", { directory: targetDir });
           const nextDir = dirRes?.directory || targetDir;
+          recordRecentWorkspace(nextDir);
           let nextDraft = null;
           try {
             const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
@@ -699,8 +773,24 @@ function bindShellControls() {
         } catch (err) {
           toast(err.message, "error");
         }
+      };
+      item.addEventListener("click", selectRecentWs);
+      item.addEventListener("keydown", (ev) => {
+        if ((ev.key === "Enter" || ev.key === " ") && !ev.target.closest("[data-remove-recent-ws]")) {
+          ev.preventDefault();
+          void selectRecentWs();
+        }
       });
     }
+  };
+
+  $("activeWsBtn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeHeaderPopovers("wsRecentMenu");
+    const menu = $("wsRecentMenu");
+    if (!menu) return;
+    const isHidden = menu.classList.contains("hidden");
+    renderRecentWsMenu(menu);
     menu.classList.toggle("hidden", !isHidden);
   });
 
@@ -975,8 +1065,7 @@ function bindLiveEvents() {
   });
 
   rpc.on("melomg.progress", (payload) => {
-    const msg = payload?.message || payload?.stage || "";
-    controllers.extractor?.setProgress?.(msg);
+    controllers.extractor?.setProgress?.(payload);
   });
 
   rpc.on("shell.window.stateChanged", (payload) => {
@@ -1047,7 +1136,20 @@ async function boot() {
     addNotification({ title: "MELOMG Unavailable", message: msg, kind: "warn" });
   }
 
-  const initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
+  let initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
+  let initialWatchedDir = hostInfo?.watchedDirectory || "";
+  if (hostInfo && !hostInfo.workspaceSpecifiedByCli) {
+    const savedLastWs = loadLastWorkspace();
+    if (savedLastWs && savedLastWs.toLowerCase() !== initialWorkspaceDir.toLowerCase()) {
+      try {
+        const dirRes = await rpc.call("workspace.directory.set", { directory: savedLastWs });
+        initialWorkspaceDir = dirRes?.directory || savedLastWs;
+        initialWatchedDir = dirRes?.watchedDirectory || initialWatchedDir;
+      } catch {
+        removeRecentWorkspace(savedLastWs);
+      }
+    }
+  }
   let initialDraft = null;
   if (initialWorkspaceDir) {
     try {
@@ -1065,8 +1167,8 @@ async function boot() {
     hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.3.0",
     borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
     activeWorkspaceDir: initialWorkspaceDir,
-    watchedDirectory: hostInfo?.watchedDirectory || "",
-    liveSyncActive: Boolean(hostInfo?.watchedDirectory),
+    watchedDirectory: initialWatchedDir,
+    liveSyncActive: Boolean(initialWatchedDir),
     draft: initialDraft,
     melomgAvailable: Boolean(runtime?.available),
     melomgChecked: true,

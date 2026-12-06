@@ -70,19 +70,19 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var domainMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Domain.Common.Result).Assembly, "mby").GetMetadata();
         var appMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Application.DependencyInjection).Assembly, "mby").GetMetadata();
         var infraMeta = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata();
-        Assert.Equal("0.3.0", domainMeta.Version);
-        Assert.Equal("0.3.0", appMeta.Version);
-        Assert.Equal("0.3.0", infraMeta.Version);
+        Assert.Matches(@"^\d+\.\d+\.\d+", domainMeta.Version);
+        Assert.Equal(domainMeta.Version, appMeta.Version);
+        Assert.Equal(domainMeta.Version, infraMeta.Version);
         Assert.Equal("Meloberry", infraMeta.AppName);
         Assert.Equal("Meloberry CLI", infraMeta.ProductName);
         Assert.Equal("mby", infraMeta.ExecutableName);
         Assert.Equal("https://github.com/doc-shashank/meloberry-cli/", infraMeta.RepositoryUrl);
 
         var editorHtml = sp.GetRequiredService<ILayoutEditorPageBuilder>().BuildHtml("relabel", infraMeta, "csrf-sample-123");
-        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.3.0\"", editorHtml);
+        Assert.Contains($"<meta name=\"generator\" content=\"Meloberry CLI (mby) {infraMeta.Version}\"", editorHtml);
         Assert.Contains("EDITOR_CSRF_TOKEN = \"csrf-sample-123\"", editorHtml);
         Assert.Contains("X-Mby-Editor-Token", editorHtml);
-        Assert.Contains("mby v0.3.0", editorHtml);
+        Assert.Contains($"mby v{infraMeta.Version}", editorHtml);
         Assert.Contains("<span class=\"ed-title\">Meloberry Layout Editor</span>", editorHtml);
         Assert.DoesNotContain("ed-ver-pill", editorHtml);
         Assert.Contains("data-theme=\"paper\"", editorHtml);
@@ -148,7 +148,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var html = await File.ReadAllTextAsync(built.Value.IndexHtmlPath);
         var js = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
-        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.3.0\"", html);
+        var expectedCoreVer = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata().Version;
+        Assert.Contains($"<meta name=\"generator\" content=\"Meloberry CLI (mby) {expectedCoreVer}\"", html);
         Assert.DoesNotContain("<script>alert(1)</script>", js);
         Assert.DoesNotContain("javascript:alert(2)", js);
         Assert.DoesNotContain("data:image/svg+xml", js);
@@ -912,5 +913,58 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("\"promptFontFamily\":\"serif\"", appJs);
         Assert.Contains("\"cardBorderRadiusPx\":\"24\"", appJs);
         Assert.Contains("\"showTypeTab\":\"false\"", appJs);
+    }
+
+    [Fact]
+    public async Task DraftCanvasPageBuilder_RendersFilledAndEmptySpecsWithThemeAndHitTargets()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var mutate = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Drafts.MutateDraftHandler>();
+        var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Drafts.GetDraftCanvasHtmlHandler>();
+
+        var addComp = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+            Op: "add-comp",
+            WorkspacePath: _fx.WorkDir,
+            ComponentKind: Meloberry.Domain.Scaffolding.BlueprintComponentKind.Article,
+            Title: "Renal Physiology"));
+        Assert.True(addComp.IsSuccess);
+        var compId = addComp.Value.TargetComponentId!;
+
+        var addFilled = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+            Op: "add-spec",
+            WorkspacePath: _fx.WorkDir,
+            ComponentId: compId,
+            Topic: "text"));
+        Assert.True(addFilled.IsSuccess);
+        var filledSpecId = addFilled.Value.TargetSpecId!;
+
+        var setFilled = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+            Op: "set-content",
+            WorkspacePath: _fx.WorkDir,
+            ComponentId: compId,
+            SpecId: filledSpecId,
+            ContentMode: Meloberry.Domain.Scaffolding.BlueprintContentMode.RawText,
+            RawText: "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall."));
+        Assert.True(setFilled.IsSuccess);
+
+        var addEmpty = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+            Op: "add-spec",
+            WorkspacePath: _fx.WorkDir,
+            ComponentId: compId,
+            Topic: "callout"));
+        Assert.True(addEmpty.IsSuccess);
+
+        var res = await canvasHandler.HandleAsync(new Meloberry.Application.UseCases.Drafts.GetDraftCanvasHtmlQuery(
+            WorkspacePath: _fx.WorkDir,
+            ComponentId: compId,
+            AppTheme: "dark"));
+        Assert.True(res.IsSuccess);
+        Assert.Equal(compId, res.Value.ActiveComponentId);
+        Assert.Contains("data-app-theme=\"dark\"", res.Value.Html);
+        Assert.Contains($"data-canvas-spec-id=\"{filledSpecId}\"", res.Value.Html);
+        Assert.Contains("Glomerular Filtration", res.Value.Html);
+        Assert.Contains("cv-empty-placeholder", res.Value.Html);
+        Assert.Contains("+ Starter", res.Value.Html);
     }
 }

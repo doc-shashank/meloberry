@@ -13,7 +13,7 @@ public sealed record LayoutMutationResponse(string TargetIdOrType, string Proper
 public sealed record ResetLayoutProfileCommand(string TargetType, IReadOnlyList<string>? Keys = null);
 public sealed record SaveLayoutProfilesCommand(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Profiles);
 public sealed record SaveLayoutProfilesResponse(bool Saved, IReadOnlyList<string> UpdatedTargets, IReadOnlyList<string> Errors);
-public sealed record GetLayoutEditorHtmlQuery(string InitialComponent = "text", LayoutEditorTransportMode TransportMode = LayoutEditorTransportMode.HostBridge);
+public sealed record GetLayoutEditorHtmlQuery(string InitialComponent = "text", LayoutEditorTransportMode TransportMode = LayoutEditorTransportMode.HostBridge, string? AppTheme = null);
 public sealed record GetLayoutEditorHtmlResult(string Html, string InitialComponent);
 
 internal static class GlobalLayoutSyncHelper
@@ -231,7 +231,7 @@ public sealed class GetLayoutEditorHtmlHandler(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var initial = string.IsNullOrWhiteSpace(query.InitialComponent) ? "text" : query.InitialComponent.Trim();
-        var html = pageBuilder.BuildHtml(initial, metadataProvider.GetMetadata(), csrfToken: null, query.TransportMode);
+        var html = pageBuilder.BuildHtml(initial, metadataProvider.GetMetadata(), csrfToken: null, query.TransportMode, query.AppTheme);
         return Task.FromResult(Result<GetLayoutEditorHtmlResult>.Success(new GetLayoutEditorHtmlResult(html, initial)));
     }
 }

@@ -420,6 +420,9 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
   background: var(--bg);
   z-index: 2;
 }
+.wf-nav-page:has(.organize-stage) {
+  padding-bottom: 0;
+}
 .wf-subtab-viewport {
   position: relative;
   flex: 1 1 auto;

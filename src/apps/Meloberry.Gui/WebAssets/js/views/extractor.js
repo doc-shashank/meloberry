@@ -73,6 +73,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   let addedRelativePaths = {};
   let maskCounts = {};
   let progressText = "";
+  let progressPercent = null;
+  let selectFiguresOpen = false;
   let busy = false;
   let cacheStatus = null;
   let cacheStatusLoading = false;
@@ -216,16 +218,29 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     if (runBtn) runBtn.disabled = busy || (!ingestSummary && !hasPdf);
   };
 
-  const setProgress = (msg) => {
-    progressText = msg || "";
+  const setProgress = (payload) => {
+    if (payload && typeof payload === "object") {
+      progressText = payload.message || payload.stage || "";
+      progressPercent = typeof payload.percent === "number" && Number.isFinite(payload.percent)
+        ? Math.max(0, Math.min(100, Math.round(payload.percent)))
+        : null;
+    } else {
+      progressText = payload ? String(payload) : "";
+      if (!progressText) progressPercent = null;
+    }
     const el = containerEl.querySelector("#ext-progress");
     if (el) {
       el.textContent = progressText;
       el.classList.toggle("hidden", !progressText);
     }
-    const bar = containerEl.querySelector("#ext-progress-wrap");
-    if (bar) {
-      bar.classList.toggle("hidden", !busy && !progressText);
+    const wrap = containerEl.querySelector("#ext-progress-wrap");
+    if (wrap) {
+      wrap.classList.toggle("hidden", !busy && !progressText);
+      const bar = wrap.querySelector(".progress-bar");
+      if (bar) {
+        bar.classList.toggle("is-indeterminate", busy && progressPercent === null);
+        bar.style.width = progressPercent !== null ? `${progressPercent}%` : (busy ? "35%" : "100%");
+      }
     }
   };
 
@@ -559,7 +574,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
             ${status?.isInstalled ? `<span class="pill">${esc(status.installedProvider || "installed")}</span>` : ""}
             <span id="ext-progress" class="muted ${progressText ? "" : "hidden"}">${esc(progressText)}</span>
             <div id="ext-progress-wrap" class="progress-wrap ${showProgress ? "" : "hidden"}" style="max-width:180px;">
-              <div class="progress-bar" style="width:${busy ? "65%" : "100%"};"></div>
+              <div class="progress-bar ${busy && progressPercent === null ? "is-indeterminate" : ""}" style="width:${progressPercent !== null ? `${Math.max(0, Math.min(100, progressPercent))}%` : (busy ? "35%" : "100%")};"></div>
             </div>
           </div>
           <div class="menu-wrap" id="extRuntimeMenuWrap">
@@ -642,26 +657,29 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                   </label>
                 </div>
               </div>
-              <button class="btn btn-h30 btn-primary" type="button" id="ext-scan" ${busy || !pdfPath ? "disabled" : ""}>Scan PDF</button>
             </div>
 
-            ${figures.length > 0 ? `
-              <input class="input input-sm" type="text" id="ext-fig-filter" value="${esc(figureFilter)}" placeholder="Filter figures by number, page, or caption..." />
-            ` : ""}
-
-            <div id="ext-figure-checklist" style="max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:2px;">
-              ${figures.length === 0 ? `<div class="muted">Scan a PDF to list detected figures, or configure selectors in Scan Options.</div>` : ""}
-              ${figures.length > 0 && filteredFigures.length === 0 ? `<div class="muted">No figures match "${esc(figureFilter)}".</div>` : ""}
-              ${filteredFigures.map(({ fig, key }) => {
-                const checked = selectedFigureIds.has(key);
-                return `
-                  <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:center;">
-                    <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} />
-                    <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
-                  </label>
-                `;
-              }).join("")}
-            </div>
+            <details id="ext-select-figures-details" class="notes-disclosure" ${selectFiguresOpen ? "open" : ""}>
+              <summary class="notes-disclosure-summary">Select specific figures${figures.length > 0 ? ` (${figures.length} detected)` : ""}</summary>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+                ${figures.length > 0 ? `
+                  <input class="input input-sm" type="text" id="ext-fig-filter" value="${esc(figureFilter)}" placeholder="Filter figures by number, page, or caption..." />
+                ` : ""}
+                <div id="ext-figure-checklist" style="max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:2px;">
+                  ${figures.length === 0 ? `<div class="muted">${busy ? "Analyzing PDF for figures..." : (pdfPath ? "Expand to detect and pick specific figures, or click Extract Figures directly." : "Choose a PDF first.")}</div>` : ""}
+                  ${figures.length > 0 && filteredFigures.length === 0 ? `<div class="muted">No figures match "${esc(figureFilter)}".</div>` : ""}
+                  ${filteredFigures.map(({ fig, key }) => {
+                    const checked = selectedFigureIds.has(key);
+                    return `
+                      <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:center;">
+                        <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} />
+                        <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
+                      </label>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+            </details>
           </section>
 
           <section class="card" style="display:flex;flex-direction:column;gap:10px;">
@@ -989,9 +1007,15 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       });
     }
 
-    containerEl.querySelector("#ext-scan")?.addEventListener("click", async () => {
-      pdfPath = containerEl.querySelector("#ext-pdf-path").value.trim();
-      const confidenceOverride = parseFloat(containerEl.querySelector("#ext-conf").value);
+    containerEl.querySelector("#ext-select-figures-details")?.addEventListener("toggle", async (e) => {
+      selectFiguresOpen = Boolean(e.currentTarget.open);
+      if (!selectFiguresOpen || busy) return;
+      pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
+      if (!pdfPath) return;
+      const alreadyLoaded = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+      if (alreadyLoaded) return;
+
+      const confidenceOverride = parseFloat(containerEl.querySelector("#ext-conf")?.value);
       if (Number.isFinite(confidenceOverride)) confidence = confidenceOverride;
       const reqId = ++ingestReqId;
       busy = true;
@@ -1022,6 +1046,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
 
     containerEl.querySelector("#ext-run")?.addEventListener("click", async () => {
       pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
+      const confVal = parseFloat(containerEl.querySelector("#ext-conf")?.value);
+      if (Number.isFinite(confVal)) confidence = confVal;
       outputDir = containerEl.querySelector("#ext-out-dir").value.trim();
       format = containerEl.querySelector("#ext-format").value;
       dpi = parseInt(containerEl.querySelector("#ext-dpi").value, 10) || 220;
@@ -1059,6 +1085,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
           outputDirectory: outputDir || undefined,
           format,
           dpi,
+          confidenceThreshold: Number.isFinite(confidence) ? confidence : undefined,
           includeCaption,
           obfuscateAllLabels: maskMode === "all",
           obfuscateLabelPatterns: maskMode === "pattern" ? maskPattern : undefined,

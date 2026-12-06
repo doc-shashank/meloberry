@@ -544,7 +544,18 @@ public interface ILayoutEditorPageBuilder
         string initialComponent,
         HostMetadata toolMetadata,
         string? csrfToken = null,
-        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http);
+        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http,
+        string? appTheme = null);
+}
+
+public interface IDraftCanvasPageBuilder
+{
+    string BuildHtml(
+        WorkspaceDraft draft,
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        string? activeComponentId,
+        string? activeQuestionSpecId,
+        string? appTheme = null);
 }
 public interface ISpecIconProvider { IReadOnlyDictionary<string, string> GetIcons(IEnumerable<string>? topics = null); }
 

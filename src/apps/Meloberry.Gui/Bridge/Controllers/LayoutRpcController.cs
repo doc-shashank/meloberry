@@ -90,8 +90,9 @@ public sealed class LayoutRpcController(
                 var targetComponent = RpcParams.GetString(parameters, "targetComponent")
                     ?? RpcParams.GetString(parameters, "target")
                     ?? "text";
+                var appTheme = RpcParams.GetString(parameters, "appTheme");
                 return RpcParams.Box(await getLayoutEditorHtmlHandler.HandleAsync(
-                    new GetLayoutEditorHtmlQuery(targetComponent, LayoutEditorTransportMode.HostBridge),
+                    new GetLayoutEditorHtmlQuery(targetComponent, LayoutEditorTransportMode.HostBridge, appTheme),
                     cancellationToken));
             }
 

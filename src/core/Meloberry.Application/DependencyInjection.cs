@@ -48,6 +48,7 @@ public static class DependencyInjection
         typeof(OpenViewerTargetHandler),
         typeof(CloseViewerTargetHandler),
         typeof(GetDraftHandler),
+        typeof(GetDraftCanvasHtmlHandler),
         typeof(ReplaceDraftHandler),
         typeof(MutateDraftHandler),
         typeof(BatchDraftMutationsHandler),
