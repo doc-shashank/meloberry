@@ -7,6 +7,7 @@ namespace Meloberry.Gui.Bridge.Controllers;
 
 public sealed class DraftRpcController(
     GetDraftHandler getDraftHandler,
+    GetDraftCanvasHtmlHandler getDraftCanvasHtmlHandler,
     MutateDraftHandler mutateDraftHandler,
     CheckDraftReadinessHandler checkDraftReadinessHandler,
     FinalizeDraftHandler finalizeDraftHandler,
@@ -18,6 +19,7 @@ public sealed class DraftRpcController(
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
         "draft.get",
+        "draft.canvas.html",
         "draft.mutate",
         "draft.readiness",
         "draft.finalize",
@@ -34,6 +36,15 @@ public sealed class DraftRpcController(
             case "draft.get":
                 return RpcParams.Box(await getDraftHandler.HandleAsync(
                     new GetDraftQuery(RpcParams.GetString(parameters, "workspacePath")),
+                    cancellationToken));
+
+            case "draft.canvas.html":
+                return RpcParams.Box(await getDraftCanvasHtmlHandler.HandleAsync(
+                    new GetDraftCanvasHtmlQuery(
+                        WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
+                        ComponentId: RpcParams.GetString(parameters, "componentId"),
+                        QuestionSpecId: RpcParams.GetString(parameters, "questionSpecId"),
+                        AppTheme: RpcParams.GetString(parameters, "appTheme")),
                     cancellationToken));
 
             case "draft.mutate":

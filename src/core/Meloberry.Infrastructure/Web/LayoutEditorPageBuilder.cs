@@ -9,25 +9,44 @@ namespace Meloberry.Infrastructure.Web;
 /// and Desktop Studio (<see cref="LayoutEditorTransportMode.HostBridge"/>).
 /// Reuses <see cref="WebAppSharedStyles"/> so previewed cards match <c>mby build</c> 1:1.
 /// </summary>
-public sealed class LayoutEditorPageBuilder : ILayoutEditorPageBuilder
+public sealed class LayoutEditorPageBuilder(ISpecIconProvider? specIconProvider = null) : ILayoutEditorPageBuilder
 {
+    private readonly ISpecIconProvider _specIconProvider = specIconProvider ?? new EmbeddedSpecIconProvider();
+
     public string BuildHtml(
         string initialComponent,
         HostMetadata toolMetadata,
         string? csrfToken = null,
-        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http)
+        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http,
+        string? appTheme = null)
     {
         var encodedInitial = JsonSerializer.Serialize(initialComponent);
         var encodedCsrf = JsonSerializer.Serialize(csrfToken ?? string.Empty);
         var encodedTransport = JsonSerializer.Serialize(transportMode == LayoutEditorTransportMode.HostBridge ? "bridge" : "http");
+        var encodedSpecIcons = JsonSerializer.Serialize(_specIconProvider.GetIcons());
+        var resolvedAppTheme = string.IsNullOrWhiteSpace(appTheme) ? "berry" : appTheme.Trim().ToLowerInvariant();
+        if (resolvedAppTheme is not ("berry" or "light" or "dark" or "paper")) resolvedAppTheme = "berry";
         var encodedTitleVersion = WebUtility.HtmlEncode($"{toolMetadata.ExecutableName} v{toolMetadata.Version}");
         var titleBrandHtml = transportMode == LayoutEditorTransportMode.Http
             ? """<span class="ed-title">Meloberry Layout Editor</span>"""
             : string.Empty;
+        var themeControlHtml = transportMode == LayoutEditorTransportMode.Http
+            ? """
+        <div class="ed-inline-ctrl">
+          <span>Theme:</span>
+          <div id="themeSeg" class="ed-seg-group" role="group" aria-label="Theme mode">
+            <button type="button" class="ed-seg-btn" data-theme-val="berry">Berry</button>
+            <button type="button" class="ed-seg-btn" data-theme-val="light">Light</button>
+            <button type="button" class="ed-seg-btn" data-theme-val="dark">Dark</button>
+            <button type="button" class="ed-seg-btn" data-theme-val="paper">Paper</button>
+          </div>
+        </div>
+"""
+            : string.Empty;
 
         return $$"""
 <!DOCTYPE html>
-<html lang="en" data-theme="berry">
+<html lang="en" data-app-theme="{{resolvedAppTheme}}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -63,11 +82,12 @@ html, body { height: 100%; overflow: hidden; }
 .ed-spec-search:focus { border-color: var(--accent); }
 .ed-spec-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 8px; }
 .ed-spec-group-lbl { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 4px 8px 2px; }
-.ed-spec-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 12.5px; font-weight: 650; text-align: left; cursor: pointer; }
+.ed-spec-item { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 12.5px; font-weight: 650; text-align: left; cursor: pointer; }
 .ed-spec-item:hover, .ed-spec-item.focused { background: var(--bg); border-color: var(--border); }
 .ed-spec-item.active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
-.ed-spec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--callout-pearl); flex-shrink: 0; }
-.ed-spec-item.active .ed-spec-dot { background: #ffffff; }
+.ed-spec-icon { width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.85; }
+.ed-spec-icon svg { width: 15px; height: 15px; display: block; }
+.ed-spec-item.active .ed-spec-icon { opacity: 1; }
 
 /* Full-Bleed Canvas Stage */
 .ed-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); position: relative; }
@@ -91,7 +111,13 @@ html, body { height: 100%; overflow: hidden; }
 .ed-hover-tag { position: fixed; z-index: 65; pointer-events: none; padding: 3px 9px; border-radius: 6px; background: var(--accent); color: #ffffff; font-size: 11px; font-weight: 800; letter-spacing: 0.02em; box-shadow: 0 4px 12px rgba(15, 10, 20, 0.22); white-space: nowrap; }
 
 /* Anchored Floating Popover Card */
-.ed-popover { position: fixed; z-index: 75; width: 320px; max-width: calc(100vw - 24px); max-height: min(76vh, 540px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 50px rgba(15, 10, 20, 0.26); overflow: hidden; }
+.ed-popover { position: fixed; z-index: 75; width: 320px; max-width: calc(100vw - 24px); max-height: min(76vh, 540px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 50px rgba(15, 10, 20, 0.26); overflow: hidden; transition: width 120ms ease; }
+.ed-popover--landscape { width: min(560px, calc(100vw - 24px)); max-height: min(44vh, 340px); }
+.ed-popover--landscape .ed-pop-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; align-items: start; }
+.ed-popover--landscape .ed-pop-group-sep { grid-column: 1 / -1; }
+.ed-popover--vertical { width: 320px; max-height: min(76vh, 540px); }
+.ed-pop-group-sep { height: 1px; background: var(--border); opacity: 0.7; margin: 2px 0; }
+.ed-shared-badge { font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 5px; }
 .ed-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg); }
 .ed-pop-title { font-size: 13px; font-weight: 800; color: var(--text); }
 .ed-pop-close { width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -126,6 +152,7 @@ html, body { height: 100%; overflow: hidden; }
         {{titleBrandHtml}}
         <div class="ed-spec-picker">
           <button id="specPickerBtn" type="button" class="ed-spec-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span id="specPickerIcon" class="ed-spec-icon" aria-hidden="true"></span>
             <span id="specPickerCat" class="ed-spec-picker-cat">Article</span>
             <span id="specPickerLabel">Text</span>
             <span aria-hidden="true">▾</span>
@@ -146,15 +173,7 @@ html, body { height: 100%; overflow: hidden; }
             <button type="button" class="ed-seg-btn" data-mode="interact" title="Interact with card widgets normally">Interact ▶</button>
           </div>
         </div>
-        <div class="ed-inline-ctrl">
-          <span>Theme:</span>
-          <div id="themeSeg" class="ed-seg-group" role="group" aria-label="Theme mode">
-            <button type="button" class="ed-seg-btn" data-theme-val="berry">Berry</button>
-            <button type="button" class="ed-seg-btn" data-theme-val="light">Light</button>
-            <button type="button" class="ed-seg-btn" data-theme-val="dark">Dark</button>
-            <button type="button" class="ed-seg-btn" data-theme-val="paper">Paper</button>
-          </div>
-        </div>
+{{themeControlHtml}}
         <div class="ed-inline-ctrl">
           <span>Slide:</span>
           <input id="globalSlideRange" class="ed-speed-range" type="range" min="100" max="1200" step="1" value="380" aria-label="Slide transition duration slider" />
@@ -171,13 +190,13 @@ html, body { height: 100%; overflow: hidden; }
     <main id="edStage" class="ed-stage ed-mode-edit">
       <div class="ed-stage-bar">
         <div class="ed-stage-left">
-          <span id="stageBreadcrumb" class="ed-breadcrumb">Text</span>
-          <span id="stageHint" class="ed-breadcrumb-hint">Hover &amp; click any element on the card to edit its style</span>
+          <span id="stageBreadcrumb" class="ed-breadcrumb"></span>
+          <span id="stageHint" class="ed-breadcrumb-hint">Click any element to style (Alt+Click to interact)</span>
           <div id="imageScopeHost"></div>
         </div>
         <div class="ed-stage-right">
           <div id="stageQuickActions"></div>
-          <span id="saveStatus" class="ed-status">Loaded persistent storage.</span>
+          <span id="saveStatus" class="ed-status"></span>
         </div>
       </div>
       <div id="previewScroll" class="ed-preview-scroll">
@@ -214,6 +233,7 @@ html, body { height: 100%; overflow: hidden; }
     const INITIAL_COMPONENT = {{encodedInitial}};
     const EDITOR_CSRF_TOKEN = {{encodedCsrf}};
     const TRANSPORT_MODE = {{encodedTransport}};
+    const SPEC_ICONS = {{encodedSpecIcons}};
     let _bridgeSeq = 0;
     const _bridgePending = new Map();
     if (TRANSPORT_MODE === 'bridge') {
@@ -228,6 +248,13 @@ html, body { height: 100%; overflow: hidden; }
           clearTimeout(entry.timer);
           if (msg.error) entry.reject(new Error(msg.error));
           else entry.resolve(msg.result);
+        } else if (msg.type === 'mby-host-theme' && typeof msg.theme === 'string') {
+          const valid = ['berry', 'light', 'dark', 'paper'].includes(msg.theme) ? msg.theme : 'berry';
+          document.documentElement.setAttribute('data-app-theme', valid);
+          if (TRANSPORT_MODE === 'bridge') {
+            previewStageEl.setAttribute('data-theme', valid);
+            renderPreview();
+          }
         } else if (msg.type === 'mby-layout-cmd' && msg.action === 'saveAndNotify' && typeof msg.id === 'number') {
           const res = await saveAllLayouts();
           window.parent.postMessage({ type: 'mby-layout-cmd-res', id: msg.id, ok: res.ok, error: res.error || null }, '*');
@@ -357,7 +384,7 @@ html, body { height: 100%; overflow: hidden; }
         { key: 'figureBgColor', label: 'Figure Background', unit: '' },
         { key: 'figcaptionFontSizePx', label: 'Caption Font Size', unit: 'px' },
         { key: 'figcaptionColor', label: 'Caption Color', unit: '' },
-        { key: 'contentAlign', label: 'Media Alignment', unit: '' }
+        { key: 'mediaAlign', label: 'Media Alignment', unit: '' }
       ]},
       'callout-box': { label: 'Callout Box', fields: [
         { key: 'calloutPaddingPx', label: 'Padding', unit: 'px' },
@@ -372,6 +399,7 @@ html, body { height: 100%; overflow: hidden; }
         { key: 'calloutHeaderFontSizePx', label: 'Header Font Size', unit: 'px' },
         { key: 'calloutHeaderWeight', label: 'Header Weight', unit: '' },
         { key: 'calloutHeaderTransform', label: 'Header Casing', unit: '' },
+        { key: 'calloutHeaderColor', label: 'Header Color', unit: '' },
         { key: 'calloutPearlColor', label: 'Pearl Accent', unit: '' },
         { key: 'calloutClinicalColor', label: 'Clinical Accent', unit: '' },
         { key: 'calloutWarningColor', label: 'Warning Accent', unit: '' }
@@ -384,7 +412,7 @@ html, body { height: 100%; overflow: hidden; }
       'table-header': { label: 'Table Header', fields: [
         { key: 'tableHeaderBgColor', label: 'Header Background', unit: '' },
         { key: 'tableHeaderTextColor', label: 'Header Text', unit: '' },
-        { key: 'tableCellPaddingPx', label: 'Cell Padding', unit: 'px' },
+        { key: 'tableHeaderPaddingPx', label: 'Header Padding', unit: 'px' },
         { key: 'tableBorderColor', label: 'Border Color', unit: '' }
       ]},
       'table-hideable': { label: 'Hideable Column', fields: [
@@ -584,26 +612,37 @@ html, body { height: 100%; overflow: hidden; }
       ]}
     };
 
-    const SAMPLE_DIAGRAM_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260"><rect width="640" height="260" rx="18" fill="#fce8ef"/>' +
-      '<rect x="34" y="65" width="160" height="130" rx="14" fill="#ffffff" stroke="#b8295b" stroke-width="3"/>' +
-      '<text x="114" y="122" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" fill="#1f1722" text-anchor="middle">Domain</text>' +
-      '<text x="114" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="#6c5b70" text-anchor="middle">LayoutBounds</text>' +
-      '<path d="M194 130 H238" stroke="#b8295b" stroke-width="4"/><polygon points="234,122 250,130 234,138" fill="#b8295b"/>' +
-      '<rect x="250" y="65" width="150" height="130" rx="14" fill="#b8295b"/>' +
-      '<text x="325" y="122" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">mby CLI</text>' +
-      '<text x="325" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="#fce8ef" text-anchor="middle">Layout Editor</text>' +
-      '<path d="M400 130 H444" stroke="#b8295b" stroke-width="4"/><polygon points="440,122 456,130 440,138" fill="#b8295b"/>' +
-      '<rect x="456" y="65" width="150" height="130" rx="14" fill="#ffffff" stroke="#b8295b" stroke-width="3"/>' +
-      '<text x="531" y="122" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" fill="#1f1722" text-anchor="middle">WebApp</text>' +
-      '<text x="531" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="#6c5b70" text-anchor="middle">Sliding HTML</text></svg>');
+    function getSampleDiagramSvg() {
+      const theme = previewStageEl?.getAttribute('data-theme') || document.documentElement.getAttribute('data-app-theme') || 'berry';
+      const palettes = {
+        berry: { bg: '#fce8ef', box: '#ffffff', stroke: '#b8295b', text: '#1f1722', muted: '#6c5b70', midBg: '#b8295b', midText: '#ffffff', midMuted: '#fce8ef' },
+        light: { bg: '#e8f0fe', box: '#ffffff', stroke: '#2563eb', text: '#0f172a', muted: '#475569', midBg: '#2563eb', midText: '#ffffff', midMuted: '#dbeafe' },
+        dark:  { bg: '#1e2433', box: '#141824', stroke: '#f43f5e', text: '#f1f5f9', muted: '#94a3b8', midBg: '#f43f5e', midText: '#ffffff', midMuted: '#ffe4e6' },
+        paper: { bg: '#efe7d6', box: '#fffdf8', stroke: '#9a3412', text: '#2c241b', muted: '#6f6254', midBg: '#9a3412', midText: '#fffdf8', midMuted: '#ffedd5' }
+      };
+      const p = palettes[theme] || palettes.berry;
+      return 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260"><rect width="640" height="260" rx="18" fill="${p.bg}"/>` +
+        `<rect x="34" y="65" width="160" height="130" rx="14" fill="${p.box}" stroke="${p.stroke}" stroke-width="3"/>` +
+        `<text x="114" y="122" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" fill="${p.text}" text-anchor="middle">Glomerulus</text>` +
+        `<text x="114" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="${p.muted}" text-anchor="middle">Ultrafiltration</text>` +
+        `<path d="M194 130 H238" stroke="${p.stroke}" stroke-width="4"/><polygon points="234,122 250,130 234,138" fill="${p.stroke}"/>` +
+        `<rect x="250" y="65" width="150" height="130" rx="14" fill="${p.midBg}"/>` +
+        `<text x="325" y="122" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" fill="${p.midText}" text-anchor="middle">Loop of Henle</text>` +
+        `<text x="325" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="${p.midMuted}" text-anchor="middle">Medullary Gradient</text>` +
+        `<path d="M400 130 H444" stroke="${p.stroke}" stroke-width="4"/><polygon points="440,122 456,130 440,138" fill="${p.stroke}"/>` +
+        `<rect x="456" y="65" width="150" height="130" rx="14" fill="${p.box}" stroke="${p.stroke}" stroke-width="3"/>` +
+        `<text x="531" y="122" font-family="Segoe UI,sans-serif" font-size="17" font-weight="700" fill="${p.text}" text-anchor="middle">Collecting Duct</text>` +
+        `<text x="531" y="148" font-family="Segoe UI,sans-serif" font-size="13" fill="${p.muted}" text-anchor="middle">ADH Water Control</text></svg>`
+      );
+    }
 
     let activeComponentId = COMPONENTS.some(c => c.id === INITIAL_COMPONENT) ? INITIAL_COMPONENT : 'text';
     let editorMode = 'edit';
     let imageScope = 'all', showPreviewExplanation = false;
     let previewMcqSelected = new Set([1]), previewMcqChecked = false, previewFcFlipped = false, previewFcRating = 'known';
     let previewArSelected = 1, previewSpotIdx = 0, previewSpotNoError = false, previewTableHidden = true;
-    let previewMechOrder = ['Step 1: Stimulus binds receptor', 'Step 2: Second messenger cascade'], previewRelabelRevealed = new Set();
+    let previewMechOrder = ['Renin cleaves Angiotensinogen to Angiotensin I', 'Angiotensin II stimulates Aldosterone release'], previewRelabelRevealed = new Set();
     let previewDiagramIdx = 0, previewRevealUnlocked = 1, previewClassifyBucket = 0, previewMatchSelected = 0, previewCasePart = 0;
     let triggerPreviewFlashcardFlip = () => {}, cancelPreviewFlashcardFlip = () => {}, previewRenderToken = 0;
     let testSlideTimer = null, isDirty = false, isBusy = false, zoomScale = 1;
@@ -662,7 +701,15 @@ html, body { height: 100%; overflow: hidden; }
         try { window.parent.postMessage({ type: 'mby-layout-dirty', dirty: isDirty }, '*'); } catch {}
       }
     }
-    const setStatus = (text, cls) => { saveStatusEl.textContent = text; saveStatusEl.className = 'ed-status' + (cls ? ' ' + cls : ''); };
+    let _statusTimer = null;
+    const setStatus = (text, cls) => {
+      if (_statusTimer) { clearTimeout(_statusTimer); _statusTimer = null; }
+      saveStatusEl.textContent = text || '';
+      saveStatusEl.className = 'ed-status' + (cls ? ' ' + cls : '');
+      if (text && cls !== 'err') {
+        _statusTimer = setTimeout(() => { saveStatusEl.textContent = ''; saveStatusEl.className = 'ed-status'; }, 3500);
+      }
+    };
     const setBusy = flag => { isBusy = flag; saveAllBtn.disabled = flag; resetCompBtn.disabled = flag; };
     const getActiveComponent = () => COMPONENTS.find(c => c.id === activeComponentId) || COMPONENTS[0];
     const resolveTargetProfiles = comp => comp.id === 'image' ? (imageScope === 'all' ? ['article', 'mcq', 'flashcard'] : [imageScope]) : [comp.profile];
@@ -683,8 +730,11 @@ html, body { height: 100%; overflow: hidden; }
       return firstPresent ?? fallback;
     }
     function syncGlobalControlsUi() {
-      const theme = resolveDeckGlobalValue('themeMode', 'berry'), slideMs = resolveDeckGlobalValue('slideTransitionMs', '380');
-      document.documentElement.setAttribute('data-theme', theme);
+      const theme = TRANSPORT_MODE === 'bridge'
+        ? (document.documentElement.getAttribute('data-app-theme') || 'berry')
+        : resolveDeckGlobalValue('themeMode', 'berry');
+      const slideMs = resolveDeckGlobalValue('slideTransitionMs', '380');
+      previewStageEl.setAttribute('data-theme', theme);
       document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('active', b.dataset.themeVal === theme));
       globalSlideRange.value = slideMs; globalSlideNum.value = slideMs; globalSlideVal.textContent = 'ms';
       document.documentElement.style.setProperty('--slide-ms', slideMs + 'ms');
@@ -702,8 +752,13 @@ html, body { height: 100%; overflow: hidden; }
     }
 
     // Spec Picker Dropdown
+    const specPickerIcon = $('specPickerIcon');
+    function getSpecIconSvg(compId) {
+      return SPEC_ICONS[compId] || SPEC_ICONS[compId.replace(/-/g, '_')] || '';
+    }
     function updateSpecPickerButton() {
       const comp = getActiveComponent();
+      if (specPickerIcon) specPickerIcon.innerHTML = getSpecIconSvg(comp.id);
       specPickerCat.textContent = comp.group === 'article' ? 'Article' : 'Quiz';
       specPickerLabel.textContent = comp.label;
     }
@@ -726,10 +781,10 @@ html, body { height: 100%; overflow: hidden; }
           btn.setAttribute('role', 'option');
           btn.setAttribute('aria-selected', String(isActive));
           btn.dataset.compId = comp.id;
+          const iconSpan = mk('span', 'ed-spec-icon');
+          iconSpan.innerHTML = getSpecIconSvg(comp.id);
+          btn.appendChild(iconSpan);
           btn.appendChild(mk('span', null, comp.label));
-          if (hasProfileChanges(comp.profile) || hasProfileNonDefault(comp.profile)) {
-            btn.appendChild(mk('span', 'ed-spec-dot'));
-          }
           btn.addEventListener('click', () => {
             selectComponent(comp.id);
             closeSpecPicker();
@@ -794,8 +849,8 @@ html, body { height: 100%; overflow: hidden; }
       document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === editorMode));
       edStageEl.classList.toggle('ed-mode-edit', editorMode === 'edit');
       stageHintEl.textContent = editorMode === 'edit'
-        ? 'Hover & click any element on the card to edit its style (Alt+Click to interact)'
-        : 'Interact mode — click widgets normally to test behavior';
+        ? 'Click any element to style (Alt+Click to interact)'
+        : 'Interact mode — click widgets normally';
       if (editorMode !== 'edit') { clearHoverVisual(); closePopover(); }
     }));
 
@@ -807,7 +862,29 @@ html, body { height: 100%; overflow: hidden; }
       }
       hoverTagEl.classList.add('hidden');
     }
+    let _zoneResizeObserver = null;
+    function scheduleRepositionPopover() {
+      requestAnimationFrame(() => {
+        if (activeZoneEl && !popEl.classList.contains('hidden')) {
+          positionPopover(activeZoneEl.getBoundingClientRect());
+        }
+      });
+    }
+    function detachZoneObserver() {
+      if (_zoneResizeObserver) { try { _zoneResizeObserver.disconnect(); } catch {} _zoneResizeObserver = null; }
+    }
+    function attachZoneObserver(el) {
+      detachZoneObserver();
+      if (typeof ResizeObserver !== 'undefined' && el) {
+        _zoneResizeObserver = new ResizeObserver(() => scheduleRepositionPopover());
+        _zoneResizeObserver.observe(el);
+      }
+    }
+    $('previewScroll')?.addEventListener('scroll', scheduleRepositionPopover, { passive: true });
+    window.addEventListener('resize', scheduleRepositionPopover, { passive: true });
+
     function closePopover() {
+      detachZoneObserver();
       popEl.classList.add('hidden');
       if (activeZoneEl) { activeZoneEl.classList.remove('ed-zone-selected'); activeZoneEl = null; }
       activeZoneId = null;
@@ -816,9 +893,8 @@ html, body { height: 100%; overflow: hidden; }
     popCloseBtn.addEventListener('click', closePopover);
 
     function updateBreadcrumb() {
-      const comp = getActiveComponent();
       const zoneDef = activeZoneId ? ZONE_DEFS[activeZoneId] : null;
-      stageBreadcrumbEl.textContent = zoneDef ? (comp.label + ' › ' + zoneDef.label) : comp.label;
+      stageBreadcrumbEl.textContent = zoneDef ? zoneDef.label : '';
     }
 
     function resolveZoneFromPoint(target, clientX, clientY) {
@@ -843,23 +919,43 @@ html, body { height: 100%; overflow: hidden; }
       const primaryProfile = resolveTargetProfiles(comp)[0];
       const specs = specsByProfile[primaryProfile] || {};
       let fields = def.fields.filter(f => !!specs[f.key]);
-      if (comp.id === 'image' && imageScope === 'all') {
-        fields = fields.filter(f => f.key === 'imageMaxHeightPx');
+      if (comp.id === 'image' && imageScope === 'all' && zoneId === 'media-figure') {
+        fields = fields.filter(f => f.key === 'imageMaxHeightPx' || f.key === 'mediaAlign');
       }
       return fields;
     }
 
     function positionPopover(anchorRect) {
       popEl.classList.remove('hidden');
-      const pw = popEl.offsetWidth || 320;
-      const ph = Math.min(popEl.offsetHeight || 360, window.innerHeight - 24);
-      const margin = 12;
-      let left = anchorRect.right + margin;
-      if (left + pw > window.innerWidth - margin) left = anchorRect.left - pw - margin;
-      if (left < margin) left = Math.max(margin, Math.min(anchorRect.left, window.innerWidth - pw - margin));
-      let top = anchorRect.top;
-      if (top + ph > window.innerHeight - margin) top = window.innerHeight - ph - margin;
-      if (top < 64) top = 64;
+      const vw = window.innerWidth, vh = window.innerHeight, margin = 12, topMin = 60;
+      const spaceRight = vw - anchorRect.right - margin;
+      const spaceLeft = anchorRect.left - margin;
+      const spaceBottom = vh - anchorRect.bottom - margin;
+      const spaceTop = anchorRect.top - topMin - margin;
+
+      const preferLandscape = (spaceRight < 330 && spaceLeft < 330) && (spaceBottom >= 180 || spaceTop >= 180);
+      popEl.classList.toggle('ed-popover--landscape', preferLandscape);
+      popEl.classList.toggle('ed-popover--vertical', !preferLandscape);
+
+      const pw = popEl.offsetWidth || (preferLandscape ? 540 : 320);
+      const ph = Math.min(popEl.offsetHeight || 340, vh - topMin - margin);
+
+      let left, top;
+      if (!preferLandscape && spaceRight >= pw) {
+        left = anchorRect.right + margin;
+        top = Math.max(topMin, Math.min(anchorRect.top, vh - ph - margin));
+      } else if (!preferLandscape && spaceLeft >= pw) {
+        left = anchorRect.left - pw - margin;
+        top = Math.max(topMin, Math.min(anchorRect.top, vh - ph - margin));
+      } else if (spaceBottom >= ph || spaceBottom >= spaceTop) {
+        left = Math.max(margin, Math.min(anchorRect.left + (anchorRect.width - pw) / 2, vw - pw - margin));
+        top = Math.min(anchorRect.bottom + margin, vh - ph - margin);
+      } else {
+        left = Math.max(margin, Math.min(anchorRect.left + (anchorRect.width - pw) / 2, vw - pw - margin));
+        top = Math.max(topMin, anchorRect.top - ph - margin);
+      }
+      top = Math.max(topMin, Math.min(top, vh - ph - margin));
+      left = Math.max(margin, Math.min(left, vw - pw - margin));
       popEl.style.left = Math.round(left) + 'px';
       popEl.style.top = Math.round(top) + 'px';
     }
@@ -871,9 +967,19 @@ html, body { height: 100%; overflow: hidden; }
       activeZoneId = zoneId;
       activeZoneEl = el;
       activeZoneEl.classList.add('ed-zone-selected');
+      attachZoneObserver(el);
       updateBreadcrumb();
       renderPopoverFields(zoneId, fields);
       positionPopover(el.getBoundingClientRect());
+    }
+
+    const SHARED_CARD_KEYS = new Set(['cardMaxWidthPx', 'cardPaddingPx', 'cardBorderRadiusPx', 'cardBorderWidthPx', 'cardBgColor', 'cardBorderColor', 'cardShadow', 'contentAlign', 'bodyFontSizePx', 'bodyFontFamily', 'bodyLineHeight', 'bodyTextColor', 'promptFontSizePx', 'promptFontFamily', 'promptFontWeight', 'promptLineHeight', 'promptTextColor']);
+    function getFieldControlCategory(spec) {
+      if (!spec) return 1;
+      if (spec.valueType === 'color') return 2;
+      if (spec.valueType === 'boolean' || spec.valueType === 'enum') return 1;
+      const [min, max] = (spec.allowedBounds || '0..100').split('..').map(Number);
+      return (max - min > 4) ? 0 : 1;
     }
 
     function renderPopoverFields(zoneId, fields) {
@@ -885,13 +991,28 @@ html, body { height: 100%; overflow: hidden; }
       popScopeEl.textContent = comp.id === 'image' ? ('scope: ' + imageScope) : ('profile: ' + primaryProfile);
       popBodyEl.innerHTML = '';
 
-      fields.forEach(field => {
+      const sortedFields = [...fields].sort((a, b) =>
+        getFieldControlCategory(specsByProfile[primaryProfile]?.[a.key]) -
+        getFieldControlCategory(specsByProfile[primaryProfile]?.[b.key])
+      );
+      let prevCat = null;
+
+      sortedFields.forEach(field => {
         const spec = specsByProfile[primaryProfile]?.[field.key];
         if (!spec) return;
+        const cat = getFieldControlCategory(spec);
+        if (prevCat !== null && cat !== prevCat) {
+          popBodyEl.appendChild(mk('div', 'ed-pop-group-sep'));
+        }
+        prevCat = cat;
         const currentVal = String(getFieldValue(comp, field.key) ?? spec.defaultValue);
         const valReadout = mk('span', 'ed-pop-val', currentVal + (field.unit ? ' ' + field.unit : ''));
+        const labelEl = mk('span', 'ed-pop-label', field.label);
+        if (SHARED_CARD_KEYS.has(field.key) && zoneId !== 'card-frame') {
+          labelEl.appendChild(mk('span', 'ed-shared-badge', 'Shared'));
+        }
         const row = mk('div', 'ed-pop-field', null, [
-          mk('div', 'ed-pop-field-top', null, [mk('span', 'ed-pop-label', field.label), valReadout])
+          mk('div', 'ed-pop-field-top', null, [labelEl, valReadout])
         ]);
 
         const applyChange = newVal => {
@@ -899,6 +1020,7 @@ html, body { height: 100%; overflow: hidden; }
           valReadout.textContent = newVal + (field.unit ? ' ' + field.unit : '');
           applyLivePreviewVars();
           if (field.key === 'defaultTextPosition' || field.key === 'flipDurationMs') rerenderPreviewPreservingZone();
+          scheduleRepositionPopover();
         };
 
         if (spec.valueType === 'boolean') {
@@ -998,7 +1120,7 @@ html, body { height: 100%; overflow: hidden; }
       renderPreview();
       if (prevZoneId) {
         const reEl = previewStageEl.querySelector('[data-edit-zone="' + prevZoneId + '"]');
-        if (reEl) { activeZoneEl = reEl; activeZoneEl.classList.add('ed-zone-selected'); }
+        if (reEl) { activeZoneEl = reEl; activeZoneEl.classList.add('ed-zone-selected'); attachZoneObserver(reEl); scheduleRepositionPopover(); }
       }
     }
 
@@ -1007,7 +1129,7 @@ html, body { height: 100%; overflow: hidden; }
       const vals = valuesByProfile[resolveTargetProfiles(comp)[0]] || {};
       const cardEl = previewStageEl.querySelector('.mby-card, .mby-flashcard-scene');
       if (cardEl) applySlideLayoutVars(cardEl, vals);
-      if (comp.id === 'link') applyLinkRootLayoutVars(vals);
+      if (comp.id === 'link') applyLinkRootLayoutVars(vals, previewStageEl);
     }
 
     previewStageEl.addEventListener('pointermove', e => {
@@ -1040,7 +1162,7 @@ html, body { height: 100%; overflow: hidden; }
       if (!specPickerMenu.classList.contains('hidden') && !specPickerMenu.contains(e.target) && !specPickerBtn.contains(e.target)) {
         closeSpecPicker();
       }
-      if (!popEl.classList.contains('hidden') && !popEl.contains(e.target) && !previewStageEl.contains(e.target)) {
+      if (!popEl.classList.contains('hidden') && !popEl.contains(e.target) && !e.target.closest('.mby-card, .mby-flashcard-scene')) {
         closePopover();
       }
     });
@@ -1053,7 +1175,7 @@ html, body { height: 100%; overflow: hidden; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (!isBusy) saveAllBtn.click(); }
     });
 
-    const createDiagramNode = () => createZoomableImageNode(SAMPLE_DIAGRAM_SVG, openEditorZoomLightbox, null, 'Sample diagram');
+    const createDiagramNode = () => createZoomableImageNode(getSampleDiagramSvg(), openEditorZoomLightbox, null, 'Sample diagram');
     function tagZone(el, zoneId) { if (el) el.dataset.editZone = zoneId; return el; }
 
     function renderStageHeader(comp) {
@@ -1071,7 +1193,7 @@ html, body { height: 100%; overflow: hidden; }
         const flipBtn = mk('button', 'ed-mini-btn', previewFcFlipped ? 'Show Front ↻' : 'Flip to Back ↻');
         flipBtn.type = 'button'; flipBtn.addEventListener('click', () => triggerPreviewFlashcardFlip());
         stageQuickActionsEl.appendChild(flipBtn);
-      } else if (comp.group === 'quiz') {
+      } else if (comp.group === 'quiz' && comp.id !== 'mcq') {
         const expBtn = mk('button', 'ed-mini-btn' + (showPreviewExplanation ? ' active' : ''), showPreviewExplanation ? 'Hide Explanation' : 'Show Explanation');
         expBtn.type = 'button';
         expBtn.addEventListener('click', () => { showPreviewExplanation = !showPreviewExplanation; renderPreview(); });
@@ -1082,10 +1204,10 @@ html, body { height: 100%; overflow: hidden; }
     function appendGradedFooter(body, checkBtn, extraNodes) {
       const row = tagZone(mk('div', 'mby-action-row', null, [checkBtn, ...(extraNodes || [])]), 'action-bar');
       body.appendChild(row);
-      if (showPreviewExplanation) {
+      if (activeComponentId === 'mcq' || showPreviewExplanation) {
         const exp = tagZone(mk('div', 'mby-explanation-box', null, [
           mk('div', 'mby-explanation-title', 'Explanation'),
-          mk('div', null, 'Sample explanation box demonstrating explanationFontSizePx and explanationAccentColor.')
+          mk('div', null, 'The proximal convoluted tubule (PCT) reabsorbs approximately 65% of filtered sodium and water iso-osmotically via Na+/H+ exchange and Na+/glucose cotransport.')
         ]), 'explanation-box');
         body.appendChild(exp);
       }
@@ -1153,29 +1275,29 @@ html, body { height: 100%; overflow: hidden; }
       if (comp.id === 'text') {
         const stack = mk('div', 'mby-article-blocks');
         const intro = mk('div');
-        intro.appendChild(tagZone(mk('h2', null, 'Clean Architecture Overview'), 'heading'));
+        intro.appendChild(tagZone(mk('h2', null, 'Cardiac Conduction System'), 'heading'));
         const p1 = tagZone(mk('p'), 'body-text');
-        p1.append('Inline code pills like ');
-        p1.appendChild(tagZone(mk('code', null, 'mby build'), 'inline-code'));
-        p1.append(' stay crisp while fenced blocks keep syntax alignment left-anchored across themes.');
+        p1.append('Electrical impulses originate at the ');
+        p1.appendChild(tagZone(mk('code', null, 'SA Node'), 'inline-code'));
+        p1.append(' and propagate through the atrioventricular junction to coordinate ventricular systole.');
         intro.appendChild(p1);
-        const pre = tagZone(mk('pre', null, null, [mk('code', null, 'mby layout set text blockSpacingPx ' + (vals.blockSpacingPx || '20'))]), 'code-block');
-        const bq = tagZone(mk('blockquote', null, null, [mk('p', null, 'Blockquotes highlight key takeaways and inherit custom accent bars and background fills.')]), 'blockquote');
-        const fig = tagZone(mk('figure', 'mby-figure', null, [createDiagramNode(), mk('figcaption', 'mby-figcaption', 'Figure 1: Semantic figure & figcaption alignment follows contentAlign.')]), 'media-figure');
-        const outro = tagZone(mk('p', null, 'Second article paragraph demonstrating vertical spacing between blocks and maximum readable card line width.'), 'body-text');
+        const pre = tagZone(mk('pre', null, null, [mk('code', null, 'SA Node (60-100 bpm) -> AV Node (delay) -> Bundle of His -> Purkinje Fibers')]), 'code-block');
+        const bq = tagZone(mk('blockquote', null, null, [mk('p', null, 'Physiologic AV nodal delay allows complete atrial emptying before ventricular contraction begins.')]), 'blockquote');
+        const fig = tagZone(mk('figure', 'mby-figure', null, [createDiagramNode(), tagZone(mk('figcaption', 'mby-figcaption', 'Figure 1: Schematic overview of impulse propagation across cardiac chambers.'), 'media-figure')]), 'media-figure');
+        const outro = tagZone(mk('p', null, 'Normal conduction velocity peaks in the Purkinje network to ensure synchronous depolarization of both ventricles.'), 'body-text');
         stack.appendChild(intro); stack.appendChild(pre); stack.appendChild(bq); stack.appendChild(fig); stack.appendChild(outro);
         card.appendChild(tagZone(createUpperTab('ARTICLE · TEXT'), 'type-tab')); body.appendChild(stack);
       } else if (comp.id === 'diagram-explore') {
         card.appendChild(tagZone(createUpperTab('ARTICLE · DIAGRAM EXPLORE'), 'type-tab'));
         const wrap = mk('div', 'mby-diagram-wrap');
-        wrap.appendChild(mk('div', 'mby-diagram-head', null, [tagZone(mk('div', 'mby-diagram-title', 'Interactive Architecture Diagram'), 'diagram-title')]));
+        wrap.appendChild(mk('div', 'mby-diagram-head', null, [tagZone(mk('div', 'mby-diagram-title', 'Nephron Filtration & Reabsorption'), 'diagram-title')]));
         const stage = mk('div', 'mby-diagram-stage');
-        const img = Object.assign(tagZone(mk('img', 'mby-diagram-img'), 'media-figure'), { src: SAMPLE_DIAGRAM_SVG, alt: 'Interactive diagram explore' });
+        const img = Object.assign(tagZone(mk('img', 'mby-diagram-img'), 'media-figure'), { src: getSampleDiagramSvg(), alt: 'Interactive nephron diagram' });
         stage.appendChild(img);
         [
-          { label: 'Domain Layer', left: '16%', top: '44%' },
-          { label: 'mby CLI', left: '49%', top: '44%' },
-          { label: 'WebApp', left: '81%', top: '44%' }
+          { label: 'Glomerulus', left: '16%', top: '44%' },
+          { label: 'Loop of Henle', left: '49%', top: '44%' },
+          { label: 'Collecting Duct', left: '81%', top: '44%' }
         ].forEach((hs, idx) => {
           const pin = tagZone(mk('button', 'mby-diagram-hotspot' + (previewDiagramIdx === idx ? ' active' : ''), String(idx + 1)), 'hotspot-pin');
           pin.type = 'button';
@@ -1184,22 +1306,22 @@ html, body { height: 100%; overflow: hidden; }
           stage.appendChild(pin);
         });
         wrap.appendChild(stage);
-        const activeHs = ['Domain Layer — Pure C# invariants', 'mby CLI — Command-line orchestration', 'WebApp — 1:1 Layout preview'][previewDiagramIdx];
+        const activeHs = ['Glomerulus — Ultrafiltration of plasma', 'Loop of Henle — Countercurrent multiplier', 'Collecting Duct — ADH-regulated water reabsorption'][previewDiagramIdx];
         wrap.appendChild(tagZone(mk('div', 'mby-diagram-card', null, [
           mk('div', 'mby-diagram-card-title', (previewDiagramIdx + 1) + ' / 3 • ' + activeHs),
-          mk('div', 'mby-diagram-card-body', 'Click any hotspot pin or this info card to tune its styling.')
+          mk('div', 'mby-diagram-card-body', 'Select any numbered hotspot pin to inspect its physiological role.')
         ]), 'diagram-card'));
         body.appendChild(wrap);
       } else if (comp.id === 'reveal') {
         card.appendChild(tagZone(createUpperTab('ARTICLE · REVEAL'), 'type-tab'));
         const wrap = mk('div', 'mby-reveal-block');
-        wrap.appendChild(mk('div', 'mby-reveal-header', null, [tagZone(mk('div', 'mby-reveal-title', 'Stepwise Mechanism Reveal'), 'reveal-title')]));
+        wrap.appendChild(mk('div', 'mby-reveal-header', null, [tagZone(mk('div', 'mby-reveal-title', 'Gs-Protein Signaling Cascade'), 'reveal-title')]));
         const steps = tagZone(mk('div', 'mby-reveal-steps'), 'reveal-steps');
-        ['1. Receptor Activation', '2. Second Messenger', '3. Physiological Response'].forEach((title, idx) => {
+        ['1. Ligand Binding', '2. Adenylyl Cyclase Activation', '3. Protein Kinase A Phosphorylation'].forEach((title, idx) => {
           const unlocked = idx < previewRevealUnlocked;
           const step = mk('div', 'mby-reveal-step ' + (unlocked ? 'is-unlocked' : (idx === previewRevealUnlocked ? 'is-next' : 'is-locked')));
           step.appendChild(mk('div', 'mby-reveal-step-head', title));
-          if (unlocked) step.appendChild(mk('div', 'mby-reveal-step-body', 'Revealed step content demonstrating revealStepGapPx and step card padding.'));
+          if (unlocked) step.appendChild(mk('div', 'mby-reveal-step-body', 'Intracellular cAMP rises rapidly, amplifying the downstream metabolic response.'));
           else if (idx === previewRevealUnlocked) {
             const btn = tagZone(mk('button', 'mby-reveal-unlock-btn', 'Reveal Step ' + (idx + 1)), 'reveal-unlock');
             btn.type = 'button';
@@ -1211,19 +1333,19 @@ html, body { height: 100%; overflow: hidden; }
         wrap.appendChild(steps);
         body.appendChild(wrap);
       } else if (comp.id === 'link') {
-        applyLinkRootLayoutVars(vals);
+        applyLinkRootLayoutVars(vals, previewStageEl);
         card.appendChild(tagZone(createUpperTab('ARTICLE · LINK'), 'type-tab'));
         const intro = tagZone(mk('p'), 'body-text');
-        intro.append('Inline ');
-        intro.appendChild(tagZone(Object.assign(mk('a', 'mby-native-link', 'Reference Link'), { href: '#preview' }), 'link-inline'));
-        intro.append(' opens a floating popover card bounded by linkCardMaxWidthPx.');
+        intro.append('See the related summary on ');
+        intro.appendChild(tagZone(Object.assign(mk('a', 'mby-native-link', 'Frank-Starling Law'), { href: '#preview' }), 'link-inline'));
+        intro.append(' for how venous return regulates stroke volume.');
         body.appendChild(intro);
         const pop = tagZone(mk('div', 'mby-link-popover', null, [
-          mk('div', 'mby-link-popover-head', null, [mk('span', 'mby-link-popover-badge', 'Reference Card')]),
-          mk('div', 'mby-link-popover-title', 'Clean Architecture Reference'),
-          mk('div', 'mby-link-popover-body', null, [mk('p', null, 'Popover width, padding, radius, and badge color update live.')]),
-          mk('div', 'mby-link-popover-excerpt', 'Excerpt preview demonstrating linkExcerptMaxHeightPx fading smoothly at the bottom edge.'),
-          mk('div', 'mby-link-popover-footer', null, [mk('span', null, 'Click link to open target slide')])
+          mk('div', 'mby-link-popover-head', null, [mk('span', 'mby-link-popover-badge', 'Concept Link')]),
+          mk('div', 'mby-link-popover-title', 'Frank-Starling Mechanism'),
+          mk('div', 'mby-link-popover-body', null, [mk('p', null, 'Increased end-diastolic volume stretches myocardial sarcomeres toward optimal actin-myosin overlap.')]),
+          mk('div', 'mby-link-popover-excerpt', 'Within physiological limits, the heart pumps all the blood returned to it by the veins without excessive venous pooling.'),
+          mk('div', 'mby-link-popover-footer', null, [mk('span', null, 'Open linked article')])
         ]), 'link-card');
         Object.assign(pop.style, { position: 'static', marginTop: '12px' });
         body.appendChild(pop);
@@ -1233,24 +1355,29 @@ html, body { height: 100%; overflow: hidden; }
           tagZone(mk('div', 'mby-callout-header', title), 'callout-header'),
           mk('div', 'mby-callout-body', null, [mk('p', null, text)])
         ]), 'callout-box');
-        stack.appendChild(makeCallout('pearl', 'High-Yield Pearl', 'Callouts inherit Article card width, padding, body text size, and block vertical spacing.'));
-        stack.appendChild(makeCallout('clinical', 'Clinical Correlation', 'Use :::callout{tone="clinical"} for bedside pearls and diagnostic links.'));
-        stack.appendChild(makeCallout('warning', 'Warning', 'Use :::callout{tone="warning"} to highlight contraindications or common pitfalls.'));
+        stack.appendChild(makeCallout('pearl', 'High-Yield Pearl', 'Carbon dioxide is transported primarily as bicarbonate ions (HCO3-) in plasma rather than dissolved gas.'));
+        stack.appendChild(makeCallout('clinical', 'Clinical Correlation', 'Loop diuretics inhibit NKCC2 in the thick ascending limb, abolishing the medullary concentration gradient.'));
+        stack.appendChild(makeCallout('warning', 'Warning', 'Rapid correction of chronic hyponatremia risks osmotic demyelination syndrome in the pons.'));
         card.appendChild(tagZone(createUpperTab('ARTICLE · CALLOUTS'), 'type-tab')); body.appendChild(stack);
       } else if (comp.id === 'table') {
         const stack = mk('div', 'mby-article-blocks');
         const wrap = mk('div', 'mby-native-table');
-        wrap.appendChild(mk('div', 'mby-table-toolbar', null, [tagZone(mk('span', 'mby-table-title', 'Study Table (Click highlighted column to toggle recall mask)'), 'table-title')]));
+        wrap.appendChild(mk('div', 'mby-table-toolbar', null, [tagZone(mk('span', 'mby-table-title', 'Diuretic Classes (Click highlighted column to toggle recall mask)'), 'table-title')]));
         const scroll = mk('div', 'mby-table-scroll mby-sticky-col');
         const tbl = mk('table');
         const thead = tagZone(mk('thead'), 'table-header'), thr = mk('tr');
         thr.appendChild(mk('th', null, 'Drug Class'));
-        thr.appendChild(mk('th', null, 'Target'));
+        thr.appendChild(mk('th', null, 'Primary Target'));
         const hideTh = tagZone(mk('th', 'mby-th-hideable' + (previewTableHidden ? ' is-col-hidden' : ''), previewTableHidden ? 'Key Adverse Effect (Hidden)' : 'Key Adverse Effect (Visible)'), 'table-hideable');
         hideTh.addEventListener('click', () => { previewTableHidden = !previewTableHidden; renderPreview(); });
         thr.appendChild(hideTh); thead.appendChild(thr); tbl.appendChild(thead);
         const tbody = tagZone(mk('tbody'), 'table-cells');
-        [['Loop Diuretic', 'NKCC2 (TAL)', 'Hypokalemia, ototoxicity'], ['Thiazide', 'NCC (DCT)', 'Hypercalcemia, hyponatremia']].forEach(([a, b, c]) => {
+        [
+          ['Loop Diuretic', 'NKCC2 (TAL)', 'Hypokalemia, ototoxicity'],
+          ['Thiazide', 'NCC (DCT)', 'Hypercalcemia, hyponatremia'],
+          ['Spironolactone', 'Aldosterone receptor', 'Hyperkalemia, gynecomastia'],
+          ['Acetazolamide', 'Carbonic anhydrase (PCT)', 'Normal-anion-gap acidosis']
+        ].forEach(([a, b, c]) => {
           const tr = mk('tr');
           tr.appendChild(mk('td', null, a));
           tr.appendChild(mk('td', null, b));
@@ -1260,25 +1387,25 @@ html, body { height: 100%; overflow: hidden; }
           tr.appendChild(maskTd); tbody.appendChild(tr);
         });
         tbl.appendChild(tbody); scroll.appendChild(tbl); wrap.appendChild(scroll);
-        wrap.appendChild(tagZone(mk('div', 'mby-table-caption', 'Caption: Native study tables support sticky first column and active-recall masking.'), 'table-caption'));
-        wrap.appendChild(tagZone(mk('div', 'mby-table-footnote', 'Footnote: Tables inherit the Article layout profile.'), 'table-caption'));
+        wrap.appendChild(tagZone(mk('div', 'mby-table-caption', 'Table 1: Nephron sites of action and electrolyte effects of major diuretics.'), 'table-caption'));
+        wrap.appendChild(tagZone(mk('div', 'mby-table-footnote', 'Abbreviations: PCT, proximal convoluted tubule; TAL, thick ascending limb; DCT, distal convoluted tubule.'), 'table-caption'));
         stack.appendChild(wrap);
         card.appendChild(tagZone(createUpperTab('ARTICLE · TABLE'), 'type-tab')); body.appendChild(stack);
       } else if (comp.id === 'image') {
         card.appendChild(tagZone(createUpperTab(imageScope === 'all' ? 'IMAGE BLOCK (ALL PROFILES)' : ('IMAGE BLOCK (' + imageScope.toUpperCase() + ')')), 'type-tab'));
-        body.appendChild(tagZone(mk('div', 'mby-prompt', 'Diagram & Media Scaling Preview'), 'heading'));
-        body.appendChild(tagZone(mk('figure', 'mby-figure', null, [createDiagramNode(), mk('figcaption', 'mby-figcaption', 'Click diagram to tune image height, radius, figure padding, and caption styling.')]), 'media-figure'));
+        body.appendChild(tagZone(mk('div', 'mby-prompt', 'Alveolar Gas Exchange Schematic'), 'heading'));
+        body.appendChild(tagZone(mk('figure', 'mby-figure', null, [createDiagramNode(), tagZone(mk('figcaption', 'mby-figcaption', 'Figure 1: Oxygen diffuses across the alveolar-capillary membrane down its partial pressure gradient.'), 'media-figure')]), 'media-figure'));
       } else if (comp.id === 'mcq') {
         card.appendChild(tagZone(createUpperTab('MCQ'), 'type-tab'));
         const prompt = tagZone(mk('div', 'mby-prompt'), 'heading');
-        prompt.innerHTML = '<p>Which layer in Clean CLI defines abstract ports such as <code>IWebAppGenerator</code>?</p>';
+        prompt.innerHTML = '<p>Which nephron segment is primarily responsible for reabsorbing approximately 65% of filtered sodium and water?</p>';
         body.appendChild(prompt);
         const grid = tagZone(mk('div', 'mby-options-grid'), 'mcq-option');
         [
-          { idx: 1, text: '<strong>Option 1:</strong> <code>Meloberry.Application</code>', correct: true, hasImg: false },
-          { idx: 2, text: '<strong>Option 2:</strong> Image-backed choice', correct: false, hasImg: true },
-          { idx: 3, text: '<strong>Option 3:</strong> <code>Meloberry.Infrastructure</code>', correct: false, hasImg: false },
-          { idx: 4, text: '<strong>Option 4:</strong> <code>Meloberry.Cli</code>', correct: false, hasImg: false }
+          { idx: 1, text: '<strong>A.</strong> Proximal convoluted tubule (PCT)', correct: true, hasImg: false },
+          { idx: 2, text: '<strong>B.</strong> Thick ascending limb of Henle', correct: false, hasImg: true },
+          { idx: 3, text: '<strong>C.</strong> Distal convoluted tubule (DCT)', correct: false, hasImg: false },
+          { idx: 4, text: '<strong>D.</strong> Medullary collecting duct', correct: false, hasImg: false }
         ].forEach(opt => {
           const btn = mk('button', 'mby-option-btn'); btn.type = 'button';
           if (previewMcqSelected.has(opt.idx)) btn.classList.add('selected');
@@ -1299,20 +1426,20 @@ html, body { height: 100%; overflow: hidden; }
       } else if (comp.id === 'fill-blank') {
         card.appendChild(tagZone(createUpperTab('FILL IN THE BLANK'), 'type-tab'));
         const prompt = tagZone(mk('div', 'mby-blank-prompt'), 'heading');
-        prompt.append('The ');
-        const wrap1 = mk('span', 'mby-blank-wrap', null, [tagZone(Object.assign(mk('input', 'mby-blank-input correct'), { type: 'text', value: 'Application', readOnly: true }), 'blank-input')]);
-        const wrap2 = mk('span', 'mby-blank-wrap', null, [tagZone(Object.assign(mk('input', 'mby-blank-input'), { type: 'text', placeholder: 'layer...' }), 'blank-input')]);
+        prompt.append('During ventricular systole, the ');
+        const wrap1 = mk('span', 'mby-blank-wrap', null, [tagZone(Object.assign(mk('input', 'mby-blank-input correct'), { type: 'text', value: 'mitral', readOnly: true }), 'blank-input')]);
+        const wrap2 = mk('span', 'mby-blank-wrap', null, [tagZone(Object.assign(mk('input', 'mby-blank-input'), { type: 'text', placeholder: 'valve...' }), 'blank-input')]);
         prompt.appendChild(wrap1);
-        prompt.append(' layer defines repository ports implemented by ');
+        prompt.append(' valve closes to prevent regurgitation while the ');
         prompt.appendChild(wrap2);
-        prompt.append('.');
+        prompt.append(' valve opens for ejection.');
         body.appendChild(prompt);
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
       } else if (comp.id === 'assertion-reason') {
         card.appendChild(tagZone(createUpperTab('ASSERTION-REASON'), 'type-tab'));
         body.appendChild(tagZone(mk('div', 'mby-ar-stack', null, [
-          mk('div', 'mby-ar-box', null, [mk('div', 'mby-ar-label', 'Assertion (A)'), mk('div', 'mby-ar-text', null, [mk('p', null, 'Global layout keys themeMode and slideTransitionMs synchronize across all profiles.')])]),
-          mk('div', 'mby-ar-box', null, [mk('div', 'mby-ar-label', 'Reason (R)'), mk('div', 'mby-ar-text', null, [mk('p', null, 'Compiled study decks apply one unified theme and slide transition timing.')])])
+          mk('div', 'mby-ar-box', null, [tagZone(mk('div', 'mby-ar-label', 'Assertion (A)'), 'heading'), tagZone(mk('div', 'mby-ar-text', null, [mk('p', null, 'Metabolic acidosis stimulates an immediate increase in alveolar ventilation.')]), 'body-text')]),
+          mk('div', 'mby-ar-box', null, [tagZone(mk('div', 'mby-ar-label', 'Reason (R)'), 'heading'), tagZone(mk('div', 'mby-ar-text', null, [mk('p', null, 'Peripheral chemoreceptors in the carotid bodies respond directly to elevated arterial H+ concentration.')]), 'body-text')])
         ]), 'ar-box'));
         const grid = tagZone(mk('div', 'mby-options-grid'), 'mcq-option');
         ['Both A and R are true, and R is the correct explanation of A', 'Both A and R are true, but R is not the correct explanation of A', 'A is true, but R is false', 'A is false, but R is true'].forEach((label, idx) => {
@@ -1326,7 +1453,7 @@ html, body { height: 100%; overflow: hidden; }
       } else if (comp.id === 'spot-error') {
         card.appendChild(tagZone(createUpperTab('SPOT THE ERROR'), 'type-tab'));
         const stmt = tagZone(mk('div', 'mby-spot-statement'), 'heading');
-        ['Domain layer ', 'may reference SQLite', ' directly while ', 'Infrastructure implements ports', '.'].forEach((part, idx) => {
+        ['Hemoglobin ', 'binds oxygen irreversibly', ' in the pulmonary capillaries and ', 'releases it in metabolically active tissues', '.'].forEach((part, idx) => {
           if (idx === 1 || idx === 3) {
             const chipIdx = idx === 1 ? 0 : 1;
             const chip = tagZone(mk('button', 'mby-error-chip' + (previewSpotIdx === chipIdx && !previewSpotNoError ? ' selected' : ''), part), 'error-chip');
@@ -1338,41 +1465,41 @@ html, body { height: 100%; overflow: hidden; }
           }
         });
         body.appendChild(stmt);
-        const noErrBtn = mk('button', 'mby-no-error-btn' + (previewSpotNoError ? ' selected' : ''), 'No Error in Statement');
+        const noErrBtn = tagZone(mk('button', 'mby-no-error-btn' + (previewSpotNoError ? ' selected' : ''), 'No Error in Statement'), 'error-chip');
         noErrBtn.type = 'button';
         noErrBtn.addEventListener('click', () => { previewSpotNoError = !previewSpotNoError; renderPreview(); });
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'), [noErrBtn]);
       } else if (comp.id === 'diff') {
         card.appendChild(tagZone(createUpperTab('DIFFERENTIATION'), 'type-tab'));
         const wrap = mk('div', 'mby-diff-wrap');
-        wrap.appendChild(tagZone(mk('div', 'mby-diff-title', 'Compare Clean CLI Layers'), 'heading'));
+        wrap.appendChild(tagZone(mk('div', 'mby-diff-title', 'Compare Sympathetic vs. Parasympathetic Tone'), 'heading'));
         const scroll = mk('div', 'mby-diff-scroll');
         const tbl = mk('table', 'mby-diff-table');
         const thead = tagZone(mk('thead'), 'diff-header');
-        thead.innerHTML = '<tr><th>Layer</th><th>Allowed Dependencies</th><th>Examples</th></tr>';
+        thead.innerHTML = '<tr><th>Division</th><th>Postganglionic Neurotransmitter</th><th>Heart Rate Effect</th></tr>';
         const tbody = tagZone(mk('tbody'), 'diff-cells');
-        tbody.innerHTML = '<tr><td>Domain</td><td><button type="button" class="mby-diff-cell-btn selected">None (Pure C#)</button></td><td>LayoutBoundsCatalog</td></tr>' +
-          '<tr><td>Application</td><td><button type="button" class="mby-diff-cell-btn">Domain only</button></td><td>SaveLayoutProfilesHandler</td></tr>';
+        tbody.innerHTML = '<tr><td>Sympathetic</td><td><button type="button" class="mby-diff-cell-btn selected">Norepinephrine</button></td><td>Increases (β1)</td></tr>' +
+          '<tr><td>Parasympathetic</td><td><button type="button" class="mby-diff-cell-btn">Acetylcholine</button></td><td>Decreases (M2)</td></tr>';
         tbl.appendChild(thead); tbl.appendChild(tbody);
         scroll.appendChild(tbl); wrap.appendChild(scroll);
-        wrap.appendChild(tagZone(mk('div', 'mby-diff-bank', null, [mk('button', 'mby-diff-bank-chip selected', 'None (Pure C#)'), mk('button', 'mby-diff-bank-chip', 'Infrastructure')]), 'diff-bank'));
+        wrap.appendChild(tagZone(mk('div', 'mby-diff-bank', null, [mk('button', 'mby-diff-bank-chip selected', 'Norepinephrine'), mk('button', 'mby-diff-bank-chip', 'Dopamine')]), 'diff-bank'));
         body.appendChild(wrap);
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
       } else if (comp.id === 'mechanism') {
         card.appendChild(tagZone(createUpperTab('MECHANISM'), 'type-tab'));
         const layout = mk('div', 'mby-mech-layout');
-        layout.appendChild(tagZone(mk('div', 'mby-mech-title', 'Order the Layout Save Pipeline'), 'heading'));
-        layout.appendChild(mk('div', 'mby-mech-section-label', 'Available Steps'));
+        layout.appendChild(tagZone(mk('div', 'mby-mech-title', 'Order the Renin-Angiotensin-Aldosterone Pathway'), 'heading'));
+        layout.appendChild(tagZone(mk('div', 'mby-mech-section-label', 'Available Steps'), 'body-text'));
         layout.appendChild(tagZone(mk('div', 'mby-mech-bank', null, [
-          mk('button', 'mby-mech-chip', 'Step 3: Persist to SQLite'),
-          mk('button', 'mby-mech-chip', 'Distractor: Skip validation')
+          mk('button', 'mby-mech-chip', 'ACE converts Angiotensin I to Angiotensin II'),
+          mk('button', 'mby-mech-chip', 'Distractor: Atrial natriuretic peptide release')
         ]), 'mech-bank'));
-        layout.appendChild(mk('div', 'mby-mech-section-label', 'Your Sequence'));
+        layout.appendChild(tagZone(mk('div', 'mby-mech-section-label', 'Your Sequence'), 'body-text'));
         const seq = tagZone(mk('div', 'mby-mech-seq'), 'mech-seq');
         previewMechOrder.forEach((stepText, idx) => {
-          const upBtn = mk('button', 'mby-mech-ctrl-btn', '↑'); upBtn.type = 'button'; upBtn.disabled = idx === 0;
+          const upBtn = tagZone(mk('button', 'mby-mech-ctrl-btn', '↑'), 'mech-seq'); upBtn.type = 'button'; upBtn.disabled = idx === 0;
           upBtn.addEventListener('click', () => { [previewMechOrder[idx - 1], previewMechOrder[idx]] = [previewMechOrder[idx], previewMechOrder[idx - 1]]; renderPreview(); });
-          const dnBtn = mk('button', 'mby-mech-ctrl-btn', '↓'); dnBtn.type = 'button'; dnBtn.disabled = idx === previewMechOrder.length - 1;
+          const dnBtn = tagZone(mk('button', 'mby-mech-ctrl-btn', '↓'), 'mech-seq'); dnBtn.type = 'button'; dnBtn.disabled = idx === previewMechOrder.length - 1;
           dnBtn.addEventListener('click', () => { [previewMechOrder[idx + 1], previewMechOrder[idx]] = [previewMechOrder[idx], previewMechOrder[idx + 1]]; renderPreview(); });
           seq.appendChild(mk('div', 'mby-mech-slot', null, [
             tagZone(mk('span', 'mby-mech-badge', String(idx + 1)), 'mech-badge'),
@@ -1386,17 +1513,17 @@ html, body { height: 100%; overflow: hidden; }
       } else if (comp.id === 'relabel') {
         card.appendChild(tagZone(createUpperTab('RELABEL'), 'type-tab'));
         const layout = mk('div', 'mby-relabel-layout');
-        layout.appendChild(tagZone(mk('div', 'mby-relabel-prompt', 'Click an occlusion box or label bank below to tune styles:'), 'heading'));
+        layout.appendChild(tagZone(mk('div', 'mby-relabel-prompt', 'Identify the occluded structures in the nephron schematic:'), 'heading'));
         const stageWrap = mk('div', 'mby-relabel-stage-wrap');
         const stage = mk('div', 'mby-relabel-stage');
-        const img = Object.assign(tagZone(mk('img', 'mby-relabel-img'), 'media-figure'), { src: SAMPLE_DIAGRAM_SVG, alt: 'Relabel preview diagram' });
+        const img = Object.assign(tagZone(mk('img', 'mby-relabel-img'), 'media-figure'), { src: getSampleDiagramSvg(), alt: 'Relabel nephron diagram' });
         stage.appendChild(img);
         [
-          { idx: 1, label: 'Domain', left: '6%', top: '26%', width: '24%', height: '48%' },
-          { idx: 2, label: 'WebApp', left: '72%', top: '26%', width: '22%', height: '48%' }
+          { idx: 1, label: 'Glomerulus', left: '6%', top: '26%', width: '24%', height: '48%', style: 'mby-mask-solid' },
+          { idx: 2, label: 'Collecting Duct', left: '72%', top: '26%', width: '22%', height: '48%', style: 'mby-mask-blur' }
         ].forEach(b => {
           const rev = previewRelabelRevealed.has(b.idx);
-          const box = tagZone(mk('button', 'mby-mask-box mby-mask-solid' + (rev ? ' revealed' : ''), null, [
+          const box = tagZone(mk('button', 'mby-mask-box ' + b.style + (rev ? ' revealed' : ''), null, [
             mk('span', 'mby-mask-badge', rev ? b.label : String(b.idx))
           ]), 'relabel-mask');
           box.type = 'button';
@@ -1406,25 +1533,25 @@ html, body { height: 100%; overflow: hidden; }
         });
         stageWrap.appendChild(stage); layout.appendChild(stageWrap);
         layout.appendChild(tagZone(mk('div', 'mby-relabel-assignments', null, [
-          mk('div', 'mby-relabel-assign-row active', null, [mk('span', 'mby-mech-badge', '1'), mk('span', null, 'Domain')]),
-          mk('div', 'mby-relabel-assign-row', null, [mk('span', 'mby-mech-badge', '2'), mk('span', null, '(Click or drag a label below)')])
+          mk('div', 'mby-relabel-assign-row active', null, [mk('span', 'mby-mech-badge', '1'), mk('span', null, 'Glomerulus')]),
+          mk('div', 'mby-relabel-assign-row', null, [mk('span', 'mby-mech-badge', '2'), mk('span', null, '(Select a label below)')])
         ]), 'relabel-bank'));
         layout.appendChild(tagZone(mk('div', 'mby-relabel-bank', null, [
-          mk('button', 'mby-relabel-bank-chip used', 'Domain'),
-          mk('button', 'mby-relabel-bank-chip', 'WebApp'),
-          mk('button', 'mby-relabel-bank-chip', 'CLI Host')
+          mk('button', 'mby-relabel-bank-chip used', 'Glomerulus'),
+          mk('button', 'mby-relabel-bank-chip', 'Collecting Duct'),
+          mk('button', 'mby-relabel-bank-chip', 'Loop of Henle')
         ]), 'relabel-bank'));
         body.appendChild(layout);
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
       } else if (comp.id === 'classify') {
         card.appendChild(tagZone(createUpperTab('CLASSIFICATION'), 'type-tab'));
         const wrap = mk('div', 'mby-classify-wrap');
-        wrap.appendChild(tagZone(mk('div', 'mby-prompt', 'Classify Clean Architecture Layers'), 'heading'));
+        wrap.appendChild(tagZone(mk('div', 'mby-prompt', 'Classify Hormones by Chemical Class'), 'heading'));
         const buckets = tagZone(mk('div', 'mby-classify-buckets'), 'classify-buckets');
-        ['Pure Core', 'Adapters', 'Hosts'].forEach((bName, idx) => {
+        ['Peptide', 'Steroid', 'Amine'].forEach((bName, idx) => {
           const b = mk('div', 'mby-classify-bucket' + (previewClassifyBucket === idx ? ' target-ready' : ''), null, [
             mk('div', 'mby-classify-bucket-title', bName),
-            mk('div', 'mby-classify-bucket-items', null, [tagZone(mk('span', 'mby-classify-chip', idx === 0 ? 'Domain' : (idx === 1 ? 'Infrastructure' : 'CLI / GUI')), 'classify-chip')])
+            mk('div', 'mby-classify-bucket-items', null, [tagZone(mk('span', 'mby-classify-chip', idx === 0 ? 'Insulin' : (idx === 1 ? 'Cortisol' : 'Epinephrine')), 'classify-chip')])
           ]);
           b.addEventListener('click', () => { previewClassifyBucket = idx; renderPreview(); });
           buckets.appendChild(b);
@@ -1435,9 +1562,9 @@ html, body { height: 100%; overflow: hidden; }
       } else if (comp.id === 'match') {
         card.appendChild(tagZone(createUpperTab('MATCHING'), 'type-tab'));
         const wrap = mk('div', 'mby-match-wrap');
-        wrap.appendChild(tagZone(mk('div', 'mby-prompt', 'Match Spec to Layout Property'), 'heading'));
+        wrap.appendChild(tagZone(mk('div', 'mby-prompt', 'Match Cranial Nerve to Primary Function'), 'heading'));
         const rows = tagZone(mk('div', 'mby-match-rows'), 'match-rows');
-        [['diagram-explore', 'hotspotPinSizePx'], ['classify', 'bucketColumns'], ['case', 'caseStemMaxHeightPx']].forEach(([l, r], idx) => {
+        [['CN II (Optic)', 'Visual acuity'], ['CN VII (Facial)', 'Facial expression'], ['CN X (Vagus)', 'Parasympathetic viscera']].forEach(([l, r], idx) => {
           const slot = mk('button', 'mby-match-slot filled' + (previewMatchSelected === idx ? ' target-ready' : ''), r);
           slot.type = 'button';
           slot.addEventListener('click', () => { previewMatchSelected = idx; renderPreview(); });
@@ -1445,18 +1572,18 @@ html, body { height: 100%; overflow: hidden; }
         });
         wrap.appendChild(rows);
         wrap.appendChild(tagZone(mk('div', 'mby-match-bank', null, [
-          mk('button', 'mby-match-chip used', 'hotspotPinSizePx'),
-          mk('button', 'mby-match-chip', 'bucketColumns'),
-          mk('button', 'mby-match-chip', 'caseStemMaxHeightPx')
+          mk('button', 'mby-match-chip used', 'Visual acuity'),
+          mk('button', 'mby-match-chip', 'Facial expression'),
+          mk('button', 'mby-match-chip', 'Parasympathetic viscera')
         ]), 'match-bank'));
         body.appendChild(wrap);
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
       } else if (comp.id === 'numeric') {
         card.appendChild(tagZone(createUpperTab('NUMERIC'), 'type-tab'));
-        body.appendChild(tagZone(mk('div', 'mby-prompt', 'How many content specs are supported by Meloberry Core?'), 'heading'));
+        body.appendChild(tagZone(mk('div', 'mby-prompt', 'Calculate Mean Arterial Pressure (MAP) for a blood pressure of 120/80 mmHg.'), 'heading'));
         const row = mk('div', 'mby-numeric-row', null, [
-          tagZone(Object.assign(mk('input', 'mby-numeric-input'), { type: 'number', value: '19', readOnly: true }), 'numeric-input'),
-          tagZone(mk('span', 'mby-numeric-unit', 'specs'), 'numeric-unit')
+          tagZone(Object.assign(mk('input', 'mby-numeric-input'), { type: 'number', value: '93', readOnly: true }), 'numeric-input'),
+          tagZone(mk('span', 'mby-numeric-unit', 'mmHg'), 'numeric-unit')
         ]);
         body.appendChild(row);
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Answer'));
@@ -1464,9 +1591,9 @@ html, body { height: 100%; overflow: hidden; }
         card.appendChild(tagZone(createUpperTab('CASE STUDY'), 'type-tab'));
         const caseLayout = mk('div', 'mby-case-layout has-split');
         const stem = tagZone(mk('div', 'mby-case-stem', null, [
-          mk('div', 'mby-case-stem-head', null, [mk('span', 'mby-case-stem-badge', 'Case Stem'), mk('span', 'mby-step-counter', '2 parts')]),
-          mk('p', null, 'A 45-year-old developer configures per-spec layouts in app_settings.db. The case vignette stem scrolls smoothly when exceeding caseStemMaxHeightPx.'),
-          mk('p', null, 'Sub-questions beside or below inherit the case layout framing.')
+          mk('div', 'mby-case-stem-head', null, [mk('span', 'mby-case-stem-badge', 'Clinical Vignette'), mk('span', 'mby-step-counter', '2 parts')]),
+          tagZone(mk('p', null, 'A 58-year-old woman presents with progressive exertional dyspnea and bilateral ankle edema. Auscultation reveals an S3 gallop and bibasilar crackles.'), 'body-text'),
+          tagZone(mk('p', null, 'Echocardiography demonstrates a reduced left ventricular ejection fraction of 35%.'), 'body-text')
         ]), 'case-stem');
         const mainCol = mk('div', 'mby-case-main');
         const tabs = tagZone(mk('div', 'mby-case-tabs'), 'case-tabs');
@@ -1477,9 +1604,20 @@ html, body { height: 100%; overflow: hidden; }
           tabs.appendChild(tb);
         });
         mainCol.appendChild(tabs);
-        mainCol.appendChild(mk('div', 'mby-case-subhost', null, [
-          mk('div', 'mby-card', null, [mk('div', 'mby-prompt', previewCasePart === 0 ? 'Which layer owns LayoutBoundsCatalog?' : 'How many specs are supported?')])
-        ]));
+        const subCard = mk('div', 'mby-card');
+        if (previewCasePart === 0) {
+          subCard.appendChild(tagZone(mk('div', 'mby-prompt', 'Which compensatory hormone is elevated first in response to reduced renal perfusion?'), 'heading'));
+          const subGrid = mk('div', 'mby-options-grid');
+          ['A. Renin', 'B. Calcitonin', 'C. Erythropoietin'].forEach((optTxt, i) => {
+            const ob = mk('button', 'mby-option-btn' + (i === 0 ? ' selected' : ''), optTxt);
+            ob.type = 'button';
+            subGrid.appendChild(ob);
+          });
+          subCard.appendChild(subGrid);
+        } else {
+          subCard.appendChild(tagZone(mk('div', 'mby-prompt', 'If stroke volume is 55 mL and heart rate is 90 bpm, what is cardiac output (L/min)?'), 'heading'));
+        }
+        mainCol.appendChild(mk('div', 'mby-case-subhost', null, [subCard]));
         caseLayout.appendChild(stem); caseLayout.appendChild(mainCol);
         body.appendChild(caseLayout);
         appendGradedFooter(body, mk('button', 'mby-check-btn', 'Check Part'));

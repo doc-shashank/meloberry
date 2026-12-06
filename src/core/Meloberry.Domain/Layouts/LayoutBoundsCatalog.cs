@@ -82,6 +82,7 @@ public static class LayoutBoundsCatalog
         new("bodyTextColor", "Body text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
 
         // Shared Media & Figure
+        new("mediaAlign", "Horizontal alignment of media figures and captions", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "center", AllValidTargets),
         new("imageBorderRadiusPx", "Rendered image corner radius in pixels", LayoutPropertyType.Integer, 0, 24, [], "12", AllValidTargets),
         new("figurePaddingPx", "Inner padding of figure containers in pixels", LayoutPropertyType.Integer, 0, 24, [], "10", AllValidTargets),
         new("figureBorderRadiusPx", "Figure container corner radius in pixels", LayoutPropertyType.Integer, 0, 24, [], "14", AllValidTargets),
@@ -114,11 +115,13 @@ public static class LayoutBoundsCatalog
         new("calloutHeaderFontSizePx", "Callout header font size in pixels", LayoutPropertyType.Integer, 10, 18, [], "12", CalloutTargets),
         new("calloutHeaderWeight", "Callout header font weight", LayoutPropertyType.Enum, null, null, ["600", "700", "800"], "800", CalloutTargets),
         new("calloutHeaderTransform", "Callout header text casing", LayoutPropertyType.Enum, null, null, ["uppercase", "none"], "uppercase", CalloutTargets),
+        new("calloutHeaderColor", "Callout header text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", CalloutTargets),
         new("calloutPearlColor", "Pearl callout accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", CalloutTargets),
         new("calloutClinicalColor", "Clinical callout accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", CalloutTargets),
         new("calloutWarningColor", "Warning callout accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", CalloutTargets),
 
         // Per-Spec: table (+ shared zebra striping with diff)
+        new("tableHeaderPaddingPx", "Table header cell padding in pixels", LayoutPropertyType.Integer, 4, 24, [], "10", TableTargets),
         new("tableTitleFontSizePx", "Table toolbar title font size in pixels", LayoutPropertyType.Integer, 12, 22, [], "14", TableTargets),
         new("tableTitleColor", "Table toolbar title color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", TableTargets),
         new("tableHeaderBgColor", "Table header row background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", TableTargets),

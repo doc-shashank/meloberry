@@ -102,6 +102,14 @@ if /i "!CMD!"=="clear" (
 
 if /i "!CMD!"=="installers" set "CMD=build-installers"
 if /i "!CMD!"=="close" set "CMD=closing"
+if /i "!CMD!"=="chgver" set "CMD=change-version"
+if /i "!CMD!"=="chkver" set "CMD=test-version"
+if /i "!CMD!"=="relnotes" set "CMD=release-notes"
+if /i "!CMD!"=="probe-var" set "CMD=probe-codebase-var"
+if /i "!CMD!"=="pvar" set "CMD=probe-codebase-var"
+if /i "!CMD!"=="probe-rel" set "CMD=probe-codebase-relationship"
+if /i "!CMD!"=="prel" set "CMD=probe-codebase-relationship"
+if /i "!CMD!"=="subsync" set "CMD=sync-submodule"
 
 set "TARGET_PATH="
 set "TARGET_EXT="
@@ -214,6 +222,12 @@ for %%E in (ps1 bat cmd) do (
             set "EXTRA="
             if /i "!BASE!"=="build" set "EXTRA= (<debug|release>)"
             if /i "!BASE!"=="build-installers" set "EXTRA= (alias: installers)"
+            if /i "!BASE!"=="change-version" set "EXTRA= (<core|gui|cli|melomg> <X.Y.Z> [--force], alias: chgver)"
+            if /i "!BASE!"=="test-version" set "EXTRA= ([--json], alias: chkver)"
+            if /i "!BASE!"=="release-notes" set "EXTRA= ([-Target suite^|gui^|cli^|melomg], alias: relnotes)"
+            if /i "!BASE!"=="probe-codebase-var" set "EXTRA= ([-Target all^|domain^|application^|infrastructure^|cli^|gui^|melomg] [--json], alias: pvar)"
+            if /i "!BASE!"=="probe-codebase-relationship" set "EXTRA= ([-Target ...] [-Focus Type] [-Format flowchart^|classDiagram], alias: prel)"
+            if /i "!BASE!"=="sync-submodule" set "EXTRA= ([--skip-tests] [--json], alias: subsync)"
             if /i "!BASE!"=="closing" set "EXTRA= (alias: close)"
             echo   !SIMPLE! -^> %%~nxF!EXTRA!
         )

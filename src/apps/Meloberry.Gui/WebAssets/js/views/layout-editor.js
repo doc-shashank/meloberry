@@ -1,4 +1,5 @@
 import { rpc, toast, esc } from "../rpc.js";
+import { appState, subscribe } from "../state.js";
 
 export function createLayoutEditorController(containerEl) {
   let active = false;
@@ -11,6 +12,16 @@ export function createLayoutEditorController(containerEl) {
   let dirty = false;
   let cmdSeq = 0;
   const pendingCmds = new Map();
+
+  subscribe((state, reason) => {
+    if (reason !== "theme" || !active || !loaded) return;
+    const frame = containerEl.querySelector("#layoutEditorFrame");
+    try {
+      frame?.contentWindow?.postMessage({ type: "mby-host-theme", theme: state.theme }, "*");
+    } catch {
+      // Ignore if iframe is not ready
+    }
+  });
 
   const enqueue = (fn) => {
     opQueue = opQueue.then(fn, fn);
@@ -147,7 +158,10 @@ export function createLayoutEditorController(containerEl) {
     return enqueue(async () => {
       if (!active || myToken !== activationToken) return;
       try {
-        const res = await rpc.call("layout.editor.html", { targetComponent: currentTarget });
+        const res = await rpc.call("layout.editor.html", {
+          targetComponent: currentTarget,
+          appTheme: appState.theme || "berry"
+        });
         if (!active || myToken !== activationToken) return;
 
         const html = res?.html;

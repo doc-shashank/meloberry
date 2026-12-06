@@ -88,13 +88,24 @@ public sealed record PdfCacheClearResultDto(
     long FreedBytes,
     string CacheDirectory);
 
+public sealed record PdfProgressDto(
+    string Stage,
+    string Message,
+    int? Current = null,
+    int? Total = null,
+    int? Percent = null);
+
 public interface IPdfFigureExtractionPort
 {
     bool IsAvailable { get; }
     Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default);
     Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default);
     Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default);
+    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, ct);
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
+        ExtractFiguresAsync(request, ct);
     Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default);
 
     Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>

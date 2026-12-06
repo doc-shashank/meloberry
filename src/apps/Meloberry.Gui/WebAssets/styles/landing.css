@@ -68,14 +68,17 @@
   transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, box-shadow 170ms ease, background 150ms ease;
 }
 
-.landing-layout-editor-card {
-  height: 100%;
+.landing-card-featured {
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--accent-soft) 36%, var(--surface)) 0%,
     var(--surface) 58%
   );
   border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+
+.landing-layout-editor-card {
+  height: 100%;
 }
 
 .landing-card:hover {

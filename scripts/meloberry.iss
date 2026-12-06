@@ -2,20 +2,40 @@
 ; Builds Complete Suite (GUI + CLI + MELOMG), Standalone GUI, or Standalone CLI
 ;
 ; Examples:
-;   iscc /DVariant=suite /DAppVersion=0.3.0 /DMelomgVersion=2.4.1 scripts\meloberry.iss
-;   iscc /DVariant=gui /DAppVersion=0.3.0 scripts\meloberry.iss
-;   iscc /DVariant=cli /DAppVersion=0.3.0 scripts\meloberry.iss
+;   iscc /DVariant=suite /DGuiVersion=0.3.0 /DCliVersion=0.3.0 /DMelomgVersion=2.4.2 scripts\meloberry.iss
+;   iscc /DVariant=gui /DGuiVersion=0.3.0 scripts\meloberry.iss
+;   iscc /DVariant=cli /DCliVersion=0.3.0 scripts\meloberry.iss
 
 #ifndef Variant
   #define Variant "suite"
 #endif
 
+#ifndef GuiVersion
+  #ifdef AppVersion
+    #define GuiVersion AppVersion
+  #else
+    #define GuiVersion "0.3.0"
+  #endif
+#endif
+
+#ifndef CliVersion
+  #ifdef AppVersion
+    #define CliVersion AppVersion
+  #else
+    #define CliVersion "0.3.0"
+  #endif
+#endif
+
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #if Variant == "cli"
+    #define AppVersion CliVersion
+  #else
+    #define AppVersion GuiVersion
+  #endif
 #endif
 
 #ifndef MelomgVersion
-  #define MelomgVersion "2.4.1"
+  #define MelomgVersion "2.5.0"
 #endif
 
 #ifndef OutputDir
@@ -29,27 +49,27 @@
 #if Variant == "cli"
   #define MyAppId "{{8C4E5D2B-4E1F-4A9E-9A77-2C8B6E01A101}"
   #define MyAppName "Meloberry CLI"
-  #define MyAppVerName "Meloberry CLI " + AppVersion
+  #define MyAppVerName "Meloberry CLI " + CliVersion
   #define MyAppExeName "mby.exe"
   #define MyDefaultDir "{autopf}\Meloberry\CLI"
-  #define MyOutputBase "Meloberry-CLI-" + AppVersion + "-Setup"
-  #define MySetupIcon "icons\meloberry-cli.ico"
+  #define MyOutputBase "Meloberry-CLI-" + CliVersion + "-Setup"
+  #define MySetupIcon "..\icons\meloberry-cli.ico"
 #elif Variant == "gui"
   #define MyAppId "{{5E2A9B1C-6D44-4F82-A31C-9B7E41D0C404}"
   #define MyAppName "Meloberry GUI Studio"
-  #define MyAppVerName "Meloberry GUI Studio " + AppVersion
+  #define MyAppVerName "Meloberry GUI Studio " + GuiVersion
   #define MyAppExeName "Meloberry.exe"
   #define MyDefaultDir "{autopf}\Meloberry\GUI"
-  #define MyOutputBase "meloberry-GUI-" + AppVersion + "-Setup"
-  #define MySetupIcon "icons\meloberry-gui.ico"
+  #define MyOutputBase "meloberry-GUI-" + GuiVersion + "-Setup"
+  #define MySetupIcon "..\icons\meloberry-gui.ico"
 #else
   #define MyAppId "{{3A91C7F4-7B22-4C61-B19E-5F04D829B202}"
   #define MyAppName "Meloberry"
-  #define MyAppVerName "Meloberry Complete Suite (GUI/CLI " + AppVersion + ", MELOMG " + MelomgVersion + ")"
+  #define MyAppVerName "Meloberry Complete Suite (GUI " + GuiVersion + ", CLI " + CliVersion + ", MELOMG " + MelomgVersion + ")"
   #define MyAppExeName "GUI\Meloberry.exe"
   #define MyDefaultDir "{autopf}\Meloberry"
   #define MyOutputBase "meloberry-complete-Setup"
-  #define MySetupIcon "icons\meloberry-complete.ico"
+  #define MySetupIcon "..\icons\meloberry-complete.ico"
 #endif
 
 [Setup]
@@ -90,8 +110,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 #if Variant == "suite"
 [Components]
-Name: "gui"; Description: "Meloberry GUI Studio (v{#AppVersion})"; Types: full compact custom
-Name: "cli"; Description: "Meloberry CLI (mby v{#AppVersion}) — Required for AI Agentic Pipeline"; Types: full custom
+Name: "gui"; Description: "Meloberry GUI Studio (v{#GuiVersion})"; Types: full compact custom
+Name: "cli"; Description: "Meloberry CLI (mby v{#CliVersion}) — Required for AI Agentic Pipeline"; Types: full custom
 Name: "melomg"; Description: "Meloberry MELOMG (v{#MelomgVersion}) — Recommended for low-token PDF figure extraction"; Types: full custom
 #endif
 
@@ -127,16 +147,16 @@ Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"; Components: not gui
 
 [Files]
 #if Variant == "cli"
-Source: "..\app\mby-cli-{#AppVersion}.exe"; DestDir: "{app}"; DestName: "mby.exe"; Flags: ignoreversion
+Source: "..\app\mby-cli-{#CliVersion}.exe"; DestDir: "{app}"; DestName: "mby.exe"; Flags: ignoreversion
 Source: "..\docs\cli\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 #elif Variant == "gui"
 Source: "..\app\gui\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\docs\GUI.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 #else
-Source: "icons\meloberry-complete.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\icons\meloberry-complete.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app\gui\*"; DestDir: "{app}\GUI"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui
 Source: "..\docs\GUI.md"; DestDir: "{app}\GUI\docs"; Flags: ignoreversion; Components: gui
-Source: "..\app\mby-cli-{#AppVersion}.exe"; DestDir: "{app}\CLI"; DestName: "mby.exe"; Flags: ignoreversion; Components: cli
+Source: "..\app\mby-cli-{#CliVersion}.exe"; DestDir: "{app}\CLI"; DestName: "mby.exe"; Flags: ignoreversion; Components: cli
 Source: "..\docs\cli\*.md"; DestDir: "{app}\CLI\docs"; Flags: ignoreversion; Components: cli
 Source: "..\app\meloberry-melomg-{#MelomgVersion}.exe"; DestDir: "{app}\MELOMG"; DestName: "melomg.exe"; Flags: ignoreversion; Components: melomg
 #endif
@@ -595,9 +615,9 @@ function InstalledSuiteSummary: string;
 begin
   Result := '';
   if SuiteHasGui then
-    Result := Result + '  - Meloberry GUI Studio (v{#AppVersion})' + #13#10;
+    Result := Result + '  - Meloberry GUI Studio (v{#GuiVersion})' + #13#10;
   if SuiteHasCli then
-    Result := Result + '  - Meloberry CLI (mby v{#AppVersion})' + #13#10;
+    Result := Result + '  - Meloberry CLI (mby v{#CliVersion})' + #13#10;
   if SuiteHasMelomg then
     Result := Result + '  - Meloberry MELOMG (v{#MelomgVersion})' + #13#10;
   if Result = '' then
@@ -651,8 +671,8 @@ begin
       MelomgTag := ' [Not installed]';
   end;
 
-  WizardForm.ComponentsList.ItemCaption[0] := 'Meloberry GUI Studio (v{#AppVersion})' + GuiTag;
-  WizardForm.ComponentsList.ItemCaption[1] := 'Meloberry CLI (mby v{#AppVersion}) — Required for AI Agentic Pipeline' + CliTag;
+  WizardForm.ComponentsList.ItemCaption[0] := 'Meloberry GUI Studio (v{#GuiVersion})' + GuiTag;
+  WizardForm.ComponentsList.ItemCaption[1] := 'Meloberry CLI (mby v{#CliVersion}) — Required for AI Agentic Pipeline' + CliTag;
   WizardForm.ComponentsList.ItemCaption[2] := 'Meloberry MELOMG (v{#MelomgVersion}) — Recommended for low-token PDF figure extraction' + MelomgTag;
 end;
 #endif

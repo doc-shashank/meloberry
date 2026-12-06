@@ -25,7 +25,8 @@ public sealed record ExtractPdfFiguresCommand(
     string? ObfuscateColorHex = null,
     bool IncludeMetadata = false,
     bool RetainDatabase = false,
-    bool Offline = false);
+    bool Offline = false,
+    Action<PdfProgressDto>? OnProgress = null);
 
 public sealed record ExtractedPdfFigureArtifact(
     string FigureId,
@@ -120,6 +121,7 @@ public sealed class ExtractPdfFiguresHandler(
                 RetainDatabase: command.RetainDatabase,
                 Offline: command.Offline,
                 ConfidenceThreshold: command.ConfidenceThreshold),
+            command.OnProgress,
             cancellationToken);
 
         if (!extractRes.IsSuccess)

@@ -4,9 +4,9 @@
 
 1. **Keep `AGENTS.md` Synchronized:** Update this file whenever projects, top-level folders, solutions, or architectural boundaries change.
 2. **Submodule Sanctity (`modules/melomg`):**
-   - `modules/melomg` is an independent git submodule (`doc-shashank/meloberry-melomg`, v2.4.1).
+   - `modules/melomg` is an independent git submodule (`doc-shashank/meloberry-melomg`, v2.5.0).
    - **Hard ban:** No project under `modules/melomg/` may ever reference any `Meloberry.*` project or inherit `Meloberry` version/build properties.
-   - `modules/melomg/Directory.Build.props` intentionally does **not** import the parent `Directory.Build.props` so MSBuild upward search stops at the submodule boundary and keeps `Melomg` version `2.4.1` isolated.
+   - `modules/melomg/Directory.Build.props` intentionally does **not** import the parent `Directory.Build.props` so MSBuild upward search stops at the submodule boundary and keeps `Melomg` version `2.5.0` isolated.
    - Any change inside `modules/melomg/` must be minimal, committed independently inside the submodule, and pass `dotnet test modules/melomg/Melomg.sln`.
 3. **Strict Clean Architecture & Layer Isolation** (enforced by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`):
    - **`Meloberry.Domain`** (`net10.0`): Zero project or third-party NuGet dependencies; zero `System.Console` usage; domain entities (`Sessions`, `Quizzes`, `Questions`, `WorkspaceDraft`) keep non-public constructors and non-public property setters.
@@ -34,12 +34,19 @@ Meloberry/
 ├── Meloberry.sln                            # Master solution (Core + CLI + GUI + Melomg src + Meloberry tests)
 ├── artifacts/                               # (gitignored) Centralized MSBuild bin/obj output
 ├── app/                                     # (gitignored) Published executables (mby-cli-*.exe, gui/Meloberry.exe, meloberry-melomg-*.exe) + installers/
+├── release-notes/                           # (gitignored) Templates (templates/) & finalized notes (<component>/v<ver>/)
+├── icons/                                   # Component & installer .ico assets (complete, gui, cli, melomg)
 ├── scripts/
-│   ├── run.bat                              # Interactive cmd REPL (and one-shot runner) for scripts in this folder using simple names (e.g. verify, build debug)
+│   ├── run.bat                              # Interactive cmd REPL (and one-shot runner) for scripts in this folder using simple names (e.g. verify, build debug, change-version)
 │   ├── build.ps1                            # Builds Meloberry.sln + modules/melomg/Melomg.sln in Debug (default) or Release profile
 │   ├── verify-all.ps1                       # Runs Meloberry.sln + modules/melomg/Melomg.sln tests + submodule cleanliness check
 │   ├── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and app/meloberry-melomg-*.exe
-│   ├── icons/                               # Component & installer .ico assets (complete, gui, cli, melomg)
+│   ├── change-version.ps1                   # SemVer version-bump script: change-version <core|gui|cli|melomg> <X.Y.Z> [--force] (alias: chgver)
+│   ├── test-version.ps1                     # Prints all 4 component versions & validates cross-file sync ([--json], alias: chkver)
+│   ├── release-notes.ps1                    # Generates GitHub Release .md notes from release-notes/templates/ -> release-notes/<component>/v<ver>/ (alias: relnotes)
+│   ├── probe-codebase-var.ps1               # Lists C# types, methods, properties, constants & fields across src/ (or target layer/path) with --json (alias: pvar)
+│   ├── probe-codebase-relationship.ps1      # Outputs C# class/interface dependency graph as Mermaid flowchart or classDiagram (alias: prel)
+│   ├── sync-submodule.ps1                   # Checks modules/melomg cleanliness, gitlink status, version sync & tests (alias: subsync)
 │   ├── meloberry.iss                        # Inno Setup 6 script building Complete Suite (/DVariant=suite), Standalone GUI (/DVariant=gui), and Standalone CLI (/DVariant=cli) installers
 │   ├── build-installers.ps1                 # Publishes all 3 apps and compiles Complete Suite, Standalone GUI, Standalone CLI, and Standalone MELOMG installers into app/installers/
 │   └── closing.ps1                          # End-of-day cleanup: removes build/test artifacts while preserving published exes and installers in app/
@@ -60,10 +67,12 @@ Meloberry/
 ├── modules/
 │   └── melomg/                              # Git submodule (doc-shashank/meloberry-melomg)
 │       ├── AGENTS.md                        # Standalone melomg repository guide
-│       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 2.4.1
+│       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 2.5.0
 │       ├── Melomg.sln                       # Standalone Melomg solution (4 src + 3 test projects)
 │       ├── src/                             # Melomg.Domain, Melomg.Application, Melomg.Infrastructure, Melomg.Cli
 │       └── tests/                           # Melomg.UnitTests, Melomg.CliTests, Melomg.ArchitectureTests
+├── tools/
+│   └── Meloberry.CodeProbe/                 # net10.0 | Standalone Roslyn syntax-probe CLI backing probe-codebase-var & probe-codebase-relationship (excluded from Meloberry.sln & installers)
 └── tests/
     ├── Directory.Build.props                # Imports root Directory.Build.props
     ├── Directory.Build.targets              # Strips unused WebView2 WPF/WinForms wrappers
@@ -127,3 +136,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/closing.ps1
 ### GUI Headless Smoke Check
 
 `Meloberry.Gui` supports `--smoke-report <path>` (alongside `--app-data <dir>`, `--workspace <dir>`, `--borderless`, and `--native-frame`) to boot the Win32 window + WebView2, verify `workspace.list` and `melomg.runtime.status` RPC round-trips over `https://app.meloberry.local/index.html`, write a JSON report, and exit automatically.
+
+---
+
+## Versioning Policy (SemVer: `MAJOR.MINOR.PATCH`)
+
+Core, GUI, CLI, and MELOMG are versioned **independently** using `scripts/change-version.ps1 <core|gui|cli|melomg> <X.Y.Z> [--force]` (or `change-version` / `chgver` in `scripts/run.bat`). The script rejects downgrades unless `--force` is supplied.
+
+| Component | Source of Truth | **MAJOR (`X.0.0`)** — Breaking | **MINOR (`0.Y.0`)** — Feature | **PATCH (`0.0.Z`)** — Fix / Polish |
+| :--- | :--- | :--- | :--- | :--- |
+| **Core** (`Domain`, `Application`, `Infrastructure`) | `src/Directory.Build.props` | Breaking `.mbypkg` format change, incompatible SQLite schema migration, or removed/renamed content spec or layout token | New content spec, new layout profile/token, new WebApp generator capability, or backward-compatible schema addition | Bug fix in parser/linter/renderer, layout default tweak, or performance/security fix |
+| **CLI** (`mby`) | `src/apps/Meloberry.Cli/Meloberry.Cli.csproj` | Breaking CLI verb/flag removal or incompatible `--json` envelope / exit-code contract change | New CLI verb/flag, new `version --json` capability, or shipping a Core **MINOR** update | CLI bug fix, help text polish, or shipping a Core **PATCH** update |
+| **GUI** (`Meloberry.exe`) | `src/apps/Meloberry.Gui/Meloberry.Gui.csproj` | Breaking JSON-RPC bridge protocol change, incompatible WebView2/OS requirement, or major workflow/studio redesign | New GUI workflow/mode (e.g., Canvas mode), new theme/editor feature, or shipping a Core **MINOR** update | UI/CSS polish, Settings/animation/accessibility fix, or shipping a Core **PATCH** update |
+| **MELOMG** (`melomg`) | `modules/melomg/Directory.Build.props` | Breaking `melomg` CLI verb/flag or `--json` stdout contract change, or incompatible ONNX model format | New detection/masking capability, new CLI flag (e.g., `--progress`), or major extraction pipeline speedup | Caption/masking accuracy fix, encoder bug fix, or minor performance tweak |
+
+**Cross-Component Rule:** When **Core** bumps, bump any app (**GUI** and/or **CLI**) that ships with that Core change in the next release by at least the same SemVer level (e.g., Core `MINOR` → shipping GUI/CLI `MINOR`). App-only changes (e.g., GUI CSS or CLI help) bump **only** that app.
+
+**GitHub Release Strategy:**
+- **Unified Suite Releases (`vX.Y.Z`):** Ship all installers (Complete Suite, Standalone GUI, Standalone CLI, Standalone MELOMG) under one tag with a full Component Versions table generated by `scripts/release-notes.ps1 -Target suite`.
+- **Standalone Hotfix Releases (`gui-vX.Y.Z`, `cli-vX.Y.Z`):** Used only for out-of-band standalone GUI or CLI fixes (`scripts/release-notes.ps1 -Target gui|cli`).
+- **MELOMG Releases:** Published independently in `doc-shashank/meloberry-melomg` (`vX.Y.Z`) while also bundled inside Complete Suite.

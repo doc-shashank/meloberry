@@ -66,6 +66,7 @@ public sealed class ShellRpcController(
             {
                 metadata = hostMetadataProvider.GetMetadata(),
                 activeWorkspaceDirectory = activeWorkspaceDirectory.ActiveDirectory,
+                workspaceSpecifiedByCli = !string.IsNullOrWhiteSpace(hostOptions?.InitialWorkspaceDirectory),
                 watchedDirectory = signalWatcher?.WatchedDirectory,
                 borderlessChrome = hostOptions?.BorderlessChrome ?? false,
                 isMaximized = windowBridge.IsMaximized

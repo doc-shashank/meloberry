@@ -57,7 +57,12 @@ public sealed class MelomgRpcController(
                 var confidenceOverride = RpcParams.GetNullableDouble(parameters, "confidenceOverride");
 
                 transport.PostEvent("melomg.progress", new { stage = "pdf.ingest", message = $"Analyzing '{Path.GetFileName(pdfPath)}'..." });
-                var res = await pdfPort.IngestPdfAsync(pdfPath, workspaceDir, confidenceOverride, cancellationToken);
+                var res = await pdfPort.IngestPdfAsync(
+                    pdfPath,
+                    workspaceDir,
+                    confidenceOverride,
+                    p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent }),
+                    cancellationToken);
                 if (res.IsSuccess)
                 {
                     transport.PostEvent("melomg.progress", new
@@ -97,12 +102,9 @@ public sealed class MelomgRpcController(
                         ObfuscateStyle: RpcParams.GetString(parameters, "obfuscateStyle"),
                         ObfuscateColorHex: RpcParams.GetString(parameters, "obfuscateColorHex"),
                         IncludeMetadata: RpcParams.GetBool(parameters, "includeMetadata", defaultValue: false),
-                        RetainDatabase: RpcParams.GetBool(
-                            parameters,
-                            "retainDatabase",
-                            defaultValue: target.StartsWith("Doc_", StringComparison.OrdinalIgnoreCase) ||
-                                          target.StartsWith("Fig_", StringComparison.OrdinalIgnoreCase)),
-                        Offline: RpcParams.GetBool(parameters, "offline")),
+                        RetainDatabase: RpcParams.GetBool(parameters, "retainDatabase", defaultValue: true),
+                        Offline: RpcParams.GetBool(parameters, "offline"),
+                        OnProgress: p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent })),
                     cancellationToken);
 
                 return res.IsSuccess

@@ -2,6 +2,7 @@ import { rpc } from "./rpc.js";
 
 const STORAGE_THEME_KEY = "meloberry.gui.theme";
 const STORAGE_RECENTS_KEY = "meloberry.gui.recentWorkspaces";
+const STORAGE_LAST_WS_KEY = "meloberry.gui.lastWorkspace";
 const VALID_THEMES = new Set(["berry", "light", "dark", "paper"]);
 
 function loadSavedTheme() {
@@ -102,12 +103,37 @@ export function setTheme(theme) {
   setState({ theme: next }, "theme");
 }
 
+export function loadLastWorkspace() {
+  try {
+    const raw = localStorage.getItem(STORAGE_LAST_WS_KEY);
+    return raw && raw.trim() ? raw.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 export function recordRecentWorkspace(dirPath) {
   const clean = String(dirPath || "").trim();
   if (!clean) return;
   const next = [clean, ...appState.recentWorkspaces.filter((p) => p.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
   try {
     localStorage.setItem(STORAGE_RECENTS_KEY, JSON.stringify(next));
+    localStorage.setItem(STORAGE_LAST_WS_KEY, clean);
+  } catch { /* ignore */ }
+  appState.recentWorkspaces = next;
+}
+
+export function removeRecentWorkspace(dirPath) {
+  const clean = String(dirPath || "").trim();
+  if (!clean) return;
+  const next = appState.recentWorkspaces.filter((p) => p.toLowerCase() !== clean.toLowerCase());
+  try {
+    localStorage.setItem(STORAGE_RECENTS_KEY, JSON.stringify(next));
+    const currentLast = localStorage.getItem(STORAGE_LAST_WS_KEY) || "";
+    if (currentLast.trim().toLowerCase() === clean.toLowerCase()) {
+      if (next.length > 0) localStorage.setItem(STORAGE_LAST_WS_KEY, next[0]);
+      else localStorage.removeItem(STORAGE_LAST_WS_KEY);
+    }
   } catch { /* ignore */ }
   appState.recentWorkspaces = next;
 }

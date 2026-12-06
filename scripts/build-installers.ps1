@@ -53,7 +53,8 @@ function Read-XmlVersion {
 }
 
 $iscc = Resolve-Iscc -ExplicitPath $IsccPath
-$meloberryVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
+$guiVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\apps\Meloberry.Gui\Meloberry.Gui.csproj') -TagName 'Version'
+$cliVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj') -TagName 'Version'
 $melomgVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
 
 if (-not $SkipPublish) {
@@ -76,22 +77,22 @@ $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
 
 if ($buildSuite) {
     Write-Host ""
-    Write-Host "==> Building Meloberry Complete Suite Installer (GUI/CLI v$meloberryVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
-    & $iscc "/DVariant=suite" "/DAppVersion=$meloberryVersion" "/DMelomgVersion=$melomgVersion" "/DOutputDir=$installersDir" $meloberryIss
+    Write-Host "==> Building Meloberry Complete Suite Installer (GUI v$guiVersion, CLI v$cliVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
+    & $iscc "/DVariant=suite" "/DGuiVersion=$guiVersion" "/DCliVersion=$cliVersion" "/DMelomgVersion=$melomgVersion" "/DOutputDir=$installersDir" $meloberryIss
     if ($LASTEXITCODE -ne 0) { throw "Complete Suite installer build failed with exit code $LASTEXITCODE." }
 }
 
 if ($buildGui) {
     Write-Host ""
-    Write-Host "==> Building Meloberry Standalone GUI Installer (v$meloberryVersion)" -ForegroundColor Cyan
-    & $iscc "/DVariant=gui" "/DAppVersion=$meloberryVersion" "/DOutputDir=$installersDir" $meloberryIss
+    Write-Host "==> Building Meloberry Standalone GUI Installer (v$guiVersion)" -ForegroundColor Cyan
+    & $iscc "/DVariant=gui" "/DGuiVersion=$guiVersion" "/DAppVersion=$guiVersion" "/DOutputDir=$installersDir" $meloberryIss
     if ($LASTEXITCODE -ne 0) { throw "GUI installer build failed with exit code $LASTEXITCODE." }
 }
 
 if ($buildCli) {
     Write-Host ""
-    Write-Host "==> Building Meloberry Standalone CLI Installer (v$meloberryVersion)" -ForegroundColor Cyan
-    & $iscc "/DVariant=cli" "/DAppVersion=$meloberryVersion" "/DOutputDir=$installersDir" $meloberryIss
+    Write-Host "==> Building Meloberry Standalone CLI Installer (v$cliVersion)" -ForegroundColor Cyan
+    & $iscc "/DVariant=cli" "/DCliVersion=$cliVersion" "/DAppVersion=$cliVersion" "/DOutputDir=$installersDir" $meloberryIss
     if ($LASTEXITCODE -ne 0) { throw "CLI installer build failed with exit code $LASTEXITCODE." }
 }
 

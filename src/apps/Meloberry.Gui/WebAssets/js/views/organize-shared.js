@@ -12,6 +12,16 @@ import {
 import { hydrateIcons } from "../icons.js";
 import { attachDragBoard } from "../drag-board.js";
 import { positionPopover, copyToClipboard } from "../utils.js";
+import { createOrganizeCanvasController } from "./organize-canvas.js";
+
+const STORAGE_ORG_MODE_KEY = "meloberry.gui.organizeMode";
+function loadOrganizeMode() {
+  try {
+    return localStorage.getItem(STORAGE_ORG_MODE_KEY) === "canvas" ? "canvas" : "board";
+  } catch {
+    return "board";
+  }
+}
 
 function isSpecFilled(spec) {
   const mode = String(spec?.content?.mode || "none").toLowerCase();
@@ -97,6 +107,8 @@ export function renderOrganizeView(hostEl, options = {}) {
   }
 
   let disposed = false;
+  let organizeMode = loadOrganizeMode();
+  let canvasController = null;
   let presets = [];
   let presetMenuOpen = false;
   let addNewMenuOpen = false;
@@ -287,7 +299,7 @@ export function renderOrganizeView(hostEl, options = {}) {
 
   const mutate = async (params) => {
     const prevDraft = appState.draft;
-    if (!pendingFlipRects && (params.op === "add-comp" || params.op === "add-spec")) {
+    if (!pendingFlipRects && (params.op === "add-comp" || params.op === "add-spec" || params.op === "clone-spec")) {
       pendingFlipRects = snapshotBoardRects();
     }
     try {
@@ -710,6 +722,13 @@ export function renderOrganizeView(hostEl, options = {}) {
     const flipBefore = pendingFlipRects;
     pendingFlipRects = null;
 
+    const prevBoard = hostEl.querySelector("#org-board");
+    const savedBoardScrollLeft = prevBoard ? prevBoard.scrollLeft : 0;
+    const savedSpecScrolls = new Map();
+    for (const listEl of hostEl.querySelectorAll(".org-spec-list[data-spec-list]")) {
+      savedSpecScrolls.set(listEl.dataset.specList, listEl.scrollTop);
+    }
+
     hostEl.innerHTML = `
       <div class="organize-stage">
         <div class="step-hero-row">
@@ -719,6 +738,11 @@ export function renderOrganizeView(hostEl, options = {}) {
           </header>
 
           <div class="org-toolbar">
+            <div class="segmented segmented-inline org-mode-switcher" role="group" aria-label="Organization view mode">
+              <button class="seg-btn ${organizeMode === "board" ? "active" : ""}" type="button" data-org-mode="board">Board</button>
+              <button class="seg-btn ${organizeMode === "canvas" ? "active" : ""}" type="button" data-org-mode="canvas">Canvas</button>
+            </div>
+
             <div class="menu-wrap" id="presetMenuWrap">
               <button class="btn btn-h30 btn-ghost" type="button" id="btnPresetDropdown">
                 <span>Preset</span>
@@ -747,43 +771,116 @@ export function renderOrganizeView(hostEl, options = {}) {
           </div>
         </div>
 
-        <div class="org-canvas-track ${comps.length <= 2 ? "org-track-centered" : ""}" id="org-board">
-          ${comps.map((comp) => renderComponentCard(comp, isSession, pulseIds)).join("")}
-          ${isSession ? `
-            <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
-              <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
-                <span class="spec-icon-wrap" data-icon="ui/article"></span>
-                <strong>+ Add Article or Quiz</strong>
-                <span class="org-add-comp-hint">Click to choose Article or Quiz.</span>
+        ${organizeMode === "canvas" ? `
+          <div class="org-canvas-host" id="org-canvas-host"></div>
+        ` : `
+          <div class="org-canvas-track ${comps.length <= 2 ? "org-track-centered" : ""}" id="org-board">
+            ${comps.map((comp) => renderComponentCard(comp, isSession, pulseIds)).join("")}
+            ${isSession ? `
+              <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
+                <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
+                  <span class="spec-icon-wrap" data-icon="ui/article"></span>
+                  <strong>+ Add Article or Quiz</strong>
+                  <span class="org-add-comp-hint">Click to choose Article or Quiz.</span>
+                </div>
+                <div id="orgAddSlotMenu" class="dropdown-menu org-add-slot-menu ${addSlotMenuOpen ? "" : "hidden"}">
+                  <button id="optSlotAddArticle" class="dropdown-item dropdown-item-row" type="button">
+                    <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
+                    <small>Teaching blocks</small>
+                  </button>
+                  <button id="optSlotAddQuiz" class="dropdown-item dropdown-item-row" type="button">
+                    <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
+                    <small>Practice questions</small>
+                  </button>
+                </div>
               </div>
-              <div id="orgAddSlotMenu" class="dropdown-menu org-add-slot-menu ${addSlotMenuOpen ? "" : "hidden"}">
-                <button id="optSlotAddArticle" class="dropdown-item dropdown-item-row" type="button">
-                  <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
-                  <small>Teaching blocks</small>
-                </button>
-                <button id="optSlotAddQuiz" class="dropdown-item dropdown-item-row" type="button">
-                  <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
-                  <small>Practice questions</small>
-                </button>
-              </div>
-            </div>
-          ` : ""}
-        </div>
+            ` : ""}
+          </div>
+        `}
       </div>
     `;
+
+    canvasController?.dispose?.();
+    canvasController = null;
 
     hydrateIcons(hostEl);
     renderPresetDropdown();
     bindEvents();
+
+    if (organizeMode === "canvas") {
+      const canvasHost = hostEl.querySelector("#org-canvas-host");
+      if (canvasHost) {
+        canvasController = createOrganizeCanvasController(canvasHost, {
+          getDraft: () => appState.draft,
+          mutate,
+          onOpenFullEditor: (comp, spec) => {
+            void openSpecContentModal(comp, spec);
+          },
+          onInsertStarter: async (comp, spec) => {
+            await ensureSchemaCatalog();
+            const def = getTopicDefinition(spec.topic);
+            const starter = def?.markdownStarter || def?.starterTemplate || `## ${spec.topic}\n\nWrite content here.`;
+            await mutate({
+              op: "set-content",
+              componentId: comp.id,
+              specId: spec.id,
+              contentMode: "rawText",
+              rawText: starter
+            });
+          },
+          onAddComponent: async () => {
+            await mutate({ op: "add-comp", componentKind: "article" });
+          },
+          onAddSpec: async (comp) => {
+            const topic = comp.kind === "quiz" ? "mcq" : "text";
+            await mutate({ op: "add-spec", componentId: comp.id, topic, quantity: 1 });
+          }
+        });
+      }
+    }
+
+    const nextBoard = hostEl.querySelector("#org-board");
+    if (nextBoard) {
+      const prevBehavior = nextBoard.style.scrollBehavior;
+      nextBoard.style.scrollBehavior = "auto";
+      nextBoard.scrollLeft = savedBoardScrollLeft;
+      nextBoard.style.scrollBehavior = prevBehavior;
+    }
+    for (const listEl of hostEl.querySelectorAll(".org-spec-list[data-spec-list]")) {
+      const savedTop = savedSpecScrolls.get(listEl.dataset.specList);
+      if (typeof savedTop === "number") listEl.scrollTop = savedTop;
+    }
+
     runBoardFlip(flipBefore);
+
+    if (lastAddedCompId) {
+      const addedCompEl = hostEl.querySelector(`.org-comp-card[data-comp-id="${CSS.escape(lastAddedCompId)}"]`);
+      addedCompEl?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+    } else if (lastAddedSpecIds.size > 0) {
+      const firstAddedId = Array.from(lastAddedSpecIds)[0];
+      const addedSpecEl = hostEl.querySelector(`.org-spec-tile[data-spec-id="${CSS.escape(firstAddedId)}"]`);
+      addedSpecEl?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+    }
+
     lastAddedCompId = "";
     lastAddedSpecIds = new Set();
   };
 
   const bindEvents = () => {
+    for (const modeBtn of hostEl.querySelectorAll("[data-org-mode]")) {
+      modeBtn.addEventListener("click", () => {
+        const next = modeBtn.dataset.orgMode === "canvas" ? "canvas" : "board";
+        if (next === organizeMode) return;
+        organizeMode = next;
+        try { localStorage.setItem(STORAGE_ORG_MODE_KEY, next); } catch { /* ignore */ }
+        closePopovers();
+        paint();
+      });
+    }
+
     detachDrag?.();
     const board = hostEl.querySelector("#org-board");
-    detachDrag = attachDragBoard(board, {
+    detachDrag = board ? attachDragBoard(board, {
       onDragStart: () => {
         closePopovers();
         appState.isDragging = true;
@@ -812,7 +909,7 @@ export function renderOrganizeView(hostEl, options = {}) {
           if (!disposed) paint();
         }
       }
-    });
+    }) : null;
 
     const addArticle = () => {
       const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === "article").length;
@@ -1727,27 +1824,17 @@ export function renderFinalizeView(hostEl, options = {}) {
           </header>
         </div>
 
-        <section class="card review-actions-bar">
-          <div class="row gap-8 wrap">
+        <section class="card preview-card review-preview-card">
+          <div class="card-head row-between wrap gap-8">
             <div class="segmented segmented-inline">
               <button class="seg-btn ${exportTarget === "webApp" ? "active" : ""}" type="button" data-fin-target="webApp">WebApp</button>
               <button class="seg-btn ${exportTarget === "mbypkg" ? "active" : ""}" type="button" data-fin-target="mbypkg">.mbypkg</button>
               <button class="seg-btn ${exportTarget === "both" ? "active" : ""}" type="button" data-fin-target="both">Both</button>
             </div>
-            <label class="check-label"><input type="checkbox" id="fin-allow-placeholders" ${placeholdersChecked ? "checked" : ""} /> Allow Placeholders</label>
-          </div>
-          <div class="row gap-8">
-            <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh" ${readinessLoading ? "disabled" : ""}>${readinessLoading ? "Checking..." : "Re-check"}</button>
-            <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy ? "disabled" : ""}>
-              ${busy ? "Finalizing..." : "Finalize & Export"}
-            </button>
-          </div>
-        </section>
-
-        <section class="card preview-card review-preview-card">
-          <div class="card-head">
-            <h3>Export Options</h3>
-            ${renderReadinessSummaryPill()}
+            <div class="row gap-8 wrap">
+              ${renderReadinessSummaryPill()}
+              <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh" ${readinessLoading ? "disabled" : ""}>${readinessLoading ? "Checking..." : "Re-check"}</button>
+            </div>
           </div>
 
           <div class="direct-readiness-panel">
@@ -1777,6 +1864,7 @@ export function renderFinalizeView(hostEl, options = {}) {
             ` : ""}
 
             <div class="row gap-12 wrap">
+              <label class="check-label"><input type="checkbox" id="fin-allow-placeholders" ${placeholdersChecked ? "checked" : ""} /> Allow Placeholders</label>
               ${exportTarget !== "mbypkg" ? `
                 <label class="row gap-6 muted">
                   <span>Default Theme</span>
@@ -1802,21 +1890,27 @@ export function renderFinalizeView(hostEl, options = {}) {
               ` : ""}
             </div>
 
-            ${lastResult ? `
-              <div class="readiness-comp-group" style="padding:10px 12px;">
-                <div class="row-between wrap gap-8">
-                  <div class="row gap-6 wrap">${renderResultBadges(lastResult)}</div>
-                  <div class="row gap-8">
-                    ${viewerTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : ""}
-                    ${folderTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
-                  </div>
-                </div>
-                ${lastResult.webAppDirectory ? `<div class="muted mt-8">WebApp: <code>${esc(lastResult.webAppDirectory)}</code></div>` : ""}
-                ${lastResult.packagePath ? `<div class="muted mt-8">Package: <code>${esc(lastResult.packagePath)}</code></div>` : ""}
-              </div>
-            ` : ""}
+            <div class="row-end mt-8" style="padding-top:12px;border-top:1px solid var(--border);">
+              <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy ? "disabled" : ""}>
+                ${busy ? "Finalizing..." : "Finalize & Export"}
+              </button>
+            </div>
           </div>
         </section>
+
+        ${lastResult ? `
+          <section class="card" style="padding:12px 16px;">
+            <div class="row-between wrap gap-8">
+              <div class="row gap-6 wrap">${renderResultBadges(lastResult)}</div>
+              <div class="row gap-8">
+                ${viewerTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : ""}
+                ${folderTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
+              </div>
+            </div>
+            ${lastResult.webAppDirectory ? `<div class="muted mt-8">WebApp: <code>${esc(lastResult.webAppDirectory)}</code></div>` : ""}
+            ${lastResult.packagePath ? `<div class="muted mt-8">Package: <code>${esc(lastResult.packagePath)}</code></div>` : ""}
+          </section>
+        ` : ""}
       </div>
     `;
 

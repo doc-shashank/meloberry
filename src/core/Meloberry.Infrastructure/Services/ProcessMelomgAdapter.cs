@@ -65,18 +65,27 @@ public sealed class ProcessMelomgAdapter(
         return ParseRuntimeStatus(exec.Value);
     }
 
-    public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
         string pdfPath,
         string workspaceDirectory,
         double? confidenceOverride = null,
+        CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, onProgress: null, ct);
+
+    public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride,
+        Action<PdfProgressDto>? onProgress,
         CancellationToken ct = default)
     {
         var exe = ResolveExecutablePath();
         if (exe is null) return MissingExecutableError();
 
-        var args = BuildIngestArguments(pdfPath, confidenceOverride);
+        var args = new List<string>(BuildIngestArguments(pdfPath, confidenceOverride));
+        if (onProgress is not null) args.Add("--progress");
 
-        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
+        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: line => TryForwardProgressLine(line, onProgress), ct);
         if (!exec.IsSuccess) return exec.Error!;
 
         var data = exec.Value;
@@ -109,8 +118,14 @@ public sealed class ProcessMelomgAdapter(
             Figures: figures);
     }
 
+    public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
+        PdfExtractRequest request,
+        CancellationToken ct = default) =>
+        ExtractFiguresAsync(request, onProgress: null, ct);
+
     public async Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
         PdfExtractRequest request,
+        Action<PdfProgressDto>? onProgress,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -171,8 +186,9 @@ public sealed class ProcessMelomgAdapter(
             args.Add("--confidence");
             args.Add(request.ConfidenceThreshold.Value.ToString("0.###", CultureInfo.InvariantCulture));
         }
+        if (onProgress is not null) args.Add("--progress");
 
-        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
+        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: line => TryForwardProgressLine(line, onProgress), ct);
         if (!exec.IsSuccess) return exec.Error!;
 
         var extracted = new List<PdfExtractedFigureDto>();
@@ -216,6 +232,30 @@ public sealed class ProcessMelomgAdapter(
         }
 
         return extracted;
+    }
+
+    private static void TryForwardProgressLine(string? line, Action<PdfProgressDto>? onProgress)
+    {
+        if (onProgress is null || string.IsNullOrWhiteSpace(line)) return;
+        var trimmed = line.Trim();
+        if (!trimmed.StartsWith('{')) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            var root = doc.RootElement;
+            if (!TryGetProp(root, "type", out var typeEl) || !string.Equals(typeEl.GetString(), "progress", StringComparison.OrdinalIgnoreCase))
+                return;
+            var stage = GetString(root, "stage") ?? "working";
+            var message = GetString(root, "message") ?? stage;
+            int? current = TryGetProp(root, "current", out var curEl) && curEl.ValueKind == JsonValueKind.Number ? curEl.GetInt32() : null;
+            int? total = TryGetProp(root, "total", out var totEl) && totEl.ValueKind == JsonValueKind.Number ? totEl.GetInt32() : null;
+            int? percent = TryGetProp(root, "percent", out var pctEl) && pctEl.ValueKind == JsonValueKind.Number ? pctEl.GetInt32() : null;
+            onProgress(new PdfProgressDto(stage, message, current, total, percent));
+        }
+        catch
+        {
+            // Ignore non-JSON stderr diagnostic lines
+        }
     }
 
     public async Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
