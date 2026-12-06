@@ -23,7 +23,7 @@
 
 .landing-title {
   margin: 0;
-  font-family: 'Segoe Script', 'Gabriola', 'Brush Script MT', cursive;
+  font-family: var(--font-display);
   font-style: italic;
   font-weight: 400;
   font-size: clamp(28px, 3.2vw, 38px);

@@ -1157,7 +1157,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
             [new ClassifyItem(0, 0, "Na+"), new ClassifyItem(1, 0, "Cl-")],
             null));
         Assert.True(pq.SetPayloadJson(corruptedPayload).IsSuccess);
-        await repo.SaveOwnerAsync(loadedQuiz);
+        await repo.UpdateQuestionAsync(loadedQuiz, pq);
 
         var corruptLint = await lint.HandleAsync(new LintCommand(quizId));
         Assert.True(corruptLint.IsSuccess);

@@ -7,10 +7,5 @@ html[data-theme="paper"] {
   --accent-soft: #ffedd5;
   --select: #1d4ed8;
   --select-soft: #e0e7ff;
-  --table-hideable-bg: #eef2e6;
-  --table-hideable-color: #3f6212;
   --border: #e7dcc8;
-  --callout-pearl-bg: #fef7e0;
-  --callout-clinical-bg: #eef7fb;
-  --callout-warning-bg: #fdf0ed;
 }

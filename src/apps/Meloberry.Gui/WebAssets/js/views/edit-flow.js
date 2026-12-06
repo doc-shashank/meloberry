@@ -327,9 +327,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   return {
     render,
     setStage,
-    canGoBack,
     goBack,
-    getStepper,
     onDeactivate: () => {
       active = false;
       renderToken++;

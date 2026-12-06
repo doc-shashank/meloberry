@@ -16,7 +16,6 @@ internal static unsafe partial class NativeMethods
     internal const uint WM_DPICHANGED = 0x02E0;
     internal const uint WM_APP_INVOKE = 0x8001;
 
-    internal const int HTCLIENT = 1;
     internal const int HTCAPTION = 2;
     internal const int HTLEFT = 10;
     internal const int HTRIGHT = 11;
@@ -30,7 +29,6 @@ internal static unsafe partial class NativeMethods
     internal const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
 
     internal const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
-    internal const uint WS_VISIBLE = 0x10000000;
     internal const uint WS_EX_APPWINDOW = 0x00040000;
 
     internal const uint CS_HREDRAW = 0x0002;

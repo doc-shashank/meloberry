@@ -191,11 +191,6 @@ export function createSlidingPager(hostEl, { viewportClass = "wf-nav-viewport", 
 
   return {
     transitionTo,
-    getActivePage: () => (activePage && activePage.isConnected ? activePage : null),
-    reset: () => {
-      viewport = null;
-      activePage = null;
-      hostEl.innerHTML = "";
-    }
+    getActivePage: () => (activePage && activePage.isConnected ? activePage : null)
   };
 }

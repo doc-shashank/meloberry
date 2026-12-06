@@ -206,7 +206,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try
                 {
-                    var entry = JsonSerializer.Deserialize<FileBuildSignalWriter.WorkspaceEventLogEntry>(line, FileBuildSignalWriter.JsonLineOptions);
+                    var entry = JsonSerializer.Deserialize<FileBuildSignalWriter.WorkspaceEventLogEntry>(line, MeloberryJsonOptions.CompactCamelCaseIgnoreNull);
                     if (entry is null) continue;
                     if (!string.IsNullOrWhiteSpace(entry.Id))
                         RememberSignalIdLocked(entry.Id);
@@ -344,7 +344,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                     FileBuildSignalWriter.WorkspaceEventLogEntry? entry;
                     try
                     {
-                        entry = JsonSerializer.Deserialize<FileBuildSignalWriter.WorkspaceEventLogEntry>(line, FileBuildSignalWriter.JsonLineOptions);
+                        entry = JsonSerializer.Deserialize<FileBuildSignalWriter.WorkspaceEventLogEntry>(line, MeloberryJsonOptions.CompactCamelCaseIgnoreNull);
                     }
                     catch
                     {

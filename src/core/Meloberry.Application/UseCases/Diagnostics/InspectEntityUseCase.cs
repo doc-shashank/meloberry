@@ -521,7 +521,7 @@ public sealed class InspectEntityHandler(EntityAddressResolver addressResolver)
         new(
             Text: side.Text,
             ImagePath: side.ImagePath,
-            Position: side.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage");
+            Position: FlashcardSide.PositionToWireString(side.Position));
 
     private static Dictionary<string, string>? CopyOverridesOrNull(IReadOnlyDictionary<string, string> overrides) =>
         overrides.Count == 0 ? null : new(overrides, StringComparer.OrdinalIgnoreCase);

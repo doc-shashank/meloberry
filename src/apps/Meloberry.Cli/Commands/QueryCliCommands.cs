@@ -82,7 +82,7 @@ public sealed class GetCliCommand : CliCommand
             }
             if (r.Spec is not null)
             {
-                sb.AppendLine(r.Spec.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                sb.AppendLine(r.Spec.ToJsonString(Meloberry.Application.Abstractions.MeloberryJsonOptions.IndentedCamelCase));
                 return sb.ToString().TrimEnd();
             }
             if (!string.IsNullOrWhiteSpace(r.Name)) sb.AppendLine($"  Name: {r.Name}");
@@ -236,16 +236,8 @@ public sealed class CheckCliCommand : CliCommand
                 if (context.PositionalArgs.Count > 0)
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Do not pass a positional <addr> when using --readiness.", context.GlobalOptions.Json);
 
-                string? blueprintFile = null;
-                string? inlineBlueprint = null;
-                var rawBlueprint = context.GetOptionValue("blueprint");
-                if (!string.IsNullOrWhiteSpace(rawBlueprint))
-                {
-                    var (fp, ij, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, rawBlueprint);
-                    if (errExit is not null) return errExit.Value;
-                    blueprintFile = fp;
-                    inlineBlueprint = ij;
-                }
+                var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
+                if (errExit is not null) return errExit.Value;
 
                 var readinessRes = await readinessHandler.HandleAsync(
                     new CheckDraftReadinessQuery(context.GetOptionValue("workspace"), blueprintFile, inlineBlueprint),

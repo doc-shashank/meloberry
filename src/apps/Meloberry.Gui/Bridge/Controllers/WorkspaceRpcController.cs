@@ -86,9 +86,7 @@ public sealed class WorkspaceRpcController(
 
             case "prime.generate":
             {
-                var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
-                bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
-                bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
+                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
                 var query = new GetPrimeGuideQuery(
                     Topics: RpcParams.GetStringList(parameters, "topics"),
                     Container: RpcParams.GetString(parameters, "container"),
@@ -100,7 +98,6 @@ public sealed class WorkspaceRpcController(
                     BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),
                     InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
                     Mode: RpcParams.GetString(parameters, "mode"),
-                    WrapperShim: RpcParams.GetBool(parameters, "wrapperShim"),
                     PlainText: RpcParams.GetBool(parameters, "plainText"),
                     IncludeMelomgGuidance: melomgInstalled,
                     MelomgRuntimeReady: melomgRuntimeReady);
@@ -131,17 +128,17 @@ public sealed class WorkspaceRpcController(
             {
                 var dir = RpcParams.GetString(parameters, "directory");
                 if (string.IsNullOrWhiteSpace(dir)) return RpcParams.MissingParam("directory");
-                var setRes = activeWorkspaceDirectory.SetActiveDirectory(dir);
-                if (!setRes.IsSuccess)
-                    return Result<object?>.Failure(setRes.Error!);
-
-                if (RpcParams.GetBool(parameters, "watch", defaultValue: true) && signalWatcher is not null)
-                    signalWatcher.Watch(setRes.Value);
+                var activeRes = GuiControllerHelpers.ActivateWorkspaceWatch(
+                    activeWorkspaceDirectory,
+                    RpcParams.GetBool(parameters, "watch", defaultValue: true) ? signalWatcher : null,
+                    dir);
+                if (!activeRes.IsSuccess)
+                    return Result<object?>.Failure(activeRes.Error!);
 
                 var watched = signalWatcher?.WatchedDirectory;
                 return Result<object?>.Success(new
                 {
-                    directory = setRes.Value,
+                    directory = activeRes.Value,
                     watchedDirectory = watched,
                     liveSyncActive = !string.IsNullOrWhiteSpace(watched)
                 });

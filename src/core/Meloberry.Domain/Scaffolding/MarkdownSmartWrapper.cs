@@ -34,8 +34,13 @@ public static partial class MarkdownSmartWrapper
     private static readonly string[] InnerSubSectionMarkers =
         [":::explanation", ":::front", ":::back", ":::footnote", ":::layout"];
 
-    private static readonly HashSet<string> PlaceholderAssetPaths = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> PlaceholderAssetPathSet = new(StringComparer.OrdinalIgnoreCase)
         { "assets/placeholder.png", "assets/fig1.png", "assets/figure.png" };
+
+    public static IReadOnlySet<string> PlaceholderAssetPaths => PlaceholderAssetPathSet;
+
+    public static bool IsPlaceholderAssetPath(string? relPath) =>
+        !string.IsNullOrWhiteSpace(relPath) && PlaceholderAssetPathSet.Contains(relPath.Trim().Replace('\\', '/'));
 
     public static string FormatMarkdownImageTarget(string relPath) =>
         relPath.Any(c => char.IsWhiteSpace(c) || c is '(' or ')') ? $"<{relPath}>" : relPath;
@@ -272,9 +277,7 @@ public static partial class MarkdownSmartWrapper
             return;
         }
 
-        var normalized = trimmed.Replace('\\', '/');
-        while (normalized.StartsWith("./", StringComparison.Ordinal))
-            normalized = normalized[2..];
+        var normalized = Meloberry.Domain.Common.ContentTopicCatalog.NormalizeRelativeAssetPath(trimmed);
         if (!string.IsNullOrWhiteSpace(normalized))
             collected.Add(normalized);
     }
@@ -475,10 +478,12 @@ public static partial class MarkdownSmartWrapper
         return -1;
     }
 
-    private static string EscapeAttr(string value) =>
+    public static string EscapeAttr(string value) =>
         value.Replace("\r\n", " ", StringComparison.Ordinal)
              .Replace('\r', ' ')
              .Replace('\n', ' ')
              .Replace("\\", "\\\\", StringComparison.Ordinal)
              .Replace("\"", "\\\"", StringComparison.Ordinal);
+
+    public static string YamlQuote(string value) => $"\"{EscapeAttr(value)}\"";
 }

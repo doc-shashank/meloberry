@@ -18,10 +18,9 @@ public sealed record LayoutPropertySpec(
 public static class LayoutBoundsCatalog
 {
     public static readonly IReadOnlyList<string> SupportedTargets = ["mcq", "flashcard", "article"];
-    public static readonly IReadOnlyList<string> BaseProfileTargets = SupportedTargets;
-    public static readonly IReadOnlyList<string> ArticleSpecTargets = ["text", "image", "callout", "table", "diagram-explore", "reveal", "link"];
-    public static readonly IReadOnlyList<string> QuizSpecTargets = ["mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "classify", "match", "numeric", "case"];
-    public static readonly IReadOnlyList<string> AllSpecTargets = [.. ArticleSpecTargets, .. QuizSpecTargets];
+    public static readonly IReadOnlyList<string> ArticleSpecTargets = ContentTopicCatalog.ArticleTopics;
+    public static readonly IReadOnlyList<string> QuizSpecTargets = ContentTopicCatalog.QuizTopics;
+    public static readonly IReadOnlyList<string> AllSpecTargets = ContentTopicCatalog.AllTopics;
     public static readonly IReadOnlyList<string> AllValidTargets = [.. SupportedTargets, .. ArticleSpecTargets, .. QuizSpecTargets.Where(t => !SupportedTargets.Contains(t, StringComparer.OrdinalIgnoreCase))];
     public static readonly IReadOnlyList<string> GlobalOnlyProperties = ["themeMode", "slideTransitionMs"];
 

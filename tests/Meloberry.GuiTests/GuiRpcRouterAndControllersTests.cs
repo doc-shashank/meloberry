@@ -175,7 +175,6 @@ public sealed class GuiRpcRouterAndControllersTests
         {
             opts.AppDataDirectory = fixture.AppDataDir;
             opts.InitialWorkspaceDirectory = fixture.WorkDir;
-            opts.AutoInstallMelomgRuntime = false;
         });
         services.AddSingleton<IWebMessageTransport>(transport);
         services.AddSingleton<IShellWindowBridge>(window);
@@ -270,7 +269,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var layoutReset = await CallRpcAsync(router, "layout.reset", new { targetType = "article" });
             Assert.True(layoutReset.GetProperty("ok").GetBoolean(), layoutReset.GetRawText());
 
-            // 19-spec layout RPCs + modal editor start/stop
+            // 19-spec layout RPCs + direct-core bridge HTML & save
             var specLayoutSet = await CallRpcAsync(router, "layout.set", new
             {
                 targetType = "diagram-explore",
@@ -280,13 +279,25 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(specLayoutSet.GetProperty("ok").GetBoolean(), specLayoutSet.GetRawText());
             Assert.Equal("34", specLayoutSet.GetProperty("data").GetProperty("normalizedValue").GetString());
 
-            var editorStart = await CallRpcAsync(router, "layout.editor.start", new { targetComponent = "classify" });
-            Assert.True(editorStart.GetProperty("ok").GetBoolean(), editorStart.GetRawText());
-            Assert.Equal("classify", editorStart.GetProperty("data").GetProperty("targetComponent").GetString());
-            Assert.Contains("http://127.0.0.1:", editorStart.GetProperty("data").GetProperty("url").GetString());
+            var editorHtml = await CallRpcAsync(router, "layout.editor.html", new { targetComponent = "classify" });
+            Assert.True(editorHtml.GetProperty("ok").GetBoolean(), editorHtml.GetRawText());
+            Assert.Equal("classify", editorHtml.GetProperty("data").GetProperty("initialComponent").GetString());
+            Assert.Contains("TRANSPORT_MODE = \"bridge\"", editorHtml.GetProperty("data").GetProperty("html").GetString());
 
-            var editorStop = await CallRpcAsync(router, "layout.editor.stop");
-            Assert.True(editorStop.GetProperty("ok").GetBoolean(), editorStop.GetRawText());
+            var layoutGetAll = await CallRpcAsync(router, "layout.get", new { includeAllSpecs = true });
+            Assert.True(layoutGetAll.GetProperty("ok").GetBoolean(), layoutGetAll.GetRawText());
+            Assert.Contains(layoutGetAll.GetProperty("data").GetProperty("properties").EnumerateArray(),
+                p => p.GetProperty("targetType").GetString() == "diagram-explore");
+
+            var layoutSave = await CallRpcAsync(router, "layout.save", new
+            {
+                profiles = new Dictionary<string, Dictionary<string, string>>
+                {
+                    ["diagram-explore"] = new Dictionary<string, string> { ["hotspotPinSizePx"] = "36" }
+                }
+            });
+            Assert.True(layoutSave.GetProperty("ok").GetBoolean(), layoutSave.GetRawText());
+            Assert.True(layoutSave.GetProperty("data").GetProperty("saved").GetBoolean());
         }
     }
 
@@ -912,36 +923,6 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task LocalServerSessionStore_ConcurrentOperationsDuringDispose_DoNotThrowSemaphoreDisposed()
-    {
-        var store = new LocalServerSessionStore();
-        var handles = Enumerable.Range(0, 8).Select(i => new FakeLocalWebServerHandle(i)).ToList();
-
-        var tasks = new List<Task>();
-        for (int i = 0; i < handles.Count; i++)
-        {
-            var handle = handles[i];
-            tasks.Add(Task.Run(async () =>
-            {
-                try
-                {
-                    await store.SetPreviewHandleAsync(handle);
-                    await store.StopPreviewAsync();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // Expected when racing after DisposeAsync marks the store disposed.
-                }
-            }));
-        }
-
-        tasks.Add(Task.Run(async () => await store.DisposeAsync()));
-        await Task.WhenAll(tasks);
-
-        Assert.All(handles, h => Assert.True(h.Disposed));
-    }
-
-    [Fact]
     public async Task WorkspaceDirectorySet_RetargetsSignalWatcherAndReportsLiveSync()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_dir_retarget");
@@ -963,12 +944,8 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task LocalServerSessionStoreAndViewerSessionManager_SyncShutdownUnderDeadSyncContext_DoesNotDeadlock()
+    public async Task ViewerSessionManager_SyncShutdownUnderDeadSyncContext_DoesNotDeadlock()
     {
-        var store = new LocalServerSessionStore();
-        var previewHandle = new AsyncDelayLocalWebServerHandle(1);
-        await store.SetPreviewHandleAsync(previewHandle);
-
         var viewerManager = new ViewerSessionManager();
         var viewerHandle = new AsyncDelayLocalWebServerHandle(2);
         await viewerManager.SetActiveAsync(
@@ -982,7 +959,6 @@ public sealed class GuiRpcRouterAndControllersTests
             try
             {
                 viewerManager.CloseAsync().GetAwaiter().GetResult();
-                store.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
             finally
             {
@@ -993,7 +969,6 @@ public sealed class GuiRpcRouterAndControllersTests
         var completed = await Task.WhenAny(shutdownTask, Task.Delay(TimeSpan.FromSeconds(5)));
         Assert.Same(shutdownTask, completed);
         await shutdownTask;
-        Assert.True(previewHandle.Disposed);
         Assert.True(viewerHandle.Disposed);
     }
 
@@ -1380,8 +1355,6 @@ public sealed class GuiRpcRouterAndControllersTests
     private sealed class FakeAgentBridgeWriter(string? cliPath) : IWorkspaceAgentBridgeWriter
     {
         public string? ResolveCliExecutablePath() => cliPath;
-        public Task<Result<WorkspaceAgentBridgeWriteResult>> ResolveCliBridgeAsync(string workspaceDirectory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Result<WorkspaceAgentBridgeWriteResult>.Success(new WorkspaceAgentBridgeWriteResult(!string.IsNullOrWhiteSpace(cliPath), cliPath)));
     }
 
     private sealed class FakePdfExtractionPort(string workspaceRoot) : IPdfFigureExtractionPort

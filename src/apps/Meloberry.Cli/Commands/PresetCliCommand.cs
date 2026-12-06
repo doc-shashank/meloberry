@@ -6,9 +6,10 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PresetCliCommand : CliCommand
 {
+    private const string UsageText = "preset <list|apply|export|import|save|rm> [args...] [--workspace dir] [-o file]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "save", "signal"
+        "save", "signal", "no-signal"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -19,7 +20,7 @@ public sealed class PresetCliCommand : CliCommand
     public PresetCliCommand()
         : base(new CommandDescriptor(
             Verb: "preset",
-            Usage: "preset <list|apply|export|import|save|rm> [args...] [--workspace dir] [-o file]",
+            Usage: UsageText,
             Description: "Lists, applies, exports, imports, saves, and deletes reusable workflow and component '.mbypreset' blueprints.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -34,6 +35,7 @@ public sealed class PresetCliCommand : CliCommand
                 "-o, --out <file>            Destination '.mbypreset' file path for 'preset export'.",
                 "--save                      Also save exported workflow preset into the app-data preset library.",
                 "--signal / --signal-dir <d> Emit atomic draft_updated signal after 'preset apply'.",
+                "--no-signal                 Suppress automatic draft_updated signal emission.",
                 "--source <label>            Optional producer source tag for draft_updated signals."
             ],
             Examples:
@@ -59,7 +61,7 @@ public sealed class PresetCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new PresetCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             switch (sub)
@@ -158,7 +160,8 @@ public sealed class PresetCliCommand : CliCommand
                                 TargetComponentId: context.GetOptionValue("comp"),
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
-                                Source: context.GetOptionValue("source")),
+                                Source: context.GetOptionValue("source"),
+                                SuppressSignal: context.HasFlag("no-signal")),
                             context.CancellationToken),
                         r => $"Applied {r.Scope} preset '{r.PresetName}' to {r.WorkspacePath}");
                 }

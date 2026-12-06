@@ -1,0 +1,79 @@
+# Meloberry
+
+**Meloberry** is a local-first study authoring studio and deterministic WebApp compiler. Content authors and AI coding agents supply structured study material—articles, diagrams, clinical cases, and interactive quizzes—via JSON, Markdown, or the desktop studio, while Meloberry owns themes, bounded layout profiles, lint validation, portable `.mbypkg` packaging, and offline HTML/CSS/JS rendering.
+
+---
+
+## Highlights
+
+- **19 Content Specs & 2 Container Kinds:** Author **Study Sessions** (`Session_*`, combining Article and Quiz components) or **Standalone Quizzes** (`Set_*`) across **7 article block specs** (`text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`) and **12 question specs** (`mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric`).
+- **Two Authoring Surfaces:**
+  - **Meloberry CLI (`mby`)** — Cross-platform `.NET 10` CLI designed for AI agents and scripts (`--json`, `stdin` via `-`, atomic `batch` / `draft batch` transactions, `AGENTS.md` contract generation, and headless Edge/Chrome CDP verification).
+  - **Meloberry GUI Studio (`Meloberry.exe`)** — Single-instance Win32 + WebView2 desktop studio for Windows with 4 workflows (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*), an embedded **19-Spec Layout Editor**, 4 themes (*Berry*, *Light*, *Dark*, *Paper*), and live cross-process sync over `.meloberry/events.jsonl`.
+- **Optional PDF Figure Extraction (`melomg`):** Subprocess integration with standalone `melomg.exe` for ONNX-powered figure detection, extraction, and label masking from PDFs.
+- **Deterministic Offline WebApps:** Tree-shaken standalone HTML/CSS/JS bundles with KaTeX math subsetting, full-text search index, 4-theme `postMessage` bridge (`--all-themes`), and portable `.mbypkg` v2.0 archives.
+
+---
+
+## Prerequisites
+
+- **Runtime:** [.NET 10 SDK / Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+- **Windows GUI:** [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (pre-installed on Windows 10/11)
+- **Headless Verification (`--verify` / `--headless`):** Microsoft Edge or Google Chrome (or set `MBY_BROWSER_PATH`)
+- **PDF Figure Extraction (`mby pdf` / GUI Image Extractor):** Standalone `melomg.exe` (installed via Master Suite / MELOMG installer or `MELOMG_EXE`); run `mby pdf install` (or use the GUI) to download the ONNX runtime and YOLO model.
+
+---
+
+## Quick Start
+
+### Build & Verify from Source
+
+```powershell
+# Initialize submodules (if not already cloned with --recursive)
+git submodule update --init --recursive
+
+# Run full verification gate (Meloberry.sln + modules/melomg/Melomg.sln + cleanliness)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
+```
+
+### Using the CLI (`mby`)
+
+```bash
+# Compact AI-agent grammar card (also printed by `mby` or `mby --help`)
+mby prime
+
+# Inspect all 29 spec topics, templates, and SVG icons
+mby spec --templates --icons --json
+
+# One-shot compile & headless CDP verification from a Markdown directory
+mby build ./articles/ -o ./study_web --all-themes --verify --json
+```
+
+### Launching the Desktop Studio (`Meloberry.Gui`)
+
+```powershell
+dotnet run --project src/apps/Meloberry.Gui/Meloberry.Gui.csproj -- --workspace ./my_study
+```
+
+### Windows Installers
+
+Pre-configured Inno Setup 6 installers are built via `scripts/build-installers.ps1` into `app/installers/`:
+- **Master Suite** (`Meloberry-<ver>-Setup.exe`): GUI Studio + optional CLI (`mby.exe`) + optional `melomg.exe`
+- **Standalone CLI** (`Meloberry-CLI-<ver>-Setup.exe`): `mby.exe` + `docs/cli/*.md`
+- **Standalone MELOMG** (`Meloberry-MELOMG-<ver>-Setup.exe`): `melomg.exe`
+
+---
+
+## Documentation Index
+
+| Guide | Audience | Contents |
+| :--- | :--- | :--- |
+| [docs/cli/README.md](docs/cli/README.md) | CLI Users & AI Agents | Addressing, global flags, environment variables, JSON envelopes, exit codes |
+| [docs/cli/COMMANDS.md](docs/cli/COMMANDS.md) | CLI Users & AI Agents | Complete reference for all 20 `mby` commands, `draft batch`, `batch`, and `preset` |
+| [docs/cli/JSON_AND_PACKAGES.md](docs/cli/JSON_AND_PACKAGES.md) | CLI Users & AI Agents | Strict JSON/Markdown schemas, surgical `patch`, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v2.0, error codes |
+| [docs/cli/LAYOUTS_LINT_AND_WEBAPP.md](docs/cli/LAYOUTS_LINT_AND_WEBAPP.md) | CLI Users & AI Agents | Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output, CDP verifier & telemetry |
+| [docs/cli/AI_AGENT_PLAYBOOK.md](docs/cli/AI_AGENT_PLAYBOOK.md) | AI Agents | Minimal-token Live Agent & one-shot workflows, `draft batch`, `draft sync`, `mby pdf` |
+| [docs/GUI.md](docs/GUI.md) | Studio Users & Contributors | Win32 + WebView2 Studio guide, CLI flags, 4 workflows, direct-core Layout Editor, JSON-RPC & live sync |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, DI roots, ports/adapters, SQLite v2 schemas, rollback, test suites |
+| [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, Inno Setup 6 variants, and release version-bump checklist |
+| [AGENTS.md](AGENTS.md) | Coding Agents | Monorepo directives, submodule rules, and verification commands |

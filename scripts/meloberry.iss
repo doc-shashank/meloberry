@@ -91,6 +91,7 @@ Name: "addmelomgtopath"; Description: "Add MELOMG (melomg) to PATH"; GroupDescri
 Type: filesandordirs; Name: "{app}\docs"
 #else
 Type: filesandordirs; Name: "{app}\GUI\WebAssets"; Components: gui
+Type: filesandordirs; Name: "{app}\GUI\docs"; Components: gui
 Type: filesandordirs; Name: "{app}\CLI\docs"; Components: cli
 Type: filesandordirs; Name: "{app}\CLI"; Components: not cli
 Type: filesandordirs; Name: "{app}\MELOMG"; Components: not melomg
@@ -102,6 +103,7 @@ Source: "..\app\mby-cli-{#AppVersion}.exe"; DestDir: "{app}"; DestName: "mby.exe
 Source: "..\docs\cli\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 #else
 Source: "..\app\gui\*"; DestDir: "{app}\GUI"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui
+Source: "..\docs\GUI.md"; DestDir: "{app}\GUI\docs"; Flags: ignoreversion; Components: gui
 Source: "..\app\mby-cli-{#AppVersion}.exe"; DestDir: "{app}\CLI"; DestName: "mby.exe"; Flags: ignoreversion; Components: cli
 Source: "..\docs\cli\*.md"; DestDir: "{app}\CLI\docs"; Flags: ignoreversion; Components: cli
 Source: "..\app\meloberry-melomg-{#MelomgVersion}.exe"; DestDir: "{app}\MELOMG"; DestName: "melomg.exe"; Flags: ignoreversion; Components: melomg

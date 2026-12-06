@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -16,11 +15,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
 {
     [GeneratedRegex(@"(?:<link\b[^>]*\bhref|<script\b[^>]*\bsrc)\s*=\s*[""'](?<path>[^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex HtmlLocalAssetRegex();
-    private static readonly JsonSerializerOptions ReportJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
+    private static readonly JsonSerializerOptions ReportJsonOptions = MeloberryJsonOptions.IndentedCamelCase;
 
     public async Task<Result<WebAppVerificationReport>> VerifyAsync(
         string webDirectory,
@@ -588,7 +583,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                     continue;
                   }
                   if (child.classList?.contains('mby-diff-wrap')) {
-                    for (const sub of child.querySelectorAll('.mby-diff-title, .mby-diff-bank, .mby-no-error-row'))
+                    for (const sub of child.querySelectorAll('.mby-diff-title, .mby-diff-bank'))
                       checkOverflowOnElement(sub, cardRect, sIdx, qLabel);
                     continue;
                   }
@@ -724,7 +719,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                 }
 
                 // Exercise Native Table hide/show toggles if present (B-3)
-                const tblBtns = card?.querySelectorAll('.mby-th-hideable, .mby-table-toggle-btn') || [];
+                const tblBtns = card?.querySelectorAll('.mby-th-hideable') || [];
                 for (const tb of tblBtns) {
                   tb.click();
                   await settle();
@@ -981,7 +976,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                 }
                 relPath = string.Join('/', relPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString));
 
-                if (!PathConfinement.TryResolveInside(fullRoot, relPath, out var filePath) || !File.Exists(filePath))
+                if (!await WebHostUtilities.TryServeStaticFileAsync(ctx.Response, fullRoot, relPath, addSvgSandboxHeader: false, ct))
                 {
                     ctx.Response.StatusCode = 404;
                     if (!IsOptionalProbeUrl("/" + relPath))
@@ -989,21 +984,6 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                     ctx.Response.Close();
                     continue;
                 }
-
-                var ext = Path.GetExtension(filePath);
-                ctx.Response.ContentType = WebHostUtilities.GetMimeType(ext);
-                if (relPath.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) ||
-                    relPath.StartsWith("katex/fonts/", StringComparison.OrdinalIgnoreCase))
-                {
-                    ctx.Response.AddHeader("Cache-Control", "public, max-age=31536000, immutable");
-                }
-                await using var fs = new FileStream(
-                    filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                    bufferSize: 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                ctx.Response.ContentLength64 = fs.Length;
-                if (fs.Length > 0)
-                    await fs.CopyToAsync(ctx.Response.OutputStream, 81920, ct);
-                ctx.Response.Close();
             }
             catch
             {

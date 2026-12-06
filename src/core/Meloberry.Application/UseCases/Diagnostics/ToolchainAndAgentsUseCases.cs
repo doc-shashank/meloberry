@@ -1,7 +1,7 @@
 using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Application.UseCases.Drafts;
 using Meloberry.Domain.Common;
+using Meloberry.Domain.Scaffolding;
 
 namespace Meloberry.Application.UseCases.Diagnostics;
 
@@ -101,12 +101,14 @@ public sealed class ReadWorkspaceAgentsContractHandler(
         }
 
         var container = string.IsNullOrWhiteSpace(query.Container) ? "session" : query.Container;
-        var containerWire = container.Trim().ToLowerInvariant() switch
-        {
-            "standalonearticle" or "standalone-article" or "standalone_article" or "article" => "article",
-            "standalonequiz" or "standalone-quiz" or "standalone_quiz" or "quiz" => "quiz",
-            _ => "session"
-        };
+        var containerWire = DraftEnumParser.TryParseContainer(container, out var parsedContainer)
+            ? parsedContainer switch
+            {
+                BlueprintContainerKind.StandaloneArticle => "article",
+                BlueprintContainerKind.StandaloneQuiz => "quiz",
+                _ => "session"
+            }
+            : "session";
         var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? "mby" : query.CliPrefix;
 
         var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
@@ -119,7 +121,6 @@ public sealed class ReadWorkspaceAgentsContractHandler(
                 Format: "agents-md",
                 CliPrefix: cliPrefix,
                 WorkspacePath: wsDir,
-                WrapperShim: false,
                 ExtraSections: [ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(cliPrefix, containerWire, melomgInstalled, melomgRuntimeReady)],
                 IncludeMelomgGuidance: melomgInstalled,
                 MelomgRuntimeReady: melomgRuntimeReady),

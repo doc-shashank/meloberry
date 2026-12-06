@@ -115,28 +115,13 @@ public sealed class SqliteLayoutRepository(MeloberryStorageOptions options) : IL
         finally { _initLock.Release(); }
     }
 
-    private static async Task EnsureWorkspaceRegistryColumnsAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using (var pragma = conn.CreateCommand())
-        {
-            pragma.CommandText = "PRAGMA table_info(WorkspaceRegistry);";
-            await using var r = await pragma.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct)) existing.Add(r.GetString(1));
-        }
-        if (!existing.Contains("ItemCount"))
-        {
-            await using var alter = conn.CreateCommand();
-            alter.CommandText = "ALTER TABLE WorkspaceRegistry ADD COLUMN ItemCount INTEGER NULL;";
-            await alter.ExecuteNonQueryAsync(ct);
-        }
-        if (!existing.Contains("DbLastWriteUtc"))
-        {
-            await using var alter = conn.CreateCommand();
-            alter.CommandText = "ALTER TABLE WorkspaceRegistry ADD COLUMN DbLastWriteUtc TEXT NULL;";
-            await alter.ExecuteNonQueryAsync(ct);
-        }
-    }
+    private static Task EnsureWorkspaceRegistryColumnsAsync(SqliteConnection conn, CancellationToken ct) =>
+        SqliteSchemaHelper.EnsureColumnsAsync(
+            conn,
+            ct,
+            "WorkspaceRegistry",
+            ("ItemCount", "INTEGER NULL"),
+            ("DbLastWriteUtc", "TEXT NULL"));
 
     private static async Task ConfigureBusyTimeoutAsync(SqliteConnection conn, CancellationToken ct)
     {

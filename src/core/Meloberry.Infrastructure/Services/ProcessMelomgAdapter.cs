@@ -13,10 +13,9 @@ namespace Meloberry.Infrastructure.Services;
 /// </summary>
 public sealed class ProcessMelomgAdapter(
     MeloberryStorageOptions storageOptions,
-    IStoragePathProvider storagePathProvider,
     IWorkingDirectoryProvider workingDirectoryProvider) : IPdfFigureExtractionPort
 {
-    public string? ExecutablePath => ResolveExecutablePath();
+    private static readonly string[] MelomgPathNames = ["melomg.exe"];
 
     public bool IsAvailable => ResolveExecutablePath() is not null;
 
@@ -25,8 +24,8 @@ public sealed class ProcessMelomgAdapter(
         var exe = ResolveExecutablePath();
         if (exe is null)
         {
-            var runtimeDir = Path.Combine(storagePathProvider.AppDataDirectory, "melomg", "runtime");
-            var pretrainedPath = Path.Combine(storagePathProvider.AppDataDirectory, "melomg", "models", "doclayout_yolo_docstructbench_imgsz1024.onnx");
+            var runtimeDir = Path.Combine(storageOptions.AppDataDirectory, "melomg", "runtime");
+            var pretrainedPath = Path.Combine(storageOptions.AppDataDirectory, "melomg", "models", "doclayout_yolo_docstructbench_imgsz1024.onnx");
             return new PdfRuntimeStatusDto(
                 IsInstalled: false,
                 InstalledProvider: "none",
@@ -316,53 +315,16 @@ public sealed class ProcessMelomgAdapter(
         string? configuredPath,
         string? baseDirectory = null,
         string? envExecutable = null,
-        string? pathVariable = null)
-    {
-        if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
-            return Path.GetFullPath(configuredPath);
-
-        if (!string.IsNullOrWhiteSpace(envExecutable) && File.Exists(envExecutable))
-            return Path.GetFullPath(envExecutable);
-
-        string baseDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
-        var trimmedBase = baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var candidateDirs = new List<string> { trimmedBase, Path.Combine(trimmedBase, "MELOMG") };
-        var parentDir = Directory.GetParent(trimmedBase)?.FullName;
-        if (!string.IsNullOrWhiteSpace(parentDir))
-        {
-            candidateDirs.Add(parentDir);
-            candidateDirs.Add(Path.Combine(parentDir, "app"));
-            candidateDirs.Add(Path.Combine(parentDir, "MELOMG"));
-        }
-
-        foreach (var dir in candidateDirs)
-        {
-            if (!Directory.Exists(dir)) continue;
-
-            var direct = Path.Combine(dir, "melomg.exe");
-            if (File.Exists(direct)) return direct;
-
-            var versioned = Directory.GetFiles(dir, "meloberry-melomg-*.exe", SearchOption.TopDirectoryOnly)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(versioned)) return versioned;
-        }
-
-        if (!string.IsNullOrWhiteSpace(pathVariable))
-        {
-            foreach (var rawEntry in pathVariable.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                try
-                {
-                    var candidate = Path.Combine(rawEntry, "melomg.exe");
-                    if (File.Exists(candidate)) return candidate;
-                }
-                catch { }
-            }
-        }
-
-        return null;
-    }
+        string? pathVariable = null) =>
+        ExecutableResolver.Resolve(
+            configuredPath,
+            "MELOMG",
+            "melomg.exe",
+            "meloberry-melomg-*.exe",
+            MelomgPathNames,
+            baseDirectory,
+            envExecutable,
+            pathVariable);
 
     private string? ResolveExecutablePath() =>
         ResolveExecutablePath(
@@ -393,7 +355,7 @@ public sealed class ProcessMelomgAdapter(
             psi.ArgumentList.Add(arg);
         psi.ArgumentList.Add("--json");
 
-        var appDataDir = Path.Combine(storagePathProvider.AppDataDirectory, "melomg");
+        var appDataDir = Path.Combine(storageOptions.AppDataDirectory, "melomg");
         psi.ArgumentList.Add("--app-data");
         psi.ArgumentList.Add(appDataDir);
 

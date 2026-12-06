@@ -32,7 +32,6 @@ public static class GuiApplicationHost
             opts.AppDataDirectory = parsed.AppDataDirectory;
             opts.InitialWorkspaceDirectory = parsed.WorkspaceDirectory;
             opts.BorderlessChrome = parsed.BorderlessChrome;
-            opts.AutoInstallMelomgRuntime = false;
         });
 
         services.AddSingleton<IShellWindowBridge>(window);
@@ -48,7 +47,6 @@ public static class GuiApplicationHost
         {
             var webViewHost = provider.GetRequiredService<WebViewHost>();
             using var router = provider.GetRequiredService<RpcRouter>();
-            var serverStore = provider.GetRequiredService<LocalServerSessionStore>();
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
@@ -57,10 +55,9 @@ public static class GuiApplicationHost
             window.MaximizedStateChanged += maximized => webViewHost.PostEvent("shell.window.stateChanged", new { maximized });
             window.WorkspaceHandoffRequested += wsPath =>
             {
-                var setRes = workingDirectoryProvider.SetActiveDirectory(wsPath);
-                if (!setRes.IsSuccess) return;
-                signalWatcher.Watch(setRes.Value);
-                webViewHost.PostEvent("shell.workspace.switched", new { workspacePath = setRes.Value });
+                var activeRes = GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, wsPath);
+                if (activeRes.IsSuccess)
+                    webViewHost.PostEvent("shell.workspace.switched", new { workspacePath = activeRes.Value });
             };
             window.Closed += () => webViewHost.Dispose();
 
@@ -140,7 +137,6 @@ public static class GuiApplicationHost
 
             signalWatcher.Stop();
             viewerSessions.CloseAsync().GetAwaiter().GetResult();
-            serverStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
             webViewHost.Dispose();
             return Volatile.Read(ref exitCode);
         }

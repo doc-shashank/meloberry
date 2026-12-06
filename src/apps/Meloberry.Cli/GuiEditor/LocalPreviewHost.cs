@@ -8,20 +8,13 @@ public sealed class LocalPreviewHost(
     ILocalWebHost localWebHost,
     IHostMetadataProvider metadataProvider) : ILocalPreviewHost
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-    };
-
     public Task<int> ServeDirectoryAsync(
         string directoryPath,
         IConsole console,
         bool noWait,
         bool json = false,
-        bool silent = false,
         CancellationToken cancellationToken = default) =>
-        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: false, noWait, json, silent, cancellationToken);
+        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: false, noWait, json, silent: false, cancellationToken);
 
     public Task<int> ServeForLiveAnalysisAsync(
         string directoryPath,
@@ -169,5 +162,5 @@ public sealed class LocalPreviewHost(
     }
 
     private static void WriteJsonEnvelope(IConsole console, object data) =>
-        console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data }, JsonOptions));
+        console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
 }

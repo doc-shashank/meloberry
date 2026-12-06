@@ -265,7 +265,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                string.Equals(ext, ".markdown", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static int CompareComponentFiles(string nameA, string nameB, IReadOnlyList<string>? explicitOrder)
+    private static int CompareComponentFiles(string nameA, string nameB, IReadOnlyList<string>? explicitOrder)
     {
         if (explicitOrder is { Count: > 0 })
         {
@@ -382,7 +382,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         }
     }
 
-    internal static Error CreateJsonParseError(string sourceLabel, JsonException ex)
+    private static Error CreateJsonParseError(string sourceLabel, JsonException ex)
     {
         string? hint = null;
         var match = UnmappedPropertyRegex().Match(ex.Message);
@@ -397,7 +397,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         return new Error("Json.ParseError", $"Invalid JSON in '{sourceLabel}': {ex.Message}", ErrorType.Validation, Path: ex.Path, Hint: hint);
     }
 
-    internal static string? FindClosestKey(string unknown, IEnumerable<string>? candidateKeys = null) =>
+    private static string? FindClosestKey(string unknown, IEnumerable<string>? candidateKeys = null) =>
         TextSimilarity.FindClosest(unknown, candidateKeys ?? KnownSchemaKeys);
 
     private static Result TryValidateTableLists(

@@ -66,14 +66,10 @@ public sealed class PatchEntityHandler(
         ["question:numeric"] = new(StringComparer.OrdinalIgnoreCase) { "text", "prompt", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "imagePath", "explanation", "ref", "layoutOverrides" }
     };
 
-    private static readonly JsonSerializerOptions ReadOptions = new()
+    private static readonly JsonSerializerOptions OptionReadOptions = new()
     {
         ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true
-    };
-
-    private static readonly JsonSerializerOptions OptionReadOptions = new(ReadOptions)
-    {
+        AllowTrailingCommas = true,
         PropertyNameCaseInsensitive = true,
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
     };
@@ -522,40 +518,13 @@ public sealed class PatchEntityHandler(
                 if (!imgRes.IsSuccess) return imgRes.Error!;
                 if (string.IsNullOrWhiteSpace(imgRes.Value)) return ArticleErrors.EmptyImagePath();
 
-                var cwd = workingDirectoryProvider.GetCurrentDirectory();
-                IReadOnlyList<DiagramHotspot> hotspots;
-                if (!string.IsNullOrWhiteSpace(diag.SourceMasksPath))
-                {
-                    var sidecarRes = JsonQuestionMaterializer.ResolveConfinedSidecarFile(diag.SourceMasksPath, baseDir, baseDir, cwd);
-                    if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
-                    var rawSidecar = await File.ReadAllTextAsync(sidecarRes.Value, ct);
-                    var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar);
-                    if (!boxesRes.IsSuccess) return boxesRes.Error!;
-                    var annotations = (diag.Hotspots ?? [])
-                        .Where(h => h is not null)
-                        .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
-                        .ToList();
-                    var resolvedHotspots = Phase3PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
-                    if (!resolvedHotspots.IsSuccess) return resolvedHotspots.Error!;
-                    hotspots = resolvedHotspots.Value;
-                }
-                else
-                {
-                    hotspots = (diag.Hotspots ?? [])
-                        .Where(h => h is not null)
-                        .Select((h, idx) => new DiagramHotspot(idx, h.Label?.Trim() ?? string.Empty, h.Note?.Trim() ?? string.Empty, h.X, h.Y, h.W, h.H))
-                        .ToList();
-                }
-
                 var diagTitle = diag.Title ?? spec.Title;
                 var diagCaption = diag.Caption ?? spec.Caption;
-                var canonical = Phase1PayloadCodec.Serialize(new DiagramExplorePayload(
-                    imgRes.Value,
-                    string.IsNullOrWhiteSpace(diagTitle) ? null : diagTitle.Trim(),
-                    string.IsNullOrWhiteSpace(diagCaption) ? null : diagCaption.Trim(),
-                    hotspots,
-                    SourceMasksPath: null));
-                var r = ArticleBlock.CreateDiagramExplore(existing.Id, existing.ComponentId, imgRes.Value, canonical, diagTitle, diagCaption, spec.Alt);
+                var canonicalRes = await DiagramExploreMaterializer.MaterializeCanonicalPayloadAsync(
+                    diag, imgRes.Value, diagTitle, diagCaption, baseDir, baseDir,
+                    workingDirectoryProvider.GetCurrentDirectory(), ct);
+                if (!canonicalRes.IsSuccess) return canonicalRes.Error!;
+                var r = ArticleBlock.CreateDiagramExplore(existing.Id, existing.ComponentId, imgRes.Value, canonicalRes.Value, diagTitle, diagCaption, spec.Alt);
                 if (!r.IsSuccess) return r.Error!;
                 r.Value.SetRefKey(refKey);
                 return r.Value;
@@ -2027,20 +1996,11 @@ public sealed class PatchEntityHandler(
             if (posNode is null || posNode.GetValueKind() != JsonValueKind.String)
                 return new Error("Patch.InvalidValue", "Flashcard side 'position' must be 'belowImage' or 'aboveImage'.", ErrorType.Validation, Path: $"{face.ToString().ToLowerInvariant()}.position");
 
-            var rawPos = posNode.GetValue<string>().Trim().ToLowerInvariant();
-            switch (rawPos)
-            {
-                case "aboveimage":
-                case "textaboveimage":
-                    card.SetSidePosition(face, MediaPosition.TextAboveImage);
-                    break;
-                case "belowimage":
-                case "textbelowimage":
-                    card.SetSidePosition(face, MediaPosition.TextBelowImage);
-                    break;
-                default:
-                    return new Error("Json.InvalidPosition", $"Invalid flashcard position '{rawPos}'. Use 'belowImage' or 'aboveImage'.", ErrorType.Validation);
-            }
+            var rawPos = posNode.GetValue<string>().Trim();
+            if (!FlashcardSide.TryParsePosition(rawPos, out var parsedPos))
+                return new Error("Json.InvalidPosition", $"Invalid flashcard position '{rawPos}'. Use 'belowImage' or 'aboveImage'.", ErrorType.Validation);
+
+            card.SetSidePosition(face, parsedPos);
         }
 
         return Result.Success();

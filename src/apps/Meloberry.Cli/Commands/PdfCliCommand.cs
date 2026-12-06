@@ -1,6 +1,5 @@
-using System.Globalization;
-using System.Text;
 using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Common;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Common;
 
@@ -8,6 +7,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PdfCliCommand : CliCommand
 {
+    private const string UsageText = "pdf <status|install|index|extract|masks> [args...] [--workspace dir] [--json]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "skip-model", "include-caption", "obfuscate-labels", "no-signal"
@@ -21,7 +21,7 @@ public sealed class PdfCliCommand : CliCommand
     public PdfCliCommand()
         : base(new CommandDescriptor(
             Verb: "pdf",
-            Usage: "pdf <status|install|index|extract|masks> [args...] [--workspace dir] [--json]",
+            Usage: UsageText,
             Description: "Thin WinRT-free PDF figure extraction facade over standalone melomg.exe.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -33,7 +33,7 @@ public sealed class PdfCliCommand : CliCommand
                 "--confidence <0..1>     Detection confidence threshold override.",
                 "--out-subdir <subdir>   Output subdirectory inside workspace (default: assets).",
                 "--format <png|jpg>      Output image format for extract (default: png).",
-                "--provider <dirml|cpu>  ONNX execution provider for 'pdf install' (default: directml).",
+                "--provider <directml|cpu>  ONNX execution provider for 'pdf install' (default: directml).",
                 "--skip-model            Skip pretrained YOLO model download during 'pdf install'.",
                 "--include-caption       Include figure caption region when extracting.",
                 "--obfuscate-labels      Obfuscate detected text labels on extracted figures.",
@@ -53,8 +53,7 @@ public sealed class PdfCliCommand : CliCommand
     public sealed class Handler(
         IPdfFigureExtractionPort pdfExtraction,
         IWorkingDirectoryProvider workingDirectoryProvider,
-        IBuildSignalWriter? signalWriter = null,
-        ISignalPolicy? signalPolicy = null) : ICommandHandler
+        ExtractPdfFiguresHandler extractFiguresHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -63,7 +62,7 @@ public sealed class PdfCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Usage: {new PdfCliCommand().Descriptor.Usage}",
+                    $"Usage: {UsageText}",
                     context.GlobalOptions.Json);
             }
 
@@ -166,23 +165,16 @@ public sealed class PdfCliCommand : CliCommand
             if (context.PositionalArgs.Count < 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf index <pdfPath> [--workspace dir] [--confidence 0..1]", context.GlobalOptions.Json);
 
-            var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
-            if (!workingDirectoryProvider.DirectoryExists(workspace))
-                return Result.Failure(new Error("Draft.WorkspaceNotFound", $"Workspace '{workspace}' does not exist.", ErrorType.NotFound)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
+                return wsErr!.Value;
 
             var rawPdf = context.PositionalArgs[1].Trim();
             var fullPdf = Path.IsPathRooted(rawPdf)
                 ? Path.GetFullPath(rawPdf)
                 : Path.GetFullPath(Path.Combine(workspace, rawPdf));
 
-            double? confidence = null;
-            var rawConf = context.GetOptionValue("confidence");
-            if (!string.IsNullOrWhiteSpace(rawConf))
-            {
-                if (!double.TryParse(rawConf, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || parsed < 0 || parsed > 1)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--confidence' must be a number between 0 and 1.", context.GlobalOptions.Json);
-                confidence = parsed;
-            }
+            if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
+                return confErr!.Value;
 
             var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
             if (gateErr is not null)
@@ -216,9 +208,8 @@ public sealed class PdfCliCommand : CliCommand
             if (context.PositionalArgs.Count < 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--no-signal]", context.GlobalOptions.Json);
 
-            var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
-            if (!workingDirectoryProvider.DirectoryExists(workspace))
-                return Result.Failure(new Error("Draft.WorkspaceNotFound", $"Workspace '{workspace}' does not exist.", ErrorType.NotFound)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
+                return wsErr!.Value;
 
             var outSubdir = (context.GetOptionValue("out-subdir") ?? "assets").Trim();
             if (!PathConfinement.TryResolveInside(workspace, outSubdir, out var fullOutDir))
@@ -236,88 +227,57 @@ public sealed class PdfCliCommand : CliCommand
             if (format is not ("png" or "jpg" or "jpeg"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{format}'. Use 'png' or 'jpg'.", context.GlobalOptions.Json);
 
-            double? confidence = null;
-            var rawConf = context.GetOptionValue("confidence");
-            if (!string.IsNullOrWhiteSpace(rawConf))
-            {
-                if (!double.TryParse(rawConf, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || parsed < 0 || parsed > 1)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--confidence' must be a number between 0 and 1.", context.GlobalOptions.Json);
-                confidence = parsed;
-            }
+            if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
+                return confErr!.Value;
 
             var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var extractRes = await pdfExtraction.ExtractFiguresAsync(
-                new PdfExtractRequest(
-                    Target: resolvedTarget,
+            var extractRes = await extractFiguresHandler.HandleAsync(
+                new ExtractPdfFiguresCommand(
+                    WorkspaceDirectory: workspace,
+                    PdfPath: resolvedTarget,
                     Selectors: selectors,
-                    OutputDirectory: fullOutDir,
+                    OutputSubdirectory: outSubdir,
                     Format: format,
                     IncludeCaption: context.HasFlag("include-caption"),
                     ObfuscateAllLabels: context.HasFlag("obfuscate-labels"),
-                    ConfidenceThreshold: confidence),
+                    ConfidenceThreshold: confidence,
+                    Source: "cli",
+                    EmitSignal: false,
+                    SuppressSignal: context.HasFlag("no-signal")),
                 context.CancellationToken);
 
             if (!extractRes.IsSuccess)
                 return extractRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var changedAssets = new List<string>();
-            var artifacts = new List<object>();
-            foreach (var fig in extractRes.Value)
-            {
-                var relImg = ToWorkspaceRelative(workspace, fig.ImagePath);
-                if (!string.IsNullOrWhiteSpace(relImg))
-                    changedAssets.Add(relImg);
-
-                var masksPath = Path.ChangeExtension(fig.ImagePath, ".masks.json");
-                string? relMasks = null;
-                if (!string.IsNullOrWhiteSpace(masksPath) && File.Exists(masksPath))
-                {
-                    relMasks = ToWorkspaceRelative(workspace, masksPath);
-                    if (!string.IsNullOrWhiteSpace(relMasks))
-                        changedAssets.Add(relMasks);
-                }
-
-                artifacts.Add(new
+            var extracted = extractRes.Value;
+            var artifacts = extracted.Figures
+                .Select(fig => new
                 {
                     fig.FigureId,
                     fig.PageNumber,
-                    imagePath = relImg,
-                    masksPath = relMasks,
+                    fig.ImagePath,
+                    fig.MasksPath,
                     fig.PixelWidth,
                     fig.PixelHeight,
                     fig.Caption,
                     fig.Label,
                     fig.FigureNumber,
                     fig.Masks
-                });
-            }
-
-            string? signalPath = null;
-            bool suppressSignal = context.HasFlag("no-signal");
-            bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-            if (!suppressSignal && autoSignal && signalWriter is not null && changedAssets.Count > 0)
-            {
-                signalPath = await signalWriter.WriteAssetsUpdatedSignalAsync(
-                    new AssetsSignalRequest(
-                        WorkspacePath: workspace,
-                        ChangedRelativePaths: changedAssets,
-                        Source: "cli",
-                        SignalDirectory: signalPolicy?.DefaultSignalDirectory ?? workspace),
-                    context.CancellationToken);
-            }
+                })
+                .ToList();
 
             CliCommandHelpers.WriteOutput(
                 context,
                 new
                 {
-                    workspacePath = workspace,
+                    workspacePath = extracted.WorkspaceDirectory,
                     extractedCount = artifacts.Count,
-                    changedAssets,
+                    changedAssets = extracted.ChangedRelativePaths,
                     artifacts,
-                    signalPath,
+                    signalPath = extracted.SignalFilePath,
                     warnings
                 },
                 $"Extracted {artifacts.Count} figure(s) into '{outSubdir}'.");
@@ -394,18 +354,18 @@ public sealed class PdfCliCommand : CliCommand
             return warnings;
         }
 
-        private static string ToWorkspaceRelative(string workspace, string path)
+        private bool TryResolveExistingWorkspace(CliInvocationContext context, out string workspace, out int? errorExit)
         {
-            if (string.IsNullOrWhiteSpace(path)) return string.Empty;
-            try
+            workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
+            if (!workingDirectoryProvider.DirectoryExists(workspace))
             {
-                var full = Path.GetFullPath(path);
-                return Path.GetRelativePath(workspace, full).Replace('\\', '/');
+                errorExit = Result.Failure(new Error("Draft.WorkspaceNotFound", $"Workspace '{workspace}' does not exist.", ErrorType.NotFound))
+                    .ToExitCode(context.Console, context.GlobalOptions.Json);
+                return false;
             }
-            catch
-            {
-                return path.Replace('\\', '/');
-            }
+
+            errorExit = null;
+            return true;
         }
     }
 }

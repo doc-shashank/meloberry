@@ -103,17 +103,6 @@ public sealed class Quiz
         return ok;
     }
 
-    public Result<Question> AddQuestion(string questionId, QuestionType type, int? targetIndex = null)
-    {
-        Question question = type switch
-        {
-            QuestionType.Mcq => McqQuestion.CreateNew(questionId, Id, 1),
-            QuestionType.Flashcard => FlashcardQuestion.CreateNew(questionId, Id, 1),
-            _ => PayloadQuestion.Rehydrate(questionId, Id, 1, type, "{}")
-        };
-        return InsertQuestion(question, targetIndex);
-    }
-
     public Result<Question> InsertQuestion(Question question, int? targetIndex = null)
     {
         if (Type == QuizType.Mcq && question.Type != QuestionType.Mcq)

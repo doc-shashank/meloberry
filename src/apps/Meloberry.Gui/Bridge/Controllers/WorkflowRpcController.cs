@@ -13,7 +13,6 @@ public sealed class WorkflowRpcController(
     OpenViewerTargetHandler openViewerTargetHandler,
     CloseViewerTargetHandler closeViewerTargetHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
-    LocalServerSessionStore serverStore,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceSignalWatcher signalWatcher,
     IWorkspaceAgentBridgeWriter? agentBridgeWriter = null) : IRpcController
@@ -50,9 +49,7 @@ public sealed class WorkflowRpcController(
                         ErrorType.Validation);
                 }
 
-                var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
-                bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
-                bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
+                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
 
                 var command = new ActivateWorkspaceCommand(
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
@@ -71,9 +68,7 @@ public sealed class WorkflowRpcController(
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 
-                var setDirRes = workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
-                if (setDirRes.IsSuccess)
-                    signalWatcher.Watch(setDirRes.Value);
+                GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, res.Value.WorkspacePath);
 
                 return Result<object?>.Success(new
                 {
@@ -101,9 +96,7 @@ public sealed class WorkflowRpcController(
                         ErrorType.Validation);
                 }
 
-                var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
-                bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
-                bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
+                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
 
                 var command = new OpenPackageForEditingCommand(
                     PackagePath: packagePath,
@@ -115,9 +108,7 @@ public sealed class WorkflowRpcController(
                 var res = await openPackageForEditingHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 
-                var setDirRes = workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
-                if (setDirRes.IsSuccess)
-                    signalWatcher.Watch(setDirRes.Value);
+                GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, res.Value.WorkspacePath);
 
                 return Result<object?>.Success(new
                 {
@@ -140,8 +131,6 @@ public sealed class WorkflowRpcController(
                     ?? RpcParams.GetString(parameters, "path");
                 if (string.IsNullOrWhiteSpace(targetPath)) return RpcParams.MissingParam("targetPath");
 
-                await serverStore.StopPreviewAsync();
-
                 var res = await openViewerTargetHandler.HandleAsync(
                     new OpenViewerTargetCommand(targetPath),
                     cancellationToken);
@@ -150,7 +139,6 @@ public sealed class WorkflowRpcController(
 
             case "viewer.close":
             {
-                await serverStore.StopPreviewAsync();
                 var res = await closeViewerTargetHandler.HandleAsync(cancellationToken);
                 return res.IsSuccess
                     ? Result<object?>.Success(new { closed = res.Value })

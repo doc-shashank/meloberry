@@ -38,7 +38,8 @@ public sealed record ApplyPresetCommand(
     string? TargetComponentId = null,
     bool EmitSignal = false,
     string? SignalDirectory = null,
-    string? Source = null);
+    string? Source = null,
+    bool SuppressSignal = false);
 
 public sealed record ApplyPresetResponse(
     string WorkspacePath,
@@ -64,15 +65,9 @@ internal static class PresetNormalizationHelpers
         }
         else if (preset.Selections is { Count: > 0 })
         {
-            bool isQuiz = preset.Container == BlueprintContainerKind.StandaloneQuiz;
-            comps =
-            [
-                NormalizeComponent(new BlueprintComponent(
-                    isQuiz ? "q1" : "a1",
-                    isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
-                    name,
-                    preset.Selections))
-            ];
+            comps = BlueprintComponentHelpers.BuildFromLegacySelections(preset.Container, name, preset.Selections)
+                .Select(NormalizeComponent)
+                .ToList();
         }
         else
         {
@@ -310,7 +305,7 @@ public sealed class ExportPresetHandler(
                     return DraftErrors.ComponentNotFound(command.ComponentId);
 
                 var compName = !string.IsNullOrWhiteSpace(command.Name) ? command.Name.Trim() : comp.Title;
-                var strippedComp = StripContent(PresetNormalizationHelpers.NormalizeComponent(comp));
+                var strippedComp = PresetNormalizationHelpers.StripContent(PresetNormalizationHelpers.NormalizeComponent(comp));
                 presetFile = new MbyPresetFile(
                     FormatVersion: 1,
                     Scope: PresetFileScope.Component,
@@ -324,7 +319,7 @@ public sealed class ExportPresetHandler(
                 var wfName = !string.IsNullOrWhiteSpace(command.Name) ? command.Name.Trim() : (snapshot.Title ?? "Custom Preset");
                 var wfDesc = !string.IsNullOrWhiteSpace(command.Description) ? command.Description.Trim() : (snapshot.Description ?? string.Empty);
                 var strippedComps = (snapshot.Components ?? [])
-                    .Select(c => StripContent(PresetNormalizationHelpers.NormalizeComponent(c)))
+                    .Select(c => PresetNormalizationHelpers.StripContent(PresetNormalizationHelpers.NormalizeComponent(c)))
                     .ToList();
 
                 var wfPreset = PresetNormalizationHelpers.NormalizeWorkflowPreset(
@@ -429,14 +424,6 @@ public sealed class ExportPresetHandler(
             return new Error("Json.ParseError", $"Invalid preset input JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
         }
     }
-
-    private static BlueprintComponent StripContent(BlueprintComponent comp) =>
-        comp with
-        {
-            OrderedItems = (comp.OrderedItems ?? [])
-                .Select(i => i with { Content = null })
-                .ToList()
-        };
 }
 
 public sealed class ApplyPresetHandler(
@@ -444,7 +431,8 @@ public sealed class ApplyPresetHandler(
     IDraftRepository draftRepository,
     IPresetRepository presetRepository,
     IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWorkspaceEventBus? eventBus = null,
+    ISignalPolicy? signalPolicy = null)
 {
     public async Task<Result<ApplyPresetResponse>> HandleAsync(ApplyPresetCommand command, CancellationToken cancellationToken = default)
     {
@@ -515,28 +503,19 @@ public sealed class ApplyPresetHandler(
 
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
-        string? signalPath = null;
-        bool shouldEmit = command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory);
-        if (shouldEmit && signalWriter is not null)
-        {
-            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                new DraftSignalRequest(
-                    WorkspacePath: fullWs,
-                    Op: "apply-preset",
-                    Summary: summary,
-                    TargetComponentId: targetCompId,
-                    Source: command.Source,
-                    SignalDirectory: command.SignalDirectory ?? fullWs),
-                cancellationToken);
-        }
-
-        eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-            WorkspacePath: fullWs,
-            Op: "apply-preset",
-            Summary: summary,
-            TargetComponentId: targetCompId,
-            Source: command.Source,
-            SignalPath: signalPath));
+        var signalPath = await DraftSignalPublisher.PublishAsync(
+            signalWriter,
+            signalPolicy,
+            eventBus,
+            fullWs,
+            op: "apply-preset",
+            summary: summary,
+            targetComponentId: targetCompId,
+            source: command.Source,
+            emitSignal: command.EmitSignal,
+            suppressSignal: command.SuppressSignal,
+            signalDirectory: command.SignalDirectory,
+            cancellationToken: cancellationToken);
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         var finalSnap = draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs };

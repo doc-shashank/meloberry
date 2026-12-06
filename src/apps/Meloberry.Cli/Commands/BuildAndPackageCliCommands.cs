@@ -12,6 +12,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
+    private const string UsageText = "build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--signal|--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "signal", "no-signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
 
@@ -21,7 +22,7 @@ public sealed partial class BuildCliCommand : CliCommand
     public BuildCliCommand()
         : base(new CommandDescriptor(
             Verb: "build",
-            Usage: "build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]",
+            Usage: UsageText,
             Description: "Runs mandatory lint and emits the deterministic study WebApp (supports one-shot JSON, Markdown, directories, or stdin).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -61,7 +62,7 @@ public sealed partial class BuildCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new BuildCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var target = context.PositionalArgs[0];
             var outDir = context.GetOptionValue("out");
@@ -72,9 +73,7 @@ public sealed partial class BuildCliCommand : CliCommand
             bool ephemeral = context.HasFlag("ephemeral");
             bool allThemes = context.HasFlag("all-themes");
             bool syncDraft = context.HasFlag("sync-draft");
-            var signalDir = context.GetOptionValue("signal-dir");
-            bool suppressSignal = context.HasFlag("no-signal");
-            bool emitSignal = !suppressSignal && (context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir));
+            var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                 return timeoutErr!.Value;
 
@@ -166,7 +165,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     .ToExitCode(context.Console, context.GlobalOptions.Json);
             }
 
-            return await previewHost.ServeDirectoryAsync(webOutDir, context.Console, noWait, context.GlobalOptions.Json, silent: false, context.CancellationToken);
+            return await previewHost.ServeDirectoryAsync(webOutDir, context.Console, noWait, context.GlobalOptions.Json, context.CancellationToken);
         }
 
         private static bool IsWorkspaceDatabaseDirectory(string directoryPath)
@@ -296,7 +295,7 @@ public sealed class LayoutCliCommand : CliCommand
             if (sub == "get")
             {
                 if (context.PositionalArgs.Count > 2)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout get [mcq|flashcard|article]", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout get [<target>]", context.GlobalOptions.Json);
 
                 var targetType = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : null;
                 return await CliCommandHelpers.FinishAsync(
@@ -311,7 +310,7 @@ public sealed class LayoutCliCommand : CliCommand
             if (sub == "set")
             {
                 if (context.PositionalArgs.Count != 4)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout set <mcq|flashcard|article> <property> <value>", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout set <target> <property> <value>", context.GlobalOptions.Json);
 
                 return await CliCommandHelpers.FinishAsync(
                     context,
@@ -371,13 +370,14 @@ public sealed class LayoutCliCommand : CliCommand
 
 public sealed class AnalyzeCliCommand : CliCommand
 {
+    private const string UsageText = "analyze <webDir|report.json> [--headless] [--static-only] [--timeout 30] [--all] [--live] [--ingest file|-] [--no-wait]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "all", "live", "no-wait", "headless", "static-only" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "timeout", "ingest" };
 
     public AnalyzeCliCommand()
         : base(new CommandDescriptor(
             Verb: "analyze",
-            Usage: "analyze <webDir|report.json> [--headless] [--static-only] [--timeout 30] [--all] [--live] [--ingest file|-] [--no-wait]",
+            Usage: UsageText,
             Description: "Runs zero-touch headless browser/static verification (--headless/--static-only), ingests external telemetry JSON (--ingest), or analyzes captured *.analysis.json telemetry reports.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -411,7 +411,7 @@ public sealed class AnalyzeCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new AnalyzeCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var targetPath = context.PositionalArgs[0];
             var ingestTarget = context.GetOptionValue("ingest");

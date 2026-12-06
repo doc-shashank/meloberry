@@ -1,4 +1,5 @@
 using Meloberry.Application.Abstractions;
+using Meloberry.Domain.Common;
 using Meloberry.Domain.Drafts;
 using Meloberry.Domain.Payloads;
 using Meloberry.Domain.Scaffolding;
@@ -9,8 +10,6 @@ public sealed class DraftContentValidator(
     IDeclarativeSpecLoader specLoader,
     IContentInspector contentInspector) : IDraftContentValidator
 {
-    private static readonly HashSet<string> PlaceholderAssets = new(StringComparer.OrdinalIgnoreCase)
-        { "assets/placeholder.png", "assets/fig1.png", "assets/figure.png" };
 
     public async Task<IReadOnlyList<DraftSpecValidationIssue>> ValidateDraftAsync(
         WorkspaceDraft draft,
@@ -33,7 +32,7 @@ public sealed class DraftContentValidator(
             foreach (var spec in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!IsFilled(spec))
+                if (!WorkspaceDraft.IsSpecFilled(spec))
                     continue;
 
                 var content = spec.Content!;
@@ -58,10 +57,8 @@ public sealed class DraftContentValidator(
 
                 if (!string.IsNullOrWhiteSpace(content.ImagePath))
                 {
-                    var normalizedImg = content.ImagePath.Trim().Replace('\\', '/');
-                    while (normalizedImg.StartsWith("./", StringComparison.Ordinal))
-                        normalizedImg = normalizedImg[2..];
-                    bool isAllowedPlaceholder = draft.AllowPlaceholdersOnFinalize && PlaceholderAssets.Contains(normalizedImg);
+                    var normalizedImg = ContentTopicCatalog.NormalizeRelativeAssetPath(content.ImagePath) ?? string.Empty;
+                    bool isAllowedPlaceholder = draft.AllowPlaceholdersOnFinalize && MarkdownSmartWrapper.IsPlaceholderAssetPath(normalizedImg);
 
                     if (!isAllowedPlaceholder)
                     {
@@ -120,7 +117,7 @@ public sealed class DraftContentValidator(
                 MarkdownSmartWrapper.CollectReferencedAssets(wrapped, assets);
                 foreach (var relAsset in assets)
                 {
-                    if (PlaceholderAssets.Contains(relAsset) && draft.AllowPlaceholdersOnFinalize)
+                    if (MarkdownSmartWrapper.IsPlaceholderAssetPath(relAsset) && draft.AllowPlaceholdersOnFinalize)
                         continue;
 
                     if (!PathConfinement.TryResolveInside(fullWs, relAsset, out var assetFull) || !File.Exists(assetFull))
@@ -137,20 +134,6 @@ public sealed class DraftContentValidator(
         }
 
         return issues;
-    }
-
-    private static bool IsFilled(BlueprintSpecInstance spec)
-    {
-        if (spec.Content is null || spec.Content.Mode == BlueprintContentMode.None)
-            return false;
-
-        return spec.Content.Mode switch
-        {
-            BlueprintContentMode.RawText => !string.IsNullOrWhiteSpace(spec.Content.RawText),
-            BlueprintContentMode.MarkdownFile => !string.IsNullOrWhiteSpace(spec.Content.MarkdownFilePath),
-            BlueprintContentMode.ImageFile => !string.IsNullOrWhiteSpace(spec.Content.ImagePath),
-            _ => false
-        };
     }
 
     private static DraftSpecValidationIssue? ValidateParsedSpec(

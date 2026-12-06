@@ -277,8 +277,8 @@ public static class WorkspaceMarkdownProjector
         {
             var attrs = new List<string>();
             if (refAttr is not null) attrs.Add(refAttr);
-            attrs.Add($"frontPosition=\"{(card.Front.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage")}\"");
-            attrs.Add($"backPosition=\"{(card.Back.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage")}\"");
+            attrs.Add($"frontPosition=\"{FlashcardSide.PositionToWireString(card.Front.Position)}\"");
+            attrs.Add($"backPosition=\"{FlashcardSide.PositionToWireString(card.Back.Position)}\"");
 
             sb.AppendLine($"{fence}flashcard{{{string.Join(' ', attrs)}}}");
             sb.AppendLine($"{fence}front");
@@ -643,17 +643,7 @@ public static class WorkspaceMarkdownProjector
             sb.AppendLine($"{indent}  {line}");
     }
 
-    private static string YamlQuote(string value) =>
-        "\"" + value.Replace("\r\n", " ", StringComparison.Ordinal)
-                    .Replace('\r', ' ')
-                    .Replace('\n', ' ')
-                    .Replace("\\", "\\\\", StringComparison.Ordinal)
-                    .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    private static string YamlQuote(string value) => MarkdownSmartWrapper.YamlQuote(value);
 
-    private static string EscapeAttr(string value) =>
-        value.Replace("\r\n", " ", StringComparison.Ordinal)
-             .Replace('\r', ' ')
-             .Replace('\n', ' ')
-             .Replace("\\", "\\\\", StringComparison.Ordinal)
-             .Replace("\"", "\\\"", StringComparison.Ordinal);
+    private static string EscapeAttr(string value) => MarkdownSmartWrapper.EscapeAttr(value);
 }

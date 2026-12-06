@@ -10,16 +10,7 @@ namespace Meloberry.Infrastructure.Persistence;
 
 public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPresetRepository
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-    };
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -205,25 +196,8 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
         }
     }
 
-    private static async Task WriteAtomicAsync(string targetPath, MbyPresetFile model, CancellationToken cancellationToken)
-    {
-        var parentDir = Path.GetDirectoryName(targetPath);
-        if (!string.IsNullOrWhiteSpace(parentDir))
-            Directory.CreateDirectory(parentDir);
-
-        var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
-        var json = JsonSerializer.Serialize(model, JsonOptions);
-
-        await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-        await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)))
-        {
-            await writer.WriteAsync(json);
-            await writer.FlushAsync(cancellationToken);
-            await fs.FlushAsync(cancellationToken);
-        }
-
-        File.Move(tempPath, targetPath, overwrite: true);
-    }
+    private static Task WriteAtomicAsync(string targetPath, MbyPresetFile model, CancellationToken cancellationToken) =>
+        AtomicFileWriter.WriteUtf8Async(targetPath, JsonSerializer.Serialize(model, JsonOptions), cancellationToken);
 
     private static string SanitizeFileName(string raw)
     {

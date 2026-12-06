@@ -1,5 +1,6 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState } from "../state.js";
+import { formatBytes, copyToClipboard } from "../utils.js";
 
 function formatEngineLabel(status, available) {
   if (!available) return "MELOMG Missing";
@@ -19,28 +20,6 @@ function computeRelativeAssetPath(filePath, workspaceDir, knownRelPath) {
   }
   const baseName = normFile.split("/").pop() || "figure.png";
   return `assets/${baseName}`;
-}
-
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch { /* fallback below */ }
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try {
-    ok = document.execCommand("copy");
-  } finally {
-    document.body.removeChild(ta);
-  }
-  return ok;
 }
 
 export function createExtractorController(containerEl, { onRefreshToolchain } = {}) {
@@ -117,16 +96,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     if (!cacheStatus) return "Cache: unknown";
     const docs = Number(cacheStatus.cachedDocumentCount || 0);
     const temps = Number(cacheStatus.orphanTempCount || 0);
-    const bytes = formatByteSize(cacheStatus.totalBytes) || "0 B";
+    const bytes = formatBytes(cacheStatus.totalBytes) || "0 B";
     return `${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} · ${bytes}`;
-  };
-
-  const formatByteSize = (bytes) => {
-    const n = Number(bytes);
-    if (!Number.isFinite(n) || n <= 0) return "";
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   };
 
   const browseForPdf = async () => {
@@ -368,7 +339,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                   ${discoveredPdfs.map((item) => {
                     const full = item.fullPath || "";
                     const rel = item.relativePath || item.fileName || full;
-                    const size = formatByteSize(item.sizeBytes);
+                    const size = formatBytes(item.sizeBytes);
                     const isSelected = Boolean(pdfPath) && normPath(full) === normPath(pdfPath);
                     return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(rel)}${size ? ` (${esc(size)})` : ""}</option>`;
                   }).join("")}
@@ -706,7 +677,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       try {
         const res = await rpc.call("melomg.cache.clear");
         clearIngestState();
-        const freed = formatByteSize(res?.freedBytes) || "0 B";
+        const freed = formatBytes(res?.freedBytes) || "0 B";
         const docs = Number(res?.removedDocuments || 0);
         const temps = Number(res?.removedTempDirs || 0);
         await refreshCacheStatus();
@@ -874,7 +845,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         const p = btn.dataset.copyRel;
         if (!p) return;
         const rel = computeRelativeAssetPath(p, appState.activeWorkspaceDir, addedRelativePaths[p]);
-        const copied = await copyTextToClipboard(rel);
+        const copied = await copyToClipboard(rel);
         toast(copied ? `Copied '${rel}'.` : `Relative path: ${rel}`, copied ? "ok" : "warn");
       });
     }

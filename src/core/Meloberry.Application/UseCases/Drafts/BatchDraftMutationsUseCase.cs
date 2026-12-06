@@ -131,37 +131,22 @@ public sealed class BatchDraftMutationsHandler(
         var lastOutcome = dryResults[^1];
         var batchSummary = $"Applied {dryResults.Count} batch step(s).";
 
-        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        bool shouldEmitFileSignal = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
-        var effectiveSignalDir = command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs;
-
-        string? signalPath = null;
-        if (shouldEmitFileSignal && signalWriter is not null)
-        {
-            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                new DraftSignalRequest(
-                    WorkspacePath: fullWs,
-                    Op: "batch",
-                    Summary: batchSummary,
-                    TargetComponentId: lastOutcome.TargetComponentId,
-                    TargetSpecId: lastOutcome.TargetSpecId,
-                    Source: command.Source ?? "batch",
-                    SignalDirectory: effectiveSignalDir,
-                    ChangedIds: changedIds),
-                cancellationToken);
-        }
-
-        if (command.PublishBusEvents)
-        {
-            eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-                WorkspacePath: fullWs,
-                Op: "batch",
-                Summary: batchSummary,
-                TargetComponentId: lastOutcome.TargetComponentId,
-                TargetSpecId: lastOutcome.TargetSpecId,
-                Source: command.Source ?? "batch",
-                SignalPath: signalPath));
-        }
+        var signalPath = await DraftSignalPublisher.PublishAsync(
+            signalWriter,
+            signalPolicy,
+            eventBus,
+            fullWs,
+            op: "batch",
+            summary: batchSummary,
+            targetComponentId: lastOutcome.TargetComponentId,
+            targetSpecId: lastOutcome.TargetSpecId,
+            source: string.IsNullOrWhiteSpace(command.Source) ? "batch" : command.Source,
+            emitSignal: command.EmitSignal,
+            suppressSignal: command.SuppressSignal,
+            signalDirectory: command.SignalDirectory,
+            changedIds: changedIds,
+            publishBusEvent: command.PublishBusEvents,
+            cancellationToken: cancellationToken);
 
         var rawReadiness = dryClone.EvaluateReadiness();
         var enrichedReadiness = await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
@@ -182,55 +167,13 @@ public sealed class BatchDraftMutationsHandler(
         IReadOnlyList<BatchDraftStepResult> priorResults)
     {
         var op = (step.Op ?? string.Empty).Trim().ToLowerInvariant();
-        var compId = ResolveRef(step.ComponentId, priorResults, isComponent: true);
-        var targetCompId = ResolveRef(step.TargetComponentId, priorResults, isComponent: true);
-        var specId = ResolveRef(step.SpecId, priorResults, isComponent: false);
+        var compId = ResolveRef(step.ComponentId, priorResults);
+        var targetCompId = ResolveRef(step.TargetComponentId, priorResults);
+        var specId = ResolveRef(step.SpecId, priorResults);
 
         Result<DraftMutationOutcome> outcomeRes;
         switch (op)
         {
-            case "patch-meta":
-                outcomeRes = draft.PatchMetadata(
-                    step.Title, step.HasTitle || step.Title is not null,
-                    step.Description, step.HasDescription || step.Description is not null,
-                    step.Container, step.AuthoringFormat, step.WorkflowMode,
-                    step.UseMelomgForPdfs, step.AllowPlaceholdersOnFinalize,
-                    step.SourceText, step.HasSourceText || step.SourceText is not null);
-                break;
-
-            case "add-comp":
-            {
-                var rawKind = (step.Kind ?? string.Empty).Trim().ToLowerInvariant();
-                BlueprintComponentKind kind;
-                if (rawKind == "article")
-                    kind = BlueprintComponentKind.Article;
-                else if (rawKind == "quiz")
-                    kind = BlueprintComponentKind.Quiz;
-                else
-                    return new Error("Cli.InvalidArgs", $"'add-comp' requires kind to be 'article' or 'quiz' (got '{step.Kind ?? ""}').", ErrorType.Validation);
-
-                outcomeRes = draft.AddComponent(kind, step.Title);
-                break;
-            }
-
-            case "rename-comp":
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(step.Title))
-                    return new Error("Cli.InvalidArgs", "'rename-comp' requires componentId and a non-empty title.", ErrorType.Validation);
-                outcomeRes = draft.RenameComponent(compId, step.Title);
-                break;
-
-            case "rm-comp":
-                if (string.IsNullOrWhiteSpace(compId))
-                    return new Error("Cli.InvalidArgs", "'rm-comp' requires componentId.", ErrorType.Validation);
-                outcomeRes = draft.RemoveComponent(compId);
-                break;
-
-            case "move-comp":
-                if (string.IsNullOrWhiteSpace(compId) || !step.Index.HasValue)
-                    return new Error("Cli.InvalidArgs", "'move-comp' requires componentId and index (0-based).", ErrorType.Validation);
-                outcomeRes = draft.MoveComponent(compId, step.Index.Value);
-                break;
-
             case "clear-components":
             {
                 var ids = draft.ResolveActiveComponents().Select(c => c.Id).ToList();
@@ -242,71 +185,6 @@ public sealed class BatchDraftMutationsHandler(
                 var snap = draft.ToSnapshot() with { WorkingDirectory = fullWs };
                 outcomeRes = Result<DraftMutationOutcome>.Success(new DraftMutationOutcome(
                     "clear-components", $"Cleared {ids.Count} component(s).", null, null, snap));
-                break;
-            }
-
-            case "add-spec":
-            {
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(step.Topic))
-                    return new Error("Cli.InvalidArgs", "'add-spec' requires componentId and topic.", ErrorType.Validation);
-
-                var contentRes = BuildStepContent(fullWs, step);
-                if (!contentRes.IsSuccess) return contentRes.Error!;
-
-                outcomeRes = draft.AddSpec(
-                    compId,
-                    step.Topic,
-                    step.Quantity <= 0 ? 1 : step.Quantity,
-                    step.Subtype,
-                    step.Modes,
-                    step.Notes,
-                    contentRes.Value);
-                break;
-            }
-
-            case "update-spec":
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return new Error("Cli.InvalidArgs", "'update-spec' requires componentId and specId.", ErrorType.Validation);
-                outcomeRes = draft.UpdateSpec(
-                    compId,
-                    specId,
-                    step.Subtype, step.HasSubtype || step.Subtype is not null,
-                    step.Notes, step.HasNotes || step.Notes is not null,
-                    step.Modes, step.HasModes || step.Modes is not null);
-                break;
-
-            case "rm-spec":
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return new Error("Cli.InvalidArgs", "'rm-spec' requires componentId and specId.", ErrorType.Validation);
-                outcomeRes = draft.RemoveSpec(compId, specId);
-                break;
-
-            case "move-spec":
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || !step.Index.HasValue)
-                    return new Error("Cli.InvalidArgs", "'move-spec' requires componentId, specId, and index.", ErrorType.Validation);
-                outcomeRes = draft.MoveSpec(compId, specId, step.Index.Value);
-                break;
-
-            case "clone-spec":
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return new Error("Cli.InvalidArgs", "'clone-spec' requires componentId and specId.", ErrorType.Validation);
-                outcomeRes = draft.CloneSpec(compId, specId);
-                break;
-
-            case "move-spec-to":
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || string.IsNullOrWhiteSpace(targetCompId))
-                    return new Error("Cli.InvalidArgs", "'move-spec-to' requires componentId, specId, and targetComponentId.", ErrorType.Validation);
-                outcomeRes = draft.MoveSpecTo(compId, specId, targetCompId, step.Index);
-                break;
-
-            case "set-content":
-            {
-                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return new Error("Cli.InvalidArgs", "'set-content' requires componentId and specId.", ErrorType.Validation);
-
-                var contentRes = BuildStepContent(fullWs, step, requireContentSource: true);
-                if (!contentRes.IsSuccess) return contentRes.Error!;
-                outcomeRes = draft.SetSpecContent(compId, specId, contentRes.Value ?? new BlueprintContentSource(BlueprintContentMode.None));
                 break;
             }
 
@@ -323,7 +201,63 @@ public sealed class BatchDraftMutationsHandler(
             }
 
             default:
-                return DraftErrors.InvalidOp(step.Op ?? string.Empty);
+            {
+                BlueprintComponentKind? componentKind = null;
+                if (op == "add-comp")
+                {
+                    if (!DraftEnumParser.TryParseComponentKind(step.Kind, out var parsedKind))
+                        return new Error("Cli.InvalidArgs", $"'add-comp' requires kind to be 'article' or 'quiz' (got '{step.Kind ?? ""}').", ErrorType.Validation);
+                    componentKind = parsedKind;
+                }
+
+                BlueprintContentSource? content = null;
+                if (op == "add-spec")
+                {
+                    if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(step.Topic))
+                        return new Error("Cli.InvalidArgs", "'add-spec' requires componentId and topic.", ErrorType.Validation);
+                }
+                else if (op == "set-content")
+                {
+                    if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                        return new Error("Cli.InvalidArgs", "'set-content' requires componentId and specId.", ErrorType.Validation);
+                }
+
+                if (op is "add-spec" or "set-content")
+                {
+                    var contentRes = BuildStepContent(fullWs, step, requireContentSource: op == "set-content");
+                    if (!contentRes.IsSuccess) return contentRes.Error!;
+                    content = contentRes.Value;
+                }
+
+                outcomeRes = DraftMutationDispatcher.Dispatch(draft, new DraftMutationRequest(
+                    Op: op,
+                    Title: step.Title,
+                    HasTitle: step.HasTitle || step.Title is not null,
+                    Description: step.Description,
+                    HasDescription: step.HasDescription || step.Description is not null,
+                    Container: step.Container,
+                    AuthoringFormat: step.AuthoringFormat,
+                    WorkflowMode: step.WorkflowMode,
+                    UseMelomgForPdfs: step.UseMelomgForPdfs,
+                    AllowPlaceholdersOnFinalize: step.AllowPlaceholdersOnFinalize,
+                    SourceText: step.SourceText,
+                    HasSourceText: step.HasSourceText || step.SourceText is not null,
+                    ComponentKind: componentKind,
+                    ComponentId: compId,
+                    TargetComponentId: targetCompId,
+                    TargetIndex: step.Index,
+                    SpecId: specId,
+                    Topic: step.Topic,
+                    Quantity: step.Quantity <= 0 ? 1 : step.Quantity,
+                    Subtype: step.Subtype,
+                    HasSubtype: step.HasSubtype || step.Subtype is not null,
+                    Notes: step.Notes,
+                    HasNotes: step.HasNotes || step.Notes is not null,
+                    Modes: step.Modes,
+                    HasModes: step.HasModes || step.Modes is not null,
+                    Content: content));
+                break;
+            }
         }
 
         if (!outcomeRes.IsSuccess)
@@ -340,25 +274,18 @@ public sealed class BatchDraftMutationsHandler(
 
         if (!string.IsNullOrWhiteSpace(step.ImagePath))
         {
-            var imgRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                workingDirectoryProvider, fullWs, step.ImagePath, isImage: true, requireExists: true);
-            if (!imgRes.IsSuccess) return imgRes.Error!;
-            return new BlueprintContentSource(
-                Mode: BlueprintContentMode.ImageFile,
-                RawText: string.IsNullOrWhiteSpace(step.RawMarkdown) ? null : step.RawMarkdown,
-                ImagePath: imgRes.Value,
-                Caption: string.IsNullOrWhiteSpace(step.Caption) ? null : step.Caption.Trim(),
-                AltText: string.IsNullOrWhiteSpace(step.Alt) ? null : step.Alt.Trim());
+            var res = DraftMutationDispatcher.BuildValidatedContent(
+                workingDirectoryProvider, fullWs, BlueprintContentMode.ImageFile,
+                step.RawMarkdown, null, step.ImagePath, step.Caption, step.Alt);
+            return res.IsSuccess ? (BlueprintContentSource?)res.Value : res.Error!;
         }
 
         if (!string.IsNullOrWhiteSpace(step.FilePath))
         {
-            var mdRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                workingDirectoryProvider, fullWs, step.FilePath, isImage: false, requireExists: true);
-            if (!mdRes.IsSuccess) return mdRes.Error!;
-            return new BlueprintContentSource(
-                Mode: BlueprintContentMode.MarkdownFile,
-                MarkdownFilePath: mdRes.Value);
+            var res = DraftMutationDispatcher.BuildValidatedContent(
+                workingDirectoryProvider, fullWs, BlueprintContentMode.MarkdownFile,
+                null, step.FilePath, null, null, null);
+            return res.IsSuccess ? (BlueprintContentSource?)res.Value : res.Error!;
         }
 
         if (step.RawMarkdown is not null)
@@ -376,7 +303,7 @@ public sealed class BatchDraftMutationsHandler(
         return (BlueprintContentSource?)null;
     }
 
-    private static string? ResolveRef(string? raw, IReadOnlyList<BatchDraftStepResult> priorResults, bool isComponent)
+    private static string? ResolveRef(string? raw, IReadOnlyList<BatchDraftStepResult> priorResults)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return raw;
@@ -401,6 +328,6 @@ public sealed class BatchDraftMutationsHandler(
                 return priorResults[idx].TargetSpecId ?? trimmed;
         }
 
-        return isComponent ? trimmed : trimmed;
+        return trimmed;
     }
 }

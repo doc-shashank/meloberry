@@ -25,7 +25,7 @@ internal static class SpecTopicUiMetadata
             [
                 new("tone", "Tone", true,
                 [
-                    new("pearl", "Pearl", "callout"),
+                    new("pearl", "Pearl", "callout-pearl"),
                     new("clinical", "Clinical", "callout-clinical"),
                     new("warning", "Warning", "callout-warning")
                 ])
@@ -37,8 +37,8 @@ internal static class SpecTopicUiMetadata
             [
                 new("options", "Table", true,
                 [
-                    new("hideableCols", "Hideable cols"),
-                    new("stickyFirstCol", "Sticky 1st col")
+                    new("hideableCols", "Hideable cols", "table-hideableCols"),
+                    new("stickyFirstCol", "Sticky 1st col", "table-stickyFirstCol")
                 ])
             ],
             "Wrap a Markdown pipe table in `:::table` ... `:::` (optional `hideableCols=\"2\"` / `stickyFirstCol=true`).",
@@ -53,7 +53,7 @@ internal static class SpecTopicUiMetadata
             [
                 new("options", "Behavior", true,
                 [
-                    new("showFirst", "Show first")
+                    new("showFirst", "Show first", "reveal-showFirst")
                 ])
             ],
             "Wrap in `:::reveal` ... `:::` and separate progressive cards with `> Step Title` lines.",
@@ -80,9 +80,9 @@ internal static class SpecTopicUiMetadata
             [
                 new("variant", "Style", false,
                 [
-                    new("text", "Text"),
-                    new("diagram", "Diagram/Masked"),
-                    new("mixed", "Mixed")
+                    new("text", "Text", "flashcard-text"),
+                    new("diagram", "Diagram/Masked", "flashcard-diagram"),
+                    new("mixed", "Mixed", "flashcard-mixed")
                 ])
             ],
             "Wrap in `:::flashcard` ... `:::` with `:::front` and `:::back` inline dividers (single closing `:::`).",
@@ -92,8 +92,8 @@ internal static class SpecTopicUiMetadata
             [
                 new("matching", "Matching", true,
                 [
-                    new("fuzzy", "Fuzzy"),
-                    new("caseSensitive", "Case-sensitive")
+                    new("fuzzy", "Fuzzy", "fill-blank-fuzzy"),
+                    new("caseSensitive", "Case-sensitive", "fill-blank-caseSensitive")
                 ])
             ],
             "Wrap in `:::fill-blank` ... `:::` and mark answers with `{{primary | alias}}`.",
@@ -103,12 +103,12 @@ internal static class SpecTopicUiMetadata
             [
                 new("scheme", "Scheme", false,
                 [
-                    new("4opt", "4-opt"),
-                    new("5opt", "5-opt")
+                    new("4opt", "4-opt", "assertion-reason-4opt"),
+                    new("5opt", "5-opt", "assertion-reason-5opt")
                 ]),
                 new("options", "Extra", true,
                 [
-                    new("both-false", "Include both-false")
+                    new("both-false", "Include both-false", "assertion-reason-both-false")
                 ])
             ],
             "Wrap in `:::assertion-reason{answer=\"both-explain\"}` ... `:::` with `A:` and `R:` lines.",
@@ -118,8 +118,8 @@ internal static class SpecTopicUiMetadata
             [
                 new("options", "Behavior", true,
                 [
-                    new("requireFix", "Require fix"),
-                    new("allowNoError", "Allow no-error")
+                    new("requireFix", "Require fix", "spot-error-requireFix"),
+                    new("allowNoError", "Allow no-error", "spot-error-allowNoError")
                 ])
             ],
             "Wrap in `:::spot-error` ... `:::` with >=2 spans (`[valid span]` and `[~~wrong~~ -> correction]`).",
@@ -129,13 +129,13 @@ internal static class SpecTopicUiMetadata
             [
                 new("mode", "Mode", false,
                 [
-                    new("fill", "Fill"),
-                    new("spot-wrong", "Spot wrong"),
-                    new("rearrange", "Rearrange")
+                    new("fill", "Fill", "diff-fill"),
+                    new("spot-wrong", "Spot wrong", "diff-spot-wrong"),
+                    new("rearrange", "Rearrange", "diff-rearrange")
                 ]),
                 new("options", "Extra", true,
                 [
-                    new("bank", "Word bank")
+                    new("bank", "Word bank", "diff-bank")
                 ])
             ],
             "Wrap in `:::diff{mode=\"fill|spot-wrong|rearrange\"}` ... `:::` around a Markdown pipe table.",
@@ -145,8 +145,8 @@ internal static class SpecTopicUiMetadata
             [
                 new("features", "Structure", true,
                 [
-                    new("parallel", "Parallel steps"),
-                    new("distractors", "Distractors")
+                    new("parallel", "Parallel steps", "mechanism-parallel"),
+                    new("distractors", "Distractors", "mechanism-distractors")
                 ])
             ],
             "Wrap in `:::mechanism` ... `:::` with numbered steps (`1.`, `2.`); repeat numbers for parallel steps.",
@@ -156,16 +156,16 @@ internal static class SpecTopicUiMetadata
             [
                 new("mode", "Mode", false,
                 [
-                    new("reveal", "Reveal"),
-                    new("bank", "Bank"),
-                    new("recall", "Recall")
+                    new("reveal", "Reveal", "relabel-reveal"),
+                    new("bank", "Bank", "relabel-bank"),
+                    new("recall", "Recall", "relabel-recall")
                 ]),
                 new("style", "Mask", false,
                 [
-                    new("solid", "Solid"),
+                    new("solid", "Solid", "relabel-solid"),
                     new("blur", "Blur", "relabel-blur"),
-                    new("pixelate", "Pixelate"),
-                    new("whiteout", "Whiteout")
+                    new("pixelate", "Pixelate", "relabel-pixelate"),
+                    new("whiteout", "Whiteout", "relabel-whiteout")
                 ])
             ],
             "Wrap in `:::relabel{image=\"assets/fig.png\" mode=\"bank\" style=\"blur\"}` ... `:::` with `prompt:` and `boxes:` (or `masks=\"assets/fig.masks.json\"`).",

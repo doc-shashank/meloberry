@@ -125,27 +125,20 @@ public sealed class ActivateWorkspaceHandler(
 
         var resolvedCli = agentBridgeWriter?.ResolveCliExecutablePath();
 
-        string? signalPath = null;
-        if (command.EmitSignal && signalWriter is not null)
-        {
-            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                new DraftSignalRequest(
-                    WorkspacePath: fullWs,
-                    Op: "activate",
-                    Summary: $"Activated workspace ({containerWire}).",
-                    Source: command.Source,
-                    SignalDirectory: fullWs),
-                cancellationToken);
-        }
-
         if (command.EmitSignal)
         {
-            eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
-                WorkspacePath: fullWs,
-                Op: "activate",
-                Summary: $"Activated workspace ({containerWire}).",
-                Source: command.Source,
-                SignalPath: signalPath));
+            await DraftSignalPublisher.PublishAsync(
+                signalWriter,
+                signalPolicy: null,
+                eventBus,
+                fullWs,
+                op: "activate",
+                summary: $"Activated workspace ({containerWire}).",
+                source: command.Source,
+                emitSignal: true,
+                suppressSignal: false,
+                signalDirectory: fullWs,
+                cancellationToken: cancellationToken);
         }
 
         var snapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs };

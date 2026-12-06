@@ -61,7 +61,7 @@
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.48;
   white-space: pre-wrap;

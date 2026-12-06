@@ -54,16 +54,8 @@ public sealed class PrimeCliCommand : CliCommand
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
-            string? blueprintFile = null;
-            string? inlineBlueprint = null;
-            var rawBlueprint = context.GetOptionValue("blueprint");
-            if (!string.IsNullOrWhiteSpace(rawBlueprint))
-            {
-                var (fp, ij, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, rawBlueprint);
-                if (errExit is not null) return errExit.Value;
-                blueprintFile = fp;
-                inlineBlueprint = ij;
-            }
+            var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
+            if (errExit is not null) return errExit.Value;
 
             var topics = context.GetOptionValues("topics");
             bool plainText = context.HasFlag("plain-text");
@@ -78,7 +70,6 @@ public sealed class PrimeCliCommand : CliCommand
                 BlueprintFilePath: blueprintFile,
                 InlineBlueprintJson: inlineBlueprint,
                 Mode: context.GetOptionValue("mode"),
-                WrapperShim: context.HasFlag("wrapper-shim"),
                 PlainText: plainText);
 
             return await CliCommandHelpers.FinishAsync(

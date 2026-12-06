@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Meloberry.Application.Abstractions;
 using Meloberry.Domain.Common;
+using Meloberry.Domain.Diagnostics;
 using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.UseCases.Diagnostics;
@@ -23,24 +24,13 @@ public sealed record SchemaModeGroupSpec(
     bool MultiSelect,
     IReadOnlyList<SchemaModeOptionSpec> Options);
 
-public sealed record SchemaFieldSpec(
-    string Name,
-    string Type,
-    bool Required,
-    string Description,
-    IReadOnlyList<string>? AllowedValues = null,
-    int? MaxLength = null,
-    string? Pattern = null,
-    int? MinValue = null,
-    int? MaxValue = null);
-
 public sealed record SchemaTopicDefinition(
     string Topic,
     string CompactSignature,
     string Command,
     string Summary,
     bool DisallowUnmappedProperties,
-    IReadOnlyList<SchemaFieldSpec> Fields,
+    IReadOnlyList<TopicFieldSpec> Fields,
     object Example,
     string Scope = "content",
     string Category = "question",
@@ -62,7 +52,7 @@ public sealed record GetSchemaResponse(
     IReadOnlyDictionary<string, string>? Icons = null,
     string SchemaVersion = "2.0",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyDictionary<string, IReadOnlyList<SchemaFieldSpec>>? NestedTypes = null);
+    IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? NestedTypes = null);
 
 public sealed record SchemaLayoutPropertySpec(
     string Name,
@@ -145,24 +135,24 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
     ];
 
     public static readonly IReadOnlyList<string> SupportedTopics =
-        ["session", "article", "quiz", "text", "image", "mcq", "flashcard", "layouts", "callout", "markdown", "analyze", "pkg", "build", "batch", "patch", "table", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "diagram-explore", "reveal", "link", "case", "classify", "match", "numeric"];
+        TopicCatalog.Select(t => t.Topic).ToArray();
 
     public static readonly IReadOnlyList<string> SupportedGroups =
         ["@content", "@containers", "@blocks", "@questions", "@other", "@formats", "@workflows"];
 
-    private static readonly SchemaFieldSpec RefField =
+    private static readonly TopicFieldSpec RefField =
         new("ref", "string", false, "Optional slug.", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern);
 
-    private static readonly SchemaFieldSpec ExplanationField =
+    private static readonly TopicFieldSpec ExplanationField =
         new("explanation", "string", false, "Optional explanation Markdown/KaTeX.");
 
-    private static readonly SchemaFieldSpec McqLayoutOverridesField =
+    private static readonly TopicFieldSpec McqLayoutOverridesField =
         new("layoutOverrides", "object<string,string>", false, "Bounded mcq layout overrides.");
 
-    private static SchemaFieldSpec TypeField(string typeName) =>
+    private static TopicFieldSpec TypeField(string typeName) =>
         new("type", "string", true, $"Must be '{typeName}'.", [typeName]);
 
-    private static SchemaFieldSpec KindField(string kindName) =>
+    private static TopicFieldSpec KindField(string kindName) =>
         new("kind", "string", true, $"Must be '{kindName}'.", [kindName]);
 
     private static readonly Dictionary<string, Func<SchemaTopicDefinition>> TopicSchemaBuilders = new(StringComparer.Ordinal)
@@ -254,7 +244,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
         IReadOnlyDictionary<string, string>? icons = query.IncludeIcons && iconProvider is not null
             ? iconProvider.GetIcons(requested.Count == 0 ? null : activeTopics)
             : null;
-        IReadOnlyDictionary<string, IReadOnlyList<SchemaFieldSpec>>? nestedTypes = query.IncludeNested
+        IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? nestedTypes = query.IncludeNested
             ? BuildNestedTypes(activeTopics, includeAll: requested.Count == 0)
             : null;
         return Task.FromResult(Result<GetSchemaResponse>.Success(
@@ -567,14 +557,15 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 // Headless check: mby analyze <webDir> --headless [--static-only] [--timeout 30] [--json]
                 // Telemetry check: mby analyze <webDir> [--all] [--live] [--no-wait] [--json]
                 """,
-            Command: "mby analyze <webDir|report.json> [--headless] [--static-only] [--timeout 30] [--all] [--live] [--no-wait]",
-            Summary: "Verifies generated WebApp DOM/assets/console/overflow headlessly or reads runtime *.analysis.json telemetry.",
+            Command: "mby analyze <webDir|report.json> [--headless] [--static-only] [--timeout 30] [--ingest file|-] [--all] [--live] [--no-wait]",
+            Summary: "Verifies generated WebApp DOM/assets/console/overflow headlessly, ingests external telemetry, or reads runtime *.analysis.json.",
             DisallowUnmappedProperties: false,
             Fields:
             [
                 new("--headless", "boolean", false, "Zero-touch headless Edge/Chrome CDP check (slides, images, overflow, KaTeX, console errors -> reports/verify.latest.json)."),
                 new("--static-only", "boolean", false, "Validate HTML/JS/CSS/DATA/asset existence without launching a browser."),
                 new("--timeout", "integer", false, "Headless browser timeout in seconds (default 30).", null, null, null, 5, 180),
+                new("--ingest", "string", false, "Validate and store an analysis telemetry payload (file or '-') into <webDir>/reports/."),
                 new("--live", "boolean", false, "Launch interactive browser preview + /api/analysis endpoint to record *.analysis.json."),
                 new("--all", "boolean", false, "Aggregate all saved *.analysis.json reports in <webDir>/reports.")
             ],
@@ -611,8 +602,8 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 // Compile Study WebApp from Workspace ID, JSON, Markdown file, or Directory
                 // mby build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
                 """,
-            Command: "mby build <addr|spec|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
-            Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (+ search index), optionally runs --verify CDP or --static-only check.",
+            Command: "mby build <addr|spec|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--signal|--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (+ search index), optionally emits all themes, syncs draft, or runs --verify CDP / --static-only check.",
             DisallowUnmappedProperties: false,
             Fields:
             [
@@ -621,6 +612,11 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
                 new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
                 new("--ephemeral", "boolean", false, "For one-shot builds, compile inside a temporary workspace and delete it afterwards."),
+                new("--all-themes", "boolean", false, "Emit all 4 CSS themes (berry, light, dark, paper) and postMessage theme bridge."),
+                new("--signal", "boolean", false, "Append webapp_built event to .meloberry/events.jsonl (default for build)."),
+                new("--no-signal", "boolean", false, "Suppress .meloberry/events.jsonl event emission."),
+                new("--signal-dir", "string", false, "Override directory for .meloberry/events.jsonl."),
+                new("--sync-draft", "boolean", false, "Sync .meloberry/draft.json from the built source/workspace."),
                 new("--timeout", "integer", false, "Headless browser verification timeout in seconds (default 30).", null, null, null, 5, 180),
                 new("--preview", "boolean", false, "Open interactive local preview server."),
                 new("--no-wait", "boolean", false, "Exit immediately after printing preview URL (with --preview).")
@@ -634,27 +630,30 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
             Topic: "batch",
             CompactSignature: """
                 // Atomic JSON operations array (rolls back all steps on any failure; $0.id / $prev.id substitution in addr)
-                // Ops: apply | patch | rm | check | build | pkg | layout
-                // [{ op:"apply", spec:{...}, out?:"...", build?:"...", verify?:bool, staticOnly?:bool, timeout?:int },
-                //  { op:"patch", addr:"$0.id", data?:{...}, set?:["k=v"], move?:"1:shift" },
-                //  { op:"check"|"rm"|"build"|"pkg", addr:"$0.id", ... },
-                //  { op:"layout", target:"mcq", property:"optionColumns", value:"2" }]
+                // Ops: apply | scaffold | patch | move | reorder | clone | asset-add | asset-prune | rm | check | build | pkg | layout
                 """,
             Command: "mby batch <file|->",
             Summary: "Executes a non-empty JSON array of operations atomically in one transaction with $0.id/$prev.id chaining.",
             DisallowUnmappedProperties: false,
             Fields:
             [
-                new("op", "string", true, "Operation kind for the step.", ["apply", "patch", "rm", "check", "build", "pkg", "layout"]),
+                new("op", "string", true, "Operation kind for the step.", ["apply", "scaffold", "patch", "move", "reorder", "clone", "asset-add", "asset-prune", "rm", "check", "build", "pkg", "layout"]),
                 new("addr", "string", false, "Target address (alias: target); supports $0.id..$N.id and $prev.id placeholders."),
                 new("spec", "object", false, "Inline declarative spec for 'apply' (or pass 'file')."),
                 new("data", "object", false, "Patch JSON object for 'patch' (alias: patch; or pass 'file', 'set', 'move')."),
                 new("set", "array<string>", false, "Array of 'key=value' strings for 'patch'."),
                 new("move", "string", false, "Reorder spec '<index>:<shift|exchange>' for 'patch'."),
-                new("out", "string", false, "Output directory/path for 'apply', 'build', or 'pkg'."),
+                new("to", "string", false, "Destination component address for 'patch'/'clone'."),
+                new("at", "integer", false, "1-based insertion index for 'apply'/'patch'/'clone'."),
+                new("order", "array<string>", false, "Exact ID/#ref permutation for 'patch'."),
+                new("ref", "string", false, "Custom ref slug for 'clone'."),
+                new("file", "string", false, "Input file path for 'apply'/'patch'/'asset-add'."),
+                new("kind", "string", false, "Asset kind ('image'|'markdown'|'auto') for 'asset-add'."),
+                new("out", "string", false, "Output directory/path for 'apply', 'scaffold', 'build', or 'pkg'."),
                 new("platform", "string", false, "Package platform for 'pkg' (default 'desktop').", ["desktop", "android"]),
                 new("includeLayout", "boolean", false, "Bundle layout overrides for 'pkg'."),
-                new("property", "string", false, "Layout property name for 'layout' (with 'target' and 'value').")
+                new("property", "string", false, "Layout property name for 'layout' (with 'target' and 'value')."),
+                new("value", "string", false, "Layout property value for 'layout'.")
             ],
             Example: new object[]
             {
@@ -686,14 +685,20 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 // classify: { title?, buckets?, items?, explanation?, ref?, layoutOverrides? } | match: { title?, pairs?, distractors?, explanation?, ref?, layoutOverrides? }
                 // numeric: { text?, prompt?, answer?, tolerance?, toleranceMode?, unit?, placeholder?, imagePath?, explanation?, ref?, layoutOverrides? }
                 """,
-            Command: "mby patch <addr> [file|-] [--set k=v] [--move idx:shift|exchange]",
-            Summary: "Updates allowed fields of an existing entity via JSON object and/or repeatable --set k=v, or reorders with --move.",
+            Command: "mby patch <addr> [file|-] [--set k=v] [--move idx:shift|exchange] [--to compAddr[:idx]] [--at idx] [--order id1,id2,...] [--md] [--subtype s] [--image path]",
+            Summary: "Updates allowed fields of an existing entity via JSON object, Markdown (--md), and/or --set k=v, or reorders/moves with --move/--to/--order.",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 new("addr", "string", true, "Target entity ID, <wsId>#c<n>[.b<m>|.q<m>], <setId>#q<m>, or <wsId>#<ref>."),
                 new("--set", "string", false, "Repeatable key=value update; supports dot paths (layoutOverrides.<k>=<v|null>, front.text=...)."),
                 new("--move", "string", false, "Reorder component, block, or question to 1-based index: '<idx>:shift' or '<idx>:exchange'."),
+                new("--to", "string", false, "Move a block or question into another component in the same session (<compAddr>[:<idx>])."),
+                new("--at", "integer", false, "Optional 1-based target index when combined with --to."),
+                new("--order", "string", false, "Exact comma-separated permutation of IDs or #refs on a session, component, or quiz."),
+                new("--md", "boolean", false, "Treat input file/'-' as a Markdown fragment (smart-wrapped for target type)."),
+                new("--subtype", "string", false, "Optional subtype hint when using --md."),
+                new("--image", "string", false, "Optional attached image path when using --md."),
                 new("layoutOverrides", "object<string,string|null>", false, "Set bounded overrides or clear an override key with null (component/question).")
             ],
             Example: new
@@ -1241,7 +1246,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
         ["match"] = ["matchPair"]
     };
 
-    private static readonly Dictionary<string, IReadOnlyList<SchemaFieldSpec>> AllNestedTypes = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, IReadOnlyList<TopicFieldSpec>> AllNestedTypes = new(StringComparer.Ordinal)
     {
         ["mcqOption"] =
         [
@@ -1313,14 +1318,14 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
         ]
     };
 
-    private static IReadOnlyDictionary<string, IReadOnlyList<SchemaFieldSpec>>? BuildNestedTypes(
+    private static IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? BuildNestedTypes(
         IReadOnlyList<string> activeTopics,
         bool includeAll)
     {
         if (includeAll)
-            return new Dictionary<string, IReadOnlyList<SchemaFieldSpec>>(AllNestedTypes, StringComparer.Ordinal);
+            return new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(AllNestedTypes, StringComparer.Ordinal);
 
-        var result = new Dictionary<string, IReadOnlyList<SchemaFieldSpec>>(StringComparer.Ordinal);
+        var result = new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal);
         foreach (var topic in activeTopics)
         {
             if (!TopicNestedTypeMap.TryGetValue(topic, out var typeNames))

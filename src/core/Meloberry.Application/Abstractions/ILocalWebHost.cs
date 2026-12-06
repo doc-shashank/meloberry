@@ -5,7 +5,6 @@ namespace Meloberry.Application.Abstractions;
 public interface ILocalWebServerHandle : IAsyncDisposable
 {
     Uri BaseUrl { get; }
-    string RootPath { get; }
     Task Completion { get; }
 }
 
@@ -42,8 +41,6 @@ public sealed record ViewerSessionInfo(
 
 public interface IViewerSessionManager : IAsyncDisposable, IDisposable
 {
-    ViewerSessionInfo? ActiveSession { get; }
-
     Task<ViewerSessionInfo> SetActiveAsync(
         ILocalWebServerHandle serverHandle,
         ViewerSessionInfo sessionInfo,

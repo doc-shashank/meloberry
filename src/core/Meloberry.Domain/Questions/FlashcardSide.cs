@@ -31,6 +31,27 @@ public sealed class FlashcardSide
         IsPositionExplicit = true;
     }
 
-    internal void SwitchPosition() =>
-        SetPosition(Position == MediaPosition.TextBelowImage ? MediaPosition.TextAboveImage : MediaPosition.TextBelowImage);
+    public static string PositionToWireString(MediaPosition position) => position switch
+    {
+        MediaPosition.TextAboveImage => "aboveImage",
+        _ => "belowImage"
+    };
+
+    public static bool TryParsePosition(string? raw, out MediaPosition position)
+    {
+        switch ((raw ?? string.Empty).Trim().ToLowerInvariant())
+        {
+            case "aboveimage":
+            case "textaboveimage":
+                position = MediaPosition.TextAboveImage;
+                return true;
+            case "belowimage":
+            case "textbelowimage":
+                position = MediaPosition.TextBelowImage;
+                return true;
+            default:
+                position = MediaPosition.TextBelowImage;
+                return false;
+        }
+    }
 }

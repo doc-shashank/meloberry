@@ -37,7 +37,7 @@ public static class ScaffoldGenerator
         IReadOnlyDictionary<string, string> loadedMarkdownFiles,
         bool allowPlaceholders)
     {
-        var active = ResolveActiveComponents(blueprint);
+        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Container, blueprint.Components);
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
@@ -113,15 +113,10 @@ public static class ScaffoldGenerator
 
     public static Result<GeneratedScaffoldOutput> GenerateJson(
         NormalizedBlueprint blueprint,
-        bool allowPlaceholders = true) =>
-        GenerateJson(blueprint, loadedMarkdownFiles: null, allowPlaceholders);
-
-    public static Result<GeneratedScaffoldOutput> GenerateJson(
-        NormalizedBlueprint blueprint,
-        IReadOnlyDictionary<string, string>? loadedMarkdownFiles,
+        IReadOnlyDictionary<string, string>? loadedMarkdownFiles = null,
         bool allowPlaceholders = true)
     {
-        var active = ResolveActiveComponents(blueprint);
+        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Container, blueprint.Components);
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
@@ -963,16 +958,7 @@ public static class ScaffoldGenerator
         return string.IsNullOrWhiteSpace(raw) ? null : raw.TrimStart('\uFEFF').Trim();
     }
 
-    private static IReadOnlyList<BlueprintComponent> ResolveActiveComponents(NormalizedBlueprint blueprint)
-    {
-        var comps = blueprint.Components ?? [];
-        return blueprint.Container switch
-        {
-            BlueprintContainerKind.StandaloneArticle => comps.Where(c => c.Kind == BlueprintComponentKind.Article).Take(1).ToList(),
-            BlueprintContainerKind.StandaloneQuiz => comps.Where(c => c.Kind == BlueprintComponentKind.Quiz).Take(1).ToList(),
-            _ => comps.ToList()
-        };
-    }
+    // Use BlueprintComponentHelpers.ResolveActiveComponents directly.
 
     private static List<BlueprintSpecInstance> BuildInstanceSequence(BlueprintComponent comp, List<string> warnings)
     {
@@ -1069,18 +1055,9 @@ public static class ScaffoldGenerator
         return SpecOrderExpander.Expand(comp).ToList();
     }
 
-    private static bool IsArticleBlockTopic(string topic) => topic.Trim().ToLowerInvariant() switch
-    {
-        "text" or "image" or "callout" or "table" or "diagram-explore" or "reveal" => true,
-        _ => false
-    };
+    private static bool IsArticleBlockTopic(string topic) => ContentTopicCatalog.IsArticleBlockTopic(topic);
 
-    private static string YamlQuote(string value) =>
-        "\"" + value.Replace("\r\n", " ", StringComparison.Ordinal)
-                    .Replace('\r', ' ')
-                    .Replace('\n', ' ')
-                    .Replace("\\", "\\\\", StringComparison.Ordinal)
-                    .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    private static string YamlQuote(string value) => MarkdownSmartWrapper.YamlQuote(value);
 
     public static string Slugify(string raw, string fallback)
     {

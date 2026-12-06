@@ -939,42 +939,13 @@ public sealed class ApplySpecHandler(
                 if (string.IsNullOrWhiteSpace(imgRes.Value))
                     return new Error("Json.InvalidSpec", "Article diagram-explore block requires a valid 'imagePath'.", ErrorType.Validation);
 
-                IReadOnlyList<DiagramHotspot> hotspots = parsedDiag.Hotspots ?? [];
-                if (!string.IsNullOrWhiteSpace(parsedDiag.SourceMasksPath))
-                {
-                    var sidecarRes = JsonQuestionMaterializer.ResolveConfinedSidecarFile(parsedDiag.SourceMasksPath, compAssetDir, specRootDir, cwd);
-                    if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
-
-                    var rawSidecar = await File.ReadAllTextAsync(sidecarRes.Value, ct);
-                    var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar);
-                    if (!boxesRes.IsSuccess) return boxesRes.Error!;
-
-                    var annotations = hotspots
-                        .Where(h => h is not null)
-                        .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
-                        .ToList();
-                    var resolvedHotspots = Phase3PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
-                    if (!resolvedHotspots.IsSuccess) return resolvedHotspots.Error!;
-                    hotspots = resolvedHotspots.Value;
-                }
-                else
-                {
-                    hotspots = hotspots
-                        .Where(h => h is not null)
-                        .Select((h, idx) => new DiagramHotspot(idx, h.Label?.Trim() ?? string.Empty, h.Note?.Trim() ?? string.Empty, h.X, h.Y, h.W, h.H))
-                        .ToList();
-                }
-
                 var diagTitle = parsedDiag.Title ?? b.Title;
                 var diagCaption = parsedDiag.Caption ?? b.Caption;
-                var canonicalDiag = Phase1PayloadCodec.Serialize(new DiagramExplorePayload(
-                    imgRes.Value,
-                    string.IsNullOrWhiteSpace(diagTitle) ? null : diagTitle.Trim(),
-                    string.IsNullOrWhiteSpace(diagCaption) ? null : diagCaption.Trim(),
-                    hotspots,
-                    SourceMasksPath: null));
+                var canonicalDiagRes = await DiagramExploreMaterializer.MaterializeCanonicalPayloadAsync(
+                    parsedDiag, imgRes.Value, diagTitle, diagCaption, compAssetDir, specRootDir, cwd, ct);
+                if (!canonicalDiagRes.IsSuccess) return canonicalDiagRes.Error!;
 
-                var res = comp.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiag, diagTitle, diagCaption, b.Alt, cursor);
+                var res = comp.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiagRes.Value, diagTitle, diagCaption, b.Alt, cursor);
                 if (!res.IsSuccess) return res.Error!;
                 created = res.Value;
             }
@@ -1147,13 +1118,6 @@ public sealed class ApplySpecHandler(
         }
     }
 
-    private static void CleanupDirectory(string storageDir)
-    {
-        try
-        {
-            if (Directory.Exists(storageDir))
-                Directory.Delete(storageDir, recursive: true);
-        }
-        catch { }
-    }
+    private static void CleanupDirectory(string storageDir) =>
+        Common.TemporaryWorkspaceCleanup.TryDeleteDirectory(storageDir);
 }

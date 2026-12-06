@@ -376,17 +376,9 @@ public static partial class PromptRenderer
         }
     }
 
-    private static string FormatContainer(BlueprintContainerKind kind) => kind switch
-    {
-        BlueprintContainerKind.StandaloneArticle => "Standalone Article",
-        BlueprintContainerKind.StandaloneQuiz => "Standalone Quiz",
-        _ => "Study Session (Articles + Quizzes)"
-    };
+    private static string FormatContainer(BlueprintContainerKind kind) =>
+        DraftDisplayLabels.FormatContainerLabel(kind, includeStudySubtitle: true);
 
-    private static string FormatAuthoring(DraftAuthoringFormat fmt) => fmt switch
-    {
-        DraftAuthoringFormat.SingleMarkdown => "Single Markdown File (`./study.md`)",
-        DraftAuthoringFormat.Json => "JSON (`./spec.json`)",
-        _ => "Modular Markdown Directory (`./study_src/`)"
-    };
+    private static string FormatAuthoring(DraftAuthoringFormat fmt) =>
+        DraftDisplayLabels.FormatAuthoringLabel(fmt, includePaths: true);
 }

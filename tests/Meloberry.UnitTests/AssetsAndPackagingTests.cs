@@ -197,53 +197,50 @@ public sealed class FileContentInspectorTests : IDisposable
     [InlineData(new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 0x01, 0x00 }, ".gif")]
     [InlineData(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 0, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P' }, ".webp")]
     [InlineData(new byte[] { (byte)'B', (byte)'M', 0x20, 0x00 }, ".bmp")]
-    public async Task ResolveInputAsync_DetectsImagesByMagicBytes_WithoutFileExtension(byte[] headerBytes, string expectedExt)
+    public async Task CopyAndVerifyImageAsync_DetectsImagesByMagicBytes_WithoutFileExtension(byte[] headerBytes, string expectedExt)
     {
         var fileWithoutExt = Path.Combine(_tempDir, $"upload_{Guid.NewGuid():N}");
         await File.WriteAllBytesAsync(fileWithoutExt, headerBytes);
 
         var workspaceDir = Path.Combine(_tempDir, "ws");
-        var res = await _inspector.ResolveInputAsync(ContentInputMethod.Path, fileWithoutExt, workspaceDir);
+        var res = await _inspector.CopyAndVerifyImageAsync(fileWithoutExt, workspaceDir);
 
         Assert.True(res.IsSuccess);
-        Assert.Equal(ResolvedContentKind.Image, res.Value.Kind);
-        Assert.NotNull(res.Value.RelativeAssetPath);
-        Assert.EndsWith(expectedExt, res.Value.RelativeAssetPath, StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(workspaceDir, res.Value.RelativeAssetPath)));
+        Assert.EndsWith(expectedExt, res.Value, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(workspaceDir, res.Value)));
     }
 
     [Fact]
-    public async Task ResolveInputAsync_DetectsSvgAndUtf8MarkdownCorrectly()
+    public async Task CopyAndVerify_DetectsSvgAndMarkdownCorrectly()
     {
         var svgFile = Path.Combine(_tempDir, "vector_no_ext");
         await File.WriteAllTextAsync(svgFile, "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"10\"/></svg>", Encoding.UTF8);
 
-        var mdFile = Path.Combine(_tempDir, "notes_no_ext");
+        var mdFile = Path.Combine(_tempDir, "notes.md");
         await File.WriteAllTextAsync(mdFile, "# Heading\n\nSome **Markdown** text.", Encoding.UTF8);
 
         var ws = Path.Combine(_tempDir, "ws2");
-        var svgRes = await _inspector.ResolveInputAsync(ContentInputMethod.Path, svgFile, ws);
-        var mdRes = await _inspector.ResolveInputAsync(ContentInputMethod.Path, mdFile, ws);
+        var svgRes = await _inspector.CopyAndVerifyImageAsync(svgFile, ws);
+        var mdRes = await _inspector.CopyAndVerifyMarkdownNoteWithStatusAsync(mdFile, ws);
 
         Assert.True(svgRes.IsSuccess);
-        Assert.Equal(ResolvedContentKind.Image, svgRes.Value.Kind);
-        Assert.EndsWith(".svg", svgRes.Value.RelativeAssetPath);
+        Assert.EndsWith(".svg", svgRes.Value);
 
         Assert.True(mdRes.IsSuccess);
-        Assert.Equal(ResolvedContentKind.Text, mdRes.Value.Kind);
-        Assert.Contains("**Markdown**", mdRes.Value.TextContent);
+        Assert.EndsWith(".md", mdRes.Value.RelativeAssetPath);
+        Assert.Contains("**Markdown**", await File.ReadAllTextAsync(Path.Combine(ws, mdRes.Value.RelativeAssetPath)));
     }
 
     [Fact]
-    public async Task ResolveInputAsync_RejectsUnrecognizedBinaryFiles()
+    public async Task CopyAndVerifyImageAsync_RejectsUnrecognizedBinaryFiles()
     {
         var binFile = Path.Combine(_tempDir, "random.dat");
         await File.WriteAllBytesAsync(binFile, [0x00, 0xFF, 0xFE, 0x7F, 0x01, 0x00]);
 
-        var res = await _inspector.ResolveInputAsync(ContentInputMethod.Path, binFile, Path.Combine(_tempDir, "ws3"));
+        var res = await _inspector.CopyAndVerifyImageAsync(binFile, Path.Combine(_tempDir, "ws3"));
         Assert.False(res.IsSuccess);
         Assert.Equal(ErrorType.Validation, res.Error!.Type);
-        Assert.Equal("File.UnsupportedFormat", res.Error.Code);
+        Assert.Equal("File.InvalidImage", res.Error.Code);
     }
 
     [Fact]
@@ -258,12 +255,11 @@ public sealed class FileContentInspectorTests : IDisposable
         await File.WriteAllBytesAsync(largePng, payload);
 
         var ws = Path.Combine(_tempDir, "ws_large");
-        var resolved = await _inspector.ResolveInputAsync(ContentInputMethod.Path, largePng, ws, requireImageOnly: true);
+        var resolved = await _inspector.CopyAndVerifyImageAsync(largePng, ws);
         Assert.True(resolved.IsSuccess);
-        Assert.Equal(ResolvedContentKind.Image, resolved.Value.Kind);
-        Assert.EndsWith(".png", resolved.Value.RelativeAssetPath);
+        Assert.EndsWith(".png", resolved.Value);
 
-        var verify = await _inspector.VerifyStoredAssetAsync(ws, resolved.Value.RelativeAssetPath!);
+        var verify = await _inspector.VerifyStoredAssetAsync(ws, resolved.Value);
         Assert.True(verify.IsSuccess);
     }
 
@@ -345,13 +341,13 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         Assert.Equal("Legacy text content", block.TextContent);
         Assert.Null(block.PayloadJson);
 
-        const string samplePayload = """{"version":2,"stickyFirstCol":true}""";
-        Assert.True(block.SetPayloadJson(samplePayload).IsSuccess);
+        const string samplePayload = """{"version":2,"headers":["A"],"rows":[["1"]],"stickyFirstCol":true}""";
+        var tableBlock = found.Session.Components[0].AddTableBlock("tbl_1", samplePayload).Value;
         await repo.SaveSessionAsync(found.Session);
 
         var reloaded = await repo.FindSessionAsync(sessionId);
-        Assert.Equal(samplePayload, reloaded!.Session.Components[0].ArticleBlocks[0].PayloadJson);
-        var inspected = await inspect.HandleAsync(new InspectEntityQuery($"{sessionId}#legacy-blk", InspectViewMode.Full));
+        Assert.Equal(samplePayload, reloaded!.Session.Components[0].ArticleBlocks.Single(b => b.Id == tableBlock.Id).PayloadJson);
+        var inspected = await inspect.HandleAsync(new InspectEntityQuery($"{sessionId}#c1.b2", InspectViewMode.Full));
         Assert.Equal(samplePayload, inspected.Value.ArticleBlock?.PayloadJson);
 
         // Verify PRAGMA user_version was upgraded to 2 and ls refreshes when external .db mtime changes

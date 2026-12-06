@@ -22,7 +22,7 @@ public sealed class DomainAndOrderingTests
     {
         var quiz = Quiz.Create("Set_1", "mcq", "C:\\temp\\Set_1").Value;
         for (int i = 1; i <= 6; i++)
-            Assert.True(quiz.AddQuestion($"Q_{i}", QuestionType.Mcq).IsSuccess);
+            Assert.True(quiz.InsertQuestion(McqQuestion.CreateNew($"Q_{i}", quiz.Id, 1)).IsSuccess);
 
         // Shift forward: 2 -> 6 shifts 3,4,5,6 up to 2,3,4,5
         Assert.True(quiz.ReorderQuestion("Q_2", 6, ReorderMode.Shift).IsSuccess);
@@ -37,7 +37,7 @@ public sealed class DomainAndOrderingTests
         Assert.Equal(["Q_4", "Q_1", "Q_3", "Q_2", "Q_5", "Q_6"], quiz.Questions.Select(q => q.Id).ToArray());
 
         // Insert at occupied index 2 -> shifts 2..6 down (n+1)
-        Assert.True(quiz.AddQuestion("Q_NEW", QuestionType.Mcq, 2).IsSuccess);
+        Assert.True(quiz.InsertQuestion(McqQuestion.CreateNew("Q_NEW", quiz.Id, 1), 2).IsSuccess);
         Assert.Equal(["Q_4", "Q_NEW", "Q_1", "Q_3", "Q_2", "Q_5", "Q_6"], quiz.Questions.Select(q => q.Id).ToArray());
 
         // Delete middle item Q_1 (at index 3) -> shifts subsequent items up (n-1)
@@ -57,7 +57,7 @@ public sealed class DomainAndOrderingTests
         Assert.Equal("Index.OutOfIndexBounds", comp.AddTextBlock("ArtComp_1", "Hello", 2).Error!.Code);
 
         var mcqComp = session.AddComponent("Component_2", "mcq").Value;
-        var q = (McqQuestion)mcqComp.Quiz!.AddQuestion("Q_1", QuestionType.Mcq).Value;
+        var q = (McqQuestion)mcqComp.Quiz!.InsertQuestion(McqQuestion.CreateNew("Q_1", mcqComp.Quiz.Id, 1)).Value;
         Assert.Equal(4, q.MaxOptions);
         Assert.Equal("Index.OutOfIndexBounds", q.SetOption(5, "Out of bounds", null).Error!.Code);
     }
@@ -102,7 +102,7 @@ public sealed class DomainAndOrderingTests
         Assert.Equal(MediaPosition.TextBelowImage, card.Front.Position);
         Assert.Equal(MediaPosition.TextBelowImage, card.Back.Position);
 
-        Assert.Equal(MediaPosition.TextAboveImage, card.SwitchPosition(FlashcardFace.Front));
+        Assert.Equal(MediaPosition.TextAboveImage, card.SetSidePosition(FlashcardFace.Front, MediaPosition.TextAboveImage));
         Assert.Equal(MediaPosition.TextBelowImage, card.Back.Position);
 
         var profile = LayoutProfile.CreateDefault("mcq").Value;
@@ -116,7 +116,7 @@ public sealed class DomainAndOrderingTests
     public void QuizReplaceQuestionAt_ReassignsContainerIdOnReplacementQuestion()
     {
         var quiz = Quiz.Create("Set_Target", "mixed", "C:\\temp\\Set_Target").Value;
-        Assert.True(quiz.AddQuestion("Q_Orig", QuestionType.Mcq).IsSuccess);
+        Assert.True(quiz.InsertQuestion(McqQuestion.CreateNew("Q_Orig", quiz.Id, 1)).IsSuccess);
 
         var replacement = McqQuestion.CreateNew("Q_Replacement", "Set_ForeignContainer", 1);
         Assert.Equal("Set_ForeignContainer", replacement.ContainerId);
@@ -225,8 +225,8 @@ public sealed class ReorganizationTests : IDisposable
         Assert.Equal([b1.Id, b3.Id], art2.ArticleBlocks.Select(b => b.Id).ToArray());
         Assert.Equal(art2.Id, b1.ComponentId);
 
-        var fc = qzMixed.Quiz!.AddQuestion("Q_1", QuestionType.Flashcard).Value;
-        var mcq = qzMixed.Quiz!.AddQuestion("Q_2", QuestionType.Mcq).Value;
+        var fc = qzMixed.Quiz!.InsertQuestion(FlashcardQuestion.CreateNew("Q_1", qzMixed.Quiz.Id, 1)).Value;
+        var mcq = qzMixed.Quiz!.InsertQuestion(McqQuestion.CreateNew("Q_2", qzMixed.Quiz.Id, 1)).Value;
         var mismatch = session.TransferQuestion(fc.Id, qzMixed.Id, qzMcq.Id);
         Assert.False(mismatch.IsSuccess);
         Assert.Equal("Quiz.QuestionTypeMismatch", mismatch.Error!.Code);

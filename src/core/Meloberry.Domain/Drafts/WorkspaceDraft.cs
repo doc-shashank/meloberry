@@ -6,16 +6,9 @@ namespace Meloberry.Domain.Drafts;
 
 public sealed class WorkspaceDraft
 {
-    public static readonly IReadOnlySet<string> ArticleTopics = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "text", "image", "callout", "table", "diagram-explore", "reveal", "link"
-    };
+    public static IReadOnlySet<string> ArticleTopics => ContentTopicCatalog.ArticleTopicSet;
 
-    public static readonly IReadOnlySet<string> QuizTopics = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
-        "diff", "mechanism", "relabel", "case", "classify", "match", "numeric"
-    };
+    public static IReadOnlySet<string> QuizTopics => ContentTopicCatalog.QuizTopicSet;
 
     private readonly List<BlueprintComponent> _components;
     private readonly List<DraftSourceAttachment> _attachments;
@@ -139,12 +132,7 @@ public sealed class WorkspaceDraft
             AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists);
 
     public IReadOnlyList<BlueprintComponent> ResolveActiveComponents() =>
-        Container switch
-        {
-            BlueprintContainerKind.StandaloneArticle => _components.Where(c => c.Kind == BlueprintComponentKind.Article).Take(1).ToList(),
-            BlueprintContainerKind.StandaloneQuiz => _components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Take(1).ToList(),
-            _ => _components.ToList()
-        };
+        BlueprintComponentHelpers.ResolveActiveComponents(Container, _components);
 
     public DraftReadinessReport EvaluateReadiness()
     {
@@ -184,47 +172,7 @@ public sealed class WorkspaceDraft
 
             foreach (var inst in items)
             {
-                var content = inst.Content;
-                var mode = content?.Mode ?? BlueprintContentMode.None;
-                var topicLower = inst.Topic.Trim().ToLowerInvariant();
-
-                bool isFilled;
-                string? reason = null;
-
-                switch (mode)
-                {
-                    case BlueprintContentMode.RawText:
-                        isFilled = !string.IsNullOrWhiteSpace(content?.RawText);
-                        if (!isFilled) reason = "Raw text content is empty.";
-                        break;
-
-                    case BlueprintContentMode.MarkdownFile:
-                        isFilled = !string.IsNullOrWhiteSpace(content?.MarkdownFilePath);
-                        if (!isFilled) reason = "Markdown file path is empty.";
-                        break;
-
-                    case BlueprintContentMode.ImageFile:
-                        if (string.IsNullOrWhiteSpace(content?.ImagePath))
-                        {
-                            isFilled = false;
-                            reason = "Image file path is empty.";
-                        }
-                        else if (topicLower is not ("image" or "link") && string.IsNullOrWhiteSpace(content.RawText))
-                        {
-                            isFilled = false;
-                            reason = $"Attached image on '{topicLower}' requires accompanying Markdown body text.";
-                        }
-                        else
-                        {
-                            isFilled = true;
-                        }
-                        break;
-
-                    default:
-                        isFilled = false;
-                        reason = "No content provided.";
-                        break;
-                }
+                var (isFilled, reason) = EvaluateSpecContentReadiness(inst);
 
                 totalSpecs++;
                 if (isFilled)
@@ -246,7 +194,7 @@ public sealed class WorkspaceDraft
                     inst.InstanceNumber,
                     inst.Subtype,
                     isFilled,
-                    mode,
+                    inst.Content?.Mode ?? BlueprintContentMode.None,
                     reason));
             }
 
@@ -745,13 +693,34 @@ public sealed class WorkspaceDraft
             ToSnapshot());
     }
 
-    public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind)
+    public static bool IsSpecFilled(BlueprintSpecInstance inst) =>
+        EvaluateSpecContentReadiness(inst).IsFilled;
+
+    public static (bool IsFilled, string? Reason) EvaluateSpecContentReadiness(BlueprintSpecInstance inst)
     {
-        if (string.IsNullOrWhiteSpace(topic)) return false;
-        return kind == BlueprintComponentKind.Article
-            ? ArticleTopics.Contains(topic.Trim())
-            : QuizTopics.Contains(topic.Trim());
+        var content = inst.Content;
+        var mode = content?.Mode ?? BlueprintContentMode.None;
+        var topicLower = inst.Topic.Trim().ToLowerInvariant();
+
+        return mode switch
+        {
+            BlueprintContentMode.RawText => !string.IsNullOrWhiteSpace(content?.RawText)
+                ? (true, null)
+                : (false, "Raw text content is empty."),
+            BlueprintContentMode.MarkdownFile => !string.IsNullOrWhiteSpace(content?.MarkdownFilePath)
+                ? (true, null)
+                : (false, "Markdown file path is empty."),
+            BlueprintContentMode.ImageFile when string.IsNullOrWhiteSpace(content?.ImagePath) =>
+                (false, "Image file path is empty."),
+            BlueprintContentMode.ImageFile when topicLower is not ("image" or "link") && string.IsNullOrWhiteSpace(content.RawText) =>
+                (false, $"Attached image on '{topicLower}' requires accompanying Markdown body text."),
+            BlueprintContentMode.ImageFile => (true, null),
+            _ => (false, "No content provided.")
+        };
     }
+
+    public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind) =>
+        ContentTopicCatalog.IsValidTopicForKind(kind, topic);
 
     private int FindComponentIndex(string componentId) =>
         _components.FindIndex(c => string.Equals(c.Id, componentId?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -900,40 +869,12 @@ public sealed class WorkspaceDraft
     private static IReadOnlyList<BlueprintComponent> BuildComponentsFromLegacySelections(
         BlueprintContainerKind container,
         string fallbackTitle,
-        IReadOnlyList<BlueprintSelection>? selections)
-    {
-        if (selections is not { Count: > 0 })
-            return [];
+        IReadOnlyList<BlueprintSelection>? selections) =>
+        BlueprintComponentHelpers.BuildFromLegacySelections(container, fallbackTitle, selections);
 
-        bool isQuiz = container == BlueprintContainerKind.StandaloneQuiz;
-        return
-        [
-            new BlueprintComponent(
-                isQuiz ? "q1" : "a1",
-                isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
-                fallbackTitle,
-                selections)
-        ];
-    }
+    private static string FormatContainerLabel(BlueprintContainerKind kind) => DraftDisplayLabels.FormatContainerLabel(kind);
 
-    private static string FormatContainerLabel(BlueprintContainerKind kind) => kind switch
-    {
-        BlueprintContainerKind.StandaloneArticle => "Standalone Article",
-        BlueprintContainerKind.StandaloneQuiz => "Standalone Quiz",
-        _ => "Study Session"
-    };
+    private static string FormatAuthoringLabel(DraftAuthoringFormat fmt) => DraftDisplayLabels.FormatAuthoringLabel(fmt);
 
-    private static string FormatAuthoringLabel(DraftAuthoringFormat fmt) => fmt switch
-    {
-        DraftAuthoringFormat.SingleMarkdown => "Single Markdown",
-        DraftAuthoringFormat.Json => "JSON",
-        _ => "Modular Markdown Directory"
-    };
-
-    private static string FormatWorkflowLabel(DraftWorkflowMode mode) => mode switch
-    {
-        DraftWorkflowMode.LiveAgent => "Live Agent",
-        DraftWorkflowMode.ClassicPrompt => "Classic Prompt",
-        _ => "Direct Build"
-    };
+    private static string FormatWorkflowLabel(DraftWorkflowMode mode) => DraftDisplayLabels.FormatWorkflowLabel(mode);
 }

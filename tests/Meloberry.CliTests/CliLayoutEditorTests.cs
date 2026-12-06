@@ -39,7 +39,6 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
         public TextWriter Out => _out;
         public TextWriter Error => _err;
         public TextReader In => TextReader.Null;
-        public bool IsInputRedirected => false;
 
         public Task<string> WaitForFirstLineAsync(TimeSpan timeout) => _out.WaitForFirstLineAsync(timeout);
 
@@ -289,7 +288,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
         var console = new ObservableConsole();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 
-        var serverTask = host.ServeDirectoryAsync(webDir, console, noWait: false, json: false, silent: false, cts.Token);
+        var serverTask = host.ServeDirectoryAsync(webDir, console, noWait: false, json: false, cts.Token);
         try
         {
             var firstLine = await console.WaitForFirstLineAsync(TimeSpan.FromSeconds(5));

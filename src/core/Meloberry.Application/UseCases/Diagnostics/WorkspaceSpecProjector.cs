@@ -492,7 +492,7 @@ internal static class WorkspaceSpecProjector
         var obj = new JsonObject();
         AddIfNotEmpty(obj, "text", side.Text);
         AddIfNotEmpty(obj, "imagePath", side.ImagePath);
-        obj["position"] = side.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage";
+        obj["position"] = FlashcardSide.PositionToWireString(side.Position);
         return obj;
     }
 

@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Meloberry.Application.Abstractions;
 using Meloberry.Infrastructure.Packaging;
 
@@ -15,15 +14,8 @@ public sealed class FileBuildSignalWriter(
     public const int TrimThresholdLines = 250;
     public const int RetainLineCount = 200;
 
-    internal static readonly JsonSerializerOptions JsonLineOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        WriteIndented = false
-    };
-
     public static string ResolveEventsFilePath(string signalDirectory) =>
-        Path.Combine(signalDirectory, ".meloberry", "events.jsonl");
+        Path.Combine(signalDirectory, EventsRelativePath.Replace('/', Path.DirectorySeparatorChar));
 
     public async Task<string> WriteWebAppBuiltSignalAsync(
         BuildSignalRequest request,
@@ -141,7 +133,7 @@ public sealed class FileBuildSignalWriter(
 
         transactionManager?.BackupFileForRollback(targetPath);
 
-        var jsonLine = JsonSerializer.Serialize(entry, JsonLineOptions) + "\n";
+        var jsonLine = JsonSerializer.Serialize(entry, MeloberryJsonOptions.CompactCamelCaseIgnoreNull) + "\n";
         var lineBytes = new UTF8Encoding(false).GetBytes(jsonLine);
 
         for (int attempt = 0; attempt < 6; attempt++)
@@ -180,17 +172,8 @@ public sealed class FileBuildSignalWriter(
                 .TakeLast(RetainLineCount)
                 .ToArray();
 
-            var tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
             var content = string.Join('\n', retained) + "\n";
-            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-            await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)))
-            {
-                await writer.WriteAsync(content);
-                await writer.FlushAsync(cancellationToken);
-                await fs.FlushAsync(cancellationToken);
-            }
-
-            File.Move(tempPath, targetPath, overwrite: true);
+            await Meloberry.Infrastructure.Persistence.AtomicFileWriter.WriteUtf8Async(targetPath, content, cancellationToken);
         }
         catch
         {

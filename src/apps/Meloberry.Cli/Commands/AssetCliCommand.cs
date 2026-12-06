@@ -5,13 +5,14 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class AssetCliCommand : CliCommand
 {
+    private const string UsageText = "asset <add|ls|prune> <wsAddr|--dir dir> [filePath] [--kind image|markdown|auto] [--dry-run]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "dry-run" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "dir", "kind" };
 
     public AssetCliCommand()
         : base(new CommandDescriptor(
             Verb: "asset",
-            Usage: "asset <add|ls|prune> <wsAddr|--dir dir> [filePath] [--kind image|markdown|auto] [--dry-run]",
+            Usage: UsageText,
             Description: "Validates, content-hashes, lists, or prunes workspace image assets (and stages Markdown notes into notes/ with --kind markdown|auto).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -42,7 +43,7 @@ public sealed class AssetCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {new AssetCliCommand().Descriptor.Usage}", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             switch (sub)

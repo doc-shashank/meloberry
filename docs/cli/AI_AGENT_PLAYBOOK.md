@@ -1,47 +1,62 @@
 # AI Agent Playbook
 
-Minimal-token execution rules for driving `mby` deterministically.
+Minimal-token recipes for AI coding agents authoring study WebApps with `mby`.
 
-## Conventions
+---
 
-1. **Discover lazily**: Run `mby prime` once or `mby <cmd> --help`. Query `mby spec <topic|@group...>` — `@content` (`@containers`, `@blocks`, `@questions`) for session/quiz schemas or `@other` (`@formats`, `@workflows`) for `markdown`, `layouts`, `patch`, `batch`, `pkg`, `build`, and `analyze` *(quote `'@group'` in PowerShell)*.
-2. **Use `MBY_AGENT=1` or `--json`**: Receive single-line minified JSON (`--quiet` omits large ID arrays).
-3. **Prefer Markdown & Modular Directories**: Author `./articles/*.md` (YAML frontmatter + `![alt](path "caption")` + `:::callout` + `:::table` + `:::diagram-explore` + `:::reveal` + `:::link` / `mby://`) and Markdown quizzes (`kind: quiz` + `:::mcq`, `:::flashcard`, `:::fill-blank`, `:::assertion-reason`, `:::spot-error`, `:::diff`, `:::mechanism`, `:::relabel`, `:::classify`, `:::match`, `:::numeric`, `:::case` with `::::<type>` child blocks) instead of escaping long prose or KaTeX inside JSON strings. For `:::diagram-explore` and `:::relabel`, pair an extracted `./assets/*.png` with its `.masks.json` sidecar via `mby pdf extract ... --workspace . --json` (or `mby pdf masks`).
-4. **Address with `#path` or `#ref` & Check `data.lint`**: Component `ref` values auto-slugify cleanly when omitted, or set explicit `"ref": "slug"` (`<=32` chars). `apply` allows draft writes and returns `data.lint` (`{ isClean, errors, warnings }`) so you can spot issues immediately before `build` / `pkg export` gates on exit `2`.
-5. **Close QA in one command**: Run `mby build ./articles/ -o ./dist_web --verify --json` or `mby analyze ./dist_web --headless --json` for zero-touch runtime verification.
-6. **Drive Live Drafts & Presets Natively**: Use `mby draft <get|patch|comp|spec|finalize> --workspace <dir> --json` (appends `.meloberry/events.jsonl` by default; opt out with `--no-signal`), `mby preset <list|apply|export|import|save|rm> --json`, `mby check --readiness --workspace <dir> --json`, and `mby prime --format prompt --workspace <dir> --json` to author and compile workspace drafts directly without duplicating schema logic.
+## 1. Bootstrap Context in One Call
 
-## Recipes
-
-### One-Shot Build from Stdin
 ```bash
-mby build - -o ./dist_web --json << 'EOF'
-{
-  "kind": "session",
-  "name": "Kinematics",
-  "components": [
-    { "kind": "article", "ref": "notes", "blocks": [{ "kind": "text", "text": "# Motion\n$$v = u + at$$" }] },
-    { "kind": "quiz", "quizType": "mcq", "questions": [{ "type": "mcq", "text": "SI unit of force?", "options": [{ "text": "N", "isCorrect": true }, { "text": "J" }] }] }
-  ]
-}
-EOF
+mby prime --json
+# Or target specific specs in an AGENTS.md contract:
+mby prime --topics mcq,flashcard,diagram-explore --container session --format agents-md -o ./AGENTS.md --json
 ```
 
-### Surgical Patch & Rebuild
+---
+
+## 2. Canonical Live Agent Workflow (Studio-Synced)
+
+When working in a workspace opened in Meloberry Studio, `mby` automatically emits `.meloberry/events.jsonl` signals so the Studio UI updates live:
+
 ```bash
-mby get Session_2026... --json
-mby patch Session_2026...#c2.q1 --set text="SI unit of acceleration?" --set explanation="Velocity per second." --json
-mby build Session_2026... -o ./dist_web --json
+# 1. Inspect current draft
+mby draft get --workspace . --json
+
+# 2. Batch-author components, specs, and content atomically
+mby draft batch ./draft-plan.json --workspace . --json
+
+# 3. Verify readiness & content validation before finalizing
+mby check --readiness --workspace . --json
+
+# 4. Compile WebApp + all 4 themes + headless CDP verification
+mby draft finalize --workspace . --all-themes --verify --json
 ```
 
-### Atomic Multi-Step Batch (`$0.id` / `$prev.id`)
+### Syncing Draft <-> Workspace / Source
+- `mby draft sync <src|wsId> --workspace . --json` — Re-projects an existing workspace or Markdown/JSON source back into `.meloberry/draft.json`.
+- `mby build <target> --sync-draft --json` or `mby apply <src> --sync-draft --json` — Updates `.meloberry/draft.json` alongside a build/apply.
+
+---
+
+## 3. Low-Token PDF Figure Extraction (`mby pdf`)
+
 ```bash
-mby batch - --json << 'EOF'
-[
-  { "op": "apply", "spec": { "kind": "quiz", "quizType": "mcq", "name": "Temp" } },
-  { "op": "patch", "addr": "$0.id", "data": { "name": "Final Quiz" } },
-  { "op": "apply", "addr": "$0.id", "spec": { "questions": [{ "type": "mcq", "text": "2+2?", "options": [{ "text": "4", "isCorrect": true }, { "text": "3" }] }] } },
-  { "op": "build", "addr": "$0.id", "out": "./quiz_web" }
-]
-EOF
+# 1. Check melomg availability & ONNX runtime
+mby pdf status --json
+
+# 2. Index figures in a textbook chapter
+mby pdf index ./chapter4.pdf --workspace . --json
+
+# 3. Extract specific figures with optional label obfuscation (writes assets/ + .masks.json + emits assets_updated)
+mby pdf extract ./chapter4.pdf "Figure 4.1" "Figure 4.2" --workspace . --obfuscate-labels --json
+```
+
+Use the generated `assets/*.png` and `.masks.json` sidecars directly in `relabel` or `diagram-explore` specs.
+
+---
+
+## 4. One-Shot Ephemeral Compile & Verify
+
+```bash
+mby build ./articles/ -o ./dist_web --ephemeral --all-themes --verify --json
 ```

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using Meloberry.Application.Abstractions;
 using Meloberry.Domain.Common;
 
 namespace Meloberry.Cli.Abstractions;
@@ -9,7 +9,6 @@ public interface IConsole
     TextWriter Out { get; }
     TextWriter Error { get; }
     TextReader In { get; }
-    bool IsInputRedirected { get; }
 }
 
 public sealed class SystemConsole : IConsole
@@ -17,23 +16,19 @@ public sealed class SystemConsole : IConsole
     public TextWriter Out => Console.Out;
     public TextWriter Error => Console.Error;
     public TextReader In => Console.In;
-    public bool IsInputRedirected => Console.IsInputRedirected;
 }
 
 public sealed class TestConsole(string? inputText = null) : IConsole
 {
     private readonly StringWriter _out = new();
     private readonly StringWriter _error = new();
-    private TextReader _in = new StringReader(inputText ?? string.Empty);
+    private readonly TextReader _in = new StringReader(inputText ?? string.Empty);
 
     public TextWriter Out => _out;
     public TextWriter Error => _error;
     public TextReader In => _in;
-    public bool IsInputRedirected { get; private set; } = inputText is not null;
     public string StandardOutput => _out.ToString();
     public string StandardError => _error.ToString();
-
-    public void SetInput(string inputText) { _in = new StringReader(inputText); IsInputRedirected = true; }
 }
 
 public sealed record GlobalCliOptions(bool Json, string? AppDataDirectory = null, bool Quiet = false, bool Verbose = false);
@@ -83,7 +78,7 @@ public abstract class CliCommand(CommandDescriptor descriptor)
 
 public interface ILocalPreviewHost
 {
-    Task<int> ServeDirectoryAsync(string directoryPath, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default);
+    Task<int> ServeDirectoryAsync(string directoryPath, IConsole console, bool noWait, bool json = false, CancellationToken cancellationToken = default);
     Task<int> ServeForLiveAnalysisAsync(string directoryPath, IConsole console, bool noWait, bool json, CancellationToken cancellationToken = default);
     Task<int> ServeLayoutEditorAsync(string targetType, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default);
 }
@@ -95,13 +90,6 @@ public static class ExitCodes
 
 public static class CliResultExtensions
 {
-    internal static readonly JsonSerializerOptions ErrorJsonOptions = new()
-    {
-        WriteIndented = false,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
     public static int ToExitCode(this Result result, IConsole console, bool json = false)
     {
         if (result.IsSuccess) return ExitCodes.Success;
@@ -119,7 +107,7 @@ public static class CliResultExtensions
                     hint = error.Hint
                 },
                 data = error.Data
-            }, ErrorJsonOptions)
+            }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull)
             : $"Error [{error.Code}]: {error.Description}");
 
         return error.Type switch

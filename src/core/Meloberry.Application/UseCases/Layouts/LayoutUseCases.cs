@@ -13,6 +13,8 @@ public sealed record LayoutMutationResponse(string TargetIdOrType, string Proper
 public sealed record ResetLayoutProfileCommand(string TargetType, IReadOnlyList<string>? Keys = null);
 public sealed record SaveLayoutProfilesCommand(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Profiles);
 public sealed record SaveLayoutProfilesResponse(bool Saved, IReadOnlyList<string> UpdatedTargets, IReadOnlyList<string> Errors);
+public sealed record GetLayoutEditorHtmlQuery(string InitialComponent = "text", LayoutEditorTransportMode TransportMode = LayoutEditorTransportMode.HostBridge);
+public sealed record GetLayoutEditorHtmlResult(string Html, string InitialComponent);
 
 internal static class GlobalLayoutSyncHelper
 {
@@ -29,22 +31,43 @@ internal static class GlobalLayoutSyncHelper
         if (toSync.Count == 0 || !allProfiles.TryGetValue(sourceTarget, out var sourceProfile))
             return;
 
-        foreach (var otherTarget in LayoutBoundsCatalog.AllValidTargets)
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in toSync)
         {
-            if (string.Equals(otherTarget, sourceTarget, StringComparison.OrdinalIgnoreCase)) continue;
-            bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(otherTarget);
-            if (!allProfiles.TryGetValue(otherTarget, out var other))
+            var val = sourceProfile.GetValue(key);
+            if (!string.IsNullOrEmpty(val))
+                overrides[key] = val;
+        }
+
+        SyncValuesInMemory(allProfiles, overrides, modifiedTargets, excludedTarget: sourceTarget);
+    }
+
+    public static void SyncValuesInMemory(
+        IDictionary<string, LayoutProfile> allProfiles,
+        IReadOnlyDictionary<string, string> globalOverrides,
+        ISet<string> modifiedTargets,
+        string? excludedTarget = null)
+    {
+        if (globalOverrides.Count == 0)
+            return;
+
+        foreach (var target in LayoutBoundsCatalog.AllValidTargets)
+        {
+            if (excludedTarget is not null && string.Equals(target, excludedTarget, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(target);
+            if (!allProfiles.TryGetValue(target, out var profile))
             {
                 if (!isBase) continue;
-                other = LayoutProfile.CreateDefault(otherTarget).Value;
-                allProfiles[otherTarget] = other;
+                profile = LayoutProfile.CreateDefault(target).Value;
+                allProfiles[target] = profile;
             }
 
-            foreach (var key in toSync)
+            foreach (var (gKey, gVal) in globalOverrides)
             {
-                var val = sourceProfile.GetValue(key);
-                if (!string.IsNullOrEmpty(val) && other.SetProperty(key, val).IsSuccess)
-                    modifiedTargets.Add(otherTarget);
+                if (profile.SetProperty(gKey, gVal).IsSuccess)
+                    modifiedTargets.Add(target);
             }
         }
     }
@@ -184,29 +207,26 @@ public sealed class SaveLayoutProfilesHandler(ILayoutRepository layoutRepository
                 globalOverrides[canonicalKey] = normalizedValue;
         }
 
-        if (globalOverrides.Count > 0)
-        {
-            foreach (var target in LayoutBoundsCatalog.AllValidTargets)
-            {
-                bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(target);
-                if (!allProfiles.TryGetValue(target, out var profile))
-                {
-                    if (!isBase) continue;
-                    profile = LayoutProfile.CreateDefault(target).Value;
-                    allProfiles[target] = profile;
-                }
-
-                foreach (var (gKey, gVal) in globalOverrides)
-                {
-                    if (profile.SetProperty(gKey, gVal).IsSuccess)
-                        modifiedTargets.Add(target);
-                }
-            }
-        }
+        GlobalLayoutSyncHelper.SyncValuesInMemory(allProfiles, globalOverrides, modifiedTargets);
 
         var toSave = modifiedTargets.Select(t => allProfiles[t]).ToList();
         await layoutRepository.SaveProfilesAsync(toSave, cancellationToken);
         return new SaveLayoutProfilesResponse(Saved: true, UpdatedTargets: [.. modifiedTargets], Errors: []);
+    }
+}
+
+public sealed class GetLayoutEditorHtmlHandler(
+    ILayoutEditorPageBuilder pageBuilder,
+    IHostMetadataProvider metadataProvider)
+{
+    public Task<Result<GetLayoutEditorHtmlResult>> HandleAsync(
+        GetLayoutEditorHtmlQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var initial = string.IsNullOrWhiteSpace(query.InitialComponent) ? "text" : query.InitialComponent.Trim();
+        var html = pageBuilder.BuildHtml(initial, metadataProvider.GetMetadata(), csrfToken: null, query.TransportMode);
+        return Task.FromResult(Result<GetLayoutEditorHtmlResult>.Success(new GetLayoutEditorHtmlResult(html, initial)));
     }
 }
 

@@ -477,13 +477,8 @@ public sealed partial class BatchOperationsHandler(
         }
     }
 
-    private static JsonNode? GetNode(JsonObject obj, string name)
-    {
-        foreach (var kv in obj)
-            if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
-                return kv.Value;
-        return null;
-    }
+    private static JsonNode? GetNode(JsonObject obj, string name) =>
+        JsonNodeReaders.TryGetProp(obj, name, out var val) ? val : null;
 
     private static string? GetString(JsonObject obj, string name)
     {

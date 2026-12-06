@@ -7,10 +7,7 @@ public sealed class ViewerSessionManager : IViewerSessionManager
     private readonly SemaphoreSlim _gate = new(1, 1);
     private ILocalWebServerHandle? _activeHandle;
     private string? _activeEphemeralDir;
-    private ViewerSessionInfo? _activeSession;
     private int _disposed;
-
-    public ViewerSessionInfo? ActiveSession => Volatile.Read(ref _activeSession);
 
     public async Task<ViewerSessionInfo> SetActiveAsync(
         ILocalWebServerHandle serverHandle,
@@ -33,7 +30,6 @@ public sealed class ViewerSessionManager : IViewerSessionManager
 
             _activeHandle = serverHandle;
             _activeEphemeralDir = string.IsNullOrWhiteSpace(ephemeralTempDirectory) ? null : Path.GetFullPath(ephemeralTempDirectory);
-            Volatile.Write(ref _activeSession, sessionInfo);
         }
         finally
         {
@@ -52,14 +48,13 @@ public sealed class ViewerSessionManager : IViewerSessionManager
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_activeHandle is null && _activeEphemeralDir is null && _activeSession is null)
+            if (_activeHandle is null && _activeEphemeralDir is null)
                 return false;
 
             previousHandle = _activeHandle;
             previousTempDir = _activeEphemeralDir;
             _activeHandle = null;
             _activeEphemeralDir = null;
-            Volatile.Write(ref _activeSession, null);
         }
         finally
         {
@@ -85,7 +80,6 @@ public sealed class ViewerSessionManager : IViewerSessionManager
             previousTempDir = _activeEphemeralDir;
             _activeHandle = null;
             _activeEphemeralDir = null;
-            Volatile.Write(ref _activeSession, null);
         }
         finally
         {

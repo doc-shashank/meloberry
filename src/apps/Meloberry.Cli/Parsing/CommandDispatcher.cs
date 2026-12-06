@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Abstractions;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Cli.Commands;
 using Meloberry.Cli.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,32 +11,32 @@ public sealed class CommandDispatcher(
     IEnumerable<CliCommand> commands,
     IServiceScopeFactory scopeFactory)
 {
-    internal static readonly HashSet<string> GlobalKnownValueOptions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "app-data", "out", "build", "export", "view", "set", "move", "timeout",
-        "at", "to", "order", "ref", "subtype", "image", "format", "topics",
-        "container", "cli-prefix", "authoring-format", "workspace", "ingest",
-        "signal-dir", "dir",
-        "title", "desc", "mode", "use-melomg", "allow-placeholders", "source-text",
-        "qty", "notes", "modes", "raw", "file", "caption", "alt", "blueprint",
-        "comp", "name", "kind", "source", "input", "out-parent", "confidence", "out-subdir", "provider"
-    };
-
-    private static readonly HashSet<string> GlobalKnownFlagOptions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "json", "help", "version", "dry-run", "preview", "no-wait", "include-layout", "all", "live",
-        "quiet", "verbose", "headless", "verify", "static-only", "ephemeral", "icons", "nested",
-        "templates", "md", "placeholders", "apply", "all-themes", "web", "signal", "no-signal",
-        "readiness", "plain-text", "clear", "save", "wrapper-shim", "no-validate", "sync-draft",
-        "skip-model", "include-caption", "obfuscate-labels"
-    };
-
-    internal static bool IsKnownValueOption(string optionName) =>
-        string.Equals(optionName, "app-data", StringComparison.OrdinalIgnoreCase) ||
-        GlobalKnownValueOptions.Contains(optionName);
+    private static readonly string[] GlobalValueOptions = ["app-data", "out"];
+    private static readonly string[] GlobalFlagOptions = ["json", "quiet", "verbose", "help", "version"];
 
     private readonly Dictionary<string, CliCommand> _commands =
         commands.ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
+
+    private readonly HashSet<string> _knownValueOptions = BuildKnownOptions(commands, c => c.Descriptor.AllowedValueOptions, GlobalValueOptions);
+    private readonly HashSet<string> _knownFlagOptions = BuildKnownOptions(commands, c => c.Descriptor.AllowedFlagOptions, GlobalFlagOptions);
+
+    internal static HashSet<string> BuildKnownValueOptions(IEnumerable<CliCommand> commands) =>
+        BuildKnownOptions(commands, c => c.Descriptor.AllowedValueOptions, GlobalValueOptions);
+
+    private static HashSet<string> BuildKnownOptions(
+        IEnumerable<CliCommand> commands,
+        Func<CliCommand, IReadOnlySet<string>?> selector,
+        string[] globals)
+    {
+        var set = new HashSet<string>(globals, StringComparer.OrdinalIgnoreCase);
+        foreach (var cmd in commands)
+        {
+            var opts = selector(cmd);
+            if (opts is not null)
+                set.UnionWith(opts);
+        }
+        return set;
+    }
 
     public async Task<int> ExecuteAsync(
         string[] args,
@@ -143,7 +142,7 @@ public sealed class CommandDispatcher(
                 options = d.OptionsHelp,
                 examples = d.Examples
             };
-            console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, CliCommandHelpers.JsonOptions));
+            console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
             return;
         }
 
@@ -214,7 +213,7 @@ public sealed class CommandDispatcher(
         }
     }
 
-    private static bool TryParseArgs(
+    private bool TryParseArgs(
         string[] args,
         bool envAgent,
         out string verb,
@@ -283,11 +282,11 @@ public sealed class CommandDispatcher(
                     {
                         appDataDir = inlineVal;
                     }
-                    else if (GlobalKnownValueOptions.Contains(eqOpt))
+                    else if (_knownValueOptions.Contains(eqOpt))
                     {
                         AddNamedValue(named, eqOpt, inlineVal);
                     }
-                    else if (eqOpt is "json" or "quiet" or "verbose" or "help" or "version" || GlobalKnownFlagOptions.Contains(eqOpt))
+                    else if (_knownFlagOptions.Contains(eqOpt))
                     {
                         globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
                         errorMessage = $"Flag '--{eqOpt}' does not accept a value.";
@@ -330,11 +329,11 @@ public sealed class CommandDispatcher(
                         appDataDir = args[++i];
                         break;
                     default:
-                        if (GlobalKnownFlagOptions.Contains(opt))
+                        if (_knownFlagOptions.Contains(opt))
                         {
                             if (!named.ContainsKey(opt)) named[opt] = [];
                         }
-                        else if (GlobalKnownValueOptions.Contains(opt))
+                        else if (_knownValueOptions.Contains(opt))
                         {
                             if (i + 1 >= args.Length)
                             {
