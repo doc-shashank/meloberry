@@ -121,11 +121,7 @@ public sealed class SyncDraftFromSourceHandler(
     private static WorkspaceDraft ProjectSpecToDraft(DeclarativeApplySpec spec, string fullWs)
     {
         var isQuiz = string.Equals(spec.Kind, "quiz", StringComparison.OrdinalIgnoreCase);
-        var container = isQuiz
-            ? BlueprintContainerKind.StandaloneQuiz
-            : (spec.Components is { Count: 1 } && string.Equals(spec.Components[0].Kind, "article", StringComparison.OrdinalIgnoreCase)
-                ? BlueprintContainerKind.StandaloneArticle
-                : BlueprintContainerKind.Session);
+        var container = BlueprintContainerKind.Session;
 
         var components = new List<BlueprintComponent>();
         if (isQuiz)

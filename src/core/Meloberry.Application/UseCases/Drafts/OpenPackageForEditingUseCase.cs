@@ -128,7 +128,8 @@ public sealed class OpenPackageForEditingHandler(
                         EmitSignal: false,
                         WriteAgentsMd: true,
                         IncludeMelomgGuidance: command.IncludeMelomgGuidance,
-                        MelomgRuntimeReady: command.MelomgRuntimeReady),
+                        MelomgRuntimeReady: command.MelomgRuntimeReady,
+                        SourcePackagePath: fullPkgPath),
                     cancellationToken);
                 if (!actRes.IsSuccess)
                     return actRes.Error!;

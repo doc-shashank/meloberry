@@ -224,10 +224,7 @@ public sealed class ScaffoldHandler(
                 {
                     if (preset.ComponentPreset is null)
                         return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires 'componentPreset'.", ErrorType.Validation);
-                    var cKind = preset.ComponentPreset.Kind == BlueprintComponentKind.Quiz
-                        ? BlueprintContainerKind.StandaloneQuiz
-                        : BlueprintContainerKind.StandaloneArticle;
-                    return new NormalizedBlueprint(cKind, preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
+                    return new NormalizedBlueprint(BlueprintContainerKind.Session, preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
                 }
 
                 if (preset.WorkflowPreset is null)

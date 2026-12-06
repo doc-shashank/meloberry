@@ -58,7 +58,7 @@ public sealed class WorkflowRpcController(
                     HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
-                    EnsureDefaultComponent: RpcParams.GetBool(parameters, "ensureDefaultComponent", defaultValue: true),
+                    EnsureDefaultComponent: RpcParams.GetBool(parameters, "ensureDefaultComponent", defaultValue: false),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     Source: "gui",
                     WriteAgentsMd: agenticMode,

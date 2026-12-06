@@ -36,13 +36,13 @@ function renderMcqFeedback(feedbackEl, isCorrect) {
 """;
 
     private const string MediaZoomCss = """
-.mby-media-wrap { position: relative; display: inline-flex; justify-content: center; align-self: var(--media-align, flex-start); width: fit-content; max-width: 100%; border-radius: 12px; overflow: hidden; cursor: zoom-in; background: rgba(0, 0, 0, 0.02); }
+.mby-media-wrap { position: relative; display: inline-flex; justify-content: center; align-self: var(--media-align, flex-start); width: fit-content; max-width: 100%; border-radius: var(--image-radius, 12px); overflow: hidden; cursor: zoom-in; background: rgba(0, 0, 0, 0.02); }
 .mby-media-wrap.is-static { cursor: default; }
-.mby-media-img { max-width: 100%; max-height: var(--image-max-height, 360px); border-radius: 12px; object-fit: contain; display: block; }
+.mby-media-img { max-width: 100%; max-height: var(--image-max-height, 360px); border-radius: var(--image-radius, 12px); object-fit: contain; display: block; }
 .mby-zoom-hint { position: absolute; right: 10px; bottom: 10px; width: 30px; height: 30px; border-radius: 50%; background: rgba(0, 0, 0, 0.62); color: #ffffff; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .mby-zoom-icon { width: 16px; height: 16px; display: block; stroke: #ffffff; }
-.mby-figure { margin: 4px 0; padding: 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); display: flex; flex-direction: column; align-items: var(--media-align, flex-start); gap: 10px; break-inside: avoid; page-break-inside: avoid; }
-.mby-figcaption { width: 100%; font-size: 0.92em; line-height: 1.5; color: var(--muted); text-align: var(--content-align, left); padding: 0 6px 2px; }
+.mby-figure { margin: 4px 0; padding: var(--figure-padding, 10px); border: 1px solid var(--border); border-radius: var(--figure-radius, 14px); background: var(--figure-bg, var(--bg)); display: flex; flex-direction: column; align-items: var(--media-align, flex-start); gap: 10px; break-inside: avoid; page-break-inside: avoid; }
+.mby-figcaption { width: 100%; font-size: var(--figcaption-size, 14px); line-height: 1.5; color: var(--figcaption-color, var(--muted)); text-align: var(--content-align, left); padding: 0 6px 2px; }
 .mby-figcaption p { margin: 0.15em 0; }
 .mby-zoom-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.94); display: flex; flex-direction: column; z-index: 60; }
 .mby-zoom-topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; z-index: 2; }
@@ -117,17 +117,18 @@ function renderMcqFeedback(feedbackEl, isCorrect) {
 """ + WebComponentCatalog.IifeFooter;
 
     private const string LinksCss = """
-.mby-native-link { color: var(--select); font-weight: 650; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-decoration-thickness: 1.5px; border-radius: 4px; padding: 0 2px; transition: background 140ms ease, color 140ms ease; }
+.mby-native-link { color: var(--link-color, var(--select)); font-weight: 650; text-decoration: underline; text-decoration-style: var(--link-underline, dotted); text-underline-offset: 3px; text-decoration-thickness: 1.5px; border-radius: 4px; padding: 0 2px; transition: background 140ms ease, color 140ms ease; }
+[data-link-underline="none"] .mby-native-link { text-decoration: none; }
 .mby-native-link:hover, .mby-native-link:focus-visible { background: var(--select-soft); text-decoration-style: solid; outline: none; }
-.mby-link-popover { position: fixed; z-index: 70; width: min(var(--link-card-max-width, 370px), calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 18px 44px rgba(15, 10, 20, 0.24); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
+.mby-link-popover { position: fixed; z-index: 70; width: min(var(--link-card-max-width, 370px), calc(100vw - 24px)); background: var(--link-card-bg, var(--surface)); border: 1px solid var(--border); border-radius: var(--link-card-radius, 14px); box-shadow: 0 18px 44px rgba(15, 10, 20, 0.24); padding: var(--link-card-padding, 16px); display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
 .mby-link-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mby-link-popover-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--select-soft); color: var(--select); font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
-.mby-link-popover-title { font-size: 15px; font-weight: 800; color: var(--text); line-height: 1.3; }
+.mby-link-popover-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--select-soft); color: var(--link-badge-color, var(--select)); font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.mby-link-popover-title { font-size: var(--link-title-size, 15px); font-weight: 800; color: var(--text); line-height: 1.3; }
 .mby-link-popover-img { max-width: 100%; max-height: 180px; border-radius: 10px; object-fit: contain; display: block; margin: 0 auto; cursor: zoom-in; border: 1px solid var(--border); }
 .mby-link-popover-body { font-size: 13.5px; line-height: 1.5; color: var(--text); }
 .mby-link-popover-body p:first-child { margin-top: 0; }
 .mby-link-popover-body p:last-child { margin-bottom: 0; }
-.mby-link-popover-excerpt { font-size: 13px; line-height: 1.55; color: var(--muted); max-height: 145px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); }
+.mby-link-popover-excerpt { font-size: 13px; line-height: 1.55; color: var(--muted); max-height: var(--link-excerpt-max-h, 145px); overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); }
 .mby-link-popover-footer { font-size: 11px; color: var(--muted); font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
 """;
 
@@ -525,12 +526,12 @@ function renderMcqFeedback(feedbackEl, isCorrect) {
     private const string GradedCoreCss = """
 .mby-prompt-media { margin-bottom: 16px; }
 .mby-action-row { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.mby-check-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; cursor: pointer; user-select: none; }
-.mby-explanation-box { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--accent); background: var(--bg); font-size: 0.95em; line-height: 1.5; }
-.mby-explanation-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
-.mby-override-btn { padding: 7px 13px; border-radius: 9px; border: 1.5px solid var(--ok); background: rgba(25, 135, 84, 0.1); color: var(--ok); font-size: 13px; font-weight: 700; cursor: pointer; }
-.mby-mech-badge { min-width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.mby-diff-title { font-size: var(--prompt-font-size, 22px); font-weight: 700; line-height: 1.4; }
+.mby-check-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 18px; border-radius: var(--action-btn-radius, 10px); border: 1px solid var(--check-btn-bg, var(--accent)); background: var(--check-btn-bg, var(--accent)); color: #ffffff; font-weight: 600; cursor: pointer; user-select: none; }
+.mby-explanation-box { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--explanation-accent, var(--accent)); background: var(--bg); font-size: var(--explanation-size, 15px); line-height: 1.5; }
+.mby-explanation-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--explanation-accent, var(--accent)); margin-bottom: 6px; }
+.mby-override-btn { padding: 7px 13px; border-radius: var(--action-btn-radius, 9px); border: 1.5px solid var(--ok); background: rgba(25, 135, 84, 0.1); color: var(--ok); font-size: 13px; font-weight: 700; cursor: pointer; }
+.mby-mech-badge { min-width: 26px; height: 26px; border-radius: 8px; background: var(--mech-badge-bg, var(--accent-soft)); color: var(--mech-badge-color, var(--accent)); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.mby-diff-title { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 700); line-height: var(--prompt-line-height, 1.4); color: var(--prompt-color, var(--text)); }
 .mby-diff-fix-badge { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 6px; background: rgba(25, 135, 84, 0.16); color: var(--ok); font-size: 12px; font-weight: 700; }
 """;
 
@@ -570,8 +571,8 @@ function renderMcqFeedback(feedbackEl, isCorrect) {
 """ + WebComponentCatalog.IifeFooter;
 
     private const string RatingRowCss = """
-.mby-rating-row { display: flex; gap: 12px; margin-top: 8px; justify-content: center; }
-.mby-rate-btn { padding: 9px 18px; border-radius: 8px; border: 1.5px solid var(--border); background: transparent; color: var(--text); font-weight: 600; cursor: pointer; }
+.mby-rating-row { display: flex; gap: var(--rate-btn-gap, 12px); margin-top: 8px; justify-content: center; }
+.mby-rate-btn { padding: 9px 18px; border-radius: var(--rate-btn-radius, 8px); border: 1.5px solid var(--border); background: transparent; color: var(--text); font-weight: 600; cursor: pointer; }
 .mby-rate-btn.active-known { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
 .mby-rate-btn.active-review { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }
 """;

@@ -83,12 +83,12 @@ public static class BuiltInPresetsCatalog
                     ])
                 ]),
 
-            // 3 Standalone Article presets
+            // 3 Article-focused presets
             CreatePreset(
                 "article-concept-guide",
                 "Structured Concept Guide",
-                "Standalone article combining narrative explanations, clinical callouts, comparison tables, and progressive reveals.",
-                BlueprintContainerKind.StandaloneArticle,
+                "Focused study article combining narrative explanations, clinical callouts, comparison tables, and progressive reveals.",
+                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Concept Guide",
                     [
@@ -102,8 +102,8 @@ public static class BuiltInPresetsCatalog
             CreatePreset(
                 "article-visual-atlas",
                 "Visual Atlas & Diagram Walkthrough",
-                "Image-centric standalone article featuring figures, interactive diagram exploration, and hover definition cards.",
-                BlueprintContainerKind.StandaloneArticle,
+                "Image-centric study article featuring figures, interactive diagram exploration, and hover definition cards.",
+                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Visual Atlas",
                     [
@@ -119,7 +119,7 @@ public static class BuiltInPresetsCatalog
                 "article-clinical-notes",
                 "High-Yield Clinical Notes",
                 "Concise bedside reference article with structured text, pearl/warning callouts, tables, and hover links.",
-                BlueprintContainerKind.StandaloneArticle,
+                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Clinical Notes",
                     [
@@ -130,12 +130,12 @@ public static class BuiltInPresetsCatalog
                     ])
                 ]),
 
-            // 3 Standalone Quiz presets
+            // 3 Quiz-focused presets
             CreatePreset(
                 "quiz-exam-drill",
                 "Exam Practice Drill",
-                "Board-style standalone quiz mixing single/multi MCQs, assertion-reason, clinical case vignette, and numeric calculation.",
-                BlueprintContainerKind.StandaloneQuiz,
+                "Board-style practice quiz mixing single/multi MCQs, assertion-reason, clinical case vignette, and numeric calculation.",
+                BlueprintContainerKind.Session,
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Exam Practice Drill",
                     [
@@ -149,8 +149,8 @@ public static class BuiltInPresetsCatalog
             CreatePreset(
                 "quiz-active-recall",
                 "Active Recall & Flashcard Deck",
-                "Memory-focused standalone quiz combining flashcards, fill-in-the-blank prompts, matching, and classification.",
-                BlueprintContainerKind.StandaloneQuiz,
+                "Memory-focused recall quiz combining flashcards, fill-in-the-blank prompts, matching, and classification.",
+                BlueprintContainerKind.Session,
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Active Recall Deck",
                     [
@@ -165,7 +165,7 @@ public static class BuiltInPresetsCatalog
                 "quiz-mechanism-lab",
                 "Mechanisms & Visual Lab Quiz",
                 "Applied reasoning quiz featuring pathway ordering, differentiation tables, diagram relabeling, and error spotting.",
-                BlueprintContainerKind.StandaloneQuiz,
+                BlueprintContainerKind.Session,
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Mechanisms & Lab",
                     [

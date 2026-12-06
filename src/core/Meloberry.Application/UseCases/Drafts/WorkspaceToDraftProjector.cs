@@ -22,7 +22,7 @@ public static class WorkspaceToDraftProjector
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        var container = containerOverride ?? ResolveSessionContainer(session);
+        var container = containerOverride ?? BlueprintContainerKind.Session;
         var components = new List<BlueprintComponent>(session.Components.Count);
         int articleNum = 0;
         int quizNum = 0;
@@ -61,7 +61,7 @@ public static class WorkspaceToDraftProjector
         var comp = ProjectQuizComponent(quiz, "q1", title, fallbackNumber: 1);
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.StandaloneQuiz,
+            Container: BlueprintContainerKind.Session,
             Title: title,
             Description: string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description.Trim(),
             WorkflowMode: DraftWorkflowMode.Direct,
@@ -70,14 +70,6 @@ public static class WorkspaceToDraftProjector
             Components: [comp]);
 
         return WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: workingDirectory);
-    }
-
-    private static BlueprintContainerKind ResolveSessionContainer(StudySession session)
-    {
-        if (session.Components.Count == 1 && session.Components[0].Kind == ComponentKind.Article)
-            return BlueprintContainerKind.StandaloneArticle;
-
-        return BlueprintContainerKind.Session;
     }
 
     private static BlueprintComponent ProjectArticleComponent(SessionComponent comp, string id, int fallbackNumber)

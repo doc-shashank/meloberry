@@ -24,7 +24,7 @@
           <span class="brand-title-shift">
             <span class="brand-logo" aria-hidden="true">M</span>
             <span class="brand-name">Meloberry</span>
-            <span id="host-version" class="pill pill-accent">v0.2.0</span>
+            <span id="host-version" class="pill pill-accent">v0.3.0</span>
           </span>
         </button>
       </div>
@@ -51,10 +51,6 @@
             </div>
           </div>
         </div>
-
-        <button id="btnOpenLayoutEditor" class="tb-btn icon-only-btn" type="button" title="19-Spec Layout Editor" aria-label="Layout Editor">
-          <span class="icon-slot" data-icon="ui/wand"></span>
-        </button>
 
         <button id="btnOpenSettings" class="tb-btn icon-only-btn" type="button" title="Settings &amp; Theme" aria-label="Settings">
           <span class="icon-slot" data-icon="ui/nav-settings"></span>
@@ -303,6 +299,25 @@
         <div class="row gap-8">
           <button id="btnCopyAgentPrompt" class="btn btn-h30 btn-primary" type="button">Copy Prompt</button>
           <button id="btnDoneAgentPromptModal" class="btn btn-h30 btn-ghost" type="button">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Layout Editor Unsaved Changes Modal -->
+  <div id="layoutUnsavedModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="modal-head">
+        <h3>Unsaved Layout Changes</h3>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="margin:0;line-height:1.5;">You have unsaved edits in the 19-Spec Layout Editor. Would you like to save them before leaving?</p>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <button id="btnLayoutUnsavedCancel" class="btn btn-h30 btn-ghost" type="button">Cancel</button>
+        <div class="row gap-8">
+          <button id="btnLayoutUnsavedDiscard" class="btn btn-h30 btn-ghost" type="button">Discard &amp; Exit</button>
+          <button id="btnLayoutUnsavedSave" class="btn btn-h30 btn-primary" type="button">Save &amp; Exit</button>
         </div>
       </div>
     </div>

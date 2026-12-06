@@ -488,7 +488,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         {
             Assert.Contains(required, caps);
         }
-        Assert.Equal("0.2.0", data.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", data.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -609,12 +609,12 @@ public sealed class CliContractAndHelpTests : IDisposable
         var agentsOut = Path.Combine(_fx.WorkDir, "AGENTS.md");
         var primeC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "--topics", "mcq,link", "--container", "article", "--format", "agents-md", "--cli-prefix", ".\\custom-mby", "-o", agentsOut, "--json"],
+            ["prime", "--topics", "mcq,link", "--container", "session", "--format", "agents-md", "--cli-prefix", ".\\custom-mby", "-o", agentsOut, "--json"],
             primeC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(primeC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("0.2.0", data.GetProperty("version").GetString());
+            Assert.Equal("0.3.0", data.GetProperty("version").GetString());
             Assert.True(data.GetProperty("approximateTokens").GetInt32() > 0);
             Assert.Equal(Path.GetFullPath(agentsOut), data.GetProperty("writtenPath").GetString());
         }

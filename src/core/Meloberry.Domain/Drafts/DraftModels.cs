@@ -112,12 +112,8 @@ public static class DraftErrors
 
 public static class DraftDisplayLabels
 {
-    public static string FormatContainerLabel(BlueprintContainerKind kind, bool includeStudySubtitle = false) => kind switch
-    {
-        BlueprintContainerKind.StandaloneArticle => "Standalone Article",
-        BlueprintContainerKind.StandaloneQuiz => "Standalone Quiz",
-        _ => includeStudySubtitle ? "Study Session (Articles + Quizzes)" : "Study Session"
-    };
+    public static string FormatContainerLabel(BlueprintContainerKind kind, bool includeStudySubtitle = false) =>
+        includeStudySubtitle ? "Study Session (Articles + Quizzes)" : "Study Session";
 
     public static string FormatAuthoringLabel(DraftAuthoringFormat fmt, bool includePaths = false) => fmt switch
     {

@@ -225,7 +225,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
             Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
-            Assert.Equal("0.2.0", primeResp.GetProperty("data").GetProperty("version").GetString());
+            Assert.Equal("0.3.0", primeResp.GetProperty("data").GetProperty("version").GetString());
         }
     }
 
@@ -606,7 +606,8 @@ public sealed class GuiRpcRouterAndControllersTests
             {
                 workspacePath = projectDir,
                 container = "session",
-                title = "Phase 5 RoundTrip"
+                title = "Phase 5 RoundTrip",
+                ensureDefaultComponent = true
             });
             Assert.True(actResp.GetProperty("ok").GetBoolean(), actResp.GetRawText());
             var comp1Id = actResp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
@@ -695,9 +696,13 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(openEdit.GetProperty("ok").GetBoolean(), openEdit.GetRawText());
             var editData = openEdit.GetProperty("data");
             Assert.True(editData.GetProperty("copiedAssetCount").GetInt32() >= 1);
+            var agentsMdText = await File.ReadAllTextAsync(Path.Combine(editDir, "AGENTS.md"));
+            Assert.Contains("Editing Existing `.mbypkg` Package", agentsMdText);
+            Assert.Contains(originalPkg, agentsMdText);
+            Assert.Contains("--package-out", agentsMdText);
 
             var editComps = editData.GetProperty("draft").GetProperty("components");
-            Assert.Equal(3, editComps.GetArrayLength());
+            Assert.Equal(2, editComps.GetArrayLength());
             var projectedImgSpec = editComps[0].GetProperty("orderedItems").EnumerateArray()
                 .First(s => s.GetProperty("topic").GetString() == "image");
             var projectedImgRel = projectedImgSpec.GetProperty("content").GetProperty("imagePath").GetString()!;
@@ -759,7 +764,7 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(reopen.GetProperty("ok").GetBoolean(), reopen.GetRawText());
             var verifyComps = reopen.GetProperty("data").GetProperty("draft").GetProperty("components");
-            Assert.Equal(3, verifyComps.GetArrayLength());
+            Assert.Equal(2, verifyComps.GetArrayLength());
             Assert.Equal("Article Two", verifyComps[0].GetProperty("title").GetString());
             Assert.Contains(
                 verifyComps[0].GetProperty("orderedItems").EnumerateArray(),
@@ -799,13 +804,13 @@ public sealed class GuiRpcRouterAndControllersTests
 
             // Create two valid .mbypkg files to verify temp cleanup on switch and close
             var p1Dir = fixture.SubDir("p6_src1");
-            await CallRpcAsync(router, "workflow.activate", new { workspacePath = p1Dir, container = "standaloneArticle", title = "Pkg One" });
+            await CallRpcAsync(router, "workflow.activate", new { workspacePath = p1Dir, container = "session", title = "Pkg One", ensureDefaultComponent = true });
             var pkg1 = Path.Combine(fixture.WorkDir, "pkg1.mbypkg");
             var fin1 = await CallRpcAsync(router, "draft.finalize", new { workspacePath = p1Dir, exportTarget = "mbypkg", packageOutputPath = pkg1, allowPlaceholders = true });
             Assert.True(fin1.GetProperty("ok").GetBoolean(), fin1.GetRawText());
 
             var p2Dir = fixture.SubDir("p6_src2");
-            await CallRpcAsync(router, "workflow.activate", new { workspacePath = p2Dir, container = "standaloneArticle", title = "Pkg Two" });
+            await CallRpcAsync(router, "workflow.activate", new { workspacePath = p2Dir, container = "session", title = "Pkg Two", ensureDefaultComponent = true });
             var pkg2 = Path.Combine(fixture.WorkDir, "pkg2.mbypkg");
             var fin2 = await CallRpcAsync(router, "draft.finalize", new { workspacePath = p2Dir, exportTarget = "mbypkg", packageOutputPath = pkg2, allowPlaceholders = true });
             Assert.True(fin2.GetProperty("ok").GetBoolean(), fin2.GetRawText());
@@ -1075,7 +1080,7 @@ public sealed class GuiRpcRouterAndControllersTests
         await using (provider)
         {
             var wsDir = fixture.SubDir("ws_inactive_watch");
-            var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "standaloneArticle" });
+            var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", ensureDefaultComponent = true });
             Assert.True(activate.GetProperty("ok").GetBoolean(), activate.GetRawText());
             Assert.False(activate.GetProperty("data").GetProperty("liveSyncActive").GetBoolean());
 

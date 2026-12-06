@@ -136,9 +136,34 @@ function closeOverlayModals() {
   for (const id of ["settingsModal", "inspectAgentsModal", "agentPromptModal", "glossaryPopover"]) {
     $(id)?.classList.add("hidden");
   }
+  if (!layoutSaveInFlight) {
+    pendingLayoutExitAction = null;
+    $("layoutUnsavedModal")?.classList.add("hidden");
+  }
 }
 
-function switchView(viewName) {
+let pendingLayoutExitAction = null;
+let layoutSaveInFlight = false;
+
+function confirmLeaveLayoutEditorIfDirty(onProceed) {
+  if (appState.activeView !== "layout-editor" || !controllers["layout-editor"]?.isDirty?.()) {
+    onProceed();
+    return;
+  }
+  pendingLayoutExitAction = onProceed;
+  const saveBtn = $("btnLayoutUnsavedSave");
+  const discardBtn = $("btnLayoutUnsavedDiscard");
+  const cancelBtn = $("btnLayoutUnsavedCancel");
+  if (saveBtn) {
+    saveBtn.disabled = false;
+    saveBtn.textContent = "Save & Exit";
+  }
+  if (discardBtn) discardBtn.disabled = false;
+  if (cancelBtn) cancelBtn.disabled = false;
+  $("layoutUnsavedModal")?.classList.remove("hidden");
+}
+
+function switchViewImmediate(viewName) {
   const prevView = appState.activeView;
   const prevIdx = VIEW_ORDER.indexOf(prevView);
   const nextIdx = VIEW_ORDER.indexOf(viewName);
@@ -150,7 +175,6 @@ function switchView(viewName) {
   }
   appState.activeView = viewName;
   document.body.classList.toggle("in-workflow", viewName !== "landing");
-  $("btnOpenLayoutEditor")?.classList.toggle("active", viewName === "layout-editor");
 
   let direction = "none";
   if (prevView && prevView !== viewName) {
@@ -175,6 +199,14 @@ function switchView(viewName) {
   }
 }
 
+function switchView(viewName) {
+  if (appState.activeView === "layout-editor" && viewName !== "layout-editor") {
+    confirmLeaveLayoutEditorIfDirty(() => switchViewImmediate(viewName));
+    return;
+  }
+  switchViewImmediate(viewName);
+}
+
 function openTargetInViewer(targetPath) {
   switchView("viewer");
   controllers.viewer?.openTarget?.(targetPath);
@@ -197,7 +229,7 @@ function updateChrome() {
   }
 
   const versionEl = $("host-version");
-  if (versionEl) versionEl.textContent = appState.hostVersion || "v0.2.0";
+  if (versionEl) versionEl.textContent = appState.hostVersion || "v0.3.0";
 
   document.body.classList.toggle("borderless", Boolean(appState.borderlessChrome));
   const winControls = $("win-controls");
@@ -501,7 +533,63 @@ function bindShellControls() {
   $("btnBrandHome")?.addEventListener("click", () => switchView("landing"));
   $("btn-win-min")?.addEventListener("click", () => rpc.call("shell.window.minimize"));
   $("btn-win-max")?.addEventListener("click", () => toggleWindowMaximize());
-  $("btn-win-close")?.addEventListener("click", () => rpc.call("shell.window.close"));
+  $("btn-win-close")?.addEventListener("click", () => {
+    confirmLeaveLayoutEditorIfDirty(() => {
+      rpc.call("shell.window.close");
+    });
+  });
+
+  $("btnLayoutUnsavedCancel")?.addEventListener("click", () => {
+    if (layoutSaveInFlight) return;
+    pendingLayoutExitAction = null;
+    $("layoutUnsavedModal")?.classList.add("hidden");
+  });
+  $("btnLayoutUnsavedDiscard")?.addEventListener("click", () => {
+    if (layoutSaveInFlight) return;
+    const action = pendingLayoutExitAction;
+    pendingLayoutExitAction = null;
+    $("layoutUnsavedModal")?.classList.add("hidden");
+    action?.();
+  });
+  $("btnLayoutUnsavedSave")?.addEventListener("click", async () => {
+    if (layoutSaveInFlight) return;
+    const saveBtn = $("btnLayoutUnsavedSave");
+    const discardBtn = $("btnLayoutUnsavedDiscard");
+    const cancelBtn = $("btnLayoutUnsavedCancel");
+    layoutSaveInFlight = true;
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+    }
+    if (discardBtn) discardBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+    let res = null;
+    try {
+      res = await controllers["layout-editor"]?.saveAndWait?.();
+    } finally {
+      layoutSaveInFlight = false;
+    }
+    if (res?.ok) {
+      const action = pendingLayoutExitAction;
+      pendingLayoutExitAction = null;
+      $("layoutUnsavedModal")?.classList.add("hidden");
+      action?.();
+    } else {
+      toast(res?.error || "Failed to save layout changes.", "error");
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save & Exit";
+      }
+      if (discardBtn) discardBtn.disabled = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+    }
+  });
+  $("layoutUnsavedModal")?.addEventListener("click", (e) => {
+    if (e.target === $("layoutUnsavedModal") && !layoutSaveInFlight) {
+      pendingLayoutExitAction = null;
+      $("layoutUnsavedModal")?.classList.add("hidden");
+    }
+  });
 
   const titlebar = $("titlebar");
   titlebar?.addEventListener("mousedown", (e) => {
@@ -537,11 +625,6 @@ function bindShellControls() {
     if (e.button !== 0) return;
     if (e.target.closest("button, input, select, a, .notif-popover")) return;
     toggleWindowMaximize();
-  });
-
-  $("btnOpenLayoutEditor")?.addEventListener("click", () => {
-    closeHeaderPopovers();
-    switchView("layout-editor");
   });
 
   $("btnOpenSettings")?.addEventListener("click", () => {
@@ -979,7 +1062,7 @@ async function boot() {
 
   setState({
     hostInfo,
-    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.2.0",
+    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.3.0",
     borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
     activeWorkspaceDir: initialWorkspaceDir,
     watchedDirectory: hostInfo?.watchedDirectory || "",

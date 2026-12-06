@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Meloberry.Domain.Scaffolding;
 
 namespace Meloberry.Application.Abstractions;
 
@@ -16,14 +17,14 @@ public static class MeloberryJsonOptions
         AllowTrailingCommas = true,
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+        Converters = { new BlueprintContainerKindJsonConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     public static readonly JsonSerializerOptions CompactCamelCaseIgnoreNull = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+        Converters = { new BlueprintContainerKindJsonConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     public static readonly JsonSerializerOptions IndentedCamelCase = new()

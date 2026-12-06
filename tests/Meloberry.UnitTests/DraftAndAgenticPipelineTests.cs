@@ -60,6 +60,15 @@ public sealed class DraftAndPresetTests : IDisposable
     {
         var draft = WorkspaceDraft.CreateDefault(_fx.WorkDir);
         Assert.Equal(BlueprintContainerKind.Session, draft.Container);
+        Assert.Empty(draft.Components);
+
+        // Seed an article and quiz component for mutation tests
+        var preset = BuiltInPresetsCatalog.All[0];
+        draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
+            Container: preset.Container,
+            Title: preset.Name,
+            Description: preset.Description,
+            Components: preset.Components), _fx.WorkDir);
         Assert.Equal(2, draft.Components.Count);
 
         // Kind mismatch on move-spec-to (article -> quiz)
@@ -123,7 +132,7 @@ public sealed class DraftAndPresetTests : IDisposable
         await File.WriteAllTextAsync(notePath, "# Intro\nBody.");
         await TestAssets.WritePngAsync(imgPath);
 
-        // Legacy pc-draft.json migration on read
+        // Legacy pc-draft.json migration on read (including legacy standaloneArticle container)
         var legacyJson = """
         {
           "container": "standaloneArticle",
@@ -146,6 +155,8 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var loaded = await getDraft.HandleAsync(new GetDraftQuery(ws));
         Assert.True(loaded.IsSuccess, loaded.Error?.Description);
+        Assert.Equal(BlueprintContainerKind.Session, loaded.Value.Draft.Container);
+        Assert.Single(loaded.Value.Draft.Components!);
         Assert.Equal("Legacy Study", loaded.Value.Draft.Title);
         Assert.Equal("Raw source notes", loaded.Value.Draft.SourceText);
         Assert.Equal(["refs"], loaded.Value.Draft.CopiedFolders);
@@ -159,7 +170,7 @@ public sealed class DraftAndPresetTests : IDisposable
 
         // Replace draft with rooted-inside-workspace paths -> normalized to relative forward-slash
         var replacePayload = JsonSerializer.Serialize(new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.StandaloneArticle,
+            Container: BlueprintContainerKind.Session,
             Title: "Normalized Draft",
             WorkflowMode: DraftWorkflowMode.Direct,
             SourceText: "Keep me",
@@ -186,11 +197,11 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var draftJsonOnDisk = await File.ReadAllTextAsync(Path.Combine(metaDir, "draft.json"));
-        Assert.Contains("\"standaloneArticle\"", draftJsonOnDisk);
+        Assert.Contains("\"session\"", draftJsonOnDisk);
         Assert.Contains("\"direct\"", draftJsonOnDisk);
         Assert.Contains("\"markdownFile\"", draftJsonOnDisk);
         Assert.Contains("\"imageFile\"", draftJsonOnDisk);
-        Assert.DoesNotContain("\"StandaloneArticle\"", draftJsonOnDisk);
+        Assert.DoesNotContain("\"Session\"", draftJsonOnDisk);
 
         var items = replaced.Value.Draft.Components![0].OrderedItems!;
         Assert.Equal("notes/intro.md", items[0].Content!.MarkdownFilePath);
@@ -237,7 +248,7 @@ public sealed class DraftAndPresetTests : IDisposable
             // Hand-edited draft.json containing rooted-inside-workspace paths
             var handEditedDraft = $$"""
             {
-              "container": "standaloneArticle",
+              "container": "session",
               "title": "Hand Edited Module",
               "workflowMode": "direct",
               "components": [
@@ -324,9 +335,7 @@ public sealed class DraftAndPresetTests : IDisposable
         var initial = await listPresets.HandleAsync();
         Assert.True(initial.IsSuccess);
         Assert.Equal(9, initial.Value.Presets.Count);
-        Assert.Equal(3, initial.Value.Presets.Count(p => p.Container == BlueprintContainerKind.Session));
-        Assert.Equal(3, initial.Value.Presets.Count(p => p.Container == BlueprintContainerKind.StandaloneArticle));
-        Assert.Equal(3, initial.Value.Presets.Count(p => p.Container == BlueprintContainerKind.StandaloneQuiz));
+        Assert.Equal(9, initial.Value.Presets.Count(p => p.Container == BlueprintContainerKind.Session));
         Assert.All(initial.Value.Presets, p =>
         {
             Assert.True(p.IsBuiltIn);
@@ -345,7 +354,7 @@ public sealed class DraftAndPresetTests : IDisposable
           "id": "custom-biochem",
           "name": "Biochem Pathway",
           "description": "Custom preset",
-          "container": "standaloneQuiz",
+          "container": "session",
           "components": [
             {
               "id": "q1",
@@ -375,6 +384,8 @@ public sealed class DraftAndPresetTests : IDisposable
 
         // 5. Export from workspace (workflow + component) -> import -> apply + kind mismatch check
         var ws = _fx.SubDir("preset_ws");
+        var seedPreset = await applyPreset.HandleAsync(new ApplyPresetCommand("session-standard-study", WorkspacePath: ws));
+        Assert.True(seedPreset.IsSuccess, seedPreset.Error?.Description);
         var extWfFile = Path.Combine(_fx.WorkDir, "exported_wf.mbypreset");
         var expWs = await exportPreset.HandleAsync(new ExportPresetCommand(extWfFile, WorkspacePath: ws, Name: "Exported From WS"));
         Assert.True(expWs.IsSuccess, expWs.Error?.Description);
@@ -400,7 +411,7 @@ public sealed class DraftAndPresetTests : IDisposable
         // Apply built-in workflow preset
         var okWf = await applyPreset.HandleAsync(new ApplyPresetCommand("quiz-exam-drill", WorkspacePath: ws));
         Assert.True(okWf.IsSuccess, okWf.Error?.Description);
-        Assert.Equal(BlueprintContainerKind.StandaloneQuiz, okWf.Value.Draft.Container);
+        Assert.Equal(BlueprintContainerKind.Session, okWf.Value.Draft.Container);
 
         // Delete custom preset succeeds
         var delCustom = await deletePreset.HandleAsync(new DeletePresetCommand("custom-biochem"));
@@ -502,8 +513,10 @@ public sealed class DraftAndPresetTests : IDisposable
         var mutateDraft = scope.ServiceProvider.GetRequiredService<MutateDraftHandler>();
         var finalizeDraft = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
 
+        var applyPreset = scope.ServiceProvider.GetRequiredService<ApplyPresetHandler>();
         var ws = _fx.SubDir("draft_mode_and_link");
         await TestAssets.WritePngAsync(Path.Combine(ws, "card_fig.png"));
+        Assert.True((await applyPreset.HandleAsync(new ApplyPresetCommand("session-standard-study", WorkspacePath: ws))).IsSuccess);
 
         var initial = await getDraft.HandleAsync(new GetDraftQuery(ws));
         Assert.True(initial.IsSuccess, initial.Error?.Description);
@@ -550,9 +563,9 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.True(DraftEnumParser.ParseOptionalContainer(null).IsSuccess);
         Assert.Null(DraftEnumParser.ParseOptionalContainer(" ").Value);
 
-        var cOk = DraftEnumParser.ParseOptionalContainer("standalone-article");
+        var cOk = DraftEnumParser.ParseOptionalContainer("session");
         Assert.True(cOk.IsSuccess);
-        Assert.Equal(BlueprintContainerKind.StandaloneArticle, cOk.Value);
+        Assert.Equal(BlueprintContainerKind.Session, cOk.Value);
 
         var cBad = DraftEnumParser.ParseOptionalContainer("folder");
         Assert.False(cBad.IsSuccess);
@@ -699,15 +712,15 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal(countBefore, res2.Value.Draft.Components!.Count);
         Assert.Equal("Renal Physiology", res2.Value.Draft.Title);
 
-        // Container switch to StandaloneQuiz ensures a Quiz component is active
-        var quizOnlyWs = Path.Combine(_fx.WorkDir, "standalone_quiz_ws");
-        var resQuiz = await activate.HandleAsync(new ActivateWorkspaceCommand(
-            WorkspacePath: quizOnlyWs,
-            Container: BlueprintContainerKind.StandaloneQuiz,
+        // Activating a fresh session defaults to an empty component list
+        var emptyWs = Path.Combine(_fx.WorkDir, "empty_session_ws");
+        var resEmpty = await activate.HandleAsync(new ActivateWorkspaceCommand(
+            WorkspacePath: emptyWs,
+            Container: BlueprintContainerKind.Session,
             Title: "Pharmacology Rapid Quiz"));
-        Assert.True(resQuiz.IsSuccess, resQuiz.Error?.Description);
-        Assert.Equal(BlueprintContainerKind.StandaloneQuiz, resQuiz.Value.Draft.Container);
-        Assert.Contains(resQuiz.Value.Draft.Components!, c => c.Kind == BlueprintComponentKind.Quiz);
+        Assert.True(resEmpty.IsSuccess, resEmpty.Error?.Description);
+        Assert.Equal(BlueprintContainerKind.Session, resEmpty.Value.Draft.Container);
+        Assert.Empty(resEmpty.Value.Draft.Components!);
     }
 
     [Fact]
@@ -727,7 +740,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var appDir = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
-        var versionedCli = Path.Combine(appDir, "mby-cli-0.2.0.exe");
+        var versionedCli = Path.Combine(appDir, "mby-cli-0.3.0.exe");
         File.WriteAllText(versionedCli, "versioned");
         Assert.Equal(versionedCli, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
@@ -1240,9 +1253,11 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
 
         var ws = _fx.SubDir("readiness_syntax_ws");
-        var act = await activate.HandleAsync(new ActivateWorkspaceCommand(ws, BlueprintContainerKind.StandaloneQuiz, "Quiz"));
+        var act = await activate.HandleAsync(new ActivateWorkspaceCommand(ws, BlueprintContainerKind.Session, "Quiz"));
         Assert.True(act.IsSuccess, act.Error?.Description);
-        var qCompId = act.Value.Draft.Components!.First(c => c.Kind == BlueprintComponentKind.Quiz).Id;
+        var addComp = await mutate.HandleAsync(new MutateDraftCommand(Op: "add-comp", WorkspacePath: ws, ComponentKind: BlueprintComponentKind.Quiz, Title: "Quiz"));
+        Assert.True(addComp.IsSuccess, addComp.Error?.Description);
+        var qCompId = addComp.Value.TargetComponentId!;
 
         var addBad = await mutate.HandleAsync(new MutateDraftCommand(
             Op: "add-spec",
@@ -1313,7 +1328,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.False(badBatch.IsSuccess);
         var afterFail = await getDraft.HandleAsync(new GetDraftQuery(ws));
         Assert.Equal("Initial", afterFail.Value.Draft.Title);
-        Assert.Equal(2, afterFail.Value.Draft.Components!.Count);
+        Assert.Empty(afterFail.Value.Draft.Components!);
 
         // 2. Valid batch with $prev.compId chaining succeeds
         var goodBatch = await batch.HandleAsync(new BatchDraftMutationsCommand(
@@ -1944,40 +1959,29 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task PrimeAgentsMd_FiltersContainerCategories_And_DefaultsStandaloneQuizToMcq()
+    public async Task PrimeAgentsMd_RejectsRemovedContainers_And_AllowsSessionTopics()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
 
-        // Standalone article filters out question topics (mcq), keeps blocks (link) and formats (markdown)
-        var articleRes = await prime.HandleAsync(new GetPrimeGuideQuery(
+        // Session includes both question topics (mcq), blocks (link), and formats (markdown)
+        var sessionRes = await prime.HandleAsync(new GetPrimeGuideQuery(
             Topics: ["mcq", "link", "markdown"],
-            Container: "article",
+            Container: "session",
             Format: "agents-md"));
-        Assert.True(articleRes.IsSuccess, articleRes.Error?.Description);
-        Assert.NotNull(articleRes.Value.IncludedTopics);
-        Assert.DoesNotContain("mcq", articleRes.Value.IncludedTopics);
-        Assert.Contains("link", articleRes.Value.IncludedTopics);
-        Assert.Contains("markdown", articleRes.Value.IncludedTopics);
+        Assert.True(sessionRes.IsSuccess, sessionRes.Error?.Description);
+        Assert.NotNull(sessionRes.Value.IncludedTopics);
+        Assert.Contains("mcq", sessionRes.Value.IncludedTopics);
+        Assert.Contains("link", sessionRes.Value.IncludedTopics);
+        Assert.Contains("markdown", sessionRes.Value.IncludedTopics);
 
-        // Standalone quiz with omitted topics defaults to ["mcq"]
-        var quizEmptyRes = await prime.HandleAsync(new GetPrimeGuideQuery(
+        // Legacy standaloneQuiz container is rejected
+        var quizRes = await prime.HandleAsync(new GetPrimeGuideQuery(
             Topics: null,
             Container: "standaloneQuiz",
             Format: "agents-md"));
-        Assert.True(quizEmptyRes.IsSuccess, quizEmptyRes.Error?.Description);
-        Assert.Equal(["mcq"], quizEmptyRes.Value.IncludedTopics);
-
-        // Standalone quiz with only block topics filters blocks out and falls back to mcq
-        var quizOnlyBlocksRes = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Topics: ["text", "callout"],
-            Container: "quiz",
-            Format: "agents-md"));
-        Assert.True(quizOnlyBlocksRes.IsSuccess, quizOnlyBlocksRes.Error?.Description);
-        Assert.DoesNotContain("text", quizOnlyBlocksRes.Value.IncludedTopics!);
-        Assert.DoesNotContain("callout", quizOnlyBlocksRes.Value.IncludedTopics!);
-        Assert.Contains("mcq", quizOnlyBlocksRes.Value.IncludedTopics!);
+        Assert.False(quizRes.IsSuccess);
     }
 
     [Fact]

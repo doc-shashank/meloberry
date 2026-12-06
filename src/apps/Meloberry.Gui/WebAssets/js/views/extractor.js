@@ -58,6 +58,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   let customSelectors = "";
   let outputDir = "";
   let format = "png";
+  let focusedIndex = -1;
+  let zoomScale = 1;
+  let panX = 0;
+  let panY = 0;
+  let captionPopupOpen = false;
   let dpi = 220;
   let includeCaption = false;
   let maskMode = "off";
@@ -261,6 +266,271 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     if (expLabel) expLabel.textContent = getExportOptionsSummary();
   };
 
+  const getFocusedItem = () => (focusedIndex >= 0 && focusedIndex < extracted.length ? extracted[focusedIndex] : null);
+
+  const renderFocusPanelInner = () => {
+    const focusedItem = getFocusedItem();
+    if (!focusedItem) return "";
+    const filePath = focusedItem.imagePath || "";
+    const imgUrl = previewUrls[filePath];
+    const maskCount = maskCounts[focusedItem.figureId] ?? (Array.isArray(focusedItem.masks) ? focusedItem.masks.length : 0);
+    const addedRel = addedRelativePaths[filePath];
+    const canAddToWorkspace = Boolean(appState.activeWorkspaceDir && filePath);
+    const captionText = String(focusedItem.caption || "").trim();
+    const dims = focusedItem.pixelWidth && focusedItem.pixelHeight ? `${focusedItem.pixelWidth}×${focusedItem.pixelHeight}` : "";
+    const metaLine = [
+      focusedItem.pageNumber ? `p.${focusedItem.pageNumber}` : "",
+      dims,
+      maskCount > 0 ? `${maskCount} mask${maskCount === 1 ? "" : "s"}` : ""
+    ].filter(Boolean).join(" · ");
+
+    return `
+      <div class="row-between gap-8">
+        <div style="min-width:0;">
+          <h3 style="margin:0;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(focusedItem.figureNumber || focusedItem.figureId || "Figure")}</h3>
+          ${metaLine ? `<div class="muted" style="font-size:11.5px;">${esc(metaLine)}</div>` : ""}
+        </div>
+        <button class="btn btn-xs btn-ghost" type="button" id="ext-focus-close" title="Close preview">✕</button>
+      </div>
+
+      <div class="ext-magnify-toolbar">
+        <div class="row gap-6">
+          <button class="btn btn-xs btn-ghost" type="button" id="ext-zoom-out" title="Zoom out">−</button>
+          <span id="ext-zoom-pct" class="pill">${Math.round(zoomScale * 100)}%</span>
+          <button class="btn btn-xs btn-ghost" type="button" id="ext-zoom-in" title="Zoom in">+</button>
+          <button class="btn btn-xs btn-ghost" type="button" id="ext-zoom-reset">Reset</button>
+        </div>
+        <span class="muted" style="font-size:11px;">Scroll to zoom · Drag to pan</span>
+      </div>
+
+      <div id="ext-magnify-stage" class="ext-magnify-stage">
+        ${imgUrl
+          ? `<img id="ext-magnify-img" class="ext-magnify-img" src="${esc(imgUrl)}" alt="${esc(focusedItem.figureNumber || focusedItem.figureId || "Figure")}" style="transform:translate(${panX}px, ${panY}px) scale(${zoomScale});" draggable="false" />`
+          : `<span class="muted">No preview available</span>`}
+      </div>
+
+      ${addedRel ? `<div class="muted" style="font-size:11px;font-family:Consolas,monospace;">Workspace asset: ${esc(addedRel)}</div>` : ""}
+
+      <div class="row gap-6 wrap">
+        <button class="btn btn-xs btn-ghost" type="button" data-automask="${esc(focusedItem.figureId || "")}">Auto-Mask</button>
+        <button class="btn btn-xs btn-ghost" type="button" data-copy-rel="${esc(filePath)}">Copy Rel</button>
+        <button class="btn btn-xs btn-ghost" type="button" data-add-asset="${esc(filePath)}" ${canAddToWorkspace ? "" : "disabled title=\"Activate or open a project workspace first\""}>
+          ${addedRel ? "Added" : "Add Asset"}
+        </button>
+        <button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(filePath)}">Show</button>
+      </div>
+
+      ${captionText ? `
+        <button type="button" id="ext-caption-box" class="ext-caption-box" title="Click to read full caption">
+          <span class="ext-caption-clamp">${esc(captionText)}</span>
+          <span class="ext-caption-hint">Click to view full caption</span>
+        </button>
+      ` : `<div class="muted" style="font-size:11.5px;padding:6px 2px;">No caption detected for this figure.</div>`}
+    `;
+  };
+
+  const renderCaptionModalHtml = () => {
+    const focusedItem = getFocusedItem();
+    if (!captionPopupOpen || !focusedItem?.caption) return "";
+    return `
+      <div id="ext-caption-modal" class="modal-backdrop">
+        <div class="modal-card" style="max-width:600px;">
+          <div class="modal-head">
+            <h3>${esc(focusedItem.figureNumber || focusedItem.figureId || "Figure")} — Full Caption</h3>
+            <button id="ext-caption-close" class="btn btn-xs btn-ghost" type="button">Close</button>
+          </div>
+          <div class="modal-body">
+            <p class="ext-caption-modal-text">${esc(focusedItem.caption)}</p>
+          </div>
+          <div class="modal-foot">
+            <button id="ext-caption-copy" class="btn btn-h30 btn-ghost" type="button">Copy Caption</button>
+            <button id="ext-caption-done" class="btn btn-h30 btn-primary" type="button">Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const bindCaptionModalEvents = () => {
+    const focusedItem = getFocusedItem();
+    containerEl.querySelector("#ext-caption-close")?.addEventListener("click", () => {
+      captionPopupOpen = false;
+      syncFocusPanelInPlace();
+    });
+    containerEl.querySelector("#ext-caption-done")?.addEventListener("click", () => {
+      captionPopupOpen = false;
+      syncFocusPanelInPlace();
+    });
+    containerEl.querySelector("#ext-caption-modal")?.addEventListener("click", (e) => {
+      if (e.target === containerEl.querySelector("#ext-caption-modal")) {
+        captionPopupOpen = false;
+        syncFocusPanelInPlace();
+      }
+    });
+    containerEl.querySelector("#ext-caption-copy")?.addEventListener("click", async () => {
+      const cap = focusedItem?.caption || "";
+      if (!cap) return;
+      const copied = await copyToClipboard(cap);
+      toast(copied ? "Copied full caption." : "Clipboard unavailable.", copied ? "ok" : "warn");
+    });
+  };
+
+  const bindFocusPanelEvents = () => {
+    const panel = containerEl.querySelector("#ext-focus-panel");
+    if (!panel) return;
+
+    panel.querySelector("#ext-focus-close")?.addEventListener("click", () => {
+      focusedIndex = -1;
+      captionPopupOpen = false;
+      syncFocusPanelInPlace();
+    });
+
+    const applyZoomTransform = () => {
+      const img = panel.querySelector("#ext-magnify-img");
+      if (img) img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomScale})`;
+      const pct = panel.querySelector("#ext-zoom-pct");
+      if (pct) pct.textContent = `${Math.round(zoomScale * 100)}%`;
+    };
+
+    panel.querySelector("#ext-zoom-in")?.addEventListener("click", () => {
+      zoomScale = Math.min(5, Math.round((zoomScale + 0.25) * 100) / 100);
+      applyZoomTransform();
+    });
+    panel.querySelector("#ext-zoom-out")?.addEventListener("click", () => {
+      zoomScale = Math.max(0.5, Math.round((zoomScale - 0.25) * 100) / 100);
+      if (zoomScale <= 1) {
+        panX = 0;
+        panY = 0;
+      }
+      applyZoomTransform();
+    });
+    panel.querySelector("#ext-zoom-reset")?.addEventListener("click", () => {
+      zoomScale = 1;
+      panX = 0;
+      panY = 0;
+      applyZoomTransform();
+    });
+
+    const magnifyStage = panel.querySelector("#ext-magnify-stage");
+    magnifyStage?.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.2 : -0.2;
+      zoomScale = Math.max(0.5, Math.min(5, Math.round((zoomScale + delta) * 100) / 100));
+      if (zoomScale <= 1) {
+        panX = 0;
+        panY = 0;
+      }
+      applyZoomTransform();
+    }, { passive: false });
+
+    magnifyStage?.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX - panX;
+      const startY = e.clientY - panY;
+      magnifyStage.classList.add("is-dragging");
+      const onMove = (mv) => {
+        panX = mv.clientX - startX;
+        panY = mv.clientY - startY;
+        applyZoomTransform();
+      };
+      const onUp = () => {
+        magnifyStage.classList.remove("is-dragging");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    panel.querySelector("#ext-caption-box")?.addEventListener("click", () => {
+      captionPopupOpen = true;
+      syncFocusPanelInPlace();
+    });
+
+    for (const btn of panel.querySelectorAll("[data-automask]")) {
+      btn.addEventListener("click", async () => {
+        const figId = btn.dataset.automask;
+        if (!figId) return;
+        try {
+          const boxes = await rpc.call("melomg.figure.automask", { figureId: figId });
+          const count = Array.isArray(boxes) ? boxes.length : 0;
+          maskCounts[figId] = count;
+          toast(`Auto-masked ${count} label region(s).`, "ok");
+          render();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+    }
+
+    for (const btn of panel.querySelectorAll("[data-copy-rel]")) {
+      btn.addEventListener("click", async () => {
+        const p = btn.dataset.copyRel;
+        if (!p) return;
+        const rel = computeRelativeAssetPath(p, appState.activeWorkspaceDir, addedRelativePaths[p]);
+        const copied = await copyToClipboard(rel);
+        toast(copied ? `Copied '${rel}'.` : `Relative path: ${rel}`, copied ? "ok" : "warn");
+      });
+    }
+
+    for (const btn of panel.querySelectorAll("[data-add-asset]")) {
+      btn.addEventListener("click", async () => {
+        const p = btn.dataset.addAsset;
+        if (!p || !appState.activeWorkspaceDir) return;
+        try {
+          const res = await rpc.call("workspace.assets.add", {
+            sourceFilePath: p,
+            targetDirectory: appState.activeWorkspaceDir,
+            kind: "image"
+          });
+          if (res?.relativeAssetPath) {
+            addedRelativePaths[p] = res.relativeAssetPath;
+          }
+          toast(`Added to workspace: ${res?.relativeAssetPath || "assets/"}`, "ok");
+          syncFocusPanelInPlace();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+    }
+
+    for (const btn of panel.querySelectorAll("[data-open-img]")) {
+      btn.addEventListener("click", async () => {
+        const p = btn.dataset.openImg;
+        if (p) {
+          try {
+            await rpc.call("shell.openPath", { path: p });
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        }
+      });
+    }
+  };
+
+  const syncFocusPanelInPlace = () => {
+    const shell = containerEl.querySelector(".extractor-shell");
+    const panel = containerEl.querySelector("#ext-focus-panel");
+    const captionHost = containerEl.querySelector("#ext-caption-modal-host");
+    if (!shell || !panel) {
+      render();
+      return;
+    }
+    const isFocused = Boolean(getFocusedItem());
+    shell.classList.toggle("is-focused", isFocused);
+    for (const btn of containerEl.querySelectorAll("[data-focus-idx]")) {
+      const idx = parseInt(btn.dataset.focusIdx, 10);
+      btn.classList.toggle("is-selected", idx === focusedIndex);
+    }
+    panel.innerHTML = renderFocusPanelInner();
+    bindFocusPanelEvents();
+    if (captionHost) {
+      captionHost.innerHTML = renderCaptionModalHtml();
+      bindCaptionModalEvents();
+    }
+  };
+
   const render = () => {
     active = true;
     const status = appState.melomgStatus;
@@ -273,13 +543,15 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     const figures = Array.isArray(ingestSummary?.figures) ? ingestSummary.figures : [];
     const filteredFigures = getFilteredFigures();
     const showProgress = busy || Boolean(progressText);
+    const isFocused = Boolean(getFocusedItem());
 
     containerEl.innerHTML = `
-      <div class="step-centered-grid">
-        <header class="step-hero">
-          <h1 class="step-hero-title">Image Extractor</h1>
-          <p class="step-hero-sub">Detect, select, mask, and extract textbook figures from PDFs using <code>melomg</code>.</p>
-        </header>
+      <div class="extractor-shell ${isFocused ? "is-focused" : ""}">
+        <div class="extractor-main">
+          <header class="step-hero">
+            <h1 class="step-hero-title">Image Extractor</h1>
+            <p class="step-hero-sub">Detect, select, mask, and extract textbook figures from PDFs using <code>melomg</code>.</p>
+          </header>
 
         <section class="card row-between wrap gap-8">
           <div class="row gap-8 wrap" style="flex:1 1 auto;">
@@ -383,12 +655,9 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
               ${filteredFigures.map(({ fig, key }) => {
                 const checked = selectedFigureIds.has(key);
                 return `
-                  <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:flex-start;">
-                    <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} style="margin-top:3px;" />
-                    <div>
-                      <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
-                      ${fig.caption ? `<div class="muted" style="font-size:11.5px">${esc(fig.caption)}</div>` : ""}
-                    </div>
+                  <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:center;">
+                    <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} />
+                    <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
                   </label>
                 `;
               }).join("")}
@@ -460,44 +729,45 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                 ${busy ? "Extracting..." : "Extract Figures"}
               </button>
             </div>
-
-            <div class="card-head" style="margin-bottom:0;margin-top:4px;">
-              <h3>Results (${extracted.length})</h3>
-            </div>
-
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;max-height:320px;overflow:auto;">
-              ${extracted.length === 0 ? `<div class="muted">Extracted figure thumbnails will appear here.</div>` : ""}
-              ${extracted.map((item) => {
-                const filePath = item.imagePath || "";
-                const imgUrl = previewUrls[filePath];
-                const maskCount = maskCounts[item.figureId] ?? (Array.isArray(item.masks) ? item.masks.length : 0);
-                const addedRel = addedRelativePaths[filePath];
-                const canAddToWorkspace = Boolean(appState.activeWorkspaceDir && filePath);
-                return `
-                  <div class="card" style="padding:8px;display:flex;flex-direction:column;gap:8px;">
-                    <div style="height:120px;border-radius:8px;border:1px solid var(--border);background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden;">
-                      ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(item.figureNumber || item.figureId)}" style="max-width:100%;max-height:100%;object-fit:contain;" />` : `<span class="muted">No preview</span>`}
-                    </div>
-                    <div class="row-between gap-6">
-                      <strong style="font-size:12px;">${esc(item.figureNumber || item.figureId || "Figure")}</strong>
-                      ${maskCount > 0 ? `<span class="pill pill-accent">${maskCount} mask${maskCount === 1 ? "" : "s"}</span>` : ""}
-                    </div>
-                    ${addedRel ? `<div class="muted" style="font-size:11px;font-family:Consolas,monospace">${esc(addedRel)}</div>` : ""}
-                    <div class="row gap-6 wrap">
-                      <button class="btn btn-xs btn-ghost" type="button" data-automask="${esc(item.figureId || "")}">Auto-Mask</button>
-                      <button class="btn btn-xs btn-ghost" type="button" data-copy-rel="${esc(filePath)}">Copy Rel</button>
-                      <button class="btn btn-xs btn-ghost" type="button" data-add-asset="${esc(filePath)}" ${canAddToWorkspace ? "" : "disabled title=\"Activate or open a project workspace first\""}>
-                        ${addedRel ? "Added" : "Add Asset"}
-                      </button>
-                      <button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(filePath)}">Show</button>
-                    </div>
-                  </div>
-                `;
-              }).join("")}
-            </div>
           </section>
         </div>
+
+        <section class="card ext-strip-card">
+          <div class="card-head" style="margin-bottom:0;">
+            <h3>Extracted Figures (${extracted.length})</h3>
+            ${extracted.length > 0 ? `<span class="muted" style="font-size:11.5px;">Click any figure to inspect &amp; magnify</span>` : ""}
+          </div>
+
+          <div class="ext-strip-track" id="ext-strip-track">
+            ${extracted.length === 0 ? `<div class="muted" style="padding:8px 2px;">Extracted figure thumbnails will appear here horizontally.</div>` : ""}
+            ${extracted.map((item, idx) => {
+              const filePath = item.imagePath || "";
+              const imgUrl = previewUrls[filePath];
+              const maskCount = maskCounts[item.figureId] ?? (Array.isArray(item.masks) ? item.masks.length : 0);
+              const selected = idx === focusedIndex;
+              return `
+                <button type="button" class="ext-strip-item ${selected ? "is-selected" : ""}" data-focus-idx="${idx}">
+                  <div class="ext-strip-thumb">
+                    ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(item.figureNumber || item.figureId)}" />` : `<span class="muted">No preview</span>`}
+                  </div>
+                  <div class="row-between gap-6" style="width:100%;">
+                    <strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.figureNumber || item.figureId || `Figure ${idx + 1}`)}</strong>
+                    ${maskCount > 0 ? `<span class="pill pill-accent">${maskCount}m</span>` : ""}
+                  </div>
+                  ${item.pageNumber ? `<span class="muted" style="font-size:11px;">Page ${item.pageNumber}</span>` : ""}
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </section>
+        </div>
+
+        <aside class="extractor-focus-panel" id="ext-focus-panel" aria-label="Focused figure preview">
+          ${renderFocusPanelInner()}
+        </aside>
       </div>
+
+      <div id="ext-caption-modal-host">${renderCaptionModalHtml()}</div>
     `;
 
     containerEl.querySelector("#ext-toggle-setup")?.addEventListener("click", (e) => {
@@ -614,12 +884,9 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         : nextFiltered.map(({ fig, key }) => {
             const checked = selectedFigureIds.has(key);
             return `
-              <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:flex-start;">
-                <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} style="margin-top:3px;" />
-                <div>
-                  <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
-                  ${fig.caption ? `<div class="muted" style="font-size:11.5px">${esc(fig.caption)}</div>` : ""}
-                </div>
+              <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:center;">
+                <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} />
+                <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
               </label>
             `;
           }).join("");
@@ -788,7 +1055,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       try {
         const res = await rpc.call("melomg.pdf.extract", {
           target: ingestMatchesPdf ? (ingestSummary.documentId || pdfPath) : pdfPath,
-          selectors: selectors.length ? selectors : undefined,
+          selectors: selectors.length ? selectors : ["all"],
           outputDirectory: outputDir || undefined,
           format,
           dpi,
@@ -800,6 +1067,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         if (reqId !== extractReqId) return;
 
         extracted = Array.isArray(res) ? res : [];
+        focusedIndex = -1;
+        zoomScale = 1;
+        panX = 0;
+        panY = 0;
+        captionPopupOpen = false;
         previewUrls = {};
         addedRelativePaths = {};
         maskCounts = {};
@@ -824,65 +1096,26 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       }
     });
 
-    for (const btn of containerEl.querySelectorAll("[data-automask]")) {
-      btn.addEventListener("click", async () => {
-        const figId = btn.dataset.automask;
-        if (!figId) return;
-        try {
-          const boxes = await rpc.call("melomg.figure.automask", { figureId: figId });
-          const count = Array.isArray(boxes) ? boxes.length : 0;
-          maskCounts[figId] = count;
-          toast(`Auto-masked ${count} label region(s).`, "ok");
-          render();
-        } catch (err) {
-          toast(err.message, "error");
+    for (const btn of containerEl.querySelectorAll("[data-focus-idx]")) {
+      btn.addEventListener("click", () => {
+        const nextIdx = parseInt(btn.dataset.focusIdx, 10);
+        if (Number.isNaN(nextIdx)) return;
+        if (focusedIndex === nextIdx) {
+          focusedIndex = -1;
+          captionPopupOpen = false;
+        } else {
+          focusedIndex = nextIdx;
+          zoomScale = 1;
+          panX = 0;
+          panY = 0;
+          captionPopupOpen = false;
         }
+        syncFocusPanelInPlace();
       });
     }
 
-    for (const btn of containerEl.querySelectorAll("[data-copy-rel]")) {
-      btn.addEventListener("click", async () => {
-        const p = btn.dataset.copyRel;
-        if (!p) return;
-        const rel = computeRelativeAssetPath(p, appState.activeWorkspaceDir, addedRelativePaths[p]);
-        const copied = await copyToClipboard(rel);
-        toast(copied ? `Copied '${rel}'.` : `Relative path: ${rel}`, copied ? "ok" : "warn");
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-add-asset]")) {
-      btn.addEventListener("click", async () => {
-        const p = btn.dataset.addAsset;
-        if (!p || !appState.activeWorkspaceDir) return;
-        try {
-          const res = await rpc.call("workspace.assets.add", {
-            sourceFilePath: p,
-            targetDirectory: appState.activeWorkspaceDir,
-            kind: "image"
-          });
-          if (res?.relativeAssetPath) {
-            addedRelativePaths[p] = res.relativeAssetPath;
-          }
-          toast(`Added to workspace: ${res?.relativeAssetPath || "assets/"}`, "ok");
-          render();
-        } catch (err) {
-          toast(err.message, "error");
-        }
-      });
-    }
-
-    for (const btn of containerEl.querySelectorAll("[data-open-img]")) {
-      btn.addEventListener("click", async () => {
-        const p = btn.dataset.openImg;
-        if (p) {
-          try {
-            await rpc.call("shell.openPath", { path: p });
-          } catch (err) {
-            toast(err.message, "error");
-          }
-        }
-      });
-    }
+    bindFocusPanelEvents();
+    bindCaptionModalEvents();
   };
 
   const closeExtractorDropdowns = () => {
@@ -921,6 +1154,16 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       closeExtractorDropdowns();
     },
     onEscape: () => {
+      if (captionPopupOpen) {
+        captionPopupOpen = false;
+        syncFocusPanelInPlace();
+        return true;
+      }
+      if (focusedIndex >= 0) {
+        focusedIndex = -1;
+        syncFocusPanelInPlace();
+        return true;
+      }
       const anyOpen = showRuntimeSetup || scanOptsOpen || exportOptsOpen;
       closeExtractorDropdowns();
       return anyOpen;
@@ -932,6 +1175,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       pdfPath = "";
       clearIngestState();
       extracted = [];
+      focusedIndex = -1;
+      zoomScale = 1;
+      panX = 0;
+      panY = 0;
+      captionPopupOpen = false;
       previewUrls = {};
       addedRelativePaths = {};
       maskCounts = {};

@@ -65,9 +65,7 @@ public static class ScaffoldGenerator
                 ? (comp.Kind == BlueprintComponentKind.Quiz ? $"Quiz {i + 1}" : $"Article {i + 1}")
                 : comp.Title.Trim();
             var compSlug = Slugify(compTitle, comp.Kind == BlueprintComponentKind.Quiz ? $"quiz_{i + 1}" : $"article_{i + 1}");
-            var fileName = active.Count == 1 && blueprint.Container != BlueprintContainerKind.Session
-                ? $"{compSlug}.md"
-                : $"{i + 1:D2}_{compSlug}.md";
+            var fileName = $"{i + 1:D2}_{compSlug}.md";
 
             componentFileOrder.Add(fileName);
             files[fileName] = AssembleComponentMarkdown(
@@ -84,20 +82,17 @@ public static class ScaffoldGenerator
                 ref requiresPlaceholderImg);
         }
 
-        if (blueprint.Container == BlueprintContainerKind.Session)
-        {
-            var sb = new StringBuilder();
-            sb.AppendLine("---");
-            sb.AppendLine("kind: session");
-            sb.AppendLine($"name: {YamlQuote(title)}");
-            if (!string.IsNullOrWhiteSpace(blueprint.Description))
-                sb.AppendLine($"description: {YamlQuote(blueprint.Description.Trim())}");
-            sb.AppendLine("order:");
-            foreach (var f in componentFileOrder)
-                sb.AppendLine($"  - {f}");
-            sb.AppendLine("---");
-            files["_session.md"] = sb.ToString();
-        }
+        var sb = new StringBuilder();
+        sb.AppendLine("---");
+        sb.AppendLine("kind: session");
+        sb.AppendLine($"name: {YamlQuote(title)}");
+        if (!string.IsNullOrWhiteSpace(blueprint.Description))
+            sb.AppendLine($"description: {YamlQuote(blueprint.Description.Trim())}");
+        sb.AppendLine("order:");
+        foreach (var f in componentFileOrder)
+            sb.AppendLine($"  - {f}");
+        sb.AppendLine("---");
+        files["_session.md"] = sb.ToString();
 
         return new GeneratedScaffoldOutput(
             "md",
@@ -136,33 +131,21 @@ public static class ScaffoldGenerator
         var placeholdersUsed = new List<string>();
         var referencedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        object rootPayload;
-        if (blueprint.Container == BlueprintContainerKind.StandaloneArticle)
+        var builtComponents = new List<object>();
+        foreach (var comp in active)
         {
-            rootPayload = BuildArticleObject(active[0], title, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings);
+            builtComponents.Add(comp.Kind == BlueprintComponentKind.Article
+                ? BuildArticleObject(comp, null, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings)
+                : BuildQuizObject(comp, null, null, isStandalone: false, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings));
         }
-        else if (blueprint.Container == BlueprintContainerKind.StandaloneQuiz)
-        {
-            rootPayload = BuildQuizObject(active[0], title, description, isStandalone: true, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings);
-        }
-        else
-        {
-            var builtComponents = new List<object>();
-            foreach (var comp in active)
-            {
-                builtComponents.Add(comp.Kind == BlueprintComponentKind.Article
-                    ? BuildArticleObject(comp, null, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings)
-                    : BuildQuizObject(comp, null, null, isStandalone: false, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings));
-            }
 
-            rootPayload = new Dictionary<string, object?>
-            {
-                ["kind"] = "session",
-                ["name"] = title,
-                ["description"] = description,
-                ["components"] = builtComponents
-            };
-        }
+        object rootPayload = new Dictionary<string, object?>
+        {
+            ["kind"] = "session",
+            ["name"] = title,
+            ["description"] = description,
+            ["components"] = builtComponents
+        };
 
         var rawJson = JsonSerializer.Serialize(rootPayload, JsonOptions);
         return new GeneratedScaffoldOutput(
@@ -196,16 +179,7 @@ public static class ScaffoldGenerator
         if (comp.Kind == BlueprintComponentKind.Quiz)
         {
             sb.AppendLine("quizType: mixed");
-            if (blueprint.Container == BlueprintContainerKind.StandaloneQuiz)
-            {
-                sb.AppendLine($"name: {YamlQuote(compTitle)}");
-                if (!string.IsNullOrWhiteSpace(blueprint.Description))
-                    sb.AppendLine($"description: {YamlQuote(blueprint.Description.Trim())}");
-            }
-            else
-            {
-                sb.AppendLine($"title: {YamlQuote(compTitle)}");
-            }
+            sb.AppendLine($"title: {YamlQuote(compTitle)}");
         }
         else
         {

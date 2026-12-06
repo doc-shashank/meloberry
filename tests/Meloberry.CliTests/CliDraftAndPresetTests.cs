@@ -101,7 +101,7 @@ public sealed class DraftPresetAndPromptCliTests : IDisposable
         Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "heart.png"));
 
-        // 1. draft get emits camelCase enums (never PascalCase or integer enums)
+        // 1. draft get emits camelCase enums (never PascalCase or integer enums) and starts empty
         var getC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "get", "--workspace", ws, "--json"], getC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(getC.StandardOutput))
@@ -109,8 +109,14 @@ public sealed class DraftPresetAndPromptCliTests : IDisposable
             var draft = doc.RootElement.GetProperty("data").GetProperty("draft");
             Assert.Equal("session", draft.GetProperty("container").GetString());
             Assert.Equal("direct", draft.GetProperty("workflowMode").GetString());
-            Assert.Equal("article", draft.GetProperty("components")[0].GetProperty("kind").GetString());
+            Assert.Equal(0, draft.GetProperty("components").GetArrayLength());
         }
+
+        // Seed standard study components (a1 + q1) for subsequent spec tests
+        var seedPresetC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["preset", "apply", "session-standard-study", "--workspace", ws, "--json"],
+            seedPresetC, _fx.AppDataDir));
 
         // 2. Leading-dash value (--title "- Intro") & both --format and --authoring-format on draft patch
         var patchC1 = new TestConsole();
@@ -219,7 +225,7 @@ public sealed class DraftPresetAndPromptCliTests : IDisposable
             "id": "custom-cli-stdin",
             "name": "CLI Stdin Preset",
             "description": "From stdin",
-            "container": "standaloneArticle",
+            "container": "session",
             "components": [
               { "id": "a1", "kind": "article", "title": "Intro", "selections": [{ "topic": "text", "enabled": true, "desiredCount": 1 }] }
             ]

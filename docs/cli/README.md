@@ -1,4 +1,4 @@
-# Meloberry CLI (`mby` v0.2.0)
+# Meloberry CLI (`mby` v0.3.0)
 
 Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents supply content and organization via JSON, Markdown (`.md` + frontmatter), or modular directories; `mby` owns themes, bounded layout profiles, lint validation, and rendering.
 

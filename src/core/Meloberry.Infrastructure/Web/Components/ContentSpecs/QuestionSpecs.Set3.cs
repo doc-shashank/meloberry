@@ -4,14 +4,14 @@ internal static class QuestionSpecsSet3
 {
     private const string MechanismCss = """
 .mby-mech-layout { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
-.mby-mech-title { font-size: var(--prompt-font-size, 22px); font-weight: 700; line-height: 1.4; }
+.mby-mech-title { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 700); line-height: var(--prompt-line-height, 1.4); color: var(--prompt-color, var(--text)); }
 .mby-mech-section-label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.mby-mech-bank { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); min-height: 52px; }
-.mby-mech-chip { padding: 8px 13px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.mby-mech-bank { display: flex; flex-wrap: wrap; gap: 8px; padding: var(--mech-zone-padding, 12px); border-radius: 12px; border: 1px solid var(--border); background: var(--bg); min-height: 52px; }
+.mby-mech-chip { padding: 8px 13px; border-radius: var(--mech-chip-radius, 10px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: var(--mech-chip-size, 14px); font-weight: 600; text-align: left; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
 .mby-mech-chip:hover { border-color: var(--select); background: var(--select-soft); }
-.mby-mech-seq { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1.5px dashed var(--border); background: var(--bg); min-height: 68px; }
+.mby-mech-seq { display: flex; flex-direction: column; gap: var(--mech-slot-gap, 8px); padding: var(--mech-zone-padding, 12px); border-radius: 12px; border: 1.5px dashed var(--border); background: var(--bg); min-height: 68px; }
 .mby-mech-empty { font-size: 13px; color: var(--muted); padding: 8px 4px; text-align: center; }
-.mby-mech-slot { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--surface); will-change: transform; }
+.mby-mech-slot { display: flex; align-items: center; gap: 10px; padding: var(--mech-slot-padding, 11px); border-radius: var(--mech-slot-radius, 10px); border: 1.5px solid var(--border); background: var(--surface); will-change: transform; }
 .mby-mech-slot.is-moving { border-color: var(--select); box-shadow: 0 6px 18px rgba(15, 10, 20, 0.14); z-index: 2; }
 .mby-mech-slot.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-mech-slot.wrong, .mby-mech-slot.distractor-wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
@@ -319,13 +319,13 @@ internal static class QuestionSpecsSet3
     private const string ClassifyCss = """
 .mby-classify-wrap { display: flex; flex-direction: column; gap: 10px; }
 .mby-classify-pool { display: flex; flex-wrap: wrap; gap: 8px; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1.5px dashed var(--border); background: var(--bg); align-items: center; }
-.mby-classify-buckets { display: grid; grid-template-columns: repeat(var(--bucket-columns, 2), minmax(0, 1fr)); gap: 10px; }
+.mby-classify-buckets { display: grid; grid-template-columns: repeat(var(--bucket-columns, 2), minmax(0, 1fr)); gap: var(--bucket-gap, 10px); }
 @media (max-width: 560px) { .mby-classify-buckets { grid-template-columns: 1fr; } }
-.mby-classify-bucket { display: flex; flex-direction: column; gap: 8px; min-height: 96px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--bg); cursor: pointer; }
+.mby-classify-bucket { display: flex; flex-direction: column; gap: 8px; min-height: var(--bucket-min-h, 96px); padding: 10px 12px; border-radius: var(--bucket-radius, 12px); border: 1.5px solid var(--border); background: var(--bucket-bg, var(--bg)); cursor: pointer; }
 .mby-classify-bucket.target-ready { border-color: var(--select); background: var(--select-soft); }
-.mby-classify-bucket-title { font-size: 13px; font-weight: 800; color: var(--select); text-transform: uppercase; letter-spacing: 0.03em; }
+.mby-classify-bucket-title { font-size: 13px; font-weight: 800; color: var(--bucket-title-color, var(--select)); text-transform: uppercase; letter-spacing: 0.03em; }
 .mby-classify-bucket-items { display: flex; flex-wrap: wrap; gap: 6px; }
-.mby-classify-chip { padding: 6px 11px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.mby-classify-chip { padding: 6px 11px; border-radius: var(--classify-chip-radius, 999px); border: 1.5px solid var(--border); background: var(--classify-chip-bg, var(--surface)); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .mby-classify-chip.selected { border-color: var(--select); background: var(--select-soft); }
 .mby-classify-chip.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); }
 .mby-classify-chip.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); }
@@ -498,16 +498,16 @@ internal static class QuestionSpecsSet3
     private const string MatchCss = """
 .mby-match-wrap { display: flex; flex-direction: column; gap: 10px; }
 .mby-match-rows { display: flex; flex-direction: column; gap: var(--match-gap, 8px); }
-.mby-match-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: stretch; }
+.mby-match-row { display: grid; grid-template-columns: var(--match-cols, minmax(0, 1fr) minmax(0, 1.2fr)); gap: 8px; align-items: stretch; }
 @media (max-width: 560px) { .mby-match-row { grid-template-columns: 1fr; } }
-.mby-match-left { padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); font-weight: 650; font-size: 14px; display: flex; align-items: center; }
-.mby-match-slot { padding: 8px 12px; border-radius: 10px; border: 1.5px dashed var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; }
+.mby-match-left { padding: 9px 12px; border-radius: var(--match-cell-radius, 10px); border: 1px solid var(--border); background: var(--match-left-bg, var(--bg)); font-weight: 650; font-size: 14px; display: flex; align-items: center; }
+.mby-match-slot { padding: 8px 12px; border-radius: var(--match-cell-radius, 10px); border: 1.5px var(--match-slot-border-style, dashed) var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; }
 .mby-match-slot.filled { border-style: solid; }
 .mby-match-slot.target-ready { border-color: var(--select); background: var(--select-soft); }
 .mby-match-slot.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); }
 .mby-match-slot.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); }
 .mby-match-bank { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
-.mby-match-chip { padding: 6px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.mby-match-chip { padding: 6px 12px; border-radius: var(--match-chip-radius, 999px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .mby-match-chip.selected { border-color: var(--select); background: var(--select-soft); }
 .mby-match-chip.used { opacity: 0.45; border-style: dashed; }
 """;
@@ -696,15 +696,17 @@ internal static class QuestionSpecsSet3
 """ + WebComponentCatalog.IifeFooter;
 
     private const string CaseCss = """
-.mby-case-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.mby-case-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--case-split-gap, 12px); }
 @media (min-width: 900px) { .mby-case-layout.has-split { grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.08fr); align-items: start; } }
-.mby-case-stem { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); display: flex; flex-direction: column; gap: 8px; max-height: var(--case-stem-max-height, 320px); overflow-y: auto; }
+[data-case-layout="split"] .mby-case-layout { grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.08fr); align-items: start; }
+[data-case-layout="stacked"] .mby-case-layout { grid-template-columns: minmax(0, 1fr) !important; }
+.mby-case-stem { padding: var(--case-stem-padding, 14px); border-radius: var(--case-stem-radius, 12px); border: 1px solid var(--border); background: var(--case-stem-bg, var(--bg)); display: flex; flex-direction: column; gap: 8px; max-height: var(--case-stem-max-height, 320px); overflow-y: auto; }
 .mby-case-stem-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mby-case-stem-badge { align-self: flex-start; padding: 2px 9px; border-radius: 999px; background: var(--select-soft); color: var(--select); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
+.mby-case-stem-badge { align-self: flex-start; padding: 2px 9px; border-radius: 999px; background: var(--select-soft); color: var(--case-badge-color, var(--select)); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
 .mby-case-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .mby-case-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mby-case-tab { padding: 5px 11px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
-.mby-case-tab.active { border-color: var(--select); background: var(--select-soft); color: var(--select); }
+.mby-case-tab { padding: 5px 11px; border-radius: var(--case-tab-radius, 999px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.mby-case-tab.active { border-color: var(--case-tab-active-color, var(--select)); background: var(--select-soft); color: var(--case-tab-active-color, var(--select)); }
 .mby-case-tab.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
 .mby-case-tab.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }
 .mby-case-subhost { min-width: 0; }

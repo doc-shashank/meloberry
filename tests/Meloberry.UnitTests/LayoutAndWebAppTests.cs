@@ -70,22 +70,33 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var domainMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Domain.Common.Result).Assembly, "mby").GetMetadata();
         var appMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Application.DependencyInjection).Assembly, "mby").GetMetadata();
         var infraMeta = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata();
-        Assert.Equal("0.2.0", domainMeta.Version);
-        Assert.Equal("0.2.0", appMeta.Version);
-        Assert.Equal("0.2.0", infraMeta.Version);
+        Assert.Equal("0.3.0", domainMeta.Version);
+        Assert.Equal("0.3.0", appMeta.Version);
+        Assert.Equal("0.3.0", infraMeta.Version);
         Assert.Equal("Meloberry", infraMeta.AppName);
         Assert.Equal("Meloberry CLI", infraMeta.ProductName);
         Assert.Equal("mby", infraMeta.ExecutableName);
         Assert.Equal("https://github.com/doc-shashank/meloberry-cli/", infraMeta.RepositoryUrl);
 
         var editorHtml = sp.GetRequiredService<ILayoutEditorPageBuilder>().BuildHtml("relabel", infraMeta, "csrf-sample-123");
-        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.2.0\"", editorHtml);
+        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.3.0\"", editorHtml);
         Assert.Contains("EDITOR_CSRF_TOKEN = \"csrf-sample-123\"", editorHtml);
         Assert.Contains("X-Mby-Editor-Token", editorHtml);
-        Assert.Contains("mby v0.2.0", editorHtml);
+        Assert.Contains("mby v0.3.0", editorHtml);
+        Assert.Contains("<span class=\"ed-title\">Meloberry Layout Editor</span>", editorHtml);
+        Assert.DoesNotContain("ed-ver-pill", editorHtml);
         Assert.Contains("data-theme=\"paper\"", editorHtml);
+        Assert.Contains("id=\"specPickerBtn\"", editorHtml);
+        Assert.Contains("id=\"modeSeg\"", editorHtml);
+        Assert.Contains("id=\"edPopover\"", editorHtml);
+        Assert.Contains("data-edit-zone", editorHtml);
         foreach (var targetId in LayoutBoundsCatalog.AllSpecTargets)
             Assert.Contains($"id: '{targetId}'", editorHtml);
+
+        var bridgeHtml = sp.GetRequiredService<ILayoutEditorPageBuilder>().BuildHtml("relabel", infraMeta, null, LayoutEditorTransportMode.HostBridge);
+        Assert.DoesNotContain("<span class=\"ed-title\">Meloberry Layout Editor</span>", bridgeHtml);
+        Assert.DoesNotContain("ed-ver-pill", bridgeHtml);
+        Assert.Contains("mby-layout-dirty", bridgeHtml);
     }
 
     [Fact]
@@ -105,8 +116,9 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var titleMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null, null,
             "---\ntitle: Title Math\n---\n\n:::callout{tone=\"pearl\" title=\"$\\text{Na}^+$ Channel\"}\nPlain body.\n:::\n", _fx.WorkDir))).Value;
         var titleMathWeb = Path.Combine(_fx.TempRoot, "web_title_math");
-        Assert.True((await build.HandleAsync(new BuildWebAppCommand(titleMathApplied.TargetId, titleMathWeb, StaticVerifyOnly: true))).IsSuccess);
+        Assert.True((await build.HandleAsync(new BuildWebAppCommand(titleMathApplied.TargetId, titleMathWeb, StaticVerifyOnly: true, ThemeOverride: "paper"))).IsSuccess);
         Assert.True(File.Exists(Path.Combine(titleMathWeb, "katex", "katex.min.js")));
+        Assert.Contains("data-theme=\"paper\"", await File.ReadAllTextAsync(Path.Combine(titleMathWeb, "index.html")));
 
         // 2. XSS stripping, double-dot filename encoding, defaultTextPosition, KaTeX inside fill-blank/spot-error, unused asset exclusion
         var srcDir = _fx.SubDir("web_src");
@@ -136,7 +148,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var html = await File.ReadAllTextAsync(built.Value.IndexHtmlPath);
         var js = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
-        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.2.0\"", html);
+        Assert.Contains("<meta name=\"generator\" content=\"Meloberry CLI (mby) 0.3.0\"", html);
         Assert.DoesNotContain("<script>alert(1)</script>", js);
         Assert.DoesNotContain("javascript:alert(2)", js);
         Assert.DoesNotContain("data:image/svg+xml", js);
@@ -838,5 +850,67 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Equal("34", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("diagram-explore"))).Value.Properties.First(p => p.Property == "hotspotPinSizePx").CurrentValue);
         Assert.Equal("3", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties.First(p => p.Property == "bucketColumns").CurrentValue);
         Assert.Equal("480", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("case"))).Value.Properties.First(p => p.Property == "caseStemMaxHeightPx").CurrentValue);
+    }
+
+    [Fact]
+    public async Task LayoutBoundsCatalog_And_WebApp_SupportBooleanAndColorProperties()
+    {
+        // Boolean validation & normalization
+        var boolTrue = LayoutBoundsCatalog.ValidateAndResolve("mcq", "showTypeTab", "TRUE");
+        Assert.True(boolTrue.IsSuccess);
+        Assert.Equal(("showTypeTab", "true"), boolTrue.Value);
+
+        var boolFalse = LayoutBoundsCatalog.ValidateAndResolve("table", "tableZebraStriping", " False ");
+        Assert.True(boolFalse.IsSuccess);
+        Assert.Equal(("tableZebraStriping", "false"), boolFalse.Value);
+
+        Assert.Equal("Layout.OutOfBounds", LayoutBoundsCatalog.ValidateAndResolve("mcq", "showTypeTab", "yes").Error!.Code);
+
+        // Color validation, normalization & CSS injection rejection
+        var colorTheme = LayoutBoundsCatalog.ValidateAndResolve("mcq", "cardBgColor", "THEME");
+        Assert.True(colorTheme.IsSuccess);
+        Assert.Equal(("cardBgColor", "theme"), colorTheme.Value);
+
+        var colorHex = LayoutBoundsCatalog.ValidateAndResolve("mcq", "promptTextColor", " #A1B2C3 ");
+        Assert.True(colorHex.IsSuccess);
+        Assert.Equal(("promptTextColor", "#a1b2c3"), colorHex.Value);
+
+        Assert.Equal("Layout.OutOfBounds", LayoutBoundsCatalog.ValidateAndResolve("mcq", "cardBgColor", "#123").Error!.Code);
+        Assert.Equal("Layout.OutOfBounds", LayoutBoundsCatalog.ValidateAndResolve("mcq", "cardBgColor", "red; background:url(x)").Error!.Code);
+        Assert.Equal("Layout.OutOfBounds", LayoutBoundsCatalog.ValidateAndResolve("mcq", "cardBgColor", "#gggggg").Error!.Code);
+
+        // GetLayoutBoundsHandler DTO formatting + WebApp parity
+        using var sp = _fx.CreateProvider();
+        var setHandler = sp.GetRequiredService<SetLayoutPropertyHandler>();
+        var getBounds = sp.GetRequiredService<GetLayoutBoundsHandler>();
+        var apply = sp.GetRequiredService<ApplySpecHandler>();
+        var buildWebApp = sp.GetRequiredService<BuildWebAppHandler>();
+
+        var mcqBounds = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("mcq"))).Value.Properties;
+        var showTabDto = mcqBounds.First(p => p.Property == "showTypeTab");
+        Assert.Equal("boolean", showTabDto.ValueType);
+        Assert.Equal("true | false", showTabDto.AllowedBounds);
+
+        var cardBgDto = mcqBounds.First(p => p.Property == "cardBgColor");
+        Assert.Equal("color", cardBgDto.ValueType);
+        Assert.Equal("theme | #RRGGBB", cardBgDto.AllowedBounds);
+
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "promptTextColor", "#2563EB"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "promptFontFamily", "serif"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "cardBorderRadiusPx", "24"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "showTypeTab", "false"))).IsSuccess);
+
+        var ws = await apply.HandleAsync(new ApplySpecCommand(null, null,
+            "---\nkind: quiz\nquizType: mcq\nname: Custom Style MCQ\n---\n\n:::mcq\n1 + 1 = ?\n- [x] 2\n- [ ] 3\n:::\n", _fx.WorkDir));
+        Assert.True(ws.IsSuccess);
+        var webOut = Path.Combine(_fx.TempRoot, "custom_style_web");
+        var built = await buildWebApp.HandleAsync(new BuildWebAppCommand(ws.Value.TargetId, webOut, StaticVerifyOnly: true));
+        Assert.True(built.IsSuccess && built.Value.Verify?.Passed == true);
+
+        var appJs = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
+        Assert.Contains("\"promptTextColor\":\"#2563eb\"", appJs);
+        Assert.Contains("\"promptFontFamily\":\"serif\"", appJs);
+        Assert.Contains("\"cardBorderRadiusPx\":\"24\"", appJs);
+        Assert.Contains("\"showTypeTab\":\"false\"", appJs);
     }
 }

@@ -358,11 +358,11 @@ public interface IWebAppGenerator
 {
     Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, CancellationToken cancellationToken = default);
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default);
 
     Task<Result<string>> GenerateForQuizAsync(
         Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, CancellationToken cancellationToken = default);
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default);
 }
 
 public sealed record BuildSignalRequest(

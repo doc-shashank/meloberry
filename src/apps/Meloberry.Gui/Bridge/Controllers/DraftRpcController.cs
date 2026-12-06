@@ -121,7 +121,8 @@ public sealed class DraftRpcController(
                     PackageOutputPath: RpcParams.GetString(parameters, "packageOutputPath"),
                     TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
                     IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),
-                    Source: "gui");
+                    Source: "gui",
+                    ThemeOverride: RpcParams.GetString(parameters, "themeOverride"));
                 return RpcParams.Box(await finalizeDraftHandler.HandleAsync(command, cancellationToken));
             }
 

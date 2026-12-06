@@ -67,7 +67,7 @@ internal static class QuestionSpecsSet2
 
     private const string BlankInputCss = """
 .mby-blank-wrap { display: inline-flex; flex-direction: column; vertical-align: baseline; margin: 0 3px; }
-.mby-blank-input { font: inherit; font-size: 0.92em; padding: 3px 10px; min-width: var(--blank-input-min-width, 110px); max-width: 240px; border-radius: 8px; border: 2px solid var(--border); background: var(--bg); color: var(--text); outline: none; transition: border-color 140ms ease, background 140ms ease; }
+.mby-blank-input { font: inherit; font-size: 0.92em; padding: 3px 10px; min-width: var(--blank-input-min-width, 110px); max-width: var(--blank-input-max-width, 240px); border-radius: var(--blank-input-radius, 8px); border: 2px solid var(--blank-input-border, var(--border)); background: var(--blank-input-bg, var(--bg)); color: var(--text); outline: none; transition: border-color 140ms ease, background 140ms ease; }
 .mby-blank-input:focus { border-color: var(--select); background: var(--surface); }
 .mby-blank-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-blank-input.fuzzy-ok { border-color: var(--callout-pearl); background: var(--callout-pearl-bg); }
@@ -84,7 +84,7 @@ internal static class QuestionSpecsSet2
 """;
 
     private const string FillBlankCss = """
-.mby-blank-prompt { font-size: var(--prompt-font-size, 22px); font-weight: 550; line-height: 1.7; margin-bottom: 16px; }
+.mby-blank-prompt { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 550); line-height: var(--prompt-line-height, 1.7); color: var(--prompt-color, var(--text)); margin-bottom: 16px; }
 """;
 
     private const string FillBlankJs = """
@@ -188,11 +188,11 @@ internal static class QuestionSpecsSet2
 """ + WebComponentCatalog.IifeFooter;
 
     private const string SpotErrorCss = """
-.mby-spot-statement { font-size: var(--prompt-font-size, 22px); font-weight: 500; line-height: 2.0; margin-bottom: 16px; }
+.mby-spot-statement { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 500); line-height: var(--prompt-line-height, 2.0); color: var(--prompt-color, var(--text)); margin-bottom: 16px; }
 .mby-error-chip-wrap { display: inline-flex; flex-direction: column; align-items: center; vertical-align: bottom; margin: 0 2px; }
-.mby-error-chip { display: inline; padding: 1px 6px; margin: 0; border-radius: 6px; border: 1.5px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 0.88em; line-height: 1.35; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
-.mby-error-chip:hover { border-color: var(--select); }
-.mby-error-chip.selected { border-color: var(--select); background: var(--select-soft); color: var(--select); font-weight: 650; }
+.mby-error-chip { display: inline; padding: 1px var(--error-chip-px, 6px); margin: 0; border-radius: var(--error-chip-radius, 6px); border: 1.5px solid var(--error-chip-border, var(--border)); background: var(--bg); color: var(--text); font: inherit; font-size: 0.88em; line-height: 1.35; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.mby-error-chip:hover { border-color: var(--error-chip-selected, var(--select)); }
+.mby-error-chip.selected { border-color: var(--error-chip-selected, var(--select)); background: var(--select-soft); color: var(--error-chip-selected, var(--select)); font-weight: 650; }
 .mby-error-chip.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
 .mby-error-chip.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }
 .mby-error-chip.missed-error { border-color: var(--bad); border-style: dashed; background: rgba(220, 53, 69, 0.08); }
@@ -361,17 +361,18 @@ internal static class QuestionSpecsSet2
 .mby-diff-wrap { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
 .mby-diff-scroll { width: 100%; max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
 .mby-diff-table { width: 100%; border-collapse: collapse; font-size: 0.94em; background: var(--surface); }
-.mby-diff-table thead { background: var(--accent-soft); color: var(--accent); }
-.mby-diff-table th, .mby-diff-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: middle; }
+.mby-diff-table thead { background: var(--diff-header-bg, var(--accent-soft)); color: var(--diff-header-color, var(--accent)); }
+.mby-diff-table th, .mby-diff-table td { padding: var(--diff-cell-padding, 11px); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: middle; }
 .mby-diff-table th:last-child, .mby-diff-table td:last-child { border-right: none; }
 .mby-diff-table tbody tr:last-child td { border-bottom: none; }
 .mby-diff-table tbody tr:nth-child(even) { background: var(--bg); }
-.mby-diff-bank { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
-.mby-diff-bank-chip { padding: 6px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease; }
+[data-zebra="false"] .mby-diff-table tbody tr:nth-child(even) { background: transparent; }
+.mby-diff-bank { display: flex; flex-wrap: wrap; gap: var(--diff-bank-gap, 8px); padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
+.mby-diff-bank-chip { padding: 6px 12px; border-radius: var(--diff-bank-chip-radius, 999px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: var(--diff-bank-chip-size, 13px); font-weight: 600; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease; }
 .mby-diff-bank-chip:hover { border-color: var(--select); }
 .mby-diff-bank-chip.selected { border-color: var(--select); background: var(--select-soft); color: var(--select); }
 .mby-diff-bank-chip.used { opacity: 0.45; border-style: dashed; }
-.mby-diff-cell-btn { width: 100%; text-align: inherit; padding: 7px 10px; border-radius: 9px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.mby-diff-cell-btn { width: 100%; text-align: inherit; padding: 7px 10px; border-radius: var(--diff-cell-radius, 9px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
 .mby-diff-cell-btn:hover { border-color: var(--select); }
 .mby-diff-cell-btn.selected, .mby-diff-cell-btn.swap-selected { border-color: var(--select); background: var(--select-soft); color: var(--select); font-weight: 650; }
 .mby-diff-cell-btn.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
@@ -838,22 +839,22 @@ internal static class QuestionSpecsSet2
 
     private const string RelabelCss = """
 .mby-relabel-layout { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
-.mby-relabel-prompt { font-size: var(--prompt-font-size, 22px); font-weight: 700; line-height: 1.4; }
+.mby-relabel-prompt { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 700); line-height: var(--prompt-line-height, 1.4); color: var(--prompt-color, var(--text)); }
 .mby-relabel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mby-relabel-tool-btn { padding: 6px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .mby-relabel-tool-btn:hover { border-color: var(--select); color: var(--select); }
 .mby-relabel-stage-wrap { display: flex; justify-content: center; width: 100%; }
 .mby-relabel-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
 .mby-relabel-img { display: block; max-width: 100%; max-height: var(--image-max-height, 360px); width: auto; height: auto; user-select: none; }
-.mby-mask-box { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
-.mby-mask-solid { background: var(--accent); border: 1.5px solid rgba(255, 255, 255, 0.7); }
-.mby-mask-blur { background: rgba(15, 23, 42, 0.22); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1.5px solid var(--accent); }
+.mby-mask-box { position: absolute; box-sizing: border-box; padding: 0; margin: 0; border-radius: var(--mask-radius, 6px); cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
+.mby-mask-solid { background: var(--mask-solid-color, var(--accent)); border: 1.5px solid rgba(255, 255, 255, 0.7); }
+.mby-mask-blur { background: rgba(15, 23, 42, 0.22); backdrop-filter: blur(var(--mask-blur, 8px)); -webkit-backdrop-filter: blur(var(--mask-blur, 8px)); border: 1.5px solid var(--mask-solid-color, var(--accent)); }
 .mby-mask-pixelate { background-image: repeating-conic-gradient(#334155 0% 25%, #94a3b8 0% 50%); background-size: 8px 8px; border: 1.5px solid #1e293b; }
 .mby-mask-whiteout { background: #ffffff; border: 1.5px solid var(--border); }
 .mby-mask-box.active { box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 2px var(--select); z-index: 2; }
 .mby-mask-box.revealed, .mby-mask-box.correct { background: rgba(25, 135, 84, 0.14); background-image: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 2px solid var(--ok); }
 .mby-mask-box.wrong { background: rgba(220, 53, 69, 0.16); background-image: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 2px solid var(--bad); }
-.mby-mask-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: rgba(15, 23, 42, 0.86); color: #ffffff; font-size: 11px; font-weight: 800; line-height: 1; pointer-events: none; max-width: 100%; overflow: hidden; }
+.mby-mask-badge { display: inline-flex; align-items: center; justify-content: center; min-width: var(--mask-badge-size, 18px); height: var(--mask-badge-size, 18px); padding: 0 5px; border-radius: 999px; background: rgba(15, 23, 42, 0.86); color: #ffffff; font-size: 11px; font-weight: 800; line-height: 1; pointer-events: none; max-width: 100%; overflow: hidden; }
 .mby-mask-box.revealed .mby-mask-badge, .mby-mask-box.correct .mby-mask-badge { background: var(--ok); }
 .mby-mask-box.wrong .mby-mask-badge { background: var(--bad); }
 .mby-relabel-assignments { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
@@ -862,7 +863,7 @@ internal static class QuestionSpecsSet2
 .mby-relabel-assign-row.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
 .mby-relabel-assign-row.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
 .mby-relabel-bank { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
-.mby-relabel-bank-chip { padding: 6px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.mby-relabel-bank-chip { padding: 6px 12px; border-radius: var(--relabel-chip-radius, 999px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mby-relabel-bank-chip:hover { border-color: var(--select); }
 .mby-relabel-bank-chip.used { opacity: 0.45; border-style: dashed; }
 .mby-relabel-recall-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
