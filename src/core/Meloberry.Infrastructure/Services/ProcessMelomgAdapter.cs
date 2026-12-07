@@ -112,6 +112,56 @@ public sealed class ProcessMelomgAdapter(
             }
         }
 
+        PdfVocabDto? vocab = null;
+        if (TryGetProp(data, "vocab", out var vocabEl) && vocabEl.ValueKind == JsonValueKind.Object)
+        {
+            var prefixes = new List<string>();
+            if (TryGetProp(vocabEl, "prefixes", out var prefsEl) && prefsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var p in prefsEl.EnumerateArray())
+                    if (p.ValueKind == JsonValueKind.String && p.GetString() is { } ps)
+                        prefixes.Add(ps);
+            }
+            vocab = new PdfVocabDto(
+                Primary: GetString(vocabEl, "primary"),
+                Prefixes: prefixes,
+                Style: GetString(vocabEl, "style") ?? "none",
+                Numbered: GetInt(vocabEl, "numbered"),
+                Unnumbered: GetInt(vocabEl, "unnumbered"));
+        }
+
+        List<PdfAnomalyDto>? anomalies = null;
+        if (TryGetProp(data, "anomalies", out var anomEl) && anomEl.ValueKind == JsonValueKind.Array)
+        {
+            anomalies = [];
+            foreach (var a in anomEl.EnumerateArray())
+            {
+                var susp = new List<int>();
+                if (TryGetProp(a, "suspectPages", out var spEl) && spEl.ValueKind == JsonValueKind.Array)
+                    foreach (var n in spEl.EnumerateArray())
+                        if (n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out int pn)) susp.Add(pn);
+                var fids = new List<string>();
+                if (TryGetProp(a, "figureIds", out var fiEl) && fiEl.ValueKind == JsonValueKind.Array)
+                    foreach (var s in fiEl.EnumerateArray())
+                        if (s.ValueKind == JsonValueKind.String && s.GetString() is { } fs) fids.Add(fs);
+                anomalies.Add(new PdfAnomalyDto(
+                    Code: GetString(a, "code") ?? string.Empty,
+                    Severity: GetString(a, "severity") ?? "warning",
+                    Message: GetString(a, "message") ?? string.Empty,
+                    ExpectedNumber: GetString(a, "expectedNumber"),
+                    SuspectPages: susp.Count > 0 ? susp : null,
+                    FigureIds: fids.Count > 0 ? fids : null));
+            }
+        }
+
+        List<int>? suspectPages = null;
+        if (TryGetProp(data, "suspectPages", out var suspPagesEl) && suspPagesEl.ValueKind == JsonValueKind.Array)
+        {
+            suspectPages = [];
+            foreach (var n in suspPagesEl.EnumerateArray())
+                if (n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out int pn)) suspectPages.Add(pn);
+        }
+
         return new PdfDocumentSummaryDto(
             DocumentId: GetString(data, "id") ?? string.Empty,
             Title: GetString(data, "title") ?? Path.GetFileNameWithoutExtension(pdfPath),
@@ -122,7 +172,10 @@ public sealed class ProcessMelomgAdapter(
             ModelName: GetString(data, "modelName") ?? "builtin",
             ConfidenceThreshold: GetDouble(data, "confidenceThreshold"),
             InferenceEngine: GetString(data, "inferenceEngine") ?? "managed-fallback",
-            Figures: figures);
+            Figures: figures,
+            Vocab: vocab,
+            Anomalies: anomalies,
+            SuspectPages: suspectPages);
     }
 
     public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
@@ -168,6 +221,7 @@ public sealed class ProcessMelomgAdapter(
         args.Add(request.PaddingPx.ToString(CultureInfo.InvariantCulture));
 
         if (request.IncludeCaption) args.Add("--include-caption");
+        if (request.DetectLabelsMetadataOnly) args.Add("--detect-labels");
         if (request.ObfuscateAllLabels) args.Add("--mask-all");
         if (!string.IsNullOrWhiteSpace(request.ObfuscateLabelPatterns))
         {
@@ -210,10 +264,24 @@ public sealed class ProcessMelomgAdapter(
                 {
                     foreach (var m in masksEl.EnumerateArray())
                     {
-                        double nx = Clamp01(GetDouble(m, "pixelX") / pxW);
-                        double ny = Clamp01(GetDouble(m, "pixelY") / pxH);
-                        double nw = Clamp01(Math.Min(1.0 - nx, GetDouble(m, "pixelWidth") / pxW));
-                        double nh = Clamp01(Math.Min(1.0 - ny, GetDouble(m, "pixelHeight") / pxH));
+                        double nx = GetDouble(m, "normX");
+                        double ny = GetDouble(m, "normY");
+                        double nw = GetDouble(m, "normWidth");
+                        double nh = GetDouble(m, "normHeight");
+                        if (nw <= 0 || nh <= 0)
+                        {
+                            nx = Clamp01(GetDouble(m, "pixelX") / pxW);
+                            ny = Clamp01(GetDouble(m, "pixelY") / pxH);
+                            nw = Clamp01(Math.Min(1.0 - nx, GetDouble(m, "pixelWidth") / pxW));
+                            nh = Clamp01(Math.Min(1.0 - ny, GetDouble(m, "pixelHeight") / pxH));
+                        }
+                        else
+                        {
+                            nx = Clamp01(nx);
+                            ny = Clamp01(ny);
+                            nw = Clamp01(Math.Min(1.0 - nx, nw));
+                            nh = Clamp01(Math.Min(1.0 - ny, nh));
+                        }
                         masks.Add(new NormalizedMaskBoxDto(
                             Index: GetInt(m, "index"),
                             X: nx,
@@ -265,8 +333,14 @@ public sealed class ProcessMelomgAdapter(
         }
     }
 
+    public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
+        string figureId,
+        CancellationToken ct = default) =>
+        AutoMaskFigureAsync(figureId, paddingPx: 6, ct);
+
     public async Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
         string figureId,
+        int paddingPx,
         CancellationToken ct = default)
     {
         var exe = ResolveExecutablePath();
@@ -280,12 +354,28 @@ public sealed class ProcessMelomgAdapter(
 
         var fig = getExec.Value;
         double fx = 0, fy = 0, fw = 0, fh = 0;
-        if (TryGetProp(fig, "boundingBox", out var fbox) && fbox.ValueKind == JsonValueKind.Object)
+        if ((TryGetProp(fig, "boundingBoxPts", out var fbox) || TryGetProp(fig, "boundingBox", out fbox)) &&
+            fbox.ValueKind == JsonValueKind.Object)
         {
             fx = GetDouble(fbox, "x");
             fy = GetDouble(fbox, "y");
             fw = GetDouble(fbox, "width");
             fh = GetDouble(fbox, "height");
+        }
+
+        double pageW = GetDouble(fig, "pageWidthPts");
+        double pageH = GetDouble(fig, "pageHeightPts");
+        if (paddingPx > 0 && fw > 0 && fh > 0)
+        {
+            double padPts = paddingPx * (72.0 / 150.0);
+            double left = Math.Max(0, fx - padPts);
+            double top = Math.Max(0, fy - padPts);
+            double right = pageW > 0 ? Math.Min(pageW, fx + fw + padPts) : fx + fw + padPts;
+            double bottom = pageH > 0 ? Math.Min(pageH, fy + fh + padPts) : fy + fh + padPts;
+            fx = left;
+            fy = top;
+            fw = Math.Max(1.0, right - left);
+            fh = Math.Max(1.0, bottom - top);
         }
 
         var masks = new List<NormalizedMaskBoxDto>();
@@ -356,6 +446,60 @@ public sealed class ProcessMelomgAdapter(
             PrunedRegistryEntries: GetInt(data, "prunedRegistryEntries"),
             FreedBytes: GetLong(data, "freedBytes"),
             CacheDirectory: GetString(data, "cacheDirectory") ?? string.Empty);
+    }
+
+    public async Task<Result<PdfExtractedTextDto>> ExtractTextAsync(
+        string target,
+        string? pages = null,
+        string format = "markdown",
+        bool includeCaptions = false,
+        CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var args = new List<string> { "text", target, "--format", string.IsNullOrWhiteSpace(format) ? "markdown" : format.Trim() };
+        if (!string.IsNullOrWhiteSpace(pages))
+        {
+            args.Add("--pages");
+            args.Add(pages.Trim());
+        }
+        if (includeCaptions) args.Add("--include-captions");
+
+        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var data = exec.Value;
+        List<PdfTextBlockDto>? blocks = null;
+        if (TryGetProp(data, "blocks", out var blocksEl) && blocksEl.ValueKind == JsonValueKind.Array)
+        {
+            blocks = [];
+            foreach (var b in blocksEl.EnumerateArray())
+            {
+                int? headingLevel = TryGetProp(b, "headingLevel", out var hlEl) && hlEl.ValueKind == JsonValueKind.Number && hlEl.TryGetInt32(out int hl) ? hl : null;
+                blocks.Add(new PdfTextBlockDto(
+                    Index: GetInt(b, "index"),
+                    PageNumber: GetInt(b, "pageNumber"),
+                    Kind: GetString(b, "kind") ?? "paragraph",
+                    HeadingLevel: headingLevel,
+                    Text: GetString(b, "text") ?? string.Empty,
+                    FontSize: GetDouble(b, "fontSize"),
+                    IsBold: GetBool(b, "isBold"),
+                    IsItalic: GetBool(b, "isItalic")));
+            }
+        }
+
+        return new PdfExtractedTextDto(
+            DocumentId: GetString(data, "documentId"),
+            SourcePdfPath: GetString(data, "sourcePdfPath") ?? target,
+            PageCount: GetInt(data, "pageCount"),
+            Format: GetString(data, "format") ?? format,
+            BlockCount: GetInt(data, "blockCount"),
+            HeadingCount: GetInt(data, "headingCount"),
+            ParagraphCount: GetInt(data, "paragraphCount"),
+            FromCache: GetBool(data, "fromCache"),
+            Markdown: GetString(data, "markdown"),
+            Blocks: blocks);
     }
 
     public static string? ResolveExecutablePath(
@@ -460,12 +604,42 @@ public sealed class ProcessMelomgAdapter(
             catch { }
         }
 
-        var rawEnvelope = !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
+        return ParseMelomgEnvelope(stdout, stderr, process.ExitCode);
+    }
+
+    public static Result<JsonElement> ParseMelomgEnvelope(string stdout, string stderr, int exitCode)
+    {
+        static string? ExtractEnvelopeLine(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var trimmed = raw.Trim();
+            if (!trimmed.Contains('\n')) return trimmed;
+
+            var lines = trimmed.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                var line = lines[i];
+                if (!line.StartsWith('{')) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        (TryGetProp(doc.RootElement, "success", out _) || TryGetProp(doc.RootElement, "error", out _)))
+                    {
+                        return line;
+                    }
+                }
+                catch { }
+            }
+            return trimmed;
+        }
+
+        var rawEnvelope = ExtractEnvelopeLine(stdout) ?? ExtractEnvelopeLine(stderr);
         if (string.IsNullOrWhiteSpace(rawEnvelope))
         {
             return new Error(
                 "Melomg.EmptyOutput",
-                $"melomg exited with code {process.ExitCode} and produced no JSON output.",
+                $"melomg exited with code {exitCode} and produced no JSON output.",
                 ErrorType.Failure);
         }
 
@@ -480,7 +654,7 @@ public sealed class ProcessMelomgAdapter(
             if (TryGetProp(root, "error", out var errEl) && errEl.ValueKind == JsonValueKind.Object)
             {
                 var code = GetString(errEl, "code") ?? "Melomg.Error";
-                var desc = GetString(errEl, "description") ?? $"melomg exited with code {process.ExitCode}.";
+                var desc = GetString(errEl, "description") ?? $"melomg exited with code {exitCode}.";
                 var rawType = GetString(errEl, "type") ?? string.Empty;
                 var errType = rawType.ToLowerInvariant() switch
                 {
@@ -492,7 +666,7 @@ public sealed class ProcessMelomgAdapter(
                 return new Error(code, desc, errType, GetString(errEl, "path"), GetString(errEl, "hint"));
             }
 
-            return new Error("Melomg.UnexpectedResponse", $"Unexpected JSON envelope from melomg (exit {process.ExitCode}).", ErrorType.Failure);
+            return new Error("Melomg.UnexpectedResponse", $"Unexpected JSON envelope from melomg (exit {exitCode}).", ErrorType.Failure);
         }
         catch (JsonException ex)
         {

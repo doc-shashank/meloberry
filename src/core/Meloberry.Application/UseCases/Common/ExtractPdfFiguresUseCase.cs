@@ -26,7 +26,8 @@ public sealed record ExtractPdfFiguresCommand(
     bool IncludeMetadata = false,
     bool RetainDatabase = false,
     bool Offline = false,
-    Action<PdfProgressDto>? OnProgress = null);
+    Action<PdfProgressDto>? OnProgress = null,
+    bool DetectLabelsMetadataOnly = false);
 
 public sealed record ExtractedPdfFigureArtifact(
     string FigureId,
@@ -120,7 +121,8 @@ public sealed class ExtractPdfFiguresHandler(
                 IncludeMetadata: command.IncludeMetadata,
                 RetainDatabase: command.RetainDatabase,
                 Offline: command.Offline,
-                ConfidenceThreshold: command.ConfidenceThreshold),
+                ConfidenceThreshold: command.ConfidenceThreshold,
+                DetectLabelsMetadataOnly: command.DetectLabelsMetadataOnly),
             command.OnProgress,
             cancellationToken);
 
@@ -136,10 +138,14 @@ public sealed class ExtractPdfFiguresHandler(
                 changedAssets.Add(relImg);
 
             var masksPath = Path.ChangeExtension(fig.ImagePath, ".masks.json");
+            var metaPath = Path.ChangeExtension(fig.ImagePath, ".meta.json");
+            string? resolvedSidecar = (!string.IsNullOrWhiteSpace(masksPath) && File.Exists(masksPath))
+                ? masksPath
+                : ((!string.IsNullOrWhiteSpace(metaPath) && File.Exists(metaPath)) ? metaPath : null);
             string? relMasks = null;
-            if (!string.IsNullOrWhiteSpace(masksPath) && File.Exists(masksPath))
+            if (resolvedSidecar is not null)
             {
-                relMasks = hasWorkspace ? ToWorkspaceRelativeIfInside(fullWorkspace, masksPath) : null;
+                relMasks = hasWorkspace ? ToWorkspaceRelativeIfInside(fullWorkspace, resolvedSidecar) : null;
                 if (!string.IsNullOrWhiteSpace(relMasks))
                     changedAssets.Add(relMasks);
             }

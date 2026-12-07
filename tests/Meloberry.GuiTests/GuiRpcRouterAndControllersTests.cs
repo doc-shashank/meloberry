@@ -1361,6 +1361,35 @@ public sealed class GuiRpcRouterAndControllersTests
         Assert.DoesNotContain("-o", argsConf);
     }
 
+    [Fact]
+    public void ProcessMelomgAdapter_ParseMelomgEnvelope_RecoversErrorAfterProgressNdjsonOnStderr()
+    {
+        string stderr =
+            "{\"type\":\"progress\",\"stage\":\"parse\",\"current\":null,\"total\":null,\"percent\":5,\"message\":\"Analyzing...\"}\n" +
+            "{\"success\":false,\"error\":{\"code\":\"File.NotFound\",\"description\":\"Input PDF was not found.\",\"type\":\"NotFound\"}}";
+
+        var res = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
+        Assert.False(res.IsSuccess);
+        Assert.Equal("File.NotFound", res.Error!.Code);
+        Assert.Equal(ErrorType.NotFound, res.Error.Type);
+    }
+
+    [Fact]
+    public void ProcessMelomgAdapter_ParseMelomgEnvelope_RecoversErrorAfterProgressNdjsonLines()
+    {
+        string stderr = """
+            {"type":"progress","stage":"parse","current":null,"total":null,"percent":5,"message":"Analyzing..."}
+            {"type":"progress","stage":"infer","current":1,"total":3,"percent":42,"message":"Processed page 1/3..."}
+            {"success":false,"error":{"code":"Figure.NotFound","description":"No figure matched number '9.9'.","type":"NotFound","hint":"Available: 1.1"}}
+            """;
+
+        var parsed = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
+        Assert.False(parsed.IsSuccess);
+        Assert.Equal("Figure.NotFound", parsed.Error!.Code);
+        Assert.Equal(ErrorType.NotFound, parsed.Error.Type);
+        Assert.Contains("9.9", parsed.Error.Description);
+    }
+
     private sealed class FakeAgentBridgeWriter(string? cliPath) : IWorkspaceAgentBridgeWriter
     {
         public string? ResolveCliExecutablePath() => cliPath;
