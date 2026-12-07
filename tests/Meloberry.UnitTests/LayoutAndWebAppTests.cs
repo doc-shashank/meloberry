@@ -967,4 +967,57 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("cv-empty-placeholder", res.Value.Html);
         Assert.Contains("+ Starter", res.Value.Html);
     }
+
+    [Fact]
+    public async Task WebAppGenerator_PreservesTier2ArticleOverrides_And_PrunesEmptyNestedAssetSubdirs()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+        var srcDir = _fx.SubDir("nested_src");
+        var pngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=");
+        await File.WriteAllBytesAsync(Path.Combine(srcDir, "fig1.png"), pngBytes);
+
+        var appliedRes = await apply.HandleAsync(new ApplySpecCommand(
+            null,
+            null,
+            "---\ntitle: Tier2 Article Override\n---\n\n![Figure](fig1.png)\n",
+            WorkingDirectory: _fx.WorkDir,
+            AssetBaseDirectoryOverride: srcDir));
+        Assert.True(appliedRes.IsSuccess, appliedRes.Error?.Description);
+        var applied = appliedRes.Value;
+
+        var sessionCtx = await repo.FindSessionAsync(applied.TargetId);
+        Assert.NotNull(sessionCtx);
+        var artComp = sessionCtx!.Session.Components[0];
+        Assert.True(artComp.SetLayoutOverride("hotspotPinSizePx", "34").IsSuccess);
+
+        // Also seed a nested assets/ch1/fig_nested.png inside the workspace storage to verify nested subpath preservation
+        var nestedStorageDir = Path.Combine(sessionCtx.StorageDirectory, "assets", "ch1");
+        Directory.CreateDirectory(nestedStorageDir);
+        await File.WriteAllBytesAsync(Path.Combine(nestedStorageDir, "fig_nested.png"), pngBytes);
+        Assert.True(artComp.AddImageBlock("ArtComp_nested_1", "assets/ch1/fig_nested.png", caption: "Nested", alt: "Nested").IsSuccess);
+
+        await repo.SaveSessionAsync(sessionCtx.Session);
+
+        var outWeb = Path.Combine(_fx.TempRoot, "web_tier2_art");
+        var buildRes1 = await build.HandleAsync(new BuildWebAppCommand(applied.TargetId, outWeb, StaticVerifyOnly: true));
+        Assert.True(buildRes1.IsSuccess, buildRes1.Error?.Description);
+
+        var appJs = await File.ReadAllTextAsync(Path.Combine(outWeb, "app.js"));
+        Assert.Contains("\"hotspotPinSizePx\":\"34\"", appJs);
+        Assert.True(File.Exists(Path.Combine(outWeb, "assets", "ch1", "fig_nested.png")));
+
+        // Seed an unreferenced nested folder and verify rebuild removes empty nested asset subdirectories
+        var staleSubdir = Path.Combine(outWeb, "assets", "stale_dir");
+        Directory.CreateDirectory(staleSubdir);
+        await File.WriteAllBytesAsync(Path.Combine(staleSubdir, "old.png"), pngBytes);
+
+        var buildRes2 = await build.HandleAsync(new BuildWebAppCommand(applied.TargetId, outWeb, StaticVerifyOnly: true));
+        Assert.True(buildRes2.IsSuccess, buildRes2.Error?.Description);
+        Assert.False(Directory.Exists(staleSubdir));
+    }
 }

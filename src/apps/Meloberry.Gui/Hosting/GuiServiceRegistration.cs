@@ -15,6 +15,7 @@ public sealed class GuiHostOptions
     public bool BorderlessChrome { get; set; }
     public string? WebAssetsDirectory { get; set; }
     public string? MelomgExecutablePath { get; set; }
+    public int? CdpPort { get; set; }
 }
 
 public static class GuiServiceRegistration

@@ -17,7 +17,8 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirect
 
     public async Task<Result<IReadOnlyList<SessionAnalysisReport>>> LoadReportsAsync(string webAppOrReportPath, CancellationToken cancellationToken = default)
     {
-        var fullPath = Path.GetFullPath(webAppOrReportPath.Trim());
+        var fullPath = workingDirectoryProvider?.NormalizeDirectoryPath(webAppOrReportPath.Trim())
+            ?? Path.GetFullPath(webAppOrReportPath.Trim());
         if (File.Exists(fullPath))
         {
             var single = await DeserializeReportFileAsync(fullPath, cancellationToken);
@@ -77,7 +78,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirect
     {
         var fullRoot = string.IsNullOrWhiteSpace(directory)
             ? workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory()
-            : Path.GetFullPath(directory.Trim());
+            : (workingDirectoryProvider?.NormalizeDirectoryPath(directory.Trim()) ?? Path.GetFullPath(directory.Trim()));
 
         if (!Directory.Exists(fullRoot))
         {

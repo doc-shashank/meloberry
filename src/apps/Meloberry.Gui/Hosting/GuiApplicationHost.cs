@@ -16,14 +16,15 @@ public static class GuiApplicationHost
         var parsed = ParseArgs(args);
 
         var mutexName = BuildSingleInstanceMutexName(parsed.AppDataDirectory);
+        var windowClassName = BuildWindowClassName(parsed.AppDataDirectory);
         using var singleInstanceMutex = new Mutex(initiallyOwned: true, name: mutexName, out bool createdNew);
         if (!createdNew)
         {
-            Win32Window.TryFocusExistingAndHandoffWorkspace(parsed.WorkspaceDirectory);
+            Win32Window.TryFocusExistingAndHandoffWorkspace(parsed.WorkspaceDirectory, windowClassName);
             return 0;
         }
 
-        using var window = new Win32Window("Meloberry", 1280, 820, parsed.BorderlessChrome);
+        using var window = new Win32Window("Meloberry", 1280, 820, parsed.BorderlessChrome, windowClassName);
         SynchronizationContext.SetSynchronizationContext(window.SyncContext);
 
         var services = new ServiceCollection();
@@ -32,13 +33,15 @@ public static class GuiApplicationHost
             opts.AppDataDirectory = parsed.AppDataDirectory;
             opts.InitialWorkspaceDirectory = parsed.WorkspaceDirectory;
             opts.BorderlessChrome = parsed.BorderlessChrome;
+            opts.CdpPort = parsed.CdpPort;
         });
 
         services.AddSingleton<IShellWindowBridge>(window);
         services.AddSingleton<WebViewHost>(sp => new WebViewHost(
             sp.GetRequiredService<IStoragePathProvider>(),
             webAssetsDirectory: sp.GetRequiredService<GuiHostOptions>().WebAssetsDirectory,
-            uiSyncContext: window.SyncContext));
+            uiSyncContext: window.SyncContext,
+            cdpPort: sp.GetRequiredService<GuiHostOptions>().CdpPort));
         services.AddSingleton<IWebMessageTransport>(sp => sp.GetRequiredService<WebViewHost>());
         services.AddSingleton<IAssetPreviewHost>(sp => sp.GetRequiredService<WebViewHost>());
 
@@ -50,6 +53,10 @@ public static class GuiApplicationHost
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
+
+            var bootDir = parsed.WorkspaceDirectory ?? workingDirectoryProvider.GetCurrentDirectory();
+            if (!string.IsNullOrWhiteSpace(bootDir) && Directory.Exists(bootDir))
+                GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, bootDir);
 
             window.Resized += (width, height) => webViewHost.Resize(width, height, window.GetWebViewInset());
             window.MaximizedStateChanged += maximized => webViewHost.PostEvent("shell.window.stateChanged", new { maximized });
@@ -148,6 +155,16 @@ public static class GuiApplicationHost
         }
     }
 
+    public static string BuildWindowClassName(string? appDataDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(appDataDirectory))
+            return Win32Window.WindowClassName;
+
+        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDataDirectory.Trim())).ToUpperInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..8];
+        return $"{Win32Window.WindowClassName}_{hash}";
+    }
+
     private static string BuildSingleInstanceMutexName(string? appDataDirectory)
     {
         if (string.IsNullOrWhiteSpace(appDataDirectory))
@@ -202,18 +219,22 @@ public static class GuiApplicationHost
         catch { }
     }
 
-    private sealed record ParsedGuiArgs(
+    internal sealed record ParsedGuiArgs(
         string? AppDataDirectory,
         string? WorkspaceDirectory,
         bool BorderlessChrome,
-        string? SmokeReportPath);
+        string? SmokeReportPath,
+        int? CdpPort = null);
 
-    private static ParsedGuiArgs ParseArgs(string[] args)
+    public static int? TryParseCdpPort(string[] args) => ParseArgs(args).CdpPort;
+
+    internal static ParsedGuiArgs ParseArgs(string[] args)
     {
         string? appData = null;
         string? workspace = null;
         bool borderless = true;
         string? smokeReport = null;
+        int? cdpPort = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -250,8 +271,18 @@ public static class GuiApplicationHost
             {
                 smokeReport = token["--smoke-report=".Length..];
             }
+            else if (token.Equals("--cdp-port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                if (int.TryParse(args[++i], out var port) && port is >= 1 and <= 65535)
+                    cdpPort = port;
+            }
+            else if (token.StartsWith("--cdp-port=", StringComparison.OrdinalIgnoreCase))
+            {
+                if (int.TryParse(token["--cdp-port=".Length..], out var port) && port is >= 1 and <= 65535)
+                    cdpPort = port;
+            }
         }
 
-        return new ParsedGuiArgs(appData, workspace, borderless, smokeReport);
+        return new ParsedGuiArgs(appData, workspace, borderless, smokeReport, cdpPort);
     }
 }

@@ -42,11 +42,7 @@ public abstract class Question : IIndexedEntity
     public string? RefKey { get; private set; }
     public string? PayloadJson { get; protected set; }
     public IReadOnlyDictionary<string, string> LayoutOverrides => _layoutOverrides;
-    public string LayoutTargetKey => Type switch
-    {
-        QuestionType.Flashcard => "flashcard",
-        _ => "mcq"
-    };
+    public string LayoutTargetKey => ToWireString(Type);
 
     public static string ToWireString(QuestionType type) => type switch
     {

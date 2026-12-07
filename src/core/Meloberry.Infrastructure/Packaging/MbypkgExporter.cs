@@ -40,7 +40,7 @@ public sealed class MbypkgExporter(
             WorkspaceAssetCollector.CollectQuizAssets(quiz), outputPath, targetPlatform, includeLayouts, cancellationToken);
 
     public async Task<Result<PackageImportResult>> ImportPackageAsync(
-        string packagePath, string destinationDirectory, CancellationToken cancellationToken = default)
+        string packagePath, string destinationDirectory, bool applyGlobalLayouts = true, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
             return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
@@ -191,7 +191,7 @@ public sealed class MbypkgExporter(
             Directory.Move(stagingDir, targetStorageDir);
             movedToTarget = true;
 
-            if (validatedProfileMap is { Count: > 0 })
+            if (applyGlobalLayouts && validatedProfileMap is { Count: > 0 })
             {
                 var existingProfiles = new Dictionary<string, LayoutProfile>(
                     await layoutRepository.GetAllProfilesAsync(cancellationToken),
@@ -230,14 +230,16 @@ public sealed class MbypkgExporter(
                 return new PackageImportResult(
                     new WorkspaceListItem(importedSession.Id, "session", "session", targetStorageDir, importedSession.Components.Count),
                     targetPlatform,
-                    includedLayout);
+                    includedLayout,
+                    validatedProfileMap);
             }
 
             await workspaceRepository.CreateQuizAsync(importedQuiz!, cancellationToken);
             return new PackageImportResult(
                 new WorkspaceListItem(importedQuiz!.Id, "quiz", importedQuiz.Type.ToString().ToLowerInvariant(), targetStorageDir, importedQuiz.Questions.Count),
                 targetPlatform,
-                includedLayout);
+                includedLayout,
+                validatedProfileMap);
         }
         catch
         {
@@ -366,9 +368,17 @@ public sealed class MbypkgExporter(
                     var layoutDict = layouts.ToDictionary(kv => kv.Key, kv => kv.Value.Values.ToDictionary(x => x.Key, x => x.Value), StringComparer.OrdinalIgnoreCase);
                     await WriteJsonEntryAsync(archive, "layouts.json", layoutDict, cancellationToken);
                 }
+                var srcAssetsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(storageDirectory, "assets")));
+                var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                 foreach (var src in resolvedAssets)
                 {
-                    var entry = archive.CreateEntry($"assets/{Path.GetFileName(src)}", CompressionLevel.Optimal);
+                    var fullSrc = Path.GetFullPath(src);
+                    var relUnderAssets = fullSrc.StartsWith(srcAssetsRoot + Path.DirectorySeparatorChar, pathComparison)
+                        ? Path.GetRelativePath(srcAssetsRoot, fullSrc).Replace('\\', '/')
+                        : Path.GetFileName(fullSrc);
+                    if (!PathConfinement.TryResolveInside(storageDirectory, $"assets/{relUnderAssets}", out _))
+                        continue;
+                    var entry = archive.CreateEntry($"assets/{relUnderAssets}", CompressionLevel.Optimal);
                     await using var entryStream = entry.Open();
                     await using var srcStream = File.OpenRead(src);
                     await srcStream.CopyToAsync(entryStream, cancellationToken);
@@ -392,7 +402,7 @@ public sealed class MbypkgExporter(
 
         var trimmed = outputPath.Trim();
         bool endsWithDirSep = trimmed.EndsWith(Path.DirectorySeparatorChar) || trimmed.EndsWith(Path.AltDirectorySeparatorChar);
-        var full = Path.GetFullPath(trimmed);
+        var full = workingDirectoryProvider?.NormalizeDirectoryPath(trimmed) ?? Path.GetFullPath(trimmed);
         if (endsWithDirSep || Directory.Exists(full))
             return Path.Combine(full, $"{id}.mbypkg");
 

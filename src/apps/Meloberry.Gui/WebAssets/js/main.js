@@ -1150,6 +1150,15 @@ async function boot() {
       }
     }
   }
+  if (initialWorkspaceDir && !initialWatchedDir) {
+    try {
+      const dirRes = await rpc.call("workspace.directory.set", { directory: initialWorkspaceDir });
+      initialWorkspaceDir = dirRes?.directory || initialWorkspaceDir;
+      initialWatchedDir = dirRes?.watchedDirectory || initialWatchedDir;
+    } catch {
+      // Non-fatal: keep hostInfo fallback
+    }
+  }
   let initialDraft = null;
   if (initialWorkspaceDir) {
     try {

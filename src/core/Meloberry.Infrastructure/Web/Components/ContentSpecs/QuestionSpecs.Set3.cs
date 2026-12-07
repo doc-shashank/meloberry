@@ -780,9 +780,10 @@ internal static class QuestionSpecsSet3
       const gradedMetrics = gradedSubs.map(sq => ctx.metricById.get(sq.id));
       const correctCount = gradedMetrics.filter(sm => sm?.isCorrect === true).length;
       const attemptsSum = gradedMetrics.reduce((acc, sm) => acc + (sm?.checkAttempts || 0), 0);
-      const allChecked = gradedMetrics.length > 0 && gradedMetrics.every(sm => (sm?.checkAttempts || 0) > 0);
+      const allChecked = gradedMetrics.length > 0 && gradedMetrics.every(sm => sm && sm.isCorrect !== null);
       const allCorrect = allChecked && gradedMetrics.every(sm => sm?.isCorrect === true);
       const allFirstTry = allChecked && gradedMetrics.every(sm => sm?.firstTryCorrect === true);
+      const allFlashcardsRated = gradedSubs.length === 0 && subQuestions.length > 0 && subQuestions.every(sq => Boolean(ctx.metricById.get(sq.id)?.flashcardRating));
 
       scoreBadge.textContent = gradedSubs.length > 0
         ? `${correctCount} / ${gradedSubs.length} parts correct`
@@ -796,7 +797,7 @@ internal static class QuestionSpecsSet3
         parentMetric.isCorrect = allChecked ? allCorrect : null;
         parentMetric.firstTryCorrect = allChecked ? allFirstTry : null;
       }
-      if (explanationBox && allChecked) explanationBox.classList.remove('hidden');
+      if (explanationBox && (allChecked || allFlashcardsRated)) explanationBox.classList.remove('hidden');
     }
 
     const partNodeCache = new Map();
@@ -812,7 +813,7 @@ internal static class QuestionSpecsSet3
         const sq = subQuestions[idx];
         const sm = sq ? ctx.metricById.get(sq.id) : null;
         tab.classList.toggle('active', idx === st.activePartIdx);
-        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || sm.flashcardRating)));
+        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || (sm.isCorrect !== false && sm.flashcardRating === 'gotIt'))));
         tab.classList.toggle('wrong', !!(sm && sm.isCorrect === false));
       });
     }

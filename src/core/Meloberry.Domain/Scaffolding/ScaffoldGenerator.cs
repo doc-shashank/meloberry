@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Meloberry.Domain.Common;
 
@@ -43,7 +44,7 @@ public static class ScaffoldGenerator
 
         foreach (var comp in active)
         {
-            var invalidQty = comp.Selections.FirstOrDefault(s => s.Enabled && s.DesiredCount is <= 0);
+            var invalidQty = (comp.Selections ?? []).FirstOrDefault(s => s.Enabled && s.DesiredCount is <= 0);
             if (invalidQty is not null)
                 return new Error("Scaffold.InvalidQty", $"Spec '{invalidQty.Topic}' in '{comp.Title}' has non-positive Qty.", ErrorType.Validation);
         }
@@ -57,6 +58,7 @@ public static class ScaffoldGenerator
         var warnings = new List<string>();
         bool requiresPlaceholderImg = false;
         var componentFileOrder = new List<string>();
+        var usedCompRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < active.Count; i++)
         {
@@ -64,7 +66,7 @@ public static class ScaffoldGenerator
             var compTitle = string.IsNullOrWhiteSpace(comp.Title)
                 ? (comp.Kind == BlueprintComponentKind.Quiz ? $"Quiz {i + 1}" : $"Article {i + 1}")
                 : comp.Title.Trim();
-            var compSlug = Slugify(compTitle, comp.Kind == BlueprintComponentKind.Quiz ? $"quiz_{i + 1}" : $"article_{i + 1}");
+            var compSlug = RefKeyValidator.GenerateSlug(compTitle, comp.Kind == BlueprintComponentKind.Quiz ? $"quiz_{i + 1}" : $"article_{i + 1}", usedCompRefs);
             var fileName = $"{i + 1:D2}_{compSlug}.md";
 
             componentFileOrder.Add(fileName);
@@ -109,7 +111,8 @@ public static class ScaffoldGenerator
     public static Result<GeneratedScaffoldOutput> GenerateJson(
         NormalizedBlueprint blueprint,
         IReadOnlyDictionary<string, string>? loadedMarkdownFiles = null,
-        bool allowPlaceholders = true)
+        bool allowPlaceholders = true,
+        IReadOnlyDictionary<string, JsonNode>? preParsedJsonSpecs = null)
     {
         var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Container, blueprint.Components);
         if (active.Count == 0)
@@ -117,7 +120,7 @@ public static class ScaffoldGenerator
 
         foreach (var comp in active)
         {
-            var missingQty = comp.Selections.FirstOrDefault(s => s.Enabled && s.DesiredCount is <= 0);
+            var missingQty = (comp.Selections ?? []).FirstOrDefault(s => s.Enabled && s.DesiredCount is <= 0);
             if (missingQty is not null)
                 return new Error("Scaffold.InvalidQty", $"Spec '{missingQty.Topic}' in '{comp.Title}' has non-positive Qty.", ErrorType.Validation);
         }
@@ -135,8 +138,8 @@ public static class ScaffoldGenerator
         foreach (var comp in active)
         {
             builtComponents.Add(comp.Kind == BlueprintComponentKind.Article
-                ? BuildArticleObject(comp, null, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings)
-                : BuildQuizObject(comp, null, null, isStandalone: false, mdFiles, allowPlaceholders, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings));
+                ? BuildArticleObject(comp, null, mdFiles, allowPlaceholders, preParsedJsonSpecs, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings)
+                : BuildQuizObject(comp, null, null, isStandalone: false, mdFiles, allowPlaceholders, preParsedJsonSpecs, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings));
         }
 
         object rootPayload = new Dictionary<string, object?>
@@ -364,7 +367,7 @@ public static class ScaffoldGenerator
         var body = topic switch
         {
             "relabel" => "prompt: Identify labels.\nboxes:\n  - label: \"Structure A\"\n    rect: [0.1, 0.1, 0.25, 0.1]",
-            "diagram-explore" => "- Landmark A: Placeholder annotation.",
+            "diagram-explore" => "boxes:\n  - label: \"Landmark A\"\n    rect: [0.1, 0.1, 0.25, 0.15]\n    note: \"Placeholder annotation.\"",
             "mcq" => $"MCQ Placeholder {num}: replace with stem.\n- [x] Correct Option\n- [ ] Distractor Option",
             "spot-error" => $"In [context {num}], the value is [~~wrong~~ -> right].",
             "numeric" => $"Numeric question placeholder {num}.",
@@ -424,6 +427,7 @@ public static class ScaffoldGenerator
         string? standaloneTitle,
         IReadOnlyDictionary<string, string> loadedMarkdownFiles,
         bool allowPlaceholders,
+        IReadOnlyDictionary<string, JsonNode>? preParsedJsonSpecs,
         ref bool requiresImage,
         List<ScaffoldMissingContentItem> missingSpecs,
         List<string> placeholdersUsed,
@@ -434,7 +438,11 @@ public static class ScaffoldGenerator
         var blocks = new List<object>();
         var links = new List<object>();
         var linkIds = new List<string>();
-        var selLookup = comp.Selections.Where(s => s.Enabled).ToDictionary(s => s.Topic, StringComparer.OrdinalIgnoreCase);
+        var selLookup = new Dictionary<string, BlueprintSelection>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in comp.Selections ?? [])
+        {
+            if (s.Enabled) selLookup[s.Topic] = s;
+        }
 
         foreach (var inst in sequence)
         {
@@ -459,6 +467,22 @@ public static class ScaffoldGenerator
             }
             if (!isSatisfied)
                 placeholdersUsed.Add(inst.Id);
+
+            if (isSatisfied && preParsedJsonSpecs is not null && preParsedJsonSpecs.TryGetValue($"{comp.Id}:{inst.Id}", out var preParsedBlock))
+            {
+                CollectReferencedAssetsForPreParsedSpec(inst, resolvedText, preParsedBlock, referencedAssets, ref requiresImage);
+                if (t == "link")
+                {
+                    links.Add(preParsedBlock);
+                    if (preParsedBlock is JsonObject linkObj && linkObj["id"]?.GetValue<string>() is { Length: > 0 } lid)
+                        linkIds.Add(lid);
+                }
+                else
+                {
+                    blocks.Add(preParsedBlock);
+                }
+                continue;
+            }
 
             if (t == "link")
             {
@@ -619,6 +643,7 @@ public static class ScaffoldGenerator
         bool isStandalone,
         IReadOnlyDictionary<string, string> loadedMarkdownFiles,
         bool allowPlaceholders,
+        IReadOnlyDictionary<string, JsonNode>? preParsedJsonSpecs,
         ref bool requiresImage,
         List<ScaffoldMissingContentItem> missingSpecs,
         List<string> placeholdersUsed,
@@ -627,7 +652,11 @@ public static class ScaffoldGenerator
     {
         var sequence = BuildInstanceSequence(comp, warnings);
         var questions = new List<object>();
-        var selLookup = comp.Selections.Where(s => s.Enabled).ToDictionary(s => s.Topic, StringComparer.OrdinalIgnoreCase);
+        var selLookup = new Dictionary<string, BlueprintSelection>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in comp.Selections ?? [])
+        {
+            if (s.Enabled) selLookup[s.Topic] = s;
+        }
 
         foreach (var inst in sequence)
         {
@@ -646,6 +675,13 @@ public static class ScaffoldGenerator
             }
             if (!isSatisfied)
                 placeholdersUsed.Add(inst.Id);
+
+            if (isSatisfied && preParsedJsonSpecs is not null && preParsedJsonSpecs.TryGetValue($"{comp.Id}:{inst.Id}", out var preParsedQuestion))
+            {
+                CollectReferencedAssetsForPreParsedSpec(inst, resolvedText, preParsedQuestion, referencedAssets, ref requiresImage);
+                questions.Add(preParsedQuestion);
+                continue;
+            }
 
             switch (inst.Topic.Trim().ToLowerInvariant())
             {
@@ -934,17 +970,79 @@ public static class ScaffoldGenerator
 
     // Use BlueprintComponentHelpers.ResolveActiveComponents directly.
 
+    private static void CollectReferencedAssetsForPreParsedSpec(
+        BlueprintSpecInstance inst,
+        string? resolvedText,
+        JsonNode preParsedNode,
+        HashSet<string> referencedAssets,
+        ref bool requiresImage)
+    {
+        if (!string.IsNullOrWhiteSpace(inst.Content?.ImagePath))
+        {
+            var img = inst.Content.ImagePath.Trim().Replace('\\', '/');
+            if (img.Equals("assets/placeholder.png", StringComparison.OrdinalIgnoreCase))
+                requiresImage = true;
+            else
+                MarkdownSmartWrapper.TryAddRelativeAsset(img, referencedAssets);
+        }
+
+        if (!string.IsNullOrWhiteSpace(resolvedText))
+            MarkdownSmartWrapper.CollectReferencedAssets(resolvedText, referencedAssets);
+
+        CollectAssetsFromJsonNode(preParsedNode, referencedAssets, ref requiresImage);
+    }
+
+    private static void CollectAssetsFromJsonNode(JsonNode? node, HashSet<string> referencedAssets, ref bool requiresImage)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var kv in obj)
+            {
+                if (kv.Value is JsonValue val && val.TryGetValue<string>(out var str) && !string.IsNullOrWhiteSpace(str))
+                {
+                    if (kv.Key.Equals("imagePath", StringComparison.OrdinalIgnoreCase) ||
+                        kv.Key.Equals("masksPath", StringComparison.OrdinalIgnoreCase) ||
+                        kv.Key.Equals("masks", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var norm = str.Trim().Replace('\\', '/');
+                        if (norm.Equals("assets/placeholder.png", StringComparison.OrdinalIgnoreCase))
+                            requiresImage = true;
+                        else
+                            MarkdownSmartWrapper.TryAddRelativeAsset(norm, referencedAssets);
+                    }
+                    else
+                    {
+                        MarkdownSmartWrapper.CollectReferencedAssets(str, referencedAssets);
+                    }
+                }
+                else
+                {
+                    CollectAssetsFromJsonNode(kv.Value, referencedAssets, ref requiresImage);
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+                CollectAssetsFromJsonNode(item, referencedAssets, ref requiresImage);
+        }
+    }
+
     private static List<BlueprintSpecInstance> BuildInstanceSequence(BlueprintComponent comp, List<string> warnings)
     {
         if (comp.OrderedItems is { Count: > 0 })
         {
-            var enabledSelections = comp.Selections.Where(s => s.Enabled).ToList();
+            var enabledSelections = (comp.Selections ?? []).Where(s => s.Enabled).ToList();
             if (enabledSelections.Count == 0)
                 return comp.OrderedItems.ToList();
 
+            var orderedCountsByTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var inst in comp.OrderedItems)
+                orderedCountsByTopic[inst.Topic] = orderedCountsByTopic.GetValueOrDefault(inst.Topic, 0) + 1;
+
             var desiredByTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var sel in enabledSelections)
-                desiredByTopic[sel.Topic] = Math.Clamp(sel.DesiredCount ?? 1, 1, 50);
+                desiredByTopic[sel.Topic] = Math.Max(1, Math.Max(sel.DesiredCount ?? 1, orderedCountsByTopic.GetValueOrDefault(sel.Topic, 0)));
 
             var retained = new List<BlueprintSpecInstance>();
             var retainedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

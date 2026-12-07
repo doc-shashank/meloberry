@@ -30,7 +30,7 @@ public sealed class WorkspacePdfDiscoveryService(IWorkingDirectoryProvider worki
         {
             targetDir = string.IsNullOrWhiteSpace(directory)
                 ? workingDirectoryProvider.GetCurrentDirectory()
-                : Path.GetFullPath(directory.Trim());
+                : workingDirectoryProvider.NormalizeDirectoryPath(directory.Trim());
         }
         catch
         {

@@ -200,7 +200,7 @@ $outParent = Split-Path -Path $OutputPath -Parent
 if (-not [string]::IsNullOrWhiteSpace($outParent)) {
     New-Item -ItemType Directory -Path $outParent -Force | Out-Null
 }
-Set-Content -Path $OutputPath -Value $sb.ToString() -NoNewline
+Set-Content -Path $OutputPath -Value $sb.ToString() -NoNewline -Encoding UTF8
 Write-Host "[ok] Generated release notes: $OutputPath" -ForegroundColor Green
 
 if ($Archive) {

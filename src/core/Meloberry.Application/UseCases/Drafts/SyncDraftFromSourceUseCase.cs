@@ -50,6 +50,7 @@ public sealed class SyncDraftFromSourceHandler(
         var sessionCtx = await workspaceRepository.FindSessionAsync(target, cancellationToken);
         if (sessionCtx is not null)
         {
+            CopyWorkspaceAssetsIfNeeded(sessionCtx.StorageDirectory, fullWs);
             projected = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, fullWs);
         }
         else
@@ -57,6 +58,7 @@ public sealed class SyncDraftFromSourceHandler(
             var quizCtx = await workspaceRepository.FindQuizContainerAsync(target, cancellationToken);
             if (quizCtx is not null)
             {
+                CopyWorkspaceAssetsIfNeeded(quizCtx.StorageDirectory, fullWs);
                 projected = WorkspaceToDraftProjector.ProjectQuiz(quizCtx.Quiz, fullWs);
             }
         }
@@ -118,9 +120,40 @@ public sealed class SyncDraftFromSourceHandler(
         return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs });
     }
 
+    private static void CopyWorkspaceAssetsIfNeeded(string storageDirectory, string fullWs)
+    {
+        if (string.IsNullOrWhiteSpace(storageDirectory)) return;
+        var normStorage = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storageDirectory));
+        var normTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullWs));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(normStorage, normTarget, comparison)) return;
+
+        var srcAssets = Path.Combine(normStorage, "assets");
+        if (!Directory.Exists(srcAssets)) return;
+
+        var dstAssets = Path.Combine(normTarget, "assets");
+        foreach (var srcFile in Directory.EnumerateFiles(srcAssets, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(srcAssets, srcFile);
+            var dstFile = Path.Combine(dstAssets, rel);
+            var dstDir = Path.GetDirectoryName(dstFile);
+            if (!string.IsNullOrWhiteSpace(dstDir))
+                Directory.CreateDirectory(dstDir);
+            File.Copy(srcFile, dstFile, overwrite: true);
+        }
+    }
+
+    private static bool IsQuizKind(string? kind) =>
+        kind is not null &&
+        (string.Equals(kind, "quiz", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(kind, "mcq", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(kind, "flashcard", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(kind, "mixed", StringComparison.OrdinalIgnoreCase));
+
     private static WorkspaceDraft ProjectSpecToDraft(DeclarativeApplySpec spec, string fullWs)
     {
-        var isQuiz = string.Equals(spec.Kind, "quiz", StringComparison.OrdinalIgnoreCase);
+        var isQuiz = IsQuizKind(spec.Kind) ||
+                     (string.IsNullOrWhiteSpace(spec.Kind) && spec.Questions is { Count: > 0 } && spec.Components is not { Count: > 0 });
         var container = BlueprintContainerKind.Session;
 
         var components = new List<BlueprintComponent>();
@@ -133,7 +166,7 @@ public sealed class SyncDraftFromSourceHandler(
             int a = 0, q = 0;
             foreach (var comp in spec.Components)
             {
-                if (string.Equals(comp.Kind, "quiz", StringComparison.OrdinalIgnoreCase))
+                if (IsQuizKind(comp.Kind) || (comp.Questions is { Count: > 0 } && comp.Blocks is not { Count: > 0 }))
                 {
                     q++;
                     components.Add(ProjectQuizComponent($"q{q}", comp.Title ?? $"Quiz {q}", comp.Questions));

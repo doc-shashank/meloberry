@@ -50,9 +50,14 @@ public sealed class AssetCliCommand : CliCommand
             {
                 case "add":
                 {
+                    if (context.HasFlag("dry-run"))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.UnsupportedOption", "Option '--dry-run' is not supported for 'asset add'.", context.GlobalOptions.Json);
+
                     var dir = context.GetOptionValue("dir");
                     string? wsAddr = null;
                     string? filePath = null;
+                    if (!string.IsNullOrWhiteSpace(dir) && context.PositionalArgs.Count == 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot specify both <wsAddr> and '--dir' on 'asset add'.", context.GlobalOptions.Json);
                     if (!string.IsNullOrWhiteSpace(dir) && context.PositionalArgs.Count == 2)
                     {
                         filePath = context.PositionalArgs[1];
@@ -76,6 +81,8 @@ public sealed class AssetCliCommand : CliCommand
 
                 case "ls":
                 {
+                    if (context.HasFlag("dry-run"))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.UnsupportedOption", "Option '--dry-run' is not supported for 'asset ls'.", context.GlobalOptions.Json);
                     if (context.PositionalArgs.Count != 2)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby asset ls <wsAddr>", context.GlobalOptions.Json);
 

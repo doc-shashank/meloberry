@@ -311,11 +311,14 @@ export function renderOrganizeView(hostEl, options = {}) {
         if (params.op === "add-comp" || params.op === "add-spec" || params.op === "clone-spec") {
           diffNewIds(prevDraft, res.draft);
         }
+        appState.pendingExternalDraft = null;
         setState({ draft: res.draft, lastPulseIds: new Map() }, "draft-mutated");
       }
       if (!disposed) {
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
+        } else if (organizeMode === "canvas" && canvasController?.refresh) {
+          void canvasController.refresh();
         } else {
           paint();
         }
@@ -327,6 +330,8 @@ export function renderOrganizeView(hostEl, options = {}) {
       if (!disposed) {
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
+        } else if (organizeMode === "canvas" && canvasController?.refresh) {
+          void canvasController.refresh();
         } else {
           paint();
         }
@@ -365,7 +370,11 @@ export function renderOrganizeView(hostEl, options = {}) {
       }
       if (!disposed && pendingPaintAfterModal) {
         pendingPaintAfterModal = false;
-        paint();
+        if (organizeMode === "canvas" && canvasController?.refresh) {
+          void canvasController.refresh();
+        } else {
+          paint();
+        }
       }
     });
     closeActiveModal = closeFn || null;
@@ -429,7 +438,8 @@ export function renderOrganizeView(hostEl, options = {}) {
         });
       }
       for (const item of pop.querySelectorAll("[data-pick-topic]")) {
-        item.addEventListener("click", () => {
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
           const def = getTopicDefinition(item.dataset.pickTopic);
           const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
           if (modeGroups.length > 0) {
@@ -504,7 +514,10 @@ export function renderOrganizeView(hostEl, options = {}) {
       `;
 
       pop.querySelector("#addSpecPopClose")?.addEventListener("click", () => pop.classList.add("hidden"));
-      pop.querySelector("#addSpecSubBack")?.addEventListener("click", renderTopicList);
+      pop.querySelector("#addSpecSubBack")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        renderTopicList();
+      });
       for (const qBtn of pop.querySelectorAll("[data-qty]")) {
         qBtn.addEventListener("click", () => {
           addSpecQuantity = Number(qBtn.dataset.qty) || 1;
@@ -814,7 +827,7 @@ export function renderOrganizeView(hostEl, options = {}) {
           getDraft: () => appState.draft,
           mutate,
           onOpenFullEditor: (comp, spec) => {
-            void openSpecContentModal(comp, spec);
+            openModalTracked(comp.id, spec.id);
           },
           onInsertStarter: async (comp, spec) => {
             await ensureSchemaCatalog();
@@ -1032,6 +1045,8 @@ export function renderOrganizeView(hostEl, options = {}) {
   const cleanup = () => {
     disposed = true;
     detachDrag?.();
+    canvasController?.dispose?.();
+    canvasController = null;
     document.removeEventListener("click", onDocClick);
     closePopovers();
     closeActiveModal?.();
@@ -1044,12 +1059,20 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingPaintAfterModal = true;
       return;
     }
+    if (organizeMode === "canvas" && canvasController?.refresh) {
+      void canvasController.refresh();
+      return;
+    }
     paint();
   };
   cleanup.onAssetsExternalUpdate = () => {
     if (disposed) return;
     if (closeActiveModal) {
       pendingPaintAfterModal = true;
+      return;
+    }
+    if (organizeMode === "canvas" && canvasController?.refresh) {
+      void canvasController.refresh();
       return;
     }
     paint();
@@ -1527,7 +1550,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   };
 
   hydrate();
-  modal.classList.remove("hidden");
+  if (!closed) modal.classList.remove("hidden");
   return close;
 }
 
@@ -1546,6 +1569,8 @@ function isSamePath(a, b) {
   return norm(a) === norm(b);
 }
 
+let activeAgentPromptReqId = 0;
+
 export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", onOpenOrganize } = {}) {
   const modal = document.getElementById("agentPromptModal");
   const codeEl = document.getElementById("agentPromptCode");
@@ -1555,7 +1580,11 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
   const btnClose = document.getElementById("btnCloseAgentPromptModal");
   if (!modal || !codeEl) return;
 
-  const closeModal = () => modal.classList.add("hidden");
+  const reqId = ++activeAgentPromptReqId;
+  const closeModal = () => {
+    activeAgentPromptReqId++;
+    modal.classList.add("hidden");
+  };
   codeEl.textContent = "Generating AI agent handoff prompt...";
   modal.classList.remove("hidden");
 
@@ -1586,6 +1615,7 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
       wrapperShim: false,
       plainText: false
     });
+    if (reqId !== activeAgentPromptReqId || modal.classList.contains("hidden")) return;
     const basePrompt = res?.guide || res?.plainText || "No prompt content returned.";
     const pkgNote = sourcePkgPath
       ? `\n\n## Editing Existing .mbypkg Package\n- Source package: \`${sourcePkgPath}\`\n- Re-export & overwrite original package when done:\n  \`mby draft finalize --workspace . --export-target mbypkg --package-out "${sourcePkgPath}" --include-layout --json\`\n`
@@ -1640,6 +1670,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       captureFormValues();
       paint();
     }
+    let autoEnabledPlaceholders = false;
     try {
       const nextReadiness = await rpc.call("draft.readiness", {
         workspacePath: appState.activeWorkspaceDir || undefined
@@ -1648,6 +1679,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       readiness = nextReadiness;
       if (allowPlaceholders === null) {
         allowPlaceholders = (readiness?.missingSpecs ?? 0) > 0;
+        autoEnabledPlaceholders = allowPlaceholders;
       }
       if (manual && readiness) {
         const summary = readiness.isReady
@@ -1663,7 +1695,11 @@ export function renderFinalizeView(hostEl, options = {}) {
     } finally {
       if (!disposed && reqId === readinessReqId) {
         readinessLoading = false;
+        const preservedAllowPlaceholders = allowPlaceholders;
         captureFormValues();
+        if (autoEnabledPlaceholders) {
+          allowPlaceholders = preservedAllowPlaceholders;
+        }
         paint();
       }
     }

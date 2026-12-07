@@ -36,21 +36,34 @@ public sealed class JsonDraftRepository : IDraftRepository
             if (pathToRead is null)
                 return WorkspaceDraft.CreateDefault(normWs);
 
-            try
+            for (int attempt = 0; attempt < 4; attempt++)
             {
-                var raw = (await File.ReadAllTextAsync(pathToRead, cancellationToken)).TrimStart('\uFEFF');
-                if (string.IsNullOrWhiteSpace(raw))
-                    return WorkspaceDraft.CreateDefault(normWs);
+                try
+                {
+                    var raw = (await File.ReadAllTextAsync(pathToRead, cancellationToken)).TrimStart('\uFEFF');
+                    if (string.IsNullOrWhiteSpace(raw))
+                        return WorkspaceDraft.CreateDefault(normWs);
 
-                var snapshot = JsonSerializer.Deserialize<WorkspaceDraftSnapshot>(raw, JsonOptions);
-                return snapshot is null
-                    ? WorkspaceDraft.CreateDefault(normWs)
-                    : WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: normWs);
+                    var snapshot = JsonSerializer.Deserialize<WorkspaceDraftSnapshot>(raw, JsonOptions);
+                    return snapshot is null
+                        ? WorkspaceDraft.CreateDefault(normWs)
+                        : WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: normWs);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (JsonException)
+                {
+                    return WorkspaceDraft.CreateDefault(normWs);
+                }
+                catch (IOException) when (attempt < 3)
+                {
+                    await Task.Delay(25, cancellationToken);
+                }
             }
-            catch
-            {
-                return WorkspaceDraft.CreateDefault(normWs);
-            }
+
+            return WorkspaceDraft.CreateDefault(normWs);
         }
         finally
         {

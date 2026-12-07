@@ -35,6 +35,9 @@ public sealed class ChainTransactionManager(MeloberryStorageOptions options) : I
         _current.Value?.TrackWorkspaceMutation(storageDirectory);
     }
 
+    public void NotifyDirectoryMutating(string directory) =>
+        NotifyOutputDirectoryMutating(directory);
+
     public void BackupFileForRollback(string filePath) =>
         NotifyOutputFileMutating(filePath);
 
@@ -146,11 +149,16 @@ public sealed class ChainTransactionManager(MeloberryStorageOptions options) : I
             }
         }
 
+        var deletedWorkspacePaths = new HashSet<string>(
+            deletedWorkspaces.Select(d => d.FullDirectory),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
         foreach (var ws in mutatedWorkspaces)
         {
             if (!ws.Existed)
             {
-                TryDeleteDirectory(ws.FullDirectory);
+                if (!deletedWorkspacePaths.Contains(ws.FullDirectory))
+                    TryDeleteDirectory(ws.FullDirectory);
                 continue;
             }
 
@@ -165,16 +173,16 @@ public sealed class ChainTransactionManager(MeloberryStorageOptions options) : I
             }
 
             var assetsDir = Path.Combine(ws.FullDirectory, "assets");
-            if (Directory.Exists(assetsDir))
+            if (ws.AssetsDirExisted)
             {
-                foreach (var assetFile in Directory.EnumerateFiles(assetsDir))
-                {
-                    var fileName = Path.GetFileName(assetFile);
-                    if (ws.ExistingAssetNames is null || !ws.ExistingAssetNames.Contains(fileName))
-                        TryDeleteFile(assetFile);
-                }
-                if (!ws.AssetsDirExisted && Directory.GetFileSystemEntries(assetsDir).Length == 0)
-                    TryDeleteDirectory(assetsDir);
+                Directory.CreateDirectory(assetsDir);
+                ClearDirectoryContents(assetsDir);
+                if (!string.IsNullOrWhiteSpace(ws.AssetsBackupDirectory) && Directory.Exists(ws.AssetsBackupDirectory))
+                    CopyDirectoryContents(ws.AssetsBackupDirectory, assetsDir);
+            }
+            else if (Directory.Exists(assetsDir))
+            {
+                TryDeleteDirectory(assetsDir);
             }
         }
 
@@ -292,7 +300,7 @@ public sealed class ChainTransactionManager(MeloberryStorageOptions options) : I
         bool DbExisted,
         string? DbBackupPath,
         bool AssetsDirExisted,
-        HashSet<string>? ExistingAssetNames);
+        string? AssetsBackupDirectory);
     private sealed record TrackedWorkspaceDeletion(string FullDirectory, string? MovedBackupDirectory);
 
     private sealed class ActiveChainTransaction(string txRoot, bool appSettingsExisted, string? appSettingsBackupPath)
@@ -320,7 +328,7 @@ public sealed class ChainTransactionManager(MeloberryStorageOptions options) : I
                 if (!Directory.Exists(fullDir))
                 {
                     _mutatedWorkspaces[fullDir] = new TrackedWorkspaceMutation(
-                        fullDir, Existed: false, DbPath: null, DbExisted: false, DbBackupPath: null, AssetsDirExisted: false, ExistingAssetNames: null);
+                        fullDir, Existed: false, DbPath: null, DbExisted: false, DbBackupPath: null, AssetsDirExisted: false, AssetsBackupDirectory: null);
                     return;
                 }
 
@@ -340,17 +348,17 @@ public sealed class ChainTransactionManager(MeloberryStorageOptions options) : I
 
                 var assetsDir = Path.Combine(fullDir, "assets");
                 bool assetsDirExisted = Directory.Exists(assetsDir);
-                HashSet<string>? existingAssets = null;
+                string? assetsBackupDir = null;
                 if (assetsDirExisted)
                 {
-                    existingAssets = Directory.EnumerateFiles(assetsDir)
-                        .Select(Path.GetFileName)
-                        .Where(n => !string.IsNullOrWhiteSpace(n))
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
+                    var assetsBackupRoot = Path.Combine(TxRoot, "ws_assets");
+                    Directory.CreateDirectory(assetsBackupRoot);
+                    assetsBackupDir = Path.Combine(assetsBackupRoot, _mutatedWorkspaces.Count.ToString());
+                    CopyDirectoryContents(assetsDir, assetsBackupDir);
                 }
 
                 _mutatedWorkspaces[fullDir] = new TrackedWorkspaceMutation(
-                    fullDir, Existed: true, dbPath, dbExisted, dbBackupPath, assetsDirExisted, existingAssets);
+                    fullDir, Existed: true, dbPath, dbExisted, dbBackupPath, assetsDirExisted, assetsBackupDir);
             }
         }
 

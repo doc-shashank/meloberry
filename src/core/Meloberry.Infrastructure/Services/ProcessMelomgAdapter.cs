@@ -59,7 +59,14 @@ public sealed class ProcessMelomgAdapter(
         if (!includeModel) args.Add("--skip-model");
 
         onProgress?.Invoke($"Invoking {Path.GetFileName(exe)} runtime install --provider {normalizedProvider}...");
-        var exec = await RunJsonCommandAsync(exe, args, onProgress, ct);
+        Action<string>? filteredProgress = onProgress is null
+            ? null
+            : line =>
+            {
+                if (!line.TrimStart().StartsWith('{'))
+                    onProgress(line);
+            };
+        var exec = await RunJsonCommandAsync(exe, args, filteredProgress, ct);
         if (!exec.IsSuccess) return exec.Error!;
         onProgress?.Invoke("MELOMG runtime setup completed.");
         return ParseRuntimeStatus(exec.Value);
@@ -417,15 +424,41 @@ public sealed class ProcessMelomgAdapter(
             while (await process.StandardError.ReadLineAsync(ct) is { } line)
             {
                 stderrBuilder.AppendLine(line);
-                if (!string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith('{'))
+                if (!string.IsNullOrWhiteSpace(line))
                     onStderrLine?.Invoke(line);
             }
         }, ct);
 
-        await process.WaitForExitAsync(ct);
-        var stdout = (await stdoutTask).Trim();
-        await stderrTask;
-        var stderr = stderrBuilder.ToString().Trim();
+        string stdout;
+        string stderr;
+        try
+        {
+            await process.WaitForExitAsync(ct);
+            stdout = (await stdoutTask).Trim();
+            await stderrTask;
+            stderr = stderrBuilder.ToString().Trim();
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch { }
+            _ = stdoutTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            _ = stderrTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch { }
+        }
 
         var rawEnvelope = !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
         if (string.IsNullOrWhiteSpace(rawEnvelope))

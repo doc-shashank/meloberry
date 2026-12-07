@@ -311,13 +311,10 @@ public sealed class SessionComponent : IIndexedEntity
 
     private IReadOnlyList<string> GetLayoutTargets() =>
         Kind == ComponentKind.Article
-            ? ["article"]
-            : Quiz?.Type switch
-            {
-                QuizType.Flashcard => ["flashcard"],
-                QuizType.Mixed => ["mcq", "flashcard"],
-                _ => ["mcq"]
-            };
+            ? ["article", .. LayoutBoundsCatalog.ArticleSpecTargets]
+            : Quiz?.Type == QuizType.Flashcard
+                ? ["flashcard"]
+                : LayoutBoundsCatalog.QuizSpecTargets;
 
     void IIndexedEntity.SetIndexInternal(int index)
     {

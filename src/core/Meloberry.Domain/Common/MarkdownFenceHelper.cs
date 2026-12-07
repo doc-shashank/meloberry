@@ -11,6 +11,8 @@ public static class MarkdownFenceHelper
         int count = 0;
         while (count < trimmedStart.Length && trimmedStart[count] == ch) count++;
         if (count < 3) return false;
+        if (ch == '`' && trimmedStart.AsSpan(count).Contains('`'))
+            return false;
         fenceToken = trimmedStart[..count];
         return true;
     }

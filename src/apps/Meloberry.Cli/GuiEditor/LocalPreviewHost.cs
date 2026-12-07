@@ -13,16 +13,18 @@ public sealed class LocalPreviewHost(
         IConsole console,
         bool noWait,
         bool json = false,
+        bool silent = false,
         CancellationToken cancellationToken = default) =>
-        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: false, noWait, json, silent: false, cancellationToken);
+        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: false, noWait, json, silent, cancellationToken);
 
     public Task<int> ServeForLiveAnalysisAsync(
         string directoryPath,
         IConsole console,
         bool noWait,
         bool json,
+        bool silent = false,
         CancellationToken cancellationToken = default) =>
-        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: true, noWait, json, silent: false, cancellationToken);
+        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: true, noWait, json, silent, cancellationToken);
 
     private async Task<int> RunWebAppServerAsync(
         string directoryPath,
@@ -64,8 +66,13 @@ public sealed class LocalPreviewHost(
             return ExitCodes.Success;
         }
 
+        bool captured = false;
         Action<LiveAnalysisCapturedEvent>? onCaptured = exitAfterFirstAnalysis
-            ? evt => WriteCapturedAnalysis(console, evt.Files, jsonOutput)
+            ? evt =>
+            {
+                captured = true;
+                WriteCapturedAnalysis(console, evt.Files, jsonOutput);
+            }
             : null;
 
         var startRes = await localWebHost.StartWebAppPreviewAsync(fullDir, exitAfterFirstAnalysis, onCaptured, cancellationToken);
@@ -75,13 +82,43 @@ public sealed class LocalPreviewHost(
         await using var handle = startRes.Value;
         if (!silent)
         {
-            console.Out.WriteLine(exitAfterFirstAnalysis
-                ? $"Serving Meloberry WebApp at {handle.BaseUrl.AbsoluteUri} — complete the quiz and click 'Finish & Analyze' to capture results (Ctrl+C to cancel)..."
-                : $"Serving Meloberry WebApp at {handle.BaseUrl.AbsoluteUri} — press Ctrl+C to stop.");
-            console.Out.Flush();
+            if (jsonOutput)
+            {
+                if (exitAfterFirstAnalysis)
+                {
+                    console.Error.WriteLine($"Serving Meloberry WebApp at {handle.BaseUrl.AbsoluteUri} — complete the quiz and click 'Finish & Analyze' to capture results (Ctrl+C to cancel)...");
+                    console.Error.Flush();
+                }
+                else
+                {
+                    WriteJsonEnvelope(console, new
+                    {
+                        mode = "preview",
+                        url = handle.BaseUrl.AbsoluteUri,
+                        root = fullDir,
+                        running = true
+                    });
+                }
+            }
+            else
+            {
+                console.Out.WriteLine(exitAfterFirstAnalysis
+                    ? $"Serving Meloberry WebApp at {handle.BaseUrl.AbsoluteUri} — complete the quiz and click 'Finish & Analyze' to capture results (Ctrl+C to cancel)..."
+                    : $"Serving Meloberry WebApp at {handle.BaseUrl.AbsoluteUri} — press Ctrl+C to stop.");
+                console.Out.Flush();
+            }
         }
 
         await handle.Completion;
+        if (exitAfterFirstAnalysis && !captured)
+        {
+            return Meloberry.Domain.Common.Result.Failure(new Meloberry.Domain.Common.Error(
+                "Analysis.Cancelled",
+                "Live analysis was cancelled before results were captured.",
+                Meloberry.Domain.Common.ErrorType.Failure))
+                .ToExitCode(console, jsonOutput);
+        }
+
         return ExitCodes.Success;
     }
 

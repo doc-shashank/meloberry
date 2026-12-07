@@ -17,6 +17,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
     private readonly SynchronizationContext? _uiSyncContext;
     private readonly string _userDataFolder;
     private readonly string _webAssetsDirectory;
+    private readonly int? _cdpPort;
     private readonly object _assetGate = new();
     private readonly ConcurrentDictionary<string, string> _registeredAssetFiles = new(StringComparer.OrdinalIgnoreCase);
     private string? _mappedAssetRoot;
@@ -32,13 +33,15 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
     public WebViewHost(
         IStoragePathProvider storagePathProvider,
         string? webAssetsDirectory = null,
-        SynchronizationContext? uiSyncContext = null)
+        SynchronizationContext? uiSyncContext = null,
+        int? cdpPort = null)
     {
         _uiSyncContext = uiSyncContext ?? SynchronizationContext.Current;
         _userDataFolder = Path.Combine(storagePathProvider.AppDataDirectory, "webview2");
         _webAssetsDirectory = string.IsNullOrWhiteSpace(webAssetsDirectory)
             ? Path.Combine(AppContext.BaseDirectory, "WebAssets")
             : Path.GetFullPath(webAssetsDirectory);
+        _cdpPort = cdpPort is >= 1 and <= 65535 ? cdpPort : null;
     }
 
     public bool IsInitialized => _webView is not null;
@@ -50,9 +53,13 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         Directory.CreateDirectory(_userDataFolder);
         Directory.CreateDirectory(_webAssetsDirectory);
 
+        var envOptions = _cdpPort is > 0
+            ? new CoreWebView2EnvironmentOptions($"--remote-debugging-port={_cdpPort.Value}")
+            : null;
         var environment = await CoreWebView2Environment.CreateAsync(
             browserExecutableFolder: null,
-            userDataFolder: _userDataFolder);
+            userDataFolder: _userDataFolder,
+            options: envOptions);
 
         if (IsDisposed) return;
         _environment = environment;

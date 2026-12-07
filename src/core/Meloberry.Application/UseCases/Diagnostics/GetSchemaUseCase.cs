@@ -1223,11 +1223,19 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
         return seen.Values
             .Select(v => new SchemaLayoutPropertySpec(
                 v.Spec.Name,
-                v.Spec.ValueType == LayoutPropertyType.Integer ? "integer" : "enum",
+                v.Spec.ValueType switch
+                {
+                    LayoutPropertyType.Integer => "integer",
+                    LayoutPropertyType.Boolean => "boolean",
+                    LayoutPropertyType.Color => "color",
+                    _ => "enum"
+                },
                 v.Spec.DefaultValue,
                 v.Spec.MinValue,
                 v.Spec.MaxValue,
-                v.Spec.AllowedValues.Count > 0 ? v.Spec.AllowedValues : null,
+                v.Spec.ValueType == LayoutPropertyType.Boolean
+                    ? ["true", "false"]
+                    : (v.Spec.AllowedValues.Count > 0 ? v.Spec.AllowedValues : null),
                 v.Targets.ToList(),
                 v.Spec.Description))
             .ToList();

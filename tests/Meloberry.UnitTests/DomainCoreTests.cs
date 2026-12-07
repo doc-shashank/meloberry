@@ -352,4 +352,65 @@ public sealed class ReorganizationTests : IDisposable
         Assert.Equal(["blk-inserted", "blk-3", "blk-batch"], artBAfter.ArticleBlocks.Select(b => b.RefKey!).ToArray());
         Assert.Contains(loadedAfterBatch.Components.Single(c => c.RefKey == "quiz-b").Quiz!.Questions, q => q.RefKey == "q-one-clone");
     }
+
+    [Fact]
+    public void CriticalHighRegressions_DomainInvariantsAndScaffolding()
+    {
+        // 1. IndexedListReorderer: null ID returns Reorder.UnknownId without mutating indices
+        var session = StudySession.Create("Session_reorder_test", "C:\\temp\\Session_reorder_test").Value;
+        var c1 = session.AddComponent("Component_1", "article").Value;
+        var c2 = session.AddComponent("Component_2", "article").Value;
+        var nullRes = session.ReorderComponentsExact(["Component_2", null!]);
+        Assert.False(nullRes.IsSuccess);
+        Assert.Equal("Reorder.UnknownId", nullRes.Error!.Code);
+        Assert.Equal(1, c1.Index);
+        Assert.Equal(2, c2.Index);
+
+        // 2. SessionComponent: Tier-2 per-spec overrides accepted on Article & Quiz
+        var artOverride = c1.SetLayoutOverride("hotspotPinSizePx", "30");
+        Assert.True(artOverride.IsSuccess, artOverride.Error?.Description);
+        var quizComp = session.AddComponent("Component_3", "mixed").Value;
+        var quizOverride = quizComp.SetLayoutOverride("bucketColumns", "3");
+        Assert.True(quizOverride.IsSuccess, quizOverride.Error?.Description);
+
+        // 3. Phase3Payloads.ResolveHotspotsFromSidecar: blank sidecar label does not wildcard-match
+        var blankBox = new Meloberry.Domain.Payloads.RelabelBox(0, "", [], 0.1, 0.1, 0.2, 0.2);
+        var matchRes = Meloberry.Domain.Payloads.Phase3PayloadRules.ResolveHotspotsFromSidecar(
+            [blankBox],
+            [new Meloberry.Domain.Payloads.DiagramHotspotAnnotation("Aorta", "Main artery")]);
+        Assert.False(matchRes.IsSuccess);
+        Assert.Equal("DiagramExplore.UnmatchedHotspot", matchRes.Error!.Code);
+
+        // 4. MarkdownSmartWrapper: {{blank}} template is not treated as raw JSON
+        var wrapped = Meloberry.Domain.Scaffolding.MarkdownSmartWrapper.SmartWrapSingleFragment(
+            "fill-blank", null, "{{Mitral}} valve separates LA and LV.", null, null, null, out _);
+        Assert.StartsWith(":::fill-blank", wrapped, StringComparison.Ordinal);
+
+        // 5. Plan 2 Domain regressions: currency math spans, :: colon skip, ! match pairs, backtick fence, legacy selections
+        var pipeCells = Meloberry.Domain.Payloads.Phase1PayloadRules.SplitPipeRow("| Item | Cost $50 | Discount <$100 |");
+        Assert.Equal(3, pipeCells.Count);
+
+        var annotations = Meloberry.Domain.Payloads.Phase3PayloadRules.ParseDiagramHotspotAnnotations("- std::vector: Dynamic array");
+        Assert.True(annotations.IsSuccess, annotations.Error?.Description);
+        Assert.Equal("std::vector", annotations.Value[0].Label);
+
+        var matchPairs = Meloberry.Domain.Payloads.Phase3PayloadRules.ParseMatchLines("- !A :: Negation\n- B :: Value\n! Distractor");
+        Assert.True(matchPairs.IsSuccess, matchPairs.Error?.Description);
+        Assert.Equal(2, matchPairs.Value.Pairs.Count);
+        Assert.Single(matchPairs.Value.Distractors);
+
+        Assert.False(Meloberry.Domain.Common.MarkdownFenceHelper.TryOpenCodeFence("```inline code```", out _));
+        Assert.True(Meloberry.Domain.Common.MarkdownFenceHelper.TryOpenCodeFence("```csharp", out _));
+
+        var legacyComps = Meloberry.Domain.Scaffolding.BlueprintComponentHelpers.BuildFromLegacySelections(
+            Meloberry.Domain.Scaffolding.BlueprintContainerKind.Session,
+            "Module",
+            [
+                new Meloberry.Domain.Scaffolding.BlueprintSelection("text", true, 1),
+                new Meloberry.Domain.Scaffolding.BlueprintSelection("mcq", true, 2)
+            ]);
+        Assert.Equal(2, legacyComps.Count);
+        Assert.Equal(Meloberry.Domain.Scaffolding.BlueprintComponentKind.Article, legacyComps[0].Kind);
+        Assert.Equal(Meloberry.Domain.Scaffolding.BlueprintComponentKind.Quiz, legacyComps[1].Kind);
+    }
 }

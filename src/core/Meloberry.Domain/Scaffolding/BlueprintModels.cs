@@ -114,13 +114,14 @@ public static class BlueprintComponentHelpers
         if (selections is not { Count: > 0 })
             return [];
 
-        return
-        [
-            new BlueprintComponent(
-                "a1",
-                BlueprintComponentKind.Article,
-                fallbackTitle,
-                selections)
-        ];
+        var articleSelections = selections.Where(s => !Meloberry.Domain.Common.ContentTopicCatalog.IsQuizTopic(s.Topic)).ToList();
+        var quizSelections = selections.Where(s => Meloberry.Domain.Common.ContentTopicCatalog.IsQuizTopic(s.Topic)).ToList();
+
+        var result = new List<BlueprintComponent>(2);
+        if (articleSelections.Count > 0)
+            result.Add(new BlueprintComponent("a1", BlueprintComponentKind.Article, fallbackTitle, articleSelections));
+        if (quizSelections.Count > 0)
+            result.Add(new BlueprintComponent("q1", BlueprintComponentKind.Quiz, articleSelections.Count > 0 ? $"{fallbackTitle} Quiz" : fallbackTitle, quizSelections));
+        return result;
     }
 }

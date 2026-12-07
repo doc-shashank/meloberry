@@ -160,7 +160,7 @@ public sealed partial class SlidingWebAppGenerator(
     }
 
     private static SlideRenderModel BuildArticleSlide(SessionComponent comp, IReadOnlyDictionary<string, LayoutProfile> layouts) =>
-        new(comp.Id, "article", MergeProfile(layouts, "article", comp.LayoutOverrides, null), null, null,
+        new(comp.Id, "article", MergeArticleComponentOverrides(layouts, comp.LayoutOverrides), null, null,
             comp.ArticleBlocks.Select(BuildArticleBlockRenderModel).ToList(), null, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index);
 
     private static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b)
@@ -300,8 +300,9 @@ public sealed partial class SlidingWebAppGenerator(
                 new FlashcardRenderModel(BuildSideRenderModel(card.Front, fullLayout), BuildSideRenderModel(card.Back, fullLayout)), null, null);
         }
 
-        var fullQuestionLayout = MergeProfileRaw(layouts, "mcq", componentOverrides, question.LayoutOverrides);
-        var mergedLayout = PruneLayoutForWire("mcq", layouts, fullQuestionLayout);
+        var specTarget = Question.ToWireString(question.Type);
+        var fullQuestionLayout = MergeProfileRaw(layouts, specTarget, componentOverrides, question.LayoutOverrides);
+        var mergedLayout = PruneLayoutForWire(specTarget, layouts, fullQuestionLayout);
         if (question.Type == QuestionType.FillBlank && Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb) && fb is not null)
         {
             var promptHtml = RenderFillBlankPromptHtml(fb.Template);
@@ -652,16 +653,71 @@ public sealed partial class SlidingWebAppGenerator(
         return result;
     }
 
+    private static Dictionary<string, string>? MergeArticleComponentOverrides(
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        IReadOnlyDictionary<string, string>? componentOverrides)
+    {
+        if (componentOverrides is not { Count: > 0 })
+            return null;
+
+        string[] articleTargets = ["article", .. LayoutBoundsCatalog.ArticleSpecTargets];
+        var pruned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (rawKey, val) in componentOverrides)
+        {
+            if (LayoutBoundsCatalog.IsGlobalOnlyProperty(rawKey) ||
+                string.Equals(rawKey, "defaultTextPosition", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string? canonicalKey = null;
+            bool differsFromAnyTarget = false;
+            foreach (var target in articleTargets)
+            {
+                if (!LayoutBoundsCatalog.IsValidPropertyForTarget(target, rawKey))
+                    continue;
+                canonicalKey ??= LayoutBoundsCatalog.GetCanonicalPropertyName(target, rawKey);
+                var effective = ResolveEffectiveProfile(layouts, target);
+                if (!string.Equals(val, effective.GetValue(canonicalKey), StringComparison.OrdinalIgnoreCase))
+                {
+                    differsFromAnyTarget = true;
+                    break;
+                }
+            }
+
+            if (canonicalKey is not null && differsFromAnyTarget)
+                pruned[canonicalKey] = val;
+        }
+
+        return pruned.Count == 0 ? null : pruned;
+    }
+
     private static Dictionary<string, string>? MergeProfile(
         IReadOnlyDictionary<string, LayoutProfile> layouts, string targetType,
         IReadOnlyDictionary<string, string>? componentOverrides, IReadOnlyDictionary<string, string>? questionOverrides) =>
         PruneLayoutForWire(targetType, layouts, MergeProfileRaw(layouts, targetType, componentOverrides, questionOverrides));
 
+    private static LayoutProfile ResolveEffectiveProfile(
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        string targetType)
+    {
+        if (layouts.TryGetValue(targetType, out var exact))
+            return exact;
+
+        if (!LayoutBoundsCatalog.IsBaseProfileTarget(targetType))
+        {
+            var baseTarget = LayoutBoundsCatalog.GetBaseProfileForTarget(targetType);
+            if (layouts.TryGetValue(baseTarget, out var baseProfile))
+                return LayoutProfile.Rehydrate(targetType, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), baseProfile);
+        }
+
+        return LayoutProfile.CreateDefault(targetType).Value;
+    }
+
     private static Dictionary<string, string> MergeProfileRaw(
         IReadOnlyDictionary<string, LayoutProfile> layouts, string targetType,
         IReadOnlyDictionary<string, string>? componentOverrides, IReadOnlyDictionary<string, string>? questionOverrides)
     {
-        var baseProfile = layouts.TryGetValue(targetType, out var p) ? p : LayoutProfile.CreateDefault(targetType).Value;
+        var baseProfile = ResolveEffectiveProfile(layouts, targetType);
         var result = new Dictionary<string, string>(baseProfile.Values, StringComparer.OrdinalIgnoreCase);
         CopyValidOverrides(targetType, componentOverrides, result);
         CopyValidOverrides(targetType, questionOverrides, result);
@@ -673,7 +729,7 @@ public sealed partial class SlidingWebAppGenerator(
         IReadOnlyDictionary<string, LayoutProfile> layouts,
         Dictionary<string, string> merged)
     {
-        var baseProfile = layouts.TryGetValue(targetType, out var p) ? p : LayoutProfile.CreateDefault(targetType).Value;
+        var baseProfile = ResolveEffectiveProfile(layouts, targetType);
         var pruned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, val) in merged)
         {
@@ -698,29 +754,43 @@ public sealed partial class SlidingWebAppGenerator(
         CancellationToken cancellationToken)
     {
         var outDir = !string.IsNullOrWhiteSpace(outputDirectory)
-            ? Path.GetFullPath(outputDirectory)
+            ? (workingDirectoryProvider?.NormalizeDirectoryPath(outputDirectory) ?? Path.GetFullPath(outputDirectory))
             : Path.Combine(Packaging.MbypkgExporter.ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}_web");
         transactionManager?.NotifyOutputDirectoryMutating(outDir);
         Directory.CreateDirectory(outDir);
 
         var dstAssets = Path.Combine(outDir, "assets");
         var copiedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var srcAssetsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(storageDirectory, "assets")));
         foreach (var relAsset in referencedAssets.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (PathConfinement.TryResolveInside(storageDirectory, relAsset, out var src) && File.Exists(src))
             {
-                Directory.CreateDirectory(dstAssets);
-                var fileName = Path.GetFileName(src);
-                File.Copy(src, Path.Combine(dstAssets, fileName), overwrite: true);
-                copiedAssets.Add(fileName);
+                var fullSrc = Path.GetFullPath(src);
+                var relUnderAssets = fullSrc.StartsWith(srcAssetsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetRelativePath(srcAssetsRoot, fullSrc)
+                    : Path.GetFileName(fullSrc);
+                if (!PathConfinement.TryResolveInside(dstAssets, relUnderAssets, out var dstPath))
+                    continue;
+                var dstParent = Path.GetDirectoryName(dstPath);
+                if (!string.IsNullOrWhiteSpace(dstParent))
+                    Directory.CreateDirectory(dstParent);
+                File.Copy(fullSrc, dstPath, overwrite: true);
+                copiedAssets.Add(Path.GetFullPath(dstPath));
             }
         }
         if (Directory.Exists(dstAssets))
         {
-            foreach (var existingFile in Directory.GetFiles(dstAssets))
+            foreach (var existingFile in Directory.EnumerateFiles(dstAssets, "*", SearchOption.AllDirectories))
             {
-                if (!copiedAssets.Contains(Path.GetFileName(existingFile)))
+                if (!copiedAssets.Contains(Path.GetFullPath(existingFile)))
                     File.Delete(existingFile);
+            }
+            foreach (var subDir in Directory.EnumerateDirectories(dstAssets, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(d => d.Length))
+            {
+                if (Directory.GetFileSystemEntries(subDir).Length == 0)
+                    Directory.Delete(subDir);
             }
             if (copiedAssets.Count == 0 && Directory.GetFileSystemEntries(dstAssets).Length == 0)
                 Directory.Delete(dstAssets);

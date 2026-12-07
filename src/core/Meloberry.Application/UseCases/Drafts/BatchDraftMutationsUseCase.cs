@@ -166,6 +166,9 @@ public sealed class BatchDraftMutationsHandler(
         DraftBatchStep step,
         IReadOnlyList<BatchDraftStepResult> priorResults)
     {
+        if (step is null)
+            return new Error("Json.ParseError", $"Batch step at index {stepIndex} cannot be null.", ErrorType.Validation);
+
         var op = (step.Op ?? string.Empty).Trim().ToLowerInvariant();
         var compId = ResolveRef(step.ComponentId, priorResults);
         var targetCompId = ResolveRef(step.TargetComponentId, priorResults);

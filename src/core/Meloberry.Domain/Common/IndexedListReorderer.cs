@@ -97,14 +97,18 @@ internal static class IndexedListReorderer
         for (int i = 0; i < orderedIds.Count; i++)
         {
             var id = orderedIds[i];
+            if (id is null)
+                return new Error("Reorder.UnknownId", $"Unknown {entityLabel} ID '<null>' in order list.", ErrorType.NotFound);
             if (!seen.Add(id))
                 return new Error("Reorder.DuplicateId", $"Duplicate ID '{id}' in order list.", ErrorType.Validation);
             if (!byId.TryGetValue(id, out var item))
                 return new Error("Reorder.UnknownId", $"Unknown {entityLabel} ID '{id}' in order list.", ErrorType.NotFound);
 
-            item.SetIndexInternal(i + 1);
             reordered.Add(item);
         }
+
+        for (int i = 0; i < reordered.Count; i++)
+            reordered[i].SetIndexInternal(i + 1);
 
         items.Clear();
         items.AddRange(reordered);

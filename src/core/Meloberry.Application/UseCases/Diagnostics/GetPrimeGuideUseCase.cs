@@ -65,7 +65,7 @@ public sealed class GetPrimeGuideHandler(
         if (!TryNormalizeContainerKind(query.Container, out _))
         {
             return Result<GetPrimeGuideResponse>.Failure(
-                new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session', 'article', or 'quiz'.", ErrorType.Validation));
+                new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session'.", ErrorType.Validation));
         }
 
         if (normalizedFormat is "" or "card")
@@ -126,25 +126,13 @@ public sealed class GetPrimeGuideHandler(
     {
         var effectiveSchemaHandler = schemaHandler ?? new GetSchemaHandler();
         var requestedTopics = ExpandTopicTokens(query.Topics);
-        if (!TryNormalizeContainerKind(query.Container, out var containerNorm))
+        if (!TryNormalizeContainerKind(query.Container, out _))
         {
             return Result<GetPrimeGuideResponse>.Failure(
-                new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session', 'article', or 'quiz'.", ErrorType.Validation));
+                new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session'.", ErrorType.Validation));
         }
 
-        IReadOnlyList<string> effectiveTopics;
-        if (requestedTopics.Count > 0)
-        {
-            effectiveTopics = requestedTopics;
-        }
-        else if (containerNorm == "quiz")
-        {
-            effectiveTopics = ["mcq"];
-        }
-        else
-        {
-            effectiveTopics = ["@content"];
-        }
+        IReadOnlyList<string> effectiveTopics = requestedTopics.Count > 0 ? requestedTopics : ["@content"];
 
         var schemaQuery = new GetSchemaQuery(
             effectiveTopics,
@@ -156,23 +144,7 @@ public sealed class GetPrimeGuideHandler(
         if (!schemaResult.IsSuccess)
             return Result<GetPrimeGuideResponse>.Failure(schemaResult.Error!);
 
-        var filteredDefs = schemaResult.Value.Schemas.Where(s => IsAllowedForContainer(s.Category, containerNorm)).ToList();
-
-        // Standalone quiz fallback: if after filtering zero question topics remain, default to mcq
-        if (containerNorm == "quiz" && !filteredDefs.Any(s => string.Equals(s.Category, "question", StringComparison.OrdinalIgnoreCase)))
-        {
-            var mcqRes = await effectiveSchemaHandler.HandleAsync(
-                new GetSchemaQuery(["mcq"], IncludeIcons: false, IncludeNested: false, IncludeTemplates: true),
-                cancellationToken);
-            if (mcqRes.IsSuccess)
-            {
-                foreach (var s in mcqRes.Value.Schemas)
-                {
-                    if (!filteredDefs.Any(existing => string.Equals(existing.Topic, s.Topic, StringComparison.OrdinalIgnoreCase)))
-                        filteredDefs.Add(s);
-                }
-            }
-        }
+        var filteredDefs = schemaResult.Value.Schemas.ToList();
 
         var selectedSchemasList = filteredDefs
             .Select(s => new AgentsMdTopicSchema(
@@ -194,7 +166,11 @@ public sealed class GetPrimeGuideHandler(
             {
                 var bounds = p.AllowedValues is { Count: > 0 }
                     ? string.Join('|', p.AllowedValues)
-                    : $"{p.MinValue}..{p.MaxValue}";
+                    : string.Equals(p.ValueType, "color", StringComparison.OrdinalIgnoreCase)
+                        ? "theme|#RRGGBB"
+                        : string.Equals(p.ValueType, "boolean", StringComparison.OrdinalIgnoreCase)
+                            ? "true|false"
+                            : $"{p.MinValue}..{p.MaxValue}";
                 return $"{p.Name} ({p.ValueType}, def={p.DefaultValue}, bounds={bounds}, targets={string.Join(',', p.ApplicableTargets)})";
             });
 
@@ -399,15 +375,6 @@ public sealed class GetPrimeGuideHandler(
                 normalized = "session";
                 return false;
         }
-    }
-
-    private static bool IsAllowedForContainer(string category, string containerNorm)
-    {
-        if (containerNorm == "article" && string.Equals(category, "question", StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (containerNorm == "quiz" && string.Equals(category, "block", StringComparison.OrdinalIgnoreCase))
-            return false;
-        return true;
     }
 
     private static List<string> ExpandTopicTokens(IReadOnlyList<string>? rawTopics)

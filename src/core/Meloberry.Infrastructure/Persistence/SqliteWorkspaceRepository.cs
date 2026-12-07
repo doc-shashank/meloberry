@@ -114,9 +114,8 @@ public sealed class SqliteWorkspaceRepository(
         }
 
         transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
-            await conn.OpenAsync(cancellationToken);
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
             await ExecAsync(conn, tx,
@@ -140,9 +139,8 @@ public sealed class SqliteWorkspaceRepository(
         transactionManager?.NotifyWorkspaceMutating(quiz.WorkingDirectory);
         var name = string.IsNullOrWhiteSpace(quiz.Name) ? null : quiz.Name;
         var desc = string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description;
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
-            await conn.OpenAsync(cancellationToken);
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
             await ExecAsync(conn, tx,
@@ -165,9 +163,8 @@ public sealed class SqliteWorkspaceRepository(
 
         transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
         var linksJson = component.LinkCards.Count > 0 ? Phase1PayloadCodec.Serialize(component.LinkCards) : null;
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
-            await conn.OpenAsync(cancellationToken);
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
             await ExecAsync(conn, tx,
@@ -195,9 +192,8 @@ public sealed class SqliteWorkspaceRepository(
 
         transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
         string? toneStr = block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : null;
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
-            await conn.OpenAsync(cancellationToken);
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
             await ExecAsync(conn, tx,
@@ -231,9 +227,8 @@ public sealed class SqliteWorkspaceRepository(
         transactionManager?.NotifyWorkspaceMutating(owner.StorageDirectory);
         var mcq = question as McqQuestion;
         var card = question as FlashcardQuestion;
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
-            await conn.OpenAsync(cancellationToken);
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
             await ExecAsync(conn, tx, """
@@ -365,9 +360,8 @@ public sealed class SqliteWorkspaceRepository(
 
         var rows = new List<RegistryEntry>();
         var staleIds = new List<string>();
-        await using (var regConn = appRegistry.OpenAppConnection())
+        await using (var regConn = await appRegistry.OpenConfiguredAppConnectionAsync(cancellationToken))
         {
-            await regConn.OpenAsync(cancellationToken);
             await using var cmd = regConn.CreateCommand();
             cmd.CommandText = "SELECT WorkspaceId, Kind, SubType, DbPath, StorageDirectory, ItemCount, DbLastWriteUtc FROM WorkspaceRegistry ORDER BY WorkspaceId DESC;";
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -419,8 +413,7 @@ public sealed class SqliteWorkspaceRepository(
 
     private async Task PruneStaleRegistryEntriesAsync(List<string> staleIds, CancellationToken ct)
     {
-        await using var conn = appRegistry.OpenAppConnection();
-        await conn.OpenAsync(ct);
+        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
         await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", ct);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
         foreach (var id in staleIds)
@@ -440,9 +433,8 @@ public sealed class SqliteWorkspaceRepository(
         Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
         var dbPath = Path.Combine(storageDir, $"{id}.db");
 
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct))
         {
-            await conn.OpenAsync(ct);
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", ct);
             await EnsureWorkspaceSchemaAsync(conn, ct);
 
@@ -470,8 +462,7 @@ public sealed class SqliteWorkspaceRepository(
 
     private async Task<RegistryEntry?> QueryRegistryAsync(string id, bool byEntity, CancellationToken ct)
     {
-        await using var conn = appRegistry.OpenAppConnection();
-        await conn.OpenAsync(ct);
+        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = byEntity
             ? "SELECT w.WorkspaceId, w.Kind, w.SubType, w.DbPath, w.StorageDirectory, w.ItemCount, w.DbLastWriteUtc FROM EntityIndex e INNER JOIN WorkspaceRegistry w ON w.WorkspaceId = e.WorkspaceId WHERE e.EntityId = $id;"
@@ -495,9 +486,8 @@ public sealed class SqliteWorkspaceRepository(
     {
         await appRegistry.EnsureInitializedAsync(ct);
         var cachedByDbPath = new Dictionary<string, (string? DbLastWriteUtc, int? ItemCount)>(StringComparer.OrdinalIgnoreCase);
-        await using (var regConn = appRegistry.OpenAppConnection())
+        await using (var regConn = await appRegistry.OpenConfiguredAppConnectionAsync(ct))
         {
-            await regConn.OpenAsync(ct);
             await using var cmd = regConn.CreateCommand();
             cmd.CommandText = "SELECT DbPath, DbLastWriteUtc, ItemCount FROM WorkspaceRegistry;";
             await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -546,9 +536,8 @@ public sealed class SqliteWorkspaceRepository(
         int itemCount = 0;
         var entityIds = new List<string>();
 
-        await using (var conn = OpenWorkspaceConnection(dbPath))
+        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct))
         {
-            await conn.OpenAsync(ct);
 
             await using (var metaCmd = conn.CreateCommand())
             {
@@ -585,8 +574,7 @@ public sealed class SqliteWorkspaceRepository(
         await appRegistry.EnsureInitializedAsync(ct);
         string? dbLastWriteUtc = File.Exists(dbPath) ? File.GetLastWriteTimeUtc(dbPath).ToString("O") : null;
 
-        await using var conn = appRegistry.OpenAppConnection();
-        await conn.OpenAsync(ct);
+        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
         await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", ct);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
 
@@ -604,7 +592,7 @@ public sealed class SqliteWorkspaceRepository(
         await using (var idxCmd = conn.CreateCommand())
         {
             idxCmd.Transaction = tx;
-            idxCmd.CommandText = "INSERT OR REPLACE INTO EntityIndex (EntityId, WorkspaceId) VALUES ($eid, $wid);";
+            idxCmd.CommandText = "INSERT OR IGNORE INTO EntityIndex (EntityId, WorkspaceId) VALUES ($eid, $wid);";
             var eidParam = idxCmd.Parameters.Add("$eid", SqliteType.Text);
             var widParam = idxCmd.Parameters.Add("$wid", SqliteType.Text);
             widParam.Value = workspaceId;
@@ -623,8 +611,7 @@ public sealed class SqliteWorkspaceRepository(
         if (!File.Exists(dbPath)) return;
         await appRegistry.EnsureInitializedAsync(ct);
         var dbLastWriteUtc = File.GetLastWriteTimeUtc(dbPath).ToString("O");
-        await using var conn = appRegistry.OpenAppConnection();
-        await conn.OpenAsync(ct);
+        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
         await ExecAsync(conn, null,
             "UPDATE WorkspaceRegistry SET DbLastWriteUtc = $mtime, UpdatedAtUtc = $ts WHERE WorkspaceId = $id;",
             ct,
@@ -637,9 +624,8 @@ public sealed class SqliteWorkspaceRepository(
     {
         transactionManager?.NotifyWorkspaceDeleting(storageDirectory);
         await appRegistry.EnsureInitializedAsync(ct);
-        await using (var conn = appRegistry.OpenAppConnection())
+        await using (var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct))
         {
-            await conn.OpenAsync(ct);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
             await ExecAsync(conn, tx, "DELETE FROM EntityIndex WHERE WorkspaceId = $id; DELETE FROM WorkspaceRegistry WHERE WorkspaceId = $id;", ct, ("$id", workspaceId));
             await tx.CommitAsync(ct);
@@ -650,7 +636,40 @@ public sealed class SqliteWorkspaceRepository(
         if (Directory.Exists(storageDirectory)) Directory.Delete(storageDirectory, recursive: true);
     }
 
-    private static SqliteConnection OpenWorkspaceConnection(string dbPath) => new($"Data Source={dbPath};Pooling=False");
+    public async Task<IReadOnlyList<string>> FindEntityWorkspaceIdsAsync(string entityId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(entityId)) return [];
+        await appRegistry.EnsureInitializedAsync(cancellationToken);
+        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), cancellationToken);
+        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT DISTINCT e.WorkspaceId, w.DbPath
+            FROM EntityIndex e
+            INNER JOIN WorkspaceRegistry w ON w.WorkspaceId = e.WorkspaceId
+            WHERE e.EntityId = $eid
+            ORDER BY e.WorkspaceId;
+            """;
+        cmd.Parameters.AddWithValue("$eid", entityId);
+        var results = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var wsId = reader.GetString(0);
+            var dbPath = reader.GetString(1);
+            if (!string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath))
+                results.Add(wsId);
+        }
+        return results;
+    }
+
+    private static async Task<SqliteConnection> OpenConfiguredWorkspaceConnectionAsync(string dbPath, CancellationToken ct)
+    {
+        var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        await conn.OpenAsync(ct);
+        await ExecAsync(conn, null, "PRAGMA busy_timeout = 5000;", ct);
+        return conn;
+    }
 
     private static async Task<int> ReadUserVersionAsync(SqliteConnection conn, CancellationToken ct)
     {
@@ -849,8 +868,7 @@ public sealed class SqliteWorkspaceRepository(
     private static async Task<StudySession?> LoadSessionFromDbAsync(string dbPath, string storageDirectory, CancellationToken ct)
     {
         if (!File.Exists(dbPath)) return null;
-        await using var conn = OpenWorkspaceConnection(dbPath);
-        await conn.OpenAsync(ct);
+        await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
         int userVersion = await ReadUserVersionAsync(conn, ct);
         if (userVersion < CurrentWorkspaceSchemaVersion)
         {
@@ -910,8 +928,7 @@ public sealed class SqliteWorkspaceRepository(
     private static async Task<Quiz?> LoadStandaloneQuizFromDbAsync(string dbPath, string storageDirectory, CancellationToken ct)
     {
         if (!File.Exists(dbPath)) return null;
-        await using var conn = OpenWorkspaceConnection(dbPath);
-        await conn.OpenAsync(ct);
+        await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
         int userVersion = await ReadUserVersionAsync(conn, ct);
         if (userVersion < CurrentWorkspaceSchemaVersion)
         {
@@ -1031,8 +1048,7 @@ public sealed class SqliteWorkspaceRepository(
 
     private static async Task<int> CountWorkspaceItemsAsync(string dbPath, string kind, CancellationToken ct)
     {
-        await using var conn = OpenWorkspaceConnection(dbPath);
-        await conn.OpenAsync(ct);
+        await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = string.Equals(kind, "session", StringComparison.OrdinalIgnoreCase) ? "SELECT COUNT(*) FROM Components;" : "SELECT COUNT(*) FROM Questions;";
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));

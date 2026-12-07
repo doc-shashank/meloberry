@@ -676,7 +676,7 @@ public sealed class WorkspaceDraft
         var updated = normalizedTemplate with
         {
             Id = existing.Id,
-            Title = string.IsNullOrWhiteSpace(normalizedTemplate.Title) ? existing.Title : normalizedTemplate.Title
+            Title = string.IsNullOrWhiteSpace(template.Title) ? existing.Title : normalizedTemplate.Title
         };
         _components[compIdx] = updated;
 

@@ -36,6 +36,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
     private string? _draftFilePath;
     private string? _assetsDirectoryPath;
     private long _lastEventsOffset;
+    private string? _lastEventsFingerprint;
     private string? _lastDraftHash;
     private string? _lastSeenBuildKey;
     private bool _pendingSignalCheck;
@@ -85,6 +86,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             _pendingSignalCheck = false;
             _pendingDraftCheck = false;
             _lastEventsOffset = 0;
+            _lastEventsFingerprint = null;
 
             // EOF seeding: record existing event IDs & byte offset without emitting prior entries.
             if (File.Exists(_eventsFilePath))
@@ -184,6 +186,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         _draftFilePath = null;
         _assetsDirectoryPath = null;
         _lastEventsOffset = 0;
+        _lastEventsFingerprint = null;
         _lastDraftHash = null;
         _lastSeenBuildKey = null;
         _pendingSignalCheck = false;
@@ -199,6 +202,8 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         try
         {
             using var fs = new FileStream(eventsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            _lastEventsFingerprint = ReadPrefixFingerprint(fs);
+            fs.Seek(0, SeekOrigin.Begin);
             _lastEventsOffset = fs.Length;
             using var reader = new StreamReader(fs, Encoding.UTF8);
             while (reader.ReadLine() is { } line)
@@ -300,6 +305,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         bool checkSignal;
         bool checkDraft;
         long startOffset;
+        string? expectedFingerprint;
 
         lock (_gate)
         {
@@ -312,6 +318,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             checkSignal = _pendingSignalCheck;
             checkDraft = _pendingDraftCheck;
             startOffset = _lastEventsOffset;
+            expectedFingerprint = _lastEventsFingerprint;
             _pendingSignalCheck = false;
             _pendingDraftCheck = false;
         }
@@ -326,12 +333,13 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
 
         if ((checkSignal || checkDraft) && eventsPath is not null && File.Exists(eventsPath))
         {
-            var (newLines, nextOffset) = TryReadAppendedLinesWithRetry(eventsPath, startOffset);
+            var (newLines, nextOffset, nextFingerprint) = TryReadAppendedLinesWithRetry(eventsPath, startOffset, expectedFingerprint);
             lock (_gate)
             {
                 if (_disposed || !string.Equals(_watchedDirectory, watchedDir, PathComparison))
                     return;
                 _lastEventsOffset = nextOffset;
+                _lastEventsFingerprint = nextFingerprint;
             }
 
             if (newLines.Count > 0)
@@ -365,9 +373,10 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
 
                     if (string.Equals(entry.Source, "gui", StringComparison.OrdinalIgnoreCase))
                     {
+                        bool isGuiDraftUpdate = string.Equals(entry.Event, "draft_updated", StringComparison.OrdinalIgnoreCase);
                         lock (_gate)
                         {
-                            if (currentDraftHash is not null)
+                            if (isGuiDraftUpdate && currentDraftHash is not null)
                                 _lastDraftHash = currentDraftHash;
                             if (string.Equals(entry.Event, "webapp_built", StringComparison.OrdinalIgnoreCase))
                             {
@@ -380,7 +389,8 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
                                 RecordSignalAssetsLocked(entry.ChangedAssets);
                             }
                         }
-                        draftHandledBySignal = true;
+                        if (isGuiDraftUpdate)
+                            draftHandledBySignal = true;
                         continue;
                     }
 
@@ -550,23 +560,66 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         return true;
     }
 
-    private static (List<string> Lines, long NextOffset) TryReadAppendedLinesWithRetry(string path, long startOffset)
+    private static string? ReadPrefixFingerprint(FileStream fs)
+    {
+        if (fs.Length <= 0)
+            return null;
+        int len = (int)Math.Min(fs.Length, 256);
+        var prefix = new byte[len];
+        fs.Seek(0, SeekOrigin.Begin);
+        int read = 0;
+        while (read < len)
+        {
+            int n = fs.Read(prefix, read, len - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        return read > 0 ? Convert.ToHexString(SHA256.HashData(prefix.AsSpan(0, read))) : null;
+    }
+
+    private static (List<string> Lines, long NextOffset, string? Fingerprint) TryReadAppendedLinesWithRetry(
+        string path,
+        long startOffset,
+        string? expectedFingerprint)
     {
         for (int attempt = 0; attempt < 6; attempt++)
         {
             try
             {
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                long effectiveStart = startOffset <= fs.Length ? startOffset : 0;
+                var currentFingerprint = ReadPrefixFingerprint(fs);
+                bool rewritten = startOffset > fs.Length ||
+                                 (startOffset > 0 && expectedFingerprint is not null &&
+                                  !string.Equals(currentFingerprint, expectedFingerprint, StringComparison.Ordinal));
+                long effectiveStart = rewritten ? 0 : startOffset;
+                long toRead = fs.Length - effectiveStart;
+                if (toRead <= 0)
+                    return ([], effectiveStart, currentFingerprint);
+
                 fs.Seek(effectiveStart, SeekOrigin.Begin);
-                using var reader = new StreamReader(fs, Encoding.UTF8);
-                var lines = new List<string>();
-                while (reader.ReadLine() is { } line)
+                var buf = new byte[toRead];
+                int totalRead = 0;
+                while (totalRead < buf.Length)
                 {
+                    int n = fs.Read(buf, totalRead, buf.Length - totalRead);
+                    if (n <= 0) break;
+                    totalRead += n;
+                }
+
+                int lastNewline = Array.LastIndexOf(buf, (byte)'\n', totalRead - 1);
+                if (lastNewline < 0)
+                    return ([], effectiveStart, currentFingerprint);
+
+                var text = Encoding.UTF8.GetString(buf, 0, lastNewline + 1);
+                var lines = new List<string>();
+                foreach (var raw in text.Split('\n'))
+                {
+                    var line = raw.TrimEnd('\r');
                     if (!string.IsNullOrWhiteSpace(line))
                         lines.Add(line);
                 }
-                return (lines, fs.Length);
+
+                return (lines, effectiveStart + lastNewline + 1, currentFingerprint);
             }
             catch (IOException) when (attempt < 5)
             {
@@ -574,10 +627,10 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
             }
             catch
             {
-                return ([], startOffset);
+                return ([], startOffset, expectedFingerprint);
             }
         }
-        return ([], startOffset);
+        return ([], startOffset, expectedFingerprint);
     }
 
     private static string? TryComputeFileHash(string path)

@@ -12,7 +12,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     internal const string WindowClassName = "MeloberryGuiHostWindowClass";
     internal static readonly nint WorkspaceHandoffCopyDataToken = new(0x4D425901);
     private static readonly ConcurrentDictionary<nint, Win32Window> ActiveWindows = new();
-    private static int _classRegistered;
+    private static readonly ConcurrentDictionary<string, byte> RegisteredClasses = new(StringComparer.Ordinal);
 
     [ThreadStatic]
     private static Win32Window? _creatingWindow;
@@ -31,22 +31,23 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     public event Action<string>? WorkspaceHandoffRequested;
     public event Action? Closed;
 
-    public Win32Window(string title, int width = 1280, int height = 820, bool borderlessChrome = false)
+    public Win32Window(string title, int width = 1280, int height = 820, bool borderlessChrome = false, string? windowClassName = null)
     {
+        var effectiveClassName = string.IsNullOrWhiteSpace(windowClassName) ? WindowClassName : windowClassName.Trim();
         _borderlessChrome = borderlessChrome;
         // Neutral dark surface color (BGR 0x241B18 -> RGB #181B24) to cleanly paint the 4px borderless inset strip.
         _backgroundBrush = NativeMethods.CreateSolidBrush(0x00241B18);
         NativeMethods.TryEnablePerMonitorDpiAwareness();
 
         nint hInstance = NativeMethods.GetModuleHandleW(null);
-        EnsureClassRegistered(hInstance);
+        EnsureClassRegistered(hInstance, effectiveClassName);
 
         _creatingWindow = this;
         try
         {
             Hwnd = NativeMethods.CreateWindowExW(
                 NativeMethods.WS_EX_APPWINDOW,
-                WindowClassName,
+                effectiveClassName,
                 title,
                 NativeMethods.WS_OVERLAPPEDWINDOW,
                 NativeMethods.CW_USEDEFAULT,
@@ -245,12 +246,12 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         }
     }
 
-    private static unsafe void EnsureClassRegistered(nint hInstance)
+    private static unsafe void EnsureClassRegistered(nint hInstance, string className)
     {
-        if (Interlocked.CompareExchange(ref _classRegistered, 1, 0) != 0)
+        if (!RegisteredClasses.TryAdd(className, 0))
             return;
 
-        fixed (char* pClassName = WindowClassName)
+        fixed (char* pClassName = className)
         {
             var wc = new NativeMethods.WNDCLASSEXW
             {
@@ -264,7 +265,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
 
             if (NativeMethods.RegisterClassExW(&wc) == 0)
             {
-                Interlocked.Exchange(ref _classRegistered, 0);
+                RegisteredClasses.TryRemove(className, out _);
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to register Win32 window class.");
             }
         }
@@ -300,9 +301,10 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    internal static unsafe bool TryFocusExistingAndHandoffWorkspace(string? workspacePath)
+    internal static unsafe bool TryFocusExistingAndHandoffWorkspace(string? workspacePath, string? windowClassName = null)
     {
-        var existingHwnd = NativeMethods.FindWindowW(WindowClassName, null);
+        var effectiveClassName = string.IsNullOrWhiteSpace(windowClassName) ? WindowClassName : windowClassName.Trim();
+        var existingHwnd = NativeMethods.FindWindowW(effectiveClassName, null);
         if (existingHwnd == 0)
             return false;
 

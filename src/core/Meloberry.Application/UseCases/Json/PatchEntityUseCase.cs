@@ -445,7 +445,7 @@ public sealed class PatchEntityHandler(
                 contentInspector,
                 ct,
                 baseDir,
-                baseDir);
+                workingDirectoryProvider.GetCurrentDirectory());
             if (!matQRes.IsSuccess) return matQRes.Error!;
 
             var repQRes = target.Quiz.ReplaceQuestionAt(target.Question.Id, matQRes.Value);
@@ -486,7 +486,7 @@ public sealed class PatchEntityHandler(
             }
             case ArticleBlockKind.Image:
             {
-                var imgRes = await JsonQuestionMaterializer.CopyConfinedImageAsync(spec.ImagePath, baseDir, storageDir, contentInspector, ct, baseDir, baseDir);
+                var imgRes = await JsonQuestionMaterializer.CopyConfinedImageAsync(spec.ImagePath, baseDir, storageDir, contentInspector, ct, baseDir, workingDirectoryProvider.GetCurrentDirectory());
                 if (!imgRes.IsSuccess) return imgRes.Error!;
                 if (string.IsNullOrWhiteSpace(imgRes.Value)) return ArticleErrors.EmptyImagePath();
                 var block = ArticleBlock.CreateImage(existing.Id, existing.ComponentId, imgRes.Value, spec.Caption, spec.Alt);
@@ -514,7 +514,8 @@ public sealed class PatchEntityHandler(
             {
                 if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(spec.PayloadJson, out var diag) || diag is null)
                     return ArticleErrors.InvalidDiagramExplorePayload("Invalid diagram-explore Markdown.");
-                var imgRes = await JsonQuestionMaterializer.CopyConfinedImageAsync(diag.ImagePath, baseDir, storageDir, contentInspector, ct, baseDir, baseDir);
+                var rawDiagImg = !string.IsNullOrWhiteSpace(diag.ImagePath) ? diag.ImagePath : spec.ImagePath;
+                var imgRes = await JsonQuestionMaterializer.CopyConfinedImageAsync(rawDiagImg, baseDir, storageDir, contentInspector, ct, baseDir, workingDirectoryProvider.GetCurrentDirectory());
                 if (!imgRes.IsSuccess) return imgRes.Error!;
                 if (string.IsNullOrWhiteSpace(imgRes.Value)) return ArticleErrors.EmptyImagePath();
 
@@ -671,7 +672,7 @@ public sealed class PatchEntityHandler(
             return JsonValue.Create(rawVal);
         }
 
-        if (topLower is "options" or "layoutoverrides" or "front" or "back" or "headers" or "alignments" or "rows" or "steps" or "boxes" or "distractors" or "hotspots" or "buckets" or "items" or "pairs" or "questions")
+        if (topLower is "options" or "layoutoverrides" or "front" or "back" or "headers" or "alignments" or "rows" or "steps" or "boxes" or "distractors" or "hotspots" or "buckets" or "items" or "pairs" or "questions" or "links")
         {
             if ((trimmed.StartsWith('{') && trimmed.EndsWith('}')) || (trimmed.StartsWith('[') && trimmed.EndsWith(']')))
             {
@@ -1553,8 +1554,8 @@ public sealed class PatchEntityHandler(
                 else if (expErr is not null) return expErr;
                 if (TryGetProp(patch, "buckets", out var bN))
                 {
-                    if (bN is not JsonArray bArr || bArr.Count == 0)
-                        return new Error("Patch.InvalidValue", "'buckets' must be a non-empty array.", ErrorType.Validation, Path: "buckets");
+                    if (bN is not JsonArray bArr || bArr.Count < 2)
+                        return new Error("Patch.InvalidValue", "'buckets' must be an array with at least 2 buckets.", ErrorType.Validation, Path: "buckets");
                     var parsedB = new List<ClassifyBucket>(bArr.Count);
                     var seenBucketIds = new HashSet<int>();
                     for (int i = 0; i < bArr.Count; i++)
@@ -1584,25 +1585,41 @@ public sealed class PatchEntityHandler(
                 {
                     if (itN is not JsonArray itArr || itArr.Count == 0)
                         return new Error("Patch.InvalidValue", "'items' must be a non-empty array.", ErrorType.Validation, Path: "items");
+                    var validBucketIds = buckets.Select(b => b.BucketId).ToHashSet();
                     var parsedItems = new List<ClassifyItem>(itArr.Count);
                     for (int i = 0; i < itArr.Count; i++)
                     {
                         if (itArr[i] is not JsonObject io || !TryReadRequiredString(io, "text", out var itemText, out _, trim: true))
                             return new Error("Patch.InvalidValue", $"Classify item at index {i} must have non-empty 'text'.", ErrorType.Validation, Path: "items");
-                        int bid = -1;
+                        int bid;
                         if (TryGetProp(io, "bucketId", out var biN) && biN is JsonValue biv && biv.TryGetValue<int>(out var bidVal))
                         {
+                            if (!validBucketIds.Contains(bidVal))
+                                return new Error("Patch.InvalidValue", $"Classify item at index {i} references unknown bucketId {bidVal}.", ErrorType.Validation, Path: "items");
                             bid = bidVal;
                         }
                         else if (TryGetProp(io, "bucket", out var bNameN))
                         {
                             if (bNameN is null || bNameN.GetValueKind() != JsonValueKind.String || string.IsNullOrWhiteSpace(bNameN.GetValue<string>()))
                                 return new Error("Patch.InvalidValue", $"Classify item at index {i} 'bucket' must be a non-empty string.", ErrorType.Validation, Path: "items");
-                            bid = buckets.FirstOrDefault(b => string.Equals(b.Name, bNameN.GetValue<string>().Trim(), StringComparison.OrdinalIgnoreCase))?.BucketId ?? -1;
+                            var matchedBucket = buckets.FirstOrDefault(b => string.Equals(b.Name, bNameN.GetValue<string>().Trim(), StringComparison.OrdinalIgnoreCase));
+                            if (matchedBucket is null)
+                                return new Error("Patch.InvalidValue", $"Classify item at index {i} references unknown bucket '{bNameN.GetValue<string>().Trim()}'.", ErrorType.Validation, Path: "items");
+                            bid = matchedBucket.BucketId;
+                        }
+                        else
+                        {
+                            return new Error("Patch.InvalidValue", $"Classify item at index {i} must specify 'bucket' or 'bucketId'.", ErrorType.Validation, Path: "items");
                         }
                         parsedItems.Add(new ClassifyItem(i, bid, itemText));
                     }
                     items = parsedItems;
+                }
+                else
+                {
+                    var validBucketIds = buckets.Select(b => b.BucketId).ToHashSet();
+                    if (items.Any(it => !validBucketIds.Contains(it.BucketId)))
+                        return new Error("Patch.InvalidValue", "Updated 'buckets' orphans one or more existing classify items; update 'items' as well.", ErrorType.Validation, Path: "buckets");
                 }
 
                 return pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new ClassifyPayload(title, buckets, items, explanation)));
@@ -1623,21 +1640,40 @@ public sealed class PatchEntityHandler(
                 else if (expErr is not null) return expErr;
                 if (TryGetProp(patch, "pairs", out var pairsN))
                 {
-                    if (pairsN is not JsonArray pArr || pArr.Count == 0)
-                        return new Error("Patch.InvalidValue", "'pairs' must be a non-empty array of {left, right}.", ErrorType.Validation, Path: "pairs");
+                    if (pairsN is not JsonArray pArr || pArr.Count < 2)
+                        return new Error("Patch.InvalidValue", "'pairs' must be an array of at least 2 {left, right} items.", ErrorType.Validation, Path: "pairs");
                     var parsedPairs = new List<MatchPair>(pArr.Count);
+                    var seenLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var seenRight = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < pArr.Count; i++)
                     {
                         if (pArr[i] is not JsonObject po ||
                             !TryReadRequiredString(po, "left", out var leftStr, out _, trim: true) ||
                             !TryReadRequiredString(po, "right", out var rightStr, out _, trim: true))
                             return new Error("Patch.InvalidValue", $"Match pair at index {i} must specify non-empty 'left' and 'right' strings.", ErrorType.Validation, Path: "pairs");
+                        if (!seenLeft.Add(leftStr))
+                            return new Error("Patch.InvalidValue", $"Duplicate match left term '{leftStr}' at index {i}.", ErrorType.Validation, Path: "pairs");
+                        if (!seenRight.Add(rightStr))
+                            return new Error("Patch.InvalidValue", $"Duplicate match right term '{rightStr}' at index {i}.", ErrorType.Validation, Path: "pairs");
                         parsedPairs.Add(new MatchPair(i, leftStr, rightStr));
                     }
                     pairs = parsedPairs;
                 }
                 if (TryReadStringArray(patch, "distractors", allowNull: true, allowEmpty: true, out var parsedDist, out var distErr))
-                    distractors = (parsedDist ?? []).Where(s => !string.IsNullOrEmpty(s)).ToList();
+                {
+                    var rightSet = pairs.Select(p => p.Right).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var seenDist = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var cleaned = new List<string>();
+                    foreach (var d in (parsedDist ?? []).Where(s => !string.IsNullOrEmpty(s)))
+                    {
+                        if (rightSet.Contains(d))
+                            return new Error("Patch.InvalidValue", $"Match distractor '{d}' collides with an existing right term.", ErrorType.Validation, Path: "distractors");
+                        if (!seenDist.Add(d))
+                            return new Error("Patch.InvalidValue", $"Duplicate match distractor '{d}'.", ErrorType.Validation, Path: "distractors");
+                        cleaned.Add(d);
+                    }
+                    distractors = cleaned;
+                }
                 else if (distErr is not null) return distErr;
 
                 return pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new MatchPayload(title, pairs, distractors, explanation)));
