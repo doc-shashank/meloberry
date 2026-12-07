@@ -1396,6 +1396,68 @@ public sealed class AddressPatchAndLintTests : IDisposable
         Assert.Equal("Graph of [H+] vs pH", rtSession!.Session.Components[0].ArticleBlocks[0].Alt);
     }
 
+    [Fact]
+    public async Task PatchLinks_And_DeletedWorkspaceEntityIndex_BehaveCleanly()
+    {
+        var cwdDir = _fx.SubDir("patch_cwd");
+        await TestAssets.WritePngAsync(Path.Combine(cwdDir, "cwd_diagram.png"));
+
+        using var sp = _fx.CreateProvider("appdata_links_and_index", s =>
+            s.AddSingleton<IWorkingDirectoryProvider>(new FixedWorkingDirectoryProvider(cwdDir)));
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var patch = scope.ServiceProvider.GetRequiredService<PatchEntityHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, """
+        {
+          "kind": "session",
+          "name": "Links & Index",
+          "components": [
+            {
+              "kind": "article",
+              "title": "Art",
+              "blocks": [
+                { "kind": "text", "text": "See [card](mby://card/c1)." },
+                { "kind": "diagram-explore", "imagePath": "cwd_diagram.png", "hotspots": [ { "label": "Node", "note": "N", "rect": [0.1, 0.1, 0.2, 0.2] } ] }
+              ],
+              "links": [
+                { "id": "c1", "title": "Old", "text": "Old body" }
+              ]
+            }
+          ]
+        }
+        """, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: cwdDir));
+        Assert.True(applied.IsSuccess, applied.Error?.Description);
+        var wsId = applied.Value.TargetId;
+
+        // --set links=[...] parses JSON array cleanly
+        var setLinksRes = await patch.HandleAsync(new PatchEntityCommand(
+            $"{wsId}#c1",
+            SetPairs: ["links=[{\"id\":\"c1\",\"title\":\"New\",\"text\":\"Updated\"}]"]));
+        Assert.True(setLinksRes.IsSuccess, setLinksRes.Error?.Description);
+
+        // --md on diagram-explore resolves image from directive/CWD fallback
+        var diagPatchRes = await patch.HandleAsync(new PatchEntityCommand(
+            $"{wsId}#c1.b2",
+            InlineJson: ":::diagram-explore{image=\"cwd_diagram.png\"}\nboxes:\n  - label: Node\n    rect: [0.1, 0.1, 0.2, 0.2]\n    note: Updated note\n:::",
+            IsMarkdown: true,
+            AssetBaseDirectoryOverride: _fx.TempRoot));
+        Assert.True(diagPatchRes.IsSuccess, diagPatchRes.Error?.Description);
+
+        // Verify FindEntityWorkspaceIdsAsync ignores deleted workspaces whose EntityIndex rows are orphaned
+        var sessionCtx = await repo.FindSessionAsync(wsId);
+        Assert.NotNull(sessionCtx);
+        var compId = sessionCtx!.Session.Components[0].Id;
+
+        var wsIdsBeforeDelete = await repo.FindEntityWorkspaceIdsAsync(compId);
+        Assert.Single(wsIdsBeforeDelete);
+
+        Directory.Delete(sessionCtx.StorageDirectory, recursive: true);
+        var wsIdsAfterDelete = await repo.FindEntityWorkspaceIdsAsync(compId);
+        Assert.Empty(wsIdsAfterDelete);
+    }
+
     private sealed class FixedWorkingDirectoryProvider(string currentDir) : IWorkingDirectoryProvider
     {
         public string GetCurrentDirectory() => currentDir;

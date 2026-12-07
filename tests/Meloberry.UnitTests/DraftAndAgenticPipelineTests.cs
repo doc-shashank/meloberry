@@ -2116,4 +2116,164 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.Contains("Title", plain);
         Assert.Contains("Inner code block", plain);
     }
+
+    [Fact]
+    public async Task ScaffoldJson_RoundTripsAuthoredSpecsAndAssets_And_RollsBackDirectoryMutations()
+    {
+        using var sp = _fx.CreateProvider("appdata_scaffold_rt");
+        using var scope = sp.CreateScope();
+        var scaffold = scope.ServiceProvider.GetRequiredService<ScaffoldHandler>();
+        var txMgr = scope.ServiceProvider.GetRequiredService<IChainTransactionManager>();
+
+        var srcDir = _fx.SubDir("scaffold_src");
+        var assetsSrc = Path.Combine(srcDir, "assets");
+        Directory.CreateDirectory(assetsSrc);
+        await TestAssets.WritePngAsync(Path.Combine(assetsSrc, "heart.png"));
+        await File.WriteAllTextAsync(Path.Combine(assetsSrc, "heart.masks.json"), """
+            [
+              { "label": "Aorta", "rect": [0.1, 0.1, 0.2, 0.2] },
+              { "label": "Mitral", "rect": [0.4, 0.4, 0.2, 0.2] }
+            ]
+            """);
+
+        var blueprint = """
+        {
+          "container": "session",
+          "title": "Cardiology Roundtrip",
+          "allowPlaceholders": false,
+          "components": [
+            {
+              "id": "a1",
+              "kind": "article",
+              "title": "Anatomy",
+              "orderedItems": [
+                {
+                  "id": "diag_1",
+                  "topic": "diagram-explore",
+                  "content": {
+                    "mode": "rawText",
+                    "rawText": ":::diagram-explore{image=\"assets/heart.png\" masks=\"assets/heart.masks.json\"}\n- Aorta: Main systemic artery.\n:::"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "q1",
+              "kind": "quiz",
+              "title": "Recall",
+              "orderedItems": [
+                {
+                  "id": "fb_1",
+                  "topic": "fill-blank",
+                  "content": { "mode": "rawText", "rawText": "The {{mitral}} valve separates LA and LV." }
+                },
+                {
+                  "id": "se_1",
+                  "topic": "spot-error",
+                  "content": { "mode": "rawText", "rawText": "The [aorta] carries [~~deoxygenated~~ -> oxygenated] blood." }
+                },
+                {
+                  "id": "rel_1",
+                  "topic": "relabel",
+                  "content": { "mode": "rawText", "rawText": ":::relabel{image=\"assets/heart.png\" masks=\"assets/heart.masks.json\"}\nprompt: Label the aorta\ninclude: Aorta\n:::" }
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var jsonOut = Path.Combine(_fx.TempRoot, "scaffold_out", "study.json");
+        var res = await scaffold.HandleAsync(new ScaffoldCommand(
+            InlineJson: blueprint,
+            Format: "json",
+            OutputPath: jsonOut,
+            Apply: true,
+            ApplyWorkingDirectory: _fx.WorkDir,
+            BaseDirectoryOverride: srcDir));
+        Assert.True(res.IsSuccess, res.Error?.Description);
+        Assert.NotNull(res.Value.Applied);
+        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.png")));
+        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.masks.json")));
+        Assert.Contains("\"text\"", res.Value.RawJson);
+        Assert.Contains("\"masksPath\"", res.Value.RawJson);
+
+        // Verify NotifyDirectoryMutating & JSON output rollback restore prior state
+        var mdOutDir = Path.Combine(_fx.TempRoot, "md_rollback_dir");
+        Directory.CreateDirectory(mdOutDir);
+        await File.WriteAllTextAsync(Path.Combine(mdOutDir, "keep.txt"), "original");
+        await File.WriteAllTextAsync(jsonOut, "{\"stale\":true}");
+
+        using (var tx = txMgr.Begin())
+        {
+            var mdRes = await scaffold.HandleAsync(new ScaffoldCommand(
+                InlineJson: blueprint,
+                Format: "md",
+                OutputPath: mdOutDir,
+                Apply: false,
+                BaseDirectoryOverride: srcDir));
+            Assert.True(mdRes.IsSuccess, mdRes.Error?.Description);
+
+            var jRes = await scaffold.HandleAsync(new ScaffoldCommand(
+                InlineJson: blueprint,
+                Format: "json",
+                OutputPath: jsonOut,
+                Apply: false,
+                BaseDirectoryOverride: srcDir));
+            Assert.True(jRes.IsSuccess, jRes.Error?.Description);
+
+            tx.Rollback();
+        }
+
+        Assert.True(File.Exists(Path.Combine(mdOutDir, "keep.txt")));
+        Assert.DoesNotContain(Directory.GetFiles(mdOutDir), f => f.EndsWith(".md", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("{\"stale\":true}", await File.ReadAllTextAsync(jsonOut));
+    }
+
+    [Fact]
+    public async Task SignalWatcher_DetectsTrimRewrite_And_PreservesUnseenEvents()
+    {
+        var wsDir = _fx.SubDir("sig_rewrite_ws");
+        var metaDir = Path.Combine(wsDir, ".meloberry");
+        Directory.CreateDirectory(metaDir);
+        var eventsPath = FileBuildSignalWriter.ResolveEventsFilePath(wsDir);
+
+        var seedLine = JsonSerializer.Serialize(new
+        {
+            version = 1, id = "sig-0", timestamp = DateTimeOffset.UtcNow.ToString("O"),
+            @event = "draft_updated", source = "cli", producer = "mby/0.3.0",
+            workspacePath = wsDir, op = "patch", summary = "Seed"
+        }) + "\n";
+        await File.WriteAllTextAsync(eventsPath, seedLine);
+
+        var bus = new InMemoryWorkspaceEventBus();
+        var observed = new ConcurrentQueue<DraftUpdatedEvent>();
+        using var sub = bus.SubscribeDraftUpdated(observed.Enqueue);
+        using var watcher = new FileSystemWorkspaceSignalWatcher(bus, debounceMs: 25);
+        watcher.Watch(wsDir);
+
+        // Simulate trim rewrite where prefix changes AND file length exceeds original offset
+        var rewritten =
+            JsonSerializer.Serialize(new
+            {
+                version = 1, id = "sig-1", timestamp = DateTimeOffset.UtcNow.ToString("O"),
+                @event = "draft_updated", source = "cli", producer = "mby/0.3.0",
+                workspacePath = wsDir, op = "patch", summary = "After trim 1"
+            }) + "\n" +
+            JsonSerializer.Serialize(new
+            {
+                version = 1, id = "sig-2", timestamp = DateTimeOffset.UtcNow.ToString("O"),
+                @event = "draft_updated", source = "cli", producer = "mby/0.3.0",
+                workspacePath = wsDir, op = "patch", summary = "After trim 2 with extra payload"
+            }) + "\n";
+        await File.WriteAllTextAsync(eventsPath, rewritten);
+
+        var deadline = DateTime.UtcNow.AddSeconds(4);
+        while (DateTime.UtcNow < deadline && observed.Count < 2)
+            await Task.Delay(40);
+
+        Assert.Contains(observed, e => e.Summary == "After trim 1");
+        Assert.Contains(observed, e => e.Summary == "After trim 2 with extra payload");
+        Assert.DoesNotContain(observed, e => e.Summary == "Seed");
+    }
 }

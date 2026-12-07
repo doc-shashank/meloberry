@@ -67,7 +67,11 @@ export function createOrganizeCanvasController(hostEl, {
     if (!pop || !frame) return;
 
     const mode = String(spec.content?.mode || "none").toLowerCase();
+    const isLinkedMode = mode === "imagefile" || mode === "markdownfile";
     const rawText = mode === "rawtext" ? (spec.content?.rawText || "") : "";
+    const linkedPath = mode === "imagefile"
+      ? (spec.content?.imagePath || "")
+      : (mode === "markdownfile" ? (spec.content?.markdownFilePath || "") : "");
     const specIdx = items.findIndex((s) => s.id === specId);
     const totalSpecs = items.length;
 
@@ -78,12 +82,19 @@ export function createOrganizeCanvasController(hostEl, {
           <span class="pill">${esc(mode === "none" ? "empty" : mode)}</span>
         </div>
         <div class="row gap-4">
-          <button type="button" class="btn btn-xs btn-ghost" id="cvPopFullEditor">Full Editor</button>
+          ${isLinkedMode ? "" : '<button type="button" class="btn btn-xs btn-ghost" id="cvPopFullEditor">Full Editor</button>'}
           <button type="button" class="btn btn-xs btn-ghost" id="cvPopClose" aria-label="Close">&times;</button>
         </div>
       </div>
       <div class="org-canvas-pop-body">
-        <textarea id="cvPopTextarea" class="textarea" rows="5" placeholder="Write Markdown or content for this ${esc(spec.topic)}...">${esc(rawText)}</textarea>
+        ${isLinkedMode
+          ? `<div class="muted" style="font-size:12px;line-height:1.45;">
+              <div><strong>Linked ${mode === "imagefile" ? "Image" : "Markdown File"}</strong></div>
+              <div class="mono" style="word-break:break-all;margin-top:4px;">${esc(linkedPath || "(attached file)")}</div>
+              ${spec.content?.caption ? `<div style="margin-top:4px;">Caption: ${esc(spec.content.caption)}</div>` : ""}
+              <div style="margin-top:6px;">Use Full Editor to modify linked file content or metadata.</div>
+            </div>`
+          : `<textarea id="cvPopTextarea" class="textarea" rows="5" placeholder="Write Markdown or content for this ${esc(spec.topic)}...">${esc(rawText)}</textarea>`}
       </div>
       <div class="org-canvas-pop-foot">
         <div class="row gap-4">
@@ -92,7 +103,9 @@ export function createOrganizeCanvasController(hostEl, {
           <button type="button" class="btn btn-xs btn-ghost" id="cvPopClone" title="Clone">Clone</button>
           <button type="button" class="btn btn-xs btn-danger-ghost" id="cvPopDelete" title="Delete">Delete</button>
         </div>
-        <button type="button" class="btn btn-xs btn-primary" id="cvPopSave">Save</button>
+        ${isLinkedMode
+          ? '<button type="button" class="btn btn-xs btn-primary" id="cvPopFullEditor">Open Full Editor</button>'
+          : '<button type="button" class="btn btn-xs btn-primary" id="cvPopSave">Save</button>'}
       </div>
     `;
 
@@ -124,7 +137,6 @@ export function createOrganizeCanvasController(hostEl, {
         rawText: nextText
       });
       closePopover();
-      await loadCanvasHtml();
     };
 
     pop.querySelector("#cvPopClose")?.addEventListener("click", closePopover);
@@ -146,23 +158,19 @@ export function createOrganizeCanvasController(hostEl, {
       if (specIdx <= 0) return;
       await mutate({ op: "move-spec", componentId: comp.id, specId: spec.id, targetComponentId: comp.id, targetIndex: specIdx - 1 });
       closePopover();
-      await loadCanvasHtml();
     });
     pop.querySelector("#cvPopDown")?.addEventListener("click", async () => {
       if (specIdx < 0 || specIdx >= totalSpecs - 1) return;
       await mutate({ op: "move-spec", componentId: comp.id, specId: spec.id, targetComponentId: comp.id, targetIndex: specIdx + 1 });
       closePopover();
-      await loadCanvasHtml();
     });
     pop.querySelector("#cvPopClone")?.addEventListener("click", async () => {
       await mutate({ op: "clone-spec", componentId: comp.id, specId: spec.id });
       closePopover();
-      await loadCanvasHtml();
     });
     pop.querySelector("#cvPopDelete")?.addEventListener("click", async () => {
-      await mutate({ op: "delete-spec", componentId: comp.id, specId: spec.id });
+      await mutate({ op: "rm-spec", componentId: comp.id, specId: spec.id });
       closePopover();
-      await loadCanvasHtml();
     });
 
     setTimeout(() => textarea?.focus(), 20);
@@ -287,7 +295,6 @@ export function createOrganizeCanvasController(hostEl, {
       const spec = (comp?.orderedItems || comp?.specs || []).find((s) => s.id === msg.specId);
       if (comp && spec) {
         await onInsertStarter?.(comp, spec);
-        await loadCanvasHtml();
       }
     }
   };

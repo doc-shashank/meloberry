@@ -7,7 +7,7 @@ namespace Meloberry.Cli.Commands;
 public sealed class ApplyCliCommand : CliCommand
 {
     private const string UsageText = "apply [addr] <file|dir|-> [-o dir] [--at idx] [--build dir] [--verify] [--static-only] [--all-themes] [--sync-draft] [--signal] [--signal-dir dir] [--timeout 30] [--export plat[:path]] [--dry-run] [--quiet|--verbose]";
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "dry-run", "verify", "static-only", "all-themes", "signal", "sync-draft" };
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "dry-run", "verify", "static-only", "all-themes", "signal", "no-signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "build", "export", "timeout", "at", "signal-dir" };
 
     public ApplyCliCommand()
@@ -62,15 +62,23 @@ public sealed class ApplyCliCommand : CliCommand
             var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, fileOrDash);
             if (errExit is not null) return errExit.Value;
 
-            var (emitSignal, _, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
+            var outDir = context.GetOptionValue("out");
+            if (outDir is not null && string.IsNullOrWhiteSpace(outDir))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
+
+            var buildOutDir = context.GetOptionValue("build");
+            if (buildOutDir is not null && string.IsNullOrWhiteSpace(buildOutDir))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--build' cannot be empty or whitespace.", context.GlobalOptions.Json);
+
+            var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
 
             var cmd = new ApplySpecCommand(
                 TargetAddress: targetAddr,
                 JsonFilePath: filePath,
                 InlineJson: inlineJson,
-                WorkingDirectory: context.GetOptionValue("out"),
+                WorkingDirectory: outDir,
                 DryRun: context.HasFlag("dry-run"),
-                BuildOutDir: context.GetOptionValue("build"),
+                BuildOutDir: buildOutDir,
                 ExportSpec: context.GetOptionValue("export"),
                 Quiet: context.GlobalOptions.Quiet,
                 Verbose: context.GlobalOptions.Verbose,
@@ -81,7 +89,8 @@ public sealed class ApplyCliCommand : CliCommand
                 IncludeAllThemes: context.HasFlag("all-themes"),
                 EmitSignal: emitSignal,
                 SignalDirectory: signalDir,
-                SyncDraft: context.HasFlag("sync-draft"));
+                SyncDraft: context.HasFlag("sync-draft"),
+                SuppressSignal: suppressSignal);
 
             return await CliCommandHelpers.FinishAsync(
                 context,

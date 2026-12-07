@@ -32,7 +32,8 @@ public sealed record BuildWebAppCommand(
     string? SignalDirectory = null,
     string? Source = null,
     bool SuppressSignal = false,
-    string? ThemeOverride = null);
+    string? ThemeOverride = null,
+    bool PublishEventBus = true);
 public sealed record BuildWebAppResponse(string TargetId, string OutputDirectory, string IndexHtmlPath, ApplyLintSummary Lint, LintReportResponse? LintReport = null, WebAppVerificationReport? Verify = null, string? SignalPath = null);
 
 public sealed class ExportPackageHandler(
@@ -111,7 +112,7 @@ public sealed class ExportPackageHandler(
 
         if (hasEntityOverrides) return true;
 
-        return LayoutBoundsCatalog.SupportedTargets.Any(target =>
+        return LayoutBoundsCatalog.AllValidTargets.Any(target =>
         {
             if (!profiles.TryGetValue(target, out var current)) return false;
             var def = LayoutProfile.CreateDefault(target).Value;
@@ -125,7 +126,7 @@ public sealed class ImportPackageHandler(IWorkingDirectoryProvider workingDirect
     public async Task<Result<ImportPackageResponse>> HandleAsync(ImportPackageCommand command, CancellationToken cancellationToken = default)
     {
         var destDir = workingDirectoryProvider.NormalizeDirectoryPath(command.DestinationDirectory);
-        var importRes = await packageExporter.ImportPackageAsync(command.PackagePath, destDir, cancellationToken);
+        var importRes = await packageExporter.ImportPackageAsync(command.PackagePath, destDir, cancellationToken: cancellationToken);
         return importRes.IsSuccess
             ? new ImportPackageResponse(
                 importRes.Value.Workspace.Id,
@@ -233,7 +234,8 @@ public sealed class BuildWebAppHandler(
                 cancellationToken);
         }
 
-        eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(wsId, ws.StorageDirectory, webDir, title, signalPath, command.Source));
+        if (command.PublishEventBus)
+            eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(wsId, ws.StorageDirectory, webDir, title, signalPath, command.Source));
 
         return new BuildWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, verifyReport, signalPath);
     }

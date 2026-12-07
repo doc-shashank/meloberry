@@ -66,8 +66,11 @@ public static partial class MarkdownSmartWrapper
             return WrapWithAttachedImage(t, subtype, content, relImg, caption, alt, out requiresPlaceholderImage, linkId, linkTitle);
         }
 
+        bool looksLikeRawJson = content.StartsWith("{", StringComparison.Ordinal)
+            && !content.StartsWith("{{", StringComparison.Ordinal);
+
         if ((content.StartsWith(":::", StringComparison.Ordinal) && !IsInnerSubDirective(content)) ||
-            content.StartsWith("{", StringComparison.Ordinal) ||
+            looksLikeRawJson ||
             (t == "image" && content.StartsWith("![", StringComparison.Ordinal)))
         {
             return StartsWithOuterDirective(content, t)

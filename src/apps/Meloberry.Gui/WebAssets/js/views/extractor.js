@@ -1007,7 +1007,14 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       });
     }
 
-    containerEl.querySelector("#ext-select-figures-details")?.addEventListener("toggle", async (e) => {
+    const selectDetailsEl = containerEl.querySelector("#ext-select-figures-details");
+    let ignoreInitialOpenToggle = Boolean(selectDetailsEl?.open);
+    selectDetailsEl?.addEventListener("toggle", async (e) => {
+      if (ignoreInitialOpenToggle && e.currentTarget.open) {
+        ignoreInitialOpenToggle = false;
+        return;
+      }
+      ignoreInitialOpenToggle = false;
       selectFiguresOpen = Boolean(e.currentTarget.open);
       if (!selectFiguresOpen || busy) return;
       pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
@@ -1034,6 +1041,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         toast(`Detected ${ingestSummary?.figureCount ?? 0} figures.`, "ok");
       } catch (err) {
         if (reqId !== ingestReqId) return;
+        selectFiguresOpen = false;
         toast(err.message, "error");
       } finally {
         if (reqId === ingestReqId) {
@@ -1199,6 +1207,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       pdfDiscoveryReqId++;
       ingestReqId++;
       extractReqId++;
+      busy = false;
+      setProgress("");
       pdfPath = "";
       clearIngestState();
       extracted = [];

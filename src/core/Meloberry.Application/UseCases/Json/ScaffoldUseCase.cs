@@ -33,7 +33,8 @@ public sealed record ScaffoldResponse(
 public sealed class ScaffoldHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     ApplySpecHandler applyHandler,
-    IChainTransactionManager? transactionManager = null)
+    IChainTransactionManager? transactionManager = null,
+    IDeclarativeSpecLoader? specLoader = null)
 {
     private static readonly JsonSerializerOptions ReadOptions = MeloberryJsonOptions.LenientCamelCase;
 
@@ -88,9 +89,15 @@ public sealed class ScaffoldHandler(
             }
         }
 
+        Dictionary<string, JsonNode>? preParsedJsonSpecs = null;
+        if (format == "json" && specLoader is not null)
+        {
+            preParsedJsonSpecs = await PreParseAuthoredJsonSpecsAsync(blueprint, loadedMd, cancellationToken);
+        }
+
         var genRes = format == "md"
             ? ScaffoldGenerator.GenerateMarkdown(blueprint, loadedMd, blueprint.AllowPlaceholders)
-            : ScaffoldGenerator.GenerateJson(blueprint, loadedMd, blueprint.AllowPlaceholders);
+            : ScaffoldGenerator.GenerateJson(blueprint, loadedMd, blueprint.AllowPlaceholders, preParsedJsonSpecs);
         if (!genRes.IsSuccess) return genRes.Error!;
         var generated = genRes.Value;
 
@@ -115,8 +122,8 @@ public sealed class ScaffoldHandler(
 
                 if (!string.IsNullOrWhiteSpace(targetDir))
                 {
-                    if (command.OutputPath is null) tempStageDir = targetDir;
-                    else transactionManager?.NotifyWorkspaceMutating(targetDir);
+                    if (string.IsNullOrWhiteSpace(command.OutputPath)) tempStageDir = targetDir;
+                    else transactionManager?.NotifyDirectoryMutating(targetDir);
 
                     Directory.CreateDirectory(targetDir);
                     foreach (var (fileName, content) in generated.MarkdownFiles!)
@@ -158,6 +165,8 @@ public sealed class ScaffoldHandler(
                 var fullOut = Path.GetFullPath(trimmed);
                 var jsonFile = isDir ? Path.Combine(fullOut, $"{generated.Slug}.json") : fullOut;
                 var parentDir = Path.GetDirectoryName(jsonFile)!;
+                transactionManager?.BackupFileForRollback(jsonFile);
+                transactionManager?.NotifyDirectoryMutating(Path.Combine(parentDir, "assets"));
                 Directory.CreateDirectory(parentDir);
                 await File.WriteAllTextAsync(jsonFile, generated.RawJson!, cancellationToken);
                 await MaterializeAssetsIntoDirectoryAsync(parentDir, baseDir, generated.ReferencedAssetPaths, generated.RequiresPlaceholderImage, cancellationToken);
@@ -289,6 +298,308 @@ public sealed class ScaffoldHandler(
                 File.Copy(srcFull, dstFull, overwrite: true);
             }
         }
+    }
+
+    private async Task<Dictionary<string, JsonNode>> PreParseAuthoredJsonSpecsAsync(
+        NormalizedBlueprint blueprint,
+        IReadOnlyDictionary<string, string> loadedMd,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<string, JsonNode>(StringComparer.OrdinalIgnoreCase);
+        if (specLoader is null) return result;
+
+        foreach (var comp in blueprint.Components)
+        {
+            if (comp.OrderedItems is null) continue;
+            foreach (var inst in comp.OrderedItems)
+            {
+                if (inst.Content is null) continue;
+                string? rawBody = inst.Content.Mode switch
+                {
+                    BlueprintContentMode.RawText => inst.Content.RawText,
+                    BlueprintContentMode.MarkdownFile when !string.IsNullOrWhiteSpace(inst.Content.MarkdownFilePath)
+                        && loadedMd.TryGetValue(inst.Content.MarkdownFilePath.Replace('\\', '/').Trim(), out var md) => md,
+                    BlueprintContentMode.ImageFile when !string.IsNullOrWhiteSpace(inst.Content.RawText) => inst.Content.RawText,
+                    _ => null
+                };
+                if (string.IsNullOrWhiteSpace(rawBody)) continue;
+
+                var trimmed = rawBody.TrimStart('\uFEFF').Trim();
+                var key = $"{comp.Id}:{inst.Id}";
+
+                if (trimmed.StartsWith("{", StringComparison.Ordinal) && !trimmed.StartsWith("{{", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        if (JsonNode.Parse(trimmed) is JsonObject directObj)
+                        {
+                            result[key] = directObj;
+                            continue;
+                        }
+                    }
+                    catch (JsonException) { }
+                }
+
+                var parsedRes = await specLoader.ParseFragmentAsync(
+                    inst.Topic,
+                    trimmed,
+                    inst.Subtype,
+                    inst.Content.ImagePath,
+                    inst.Content.Caption,
+                    inst.Content.AltText,
+                    ct);
+                if (!parsedRes.IsSuccess) continue;
+
+                var spec = parsedRes.Value;
+                if (string.Equals(inst.Topic, "link", StringComparison.OrdinalIgnoreCase) && spec.Links is { Count: > 0 })
+                {
+                    result[key] = ConvertLinkCardToJson(spec.Links[0]);
+                }
+                else if (spec.Blocks is { Count: > 0 })
+                {
+                    result[key] = ConvertArticleBlockToJson(spec.Blocks[0]);
+                }
+                else if (spec.Questions is { Count: > 0 })
+                {
+                    result[key] = ConvertQuestionToJson(spec.Questions[0]);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static JsonObject ConvertLinkCardToJson(DeclarativeLinkCardSpec link)
+    {
+        var obj = new JsonObject
+        {
+            ["id"] = link.Id,
+            ["title"] = link.Title,
+            ["text"] = link.Text
+        };
+        if (!string.IsNullOrWhiteSpace(link.ImagePath)) obj["imagePath"] = link.ImagePath;
+        return obj;
+    }
+
+    private static JsonObject ConvertArticleBlockToJson(DeclarativeArticleBlockSpec block)
+    {
+        var obj = new JsonObject { ["kind"] = block.Kind };
+        if (!string.IsNullOrWhiteSpace(block.Text)) obj["text"] = block.Text;
+        if (!string.IsNullOrWhiteSpace(block.ImagePath)) obj["imagePath"] = block.ImagePath;
+        if (!string.IsNullOrWhiteSpace(block.Ref)) obj["ref"] = block.Ref;
+        if (!string.IsNullOrWhiteSpace(block.Caption)) obj["caption"] = block.Caption;
+        if (!string.IsNullOrWhiteSpace(block.Alt)) obj["alt"] = block.Alt;
+        if (!string.IsNullOrWhiteSpace(block.Tone)) obj["tone"] = block.Tone;
+        if (!string.IsNullOrWhiteSpace(block.Title)) obj["title"] = block.Title;
+        MergeBlockPayloadJson(obj, block.Kind, block.PayloadJson);
+        return obj;
+    }
+
+    private static JsonObject ConvertQuestionToJson(JsonQuestionSpec q)
+    {
+        var obj = new JsonObject { ["type"] = q.Type };
+        if (!string.IsNullOrWhiteSpace(q.Text)) obj["text"] = q.Text;
+        if (q.MaxOptions.HasValue) obj["maxOptions"] = q.MaxOptions.Value;
+        if (q.IsMultiCorrect) obj["isMultiCorrect"] = true;
+        if (q.Options is { Count: > 0 })
+        {
+            var opts = new JsonArray();
+            foreach (var o in q.Options)
+            {
+                var oo = new JsonObject { ["isCorrect"] = o.IsCorrect };
+                if (!string.IsNullOrWhiteSpace(o.Text)) oo["text"] = o.Text;
+                if (!string.IsNullOrWhiteSpace(o.ImagePath)) oo["imagePath"] = o.ImagePath;
+                opts.Add(oo);
+            }
+            obj["options"] = opts;
+        }
+        if (q.Front is not null) obj["front"] = ConvertFlashcardSideToJson(q.Front);
+        if (q.Back is not null) obj["back"] = ConvertFlashcardSideToJson(q.Back);
+        if (!string.IsNullOrWhiteSpace(q.ImagePath)) obj["imagePath"] = q.ImagePath;
+        if (!string.IsNullOrWhiteSpace(q.Explanation)) obj["explanation"] = q.Explanation;
+        if (!string.IsNullOrWhiteSpace(q.Ref)) obj["ref"] = q.Ref;
+        MergeQuestionPayloadJson(obj, q.Type, q.PayloadJson);
+        if (q.SubQuestions is { Count: > 0 })
+        {
+            var subs = new JsonArray();
+            foreach (var sq in q.SubQuestions)
+                subs.Add(ConvertQuestionToJson(sq));
+            obj["questions"] = subs;
+        }
+        return obj;
+    }
+
+    private static JsonObject ConvertFlashcardSideToJson(JsonFlashcardSideSpec side)
+    {
+        var obj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(side.Text)) obj["text"] = side.Text;
+        if (!string.IsNullOrWhiteSpace(side.ImagePath)) obj["imagePath"] = side.ImagePath;
+        if (!string.IsNullOrWhiteSpace(side.TextPosition)) obj["textPosition"] = side.TextPosition;
+        return obj;
+    }
+
+    private static void MergeBlockPayloadJson(JsonObject target, string blockKind, string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return;
+        try
+        {
+            if (JsonNode.Parse(payloadJson) is not JsonObject payloadObj) return;
+            bool isDiagram = string.Equals(blockKind, "diagram-explore", StringComparison.OrdinalIgnoreCase);
+            bool isReveal = string.Equals(blockKind, "reveal", StringComparison.OrdinalIgnoreCase);
+            bool hasMasksPath = isDiagram &&
+                payloadObj.TryGetPropertyValue("sourceMasksPath", out var masksNode) &&
+                masksNode is JsonValue mv && mv.TryGetValue<string>(out var masksStr) &&
+                !string.IsNullOrWhiteSpace(masksStr);
+
+            foreach (var kv in payloadObj)
+            {
+                if (kv.Value is null) continue;
+                var destKey = kv.Key;
+                if (isDiagram && string.Equals(kv.Key, "sourceMasksPath", StringComparison.OrdinalIgnoreCase))
+                    destKey = "masksPath";
+                if (target.ContainsKey(destKey)) continue;
+
+                if (isDiagram && string.Equals(destKey, "hotspots", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray hsArr)
+                {
+                    var cleaned = new JsonArray();
+                    foreach (var item in hsArr)
+                    {
+                        if (item is not JsonObject hsObj) continue;
+                        var copy = (JsonObject)hsObj.DeepClone();
+                        copy.Remove("index");
+                        if (hasMasksPath)
+                        {
+                            copy.Remove("x");
+                            copy.Remove("y");
+                            copy.Remove("w");
+                            copy.Remove("h");
+                            copy.Remove("rect");
+                        }
+                        cleaned.Add(copy);
+                    }
+                    target[destKey] = cleaned;
+                    continue;
+                }
+
+                if (isReveal && string.Equals(destKey, "steps", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray stepArr)
+                {
+                    var cleaned = new JsonArray();
+                    foreach (var item in stepArr)
+                    {
+                        if (item is not JsonObject stepObj) continue;
+                        var copy = (JsonObject)stepObj.DeepClone();
+                        copy.Remove("index");
+                        cleaned.Add(copy);
+                    }
+                    target[destKey] = cleaned;
+                    continue;
+                }
+
+                target[destKey] = kv.Value.DeepClone();
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private static void MergeQuestionPayloadJson(JsonObject target, string questionType, string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return;
+        try
+        {
+            if (JsonNode.Parse(payloadJson) is not JsonObject payloadObj) return;
+            var qt = questionType.Trim().ToLowerInvariant();
+            bool hasSourceMasks = qt == "relabel" &&
+                payloadObj.TryGetPropertyValue("sourceMasksPath", out var masksNode) &&
+                masksNode is JsonValue mv && mv.TryGetValue<string>(out var masksStr) &&
+                !string.IsNullOrWhiteSpace(masksStr);
+
+            foreach (var kv in payloadObj)
+            {
+                if (kv.Value is null) continue;
+                var key = kv.Key;
+
+                if ((qt is "fill-blank" or "spot-error") && string.Equals(key, "template", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!target.ContainsKey("text"))
+                        target["text"] = kv.Value.DeepClone();
+                    continue;
+                }
+                if (qt == "fill-blank" && string.Equals(key, "blanks", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (qt == "spot-error" && string.Equals(key, "segments", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (qt == "diff" && string.Equals(key, "specialCells", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (qt == "case" && string.Equals(key, "questions", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (qt == "relabel")
+                {
+                    if (string.Equals(key, "sourceMasksPath", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!target.ContainsKey("masksPath"))
+                            target["masksPath"] = kv.Value.DeepClone();
+                        continue;
+                    }
+                    if (string.Equals(key, "includeLabels", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!target.ContainsKey("include"))
+                            target["include"] = kv.Value.DeepClone();
+                        continue;
+                    }
+                    if (string.Equals(key, "boxes", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (hasSourceMasks)
+                            continue;
+                        if (kv.Value is JsonArray boxArr)
+                        {
+                            var cleaned = new JsonArray();
+                            foreach (var item in boxArr)
+                            {
+                                if (item is not JsonObject boxObj) continue;
+                                var copy = (JsonObject)boxObj.DeepClone();
+                                copy.Remove("index");
+                                cleaned.Add(copy);
+                            }
+                            if (!target.ContainsKey("boxes"))
+                                target["boxes"] = cleaned;
+                            continue;
+                        }
+                    }
+                }
+                if (qt == "classify" && string.Equals(key, "items", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray clsArr)
+                {
+                    var cleaned = new JsonArray();
+                    foreach (var item in clsArr)
+                    {
+                        if (item is not JsonObject itemObj) continue;
+                        var copy = (JsonObject)itemObj.DeepClone();
+                        copy.Remove("itemId");
+                        cleaned.Add(copy);
+                    }
+                    if (!target.ContainsKey("items"))
+                        target["items"] = cleaned;
+                    continue;
+                }
+                if (qt == "match" && string.Equals(key, "pairs", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray pairArr)
+                {
+                    var cleaned = new JsonArray();
+                    foreach (var item in pairArr)
+                    {
+                        if (item is not JsonObject pairObj) continue;
+                        var copy = (JsonObject)pairObj.DeepClone();
+                        copy.Remove("pairId");
+                        cleaned.Add(copy);
+                    }
+                    if (!target.ContainsKey("pairs"))
+                        target["pairs"] = cleaned;
+                    continue;
+                }
+
+                if (target.ContainsKey(key)) continue;
+                target[key] = kv.Value.DeepClone();
+            }
+        }
+        catch (JsonException) { }
     }
 }
 

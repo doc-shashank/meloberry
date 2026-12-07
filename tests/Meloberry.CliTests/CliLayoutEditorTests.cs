@@ -288,7 +288,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
         var console = new ObservableConsole();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 
-        var serverTask = host.ServeDirectoryAsync(webDir, console, noWait: false, json: false, cts.Token);
+        var serverTask = host.ServeDirectoryAsync(webDir, console, noWait: false, json: false, cancellationToken: cts.Token);
         try
         {
             var firstLine = await console.WaitForFirstLineAsync(TimeSpan.FromSeconds(5));

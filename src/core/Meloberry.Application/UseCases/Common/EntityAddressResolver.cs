@@ -157,6 +157,10 @@ public sealed partial class EntityAddressResolver(
 
         if (id.StartsWith("Component_", StringComparison.Ordinal))
         {
+            var wsIds = await repository.FindEntityWorkspaceIdsAsync(id, cancellationToken);
+            if (wsIds.Count > 1)
+                return new Error("Address.AmbiguousId", $"Entity ID '{id}' exists in multiple workspaces ({string.Join(", ", wsIds)}). Qualify it as '<SessionId>#<ref|cN>'.", ErrorType.Conflict);
+
             var c = await repository.FindComponentAsync(id, cancellationToken);
             return c is null
                 ? ComponentErrors.NotFound(id)
@@ -165,6 +169,10 @@ public sealed partial class EntityAddressResolver(
 
         if (id.StartsWith("ArtComp_", StringComparison.Ordinal))
         {
+            var wsIds = await repository.FindEntityWorkspaceIdsAsync(id, cancellationToken);
+            if (wsIds.Count > 1)
+                return new Error("Address.AmbiguousId", $"Entity ID '{id}' exists in multiple workspaces ({string.Join(", ", wsIds)}). Qualify it as '<SessionId>#<ref|cN>'.", ErrorType.Conflict);
+
             var b = await repository.FindArticleBlockAsync(id, cancellationToken);
             return b is null
                 ? ArticleErrors.BlockNotFound(id)
@@ -173,6 +181,10 @@ public sealed partial class EntityAddressResolver(
 
         if (id.StartsWith("Q_", StringComparison.Ordinal))
         {
+            var wsIds = await repository.FindEntityWorkspaceIdsAsync(id, cancellationToken);
+            if (wsIds.Count > 1)
+                return new Error("Address.AmbiguousId", $"Entity ID '{id}' exists in multiple workspaces ({string.Join(", ", wsIds)}). Qualify it as '<SessionId>#<ref|cN>'.", ErrorType.Conflict);
+
             var q = await repository.FindQuestionOwnerAsync(id, cancellationToken);
             if (q is null) return QuestionErrors.NotFound(id);
             var wsId = q.Session?.Id ?? q.Quiz.Id;

@@ -888,14 +888,20 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     case QuestionType.Numeric:
                     {
                         bool hasAnswer = (presentMask & QuestionFieldMask.Answer) != 0;
+                        if (!hasAnswer)
+                            return new Error("Json.InvalidQuestion", "Numeric question requires a finite numeric 'answer'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].answer");
+
                         double ansVal = double.NaN;
                         if (q.Answer is { ValueKind: JsonValueKind.Number } numEl && numEl.TryGetDouble(out var parsedAns))
                             ansVal = parsedAns;
                         else if (q.Answer is { ValueKind: JsonValueKind.String } strAns &&
                                  double.TryParse(strAns.GetString()?.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedStrAns))
                             ansVal = parsedStrAns;
-                        else if (hasAnswer)
+                        else
                             return new Error("Json.InvalidQuestion", "Numeric question 'answer' must be a number.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].answer");
+
+                        if (!double.IsFinite(ansVal))
+                            return new Error("Json.InvalidQuestion", "Numeric question 'answer' must be a finite number.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].answer");
 
                         var rawTolStr = q.Tolerance is { ValueKind: JsonValueKind.String or JsonValueKind.Number } ? AsString(q.Tolerance) : null;
                         if (!Phase3PayloadRules.TryParseToleranceSpec(rawTolStr, q.ToleranceMode, out var tolVal, out var tolMode))

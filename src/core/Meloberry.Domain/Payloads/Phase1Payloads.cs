@@ -197,9 +197,12 @@ public static partial class Phase1PayloadRules
         {
             if (text[j] == '\n' && j + 1 < text.Length && text[j + 1] == '\n')
                 return false;
+            if (text[j] == '\r' && j + 3 < text.Length && text[j + 1] == '\n' && text[j + 2] == '\r' && text[j + 3] == '\n')
+                return false;
             if (text[j] == '$' && !IsEscaped(text, j))
             {
-                if (j > index + 1 && !char.IsWhiteSpace(text[j - 1]))
+                if (j > index + 1 && !char.IsWhiteSpace(text[j - 1]) &&
+                    !(j + 1 < text.Length && char.IsAsciiDigit(text[j + 1])))
                 {
                     nextIndex = j + 1;
                     return true;

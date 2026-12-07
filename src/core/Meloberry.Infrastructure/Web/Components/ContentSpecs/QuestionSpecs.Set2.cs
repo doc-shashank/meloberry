@@ -16,7 +16,7 @@ internal static class QuestionSpecsSet2
     'Ρ': 'Rho', 'Σ': 'Sigma', 'Τ': 'Tau', 'Υ': 'Upsilon', 'Φ': 'Phi',
     'Χ': 'Chi', 'Ψ': 'Psi', 'Ω': 'Omega'
   };
-  const GREEK_CHAR_RE = /[αβεϵζηθϑικλμµνξοπρσςτυφϕχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ]/g;
+  const GREEK_CHAR_RE = /[αβγδεϵζηθϑικλμµνξοπρσςτυφϕχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ]/g;
 
   function normalizeRecallAnswer(raw, caseSensitive) {
     let s = String(raw ?? '').trim().replace(/\s+/g, ' ');

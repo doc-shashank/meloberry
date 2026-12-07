@@ -123,7 +123,7 @@ public static partial class Phase3PayloadRules
     [GeneratedRegex(@"^\s*[-*]\s+(.+)$")]
     private static partial Regex BulletLineRegex();
 
-    [GeneratedRegex(@"^\s*!\s*(.+)$")]
+    [GeneratedRegex(@"^\s*!(?:\s+(.*)|\s*)$")]
     private static partial Regex DistractorLineRegex();
 
     public static bool HasValidHotspotBounds(DiagramHotspot h) =>
@@ -194,7 +194,7 @@ public static partial class Phase3PayloadRules
             if (curLabel is not null)
             {
                 if (curNote.Length > 0) curNote.Append('\n');
-                curNote.Append(rawLine.Trim());
+                curNote.Append(activeFence is not null ? rawLine.TrimEnd() : rawLine.Trim());
                 continue;
             }
 
@@ -232,8 +232,9 @@ public static partial class Phase3PayloadRules
                               string.Equals(b.Label, target, StringComparison.OrdinalIgnoreCase) ||
                               (b.Aliases is not null && b.Aliases.Any(a => string.Equals(a, target, StringComparison.OrdinalIgnoreCase))))
                           ?? sidecarBoxes.FirstOrDefault(b =>
-                              b.Label.Contains(target, StringComparison.OrdinalIgnoreCase) ||
-                              target.Contains(b.Label, StringComparison.OrdinalIgnoreCase) ||
+                              (!string.IsNullOrWhiteSpace(b.Label) &&
+                               (b.Label.Contains(target, StringComparison.OrdinalIgnoreCase) ||
+                                target.Contains(b.Label, StringComparison.OrdinalIgnoreCase))) ||
                               (b.Aliases is not null && b.Aliases.Any(a =>
                                   !string.IsNullOrWhiteSpace(a) &&
                                   (a.Contains(target, StringComparison.OrdinalIgnoreCase) ||
@@ -394,9 +395,9 @@ public static partial class Phase3PayloadRules
                 continue;
             }
 
-            if (curItemText is not null && rawLine.Length > 0 && char.IsWhiteSpace(rawLine[0]))
+            if (curItemText is not null && (activeFence is not null || (rawLine.Length > 0 && char.IsWhiteSpace(rawLine[0]))))
             {
-                curItemText += "\n" + trimmed;
+                curItemText += "\n" + (activeFence is not null ? rawLine.TrimEnd() : trimmed);
                 continue;
             }
 
@@ -588,8 +589,15 @@ public static partial class Phase3PayloadRules
                 i = nextMath;
                 continue;
             }
-            if (text[i] == ':' && !(i + 1 < text.Length && text[i + 1] == ':'))
+            if (text[i] == ':')
+            {
+                if (i + 1 < text.Length && text[i + 1] == ':')
+                {
+                    i += 2;
+                    continue;
+                }
                 return i;
+            }
             i++;
         }
         return -1;

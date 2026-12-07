@@ -52,16 +52,22 @@ public sealed class CommandDispatcher(
         {
             if (!TryParseArgs(args, envAgent, out var verb, out var positional, out var named, out var globals, out var showHelp, out var showVersion, out var parseErr))
             {
-                return CliResultExtensions.WriteValidationError(console, "Cli.ParseError", parseErr!, globals.Json);
+                return CliResultExtensions.WriteValidationError(console, "Cli.ParseError", parseErr!, jsonMode);
             }
 
             jsonMode = globals.Json;
 
             if (showVersion)
+            {
+                if (named.Count > 0)
+                    return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Unknown option '--{named.Keys.First()}' for 'version'.", globals.Json);
                 return await InvokeCommandAsync(_commands["version"], console, globals, positional, named, cancellationToken);
+            }
 
             if (string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase))
             {
+                if (named.Count > 0)
+                    return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Unknown option '--{named.Keys.First()}' for 'help'.", globals.Json);
                 if (positional.Count == 0)
                     return await InvokeCommandAsync(_commands["prime"], console, globals, positional, named, cancellationToken);
 
@@ -79,13 +85,15 @@ public sealed class CommandDispatcher(
             }
 
             if (string.IsNullOrWhiteSpace(verb))
-                return await InvokeCommandAsync(_commands["prime"], console, globals, positional, named, cancellationToken);
+            {
+                var primeCmd = _commands["prime"];
+                if (TryValidateCommandOptions(primeCmd, named, console, globals.Json, out var primeOptExit))
+                    return primeOptExit;
+                return await InvokeCommandAsync(primeCmd, console, globals, positional, named, cancellationToken);
+            }
 
             if (!_commands.TryGetValue(verb, out var cliCommand))
             {
-                if (showHelp)
-                    return await InvokeCommandAsync(_commands["prime"], console, globals, positional, named, cancellationToken);
-
                 return CliResultExtensions.WriteValidationError(
                     console,
                     "Cli.UnknownCommand",
@@ -99,22 +107,8 @@ public sealed class CommandDispatcher(
                 return ExitCodes.Success;
             }
 
-            foreach (var (optName, values) in named)
-            {
-                bool isFlag = values.Count == 0;
-                bool supported = isFlag
-                    ? cliCommand.Descriptor.AllowedFlagOptions?.Contains(optName) == true
-                    : cliCommand.Descriptor.AllowedValueOptions?.Contains(optName) == true;
-
-                if (!supported)
-                {
-                    return CliResultExtensions.WriteValidationError(
-                        console,
-                        "Cli.UnsupportedOption",
-                        $"Option '--{optName}' is not supported by command '{verb}'.",
-                        globals.Json);
-                }
-            }
+            if (TryValidateCommandOptions(cliCommand, named, console, globals.Json, out var cmdOptExit))
+                return cmdOptExit;
 
             return await InvokeCommandAsync(cliCommand, console, globals, positional, named, cancellationToken);
         }
@@ -126,6 +120,35 @@ public sealed class CommandDispatcher(
         {
             return CliResultExtensions.WriteFailureError(console, "Cli.UnexpectedError", ex.Message, jsonMode);
         }
+    }
+
+    private static bool TryValidateCommandOptions(
+        CliCommand cliCommand,
+        IReadOnlyDictionary<string, List<string>> named,
+        IConsole console,
+        bool json,
+        out int exitCode)
+    {
+        foreach (var (optName, values) in named)
+        {
+            bool isFlag = values.Count == 0;
+            bool supported = isFlag
+                ? cliCommand.Descriptor.AllowedFlagOptions?.Contains(optName) == true
+                : cliCommand.Descriptor.AllowedValueOptions?.Contains(optName) == true;
+
+            if (!supported)
+            {
+                exitCode = CliResultExtensions.WriteValidationError(
+                    console,
+                    "Cli.UnsupportedOption",
+                    $"Option '--{optName}' is not supported by command '{cliCommand.Descriptor.Verb}'.",
+                    json);
+                return true;
+            }
+        }
+
+        exitCode = ExitCodes.Success;
+        return false;
     }
 
     private static void WriteCommandHelp(CliCommand command, IConsole console, bool json)

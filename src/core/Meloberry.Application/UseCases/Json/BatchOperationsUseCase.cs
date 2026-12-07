@@ -164,7 +164,14 @@ public sealed partial class BatchOperationsHandler(
             }
             else if (!string.IsNullOrWhiteSpace(batchFileDir))
             {
-                if (!PathConfinement.TryResolveInside(batchFileDir, rawBaseDir, out candidate))
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(batchFileDir.Trim()));
+                var directCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(rootFull, rawBaseDir.Trim().Replace('/', Path.DirectorySeparatorChar))));
+                if (string.Equals(directCandidate, rootFull, comparison))
+                {
+                    candidate = rootFull;
+                }
+                else if (!PathConfinement.TryResolveInside(batchFileDir, rawBaseDir, out candidate))
                 {
                     baseDirError = new Error("Batch.InvalidOp", $"Step 'baseDir' '{rawBaseDir}' escapes the batch file directory.", ErrorType.Validation, Path: "baseDir");
                     return false;
@@ -266,9 +273,33 @@ public sealed partial class BatchOperationsHandler(
                     }
                 }
 
+                var toAddr = ResolveAddr(GetString(obj, "to"));
+                int? atIdx = GetNode(obj, "at") is JsonValue atVal && atVal.TryGetValue<int>(out var parsedAt) ? parsedAt : null;
+                List<string>? exactOrder = null;
+                if (GetNode(obj, "order") is JsonArray pOrderArr && pOrderArr.Count > 0)
+                {
+                    exactOrder = new List<string>(pOrderArr.Count);
+                    foreach (var item in pOrderArr)
+                    {
+                        if (item is null || item.GetValueKind() != JsonValueKind.String)
+                            return (false, null, null, new Error("Batch.InvalidOp", "'patch.order' entries must be strings.", ErrorType.Validation));
+                        exactOrder.Add(ResolveAddr(item.GetValue<string>()) ?? item.GetValue<string>());
+                    }
+                }
+
                 var effectiveBaseDir = stepBaseDir ?? (string.IsNullOrWhiteSpace(file) ? batchFileDir : null);
                 var res = await patchHandler.HandleAsync(
-                    new PatchEntityCommand(addr, file, dataNode?.ToJsonString(), sets, move, AssetBaseDirectoryOverride: effectiveBaseDir), ct);
+                    new PatchEntityCommand(
+                        addr,
+                        file,
+                        dataNode?.ToJsonString(),
+                        sets,
+                        move,
+                        AssetBaseDirectoryOverride: effectiveBaseDir,
+                        MoveToTargetAddress: toAddr,
+                        MoveToIndex: atIdx,
+                        ExactOrderIds: exactOrder),
+                    ct);
                 return res.IsSuccess
                     ? (true, res.Value, res.Value.TargetId, null)
                     : (false, null, null, res.Error);
@@ -389,7 +420,8 @@ public sealed partial class BatchOperationsHandler(
                 {
                     if (item is null || item.GetValueKind() != JsonValueKind.String)
                         return (false, null, null, new Error("Batch.InvalidOp", "'reorder.order' entries must be strings.", ErrorType.Validation));
-                    orderIds.Add(item.GetValue<string>());
+                    var rawOrderItem = item.GetValue<string>();
+                    orderIds.Add(ResolveAddr(rawOrderItem) ?? rawOrderItem);
                 }
 
                 var res = await patchHandler.HandleAsync(new PatchEntityCommand(addr, ExactOrderIds: orderIds), ct);

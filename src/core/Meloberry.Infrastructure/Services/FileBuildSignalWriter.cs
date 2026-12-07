@@ -24,13 +24,13 @@ public sealed class FileBuildSignalWriter(
         ArgumentNullException.ThrowIfNull(request);
 
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
-            ? Path.GetFullPath(request.SignalDirectory.Trim())
+            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
             : !string.IsNullOrWhiteSpace(request.StorageDirectory)
                 ? MbypkgExporter.ResolveDefaultOutputBaseDirectory(request.StorageDirectory, workingDirectoryProvider)
                 : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
 
         var meta = metadataProvider.GetMetadata();
-        var fullWebOut = Path.GetFullPath(request.WebOutputDirectory);
+        var fullWebOut = workingDirectoryProvider?.NormalizeDirectoryPath(request.WebOutputDirectory) ?? Path.GetFullPath(request.WebOutputDirectory);
 
         var entry = new WorkspaceEventLogEntry(
             Version: 1,
@@ -59,11 +59,13 @@ public sealed class FileBuildSignalWriter(
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        var effectiveWorkspacePath = !string.IsNullOrWhiteSpace(request.WorkspacePath)
+            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.WorkspacePath.Trim()) ?? Path.GetFullPath(request.WorkspacePath.Trim()))
+            : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
-            ? Path.GetFullPath(request.SignalDirectory.Trim())
-            : !string.IsNullOrWhiteSpace(request.WorkspacePath)
-                ? Path.GetFullPath(request.WorkspacePath.Trim())
-                : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
+            : effectiveWorkspacePath;
 
         var meta = metadataProvider.GetMetadata();
         var entry = new WorkspaceEventLogEntry(
@@ -73,7 +75,7 @@ public sealed class FileBuildSignalWriter(
             Event: "draft_updated",
             Source: NormalizeOptional(request.Source),
             Producer: $"{meta.ExecutableName}/{meta.Version}",
-            WorkspacePath: SanitizeValue(Path.GetFullPath(request.WorkspacePath)),
+            WorkspacePath: SanitizeValue(effectiveWorkspacePath),
             Op: SanitizeValue(request.Op),
             Summary: SanitizeValue(request.Summary),
             TargetComponentId: NormalizeOptional(request.TargetComponentId),
@@ -93,11 +95,13 @@ public sealed class FileBuildSignalWriter(
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        var effectiveWorkspacePath = !string.IsNullOrWhiteSpace(request.WorkspacePath)
+            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.WorkspacePath.Trim()) ?? Path.GetFullPath(request.WorkspacePath.Trim()))
+            : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
-            ? Path.GetFullPath(request.SignalDirectory.Trim())
-            : !string.IsNullOrWhiteSpace(request.WorkspacePath)
-                ? Path.GetFullPath(request.WorkspacePath.Trim())
-                : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
+            : effectiveWorkspacePath;
 
         var meta = metadataProvider.GetMetadata();
         var entry = new WorkspaceEventLogEntry(
@@ -107,7 +111,7 @@ public sealed class FileBuildSignalWriter(
             Event: "assets_updated",
             Source: NormalizeOptional(request.Source),
             Producer: $"{meta.ExecutableName}/{meta.Version}",
-            WorkspacePath: SanitizeValue(Path.GetFullPath(request.WorkspacePath)),
+            WorkspacePath: SanitizeValue(effectiveWorkspacePath),
             Op: null,
             Summary: null,
             TargetComponentId: null,
@@ -136,30 +140,66 @@ public sealed class FileBuildSignalWriter(
         var jsonLine = JsonSerializer.Serialize(entry, MeloberryJsonOptions.CompactCamelCaseIgnoreNull) + "\n";
         var lineBytes = new UTF8Encoding(false).GetBytes(jsonLine);
 
-        for (int attempt = 0; attempt < 6; attempt++)
+        var lockPath = targetPath + ".lock";
+        FileStream? lockStream = await TryAcquireEventsLockAsync(lockPath, cancellationToken);
+        try
+        {
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    await using (var fs = new FileStream(targetPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true))
+                    {
+                        await fs.WriteAsync(lineBytes, cancellationToken);
+                        await fs.FlushAsync(cancellationToken);
+                    }
+
+                    if (lockStream is not null)
+                        await TrimIfNeededLockedAsync(targetPath, cancellationToken);
+                    return targetPath;
+                }
+                catch (IOException) when (attempt < 5)
+                {
+                    await Task.Delay(25, cancellationToken);
+                }
+            }
+
+            return targetPath;
+        }
+        finally
+        {
+            if (lockStream is not null)
+            {
+                try { await lockStream.DisposeAsync(); } catch { }
+            }
+        }
+    }
+
+    private static async Task<FileStream?> TryAcquireEventsLockAsync(string lockPath, CancellationToken cancellationToken)
+    {
+        for (int attempt = 0; attempt < 8; attempt++)
         {
             try
             {
-                await using (var fs = new FileStream(targetPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true))
-                {
-                    fs.Seek(0, SeekOrigin.End);
-                    await fs.WriteAsync(lineBytes, cancellationToken);
-                    await fs.FlushAsync(cancellationToken);
-                }
-
-                await TrimIfNeededAsync(targetPath, cancellationToken);
-                return targetPath;
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
             }
-            catch (IOException) when (attempt < 5)
+            catch (IOException) when (attempt < 7)
             {
                 await Task.Delay(25, cancellationToken);
             }
+            catch (UnauthorizedAccessException) when (attempt < 7)
+            {
+                await Task.Delay(25, cancellationToken);
+            }
+            catch
+            {
+                return null;
+            }
         }
-
-        return targetPath;
+        return null;
     }
 
-    private static async Task TrimIfNeededAsync(string targetPath, CancellationToken cancellationToken)
+    private static async Task TrimIfNeededLockedAsync(string targetPath, CancellationToken cancellationToken)
     {
         try
         {

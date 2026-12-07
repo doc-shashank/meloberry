@@ -120,14 +120,15 @@ public sealed class OpenViewerTargetHandler(
 
         try
         {
-            var importRes = await packageExporter.ImportPackageAsync(packagePath, importDir, cancellationToken);
+            var importRes = await packageExporter.ImportPackageAsync(packagePath, importDir, applyGlobalLayouts: false, cancellationToken: cancellationToken);
             if (!importRes.IsSuccess)
                 return importRes.Error!;
 
             importedId = importRes.Value.Workspace.Id;
             importedKind = importRes.Value.Workspace.Kind;
             var storageDir = importRes.Value.Workspace.StorageDirectory;
-            var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
+            var baseLayouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
+            var layouts = MergeEphemeralImportedLayouts(baseLayouts, importRes.Value.ImportedLayouts);
 
             string title;
             Result<string> webRes;
@@ -222,6 +223,34 @@ public sealed class OpenViewerTargetHandler(
                 TemporaryWorkspaceCleanup.TryDeleteDirectory(tempRoot);
             }
         }
+    }
+
+    private static IReadOnlyDictionary<string, Meloberry.Domain.Layouts.LayoutProfile> MergeEphemeralImportedLayouts(
+        IReadOnlyDictionary<string, Meloberry.Domain.Layouts.LayoutProfile> baseLayouts,
+        IReadOnlyDictionary<string, Meloberry.Domain.Layouts.LayoutProfile>? importedLayouts)
+    {
+        if (importedLayouts is not { Count: > 0 })
+            return baseLayouts;
+
+        var merged = new Dictionary<string, Meloberry.Domain.Layouts.LayoutProfile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (target, baseProfile) in baseLayouts)
+            merged[target] = Meloberry.Domain.Layouts.LayoutProfile.Rehydrate(target, baseProfile.Values);
+        foreach (var (target, importedProfile) in importedLayouts)
+            merged[target] = Meloberry.Domain.Layouts.LayoutProfile.Rehydrate(target, importedProfile.Values);
+
+        var baseTheme = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(baseLayouts, "themeMode", "berry");
+        var baseSlideMs = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(baseLayouts, "slideTransitionMs", "380");
+        var resolvedTheme = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(importedLayouts, "themeMode", baseTheme);
+        var resolvedSlideMs = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(importedLayouts, "slideTransitionMs", baseSlideMs);
+        foreach (var target in Meloberry.Domain.Layouts.LayoutBoundsCatalog.AllValidTargets)
+        {
+            if (merged.TryGetValue(target, out var p))
+            {
+                p.SetProperty("themeMode", resolvedTheme);
+                p.SetProperty("slideTransitionMs", resolvedSlideMs);
+            }
+        }
+        return merged;
     }
 
     private static OpenViewerTargetResponse ToResponse(ViewerSessionInfo info) =>

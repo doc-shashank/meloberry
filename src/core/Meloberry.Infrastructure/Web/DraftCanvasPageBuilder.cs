@@ -197,7 +197,7 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
             : $"ARTICLE · {compTitle}";
 
         sb.Append("""<div class="mby-card">""");
-        sb.Append($"""<div class="mby-upper-tab">{tabLabel}</div>""");
+        sb.Append($"""<div class="mby-type-tab">{tabLabel}</div>""");
         sb.Append("""<div class="mby-card-body">""");
 
         var items = comp.OrderedItems ?? [];

@@ -29,14 +29,17 @@ export function createViewerController(containerEl) {
     renderDiscoveredSubmenu();
   };
 
-  const syncBusyOverlay = () => {
-    const overlay = containerEl.querySelector("#vw-loading-overlay");
+  const getRoot = (pageEl) => pageEl || pager.getActivePage?.() || containerEl;
+
+  const syncBusyOverlay = (pageEl = null) => {
+    const root = getRoot(pageEl);
+    const overlay = root.querySelector("#vw-loading-overlay");
     if (overlay) {
       overlay.classList.toggle("hidden", !busy);
     }
-    const fabMenu = containerEl.querySelector("#vw-fab-menu");
+    const fabMenu = root.querySelector("#vw-fab-menu");
     if (fabMenu) fabMenu.disabled = busy;
-    const fabHelp = containerEl.querySelector("#vw-fab-help");
+    const fabHelp = root.querySelector("#vw-fab-help");
     if (fabHelp) fabHelp.disabled = busy;
   };
 
@@ -107,13 +110,15 @@ export function createViewerController(containerEl) {
   // Clicking inside <iframe id="vw-frame"> shifts focus out of the host document without bubbling click.
   window.addEventListener("blur", closeFabPopovers);
 
-  const renderFabPopovers = () => {
-    containerEl.querySelector("#vw-up-menu")?.classList.toggle("hidden", !menuOpen);
-    containerEl.querySelector("#vw-help-pop")?.classList.toggle("hidden", !helpOpen);
+  const renderFabPopovers = (pageEl = null) => {
+    const root = getRoot(pageEl);
+    root.querySelector("#vw-up-menu")?.classList.toggle("hidden", !menuOpen);
+    root.querySelector("#vw-help-pop")?.classList.toggle("hidden", !helpOpen);
   };
 
-  const renderDiscoveredSubmenu = () => {
-    const host = containerEl.querySelector("#vw-disc-wrap");
+  const renderDiscoveredSubmenu = (pageEl = null) => {
+    const root = getRoot(pageEl);
+    const host = root.querySelector("#vw-disc-wrap");
     if (!host) return;
     if (!discovered.length) {
       host.innerHTML = "";
@@ -160,8 +165,9 @@ export function createViewerController(containerEl) {
   };
 
   const render = (forceReload = false, slideDirection = "none") => {
-    const existingShell = containerEl.querySelector(".viewer-full");
-    const existingFrame = containerEl.querySelector("#vw-frame");
+    const activeRoot = getRoot(null);
+    const existingShell = activeRoot.querySelector(".viewer-full");
+    const existingFrame = activeRoot.querySelector("#vw-frame");
     if (
       !forceReload &&
       slideDirection === "none" &&
@@ -171,9 +177,9 @@ export function createViewerController(containerEl) {
       existingFrame.dataset.sessionUrl === session.url
     ) {
       existingFrame.title = session.title || "";
-      syncBusyOverlay();
-      renderFabPopovers();
-      renderDiscoveredSubmenu();
+      syncBusyOverlay(activeRoot);
+      renderFabPopovers(activeRoot);
+      renderDiscoveredSubmenu(activeRoot);
       return;
     }
 
@@ -252,7 +258,9 @@ export function createViewerController(containerEl) {
     `;
 
     hydrateIcons(pageHost);
-    renderDiscoveredSubmenu();
+    syncBusyOverlay(pageHost);
+    renderFabPopovers(pageHost);
+    renderDiscoveredSubmenu(pageHost);
 
     const pickFolder = async () => {
       menuOpen = false;

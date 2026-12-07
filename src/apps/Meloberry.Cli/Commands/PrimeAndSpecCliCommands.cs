@@ -54,6 +54,9 @@ public sealed class PrimeCliCommand : CliCommand
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
+            if (context.PositionalArgs.Count > 0)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format card|agents-md|prompt' or '--topics ...'");
+
             var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
             if (errExit is not null) return errExit.Value;
 
@@ -135,7 +138,13 @@ public sealed class SpecCliCommand : CliCommand
                 sb.AppendLine("// layouts (LayoutBoundsCatalog)");
                 foreach (var p in res.LayoutProperties)
                 {
-                    var bounds = p.AllowedValues is { Count: > 0 } ? string.Join('|', p.AllowedValues) : $"{p.MinValue}..{p.MaxValue}";
+                    var bounds = p.AllowedValues is { Count: > 0 }
+                        ? string.Join('|', p.AllowedValues)
+                        : string.Equals(p.ValueType, "color", StringComparison.OrdinalIgnoreCase)
+                            ? "theme|#RRGGBB"
+                            : string.Equals(p.ValueType, "boolean", StringComparison.OrdinalIgnoreCase)
+                                ? "true|false"
+                                : $"{p.MinValue}..{p.MaxValue}";
                     sb.AppendLine($"{p.Name} ({p.ValueType}, def={p.DefaultValue}, bounds={bounds}, targets={string.Join(',', p.ApplicableTargets)})");
                 }
             }

@@ -103,7 +103,7 @@ internal static class CliCommandHelpers
         if (string.IsNullOrWhiteSpace(raw))
             return true;
 
-        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || parsed < 0 || parsed > 1)
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || !double.IsFinite(parsed) || parsed < 0 || parsed > 1)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,

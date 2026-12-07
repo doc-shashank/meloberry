@@ -89,6 +89,7 @@ public sealed class CloneEntityHandler(
 
         if (src.EntityKind == "articleBlock")
         {
+            var sessionToSave = src.Session!;
             var targetComp = src.Component!;
             if (!string.IsNullOrWhiteSpace(command.TargetContainerAddress))
             {
@@ -96,6 +97,7 @@ public sealed class CloneEntityHandler(
                 if (!dstRes.IsSuccess) return dstRes.Error!;
                 if (dstRes.Value.EntityKind != "component" || dstRes.Value.Component?.Kind != ComponentKind.Article || dstRes.Value.Session?.Id != src.Session!.Id)
                     return new Error("Clone.InvalidTarget", "Target container for cloning an articleBlock must be an article component in the same session.", ErrorType.Validation);
+                sessionToSave = dstRes.Value.Session!;
                 targetComp = dstRes.Value.Component!;
             }
 
@@ -109,11 +111,12 @@ public sealed class CloneEntityHandler(
             var attach = targetComp.InsertBlockAt(clonedBlock, insertIdx);
             if (!attach.IsSuccess) return attach.Error!;
 
-            await repository.SaveSessionAsync(src.Session!, cancellationToken);
-            return new CloneEntityResponse(clonedBlock.Id, "articleBlock", targetComp.Id, attach.Value, blockRef, src.Session!.Id);
+            await repository.SaveSessionAsync(sessionToSave, cancellationToken);
+            return new CloneEntityResponse(clonedBlock.Id, "articleBlock", targetComp.Id, attach.Value, blockRef, sessionToSave.Id);
         }
 
         // Question clone
+        var questionSessionToSave = src.Session;
         var targetQuiz = src.Quiz!;
         string targetContainerId = src.Component?.Id ?? targetQuiz.Id;
         if (!string.IsNullOrWhiteSpace(command.TargetContainerAddress))
@@ -126,6 +129,7 @@ public sealed class CloneEntityHandler(
             {
                 if (dst.EntityKind != "component" || dst.Component?.Kind != ComponentKind.Quiz || dst.Quiz is null || dst.Session?.Id != src.Session.Id)
                     return new Error("Clone.InvalidTarget", "Target container for cloning a session question must be a quiz component in the same session.", ErrorType.Validation);
+                questionSessionToSave = dst.Session;
                 targetQuiz = dst.Quiz;
                 targetContainerId = dst.Component.Id;
             }
@@ -142,8 +146,8 @@ public sealed class CloneEntityHandler(
         var insRes = targetQuiz.InsertQuestion(clonedQ, qInsertIdx);
         if (!insRes.IsSuccess) return insRes.Error!;
 
-        if (src.Session is not null)
-            await repository.SaveSessionAsync(src.Session, cancellationToken);
+        if (questionSessionToSave is not null)
+            await repository.SaveSessionAsync(questionSessionToSave, cancellationToken);
         else
             await repository.SaveQuizAsync(targetQuiz, cancellationToken);
 

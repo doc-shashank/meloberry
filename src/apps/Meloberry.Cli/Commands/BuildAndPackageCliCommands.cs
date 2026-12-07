@@ -66,6 +66,8 @@ public sealed partial class BuildCliCommand : CliCommand
 
             var target = context.PositionalArgs[0];
             var outDir = context.GetOptionValue("out");
+            if (outDir is not null && string.IsNullOrWhiteSpace(outDir))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
             bool preview = context.HasFlag("preview");
             bool noWait = context.HasFlag("no-wait");
             bool verify = context.HasFlag("verify");
@@ -106,7 +108,8 @@ public sealed partial class BuildCliCommand : CliCommand
                         IncludeAllThemes: allThemes,
                         EmitSignal: emitSignal,
                         SignalDirectory: signalDir,
-                        SyncDraft: syncDraft),
+                        SyncDraft: syncDraft,
+                        SuppressSignal: suppressSignal),
                     context.CancellationToken);
                 if (!applyRes.IsSuccess) return applyRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -165,7 +168,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     .ToExitCode(context.Console, context.GlobalOptions.Json);
             }
 
-            return await previewHost.ServeDirectoryAsync(webOutDir, context.Console, noWait, context.GlobalOptions.Json, context.CancellationToken);
+            return await previewHost.ServeDirectoryAsync(webOutDir, context.Console, noWait, context.GlobalOptions.Json, context.GlobalOptions.Quiet, context.CancellationToken);
         }
 
         private static bool IsWorkspaceDatabaseDirectory(string directoryPath)
@@ -460,7 +463,7 @@ public sealed class AnalyzeCliCommand : CliCommand
             }
 
             if (context.HasFlag("live"))
-                return await previewHost.ServeForLiveAnalysisAsync(targetPath, context.Console, context.HasFlag("no-wait"), context.GlobalOptions.Json, context.CancellationToken);
+                return await previewHost.ServeForLiveAnalysisAsync(targetPath, context.Console, context.HasFlag("no-wait"), context.GlobalOptions.Json, context.GlobalOptions.Quiet, context.CancellationToken);
 
             return await CliCommandHelpers.FinishAsync(
                 context,

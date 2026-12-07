@@ -95,7 +95,11 @@ public sealed record QuizOwnerContext(StudySession? Session, SessionComponent? C
 public sealed record QuestionOwnerContext(StudySession? Session, SessionComponent? Component, Quiz Quiz, Question Question, string StorageDirectory);
 
 public sealed record WorkspaceListItem(string Id, string Kind, string SubType, string StorageDirectory, int ItemCount);
-public sealed record PackageImportResult(WorkspaceListItem Workspace, string TargetPlatform = "desktop", bool IncludedLayout = false);
+public sealed record PackageImportResult(
+    WorkspaceListItem Workspace,
+    string TargetPlatform = "desktop",
+    bool IncludedLayout = false,
+    IReadOnlyDictionary<string, LayoutProfile>? ImportedLayouts = null);
 
 public static class PathConfinement
 {
@@ -313,6 +317,8 @@ public interface IWorkspaceRepository
     Task SaveQuizAsync(Quiz quiz, CancellationToken cancellationToken = default);
     Task DeleteQuizAsync(string quizId, CancellationToken cancellationToken = default);
     Task<SessionLookupContext?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> FindEntityWorkspaceIdsAsync(string entityId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
     Task<ComponentLookupContext?> FindComponentAsync(string componentId, CancellationToken cancellationToken = default);
     Task<ArticleBlockLookupContext?> FindArticleBlockAsync(string artCompId, CancellationToken cancellationToken = default);
     Task<QuizOwnerContext?> FindQuizContainerAsync(string quizOrComponentId, CancellationToken cancellationToken = default);
@@ -351,7 +357,7 @@ public interface IPackageExporter
         string? outputPath, string targetPlatform = "desktop", bool includeLayouts = false, CancellationToken cancellationToken = default);
 
     Task<Result<PackageImportResult>> ImportPackageAsync(
-        string packagePath, string destinationDirectory, CancellationToken cancellationToken = default);
+        string packagePath, string destinationDirectory, bool applyGlobalLayouts = true, CancellationToken cancellationToken = default);
 }
 
 public interface IWebAppGenerator
@@ -586,5 +592,6 @@ public interface IChainTransactionManager
 {
     IChainTransactionScope Begin();
     void NotifyWorkspaceMutating(string storageDirectory) { }
+    void NotifyDirectoryMutating(string directory) { }
     void BackupFileForRollback(string filePath) { }
 }

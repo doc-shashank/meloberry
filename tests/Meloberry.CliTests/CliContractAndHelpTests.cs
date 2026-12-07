@@ -834,6 +834,93 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Contains("\"success\":false", missingPdfC.StandardError);
     }
 
+    [Fact]
+    public async Task CriticalHighRegressions_TrailingJsonParseError_EmptyOutRejected_AndSpecLayoutsBounds()
+    {
+        // 1. Trailing --json emits JSON error envelope on parse error
+        var parseErrC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
+            ["build", "--=", "--json"], parseErrC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.ParseError\"", parseErrC.StandardError);
+
+        // 2. Empty --out rejected on build
+        var emptyOutC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
+            ["build", "Session_missing", "--out", "   ", "--json"], emptyOutC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", emptyOutC.StandardError);
+
+        // 3. spec layouts reports color & boolean bounds cleanly (no bounds=..)
+        var specC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["spec", "layouts"], specC, _fx.AppDataDir));
+        Assert.DoesNotContain("bounds=..", specC.StandardOutput);
+        Assert.Contains("bounds=theme|#RRGGBB", specC.StandardOutput);
+        Assert.Contains("bounds=true|false", specC.StandardOutput);
+
+        // 4. Plan 2 CLI strictness: unknown command --help, prime positional arg, NaN confidence, asset add --dry-run
+        var unknownHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["buld", "--help", "--json"], unknownHelpC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnknownCommand\"", unknownHelpC.StandardError);
+
+        var primeExtraC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["prime", "agents-md", "--json"], primeExtraC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", primeExtraC.StandardError);
+
+        var nanConfC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["pdf", "index", "doc.pdf", "--confidence", "NaN", "--json"], nanConfC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", nanConfC.StandardError);
+
+        var assetDryRunC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["asset", "add", "--dir", _fx.TempRoot, "a.png", "--dry-run", "--json"], assetDryRunC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnsupportedOption\"", assetDryRunC.StandardError);
+
+        // 5. Draft & PDF subcommand strictness + shortcut option validation
+        var draftGetExtraC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["draft", "get", "./ws", "--json"], draftGetExtraC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", draftGetExtraC.StandardError);
+        Assert.Contains("--workspace ./ws", draftGetExtraC.StandardError);
+
+        var draftPatchExtraC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["draft", "patch", "./ws", "--json"], draftPatchExtraC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", draftPatchExtraC.StandardError);
+
+        var draftPatchPhC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["draft", "patch", "--placeholders", "--json"], draftPatchPhC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnsupportedOption\"", draftPatchPhC.StandardError);
+
+        var draftFinExtraC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["draft", "finalize", "./ws", "--json"], draftFinExtraC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", draftFinExtraC.StandardError);
+
+        var draftFinAllowPhC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["draft", "finalize", "--allow-placeholders", "true", "--json"], draftFinAllowPhC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnsupportedOption\"", draftFinAllowPhC.StandardError);
+
+        var draftSetExtraC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["draft", "spec", "set-content", "a1", "text_1", "stray", "--json"], draftSetExtraC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", draftSetExtraC.StandardError);
+
+        var pdfStatusExtraC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["pdf", "status", "extra", "--json"], pdfStatusExtraC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", pdfStatusExtraC.StandardError);
+
+        var pdfInstallPosC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["pdf", "install", "cpu", "--json"], pdfInstallPosC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", pdfInstallPosC.StandardError);
+
+        var rootDryRunC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["--dry-run", "--json"], rootDryRunC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnsupportedOption\"", rootDryRunC.StandardError);
+
+        var verDryRunC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["-v", "--dry-run", "--json"], verDryRunC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnsupportedOption\"", verDryRunC.StandardError);
+
+        var helpDryRunC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["help", "build", "--dry-run", "--json"], helpDryRunC, _fx.AppDataDir));
+        Assert.Contains("\"code\":\"Cli.UnsupportedOption\"", helpDryRunC.StandardError);
+    }
+
     private sealed class ThrowingTestCommand() : CliCommand(new CommandDescriptor("boom", "boom", "Test throwing command", typeof(ThrowingHandler)))
     {
         public sealed class ThrowingHandler : ICommandHandler

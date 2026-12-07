@@ -305,6 +305,19 @@
   border: 1px solid var(--border);
   background: #fff;
 }
+.agent-activity-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 320px;
+  max-height: 360px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 10px;
+  z-index: 95;
+}
 .agent-activity-list {
   overflow-y: auto;
   max-height: 330px;

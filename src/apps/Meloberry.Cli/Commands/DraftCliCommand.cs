@@ -96,10 +96,20 @@ public sealed class DraftCliCommand : CliCommand
             switch (sub)
             {
                 case "get":
+                {
+                    if (context.PositionalArgs.Count != 1)
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'draft get'.",
+                            context.GlobalOptions.Json,
+                            hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
+
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         getHandler.HandleAsync(new GetDraftQuery(workspace), context.CancellationToken),
                         FormatGetDraft);
+                }
 
                 case "replace":
                 {
@@ -144,6 +154,21 @@ public sealed class DraftCliCommand : CliCommand
 
                 case "finalize":
                 {
+                    if (context.PositionalArgs.Count != 1)
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'draft finalize'.",
+                            context.GlobalOptions.Json,
+                            hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
+
+                    if (context.NamedOptions.ContainsKey("allow-placeholders"))
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.UnsupportedOption",
+                            "Option '--allow-placeholders' is not supported for 'draft finalize'. Use '--placeholders'.",
+                            context.GlobalOptions.Json);
+
                     if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                         return timeoutErr!.Value;
 
@@ -190,6 +215,14 @@ public sealed class DraftCliCommand : CliCommand
             var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
             if (errExit is not null) return errExit.Value;
 
+            if (inlineJson is null)
+            {
+                if (Directory.Exists(filePath!))
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Batch path '{filePath}' is a directory; expected a JSON file.", context.GlobalOptions.Json);
+                if (!File.Exists(filePath!))
+                    return CliResultExtensions.WriteNotFoundError(context.Console, "Json.FileNotFound", $"Batch file '{filePath}' was not found.", context.GlobalOptions.Json);
+            }
+
             string rawJson = inlineJson ?? await File.ReadAllTextAsync(filePath!, context.CancellationToken);
             rawJson = rawJson.TrimStart('\uFEFF');
             if (string.IsNullOrWhiteSpace(rawJson))
@@ -217,6 +250,9 @@ public sealed class DraftCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch JSON: {ex.Message}", context.GlobalOptions.Json);
             }
 
+            if (steps is not null && steps.Any(s => s is null))
+                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", "Batch steps array cannot contain null entries.", context.GlobalOptions.Json);
+
             var cmd = new BatchDraftMutationsCommand(
                 WorkspacePath: workspace,
                 Steps: steps ?? [],
@@ -241,6 +277,21 @@ public sealed class DraftCliCommand : CliCommand
             string? source,
             bool suppressSignal)
         {
+            if (context.PositionalArgs.Count != 1)
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'draft patch'.",
+                    context.GlobalOptions.Json,
+                    hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
+
+            if (context.HasFlag("placeholders"))
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.UnsupportedOption",
+                    "Option '--placeholders' is not supported for 'draft patch'. Use '--allow-placeholders true|false'.",
+                    context.GlobalOptions.Json);
+
             BlueprintContainerKind? container = null;
             if (context.NamedOptions.ContainsKey("container"))
             {
@@ -542,7 +593,8 @@ public sealed class DraftCliCommand : CliCommand
 
                 case "set-content":
                 {
-                    if (context.PositionalArgs.Count is < 4 or > 5)
+                    if (context.PositionalArgs.Count is < 4 or > 5 ||
+                        (context.PositionalArgs.Count == 5 && !string.Equals(context.PositionalArgs[4], "-", StringComparison.Ordinal)))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec set-content <compId> <specId> [--clear | --raw text|- | --file path | --image path [--raw text|-] [--caption c] [--alt a]]", context.GlobalOptions.Json);
 
                     var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context);

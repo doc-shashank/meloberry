@@ -74,7 +74,7 @@ public sealed class OpenPackageForEditingHandler(
         string? importedKind = null;
         try
         {
-            var importRes = await packageExporter.ImportPackageAsync(fullPkgPath, importStageDir, cancellationToken);
+            var importRes = await packageExporter.ImportPackageAsync(fullPkgPath, importStageDir, applyGlobalLayouts: false, cancellationToken: cancellationToken);
             if (!importRes.IsSuccess)
                 return importRes.Error!;
 

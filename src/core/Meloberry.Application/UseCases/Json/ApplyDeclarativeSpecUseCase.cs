@@ -30,7 +30,8 @@ public sealed record ApplySpecCommand(
     bool IncludeAllThemes = false,
     bool EmitSignal = false,
     string? SignalDirectory = null,
-    bool SyncDraft = false);
+    bool SyncDraft = false,
+    bool SuppressSignal = false);
 
 public sealed record AppliedComponentSummary(
     string P,
@@ -168,10 +169,12 @@ public sealed class ApplySpecHandler(
             LintReportResponse? cachedLintReport = null;
             WebAppVerificationReport? verifyReport = null;
 
+            var ownerWorkspaceId = res.InMemorySession?.Id ?? res.InMemoryQuiz?.Id ?? res.TargetId;
+
             if (!string.IsNullOrWhiteSpace(command.BuildOutDir))
             {
                 var buildCmd = new BuildWebAppCommand(
-                    res.TargetId,
+                    ownerWorkspaceId,
                     command.BuildOutDir,
                     command.VerifyWeb,
                     command.Verbose,
@@ -180,7 +183,8 @@ public sealed class ApplySpecHandler(
                     command.VerifyTimeoutSeconds,
                     IncludeAllThemes: command.IncludeAllThemes,
                     EmitSignal: command.EmitSignal,
-                    SignalDirectory: command.SignalDirectory);
+                    SignalDirectory: command.SignalDirectory,
+                    SuppressSignal: command.SuppressSignal);
                 var buildRes = (res.InMemorySession is not null || res.InMemoryQuiz is not null)
                     ? await buildWebHandler.BuildResolvedWorkspaceAsync(
                         res.InMemorySession,
@@ -203,7 +207,7 @@ public sealed class ApplySpecHandler(
                 var colonIdx = command.ExportSpec.IndexOf(':');
                 var platform = colonIdx >= 0 ? command.ExportSpec[..colonIdx] : command.ExportSpec;
                 var outPath = colonIdx >= 0 && colonIdx + 1 < command.ExportSpec.Length ? command.ExportSpec[(colonIdx + 1)..] : null;
-                var expCmd = new ExportPackageCommand(res.TargetId, outPath, platform);
+                var expCmd = new ExportPackageCommand(ownerWorkspaceId, outPath, platform);
                 var expRes = (res.InMemorySession is not null || res.InMemoryQuiz is not null)
                     ? await exportHandler.ExportResolvedWorkspaceAsync(
                         res.InMemorySession,
@@ -225,8 +229,8 @@ public sealed class ApplySpecHandler(
                     : cwd;
                 if (workingDirectoryProvider.DirectoryExists(syncWsDir))
                 {
-                    var syncTarget = !command.Ephemeral && !string.IsNullOrWhiteSpace(res.TargetId)
-                        ? res.TargetId
+                    var syncTarget = !command.Ephemeral && !string.IsNullOrWhiteSpace(ownerWorkspaceId)
+                        ? ownerWorkspaceId
                         : (command.JsonFilePath ?? string.Empty);
                     if (!string.IsNullOrWhiteSpace(syncTarget))
                     {
@@ -236,7 +240,8 @@ public sealed class ApplySpecHandler(
                                 WorkspacePath: syncWsDir,
                                 EmitSignal: command.EmitSignal,
                                 SignalDirectory: command.SignalDirectory,
-                                Source: "apply"),
+                                Source: "apply",
+                                SuppressSignal: command.SuppressSignal),
                             cancellationToken);
                         if (!syncRes.IsSuccess) return syncRes.Error!;
                     }
@@ -658,7 +663,8 @@ public sealed class ApplySpecHandler(
                 comp.Id, "component", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
                 AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
                 AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                Lint: report is null ? null : new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount)));
+                Lint: report is null ? null : new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount),
+                InMemorySession: session));
     }
 
     private async Task<Result<ApplySpecResponse>> AppendToQuizAsync(

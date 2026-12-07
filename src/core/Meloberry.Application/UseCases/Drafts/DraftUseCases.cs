@@ -425,7 +425,8 @@ public sealed class FinalizeDraftHandler(
     BuildWebAppHandler buildWebAppHandler,
     IChainTransactionManager transactionManager,
     ISignalPolicy? signalPolicy = null,
-    ExportPackageHandler? exportPackageHandler = null)
+    ExportPackageHandler? exportPackageHandler = null,
+    IWorkspaceEventBus? eventBus = null)
 {
     public async Task<Result<FinalizeDraftResponse>> HandleAsync(
         FinalizeDraftCommand command,
@@ -545,6 +546,7 @@ public sealed class FinalizeDraftHandler(
                 return AttachStageHint(new Error("Draft.FinalizeFailed", "Scaffold did not produce a target workspace ID.", ErrorType.Failure), stageDir);
             }
 
+            bool deferWebBuiltEvent = buildWebApp && exportPkg;
             BuildWebAppResponse? webBuilt = null;
             if (buildWebApp)
             {
@@ -561,7 +563,8 @@ public sealed class FinalizeDraftHandler(
                         SignalDirectory: effectiveSignalDir,
                         Source: command.Source,
                         SuppressSignal: command.SuppressSignal,
-                        ThemeOverride: command.ThemeOverride),
+                        ThemeOverride: command.ThemeOverride,
+                        PublishEventBus: !deferWebBuiltEvent),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)
@@ -593,6 +596,17 @@ public sealed class FinalizeDraftHandler(
 
             tx.Commit();
             succeeded = true;
+
+            if (deferWebBuiltEvent && webBuilt is not null)
+            {
+                eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(
+                    applied.TargetId,
+                    applied.StorageDirectory,
+                    webBuilt.OutputDirectory,
+                    normalizedDraft.Title ?? applied.TargetId,
+                    webBuilt.SignalPath,
+                    command.Source));
+            }
 
             var lintSummary = webBuilt?.Lint
                 ?? (pkgExported is not null

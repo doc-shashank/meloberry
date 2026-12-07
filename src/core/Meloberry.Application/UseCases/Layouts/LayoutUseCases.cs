@@ -199,7 +199,10 @@ public sealed class SaveLayoutProfilesHandler(ILayoutRepository layoutRepository
         var modifiedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var globalOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (target, canonicalKey, normalizedValue) in validatedUpdates)
+        var orderedUpdates = validatedUpdates
+            .OrderBy(u => LayoutBoundsCatalog.IsBaseProfileTarget(u.Target) ? 0 : 1);
+
+        foreach (var (target, canonicalKey, normalizedValue) in orderedUpdates)
         {
             if (!allProfiles.TryGetValue(target, out var profile))
             {

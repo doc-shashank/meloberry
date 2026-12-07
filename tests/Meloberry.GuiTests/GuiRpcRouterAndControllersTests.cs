@@ -1411,4 +1411,23 @@ public sealed class GuiRpcRouterAndControllersTests
             return Task.FromResult(Path.Combine(request.WorkspacePath, ".meloberry", "events.jsonl"));
         }
     }
+
+    [Fact]
+    public void ParseArgs_ValidatesCdpPortBounds()
+    {
+        Assert.Equal(9222, GuiApplicationHost.TryParseCdpPort(["--cdp-port", "9222"]));
+        Assert.Equal(9333, GuiApplicationHost.TryParseCdpPort(["--cdp-port=9333"]));
+        Assert.Null(GuiApplicationHost.TryParseCdpPort(["--cdp-port", "0"]));
+        Assert.Null(GuiApplicationHost.TryParseCdpPort(["--cdp-port", "70000"]));
+        Assert.Null(GuiApplicationHost.TryParseCdpPort(["--cdp-port", "notanumber"]));
+        Assert.Null(GuiApplicationHost.TryParseCdpPort([]));
+
+        // Plan 2: Profile-isolated Win32 window class names
+        var clsDefault = GuiApplicationHost.BuildWindowClassName(null);
+        var clsA = GuiApplicationHost.BuildWindowClassName(@"C:\temp\profileA");
+        var clsB = GuiApplicationHost.BuildWindowClassName(@"C:\temp\profileB");
+        Assert.NotEqual(clsDefault, clsA);
+        Assert.NotEqual(clsA, clsB);
+        Assert.Equal(clsA, GuiApplicationHost.BuildWindowClassName(@"C:\temp\profileA\"));
+    }
 }

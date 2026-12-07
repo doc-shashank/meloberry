@@ -90,6 +90,14 @@ public sealed class PdfCliCommand : CliCommand
 
         private async Task<int> HandleStatusAsync(CliInvocationContext context)
         {
+            if (context.PositionalArgs.Count != 1)
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'pdf status'.",
+                    context.GlobalOptions.Json,
+                    hint: "Usage: mby pdf status [--json]");
+
             var statusRes = await pdfExtraction.GetRuntimeStatusAsync(context.CancellationToken);
             if (!statusRes.IsSuccess)
                 return statusRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -131,6 +139,14 @@ public sealed class PdfCliCommand : CliCommand
 
         private async Task<int> HandleInstallAsync(CliInvocationContext context)
         {
+            if (context.PositionalArgs.Count != 1)
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'pdf install'.",
+                    context.GlobalOptions.Json,
+                    hint: "Use '--provider <cpu|directml|cuda>'");
+
             var provider = context.GetOptionValue("provider") ?? "directml";
             bool includeModel = !context.HasFlag("skip-model");
 
@@ -162,16 +178,18 @@ public sealed class PdfCliCommand : CliCommand
 
         private async Task<int> HandleIndexAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count < 2)
+            if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf index <pdfPath> [--workspace dir] [--confidence 0..1]", context.GlobalOptions.Json);
 
             if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
                 return wsErr!.Value;
 
             var rawPdf = context.PositionalArgs[1].Trim();
-            var fullPdf = Path.IsPathRooted(rawPdf)
+            var fullPdf = File.Exists(rawPdf)
                 ? Path.GetFullPath(rawPdf)
-                : Path.GetFullPath(Path.Combine(workspace, rawPdf));
+                : (Path.IsPathRooted(rawPdf)
+                    ? Path.GetFullPath(rawPdf)
+                    : Path.GetFullPath(Path.Combine(workspace, rawPdf)));
 
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
@@ -212,10 +230,8 @@ public sealed class PdfCliCommand : CliCommand
                 return wsErr!.Value;
 
             var outSubdir = (context.GetOptionValue("out-subdir") ?? "assets").Trim();
-            if (!PathConfinement.TryResolveInside(workspace, outSubdir, out var fullOutDir))
+            if (!PathConfinement.TryResolveInside(workspace, outSubdir, out _))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Output subdirectory '{outSubdir}' must stay inside the active workspace.", context.GlobalOptions.Json);
-
-            Directory.CreateDirectory(fullOutDir);
 
             var rawTarget = context.PositionalArgs[1].Trim();
             var resolvedTarget = File.Exists(rawTarget)

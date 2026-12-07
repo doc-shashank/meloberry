@@ -1713,7 +1713,7 @@ html, body { height: 100%; overflow: hidden; }
         const errs = [];
         for (const t of targets) {
           const keys = (comp.id === 'image' && imageScope === 'all')
-            ? ['imageMaxHeightPx']
+            ? ['imageMaxHeightPx', 'mediaAlign']
             : Object.keys(specsByProfile[t] || {}).filter(k => !isGlobalProp(k));
           if (keys.length === 0) continue;
           const data = await layoutApi.resetTarget(t, keys);
