@@ -19,17 +19,17 @@ public sealed class PrimeCliCommand : CliCommand
     public PrimeCliCommand()
         : base(new CommandDescriptor(
             Verb: "prime",
-            Usage: "prime [--topics t1,t2|@grp] [--container session|article|quiz] [--format card|agents-md|prompt] [--mode direct|liveAgent|classicPrompt] [--blueprint file|-] [--cli-prefix cmd] [--authoring-format fmt] [--workspace dir] [--wrapper-shim] [--plain-text] [-o file]",
-            Description: "Prints the ultra-dense AI-agent grammar card, generates a targeted AGENTS.md playbook, or composes a structured workflow prompt.",
+            Usage: "prime [--workspace dir] [--format docs|card|agents-md|prompt] [--topics t1,t2|@grp] [--container session] [--mode direct|liveAgent|classicPrompt] [--blueprint file|-] [--cli-prefix cmd] [--plain-text] [-o file]",
+            Description: "Exports full specification docs + mby_builder.py to the active workspace and updates AGENTS.md links (or prints compact card/prompt).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Stateless for 'card'/'agents-md'; 'prompt' reads from --blueprint <file|-> or --workspace draft. Also invoked when running 'mby', 'mby -h', or 'mby --help'.",
+            Prerequisites: "Exports docs/SDK in 'docs' mode; stateless for 'card'/'agents-md'; 'prompt' reads from --blueprint <file|-> or --workspace draft.",
             OptionsHelp:
             [
                 "--topics <list|@grp>      Comma-separated topics or @group selector for --format agents-md (default: @content).",
-                "--container <kind>        Target container: 'session' (default), 'article', or 'quiz'.",
-                "--format <mode>           Output format: 'card' (default), 'agents-md', or 'prompt'.",
+                "--container <kind>        Target container: 'session' (default).",
+                "--format <mode>           Output format: 'docs' (default), 'card', 'agents-md', or 'prompt'.",
                 "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct', 'liveAgent', or 'classicPrompt'.",
                 "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
                 "--cli-prefix <cmd>        CLI command prefix embedded in AGENTS.md/prompt (default: 'mby').",
@@ -55,7 +55,7 @@ public sealed class PrimeCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count > 0)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format card|agents-md|prompt' or '--topics ...'");
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|card|agents-md|prompt' or '--topics ...'");
 
             var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
             if (errExit is not null) return errExit.Value;
@@ -65,7 +65,7 @@ public sealed class PrimeCliCommand : CliCommand
             var query = new GetPrimeGuideQuery(
                 Topics: topics.Count > 0 ? topics : null,
                 Container: context.GetOptionValue("container"),
-                Format: context.GetOptionValue("format") ?? "card",
+                Format: context.GetOptionValue("format") ?? "docs",
                 CliPrefix: context.GetOptionValue("cli-prefix") ?? "mby",
                 AuthoringFormat: context.GetOptionValue("authoring-format") ?? "markdownDirectory",
                 WorkspacePath: context.GetOptionValue("workspace"),
@@ -129,7 +129,18 @@ public sealed class SpecCliCommand : CliCommand
             var sb = new StringBuilder();
             foreach (var s in res.Schemas)
             {
-                sb.AppendLine(s.CompactSignature.TrimEnd());
+                var scopeLabel = string.Equals(s.Category, "block", StringComparison.OrdinalIgnoreCase)
+                    ? "article-only"
+                    : string.Equals(s.Category, "question", StringComparison.OrdinalIgnoreCase)
+                        ? "quiz-only"
+                        : s.Category;
+                sb.AppendLine($"[{s.Topic}] ({scopeLabel}) {s.Summary}");
+                if (!string.IsNullOrWhiteSpace(s.MarkdownHint))
+                    sb.AppendLine($"  Hint: {s.MarkdownHint}");
+                if (!string.IsNullOrWhiteSpace(s.MarkdownStarter))
+                    sb.AppendLine(s.MarkdownStarter.TrimEnd());
+                else
+                    sb.AppendLine(s.CompactSignature.TrimEnd());
                 sb.AppendLine();
             }
 
@@ -160,6 +171,7 @@ public sealed class SpecCliCommand : CliCommand
                 }
             }
 
+            sb.AppendLine("Exhaustive reference (subtypes, enums, good/bad practices): ./docs/python-sdk.md, ./docs/article-blocks.md, ./docs/quiz-questions.md");
             return sb.ToString().TrimEnd();
         }
     }

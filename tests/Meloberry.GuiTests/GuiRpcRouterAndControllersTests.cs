@@ -1430,4 +1430,37 @@ public sealed class GuiRpcRouterAndControllersTests
         Assert.NotEqual(clsA, clsB);
         Assert.Equal(clsA, GuiApplicationHost.BuildWindowClassName(@"C:\temp\profileA\"));
     }
+
+    [Fact]
+    public async Task WorkflowActivate_WithPresetId_PrePopulatesDraftAndEmitsDocsAndSdk()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_preset_activate");
+        var wsDir = Path.Combine(fixture.WorkDir, "gui_preset_activate_ws");
+        var (provider, router, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter(@"C:\fake\mby.exe")));
+        });
+
+        await using (provider)
+        {
+            var actRes = await CallRpcAsync(router, "workflow.activate", new
+            {
+                workspacePath = wsDir,
+                container = "session",
+                title = "Neuroanatomy",
+                agenticMode = true,
+                presetId = "session-standard-study"
+            });
+
+            Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+            var data = actRes.GetProperty("data");
+            Assert.Equal("Neuroanatomy", data.GetProperty("draft").GetProperty("title").GetString());
+            Assert.Equal(2, data.GetProperty("draft").GetProperty("components").GetArrayLength());
+            Assert.True(data.GetProperty("exportedDocPaths").GetArrayLength() >= 5);
+            Assert.True(File.Exists(Path.Combine(wsDir, "AGENTS.md")));
+            Assert.True(File.Exists(Path.Combine(wsDir, "mby_builder.py")));
+            Assert.True(File.Exists(Path.Combine(wsDir, "docs", "INDEX.md")));
+            Assert.True(File.Exists(Path.Combine(wsDir, "docs", "python-sdk.md")));
+        }
+    }
 }

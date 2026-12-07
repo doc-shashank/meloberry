@@ -155,32 +155,23 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
-        sb.AppendLine("Author one complete batch plan in `./draft-plan.json` and commit it atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
+        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.yaml`, then sync atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
         sb.AppendLine();
-        sb.AppendLine($"1. **Inspect workspace**: Run `{cmd} draft get --workspace . --json` to verify active component/spec IDs and attached files.");
+        sb.AppendLine($"1. **Inspect workspace & docs**: Run `{cmd} draft get --workspace . --json` and read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
         if (melomgAvailable && draft.UseMelomgForPdfs)
         {
             var runtimeNote = melomgRuntimeReady
                 ? string.Empty
                 : $" *(Run `{cmd} pdf install` first if the ONNX runtime/model has not been downloaded yet.)*";
-            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...]` (and `{cmd} pdf masks <figureId>` for `relabel`/`diagram-explore`).{runtimeNote}");
-            sb.AppendLine($"3. **Verify topic syntax**: Read `./AGENTS.md` or run `{cmd} spec <topic> --templates`.");
-            sb.AppendLine($"4. **Apply atomic batch plan**: Write `./draft-plan.json` and run `{cmd} draft batch ./draft-plan.json --workspace . --json`:");
+            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json` (add `--obfuscate-labels --emit-relabel-yaml` for `relabel`; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
+            sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
+            sb.AppendLine($"4. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.yaml --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.yaml --workspace . --json`.");
         }
         else
         {
-            sb.AppendLine($"2. **Verify topic syntax**: Read `./AGENTS.md` or run `{cmd} spec <topic> --templates`.");
-            sb.AppendLine($"3. **Apply atomic batch plan**: Write `./draft-plan.json` and run `{cmd} draft batch ./draft-plan.json --workspace . --json`:");
+            sb.AppendLine($"2. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
+            sb.AppendLine($"3. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.yaml --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.yaml --workspace . --json`.");
         }
-        sb.AppendLine("```json");
-        sb.AppendLine("{");
-        sb.AppendLine("  \"steps\": [");
-        sb.AppendLine("    { \"op\": \"patch-meta\", \"title\": \"Module Title\" },");
-        sb.AppendLine("    { \"op\": \"add-comp\", \"kind\": \"quiz\", \"title\": \"Concept Check\" },");
-        sb.AppendLine("    { \"op\": \"add-spec\", \"componentId\": \"$prev.compId\", \"topic\": \"mcq\", \"rawMarkdown\": \":::mcq\\nStem?\\n- [x] Correct\\n- [ ] Distractor\\n:::explanation\\nRationale.\\n:::\" }");
-        sb.AppendLine("  ]");
-        sb.AppendLine("}");
-        sb.AppendLine("```");
         var checkStep = melomgAvailable && draft.UseMelomgForPdfs ? 5 : 4;
         var finalizeStep = checkStep + 1;
         sb.AppendLine($"{checkStep}. **Verify readiness**: Run `{cmd} check --readiness --workspace . --json` (confirm `isReady: true` and `invalidSpecs: 0`).");
@@ -255,7 +246,7 @@ public static partial class PromptRenderer
         }
         else
         {
-            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — design a complete, logical curriculum fitting `{FormatContainer(draft.Container)}` using well-structured articles and active-recall quizzes.");
+            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{FormatContainer(draft.Container)}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
         }
         sb.AppendLine("- **Markdown Fence Rules**: Wrap each block/question in `:::<topic>{attrs}` ... `:::`. Sub-sections (`:::explanation`, `:::front`, `:::back`, `:::footnote`, `:::layout`) are inline dividers closed once by a single trailing `:::`. Never use `> Explanation:` inside `:::mcq`.");
         sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (`assets/...`).");

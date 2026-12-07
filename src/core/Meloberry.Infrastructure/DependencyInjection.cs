@@ -27,6 +27,7 @@ public static class DependencyInjection
         services.AddSingleton<IIdGenerator, MonotonicTimestampIdGenerator>();
         services.AddSingleton<IContentInspector, FileContentInspector>();
         services.AddSingleton<IDeclarativeSpecLoader, DeclarativeSpecLoader>();
+        services.AddSingleton<ISessionManifestParser, SessionManifestParser>();
         services.AddSingleton<SqliteLayoutRepository>();
         services.AddSingleton<ILayoutRepository>(sp => sp.GetRequiredService<SqliteLayoutRepository>());
         services.AddSingleton<IDraftRepository, JsonDraftRepository>();

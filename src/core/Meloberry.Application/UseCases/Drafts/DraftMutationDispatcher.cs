@@ -78,7 +78,8 @@ internal static class DraftMutationDispatcher
                     req.Subtype,
                     req.Modes,
                     req.Notes,
-                    req.Content);
+                    req.Content,
+                    req.SpecId);
 
             case "update-spec":
                 if (string.IsNullOrWhiteSpace(req.ComponentId) || string.IsNullOrWhiteSpace(req.SpecId))

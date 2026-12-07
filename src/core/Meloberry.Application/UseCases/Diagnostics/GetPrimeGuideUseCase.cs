@@ -34,7 +34,8 @@ public sealed record GetPrimeGuideResponse(
     IReadOnlyList<string>? IncludedTopics = null,
     string? WrittenPath = null,
     string? PlainText = null,
-    DraftReadinessReport? Readiness = null);
+    DraftReadinessReport? Readiness = null,
+    IReadOnlyList<string>? ExportedFiles = null);
 
 public sealed class GetPrimeGuideHandler(
     IHostMetadataProvider metadataProvider,
@@ -52,7 +53,7 @@ public sealed class GetPrimeGuideHandler(
     ];
 
     private static readonly string[] V2Commands =
-        ["prime", "spec", "draft", "preset", "pdf", "apply", "patch", "clone", "get", "ls", "rm", "check", "asset", "scaffold", "build", "batch", "pkg", "layout", "analyze", "version"];
+        ["prime", "spec", "preset", "pdf", "draft", "check", "build", "pkg", "layout", "analyze", "version"];
 
     public async Task<Result<GetPrimeGuideResponse>> HandleAsync(
         GetPrimeGuideQuery query,
@@ -68,28 +69,27 @@ public sealed class GetPrimeGuideHandler(
                 new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session'.", ErrorType.Validation));
         }
 
+        if (normalizedFormat is "docs")
+        {
+            return await HandleDocsExportAsync(query, meta, cancellationToken);
+        }
+
         if (normalizedFormat is "" or "card")
         {
             var topics = string.Join('|', ImplementedSpecTopics);
             var guide = $$"""
                 {{meta.ExecutableName}} v{{meta.Version}} - Study WebApp Compiler (agent:content; mby:layout)
                 Flags:--json|--app-data <d>|--quiet|--verbose | Env:MBY_AGENT=1,MBY_APP_DATA,MBY_SIGNAL,MELOMG_EXE
-                Stdin:'-' | Addr:<id>|<ws>#<ref|c<n>[.b<m>|.q<m>]>|<setId>#q<m> | Help:mby <cmd> -h
-                Cmds:
-                 prime [--topics..] [--format card|agents-md|prompt]
-                 spec [t|@grp..] {{topics}} [--templates]
-                 draft <get|replace|patch|comp|spec|batch|sync|finalize> [--workspace d] [--no-signal]
-                 preset <list|apply|export|import|save|rm> [-o f] | pdf <status|install|index|extract|masks>
-                 apply [ws|comp] <src|-> [--at n] [-o d] [--build d] [--verify] [--dry-run]
-                 patch <addr> [f|-] [--set k=v] [--to addr[:n]] [--order ..] [--md]
-                 clone <addr> [--to addr] [--at n] | rm <addr> | check <addr|--readiness>
-                 get <addr> [--view outline|full|ids|spec|markdown] [-o d] | ls [d] [--all|--web]
-                 asset add <ws|--dir d> <f> [--kind image|markdown|auto] | ls|prune <ws>
-                 scaffold <blueprint|-> [-o d] [--apply] [--placeholders]
+                Cmds (11):
+                 prime [--workspace d] [--format docs|card|agents-md|prompt]
+                 spec [t|@grp..] [--templates] [--nested] [--icons]
+                 preset <list|apply|export|import|save|rm> [-o f]
+                 pdf <status|install|index|extract|masks> [--obfuscate-labels] [--emit-relabel-yaml]
+                 draft <get|replace|patch|comp|spec|sync|finalize> [--workspace d] [--dry-run] [--no-signal]
+                 check <addr|--readiness> [--workspace d]
                  build <t|-> [-o d] [--verify|--static-only] [--all-themes] [--no-signal] [--sync-draft]
-                 batch <f|-> | pkg export|import | layout get|set|reset|edit
-                 analyze <d|f> [--headless|--static-only] [--ingest f|-] | version
-                <src>=f|d. apply->data.lint; check/build/pkg=exit 2. DB:.meloberry/workspaces.
+                 pkg <export|import> | layout <get|set|reset|edit> | analyze <d|f> [--headless] | version
+                Workflow: python build_study.py (mby_builder.py) -> session.yaml -> mby draft sync ./session.yaml --dry-run -> mby draft sync -> mby draft finalize
                 Exit:0=ok 1=err 2=lint/val 3=notFound 4=conflict 5=unauth
                 """;
 
@@ -116,7 +116,90 @@ public sealed class GetPrimeGuideHandler(
         }
 
         return Result<GetPrimeGuideResponse>.Failure(
-            new Error("Prime.InvalidFormat", $"Invalid --format '{query.Format}'. Use 'card', 'agents-md', or 'prompt'.", ErrorType.Validation));
+            new Error("Prime.InvalidFormat", $"Invalid --format '{query.Format}'. Use 'docs', 'card', 'agents-md', or 'prompt'.", ErrorType.Validation));
+    }
+
+    private async Task<Result<GetPrimeGuideResponse>> HandleDocsExportAsync(
+        GetPrimeGuideQuery query,
+        HostMetadata meta,
+        CancellationToken cancellationToken)
+    {
+        var fullWs = NormalizeDir(query.WorkspacePath);
+        Directory.CreateDirectory(fullWs);
+
+        var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? meta.ExecutableName : query.CliPrefix.Trim();
+        var docFiles = WorkspaceDocsRenderer.RenderAll(cliPrefix);
+        var exported = new List<string>(docFiles.Count + 1);
+
+        foreach (var (relPath, content) in docFiles)
+        {
+            var targetFile = Path.Combine(fullWs, relPath.Replace('/', Path.DirectorySeparatorChar));
+            var parent = Path.GetDirectoryName(targetFile);
+            if (!string.IsNullOrWhiteSpace(parent))
+                Directory.CreateDirectory(parent);
+            await File.WriteAllTextAsync(targetFile, content, new UTF8Encoding(false), cancellationToken);
+            exported.Add(relPath);
+        }
+
+        var agentsPath = string.IsNullOrWhiteSpace(query.OutputFilePath)
+            ? Path.Combine(fullWs, "AGENTS.md")
+            : Path.GetFullPath(query.OutputFilePath);
+
+        IReadOnlyList<string>? extraSections = query.ExtraSections;
+        if (extraSections is null or { Count: 0 })
+        {
+            var preserved = TryExtractTrailingExtraSections(agentsPath);
+            extraSections = preserved is { Count: > 0 }
+                ? preserved
+                : [ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(cliPrefix, query.Container ?? "session", query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
+        }
+
+        var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput(
+            meta.ExecutableName,
+            meta.Version,
+            cliPrefix,
+            fullWs,
+            query.Container ?? "session",
+            query.AuthoringFormat,
+            [],
+            extraSections));
+
+        await TryWriteOutputAsync(agentsPath, agentsMd, cancellationToken);
+        exported.Insert(0, "AGENTS.md");
+
+        var message = "All specification documentation is exported to active workspace.\n" +
+                      string.Join("\n", exported.Select(p => $"  - ./{p}"));
+
+        return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
+            Version: meta.Version,
+            Guide: message,
+            SpecTopics: ImplementedSpecTopics,
+            Commands: V2Commands,
+            ApproximateTokens: TokenEstimator.EstimateTokens(message),
+            CharacterCount: message.Length,
+            WrittenPath: agentsPath,
+            ExportedFiles: exported));
+    }
+
+    private static IReadOnlyList<string>? TryExtractTrailingExtraSections(string agentsPath)
+    {
+        if (!File.Exists(agentsPath))
+            return null;
+
+        try
+        {
+            var existing = File.ReadAllText(agentsPath, Encoding.UTF8).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var markerIdx = existing.IndexOf("\n## 5. ", StringComparison.Ordinal);
+            if (markerIdx < 0)
+                return null;
+
+            var tail = existing[(markerIdx + 1)..].Trim();
+            return string.IsNullOrWhiteSpace(tail) ? null : [tail];
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task<Result<GetPrimeGuideResponse>> HandleAgentsMdAsync(

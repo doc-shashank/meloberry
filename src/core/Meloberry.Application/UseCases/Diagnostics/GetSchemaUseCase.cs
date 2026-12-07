@@ -274,7 +274,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 { kind:"session", name?:string, description?:string, components:[Article|Quiz] }
                 // Ex: {"kind":"session","name":"Kinematics","components":[{"kind":"article","blocks":[{"kind":"text","text":"# Motion"}]}]}
                 """,
-            Command: "mby apply [<sessionID>] <spec.json|-> [-o dir]",
+            Command: "mby draft sync ./session.yaml [--dry-run] | mby build <src|-> -o <webDir>",
             Summary: "Study Session spec (creates Session_* or appends components).",
             DisallowUnmappedProperties: true,
             Fields:
@@ -306,7 +306,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 { kind:"article", ref?:string, title?:string, layoutOverrides?:Record<string,string>, blocks:[TextBlock|ImageBlock|CalloutBlock|TableBlock|DiagramExploreBlock|RevealBlock], links?:[{id:string,title?:string,text?:string,imagePath?:string}] }
                 // Ex: {"kind":"article","ref":"core-laws","title":"Basics","blocks":[{"kind":"text","text":"## Law\n$$F=ma$$"}]}
                 """,
-            Command: "mby apply <sessionID|componentID> <spec.json|md|->",
+            Command: "mby draft sync ./session.yaml | mby draft comp add article --title <t>",
             Summary: "Article component with ordered text/image/callout/table/diagram-explore/reveal blocks and optional hover link cards.",
             DisallowUnmappedProperties: true,
             Fields:
@@ -341,7 +341,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 { kind:"quiz", ref?:string /* max 32, ^[a-z0-9][a-z0-9_-]{0,31}$ */, quizType?:"mcq"|"flashcard"|"mixed", name?:string, description?:string, title?:string, layoutOverrides?:Record<string,string>, questions:[Mcq|Flashcard|FillBlank|AssertionReason|SpotError|Differentiation|Mechanism|RelabelImage|CaseGroup|Classify|Match|Numeric] }
                 // Ex: {"kind":"quiz","quizType":"mixed","name":"Alg Quiz","questions":[{"type":"flashcard","front":{"text":"O(log n)?"},"back":{"text":"Binary search"}}]}
                 """,
-            Command: "mby apply [<setID|componentID>] <spec.json|md|-> [-o dir]",
+            Command: "mby draft sync ./session.yaml | mby draft comp add quiz --title <t>",
             Summary: "Standalone Quiz or embedded Quiz Component.",
             DisallowUnmappedProperties: true,
             Fields:
@@ -527,9 +527,9 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 //   Match fence:            :::match{title?="..."}\n- Term :: Match\n! Distractor\n:::explanation\n...\n:::
                 //   Numeric fence:          :::numeric{answer=120 tolerance?="5%" unit?="mmHg" placeholder?="..." image?="..."}\nQuestion prompt\n:::explanation\n...\n:::
                 //   Case fence:             :::case{title?="..." caption?="..."}\nShared vignette stem + optional ![img](assets/fig.png)\n::::mcq{explanation?="..."}\n...\n::::\n::::numeric{answer=5}\n...\n::::\n:::
-                // Directory mode: mby apply ./articles/  or  mby build ./articles/ -o ./web (reads frontmatter-only _session.md or session.json + sorted *.md/*.json)
+                // Directory / manifest mode: mby draft sync ./session.yaml  or  mby build ./articles/ -o ./web (reads _session.md or session.json + sorted *.md/*.json)
                 """,
-            Command: "mby apply <file.md|dir|->  |  mby build <dir|file.md> -o <webDir>",
+            Command: "mby draft sync ./session.yaml [--dry-run]  |  mby build <dir|file.md> -o <webDir>",
             Summary: "Author articles and quizzes in clean Markdown + frontmatter or modular directories.",
             DisallowUnmappedProperties: false,
             Fields:

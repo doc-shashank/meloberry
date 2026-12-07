@@ -1,40 +1,44 @@
 # AI Agent Playbook
 
-Minimal-token recipes for AI coding agents authoring study WebApps with `mby`.
+Minimal-token recipes for AI coding agents authoring study WebApps with `mby` and the workspace Python Builder SDK (`mby_builder.py`).
 
 ---
 
-## 1. Bootstrap Context in One Call
+## 1. Bootstrap Workspace Docs & Python SDK
+
+When Meloberry Studio activates a workspace (or when you run `mby prime`), Meloberry exports a lean `AGENTS.md`, exhaustive `<workspace>/docs/`, and the zero-dependency `./mby_builder.py` SDK:
 
 ```bash
-mby prime --json
-# Or target specific specs in an AGENTS.md contract:
-mby prime --topics mcq,flashcard,diagram-explore --container session --format agents-md -o ./AGENTS.md --json
+mby prime --workspace . --json
 ```
+
+Exported files:
+- `./AGENTS.md` — Lean workspace contract, scope matrix, curriculum & PDF OCR caveats
+- `./mby_builder.py` — Zero-dependency Python 3.10+ Builder SDK (`Session`, `Article`, `Quiz`, `CaseBuilder`, `blank`, `error`)
+- `./docs/INDEX.md`, `./docs/python-sdk.md`, `./docs/article-blocks.md`, `./docs/quiz-questions.md`
 
 ---
 
 ## 2. Canonical Live Agent Workflow (Studio-Synced)
 
-When working in a workspace opened in Meloberry Studio, `mby` automatically emits `.meloberry/events.jsonl` signals so the Studio UI updates live:
-
 ```bash
-# 1. Inspect current draft
+# 1. Inspect current draft (or list starter presets)
 mby draft get --workspace . --json
+mby preset list --json
 
-# 2. Batch-author components, specs, and content atomically
-mby draft batch ./draft-plan.json --workspace . --json
+# 2. Write long prose/tables in ./content/*.md and wire components in ./build_study.py
+python build_study.py   # emits ./session.yaml + ./generated-specs/*.md
 
-# 3. Verify readiness & content validation before finalizing
+# 3. Pre-flight dry-run (collects ALL structural + content errors in one pass)
+mby draft sync ./session.yaml --dry-run --workspace . --json
+
+# 4. Apply & sync live to Meloberry Studio (.meloberry/draft.json + events.jsonl)
+mby draft sync ./session.yaml --workspace . --json
+
+# 5. Verify readiness & compile WebApp + all 4 themes + headless CDP verification
 mby check --readiness --workspace . --json
-
-# 4. Compile WebApp + all 4 themes + headless CDP verification
 mby draft finalize --workspace . --all-themes --verify --json
 ```
-
-### Syncing Draft <-> Workspace / Source
-- `mby draft sync <src|wsId> --workspace . --json` — Re-projects an existing workspace or Markdown/JSON source back into `.meloberry/draft.json`.
-- `mby build <target> --sync-draft --json` or `mby apply <src> --sync-draft --json` — Updates `.meloberry/draft.json` alongside a build/apply.
 
 ---
 
@@ -47,11 +51,11 @@ mby pdf status --json
 # 2. Index figures in a textbook chapter
 mby pdf index ./chapter4.pdf --workspace . --json
 
-# 3. Extract specific figures with optional label obfuscation (writes assets/ + .masks.json + emits assets_updated)
-mby pdf extract ./chapter4.pdf "Figure 4.1" "Figure 4.2" --workspace . --obfuscate-labels --json
+# 3. Extract figures (optionally obfuscated + ready-to-paste boxes YAML)
+mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-relabel-yaml --json
 ```
 
-Use the generated `assets/*.png` and `.masks.json` sidecars directly in `relabel` or `diagram-explore` specs.
+Use the generated `assets/*.png` and `.masks.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
 
 ---
 

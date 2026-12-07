@@ -94,8 +94,9 @@ public static class CliResultExtensions
     {
         if (result.IsSuccess) return ExitCodes.Success;
         var error = result.Error!;
-        console.Error.WriteLine(json
-            ? JsonSerializer.Serialize(new
+        if (json)
+        {
+            console.Error.WriteLine(JsonSerializer.Serialize(new
             {
                 success = false,
                 error = new
@@ -107,8 +108,24 @@ public static class CliResultExtensions
                     hint = error.Hint
                 },
                 data = error.Data
-            }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull)
-            : $"Error [{error.Code}]: {error.Description}");
+            }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
+        }
+        else
+        {
+            console.Error.WriteLine($"Error [{error.Code}]: {error.Description}");
+            if (!string.IsNullOrWhiteSpace(error.Hint))
+                console.Error.WriteLine($"Hint: {error.Hint}");
+            if (error.Data is DraftValidationErrorData vData && vData.Issues.Count > 0)
+            {
+                foreach (var issue in vData.Issues)
+                {
+                    var suffix = string.IsNullOrWhiteSpace(issue.Hint) ? string.Empty : $" (Hint: {issue.Hint})";
+                    console.Error.WriteLine($"  - {issue.ComponentId}.{issue.SpecId} [{issue.ErrorCode}]: {issue.Message}{suffix}");
+                }
+                if (vData.IssueCount > vData.Issues.Count)
+                    console.Error.WriteLine($"  ... and {vData.IssueCount - vData.Issues.Count} more issue(s).");
+            }
+        }
 
         return error.Type switch
         {

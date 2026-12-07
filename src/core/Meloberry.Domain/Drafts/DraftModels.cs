@@ -82,8 +82,39 @@ public static class DraftErrors
     public static Error InvalidOp(string op) =>
         new("Draft.InvalidOp", $"Unsupported draft mutation operation '{op}'.", ErrorType.Validation);
 
-    public static Error InvalidTopic(string topic, BlueprintComponentKind kind) =>
-        new("Draft.InvalidTopic", $"Topic '{topic}' is not valid for a {kind} component.", ErrorType.Validation);
+    public static Error InvalidTopic(
+        string topic,
+        BlueprintComponentKind kind,
+        string? componentId = null,
+        string? componentTitle = null)
+    {
+        var normalized = (topic ?? string.Empty).Trim().ToLowerInvariant();
+        var compLabel = !string.IsNullOrWhiteSpace(componentId) && !string.IsNullOrWhiteSpace(componentTitle)
+            ? $"{kind} component '{componentId}' ('{componentTitle}')"
+            : !string.IsNullOrWhiteSpace(componentId)
+                ? $"{kind} component '{componentId}'"
+                : $"a {kind} component";
+
+        var oppositeKind = kind == BlueprintComponentKind.Article
+            ? BlueprintComponentKind.Quiz
+            : BlueprintComponentKind.Article;
+        var oppositeLabel = oppositeKind.ToString().ToLowerInvariant();
+
+        string hint;
+        if (ContentTopicCatalog.IsValidTopicForKind(oppositeKind, normalized))
+        {
+            hint = $"Topic '{normalized}' is a {oppositeLabel}-only topic. Add it to a '{oppositeLabel}' component instead.";
+        }
+        else
+        {
+            var validTopics = kind == BlueprintComponentKind.Article
+                ? ContentTopicCatalog.ArticleTopics
+                : ContentTopicCatalog.QuizTopics;
+            hint = $"Valid {kind.ToString().ToLowerInvariant()} topics: {string.Join(", ", validTopics)}.";
+        }
+
+        return new("Draft.InvalidTopic", $"Topic '{topic}' is not valid for {compLabel}.", ErrorType.Validation, Hint: hint);
+    }
 
     public static Error ComponentKindMismatch(string sourceId, BlueprintComponentKind sourceKind, string targetId, BlueprintComponentKind targetKind) =>
         new("Draft.ComponentKindMismatch",

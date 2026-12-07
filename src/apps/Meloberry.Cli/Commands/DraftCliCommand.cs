@@ -11,10 +11,10 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class DraftCliCommand : CliCommand
 {
-    private const string UsageText = "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir] [--signal|--no-signal]";
+    private const string UsageText = "draft <get|replace|patch|comp|spec|sync|finalize> [args...] [--workspace dir] [--signal|--no-signal]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "no-validate"
+        "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "dry-run"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -32,7 +32,7 @@ public sealed class DraftCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'batch <file|->', 'sync <src|wsId>', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
+            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <src|wsId|session.yaml> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
             OptionsHelp:
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
@@ -58,7 +58,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
                 "--signal / --no-signal        Emit (default) or suppress .meloberry/events.jsonl signal.",
-                "--no-validate                 Skip content validation during 'draft batch'.",
+                "--dry-run                     Validate 'draft sync' (session.yaml / source) in memory without saving or emitting signals.",
                 "--signal-dir <dir>            Override directory for .meloberry/events.jsonl.",
                 "--source <label>              Optional producer source tag for draft_updated signals."
             ],
@@ -80,7 +80,6 @@ public sealed class DraftCliCommand : CliCommand
         ReplaceDraftHandler replaceHandler,
         MutateDraftHandler mutateHandler,
         FinalizeDraftHandler finalizeHandler,
-        BatchDraftMutationsHandler batchHandler,
         SyncDraftFromSourceHandler syncHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -136,18 +135,15 @@ public sealed class DraftCliCommand : CliCommand
                 case "spec":
                     return await HandleSpecAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
 
-                case "batch":
-                    return await HandleBatchAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
-
                 case "sync":
                 {
                     if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <src|wsId> [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <src|wsId|session.yaml> [--dry-run] [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
 
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         syncHandler.HandleAsync(
-                            new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source, suppressSignal),
+                            new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source, suppressSignal, DryRun: context.HasFlag("dry-run")),
                             context.CancellationToken),
                         FormatGetDraft);
                 }
@@ -196,77 +192,9 @@ public sealed class DraftCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown draft subcommand '{sub}'. Use 'get', 'replace', 'patch', 'comp', 'spec', 'batch', 'sync', or 'finalize'.",
+                        $"Unknown draft subcommand '{sub}'. Use 'get', 'replace', 'patch', 'comp', 'spec', 'sync', or 'finalize'.",
                         context.GlobalOptions.Json);
             }
-        }
-
-        private async Task<int> HandleBatchAsync(
-            CliInvocationContext context,
-            string? workspace,
-            bool emitSignal,
-            string? signalDir,
-            string? source,
-            bool suppressSignal)
-        {
-            if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft batch <file|-> [--no-validate] [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
-
-            var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
-            if (errExit is not null) return errExit.Value;
-
-            if (inlineJson is null)
-            {
-                if (Directory.Exists(filePath!))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Batch path '{filePath}' is a directory; expected a JSON file.", context.GlobalOptions.Json);
-                if (!File.Exists(filePath!))
-                    return CliResultExtensions.WriteNotFoundError(context.Console, "Json.FileNotFound", $"Batch file '{filePath}' was not found.", context.GlobalOptions.Json);
-            }
-
-            string rawJson = inlineJson ?? await File.ReadAllTextAsync(filePath!, context.CancellationToken);
-            rawJson = rawJson.TrimStart('\uFEFF');
-            if (string.IsNullOrWhiteSpace(rawJson))
-                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", "Batch plan JSON cannot be empty.", context.GlobalOptions.Json);
-
-            IReadOnlyList<DraftBatchStep>? steps = null;
-            try
-            {
-                using var doc = JsonDocument.Parse(rawJson, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                {
-                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(rawJson, MeloberryJsonOptions.LenientCamelCase);
-                }
-                else if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("steps", out var stepsEl))
-                {
-                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(stepsEl.GetRawText(), MeloberryJsonOptions.LenientCamelCase);
-                }
-                else
-                {
-                    return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", "Batch JSON must be an array of steps or an object with a 'steps' array.", context.GlobalOptions.Json);
-                }
-            }
-            catch (JsonException ex)
-            {
-                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch JSON: {ex.Message}", context.GlobalOptions.Json);
-            }
-
-            if (steps is not null && steps.Any(s => s is null))
-                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", "Batch steps array cannot contain null entries.", context.GlobalOptions.Json);
-
-            var cmd = new BatchDraftMutationsCommand(
-                WorkspacePath: workspace,
-                Steps: steps ?? [],
-                EmitSignal: emitSignal,
-                SignalDirectory: signalDir,
-                Source: source,
-                ValidateContent: !context.HasFlag("no-validate"),
-                PublishBusEvents: true,
-                SuppressSignal: suppressSignal);
-
-            return await CliCommandHelpers.FinishAsync(
-                context,
-                batchHandler.HandleAsync(cmd, context.CancellationToken),
-                r => $"Applied {r.StepsApplied} batch step(s). Readiness: {(r.Readiness.IsReady ? "READY" : "INCOMPLETE")}");
         }
 
         private async Task<int> HandlePatchAsync(

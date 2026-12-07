@@ -16,7 +16,8 @@ public sealed record SyncDraftFromSourceCommand(
     bool EmitSignal = false,
     string? SignalDirectory = null,
     string? Source = null,
-    bool SuppressSignal = false);
+    bool SuppressSignal = false,
+    bool DryRun = false);
 
 public sealed class SyncDraftFromSourceHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
@@ -25,7 +26,9 @@ public sealed class SyncDraftFromSourceHandler(
     IDeclarativeSpecLoader specLoader,
     IBuildSignalWriter? signalWriter = null,
     IWorkspaceEventBus? eventBus = null,
-    ISignalPolicy? signalPolicy = null)
+    ISignalPolicy? signalPolicy = null,
+    ISessionManifestParser? manifestParser = null,
+    IDraftContentValidator? contentValidator = null)
 {
     public async Task<Result<GetDraftResponse>> HandleAsync(
         SyncDraftFromSourceCommand command,
@@ -34,7 +37,7 @@ public sealed class SyncDraftFromSourceHandler(
         ArgumentNullException.ThrowIfNull(command);
 
         if (string.IsNullOrWhiteSpace(command.Target))
-            return new Error("Cli.InvalidArgs", "Provide a source path (./study_src/, ./study.md, ./spec.json) or workspace ID to sync.", ErrorType.Validation);
+            return new Error("Cli.InvalidArgs", "Provide a source path (./session.yaml, ./study_src/, ./study.md, ./spec.json) or workspace ID to sync.", ErrorType.Validation);
 
         var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, command.WorkspacePath);
         if (!wsRes.IsSuccess) return wsRes.Error!;
@@ -45,21 +48,57 @@ public sealed class SyncDraftFromSourceHandler(
 
         var target = command.Target.Trim();
         WorkspaceDraft? projected = null;
+        bool isYamlManifest = target.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) ||
+                              target.EndsWith(".yml", StringComparison.OrdinalIgnoreCase);
+
+        if (isYamlManifest && manifestParser is not null)
+        {
+            var resolvedManifest = Path.IsPathRooted(target)
+                ? Path.GetFullPath(target)
+                : Path.GetFullPath(Path.Combine(fullWs, target));
+
+            var parseRes = await manifestParser.ParseFileAsync(resolvedManifest, fullWs, cancellationToken);
+            var allIssues = new List<DraftSpecValidationIssue>(parseRes.Issues);
+
+            if (parseRes.Draft is not null && contentValidator is not null)
+            {
+                var contentIssues = await contentValidator.ValidateDraftAsync(parseRes.Draft, fullWs, cancellationToken);
+                allIssues.AddRange(contentIssues);
+            }
+
+            if (allIssues.Count > 0)
+            {
+                var first = allIssues[0];
+                var capped = allIssues.Take(50).ToList();
+                var msg = allIssues.Count == 1
+                    ? $"Manifest validation failed on {first.ComponentId}.{first.SpecId}: {first.Message}"
+                    : $"Manifest validation failed ({allIssues.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
+                return new Error(first.ErrorCode, msg, ErrorType.Validation, Hint: first.Hint,
+                    Data: new DraftValidationErrorData(allIssues.Count, capped));
+            }
+
+            projected = parseRes.Draft!;
+        }
 
         // 1. Try existing SQLite workspace ID first
-        var sessionCtx = await workspaceRepository.FindSessionAsync(target, cancellationToken);
-        if (sessionCtx is not null)
+        if (projected is null)
         {
-            CopyWorkspaceAssetsIfNeeded(sessionCtx.StorageDirectory, fullWs);
-            projected = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, fullWs);
-        }
-        else
-        {
-            var quizCtx = await workspaceRepository.FindQuizContainerAsync(target, cancellationToken);
-            if (quizCtx is not null)
+            var sessionCtx = await workspaceRepository.FindSessionAsync(target, cancellationToken);
+            if (sessionCtx is not null)
             {
-                CopyWorkspaceAssetsIfNeeded(quizCtx.StorageDirectory, fullWs);
-                projected = WorkspaceToDraftProjector.ProjectQuiz(quizCtx.Quiz, fullWs);
+                if (!command.DryRun)
+                    CopyWorkspaceAssetsIfNeeded(sessionCtx.StorageDirectory, fullWs);
+                projected = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, fullWs);
+            }
+            else
+            {
+                var quizCtx = await workspaceRepository.FindQuizContainerAsync(target, cancellationToken);
+                if (quizCtx is not null)
+                {
+                    if (!command.DryRun)
+                        CopyWorkspaceAssetsIfNeeded(quizCtx.StorageDirectory, fullWs);
+                    projected = WorkspaceToDraftProjector.ProjectQuiz(quizCtx.Quiz, fullWs);
+                }
             }
         }
 
@@ -77,6 +116,21 @@ public sealed class SyncDraftFromSourceHandler(
             projected = ProjectSpecToDraft(loadRes.Value, fullWs);
         }
 
+        if (command.DryRun && !isYamlManifest && contentValidator is not null)
+        {
+            var contentIssues = await contentValidator.ValidateDraftAsync(projected, fullWs, cancellationToken);
+            if (contentIssues.Count > 0)
+            {
+                var first = contentIssues[0];
+                var capped = contentIssues.Take(50).ToList();
+                var msg = contentIssues.Count == 1
+                    ? $"Draft validation failed on {first.ComponentId}.{first.SpecId}: {first.Message}"
+                    : $"Draft validation failed ({contentIssues.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
+                return new Error(first.ErrorCode, msg, ErrorType.Validation, Hint: first.Hint,
+                    Data: new DraftValidationErrorData(contentIssues.Count, capped));
+            }
+        }
+
         // Preserve user/workspace preferences from existing draft
         var projectedSnap = projected.ToSnapshot();
         var mergedSnap = projectedSnap with
@@ -92,6 +146,12 @@ public sealed class SyncDraftFromSourceHandler(
         };
 
         var mergedDraft = WorkspaceDraft.Rehydrate(mergedSnap, workingDirectoryOverride: fullWs);
+        if (command.DryRun)
+        {
+            bool dryAgentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
+            return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: dryAgentsExists) with { WorkingDirectory = fullWs });
+        }
+
         await draftRepository.SaveAsync(fullWs, mergedDraft, cancellationToken);
 
         string? signalPath = null;

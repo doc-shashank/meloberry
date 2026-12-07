@@ -69,7 +69,13 @@ public sealed class CommandDispatcher(
                 if (named.Count > 0)
                     return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Unknown option '--{named.Keys.First()}' for 'help'.", globals.Json);
                 if (positional.Count == 0)
-                    return await InvokeCommandAsync(_commands["prime"], console, globals, positional, named, cancellationToken);
+                {
+                    var cardNamed = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["format"] = ["card"]
+                    };
+                    return await InvokeCommandAsync(_commands["prime"], console, globals, positional, cardNamed, cancellationToken);
+                }
 
                 if (!_commands.TryGetValue(positional[0], out var helpTarget))
                 {
@@ -89,6 +95,8 @@ public sealed class CommandDispatcher(
                 var primeCmd = _commands["prime"];
                 if (TryValidateCommandOptions(primeCmd, named, console, globals.Json, out var primeOptExit))
                     return primeOptExit;
+                if (!named.ContainsKey("format"))
+                    named["format"] = ["card"];
                 return await InvokeCommandAsync(primeCmd, console, globals, positional, named, cancellationToken);
             }
 

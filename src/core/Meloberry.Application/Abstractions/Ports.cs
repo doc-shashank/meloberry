@@ -418,6 +418,10 @@ public sealed record DraftSpecValidationIssue(
     string Message,
     string? Hint = null);
 
+public sealed record DraftValidationErrorData(
+    int IssueCount,
+    IReadOnlyList<DraftSpecValidationIssue> Issues);
+
 public interface IDraftContentValidator
 {
     Task<IReadOnlyList<DraftSpecValidationIssue>> ValidateDraftAsync(

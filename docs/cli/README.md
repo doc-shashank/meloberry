@@ -1,12 +1,12 @@
-# Meloberry CLI (`mby` v0.3.0)
+# Meloberry CLI (`mby` v0.4.0)
 
-Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents supply content and organization via JSON, Markdown (`.md` + frontmatter), or modular directories; `mby` owns themes, bounded layout profiles, lint validation, and rendering.
+Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents author content via the workspace Python SDK (`mby_builder.py` → `session.yaml`), Markdown (`.md` + frontmatter), or modular directories; `mby` owns themes, bounded layout profiles, lint validation, and rendering.
 
 ## Docs
 
-- [COMMANDS.md](COMMANDS.md) — Complete reference for all 20 `mby` commands, `draft batch`, `batch`, and `preset`
-- [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`draft batch`, `draft sync`, `mby pdf`, one-shot)
-- [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Strict JSON/Markdown schemas, surgical `patch`, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v2.0 & error codes
+- [COMMANDS.md](COMMANDS.md) — Complete reference for all 11 core `mby` commands, `draft`, and `preset`
+- [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `draft sync --dry-run`, `mby pdf`)
+- [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Strict JSON/Markdown schemas, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v2.0 & error codes
 - [LAYOUTS_LINT_AND_WEBAPP.md](LAYOUTS_LINT_AND_WEBAPP.md) — Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output & CDP verifier
 
 ## Entity IDs, Storage & Addressing
@@ -19,7 +19,7 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 | `Set_<YYYYMMDD_HHMMSS_fff>` | Standalone Quiz (`mcq` \| `flashcard` \| `mixed`) | `<dir>/<id>/<id>.db` + `assets/` |
 | `Q_<YYYYMMDD_HHMMSS_fff>` | Question (`mcq` \| `flashcard` \| `fill-blank` \| `assertion-reason` \| `spot-error` \| `diff` \| `mechanism` \| `relabel` \| `case` \| `classify` \| `match` \| `numeric`) | `Questions` + `McqOptions` tables |
 
-Unless `-o` is specified, new workspace DB folders default under `.meloberry/workspaces/<id>/`, while `ls` discovers both CWD and `.meloberry/workspaces/`. Component `ref` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) are deterministically auto-generated from `title`/filename if omitted.
+Unless `-o` is specified, new workspace DB folders default under `.meloberry/workspaces/<id>/`. Component `ref` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) are deterministically auto-generated from `title`/filename if omitted.
 
 ### `.meloberry/` Workspace Directory Layout
 - `.meloberry/draft.json` — Active study draft (`mby draft ...`)
@@ -27,7 +27,7 @@ Unless `-o` is specified, new workspace DB folders default under `.meloberry/wor
 - `.meloberry/workspaces/<id>/` — Persisted SQLite workspace databases (`<id>.db` + `assets/`)
 
 ### Addressing
-All read (`get`), `patch`, `clone`, `check`, and `rm` commands accept either a direct ID or a workspace path/slug (`apply [addr]` targets a `session`, `component`, or standalone `quiz` only — use `patch` for blocks or questions):
+Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg export`) accept either a direct workspace ID or a path/slug:
 - `<sessionId>#c<n>` — 1-based component in session
 - `<sessionId>#c<n>.b<m>` — 1-based block in article component
 - `<sessionId>#c<n>.q<m>` — 1-based question in quiz component
@@ -52,7 +52,7 @@ All read (`get`), `patch`, `clone`, `check`, and `rm` commands accept either a d
 | `MELOMG_EXE=<path>` | Explicit path to standalone `melomg.exe` for `mby pdf` |
 | `MELOMG_HOME=<dir>` | Override MELOMG runtime/model/cache directory |
 
-Command-specific `-o`, `--out <dir|file>` is supported on `prime`, `draft finalize`, `preset export`, `apply`, `get --view markdown`, `build`, and `scaffold` (`pkg` uses positional `[outPath]` / `[destDir]`).
+Command-specific `-o`, `--out <dir|file>` is supported on `prime`, `draft finalize`, `preset export`, and `build` (`pkg` uses positional `[outPath]` / `[destDir]`).
 
 ## JSON Envelope & Exit Codes
 

@@ -91,7 +91,7 @@ public sealed class CleanCliDependencyRuleTests
     [Fact]
     public void CliCommands_DoNotDependOnInfrastructureOrSqliteOrSystemConsoleDirectly()
     {
-        var cliAssembly = typeof(ApplyCliCommand).Assembly;
+        var cliAssembly = typeof(DraftCliCommand).Assembly;
         var commandTypes = cliAssembly.GetTypes()
             .Where(t => string.Equals(t.Namespace, "Meloberry.Cli.Commands", StringComparison.Ordinal) ||
                         (t.DeclaringType?.Namespace == "Meloberry.Cli.Commands"))
@@ -129,7 +129,7 @@ public sealed class CleanCliDependencyRuleTests
     [Fact]
     public void CliOutsideHosting_DoesNotReferenceInfrastructure()
     {
-        var cliAssembly = typeof(ApplyCliCommand).Assembly;
+        var cliAssembly = typeof(DraftCliCommand).Assembly;
         var infraAssembly = typeof(MeloberryStorageOptions).Assembly;
         var violations = new List<string>();
 
@@ -195,7 +195,7 @@ public sealed class CleanCliDependencyRuleTests
             typeof(Result).Assembly,
             typeof(Meloberry.Application.DependencyInjection).Assembly,
             typeof(MeloberryStorageOptions).Assembly,
-            typeof(ApplyCliCommand).Assembly
+            typeof(DraftCliCommand).Assembly
         ];
 
         var violations = new List<string>();

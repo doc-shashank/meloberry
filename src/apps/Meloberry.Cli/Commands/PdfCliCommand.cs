@@ -10,7 +10,7 @@ public sealed class PdfCliCommand : CliCommand
     private const string UsageText = "pdf <status|install|index|extract|masks> [args...] [--workspace dir] [--json]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "skip-model", "include-caption", "obfuscate-labels", "no-signal"
+        "skip-model", "include-caption", "obfuscate-labels", "emit-relabel-yaml", "no-signal"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -37,6 +37,7 @@ public sealed class PdfCliCommand : CliCommand
                 "--skip-model            Skip pretrained YOLO model download during 'pdf install'.",
                 "--include-caption       Include figure caption region when extracting.",
                 "--obfuscate-labels      Obfuscate detected text labels on extracted figures.",
+                "--emit-relabel-yaml     Include ready-to-paste 'boxes:' YAML formatted from detected masks.",
                 "--no-signal             Suppress .meloberry/events.jsonl assets_updated emission."
             ],
             Examples:
@@ -268,6 +269,7 @@ public sealed class PdfCliCommand : CliCommand
             if (!extractRes.IsSuccess)
                 return extractRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
+            bool emitRelabelYaml = context.HasFlag("emit-relabel-yaml");
             var extracted = extractRes.Value;
             var artifacts = extracted.Figures
                 .Select(fig => new
@@ -281,9 +283,23 @@ public sealed class PdfCliCommand : CliCommand
                     fig.Caption,
                     fig.Label,
                     fig.FigureNumber,
-                    fig.Masks
+                    fig.Masks,
+                    relabelYaml = emitRelabelYaml && fig.Masks is { Count: > 0 }
+                        ? FormatRelabelBoxesYaml(fig.Masks)
+                        : null
                 })
                 .ToList();
+
+            var textSummary = $"Extracted {artifacts.Count} figure(s) into '{outSubdir}'.";
+            if (emitRelabelYaml)
+            {
+                var yamlBlocks = artifacts
+                    .Where(a => !string.IsNullOrWhiteSpace(a.relabelYaml))
+                    .Select(a => $"# {a.ImagePath}\n{a.relabelYaml}");
+                var joinedYaml = string.Join("\n", yamlBlocks);
+                if (!string.IsNullOrWhiteSpace(joinedYaml))
+                    textSummary = $"{textSummary}\n\n{joinedYaml}";
+            }
 
             CliCommandHelpers.WriteOutput(
                 context,
@@ -296,7 +312,7 @@ public sealed class PdfCliCommand : CliCommand
                     signalPath = extracted.SignalFilePath,
                     warnings
                 },
-                $"Extracted {artifacts.Count} figure(s) into '{outSubdir}'.");
+                textSummary);
             return ExitCodes.Success;
         }
 
@@ -383,5 +399,27 @@ public sealed class PdfCliCommand : CliCommand
             errorExit = null;
             return true;
         }
+
+        private static string FormatRelabelBoxesYaml(IReadOnlyList<NormalizedMaskBoxDto> masks)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("boxes:");
+            foreach (var m in masks)
+            {
+                var label = EscapeYamlDoubleQuoted(m.LabelText ?? $"Label {m.Index + 1}");
+                sb.AppendLine($"  - label: \"{label}\"");
+                sb.AppendLine(string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"    rect: [{m.X:0.####}, {m.Y:0.####}, {m.Width:0.####}, {m.Height:0.####}]"));
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string EscapeYamlDoubleQuoted(string raw) =>
+            raw.Replace("\\", "\\\\", StringComparison.Ordinal)
+               .Replace("\"", "\\\"", StringComparison.Ordinal)
+               .Replace("\r", "\\r", StringComparison.Ordinal)
+               .Replace("\n", "\\n", StringComparison.Ordinal)
+               .Replace("\t", "\\t", StringComparison.Ordinal);
     }
 }

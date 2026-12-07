@@ -696,7 +696,10 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Contains("mby", agentsMd);
         Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
         Assert.Contains("events.jsonl", agentsMd);
-        Assert.Contains("draft batch", agentsMd);
+        Assert.Contains("draft sync ./session.yaml", agentsMd);
+        Assert.True(File.Exists(Path.Combine(ws, "mby_builder.py")));
+        Assert.True(File.Exists(Path.Combine(ws, "docs", "INDEX.md")));
+        Assert.True(File.Exists(Path.Combine(ws, "docs", "python-sdk.md")));
 
         // Add custom component then re-activate idempotently â€” existing components must survive
         var addComp = await mutate.HandleAsync(new MutateDraftCommand(
@@ -1299,7 +1302,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         Assert.True(res.IsSuccess, res.Error?.Description);
         Assert.True(res.Value.Guide.Length < 16000, $"Expected compact AGENTS.md (<16KB), got {res.Value.Guide.Length} chars");
-        Assert.Contains("inline dividers", res.Value.Guide);
+        Assert.Contains("mby_builder.py", res.Value.Guide);
+        Assert.Contains("./docs/INDEX.md", res.Value.Guide);
         Assert.DoesNotContain("<details><summary>Example JSON</summary>", res.Value.Guide);
     }
 
@@ -1682,9 +1686,10 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var crlfCard = cardResult.Value.Guide.Replace("\r\n", "\n").Replace("\n", "\r\n");
         Assert.True(crlfCard.Length < 1550, $"Default prime card CRLF length was {crlfCard.Length} (>= 1550).");
         Assert.Contains("link", cardResult.Value.SpecTopics);
-        Assert.Contains("clone", cardResult.Value.Commands);
-        Assert.Contains("asset", cardResult.Value.Commands);
-        Assert.Contains("scaffold", cardResult.Value.Commands);
+        Assert.Contains("prime", cardResult.Value.Commands);
+        Assert.Contains("draft", cardResult.Value.Commands);
+        Assert.Contains("build", cardResult.Value.Commands);
+        Assert.Equal(11, cardResult.Value.Commands.Count);
         Assert.True(cardResult.Value.ApproximateTokens > 0);
 
         var outFile = Path.Combine(_fx.WorkDir, "AGENTS.generated.md");
@@ -1712,10 +1717,8 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Contains("mby", text);
         Assert.Contains(_fx.WorkDir, text);
         Assert.Contains("Study Session", text);
-        Assert.Contains("### `mcq`", text);
-        Assert.Contains("### `link`", text);
-        Assert.Contains("### `markdown`", text);
-        Assert.DoesNotContain("### `flashcard`", text);
+        Assert.Contains("./docs/python-sdk.md", text);
+        Assert.Contains("./mby_builder.py", text);
 
         // Fix #5: layouts topic and @other group are included in agents-md output
         var layoutsOnly = await handler.HandleAsync(new GetPrimeGuideQuery(
@@ -1724,9 +1727,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.True(layoutsOnly.IsSuccess, layoutsOnly.Error?.Description);
         Assert.NotNull(layoutsOnly.Value.IncludedTopics);
         Assert.Contains("layouts", layoutsOnly.Value.IncludedTopics);
-        Assert.Contains("### `layouts`", layoutsOnly.Value.Guide);
-        Assert.Contains("cardMaxWidthPx", layoutsOnly.Value.Guide);
-        Assert.Contains("themeMode", layoutsOnly.Value.Guide);
+        Assert.Contains("./docs/INDEX.md", layoutsOnly.Value.Guide);
 
         var otherGroup = await handler.HandleAsync(new GetPrimeGuideQuery(
             Topics: ["@other"],
@@ -1734,8 +1735,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.True(otherGroup.IsSuccess, otherGroup.Error?.Description);
         Assert.NotNull(otherGroup.Value.IncludedTopics);
         Assert.Contains("layouts", otherGroup.Value.IncludedTopics);
-        Assert.Contains("cardMaxWidthPx", otherGroup.Value.Guide);
-        Assert.Contains("themeMode", otherGroup.Value.Guide);
+        Assert.Contains("./docs/INDEX.md", otherGroup.Value.Guide);
     }
 
     [Fact]
@@ -2054,7 +2054,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             MelomgRuntimeReady: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
         Assert.Contains("Meloberry Live Agent Task", live.Value.Guide);
-        Assert.Contains("mby draft batch", live.Value.Guide);
+        Assert.Contains("mby draft sync ./session.yaml --dry-run", live.Value.Guide);
         Assert.Contains("mby check --readiness", live.Value.Guide);
         Assert.Contains("mby pdf install", live.Value.Guide);
         Assert.Contains("mby", live.Value.Guide);
