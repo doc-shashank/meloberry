@@ -942,7 +942,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 new("style", "string", false, "Occlusion box style (default 'solid').", ["solid", "blur", "pixelate", "whiteout"]),
                 new("masksPath", "string", false, "Optional sidecar (.masks.json or melomg --mask-all --meta .meta.json; alias: masks). Mutually exclusive with inline 'boxes'."),
                 new("include", "array<string>", false, "Optional label filter applied to sidecar boxes (case-insensitive exact then substring)."),
-                new("boxes", "array<relabelBox>", false, "Inline normalized [0..1] boxes ({label, aliases?, rect:[x,y,w,h] or x/y/w/h}). Mutually exclusive with masksPath."),
+                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h] or x/y/w/h where 0<=x,y<1, w,h>0, x+w<=1, y+h<=1}). Mutually exclusive with masksPath."),
                 new("distractors", "array<string>", false, "Optional decoy labels added to the shuffled bank in 'bank' mode."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'recall' mode (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact case match in 'recall' mode (default false)."),
@@ -986,7 +986,7 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
                 new("caption", "string", false, "Optional caption."),
                 new("alt", "string", false, "Optional alt text."),
                 new("masksPath", "string", false, "Optional .masks.json or melomg .meta.json sidecar (hotspots specify {label, note} matched case-insensitively)."),
-                new("hotspots", "array<diagramHotspot>", true, "Non-empty list of hotspot annotations ({label, note, rect:[x,y,w,h] or x/y/w/h if no masksPath}).")
+                new("hotspots", "array<diagramHotspot>", true, "Non-empty list of hotspot annotations ({label, note, rect:[x,y,w,h] or x/y/w/h if no masksPath}). Coordinates must be normalized 0..1 image fractions (0<=x,y<1, w,h>0, x+w<=1, y+h<=1 — not pixels). Note: in mby_builder.py / Markdown YAML this field is named 'boxes'."),
             ],
             Example: new
             {

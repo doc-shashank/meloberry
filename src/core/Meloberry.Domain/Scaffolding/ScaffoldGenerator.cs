@@ -1138,6 +1138,15 @@ public static class ScaffoldGenerator
         while (collapsed.Contains("__", StringComparison.Ordinal))
             collapsed = collapsed.Replace("__", "_", StringComparison.Ordinal);
         collapsed = collapsed.Trim('_');
-        return string.IsNullOrWhiteSpace(collapsed) ? fallback : (collapsed.Length > 28 ? collapsed[..28] : collapsed);
+        if (string.IsNullOrWhiteSpace(collapsed))
+            return fallback;
+
+        const int maxLen = 48;
+        if (collapsed.Length <= maxLen)
+            return collapsed;
+
+        var cut = collapsed.LastIndexOf('_', maxLen);
+        var truncated = (cut >= 16 ? collapsed[..cut] : collapsed[..maxLen]).TrimEnd('_');
+        return string.IsNullOrWhiteSpace(truncated) ? fallback : truncated;
     }
 }

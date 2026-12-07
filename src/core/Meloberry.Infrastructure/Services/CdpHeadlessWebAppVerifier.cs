@@ -130,7 +130,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                     Hint: "If running in a restricted sandbox, retry with --static-only or allow browser launch.");
             }
 
-            var cdpOutcome = await ExecuteCdpInspectionAsync(wsUrl, $"http://127.0.0.1:{staticPort}/index.html", ct);
+            var cdpOutcome = await ExecuteCdpInspectionAsync(wsUrl, $"http://127.0.0.1:{staticPort}/index.html", fullDir, ct);
             try { listener.Stop(); } catch { }
             try { await serverTask.WaitAsync(TimeSpan.FromMilliseconds(400), CancellationToken.None); } catch { }
 
@@ -147,12 +147,13 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             var distinctBroken = brokenAssets.Distinct(StringComparer.Ordinal).ToList();
             var distinctOverflow = overflowIssues.Distinct(StringComparer.Ordinal).ToList();
             var distinctKatex = katexErrors.Distinct(StringComparer.Ordinal).ToList();
+            var overlayShots = cdpOutcome.OverlayScreenshots.Count > 0 ? cdpOutcome.OverlayScreenshots : null;
 
             bool passed = distinctConsole.Count == 0 && distinctBroken.Count == 0 && distinctOverflow.Count == 0 && distinctKatex.Count == 0;
             var engineName = $"cdp:{Path.GetFileNameWithoutExtension(browserPath)}";
             var preliminary = new WebAppVerificationReport(
                 passed, fullDir, engineName, slidesChecked, imagesChecked,
-                distinctConsole, distinctBroken, distinctOverflow, distinctKatex, null);
+                distinctConsole, distinctBroken, distinctOverflow, distinctKatex, null, overlayShots);
             var reportPath = await TryWriteReportFileAsync(fullDir, preliminary, cancellationToken);
             return preliminary with { ReportPath = reportPath };
         }
@@ -321,7 +322,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         }
     }
 
-    private static async Task<CdpInspectionOutcome> ExecuteCdpInspectionAsync(string wsUrl, string targetUrl, CancellationToken ct)
+    private static async Task<CdpInspectionOutcome> ExecuteCdpInspectionAsync(string wsUrl, string targetUrl, string webDir, CancellationToken ct)
     {
         using var ws = new ClientWebSocket();
         await ws.ConnectAsync(new Uri(wsUrl), ct);
@@ -535,7 +536,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             (async () => {
               const sleep = ms => new Promise(r => setTimeout(r, ms));
               const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-              const out = { slidesChecked: 0, imagesChecked: 0, brokenAssets: [], overflowIssues: [], katexErrors: [], consoleErrors: [] };
+              const out = { slidesChecked: 0, imagesChecked: 0, brokenAssets: [], overflowIssues: [], katexErrors: [], consoleErrors: [], overlayTargets: [] };
               if (typeof DATA !== 'object' || !Array.isArray(DATA.slides)) {
                 out.consoleErrors.push('DATA.slides not found on page.');
                 return out;
@@ -629,6 +630,9 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
 
                 // Verify Relabel & Diagram-Explore image stage dimensions and overlay bounds (within 4px tolerance)
                 const relabelStages = card?.querySelectorAll('.mby-relabel-stage, .mby-diagram-stage') || [];
+                if (relabelStages.length > 0) {
+                  out.overlayTargets.push({ slideIndex: sIdx, questionIndex: qIdx, kind: card?.querySelector('.mby-diagram-stage') ? 'diagram-explore' : 'relabel' });
+                }
                 for (const stage of relabelStages) {
                   const stageImg = stage.querySelector('.mby-relabel-img, .mby-diagram-img');
                   const imgRect = stageImg?.getBoundingClientRect();
@@ -786,6 +790,68 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             returnByValue = true
         });
 
+        var overlayScreenshots = new List<string>();
+        if (evalResp.TryGetProperty("result", out var ovR1) &&
+            ovR1.TryGetProperty("result", out var ovR2) &&
+            ovR2.TryGetProperty("value", out var ovVal) &&
+            ovVal.TryGetProperty("overlayTargets", out var targetsEl) &&
+            targetsEl.ValueKind == JsonValueKind.Array &&
+            targetsEl.GetArrayLength() > 0)
+        {
+            var overlaysDir = Path.Combine(webDir, "reports", "overlays");
+            Directory.CreateDirectory(overlaysDir);
+            int shotIdx = 0;
+            foreach (var target in targetsEl.EnumerateArray())
+            {
+                if (shotIdx >= 20) break;
+                int sIdx = target.TryGetProperty("slideIndex", out var sEl) ? sEl.GetInt32() : 0;
+                int? qIdx = target.TryGetProperty("questionIndex", out var qEl) && qEl.ValueKind == JsonValueKind.Number ? qEl.GetInt32() : null;
+                string kind = target.TryGetProperty("kind", out var kEl) ? (kEl.GetString() ?? "overlay") : "overlay";
+                var navExpr = $$"""
+                    (async () => {
+                      const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                      if (typeof goToSlide === 'function') goToSlide({{sIdx}});
+                      await settle();
+                      const slideEl = document.getElementById('slidesTrack')?.children?.[{{sIdx}}];
+                      {{(qIdx.HasValue ? $"const pill = slideEl?.querySelectorAll('.mby-q-pill')?.[{qIdx.Value}]; if (pill) {{ pill.click(); await settle(); }}" : "")}}
+                      const stage = slideEl?.querySelector('.mby-diagram-stage, .mby-relabel-stage');
+                      if (stage) {
+                        stage.scrollIntoView({ block: 'center', behavior: 'instant' });
+                        for (const box of stage.querySelectorAll('.mby-diagram-hotspot, .mby-mask-box')) {
+                          box.style.outline = '2px solid #ef4444';
+                        }
+                        await settle();
+                      }
+                      return true;
+                    })()
+                    """;
+                try
+                {
+                    await SendCdpAsync("Runtime.evaluate", new { expression = navExpr, awaitPromise = true, returnByValue = true });
+                    var shotResp = await SendCdpAsync("Page.captureScreenshot", new { format = "png" });
+                    if (shotResp.TryGetProperty("result", out var sr) &&
+                        sr.TryGetProperty("data", out var dataEl) &&
+                        dataEl.ValueKind == JsonValueKind.String)
+                    {
+                        var b64 = dataEl.GetString();
+                        if (!string.IsNullOrWhiteSpace(b64))
+                        {
+                            shotIdx++;
+                            var suffix = qIdx.HasValue ? $"s{sIdx + 1}_q{qIdx.Value + 1}" : $"s{sIdx + 1}";
+                            var fileName = $"{kind}_{suffix}.png";
+                            var fullShotPath = Path.Combine(overlaysDir, fileName);
+                            await File.WriteAllBytesAsync(fullShotPath, Convert.FromBase64String(b64), ct);
+                            overlayScreenshots.Add($"reports/overlays/{fileName}");
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort visual overlay capture; never fail functional verification
+                }
+            }
+        }
+
         recvCts.Cancel();
         try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None); } catch { }
         try { await recvLoop.WaitAsync(TimeSpan.FromMilliseconds(300), CancellationToken.None); } catch { }
@@ -824,7 +890,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             finalConsoleErrors.Add($"CDP Runtime.evaluate returned unexpected payload without value: {evalResp}");
         }
 
-        return new CdpInspectionOutcome(slidesChecked, imagesChecked, finalConsoleErrors, finalBrokenAssets, overflowIssues, katexErrors);
+        return new CdpInspectionOutcome(slidesChecked, imagesChecked, finalConsoleErrors, finalBrokenAssets, overflowIssues, katexErrors, overlayScreenshots);
     }
 
     private static void AppendStrings(JsonElement obj, string propName, List<string> target)
@@ -1008,5 +1074,6 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         List<string> ConsoleErrors,
         List<string> BrokenAssets,
         List<string> OverflowIssues,
-        List<string> KatexErrors);
+        List<string> KatexErrors,
+        List<string> OverlayScreenshots);
 }

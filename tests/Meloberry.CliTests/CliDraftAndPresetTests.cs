@@ -45,8 +45,29 @@ public sealed class CliDraftAndPresetTests : IDisposable
             ["check", "--readiness", "--workspace", ws, "--json"],
             checkC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, checkExit);
-        using var doc = JsonDocument.Parse(checkC.StandardOutput);
-        Assert.True(doc.RootElement.GetProperty("data").GetProperty("isReady").GetBoolean());
+        using (var doc = JsonDocument.Parse(checkC.StandardOutput))
+            Assert.True(doc.RootElement.GetProperty("data").GetProperty("isReady").GetBoolean());
+
+        // Standalone check --lint passes when draft is clean
+        var lintOkC = new TestConsole();
+        var lintOkExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", "--lint", "--workspace", ws, "--json"],
+            lintOkC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, lintOkExit);
+
+        // Adding a content-lint-invalid match question (duplicate right side) causes check --lint to exit 2 and readiness to report isReady=false
+        var dupMatchC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["draft", "spec", "add", "q1", "match", "--raw", ":::match\n- A :: Dup\n- B :: Dup\n:::", "--workspace", ws, "--json"],
+            dupMatchC, _fx.AppDataDir));
+
+        var lintFailC = new TestConsole();
+        var lintFailExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", "--lint", "--workspace", ws, "--json"],
+            lintFailC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.ValidationError, lintFailExit);
+        var lintFailRaw = string.IsNullOrWhiteSpace(lintFailC.StandardError) ? lintFailC.StandardOutput : lintFailC.StandardError;
+        Assert.Contains("Lint.DuplicateMatchItem", lintFailRaw);
     }
 
     [Fact]

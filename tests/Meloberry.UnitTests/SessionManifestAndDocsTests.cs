@@ -226,4 +226,51 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
         Assert.Contains("## 6. Editing Existing `.mbypkg` Package", agentsMd);
     }
+
+    [Fact]
+    public async Task DraftContentValidator_RunsFullContentLint_And_OutOfBoundsErrorReportsValuesAndRange()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Abstractions.IDraftContentValidator>();
+        var ws = _fx.SubDir("full_lint_ws");
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
+        await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "fig1.png"));
+
+        var snap = new WorkspaceDraftSnapshot(
+            Title: "Lint Coverage Check",
+            WorkingDirectory: ws,
+            Components:
+            [
+                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Art", [],
+                [
+                    new BlueprintSpecInstance("s_txt", "text", 1, Content: new BlueprintContentSource(
+                        BlueprintContentMode.RawText, RawText: "See [missing](mby://card/nonexistent_card).")),
+                    new BlueprintSpecInstance("s_diag", "diagram-explore", 1, Content: new BlueprintContentSource(
+                        BlueprintContentMode.RawText,
+                        RawText: ":::diagram-explore{image=\"assets/fig1.png\"}\nboxes:\n  - label: \"A\"\n    rect: [120, 40, 80, 30]\n    note: \"Pixel coords\"\n:::"))
+                ]),
+                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz", [],
+                [
+                    new BlueprintSpecInstance("s_match", "match", 1, Content: new BlueprintContentSource(
+                        BlueprintContentMode.RawText,
+                        RawText: ":::match\n- Alpha :: Same\n- Beta :: Same\n:::"))
+                ])
+            ]);
+        var draft = WorkspaceDraft.Rehydrate(snap, ws);
+        var issues = await validator.ValidateDraftAsync(draft, ws);
+
+        Assert.Contains(issues, i => i.ErrorCode == "Lint.DuplicateMatchItem");
+        Assert.Contains(issues, i => i.ErrorCode == "Lint.MissingLinkCard");
+        var boundsIssue = Assert.Single(issues, i => i.ErrorCode == "Markdown.InvalidDiagramExplore");
+        Assert.Contains("[120, 40, 80, 30]", boundsIssue.Message);
+        Assert.Contains("0..1", boundsIssue.Message);
+        Assert.NotNull(boundsIssue.Hint);
+        Assert.Contains("not pixel", boundsIssue.Hint, StringComparison.OrdinalIgnoreCase);
+
+        // N3: Slugify truncates cleanly on word boundary up to 48 chars
+        var slug = ScaffoldGenerator.Slugify("Hemostasis and Thrombosis Coagulation Cascade Clinical Review", "study_module");
+        Assert.True(slug.Length <= 48, $"Slug too long: {slug}");
+        Assert.Equal("hemostasis_and_thrombosis_coagulation_cascade", slug);
+    }
 }

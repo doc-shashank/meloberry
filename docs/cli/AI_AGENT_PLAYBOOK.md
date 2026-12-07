@@ -35,9 +35,9 @@ mby draft sync ./session.yaml --dry-run --workspace . --json
 # 4. Apply & sync live to Meloberry Studio (.meloberry/draft.json + events.jsonl)
 mby draft sync ./session.yaml --workspace . --json
 
-# 5. Verify readiness & compile WebApp + all 4 themes + headless CDP verification
-mby check --readiness --workspace . --json
-mby draft finalize --workspace . --all-themes --verify --json
+# 5. Verify full lint & compile WebApp + all 4 themes + headless CDP verification
+mby check --lint --workspace . --json
+mby draft finalize --workspace . -o ./dist_web --all-themes --verify --json
 ```
 
 ---
@@ -51,8 +51,8 @@ mby pdf status --json
 # 2. Index figures in a textbook chapter
 mby pdf index ./chapter4.pdf --workspace . --json
 
-# 3. Extract figures (optionally obfuscated + ready-to-paste boxes YAML)
-mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-relabel-yaml --json
+# 3. Extract figures (optionally obfuscated + ready-to-paste normalized [0..1] boxes YAML)
+mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-boxes-yaml --for relabel --json
 ```
 
 Use the generated `assets/*.png` and `.masks.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).

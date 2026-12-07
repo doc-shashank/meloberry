@@ -103,7 +103,9 @@ public sealed class CliContractAndHelpTests : IDisposable
         var pdfC = new TestConsole();
         var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "--help"], pdfC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, pdfExit);
+        Assert.Contains("--emit-boxes-yaml", pdfC.StandardOutput);
         Assert.Contains("--emit-relabel-yaml", pdfC.StandardOutput);
+        Assert.Contains("--for", pdfC.StandardOutput);
     }
 
     [Fact]

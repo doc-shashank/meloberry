@@ -9,30 +9,32 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class CheckCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "readiness" };
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "readiness", "lint" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "workspace", "blueprint" };
 
     public CheckCliCommand()
         : base(new CommandDescriptor(
             Verb: "check",
-            Usage: "check <addr> [--quiet] [--verbose] | check --readiness [--workspace dir] [--blueprint file|-]",
-            Description: "Runs mandatory lint validation on a workspace/sub-entity, or evaluates Direct-build draft readiness (--readiness).",
+            Usage: "check <addr> [--quiet] [--verbose] | check --readiness|--lint [--workspace dir] [--blueprint file|-]",
+            Description: "Runs mandatory lint validation on a persisted workspace/sub-entity, or evaluates & lints the active workspace draft (--readiness / --lint).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Target workspace or sub-entity must exist for lint (exits 2 on lint errors). For --readiness, inspects workspace draft or --blueprint JSON and exits 0 with isReady true/false.",
+            Prerequisites: "Target workspace or sub-entity must exist for '<addr>' lint (exits 2 on errors). '--readiness' inspects & lints the workspace draft (exits 0 with isReady/invalidSpecs). '--lint' runs the same full draft lint gate and exits 2 if any spec is missing or invalid.",
             OptionsHelp:
             [
                 "--quiet               Omit empty issues array when lint is clean.",
                 "--verbose             Include full issue details.",
-                "--readiness           Evaluate draft build readiness instead of SQLite workspace lint (always exits 0 for valid drafts).",
-                "--workspace <dir>     Workspace directory for --readiness (defaults to CWD).",
-                "--blueprint <file|->  Draft blueprint JSON file or '-' (stdin) for --readiness."
+                "--readiness           Evaluate draft completeness and full content lint (always exits 0 for valid drafts).",
+                "--lint                Run full content lint + completeness gate on the active workspace draft (exits 2 on any missing or invalid spec).",
+                "--workspace <dir>     Workspace directory for --readiness / --lint (defaults to CWD).",
+                "--blueprint <file|->  Draft blueprint JSON file or '-' (stdin) for --readiness / --lint."
             ],
             Examples:
             [
                 "mby check Session_2026... --quiet --json",
                 "mby check --readiness --workspace ./my_ws --json",
+                "mby check --lint --workspace ./my_ws --json",
                 "mby check --readiness --blueprint - --json"
             ]))
     {
@@ -44,10 +46,14 @@ public sealed class CheckCliCommand : CliCommand
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
-            if (context.HasFlag("readiness"))
+            bool isReadiness = context.HasFlag("readiness");
+            bool isDraftLint = context.HasFlag("lint");
+
+            if (isReadiness || isDraftLint)
             {
+                var modeFlag = isDraftLint ? "--lint" : "--readiness";
                 if (context.PositionalArgs.Count > 0)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Do not pass a positional <addr> when using --readiness.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Do not pass a positional <addr> when using {modeFlag}.", context.GlobalOptions.Json);
 
                 var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
                 if (errExit is not null) return errExit.Value;
@@ -58,15 +64,30 @@ public sealed class CheckCliCommand : CliCommand
                 if (!readinessRes.IsSuccess)
                     return readinessRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-                CliCommandHelpers.WriteOutput(context, readinessRes.Value, FormatReadiness(readinessRes.Value));
+                var reportVal = readinessRes.Value;
+                if (isDraftLint && !reportVal.IsReady)
+                {
+                    if (context.GlobalOptions.Json)
+                    {
+                        return Result.Failure(new Error(
+                            "Lint.Failed",
+                            $"Draft lint failed: {reportVal.MissingSpecs} missing spec(s), {reportVal.InvalidSpecs} invalid spec(s).",
+                            ErrorType.Validation,
+                            Data: reportVal)).ToExitCode(context.Console, json: true);
+                    }
+                    context.Console.Error.WriteLine(FormatReadiness(reportVal));
+                    return ExitCodes.ValidationError;
+                }
+
+                CliCommandHelpers.WriteOutput(context, reportVal, FormatReadiness(reportVal));
                 return ExitCodes.Success;
             }
 
             if (context.NamedOptions.ContainsKey("workspace") || context.NamedOptions.ContainsKey("blueprint"))
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--workspace' and '--blueprint' on 'check' require '--readiness'.", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--workspace' and '--blueprint' on 'check' require '--readiness' or '--lint'.", context.GlobalOptions.Json);
 
             if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: check <addr> | check --readiness [--workspace dir] [--blueprint file|-]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: check <addr> | check --readiness|--lint [--workspace dir] [--blueprint file|-]", context.GlobalOptions.Json);
 
             var result = await useCase.HandleAsync(
                 new LintCommand(context.PositionalArgs[0], context.GlobalOptions.Quiet, context.GlobalOptions.Verbose),

@@ -479,7 +479,8 @@ public sealed record WebAppVerificationReport(
     IReadOnlyList<string> BrokenAssets,
     IReadOnlyList<string> OverflowIssues,
     IReadOnlyList<string> KatexErrors,
-    string? ReportPath);
+    string? ReportPath,
+    IReadOnlyList<string>? OverlayScreenshots = null);
 
 public interface IHeadlessWebAppVerifier
 {
