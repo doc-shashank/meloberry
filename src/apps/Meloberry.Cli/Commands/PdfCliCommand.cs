@@ -7,15 +7,15 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PdfCliCommand : CliCommand
 {
-    private const string UsageText = "pdf <status|install|index|extract|masks> [args...] [--workspace dir] [--json]";
+    private const string UsageText = "pdf <status|install|index|extract|masks|text> [args...] [--workspace dir] [--json]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "skip-model", "include-caption", "obfuscate-labels", "emit-relabel-yaml", "emit-boxes-yaml", "no-signal"
+        "skip-model", "include-caption", "include-captions", "obfuscate-labels", "emit-relabel-yaml", "emit-boxes-yaml", "no-signal"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "confidence", "out-subdir", "provider", "format", "for"
+        "workspace", "confidence", "out-subdir", "provider", "format", "for", "pages"
     };
 
     public PdfCliCommand()
@@ -81,11 +81,13 @@ public sealed class PdfCliCommand : CliCommand
                     return await HandleExtractAsync(context);
                 case "masks":
                     return await HandleMasksAsync(context);
+                case "text":
+                    return await HandleTextAsync(context);
                 default:
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown pdf subcommand '{sub}'. Use 'status', 'install', 'index', 'extract', or 'masks'.",
+                        $"Unknown pdf subcommand '{sub}'. Use 'status', 'install', 'index', 'extract', 'masks', or 'text'.",
                         context.GlobalOptions.Json);
             }
         }
@@ -237,6 +239,9 @@ public sealed class PdfCliCommand : CliCommand
                     doc.FigureCount,
                     doc.ModelName,
                     doc.InferenceEngine,
+                    doc.Vocab,
+                    doc.Anomalies,
+                    doc.SuspectPages,
                     figures = cleanedFigures,
                     warnings
                 },
@@ -273,6 +278,10 @@ public sealed class PdfCliCommand : CliCommand
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
+            bool emitBoxesYaml = context.HasFlag("emit-relabel-yaml") || context.HasFlag("emit-boxes-yaml");
+            bool obfuscateLabels = context.HasFlag("obfuscate-labels");
+            bool detectLabelsOnly = emitBoxesYaml && !obfuscateLabels;
+
             var extractRes = await extractFiguresHandler.HandleAsync(
                 new ExtractPdfFiguresCommand(
                     WorkspaceDirectory: workspace,
@@ -281,18 +290,18 @@ public sealed class PdfCliCommand : CliCommand
                     OutputSubdirectory: outSubdir,
                     Format: format,
                     IncludeCaption: context.HasFlag("include-caption"),
-                    ObfuscateAllLabels: context.HasFlag("obfuscate-labels"),
+                    ObfuscateAllLabels: obfuscateLabels,
+                    IncludeMetadata: detectLabelsOnly,
                     ConfidenceThreshold: confidence,
                     Source: "cli",
                     EmitSignal: false,
                     SuppressSignal: context.HasFlag("no-signal"),
-                    RetainDatabase: true),
+                    RetainDatabase: true,
+                    DetectLabelsMetadataOnly: detectLabelsOnly),
                 context.CancellationToken);
 
             if (!extractRes.IsSuccess)
                 return extractRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            bool emitBoxesYaml = context.HasFlag("emit-relabel-yaml") || context.HasFlag("emit-boxes-yaml");
             var targetSpec = (context.GetOptionValue("for") ?? "relabel").Trim().ToLowerInvariant();
             if (targetSpec is not ("relabel" or "diagram-explore"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --for '{targetSpec}'. Use 'relabel' or 'diagram-explore'.", context.GlobalOptions.Json);
@@ -393,6 +402,52 @@ public sealed class PdfCliCommand : CliCommand
                     warnings
                 },
                 $"Detected {res.Value.Count} mask box(es) for '{context.PositionalArgs[1].Trim()}'.");
+            return ExitCodes.Success;
+        }
+
+        private async Task<int> HandleTextAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf text <pdfPath|docId> [--pages 1-5|all] [--format markdown|json] [--include-captions]", context.GlobalOptions.Json);
+
+            var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
+            if (gateErr is not null)
+                return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var rawTarget = context.PositionalArgs[1].Trim();
+            var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
+            var resolvedTarget = File.Exists(rawTarget)
+                ? Path.GetFullPath(rawTarget)
+                : (Directory.Exists(workspace) && File.Exists(Path.Combine(workspace, rawTarget))
+                    ? Path.GetFullPath(Path.Combine(workspace, rawTarget))
+                    : rawTarget);
+
+            var pages = context.GetOptionValue("pages");
+            var format = (context.GetOptionValue("format") ?? (context.GlobalOptions.Json ? "json" : "markdown")).Trim().ToLowerInvariant();
+            bool includeCaptions = context.HasFlag("include-captions") || context.HasFlag("include-caption");
+
+            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, format, includeCaptions, context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var v = res.Value;
+            CliCommandHelpers.WriteOutput(
+                context,
+                new
+                {
+                    v.DocumentId,
+                    v.SourcePdfPath,
+                    v.PageCount,
+                    v.Format,
+                    v.BlockCount,
+                    v.HeadingCount,
+                    v.ParagraphCount,
+                    v.FromCache,
+                    v.Markdown,
+                    v.Blocks,
+                    warnings
+                },
+                v.Markdown ?? $"Extracted {v.BlockCount} block(s) ({v.HeadingCount} heading(s), {v.ParagraphCount} paragraph(s)).");
             return ExitCodes.Success;
         }
 

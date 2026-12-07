@@ -44,6 +44,21 @@ public sealed record PdfDocumentFigureOutlineDto(
     string Label,
     string? Caption);
 
+public sealed record PdfVocabDto(
+    string? Primary,
+    IReadOnlyList<string> Prefixes,
+    string Style,
+    int Numbered,
+    int Unnumbered);
+
+public sealed record PdfAnomalyDto(
+    string Code,
+    string Severity,
+    string Message,
+    string? ExpectedNumber = null,
+    IReadOnlyList<int>? SuspectPages = null,
+    IReadOnlyList<string>? FigureIds = null);
+
 public sealed record PdfDocumentSummaryDto(
     string DocumentId,
     string Title,
@@ -54,7 +69,10 @@ public sealed record PdfDocumentSummaryDto(
     string ModelName,
     double ConfidenceThreshold,
     string InferenceEngine,
-    IReadOnlyList<PdfDocumentFigureOutlineDto> Figures);
+    IReadOnlyList<PdfDocumentFigureOutlineDto> Figures,
+    PdfVocabDto? Vocab = null,
+    IReadOnlyList<PdfAnomalyDto>? Anomalies = null,
+    IReadOnlyList<int>? SuspectPages = null);
 
 public sealed record PdfExtractRequest(
     string Target,
@@ -72,7 +90,8 @@ public sealed record PdfExtractRequest(
     bool IncludeMetadata = true,
     bool RetainDatabase = true,
     bool Offline = false,
-    double? ConfidenceThreshold = null);
+    double? ConfidenceThreshold = null,
+    bool DetectLabelsMetadataOnly = false);
 
 public sealed record PdfCacheStatusDto(
     int CachedDocumentCount,
@@ -95,6 +114,28 @@ public sealed record PdfProgressDto(
     int? Total = null,
     int? Percent = null);
 
+public sealed record PdfTextBlockDto(
+    int Index,
+    int PageNumber,
+    string Kind,
+    int? HeadingLevel,
+    string Text,
+    double FontSize,
+    bool IsBold,
+    bool IsItalic);
+
+public sealed record PdfExtractedTextDto(
+    string? DocumentId,
+    string SourcePdfPath,
+    int PageCount,
+    string Format,
+    int BlockCount,
+    int HeadingCount,
+    int ParagraphCount,
+    bool FromCache,
+    string? Markdown,
+    IReadOnlyList<PdfTextBlockDto>? Blocks);
+
 public interface IPdfFigureExtractionPort
 {
     bool IsAvailable { get; }
@@ -107,6 +148,8 @@ public interface IPdfFigureExtractionPort
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
         ExtractFiguresAsync(request, ct);
     Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, int paddingPx, CancellationToken ct = default) =>
+        AutoMaskFigureAsync(figureId, ct);
 
     Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<PdfCacheStatusDto>.Failure(new Error(
@@ -116,6 +159,17 @@ public interface IPdfFigureExtractionPort
 
     Task<Result<PdfCacheClearResultDto>> ClearCacheAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<PdfCacheClearResultDto>.Failure(new Error(
+            "PdfExtraction.Unavailable",
+            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            ErrorType.Failure)));
+
+    Task<Result<PdfExtractedTextDto>> ExtractTextAsync(
+        string target,
+        string? pages = null,
+        string format = "markdown",
+        bool includeCaptions = false,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result<PdfExtractedTextDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
             "PDF figure extraction integration (MELOMG) is not available in this host.",
             ErrorType.Failure)));

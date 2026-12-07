@@ -35,7 +35,7 @@
 #endif
 
 #ifndef MelomgVersion
-  #define MelomgVersion "2.5.0"
+  #define MelomgVersion "2.6.0"
 #endif
 
 #ifndef OutputDir
