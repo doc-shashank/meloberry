@@ -9,9 +9,9 @@
 | `prime` | `prime [--workspace d] [--format docs\|card\|agents-md\|prompt]` | Default `docs` exports `AGENTS.md`, `mby_builder.py`, and `./docs/*.md` into the workspace |
 | `spec` | `spec [topic\|@group...] [--templates] [--nested] [--icons]` | Concise high-level spec lookup (exhaustive docs live in `<workspace>/docs/`) |
 | `preset` | `preset <list\|apply\|export\|import\|save\|rm> [args...]` | Manage and apply built-in/custom curriculum starter presets |
-| `pdf` | `pdf <status\|install\|index\|extract\|masks> [args...]` | WinRT-free facade over standalone `melomg.exe`; supports `--obfuscate-labels` and `--emit-relabel-yaml` |
-| `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft sync ./session.yaml --dry-run` reports all errors at once |
-| `check` | `check <addr> \| check --readiness [--workspace d]` | Mandatory lint validation or draft build readiness check |
+| `pdf` | `pdf <status\|install\|index\|extract\|masks> [args...]` | WinRT-free facade over standalone `melomg.exe`; supports `--obfuscate-labels`, `--emit-boxes-yaml` (`--for relabel\|diagram-explore`), and persists DB for `pdf masks` |
+| `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft sync ./session.yaml --dry-run` runs full content lint and reports all errors at once |
+| `check` | `check <addr> \| check --readiness\|--lint [--workspace d]` | Mandatory lint validation, draft readiness, or full draft lint gate (`--lint` exits `2` on issues) |
 | `build` | `build <target\|-> [-o webDir] [--verify\|--static-only] [--all-themes]` | Compiles standalone offline HTML/CSS/JS Study WebApp |
 | `pkg` | `pkg <export\|import> [args...]` | Portable `.mbypkg` archive export/import (`desktop` / `android`) |
 | `layout` | `layout <get\|set\|reset\|edit> [args...]` | Global and entity layout profile configuration |

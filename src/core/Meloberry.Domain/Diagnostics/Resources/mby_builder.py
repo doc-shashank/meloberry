@@ -73,6 +73,29 @@ def _validate_slug(slug: str, label: str, errors: list[str]) -> None:
         errors.append(f"{label}: id '{slug}' conflicts with reserved positional syntax (c<n>/q<n>)")
 
 
+def _validate_normalized_rect(rect: Any, ctx: str, errors: list[str]) -> bool:
+    """Validate normalized [0.0..1.0] image-fraction coordinates [x, y, w, h]."""
+    if not isinstance(rect, Sequence) or isinstance(rect, (str, bytes)) or len(rect) != 4:
+        errors.append(f"{ctx}: 'rect' must be a 4-number sequence [x, y, w, h] of normalized 0..1 image fractions.")
+        return False
+    try:
+        x, y, w, h = (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
+    except (TypeError, ValueError):
+        errors.append(f"{ctx}: 'rect' values {list(rect)} must be finite numbers in 0..1.")
+        return False
+    if (
+        x < 0.0 or y < 0.0 or x >= 1.0 or y >= 1.0
+        or w <= 0.0 or h <= 0.0
+        or (x + w) > 1.0001 or (y + h) > 1.0001
+    ):
+        errors.append(
+            f"{ctx}: rect [{x}, {y}, {w}, {h}] is out of bounds. "
+            "Use normalized 0..1 image fractions (0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1 — not pixels)."
+        )
+        return False
+    return True
+
+
 @dataclass
 class _SpecEntry:
     spec_id: str
@@ -102,7 +125,7 @@ class _ComponentBase:
             return explicit_id.strip().lower()
         n = self._counts.get(topic, 0) + 1
         self._counts[topic] = n
-        return f"{topic.replace('-', '_')}_{n}"
+        return f"{topic}_{n}"
 
     def __enter__(self):
         return self
@@ -268,12 +291,11 @@ class Article(_ComponentBase):
                 note = str(b.get("note", "")).strip()
                 if not lbl:
                     errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] requires a non-empty 'label'.")
-                if not isinstance(rect, Sequence) or len(rect) != 4:
-                    errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] requires 'rect' with 4 numbers [x, y, w, h].")
+                rect_ok = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
                 if not note:
                     errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] ('{lbl or b_idx}') requires a non-empty 'note'.")
                 lines.append(f"  - label: {_q(lbl)}")
-                if isinstance(rect, Sequence) and len(rect) == 4:
+                if rect_ok:
                     lines.append(f"    rect: [{rect[0]}, {rect[1]}, {rect[2]}, {rect[3]}]")
                 if note:
                     lines.append(f"    note: {_q(note)}")
@@ -397,8 +419,8 @@ class CaseBuilder:
 
     def render(self) -> tuple[str, list[str]]:
         errs = list(self.errors)
-        if not self.sub_blocks:
-            errs.append(f"{self.comp_id}.{self.spec_id}: case() requires at least 1 sub-question (.add_mcq / .add_numeric / .add_fill_blank).")
+        if len(self.sub_blocks) < 2:
+            errs.append(f"{self.comp_id}.{self.spec_id}: case() requires at least 2 sub-questions (.add_mcq / .add_numeric / .add_fill_blank).")
         attrs = _attr_str({"title": self.title, "caption": self.caption})
         lines = [f":::case{attrs}", self.stem.strip()]
         if self.image:
@@ -696,10 +718,9 @@ class Quiz(_ComponentBase):
                 rect = b.get("rect")
                 if not lbl:
                     errs.append(f"{self.id}.{sid}: relabel() box[{b_idx}] requires a non-empty 'label'.")
-                if not isinstance(rect, Sequence) or len(rect) != 4:
-                    errs.append(f"{self.id}.{sid}: relabel() box[{b_idx}] requires 'rect' with 4 numbers [x, y, w, h].")
+                rect_ok = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
                 lines.append(f"  - label: {_q(lbl)}")
-                if isinstance(rect, Sequence) and len(rect) == 4:
+                if rect_ok:
                     lines.append(f"    rect: [{rect[0]}, {rect[1]}, {rect[2]}, {rect[3]}]")
         if explanation:
             lines.append(":::explanation")

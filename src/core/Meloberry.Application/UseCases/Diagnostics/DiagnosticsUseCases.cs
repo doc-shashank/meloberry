@@ -93,11 +93,16 @@ public sealed class LintHandler(
         return new Error(notFoundCode, notFoundMessage, ErrorType.NotFound);
     }
 
-    internal async Task<LintReportResponse> LintSessionInMemoryAsync(StudySession session, string storageDirectory, CancellationToken ct)
+    public async Task<LintReportResponse> LintSessionInMemoryAsync(
+        StudySession session,
+        string storageDirectory,
+        CancellationToken ct = default,
+        bool checkAssetDirectory = true,
+        bool allowPlaceholderImages = false)
     {
         var issues = new List<LintIssue>();
         var verifiedAssets = new Dictionary<string, Result>(StringComparer.OrdinalIgnoreCase);
-        await LintSessionAsync(session, storageDirectory, issues, verifiedAssets, ct);
+        await LintSessionAsync(session, storageDirectory, issues, verifiedAssets, ct, checkAssetDirectory, allowPlaceholderImages);
         return BuildReport(session.Id, issues);
     }
 
@@ -130,16 +135,23 @@ public sealed class LintHandler(
     }
 
     private async Task LintSessionAsync(
-        StudySession session, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        StudySession session,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool checkAssetDirectory = true,
+        bool allowPlaceholderImages = false)
     {
-        CheckAssetDirectory(storageDirectory, session.Id, issues);
+        if (checkAssetDirectory)
+            CheckAssetDirectory(storageDirectory, session.Id, issues);
         if (session.Components.Count == 0)
         {
             issues.Add(new LintIssue("Error", "Lint.EmptySession", session.Id, "Session contains 0 components."));
             return;
         }
         foreach (var component in session.Components)
-            await LintComponentAsync(component, storageDirectory, issues, verifiedAssets, ct);
+            await LintComponentAsync(component, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
 
         await LintSessionNativeLinksAsync(session, issues, ct);
     }
@@ -249,7 +261,12 @@ public sealed class LintHandler(
             string.Equals($"c{a.Index}", target, StringComparison.OrdinalIgnoreCase));
 
     private async Task LintComponentAsync(
-        SessionComponent component, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        SessionComponent component,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         if (component.Kind == ComponentKind.Article)
         {
@@ -259,16 +276,16 @@ public sealed class LintHandler(
                 return;
             }
             foreach (var block in component.ArticleBlocks)
-                await LintArticleBlockAsync(block, storageDirectory, issues, verifiedAssets, ct);
+                await LintArticleBlockAsync(block, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
             foreach (var lc in component.LinkCards)
             {
                 if (!string.IsNullOrWhiteSpace(lc.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, $"{component.Id}:link:{lc.Id}", issues, verifiedAssets, ct);
+                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, $"{component.Id}:link:{lc.Id}", issues, verifiedAssets, ct, allowPlaceholderImages);
             }
         }
         else if (component.Quiz is not null)
         {
-            await LintQuizAsync(component.Quiz, storageDirectory, issues, verifiedAssets, ct);
+            await LintQuizAsync(component.Quiz, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
         }
         else if (component.Kind == ComponentKind.Quiz)
         {
@@ -277,7 +294,12 @@ public sealed class LintHandler(
     }
 
     private Task LintArticleBlockAsync(
-        ArticleBlock block, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        ArticleBlock block,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         if (block.Kind == ArticleBlockKind.Text)
         {
@@ -298,18 +320,23 @@ public sealed class LintHandler(
         }
         if (block.Kind == ArticleBlockKind.DiagramExplore)
         {
-            return LintDiagramExploreBlockAsync(block, storageDirectory, issues, verifiedAssets, ct);
+            return LintDiagramExploreBlockAsync(block, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
         }
         if (block.Kind == ArticleBlockKind.Reveal)
         {
             LintRevealBlock(block, issues);
             return Task.CompletedTask;
         }
-        return CheckImageAssetAsync(storageDirectory, block.ImagePath, block.Id, issues, verifiedAssets, ct);
+        return CheckImageAssetAsync(storageDirectory, block.ImagePath, block.Id, issues, verifiedAssets, ct, allowPlaceholderImages);
     }
 
     private async Task LintDiagramExploreBlockAsync(
-        ArticleBlock block, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        ArticleBlock block,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var p) || p is null)
         {
@@ -317,7 +344,7 @@ public sealed class LintHandler(
             return;
         }
         var imgPath = !string.IsNullOrWhiteSpace(p.ImagePath) ? p.ImagePath : block.ImagePath;
-        await CheckImageAssetAsync(storageDirectory, imgPath, $"{block.Id}:image", issues, verifiedAssets, ct);
+        await CheckImageAssetAsync(storageDirectory, imgPath, $"{block.Id}:image", issues, verifiedAssets, ct, allowPlaceholderImages);
         if (p.Hotspots is null || p.Hotspots.Count == 0)
         {
             issues.Add(new LintIssue("Error", "Lint.EmptyDiagramHotspots", block.Id, "Diagram Explorer block must define at least 1 annotated hotspot."));
@@ -415,7 +442,12 @@ public sealed class LintHandler(
     }
 
     private async Task LintQuizAsync(
-        Quiz quiz, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        Quiz quiz,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         if (quiz.Questions.Count == 0)
         {
@@ -433,19 +465,24 @@ public sealed class LintHandler(
                     question.Id,
                     $"Quiz '{quiz.Id}' has type '{quiz.Type.ToString().ToLowerInvariant()}' and cannot contain '{Question.ToWireString(question.Type)}' question."));
             }
-            await LintQuestionAsync(question, storageDirectory, issues, verifiedAssets, ct);
+            await LintQuestionAsync(question, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
         }
     }
 
     private async Task LintQuestionAsync(
-        Question question, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        Question question,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         if (question is McqQuestion mcq)
         {
             if (string.IsNullOrWhiteSpace(mcq.Text))
                 issues.Add(new LintIssue("Error", "Lint.EmptyQuestionPrompt", mcq.Id, "MCQ prompt text is missing."));
             if (!string.IsNullOrWhiteSpace(mcq.ImagePath))
-                await CheckImageAssetAsync(storageDirectory, mcq.ImagePath, $"{mcq.Id}:prompt", issues, verifiedAssets, ct);
+                await CheckImageAssetAsync(storageDirectory, mcq.ImagePath, $"{mcq.Id}:prompt", issues, verifiedAssets, ct, allowPlaceholderImages);
             if (mcq.Options.Count < 2)
                 issues.Add(new LintIssue("Error", "Lint.InsufficientOptions", mcq.Id, $"MCQ has {mcq.Options.Count} populated option(s); at least 2 are required."));
             if (mcq.Options.Count < mcq.MaxOptions)
@@ -462,7 +499,7 @@ public sealed class LintHandler(
                 if (string.IsNullOrWhiteSpace(opt.Text) && string.IsNullOrWhiteSpace(opt.ImagePath))
                     issues.Add(new LintIssue("Error", "Lint.EmptyOption", mcq.Id, $"Option {opt.Index} has neither text nor image."));
                 if (!string.IsNullOrWhiteSpace(opt.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, opt.ImagePath, $"{mcq.Id}:option-{opt.Index}", issues, verifiedAssets, ct);
+                    await CheckImageAssetAsync(storageDirectory, opt.ImagePath, $"{mcq.Id}:option-{opt.Index}", issues, verifiedAssets, ct, allowPlaceholderImages);
             }
         }
         else if (question is FlashcardQuestion card)
@@ -472,13 +509,13 @@ public sealed class LintHandler(
             if (string.IsNullOrWhiteSpace(card.Back.Text) && string.IsNullOrWhiteSpace(card.Back.ImagePath))
                 issues.Add(new LintIssue("Error", "Lint.EmptyFlashcardSide", card.Id, "Flashcard Back has neither text nor image."));
             if (!string.IsNullOrWhiteSpace(card.Front.ImagePath))
-                await CheckImageAssetAsync(storageDirectory, card.Front.ImagePath, $"{card.Id}:front", issues, verifiedAssets, ct);
+                await CheckImageAssetAsync(storageDirectory, card.Front.ImagePath, $"{card.Id}:front", issues, verifiedAssets, ct, allowPlaceholderImages);
             if (!string.IsNullOrWhiteSpace(card.Back.ImagePath))
-                await CheckImageAssetAsync(storageDirectory, card.Back.ImagePath, $"{card.Id}:back", issues, verifiedAssets, ct);
+                await CheckImageAssetAsync(storageDirectory, card.Back.ImagePath, $"{card.Id}:back", issues, verifiedAssets, ct, allowPlaceholderImages);
         }
         else if (question is PayloadQuestion pq)
         {
-            await LintPayloadQuestionAsync(pq, storageDirectory, issues, verifiedAssets, ct);
+            await LintPayloadQuestionAsync(pq, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
         }
     }
 
@@ -495,7 +532,12 @@ public sealed class LintHandler(
     }
 
     private async Task LintPayloadQuestionAsync(
-        PayloadQuestion pq, string storageDirectory, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        PayloadQuestion pq,
+        string storageDirectory,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         switch (pq.Type)
         {
@@ -579,7 +621,7 @@ public sealed class LintHandler(
                 if (!p.NoError && errorCount == 0)
                     issues.Add(new LintIssue("Error", "Lint.SpotErrorMissingFault", pq.Id, "Spot-the-error question has no error span marked with '[~~wrong~~ -> right]' and 'noError' is false."));
                 if (!string.IsNullOrWhiteSpace(p.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct);
+                    await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct, allowPlaceholderImages);
                 break;
             }
             case QuestionType.Differentiation:
@@ -685,7 +727,7 @@ public sealed class LintHandler(
             case QuestionType.RelabelImage:
             {
                 if (!TryDeserializePayload<RelabelImagePayload>(pq, "Relabel", issues, out var p)) return;
-                await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct);
+                await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct, allowPlaceholderImages);
                 if (!Phase2PayloadRules.IsValidRelabelMode(p.Mode))
                     issues.Add(new LintIssue("Error", "Lint.InvalidRelabelMode", pq.Id, $"Invalid relabel mode '{p.Mode}'. Supported modes: 'reveal', 'bank', 'recall'."));
                 if (!Phase2PayloadRules.IsValidRelabelStyle(p.Style))
@@ -814,7 +856,7 @@ public sealed class LintHandler(
                 if (!Phase3PayloadRules.IsValidToleranceMode(p.ToleranceMode))
                     issues.Add(new LintIssue("Error", "Lint.InvalidQuestionPayload", pq.Id, $"Invalid toleranceMode '{p.ToleranceMode}'. Use 'absolute' or 'percent'."));
                 if (!string.IsNullOrWhiteSpace(p.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct);
+                    await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct, allowPlaceholderImages);
                 break;
             }
             case QuestionType.CaseGroup:
@@ -823,7 +865,7 @@ public sealed class LintHandler(
                 if (string.IsNullOrWhiteSpace(p.Stem))
                     issues.Add(new LintIssue("Error", "Lint.EmptyCaseStem", pq.Id, "Case question vignette stem cannot be empty."));
                 if (!string.IsNullOrWhiteSpace(p.ImagePath))
-                    await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct);
+                    await CheckImageAssetAsync(storageDirectory, p.ImagePath, $"{pq.Id}:image", issues, verifiedAssets, ct, allowPlaceholderImages);
                 if (p.Questions is null || p.Questions.Count < 2)
                     issues.Add(new LintIssue("Error", "Lint.InsufficientCaseQuestions", pq.Id, $"Case question has {p.Questions?.Count ?? 0} sub-question(s); at least 2 are required."));
                 else if (p.Questions.Count > Phase3PayloadRules.MaxCaseQuestions)
@@ -850,7 +892,7 @@ public sealed class LintHandler(
 
                         var subId = $"{pq.Id}:sub-{sub.Index}";
                         var rehydrated = sub.RehydrateToDomainQuestion(subType, subId, pq.ContainerId);
-                        await LintQuestionAsync(rehydrated, storageDirectory, issues, verifiedAssets, ct);
+                        await LintQuestionAsync(rehydrated, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
                     }
                 }
                 break;
@@ -862,13 +904,21 @@ public sealed class LintHandler(
     }
 
     private async Task CheckImageAssetAsync(
-        string storageDirectory, string? relativeAssetPath, string targetId, List<LintIssue> issues, Dictionary<string, Result> verifiedAssets, CancellationToken ct)
+        string storageDirectory,
+        string? relativeAssetPath,
+        string targetId,
+        List<LintIssue> issues,
+        Dictionary<string, Result> verifiedAssets,
+        CancellationToken ct,
+        bool allowPlaceholderImages = false)
     {
         if (string.IsNullOrWhiteSpace(relativeAssetPath))
         {
             issues.Add(new LintIssue("Error", "Lint.BrokenImageFile", targetId, "Image path is empty."));
             return;
         }
+        if (allowPlaceholderImages && Meloberry.Domain.Scaffolding.MarkdownSmartWrapper.IsPlaceholderAssetPath(relativeAssetPath))
+            return;
         var cacheKey = $"{storageDirectory}\0{relativeAssetPath.Trim()}";
         if (!verifiedAssets.TryGetValue(cacheKey, out var verifyRes))
         {

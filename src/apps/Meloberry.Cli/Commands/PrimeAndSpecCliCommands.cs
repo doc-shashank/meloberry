@@ -171,6 +171,7 @@ public sealed class SpecCliCommand : CliCommand
                 }
             }
 
+            sb.AppendLine("SDK vocabulary mapping: JSON 'ref' -> SDK 'id=' | JSON 'imagePath' -> SDK 'image=' | JSON 'hotspots' -> SDK 'boxes=' | rect=[x,y,w,h] uses normalized 0..1 image fractions.");
             sb.AppendLine("Exhaustive reference (subtypes, enums, good/bad practices): ./docs/python-sdk.md, ./docs/article-blocks.md, ./docs/quiz-questions.md");
             return sb.ToString().TrimEnd();
         }

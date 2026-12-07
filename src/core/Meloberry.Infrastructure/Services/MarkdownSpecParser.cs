@@ -2049,7 +2049,12 @@ internal static partial class MarkdownSpecParser
                 return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]' or x/y/w/h coordinates.", ErrorType.Validation, Path: $"markdown:{openLine}");
             var candidate = new RelabelBox(boxes.Count + 1, curLabel.Trim(), curAliases ?? [], curX.Value, curY.Value, curW.Value, curH.Value);
             if (!Phase2PayloadRules.ValidateRelabelBox(candidate))
-                return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds normalized coordinates.", ErrorType.Validation, Path: $"markdown:{openLine}");
+                return new Error(
+                    "Markdown.InvalidRelabel",
+                    $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds normalized coordinates [{curX.Value}, {curY.Value}, {curW.Value}, {curH.Value}]. Expected normalized 0..1 image fractions with 0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1.",
+                    ErrorType.Validation,
+                    Path: $"markdown:{openLine}",
+                    Hint: "Use normalized 0.0–1.0 image fractions (not pixel coordinates): rect: [x, y, w, h] where x+w <= 1 and y+h <= 1.");
             boxes.Add(candidate);
             hasCurBox = false; inBoxAliases = false; curLabel = null; curAliases = null;
             curX = curY = curW = curH = null;
@@ -2348,7 +2353,12 @@ internal static partial class MarkdownSpecParser
             if (!curX.HasValue || !curY.HasValue || !curW.HasValue || !curH.HasValue)
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x,y,w,h]' or x/y/w/h.", ErrorType.Validation, Path: $"markdown:{openLine}");
             if (!Phase3PayloadRules.HasValidHotspotBounds(curX.Value, curY.Value, curW.Value, curH.Value))
-                return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds coordinates.", ErrorType.Validation, Path: $"markdown:{openLine}");
+                return new Error(
+                    "Markdown.InvalidDiagramExplore",
+                    $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds coordinates [{curX.Value}, {curY.Value}, {curW.Value}, {curH.Value}]. Expected normalized 0..1 image fractions with 0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1.",
+                    ErrorType.Validation,
+                    Path: $"markdown:{openLine}",
+                    Hint: "Use normalized 0.0–1.0 image fractions (not pixel coordinates): rect: [x, y, w, h] where x+w <= 1 and y+h <= 1.");
             hotspots.Add(new DiagramHotspot(hotspots.Count, curLabel.Trim(), curNote.Trim(), curX.Value, curY.Value, curW.Value, curH.Value));
             hasCur = false; curLabel = null; curNote = null; curX = curY = curW = curH = null;
             return Result.Success();

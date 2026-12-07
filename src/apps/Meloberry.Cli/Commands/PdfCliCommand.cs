@@ -10,12 +10,12 @@ public sealed class PdfCliCommand : CliCommand
     private const string UsageText = "pdf <status|install|index|extract|masks> [args...] [--workspace dir] [--json]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "skip-model", "include-caption", "obfuscate-labels", "emit-relabel-yaml", "no-signal"
+        "skip-model", "include-caption", "obfuscate-labels", "emit-relabel-yaml", "emit-boxes-yaml", "no-signal"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "confidence", "out-subdir", "provider", "format"
+        "workspace", "confidence", "out-subdir", "provider", "format", "for"
     };
 
     public PdfCliCommand()
@@ -35,9 +35,10 @@ public sealed class PdfCliCommand : CliCommand
                 "--format <png|jpg>      Output image format for extract (default: png).",
                 "--provider <directml|cpu>  ONNX execution provider for 'pdf install' (default: directml).",
                 "--skip-model            Skip pretrained YOLO model download during 'pdf install'.",
-                "--include-caption       Include figure caption region when extracting.",
+                "--include-caption       Expand image crop to bake caption text visually into the PNG (omit to keep caption as metadata only).",
                 "--obfuscate-labels      Obfuscate detected text labels on extracted figures.",
-                "--emit-relabel-yaml     Include ready-to-paste 'boxes:' YAML formatted from detected masks.",
+                "--emit-boxes-yaml       Emit ready-to-paste normalized [0..1] 'boxes:' YAML (use --for relabel|diagram-explore; alias: --emit-relabel-yaml).",
+                "--for <spec>            Target format for --emit-boxes-yaml: 'relabel' (default) or 'diagram-explore' (includes 'note:' stubs).",
                 "--no-signal             Suppress .meloberry/events.jsonl assets_updated emission."
             ],
             Examples:
@@ -45,8 +46,8 @@ public sealed class PdfCliCommand : CliCommand
                 "mby pdf status --json",
                 "mby pdf install --provider directml --json",
                 "mby pdf index ./chapter1.pdf --workspace . --json",
-                "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --json",
-                "mby pdf masks fig_abc123 --json"
+                "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --obfuscate-labels --emit-boxes-yaml --json",
+                "mby pdf masks <figureId|docId#figNum> --json"
             ]))
     {
     }
@@ -204,6 +205,27 @@ public sealed class PdfCliCommand : CliCommand
                 return ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var doc = ingestRes.Value;
+            var cleanedFigures = doc.Figures
+                .Select(f =>
+                {
+                    var (cleanCap, capReview) = NormalizeLigaturesAndCheckReview(f.Caption);
+                    var (cleanLbl, lblReview) = NormalizeLigaturesAndCheckReview(f.Label);
+                    return new
+                    {
+                        f.Index,
+                        f.FigureId,
+                        f.FigureNumber,
+                        f.PageNumber,
+                        f.Category,
+                        label = cleanLbl ?? f.Label,
+                        caption = cleanCap,
+                        needsReview = capReview || lblReview
+                    };
+                })
+                .ToList();
+            if (cleanedFigures.Any(f => f.needsReview))
+                warnings.Add("One or more extracted captions/labels contain possible PDF ligature or OCR glitches (flagged with needsReview: true). Proofread before embedding.");
+
             CliCommandHelpers.WriteOutput(
                 context,
                 new
@@ -215,7 +237,7 @@ public sealed class PdfCliCommand : CliCommand
                     doc.FigureCount,
                     doc.ModelName,
                     doc.InferenceEngine,
-                    doc.Figures,
+                    figures = cleanedFigures,
                     warnings
                 },
                 $"Indexed '{doc.Title}' ({doc.DocumentId}): {doc.PageCount} page(s), {doc.FigureCount} figure(s) [{doc.InferenceEngine}].");
@@ -263,39 +285,72 @@ public sealed class PdfCliCommand : CliCommand
                     ConfidenceThreshold: confidence,
                     Source: "cli",
                     EmitSignal: false,
-                    SuppressSignal: context.HasFlag("no-signal")),
+                    SuppressSignal: context.HasFlag("no-signal"),
+                    RetainDatabase: true),
                 context.CancellationToken);
 
             if (!extractRes.IsSuccess)
                 return extractRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            bool emitRelabelYaml = context.HasFlag("emit-relabel-yaml");
+            bool emitBoxesYaml = context.HasFlag("emit-relabel-yaml") || context.HasFlag("emit-boxes-yaml");
+            var targetSpec = (context.GetOptionValue("for") ?? "relabel").Trim().ToLowerInvariant();
+            if (targetSpec is not ("relabel" or "diagram-explore"))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --for '{targetSpec}'. Use 'relabel' or 'diagram-explore'.", context.GlobalOptions.Json);
+
+            bool includeNotes = targetSpec == "diagram-explore";
             var extracted = extractRes.Value;
             var artifacts = extracted.Figures
-                .Select(fig => new
+                .Select(fig =>
                 {
-                    fig.FigureId,
-                    fig.PageNumber,
-                    fig.ImagePath,
-                    fig.MasksPath,
-                    fig.PixelWidth,
-                    fig.PixelHeight,
-                    fig.Caption,
-                    fig.Label,
-                    fig.FigureNumber,
-                    fig.Masks,
-                    relabelYaml = emitRelabelYaml && fig.Masks is { Count: > 0 }
-                        ? FormatRelabelBoxesYaml(fig.Masks)
-                        : null
+                    var (cleanCap, capReview) = NormalizeLigaturesAndCheckReview(fig.Caption);
+                    var (cleanLbl, lblReview) = NormalizeLigaturesAndCheckReview(fig.Label);
+                    var cleanMasks = fig.Masks?
+                        .Select(m =>
+                        {
+                            var (cleanMaskLbl, _) = NormalizeLigaturesAndCheckReview(m.LabelText);
+                            return m with { LabelText = cleanMaskLbl };
+                        })
+                        .ToList();
+                    bool maskReview = fig.Masks?.Any(m => NormalizeLigaturesAndCheckReview(m.LabelText).NeedsReview) == true;
+                    string? relabelYaml = emitBoxesYaml && cleanMasks is { Count: > 0 }
+                        ? FormatBoxesYaml(cleanMasks, includeNoteStubs: false)
+                        : null;
+                    string? diagramExploreYaml = emitBoxesYaml && cleanMasks is { Count: > 0 }
+                        ? FormatBoxesYaml(cleanMasks, includeNoteStubs: true)
+                        : null;
+                    string? boxesYaml = includeNotes ? diagramExploreYaml : relabelYaml;
+
+                    return new
+                    {
+                        fig.FigureId,
+                        fig.PageNumber,
+                        fig.ImagePath,
+                        fig.MasksPath,
+                        fig.PixelWidth,
+                        fig.PixelHeight,
+                        caption = cleanCap,
+                        label = cleanLbl,
+                        fig.FigureNumber,
+                        masks = cleanMasks,
+                        needsReview = capReview || lblReview || maskReview,
+                        relabelYaml,
+                        diagramExploreYaml,
+                        boxesYaml
+                    };
                 })
                 .ToList();
 
+            if (artifacts.Any(a => a.needsReview))
+                warnings.Add("Extracted caption or mask label text may contain PDF ligature/OCR glitches (needsReview: true). Proofread before embedding.");
+            if (emitBoxesYaml && artifacts.Any(a => a.masks is not { Count: > 0 }))
+                warnings.Add("No vector PDF text labels were detected inside one or more extracted figures (likely rasterized bitmap images). Author normalized [0..1] boxes manually using rect: [x, y, w, h].");
+
             var textSummary = $"Extracted {artifacts.Count} figure(s) into '{outSubdir}'.";
-            if (emitRelabelYaml)
+            if (emitBoxesYaml)
             {
                 var yamlBlocks = artifacts
-                    .Where(a => !string.IsNullOrWhiteSpace(a.relabelYaml))
-                    .Select(a => $"# {a.ImagePath}\n{a.relabelYaml}");
+                    .Where(a => !string.IsNullOrWhiteSpace(a.boxesYaml))
+                    .Select(a => $"# {a.ImagePath}\n{a.boxesYaml}");
                 var joinedYaml = string.Join("\n", yamlBlocks);
                 if (!string.IsNullOrWhiteSpace(joinedYaml))
                     textSummary = $"{textSummary}\n\n{joinedYaml}";
@@ -400,7 +455,7 @@ public sealed class PdfCliCommand : CliCommand
             return true;
         }
 
-        private static string FormatRelabelBoxesYaml(IReadOnlyList<NormalizedMaskBoxDto> masks)
+        private static string FormatBoxesYaml(IReadOnlyList<NormalizedMaskBoxDto> masks, bool includeNoteStubs)
         {
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("boxes:");
@@ -411,8 +466,32 @@ public sealed class PdfCliCommand : CliCommand
                 sb.AppendLine(string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
                     $"    rect: [{m.X:0.####}, {m.Y:0.####}, {m.Width:0.####}, {m.Height:0.####}]"));
+                if (includeNoteStubs)
+                    sb.AppendLine($"    note: \"Describe {label}.\"");
             }
             return sb.ToString().TrimEnd();
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex SuspiciousLigatureRegex =
+            new(@"\b[a-z]*f(?:[bcdfghjkmnpqrstvwxz]{2,}|br|c(?:i|e)|w\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static (string? Text, bool NeedsReview) NormalizeLigaturesAndCheckReview(string? raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return (raw, false);
+
+            var normalized = raw
+                .Replace("\uFB00", "ff", StringComparison.Ordinal)
+                .Replace("\uFB01", "fi", StringComparison.Ordinal)
+                .Replace("\uFB02", "fl", StringComparison.Ordinal)
+                .Replace("\uFB03", "ffi", StringComparison.Ordinal)
+                .Replace("\uFB04", "ffl", StringComparison.Ordinal)
+                .Replace("\uFB05", "st", StringComparison.Ordinal)
+                .Replace("\uFB06", "st", StringComparison.Ordinal);
+
+            bool changed = !string.Equals(normalized, raw, StringComparison.Ordinal);
+            bool suspicious = SuspiciousLigatureRegex.IsMatch(normalized);
+            return (normalized, changed || suspicious);
         }
 
         private static string EscapeYamlDoubleQuoted(string raw) =>

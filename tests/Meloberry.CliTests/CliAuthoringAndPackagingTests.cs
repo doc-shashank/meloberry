@@ -131,19 +131,24 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         await File.WriteAllTextAsync(scriptPath, """
             from mby_builder import Session, blank, error
 
-            # Verify client-side validation catches missing assets, box note, and conflicts
+            # Verify client-side validation catches missing assets, box note, pixel coords, 1-sub case, and conflicts
             bad = Session("Bad Validation Check")
             with bad.article("Bad Art", id="Bad Comp!") as ba:
-                ba.diagram_explore("assets/missing.png", boxes=[{"label": "A", "rect": [0.1, 0.1, 0.2, 0.2]}])
+                ba.diagram_explore("assets/missing.png", boxes=[{"label": "A", "rect": [120, 40, 80, 30]}])
             with bad.quiz("Bad Quiz", id="q_bad") as bq:
                 bq.mcq("Prompt", [("A", True), ("B", False)], image="assets/no_such_img.png")
                 bq.relabel("assets/fig1.png", boxes=[{"label": "P", "rect": [0.1, 0.1, 0.2, 0.2]}], include=["P"])
+                bq.case("Single sub-q case").add_mcq("Q?", [("A", True), ("B", False)])
+                fb_auto = bq.fill_blank(f"Auto ID uses hyphen: {blank('ok')}.")
+                assert fb_auto == "fill-blank_1", fb_auto
             bad_errs = bad.validate()
             assert any("Component id" in e for e in bad_errs), bad_errs
             assert any("requires a non-empty 'note'" in e for e in bad_errs), bad_errs
+            assert any("normalized 0..1" in e for e in bad_errs), bad_errs
             assert any("assets/missing.png" in e for e in bad_errs), bad_errs
             assert any("assets/no_such_img.png" in e for e in bad_errs), bad_errs
             assert any("'include' can only be used with 'masks'" in e for e in bad_errs), bad_errs
+            assert any("at least 2 sub-questions" in e for e in bad_errs), bad_errs
 
             s = Session("All 19 Specs Smoke", description="End-to-end Python SDK verification")
 
@@ -169,10 +174,11 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 q.mechanism(["Step 1", "Step 2", "Step 3"], distractors=["Decoy"], id="q_mech")
                 q.relabel("assets/fig1.png", boxes=[{"label": "Part A", "rect": [0.1, 0.1, 0.2, 0.2]}], prompt="Label:", mode="bank", style="blur", id="q_rel")
                 cb = q.case("A 40-year-old patient presents...", title="Case 1", id="q_case") \
-                    .add_mcq("Likely diagnosis?", [("Dx A", True), ("Dx B", False)])
+                    .add_mcq("Likely diagnosis?", [("Dx A", True), ("Dx B", False)]) \
+                    .add_numeric("Expected value?", answer=100, tolerance="5%", unit="mg/dL")
                 # Validate once, then append another sub-question to ensure CaseBuilder stays mutable
                 assert s.validate() == []
-                cb.add_numeric("Expected value?", answer=100, tolerance="5%", unit="mg/dL")
+                cb.add_fill_blank(f"Key marker: {blank('troponin')}.")
                 q.classify({"Group A": ["Item 1"], "Group B": ["Item 2"]}, id="q_cls")
                 q.match([("Term 1", "Def 1"), ("Term 2", "Def 2")], distractors=["Extra"], id="q_match")
                 q.numeric("Compute 2+2:", answer=4, tolerance="0", unit="units", id="q_num")
