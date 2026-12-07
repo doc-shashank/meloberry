@@ -13,25 +13,16 @@ public static class CliServiceRegistration
 {
     internal static readonly CliCommand[] RegisteredCommands =
     [
-        new ApplyCliCommand(),
-        new ScaffoldCliCommand(),
-        new PatchCliCommand(),
-        new CloneCliCommand(),
-        new AssetCliCommand(),
-        new BatchCliCommand(),
-        new RmCliCommand(),
+        new PrimeCliCommand(),
+        new SpecCliCommand(),
+        new PresetCliCommand(),
+        new PdfCliCommand(),
+        new DraftCliCommand(),
+        new CheckCliCommand(),
         new BuildCliCommand(),
         new PkgCliCommand(),
         new LayoutCliCommand(),
         new AnalyzeCliCommand(),
-        new PrimeCliCommand(),
-        new SpecCliCommand(),
-        new DraftCliCommand(),
-        new PresetCliCommand(),
-        new PdfCliCommand(),
-        new GetCliCommand(),
-        new LsCliCommand(),
-        new CheckCliCommand(),
         new VersionCliCommand()
     ];
 

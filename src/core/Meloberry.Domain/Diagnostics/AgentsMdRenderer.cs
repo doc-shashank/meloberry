@@ -51,15 +51,13 @@ public static class AgentsMdRenderer
         var sb = new StringBuilder();
         sb.AppendLine("# AGENTS.md — Meloberry Workspace Contract");
         sb.AppendLine();
-        sb.AppendLine($"Generated natively by **{input.ExecutableName} v{input.Version}**. Use the exact command prefix and live topic schemas below directly without wasting turns on exploratory `prime` or `spec` calls.");
+        sb.AppendLine($"Generated natively by **{input.ExecutableName} v{input.Version}**. Read the exported specification docs in `./docs/` and author study sessions using `./mby_builder.py` -> `./session.yaml`.");
         sb.AppendLine();
-
-        var isJsonMode = string.Equals(NormalizeAuthoringFormat(input.AuthoringFormat), "json", StringComparison.OrdinalIgnoreCase);
 
         AppendToolsetSection(sb, input, cmd);
         AppendContractSection(sb, cmd);
         AppendWorkflowSection(sb, input, cmd);
-        AppendSchemasSection(sb, input.SelectedSchemas, cmd, isJsonMode);
+        AppendDocsIndexSection(sb, cmd);
 
         if (input.ExtraSections is { Count: > 0 })
         {
@@ -82,157 +80,52 @@ public static class AgentsMdRenderer
             sb.AppendLine($"- **Workspace Root**: `{input.WorkspacePath}`");
         }
 
-        sb.AppendLine($"- **CLI Command**: `{cmd}`");
-        sb.AppendLine($"- **Included Topics**: {(input.SelectedSchemas.Count > 0 ? string.Join(", ", input.SelectedSchemas.Select(s => $"`{s.Topic}`")) : "_none_")}");
+        sb.AppendLine($"- **CLI Command**: `{cmd}` (11-verb streamlined CLI; always pass `--json` or set `MBY_AGENT=1`)");
+        sb.AppendLine($"- **Python Builder SDK**: `./{WorkspaceDocsRenderer.BuilderSdkFileName}` (zero-dependency Python 3.10+ SDK)");
+        sb.AppendLine($"- **Reference Docs**: `./{WorkspaceDocsRenderer.IndexDocPath}`, `./{WorkspaceDocsRenderer.PythonSdkDocPath}`, `./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`, `./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`");
         sb.AppendLine();
     }
 
     private static void AppendContractSection(StringBuilder sb, string cmd)
     {
-        sb.AppendLine("## 2. Execution Contract & Lint Invariants");
+        sb.AppendLine("## 2. Execution Contract & Authoring Rules");
         sb.AppendLine();
-        sb.AppendLine("- **Always enable JSON output**: set `MBY_AGENT=1` or pass `--json` (`{\"success\":true,\"data\":...}`).");
         sb.AppendLine("- **Exit Codes**: `0` Ok, `1` IO/Error, `2` Lint/Validation, `3` NotFound, `4` Conflict, `5` Unauthorized.");
-        sb.AppendLine("- **Pipe via `stdin` (`-`)** for `apply`, `patch`, `build`, `batch`, and `analyze --ingest -`.");
-        sb.AppendLine("- **Addressing**: `<wsId>`, `<wsId>#c<n>`, `#c<n>.b<m>`, `#c<n>.q<m>`, `<setId>#q<m>`, `#<ref>` (`^[a-z0-9][a-z0-9_-]{0,31}$`).");
-        sb.AppendLine("- **Strict Schemas**: camelCase keys only (`disallowUnmappedProperties`); unknown keys fail with exit `2`. Every `imagePath` must be workspace-relative and pass magic-byte verification (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`).");
-        sb.AppendLine($"- **Media & Reorganization**: stage images with `{cmd} asset add <wsId|dir> <file> --json`, reorder/move with `{cmd} patch <addr> --to <target> [--at <idx>] --order <ids>`, duplicate with `{cmd} clone <addr> --json`.");
-        sb.AppendLine("- **Lint Invariants**: sessions need >=1 component; articles >=1 non-empty block; `table` column widths & 1-based `hideableCols` must align; MCQs need 2..26 options & >=1 `isCorrect`; flashcards need non-empty front/back text or image; `spot-error` needs >=2 `[span]` tokens.");
-        sb.AppendLine("- **Markdown Fence & Sub-Section Grammar**:");
-        sb.AppendLine("  - Outer directives use `:::<topic>{attrs}` ... `:::`.");
-        sb.AppendLine("  - Sub-sections (`:::explanation`, `:::front`, `:::back`, `:::footnote`, `:::layout`) are **inline dividers**, NOT separate fenced blocks — close the entire parent directive **once** with a single `:::`.");
-        sb.AppendLine("  - Inside `:::mcq`, **never** use `> Explanation:` (use `:::explanation`).");
-        sb.AppendLine("  - Inside `:::case`, use 4-colon nested blocks (`::::mcq` ... `::::`).");
+        sb.AppendLine("- **Strict Topic Scope**:");
+        sb.AppendLine("  - **Article blocks (7)**: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`.");
+        sb.AppendLine("  - **Quiz questions (12)**: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric`.");
+        sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) provide structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
+        sb.AppendLine("- **PDF Ligature & OCR Proofreading**: PDF-extracted captions and mask labels may contain font-ligature or OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`). Always proofread and clean extracted text before embedding.");
+        sb.AppendLine("- **Assets**: All `image` / `masks` paths must be workspace-relative (`assets/...`) and pass magic-byte verification (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`).");
         sb.AppendLine("- **Never block on servers**: pass `--no-wait` on `build --preview` or `layout edit`.");
         sb.AppendLine();
     }
 
     private static void AppendWorkflowSection(StringBuilder sb, AgentsMdRenderInput input, string cmd)
     {
-        sb.AppendLine("## 3. Target Container & Build Flow");
+        sb.AppendLine("## 3. Canonical Authoring & Sync Workflow");
         sb.AppendLine();
         sb.AppendLine($"- **Target Container**: {FormatContainerLabel()}");
-        sb.AppendLine($"- **Authoring Format**: {FormatAuthoringLabel(input.AuthoringFormat)}");
-
-        var sourceTarget = NormalizeAuthoringFormat(input.AuthoringFormat) switch
-        {
-            "singleMarkdown" => "./study.md",
-            "json" => "./spec.json",
-            _ => "./study_src/"
-        };
-
-        sb.AppendLine($"- **One-Shot Compile & Verify**: `{cmd} build {sourceTarget} -o ./dist_web --verify --all-themes --sync-draft --json`");
-        sb.AppendLine($"- **One-Shot Draft Batch & Finalize**: `{cmd} draft batch ./draft-plan.json --json` -> `{cmd} check --readiness --json` -> `{cmd} draft finalize --all-themes --verify --json`");
-        sb.AppendLine($"- **Persistent Workspace & Sync Flow**: `{cmd} apply {sourceTarget} --sync-draft --json` -> `{cmd} draft sync {sourceTarget} --json` -> `{cmd} pkg export <wsId> android ./out.mbypkg --json`");
+        sb.AppendLine($"- **Refresh Docs / SDK (if missing)**: `{cmd} prime --workspace . --json`");
+        sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
+        sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.yaml --dry-run --workspace . --json`");
+        sb.AppendLine($"- **Apply & Live Studio Sync**: `{cmd} draft sync ./session.yaml --workspace . --json`");
+        sb.AppendLine($"- **Readiness & Finalize**: `{cmd} check --readiness --workspace . --json` -> `{cmd} draft finalize --workspace . --all-themes --verify --json`");
         sb.AppendLine($"- **Headless QA**: `{cmd} analyze ./dist_web --headless --json`");
         sb.AppendLine();
     }
 
-    private static void AppendSchemasSection(
-        StringBuilder sb,
-        IReadOnlyList<AgentsMdTopicSchema> schemas,
-        string cmd,
-        bool isJsonMode)
+    private static void AppendDocsIndexSection(StringBuilder sb, string cmd)
     {
-        sb.AppendLine("## 4. Targeted Live Schemas");
+        sb.AppendLine("## 4. Exported Specification Documentation");
         sb.AppendLine();
-
-        if (schemas.Count == 0)
-        {
-            sb.AppendLine($"_No schemas selected. Run `{cmd} spec <topic> --templates --json` to inspect available topics._");
-            sb.AppendLine();
-            return;
-        }
-
-        if (!isJsonMode)
-        {
-            sb.AppendLine($"_Markdown authoring mode: showing finalizable fenced Markdown templates. Run `{cmd} spec <topic> --json` for raw JSON schemas._");
-            sb.AppendLine();
-        }
-
-        foreach (var spec in schemas)
-        {
-            var titleSuffix = !string.IsNullOrWhiteSpace(spec.DisplayName) &&
-                              !string.Equals(spec.DisplayName, spec.Topic, StringComparison.OrdinalIgnoreCase)
-                ? $" — {spec.DisplayName}"
-                : string.Empty;
-            sb.AppendLine($"### `{spec.Topic}`{titleSuffix} ({spec.Category})");
-            if (!string.IsNullOrWhiteSpace(spec.Summary))
-            {
-                sb.AppendLine($"{spec.Summary}  ");
-            }
-
-            if (isJsonMode && !string.IsNullOrWhiteSpace(spec.Command))
-            {
-                sb.AppendLine($"Command: `{spec.Command}`");
-            }
-
-            if (!string.IsNullOrWhiteSpace(spec.MarkdownHint))
-            {
-                sb.AppendLine($"Hint: {spec.MarkdownHint}");
-            }
-
-            if ((isJsonMode || string.IsNullOrWhiteSpace(spec.MarkdownStarter)) && !string.IsNullOrWhiteSpace(spec.CompactSignature))
-            {
-                var sigFence = TokenEstimator.MakeCodeFence(spec.CompactSignature);
-                sb.AppendLine($"{sigFence}text");
-                sb.AppendLine(spec.CompactSignature.Trim());
-                sb.AppendLine(sigFence);
-            }
-
-            if (!string.IsNullOrWhiteSpace(spec.MarkdownStarter))
-            {
-                var mdFence = TokenEstimator.MakeCodeFence(spec.MarkdownStarter);
-                sb.AppendLine($"{mdFence}markdown");
-                sb.AppendLine(spec.MarkdownStarter.Trim());
-                sb.AppendLine(mdFence);
-            }
-
-            if (isJsonMode && spec.Fields.Count > 0)
-            {
-                sb.AppendLine("Fields:");
-                foreach (var field in spec.Fields)
-                {
-                    var reqTag = field.Required ? "required" : "optional";
-                    var constraints = new List<string>();
-                    if (field.AllowedValues is { Count: > 0 })
-                    {
-                        constraints.Add("values: " + string.Join("|", field.AllowedValues));
-                    }
-
-                    if (field.MinValue.HasValue || field.MaxValue.HasValue)
-                    {
-                        constraints.Add($"range: {field.MinValue?.ToString() ?? ""}..{field.MaxValue?.ToString() ?? ""}");
-                    }
-
-                    if (field.MaxLength.HasValue)
-                    {
-                        constraints.Add($"maxLen: {field.MaxLength.Value}");
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(field.Pattern))
-                    {
-                        constraints.Add($"pattern: `{field.Pattern}`");
-                    }
-
-                    var constraintText = constraints.Count > 0 ? $" ({string.Join(", ", constraints)})" : "";
-                    sb.AppendLine($"- `{field.Name}` (`{field.Type}`, {reqTag}){constraintText}: {field.Description}");
-                }
-            }
-
-            if (isJsonMode && !string.IsNullOrWhiteSpace(spec.ExampleJson))
-            {
-                var exFence = TokenEstimator.MakeCodeFence(spec.ExampleJson);
-                sb.AppendLine("<details><summary>Example JSON</summary>");
-                sb.AppendLine();
-                sb.AppendLine($"{exFence}json");
-                sb.AppendLine(spec.ExampleJson.Trim());
-                sb.AppendLine(exFence);
-                sb.AppendLine("</details>");
-            }
-
-            sb.AppendLine();
-        }
+        sb.AppendLine($"Full definitions, subtypes, enums, good practices, and pitfalls are exported into `./docs/`:");
+        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.IndexDocPath}`](./{WorkspaceDocsRenderer.IndexDocPath}) — Scope matrix & workflow overview");
+        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.PythonSdkDocPath}`](./{WorkspaceDocsRenderer.PythonSdkDocPath}) — Complete `mby_builder.py` Python SDK API & examples");
+        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`](./{WorkspaceDocsRenderer.ArticleBlocksDocPath}) — Exhaustive reference for all 7 article blocks");
+        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`](./{WorkspaceDocsRenderer.QuizQuestionsDocPath}) — Exhaustive reference for all 12 quiz questions");
+        sb.AppendLine($"- Quick terminal lookup: `{cmd} spec <topic>`");
+        sb.AppendLine();
     }
 
     private static string FormatContainerLabel() =>

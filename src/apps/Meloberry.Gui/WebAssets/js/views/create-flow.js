@@ -10,6 +10,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   let dirInput = "";
   let titleInput = "";
   let descInput = "";
+  let selectedPresetId = "";
+  let presetsCache = null;
+  let presetsLoading = false;
   let buildManually = false;
   let inputsSynced = false;
   let busy = false;
@@ -94,8 +97,37 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     }, direction);
   };
 
+  const buildPresetOptionsHtml = () => `
+    <option value="" ${!selectedPresetId ? "selected" : ""}>Blank / Custom (let agent design structure)</option>
+    ${(presetsCache || []).map((p) => `<option value="${esc(p.id)}" ${selectedPresetId === p.id ? "selected" : ""}>${esc(p.name)}${p.isBuiltIn ? "" : " (Custom)"} — ${esc(p.description || "")}</option>`).join("")}
+  `;
+
+  const ensurePresetsLoaded = (host) => {
+    if (presetsCache !== null || presetsLoading) return;
+    presetsLoading = true;
+    rpc.call("preset.list", {})
+      .then((res) => {
+        presetsCache = Array.isArray(res?.presets) ? res.presets : [];
+      })
+      .catch(() => {
+        presetsCache = [];
+      })
+      .finally(() => {
+        presetsLoading = false;
+        if (active && stage === "setup" && host) {
+          const selectEl = host.querySelector("#setup-preset");
+          if (selectEl) {
+            selectEl.innerHTML = buildPresetOptionsHtml();
+          } else {
+            renderSetup(host);
+          }
+        }
+      });
+  };
+
   const renderSetup = (host) => {
     if (!inputsSynced) syncInputsFromState();
+    ensurePresetsLoaded(host);
     const tc = appState.toolchain || {};
     const cliReady = !tc.checked || tc.cliInstalled;
     if (!cliReady) buildManually = true;
@@ -145,6 +177,14 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               <input class="input" type="text" id="setup-desc" value="${esc(descInput)}" placeholder="Short study overview" />
             </label>
           </div>
+          <div class="mt-8">
+            <label class="field">
+              <span>Starter Preset (optional)</span>
+              <select class="input" id="setup-preset">
+                ${buildPresetOptionsHtml()}
+              </select>
+            </label>
+          </div>
 
           ${toolchainBanner}
 
@@ -169,6 +209,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     });
     host.querySelector("#setup-desc")?.addEventListener("input", (e) => {
       descInput = e.target.value;
+    });
+    host.querySelector("#setup-preset")?.addEventListener("change", (e) => {
+      selectedPresetId = e.target.value;
     });
     host.querySelector("#setup-build-manually")?.addEventListener("change", (e) => {
       buildManually = e.target.checked;
@@ -224,6 +267,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
             titleInput = nextDraft?.title || "";
             descInput = nextDraft?.description || "";
+            selectedPresetId = "";
             inputsSynced = true;
             setState({
               activeWorkspaceDir: nextDir,
@@ -270,12 +314,14 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           title: titleInput,
           description: descInput,
           ensureDefaultComponent: false,
-          agenticMode: !buildManually
+          agenticMode: !buildManually,
+          presetId: selectedPresetId || null
         });
 
         dirInput = res.workspacePath || dir;
         titleInput = res.draft?.title || "";
         descInput = res.draft?.description || "";
+        selectedPresetId = "";
         inputsSynced = true;
         recordRecentWorkspace(res.workspacePath);
         setState({

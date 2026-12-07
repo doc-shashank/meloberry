@@ -81,7 +81,7 @@ Each line is a self-contained JSON object appended atomically:
 
 | `event` | Key Fields | Emitted By |
 | :--- | :--- | :--- |
-| `draft_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `op`, `summary`, `targetComponentId?`, `targetSpecId?`, `changedIds?` | `mby draft *`, `mby preset apply`, `mby apply --sync-draft`, `mby build --sync-draft` |
+| `draft_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `op`, `summary`, `targetComponentId?`, `targetSpecId?`, `changedIds?` | `mby draft *`, `mby preset apply`, `mby build --sync-draft` |
 | `webapp_built` | `version`, `id`, `timestamp`, `source`, `producer`, `workspaceId`, `webOutputPath`, `title` | `mby build`, `mby draft finalize` |
 | `assets_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `changedAssets` | `mby pdf extract`, GUI `melomg.pdf.extract` |
 
@@ -107,7 +107,8 @@ A `.mbypkg` file is a ZIP archive containing:
 | `Cli.EmptyStdin` | `2` | `-` passed for stdin but stream was empty |
 | `Json.FileNotFound` / `Json.ParseError` | `3` / `2` | Missing JSON file or malformed JSON |
 | `Draft.WorkspaceNotFound` / `Draft.NotFound` | `3` | Workspace or `.meloberry/draft.json` missing |
-| `Lint.Failed` | `2` | Mandatory lint gate failed on `check`, `build`, `apply --build/--export`, or `pkg export` |
+| `Lint.Failed` | `2` | Mandatory lint gate failed on `check`, `build`, `draft finalize`, or `pkg export` |
+| `Manifest.*` | `2` / `3` | Declarative `session.yaml` manifest syntax, unknown key, duplicate ID, conflicting content, or missing file |
 | `Address.NotFound` / `Address.DuplicateRef` | `3` / `4` | Unresolved `#path`/`#ref` or duplicate `ref` slug |
 | `Layout.InvalidTargetType` / `Layout.UnknownProperty` / `Layout.OutOfBounds` / `Layout.GlobalPropertyOnEntity` | `2` | Unknown layout target, invalid/global property, or out-of-bounds value |
 | `Package.TargetExists` | `4` | Export/import target already exists |

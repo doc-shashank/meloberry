@@ -63,7 +63,8 @@ public sealed class WorkflowRpcController(
                     Source: "gui",
                     WriteAgentsMd: agenticMode,
                     IncludeMelomgGuidance: melomgInstalled,
-                    MelomgRuntimeReady: melomgRuntimeReady);
+                    MelomgRuntimeReady: melomgRuntimeReady,
+                    PresetId: RpcParams.GetString(parameters, "presetId"));
 
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
@@ -75,6 +76,7 @@ public sealed class WorkflowRpcController(
                     workspacePath = res.Value.WorkspacePath,
                     draft = res.Value.Draft,
                     agentsMdPath = res.Value.AgentsMdPath,
+                    exportedDocPaths = res.Value.ExportedDocPaths,
                     cliResolved = res.Value.CliResolved,
                     cliPath = res.Value.CliPath,
                     liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),

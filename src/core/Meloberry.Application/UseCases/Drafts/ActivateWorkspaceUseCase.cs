@@ -1,7 +1,10 @@
+using System.Text;
 using Meloberry.Application.Abstractions;
 using Meloberry.Application.UseCases.Diagnostics;
 using Meloberry.Domain.Common;
+using Meloberry.Domain.Diagnostics;
 using Meloberry.Domain.Drafts;
+using Meloberry.Domain.Presets;
 using Meloberry.Domain.Scaffolding;
 
 namespace Meloberry.Application.UseCases.Drafts;
@@ -19,14 +22,16 @@ public sealed record ActivateWorkspaceCommand(
     bool WriteAgentsMd = true,
     bool IncludeMelomgGuidance = true,
     bool MelomgRuntimeReady = true,
-    string? SourcePackagePath = null);
+    string? SourcePackagePath = null,
+    string? PresetId = null);
 
 public sealed record ActivateWorkspaceResponse(
     string WorkspacePath,
     WorkspaceDraftSnapshot Draft,
     string? AgentsMdPath,
     bool CliResolved,
-    string? CliPath);
+    string? CliPath,
+    IReadOnlyList<string>? ExportedDocPaths = null);
 
 public sealed class ActivateWorkspaceHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
@@ -34,7 +39,8 @@ public sealed class ActivateWorkspaceHandler(
     GetPrimeGuideHandler primeGuideHandler,
     IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
     IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWorkspaceEventBus? eventBus = null,
+    IPresetRepository? presetRepository = null)
 {
     public const string ControlShimInvocation = "mby";
 
@@ -79,7 +85,44 @@ public sealed class ActivateWorkspaceHandler(
                 return patchRes.Error!;
         }
 
-        if (command.EnsureDefaultComponent && draft.ResolveActiveComponents().Count == 0)
+        if (!string.IsNullOrWhiteSpace(command.PresetId))
+        {
+            var preset = BuiltInPresetsCatalog.FindById(command.PresetId);
+            if (preset is null && presetRepository is not null)
+                preset = await presetRepository.FindCustomByIdAsync(command.PresetId.Trim(), cancellationToken);
+
+            if (preset is null)
+                return PresetErrors.NotFound(command.PresetId.Trim());
+
+            if (draft.ResolveActiveComponents().Count == 0)
+            {
+                IReadOnlyList<BlueprintComponent> presetComponents;
+                if (preset.Components is { Count: > 0 })
+                {
+                    presetComponents = preset.Components.ToList();
+                }
+                else if (preset.Selections is { Count: > 0 })
+                {
+                    presetComponents = BlueprintComponentHelpers.BuildFromLegacySelections(
+                        preset.Container,
+                        string.IsNullOrWhiteSpace(preset.Name) ? draft.Title : preset.Name,
+                        preset.Selections);
+                }
+                else
+                {
+                    presetComponents = [];
+                }
+
+                var updatedSnap = draft.ToSnapshot() with
+                {
+                    Container = preset.Container,
+                    Components = presetComponents,
+                    WorkingDirectory = fullWs
+                };
+                draft = WorkspaceDraft.Rehydrate(updatedSnap, workingDirectoryOverride: fullWs);
+            }
+        }
+        else if (command.EnsureDefaultComponent && draft.ResolveActiveComponents().Count == 0)
         {
             var addRes = draft.AddComponent(BlueprintComponentKind.Article, "Article 1");
             if (!addRes.IsSuccess)
@@ -91,10 +134,25 @@ public sealed class ActivateWorkspaceHandler(
         const string containerWire = "session";
         var agentsMdPath = Path.Combine(fullWs, "AGENTS.md");
         string? writtenAgentsPath = null;
+        IReadOnlyList<string>? exportedDocPaths = null;
         bool agentsExists;
 
         if (command.WriteAgentsMd)
         {
+            // Export full specification docs + mby_builder.py into the active workspace
+            var docFiles = WorkspaceDocsRenderer.RenderAll(ControlShimInvocation);
+            var exportedList = new List<string>(docFiles.Count);
+            foreach (var (relPath, content) in docFiles)
+            {
+                var targetFile = Path.Combine(fullWs, relPath.Replace('/', Path.DirectorySeparatorChar));
+                var parent = Path.GetDirectoryName(targetFile);
+                if (!string.IsNullOrWhiteSpace(parent))
+                    Directory.CreateDirectory(parent);
+                await File.WriteAllTextAsync(targetFile, content, new UTF8Encoding(false), cancellationToken);
+                exportedList.Add(relPath);
+            }
+            exportedDocPaths = exportedList;
+
             var extraSections = new List<string>
             {
                 BuildLiveCliWorkflowSection(ControlShimInvocation, containerWire, command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
@@ -153,7 +211,8 @@ public sealed class ActivateWorkspaceHandler(
             Draft: snapshot,
             AgentsMdPath: writtenAgentsPath,
             CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
-            CliPath: resolvedCli);
+            CliPath: resolvedCli,
+            ExportedDocPaths: exportedDocPaths);
     }
 
     private static string MapAuthoringFormatToWire(DraftAuthoringFormat format) => format switch
@@ -184,10 +243,10 @@ public sealed class ActivateWorkspaceHandler(
 
         - **Primary CLI (`{{cliPrefix}}`)** (container: `{{containerWire}}`, CWD/workspace-scoped):
           - `{{cliPrefix}} draft get --workspace . --json`
-          - `{{cliPrefix}} draft batch ./draft-plan.json --workspace . --json`
+          - `{{cliPrefix}} draft sync ./session.yaml --dry-run --workspace . --json`
+          - `{{cliPrefix}} draft sync ./session.yaml --workspace . --json`
           - `{{cliPrefix}} check --readiness --workspace . --json`
           - `{{cliPrefix}} draft finalize --workspace . --all-themes --verify --json`
-          - `{{cliPrefix}} draft sync ./study_src/ --workspace . --json`
         - **Live Studio Sync**: `{{cliPrefix}} draft` and `{{cliPrefix}} pdf extract` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
         {{pdfLines}}
         """;
@@ -199,7 +258,7 @@ public sealed class ActivateWorkspaceHandler(
 
         - **Source Package**: `{{sourcePackagePath}}`
         - This workspace was unpacked from an existing `.mbypkg` archive into `.meloberry/draft.json` and `./assets/`.
-        - Inspect and edit the draft using `{{cliPrefix}} draft get --workspace . --json` and `{{cliPrefix}} draft batch ./draft-plan.json --workspace . --json`.
+        - Inspect and edit the draft using `{{cliPrefix}} draft get --workspace . --json` and `{{cliPrefix}} draft sync ./session.yaml --workspace . --json` (or `{{cliPrefix}} draft comp` / `{{cliPrefix}} draft spec`).
         - **Re-export & overwrite the original `.mbypkg`**:
           - `{{cliPrefix}} draft finalize --workspace . --export-target mbypkg --package-out "{{sourcePackagePath}}" --include-layout --json`
         - **Export to a new `.mbypkg` + WebApp** (without overwriting the original):

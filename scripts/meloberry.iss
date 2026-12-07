@@ -14,7 +14,7 @@
   #ifdef AppVersion
     #define GuiVersion AppVersion
   #else
-    #define GuiVersion "0.3.0"
+    #define GuiVersion "0.4.0"
   #endif
 #endif
 
@@ -22,7 +22,7 @@
   #ifdef AppVersion
     #define CliVersion AppVersion
   #else
-    #define CliVersion "0.3.0"
+    #define CliVersion "0.4.0"
   #endif
 #endif
 

@@ -242,7 +242,7 @@ function updateChrome() {
   }
 
   const versionEl = $("host-version");
-  if (versionEl) versionEl.textContent = appState.hostVersion || "v0.3.0";
+  if (versionEl) versionEl.textContent = appState.hostVersion || "v0.4.0";
 
   document.body.classList.toggle("borderless", Boolean(appState.borderlessChrome));
   const winControls = $("win-controls");
@@ -1173,7 +1173,7 @@ async function boot() {
 
   setState({
     hostInfo,
-    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.3.0",
+    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.4.0",
     borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
     activeWorkspaceDir: initialWorkspaceDir,
     watchedDirectory: initialWatchedDir,

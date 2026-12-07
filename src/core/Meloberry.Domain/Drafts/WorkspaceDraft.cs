@@ -392,7 +392,8 @@ public sealed class WorkspaceDraft
         string? subtype,
         IReadOnlyList<string>? modes,
         string? notes,
-        BlueprintContentSource? content)
+        BlueprintContentSource? content,
+        string? specId = null)
     {
         var compIdx = FindComponentIndex(componentId);
         if (compIdx < 0) return DraftErrors.ComponentNotFound(componentId);
@@ -400,12 +401,26 @@ public sealed class WorkspaceDraft
         var comp = _components[compIdx];
         var normalizedTopic = (topic ?? string.Empty).Trim().ToLowerInvariant();
         if (!IsValidTopicForKind(normalizedTopic, comp.Kind))
-            return DraftErrors.InvalidTopic(topic ?? string.Empty, comp.Kind);
+            return DraftErrors.InvalidTopic(topic ?? string.Empty, comp.Kind, comp.Id, comp.Title);
 
         if (quantity is < 1 or > 50)
             return DraftErrors.InvalidDraft($"Quantity {quantity} is out of range. Expected 1..50.");
 
         var items = GetMutableOrderedItems(comp);
+        string? explicitSpecId = null;
+        if (!string.IsNullOrWhiteSpace(specId))
+        {
+            if (quantity > 1)
+                return DraftErrors.InvalidDraft("Explicit specId can only be used when quantity is 1.");
+
+            var refRes = RefKeyValidator.ValidateAndNormalize(specId);
+            if (!refRes.IsSuccess) return refRes.Error!;
+            explicitSpecId = refRes.Value;
+
+            if (items.Any(x => string.Equals(x.Id, explicitSpecId, StringComparison.OrdinalIgnoreCase)))
+                return DraftErrors.InvalidDraft($"Duplicate specId '{explicitSpecId}' in component '{comp.Id}'.");
+        }
+
         var cleanSubtype = string.IsNullOrWhiteSpace(subtype) ? null : subtype.Trim();
         var cleanModes = modes?.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList();
 
@@ -416,7 +431,7 @@ public sealed class WorkspaceDraft
             if (effectiveSubtype is null && cleanModes is { Count: > 0 })
                 effectiveSubtype = cleanModes[i % cleanModes.Count];
 
-            var newId = GenerateUniqueSpecId(items, normalizedTopic);
+            var newId = explicitSpecId ?? GenerateUniqueSpecId(items, normalizedTopic);
             firstAddedId ??= newId;
             items.Add(new BlueprintSpecInstance(
                 newId,
