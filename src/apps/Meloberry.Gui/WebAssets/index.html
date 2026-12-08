@@ -127,6 +127,7 @@
         <section id="view-viewer" class="view-panel" aria-label="Viewer"></section>
         <section id="view-extractor" class="view-panel" aria-label="Image Extractor"></section>
         <section id="view-layout-editor" class="view-panel" aria-label="Layout Editor"></section>
+        <section id="view-melomg-settings" class="view-panel" aria-label="Melomg Settings"></section>
       </div>
     </div>
   </div>
@@ -159,6 +160,7 @@
 
       <div class="modal-body spec-content-modal-body">
         <div id="specModalMetaBadges" class="row gap-6 wrap hidden"></div>
+        <div id="specModalSubtypeBar" class="spec-modal-subtype-bar hidden"></div>
 
         <div id="specContentModeBar" class="row-between wrap gap-8">
           <div class="segmented segmented-inline" id="specContentModeTabs">
@@ -199,6 +201,11 @@
           </div>
           <p class="muted" style="margin:6px 0 0;">If the file does not start with <code>:::</code>, Finalize smart-wraps it for this spec automatically.</p>
         </div>
+
+        <details id="specModalNotesDetails" class="notes-disclosure">
+          <summary class="notes-disclosure-summary" id="specModalNotesSummary">Authoring Notes (optional)</summary>
+          <textarea id="specContentNotesInput" class="textarea mt-8" rows="2" placeholder="Optional instructions, scope notes, or constraints for this topic..."></textarea>
+        </details>
 
         <details id="specMelomgDetails" class="melomg-extractor-box hidden">
           <summary class="melomg-details-summary">

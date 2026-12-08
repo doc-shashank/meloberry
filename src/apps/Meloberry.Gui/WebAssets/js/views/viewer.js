@@ -1,5 +1,5 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState } from "../state.js";
+import { appState, subscribe } from "../state.js";
 import { hydrateIcons } from "../icons.js";
 import { createSlidingPager } from "../nav-transition.js";
 
@@ -30,6 +30,23 @@ export function createViewerController(containerEl) {
   };
 
   const getRoot = (pageEl) => pageEl || pager.getActivePage?.() || containerEl;
+
+  const postThemeToFrame = (pageEl = null) => {
+    const root = getRoot(pageEl);
+    const frame = root?.querySelector("#vw-frame");
+    if (!frame?.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: "mby-theme-override", theme: appState.theme || "berry" }, "*");
+    } catch {
+      // Ignore cross-origin timing
+    }
+  };
+
+  subscribe((_state, reason) => {
+    if (reason === "theme" && session) {
+      postThemeToFrame();
+    }
+  });
 
   const syncBusyOverlay = (pageEl = null) => {
     const root = getRoot(pageEl);
@@ -261,6 +278,9 @@ export function createViewerController(containerEl) {
     syncBusyOverlay(pageHost);
     renderFabPopovers(pageHost);
     renderDiscoveredSubmenu(pageHost);
+    pageHost.querySelector("#vw-frame")?.addEventListener("load", () => {
+      postThemeToFrame(pageHost);
+    });
 
     const pickFolder = async () => {
       menuOpen = false;

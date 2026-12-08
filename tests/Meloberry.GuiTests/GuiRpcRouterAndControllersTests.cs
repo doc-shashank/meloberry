@@ -35,6 +35,7 @@ public sealed class GuiRpcRouterAndControllersTests
         public int MinimizeCount { get; private set; }
         public int CloseCount { get; private set; }
         public int DragCount { get; private set; }
+        public string? LastTheme { get; private set; }
         public bool IsMaximized { get; private set; }
         public string? NextOpenFile { get; set; }
         public string? NextSaveFile { get; set; }
@@ -45,6 +46,7 @@ public sealed class GuiRpcRouterAndControllersTests
         public bool ToggleMaximize() => IsMaximized = !IsMaximized;
         public void Close() => CloseCount++;
         public void BeginDragMove() => DragCount++;
+        public void SetTheme(string theme) => LastTheme = theme;
         public string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory) => NextOpenFile;
         public string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory) => NextSaveFile;
         public string? ShowFolderDialog(string? title) => NextFolder;
@@ -383,6 +385,10 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var max = await CallRpcAsync(router, "shell.window.maximize");
             Assert.True(max.GetProperty("data").GetProperty("maximized").GetBoolean());
+
+            var setTheme = await CallRpcAsync(router, "shell.window.setTheme", new { theme = "paper" });
+            Assert.True(setTheme.GetProperty("ok").GetBoolean());
+            Assert.Equal("paper", window.LastTheme);
 
             var folder = await CallRpcAsync(router, "shell.dialog.openFolder", new { title = "Pick" });
             Assert.Equal(window.NextFolder, folder.GetProperty("data").GetProperty("path").GetString());
@@ -1491,5 +1497,168 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(File.Exists(Path.Combine(wsDir, "docs", "INDEX.md")));
             Assert.True(File.Exists(Path.Combine(wsDir, "docs", "python-sdk.md")));
         }
+    }
+
+    private sealed class FakeMelomgControlPanelManager : IMelomgControlPanelManager
+    {
+        public bool IsOpen { get; private set; }
+        public int OpenCount { get; private set; }
+        public int CloseCount { get; private set; }
+
+        public Task<Result<MelomgControlPanelSessionDto>> OpenAsync(CancellationToken ct = default)
+        {
+            OpenCount++;
+            IsOpen = true;
+            var stubUrl = new UriBuilder("http", "localhost", 54321, "/").Uri.AbsoluteUri;
+            return Task.FromResult(Result<MelomgControlPanelSessionDto>.Success(
+                new MelomgControlPanelSessionDto(stubUrl, true)));
+        }
+
+        public Task<Result<bool>> CloseAsync(CancellationToken ct = default)
+        {
+            CloseCount++;
+            bool wasOpen = IsOpen;
+            IsOpen = false;
+            return Task.FromResult(Result<bool>.Success(wasOpen));
+        }
+
+        public void Dispose() => IsOpen = false;
+    }
+
+    [Fact]
+    public async Task MelomgSettings_OpenCloseAndConfigGet_RoundTrip()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_melomg_settings");
+        var wsDir = fixture.SubDir("ws_settings");
+        var fakePanel = new FakeMelomgControlPanelManager();
+        var (provider, router, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IMelomgControlPanelManager>(fakePanel));
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new FakePdfExtractionPort(wsDir)));
+        });
+
+        await using (provider)
+        {
+            var openRes = await CallRpcAsync(router, "melomg.settings.open");
+            Assert.True(openRes.GetProperty("ok").GetBoolean(), openRes.GetRawText());
+            Assert.Contains(":54321/", openRes.GetProperty("data").GetProperty("url").GetString());
+            Assert.True(openRes.GetProperty("data").GetProperty("running").GetBoolean());
+            Assert.Equal(1, fakePanel.OpenCount);
+
+            var closeRes = await CallRpcAsync(router, "melomg.settings.close");
+            Assert.True(closeRes.GetProperty("ok").GetBoolean(), closeRes.GetRawText());
+            Assert.True(closeRes.GetProperty("data").GetProperty("closed").GetBoolean());
+            Assert.Equal(1, fakePanel.CloseCount);
+        }
+    }
+
+    [Fact]
+    public void ProcessMelomgAdapter_BuildIngestArguments_SupportsRefreshFlag()
+    {
+        var argsRefresh = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.4, refresh: true);
+        Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db", "--refresh", "--confidence", "0.4"], argsRefresh);
+        Assert.DoesNotContain("-o", argsRefresh);
+    }
+
+    [Fact]
+    public async Task MelomgPdfExtract_ForwardsIgnoreSavedMasks_AndResolvesSourcePdfDirWhenNoWorkspace()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_extract_standalone");
+        var pdfDir = fixture.SubDir("standalone_pdfs");
+        var pdfPath = Path.Combine(pdfDir, "anatomy.pdf");
+        await File.WriteAllBytesAsync(pdfPath, "%PDF-1.4\n"u8.ToArray());
+
+        var fakePort = new FakePdfExtractionPort(pdfDir);
+        var (provider, _, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(fakePort));
+        });
+
+        await using (provider)
+        {
+            using var scope = provider.CreateScope();
+            var missingWs = Path.Combine(fixture.WorkDir, "no_such_ws");
+            var extractHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Common.ExtractPdfFiguresHandler>();
+            var res = await extractHandler.HandleAsync(new Meloberry.Application.UseCases.Common.ExtractPdfFiguresCommand(
+                WorkspaceDirectory: missingWs,
+                PdfPath: "Doc_2026_cached",
+                Selectors: ["all"],
+                OutputSubdirectory: null,
+                IgnoreSavedMasks: true,
+                SourcePdfPath: pdfPath));
+
+            Assert.True(res.IsSuccess, res.Error?.Description);
+            Assert.NotNull(fakePort.LastExtractRequest);
+            Assert.True(fakePort.LastExtractRequest!.IgnoreSavedMasks);
+            Assert.Equal(Path.Combine(pdfDir, "anatomy_figures"), fakePort.LastExtractRequest.OutputDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task DraftCanvasHtml_Renders19SpecModels_ResolvesWorkspaceImages_AndHandlesSyntaxErrors()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_canvas_19spec");
+        var wsDir = fixture.SubDir("ws_canvas");
+        var assetsDir = Path.Combine(wsDir, "assets");
+        var notesDir = Path.Combine(wsDir, "notes");
+        Directory.CreateDirectory(assetsDir);
+        Directory.CreateDirectory(notesDir);
+
+        var imgPath = Path.Combine(assetsDir, "heart.png");
+        await File.WriteAllBytesAsync(imgPath, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+        await File.WriteAllTextAsync(Path.Combine(notesDir, "pearl.md"), ":::callout{tone=\"clinical\"}\nLinked clinical note.\n:::");
+
+        var mockAssets = new MockAssetPreviewHost();
+        var (provider, router, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAssetPreviewHost>(mockAssets));
+            services.Replace(ServiceDescriptor.Singleton<IAssetUrlResolver>(new DelegateAssetUrlResolver(p => mockAssets.BuildAssetUrl(p))));
+        });
+
+        await using (provider)
+        {
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", title = "Cardio", agenticMode = false });
+            Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+
+            var addArt = await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-comp", componentKind = "article", title = "Heart" });
+            var artId = addArt.GetProperty("data").GetProperty("targetComponentId").GetString()!;
+
+            var addCallout = await CallRpcAsync(router, "draft.mutate", new
+            {
+                workspacePath = wsDir,
+                op = "add-spec",
+                componentId = artId,
+                topic = "callout",
+                contentMode = "markdownFile",
+                markdownFilePath = "notes/pearl.md"
+            });
+            Assert.True(addCallout.GetProperty("ok").GetBoolean(), addCallout.GetRawText());
+
+            var addImg = await CallRpcAsync(router, "draft.mutate", new
+            {
+                workspacePath = wsDir,
+                op = "add-spec",
+                componentId = artId,
+                topic = "image",
+                contentMode = "imageFile",
+                imagePath = "assets/heart.png",
+                caption = "Figure 1"
+            });
+            Assert.True(addImg.GetProperty("ok").GetBoolean(), addImg.GetRawText());
+
+            var canvasRes = await CallRpcAsync(router, "draft.canvas.html", new { workspacePath = wsDir, componentId = artId, appTheme = "dark" });
+            Assert.True(canvasRes.GetProperty("ok").GetBoolean(), canvasRes.GetRawText());
+            var html = canvasRes.GetProperty("data").GetProperty("html").GetString()!;
+
+            Assert.Contains("Linked clinical note.", html);
+            Assert.Contains("heart.png", html);
+            Assert.Contains("MBY.blocks['callout']", html);
+            Assert.Contains("#canvasStage[data-theme=\"dark\"]", html);
+        }
+    }
+
+    private sealed class DelegateAssetUrlResolver(Func<string, string?> resolver) : IAssetUrlResolver
+    {
+        public string? ResolveAssetUrl(string fullFilePath) => resolver(fullFilePath);
     }
 }

@@ -32,6 +32,12 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   subscribe((_state, reason) => {
     if (reason === "preset-applied" || reason === "draft-external") {
       inputsSynced = false;
+    } else if (reason === "presets-changed") {
+      presetsCache = null;
+      if (active && stage === "setup") {
+        const page = pager.getActivePage();
+        if (page) ensurePresetsLoaded(page);
+      }
     } else if (reason === "toolchain" && active && stage === "setup") {
       const page = pager.getActivePage();
       if (page) renderSetup(page);
@@ -130,7 +136,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     ensurePresetsLoaded(host);
     const tc = appState.toolchain || {};
     const cliReady = !tc.checked || tc.cliInstalled;
-    if (!cliReady) buildManually = true;
+    const effectiveManual = !cliReady || buildManually;
 
     let toolchainBanner = "";
     if (tc.checked && !tc.cliInstalled) {
@@ -139,12 +145,12 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           <span><strong>Meloberry CLI (mby) not detected.</strong> Agentic Pipeline is disabled and Manual Studio mode is locked (no <code>AGENTS.md</code> will be written).</span>
           <button class="btn btn-xs btn-ghost" type="button" id="setup-recheck-tc">Re-check</button>
         </div>`;
-    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !buildManually) {
+    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !effectiveManual) {
       toolchainBanner = `
         <div class="outdated-bar mt-8" style="border-radius:8px;">
           <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
         </div>`;
-    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !buildManually) {
+    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !effectiveManual) {
       toolchainBanner = `
         <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
           <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
@@ -190,7 +196,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
 
           <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
             <label class="check-label">
-              <input type="checkbox" id="setup-build-manually" ${buildManually ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
+              <input type="checkbox" id="setup-build-manually" ${effectiveManual ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
               Build manually (skip AGENTS.md)
             </label>
             <button class="btn btn-h32 btn-primary" type="button" id="setup-activate" ${busy ? "disabled" : ""}>
@@ -314,7 +320,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           title: titleInput,
           description: descInput,
           ensureDefaultComponent: false,
-          agenticMode: !buildManually,
+          agenticMode: !effectiveManual,
           presetId: selectedPresetId || null
         });
 
@@ -338,7 +344,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         toast("Project activated with live sync.", "ok");
         busy = false;
         if (active && token === renderToken && stage === "setup") {
-          if (buildManually) {
+          if (effectiveManual) {
             setStage("organize");
           } else {
             onStepperUpdate?.(getStepper());

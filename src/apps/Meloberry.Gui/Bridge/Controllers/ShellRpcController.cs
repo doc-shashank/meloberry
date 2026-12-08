@@ -21,6 +21,7 @@ public sealed class ShellRpcController(
         "shell.window.maximize",
         "shell.window.close",
         "shell.window.drag",
+        "shell.window.setTheme",
         "shell.dialog.openFile",
         "shell.dialog.saveFile",
         "shell.dialog.openFolder",
@@ -41,6 +42,7 @@ public sealed class ShellRpcController(
             "shell.window.maximize" => Result<object?>.Success(new { maximized = windowBridge.ToggleMaximize() }),
             "shell.window.close" => RunAction(windowBridge.Close),
             "shell.window.drag" => RunAction(windowBridge.BeginDragMove),
+            "shell.window.settheme" => RunAction(() => windowBridge.SetTheme(RpcParams.GetString(parameters, "theme") ?? "berry")),
             "shell.dialog.openfile" => Result<object?>.Success(new
             {
                 path = windowBridge.ShowOpenFileDialog(

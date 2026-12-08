@@ -26,7 +26,7 @@ function loadRecentWorkspaces() {
 export const appState = {
   activeView: "landing",
   theme: loadSavedTheme(),
-  hostVersion: "v0.3.0",
+  hostVersion: "v0.4.0",
   hostInfo: null,
   borderlessChrome: true,
   activeWorkspaceDir: "",
@@ -100,6 +100,9 @@ export function setTheme(theme) {
   try {
     localStorage.setItem(STORAGE_THEME_KEY, next);
   } catch { /* ignore */ }
+  if (rpc.isAvailable) {
+    rpc.call("shell.window.setTheme", { theme: next }).catch(() => {});
+  }
   setState({ theme: next }, "theme");
 }
 

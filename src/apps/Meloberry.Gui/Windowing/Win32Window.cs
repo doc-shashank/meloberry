@@ -18,7 +18,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     private static Win32Window? _creatingWindow;
 
     private readonly bool _borderlessChrome;
-    private readonly nint _backgroundBrush;
+    private nint _backgroundBrush;
     private bool _disposed;
     private bool _lastMaximized;
 
@@ -84,9 +84,10 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         }
     }
 
-    public void Show()
+    public void Show(bool maximized = true)
     {
-        _ = NativeMethods.ShowWindow(Hwnd, NativeMethods.SW_SHOW);
+        _ = NativeMethods.ShowWindow(Hwnd, maximized ? NativeMethods.SW_MAXIMIZE : NativeMethods.SW_SHOW);
+        _lastMaximized = IsMaximized;
         _ = NativeMethods.UpdateWindow(Hwnd);
     }
 
@@ -167,6 +168,34 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         _ = NativeMethods.SendMessageW(Hwnd, NativeMethods.WM_NCLBUTTONDOWN, (nuint)NativeMethods.HTCAPTION, lParam);
     }
 
+    public void SetTheme(string theme)
+    {
+        if (Hwnd == 0 || _disposed) return;
+
+        var normalized = (theme ?? string.Empty).Trim().ToLowerInvariant();
+        // COLORREF is 0x00BBGGRR matching each theme's --surface / --bg edge color.
+        uint bgr = normalized switch
+        {
+            "dark" => 0x00241B18,  // #181B24
+            "light" => 0x00FAF8F6, // #F6F8FA
+            "paper" => 0x00E9F3F7, // #F7F3E9
+            _ => 0x00F9F6FD        // #FDF6F9 (berry)
+        };
+        bool isDark = normalized == "dark";
+
+        var nextBrush = NativeMethods.CreateSolidBrush(bgr);
+        if (nextBrush != 0)
+        {
+            var prevBrush = _backgroundBrush;
+            _backgroundBrush = nextBrush;
+            if (prevBrush != 0)
+                _ = NativeMethods.DeleteObject(prevBrush);
+        }
+
+        NativeMethods.TrySetDarkMode(Hwnd, isDark);
+        _ = NativeMethods.InvalidateRect(Hwnd, 0, bErase: true);
+    }
+
     public string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory) =>
         NativeMethods.ShowOpenFileDialog(Hwnd, title, filter, initialDirectory);
 
@@ -243,6 +272,7 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         if (_backgroundBrush != 0)
         {
             _ = NativeMethods.DeleteObject(_backgroundBrush);
+            _backgroundBrush = 0;
         }
     }
 
@@ -425,6 +455,20 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
                         NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
                 }
                 return 0;
+            }
+
+            case NativeMethods.WM_GETMINMAXINFO:
+            {
+                if (lParam != 0)
+                {
+                    uint dpi = NativeMethods.GetDpiForWindow(hwnd);
+                    if (dpi == 0) dpi = 96;
+                    var mmi = (NativeMethods.MINMAXINFO*)lParam;
+                    mmi->PtMinTrackSize.X = (int)Math.Round(640.0 * dpi / 96.0);
+                    mmi->PtMinTrackSize.Y = (int)Math.Round(480.0 * dpi / 96.0);
+                    return 0;
+                }
+                break;
             }
 
             case NativeMethods.WM_NCCALCSIZE:

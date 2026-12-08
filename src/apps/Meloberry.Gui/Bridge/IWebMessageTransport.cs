@@ -20,6 +20,7 @@ public interface IShellWindowBridge
     bool ToggleMaximize();
     void Close();
     void BeginDragMove();
+    void SetTheme(string theme);
     string? ShowOpenFileDialog(string? title, string? filter, string? initialDirectory);
     string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory);
     string? ShowFolderDialog(string? title);

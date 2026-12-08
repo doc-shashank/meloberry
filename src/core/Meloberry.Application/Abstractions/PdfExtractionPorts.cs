@@ -80,7 +80,7 @@ public sealed record PdfExtractRequest(
     string? OutputDirectory = null,
     string Format = "png",
     int? Dpi = null,
-    int PaddingPx = 6,
+    int? PaddingPx = 6,
     bool IncludeCaption = false,
     bool ObfuscateAllLabels = false,
     string? ObfuscateLabelPatterns = null,
@@ -136,6 +136,55 @@ public sealed record PdfExtractedTextDto(
     string? Markdown,
     IReadOnlyList<PdfTextBlockDto>? Blocks);
 
+public sealed record MelomgControlPanelSessionDto(
+    string Url,
+    bool Running);
+
+public sealed record MelomgDefaultsDto(
+    string Format,
+    int Dpi,
+    string Quality,
+    int PaddingPx,
+    string NamingMode,
+    bool IncludeCaption,
+    bool IncludeMetadata,
+    bool EmitManifest,
+    bool TightBounds,
+    bool ExtractContour,
+    string MaskStyle,
+    string MaskColorHex,
+    string MaskMode,
+    bool PreferPolygonMasks,
+    string DefaultProvider,
+    bool AutoInstallRuntime,
+    bool OfflineByDefault,
+    string TextFormat,
+    bool ExcludeHeadersFooters,
+    bool DeHyphenate,
+    bool NormalizeLigatures);
+
+public interface IMelomgControlPanelManager : IDisposable
+{
+    Task<Result<MelomgControlPanelSessionDto>> OpenAsync(CancellationToken ct = default);
+    Task<Result<bool>> CloseAsync(CancellationToken ct = default);
+}
+
+public sealed class NullMelomgControlPanelManager : IMelomgControlPanelManager
+{
+    private static readonly Error UnavailableError = new(
+        "PdfExtraction.Unavailable",
+        "MELOMG Control Panel is not available in this host.",
+        ErrorType.NotFound);
+
+    public Task<Result<MelomgControlPanelSessionDto>> OpenAsync(CancellationToken ct = default) =>
+        Task.FromResult(Result<MelomgControlPanelSessionDto>.Failure(UnavailableError));
+
+    public Task<Result<bool>> CloseAsync(CancellationToken ct = default) =>
+        Task.FromResult(Result<bool>.Success(false));
+
+    public void Dispose() { }
+}
+
 public interface IPdfFigureExtractionPort
 {
     bool IsAvailable { get; }
@@ -144,12 +193,20 @@ public interface IPdfFigureExtractionPort
     Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default);
     Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
         IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, ct);
+    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride, bool refresh, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, onProgress, ct);
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default);
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
         ExtractFiguresAsync(request, ct);
     Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, int paddingPx, CancellationToken ct = default) =>
         AutoMaskFigureAsync(figureId, ct);
+
+    Task<Result<MelomgDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
+        Task.FromResult(Result<MelomgDefaultsDto>.Failure(new Error(
+            "PdfExtraction.Unavailable",
+            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            ErrorType.Failure)));
 
     Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<PdfCacheStatusDto>.Failure(new Error(

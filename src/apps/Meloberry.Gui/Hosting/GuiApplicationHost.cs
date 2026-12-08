@@ -44,13 +44,16 @@ public static class GuiApplicationHost
             cdpPort: sp.GetRequiredService<GuiHostOptions>().CdpPort));
         services.AddSingleton<IWebMessageTransport>(sp => sp.GetRequiredService<WebViewHost>());
         services.AddSingleton<IAssetPreviewHost>(sp => sp.GetRequiredService<WebViewHost>());
+        services.AddSingleton<IAssetUrlResolver>(sp => sp.GetRequiredService<WebViewHost>());
 
         var provider = services.BuildServiceProvider();
         try
         {
             var webViewHost = provider.GetRequiredService<WebViewHost>();
+            webViewHost.PrewarmEnvironment();
             using var router = provider.GetRequiredService<RpcRouter>();
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
+            var melomgControlPanel = provider.GetService<IMelomgControlPanelManager>();
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
 
@@ -115,7 +118,7 @@ public static class GuiApplicationHost
                 });
             }
 
-            window.Show();
+            window.Show(maximized: true);
             var (clientWidth, clientHeight) = window.GetClientSize();
 
             _ = InitializeWebViewAsync(webViewHost, window, clientWidth, clientHeight, err =>
@@ -144,6 +147,7 @@ public static class GuiApplicationHost
 
             signalWatcher.Stop();
             viewerSessions.CloseAsync().GetAwaiter().GetResult();
+            melomgControlPanel?.CloseAsync().GetAwaiter().GetResult();
             webViewHost.Dispose();
             return Volatile.Read(ref exitCode);
         }

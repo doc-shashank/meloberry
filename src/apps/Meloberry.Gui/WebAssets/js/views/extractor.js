@@ -1,5 +1,5 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState, setState } from "../state.js";
+import { appState, setState, subscribe } from "../state.js";
 import { formatBytes, copyToClipboard } from "../utils.js";
 
 function formatEngineLabel(status, available) {
@@ -32,10 +32,10 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   let includeModel = true;
   let pdfPath = "";
   let scannedPdfPath = "";
+  let scannedConfidence = null;
   let discoveredPdfs = [];
   let scanningWorkspacePdfs = false;
   let workspaceScanEmpty = false;
-  let promptedBrowseKey = "";
   let pdfDiscoveryReqId = 0;
   let ingestReqId = 0;
   let extractReqId = 0;
@@ -51,6 +51,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   const clearIngestState = () => {
     ingestSummary = null;
     scannedPdfPath = "";
+    scannedConfidence = null;
     selectedFigureIds = new Set();
     figureFilter = "";
   };
@@ -68,16 +69,49 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   let maskMode = "off";
   let maskPattern = "";
   let maskStyle = "solid";
+  let defaultsLoaded = false;
+  let userModifiedExportOpts = false;
   let extracted = [];
   let previewUrls = {};
   let addedRelativePaths = {};
   let maskCounts = {};
+  let maskBoxesByFigureId = {};
+  let showMaskOverlay = true;
+  let activePanCleanup = null;
   let progressText = "";
   let progressPercent = null;
   let selectFiguresOpen = false;
   let busy = false;
   let cacheStatus = null;
   let cacheStatusLoading = false;
+
+  subscribe((_state, reason) => {
+    if (reason === "toolchain" || reason === "melomg-installed") {
+      if (appState.melomgAvailable && !defaultsLoaded) {
+        void refreshDefaults();
+      }
+      if (active) render();
+    }
+  });
+
+  const refreshDefaults = async ({ force = false } = {}) => {
+    if (!appState.melomgAvailable) return;
+    if (defaultsLoaded && !force && userModifiedExportOpts) return;
+    try {
+      const cfg = await rpc.call("melomg.config.get");
+      if (!cfg) return;
+      defaultsLoaded = true;
+      if (!userModifiedExportOpts || force) {
+        if (cfg.format === "png" || cfg.format === "jpg") format = cfg.format;
+        if (typeof cfg.dpi === "number" && Number.isFinite(cfg.dpi) && cfg.dpi >= 72 && cfg.dpi <= 600) dpi = cfg.dpi;
+        if (typeof cfg.includeCaption === "boolean") includeCaption = cfg.includeCaption;
+        if (["solid", "blur", "pixelate", "whiteout"].includes(cfg.maskStyle)) maskStyle = cfg.maskStyle;
+        if (active) render();
+      }
+    } catch {
+      // Non-fatal: keep local defaults
+    }
+  };
 
   const refreshCacheStatus = async () => {
     if (!appState.melomgAvailable) {
@@ -126,7 +160,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     }
   };
 
-  const discoverWorkspacePdfs = async ({ autoPromptIfEmpty = true } = {}) => {
+  const discoverWorkspacePdfs = async () => {
     const reqId = ++pdfDiscoveryReqId;
     const wsDir = appState.activeWorkspaceDir || "";
 
@@ -135,10 +169,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       scanningWorkspacePdfs = false;
       workspaceScanEmpty = true;
       if (active) render();
-      if (autoPromptIfEmpty && !pdfPath && promptedBrowseKey !== "__no_ws__") {
-        promptedBrowseKey = "__no_ws__";
-        await browseForPdf();
-      }
       return;
     }
 
@@ -162,11 +192,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       } else {
         workspaceScanEmpty = true;
         if (active) render();
-        const wsKey = normPath(wsDir);
-        if (autoPromptIfEmpty && !pdfPath && promptedBrowseKey !== wsKey) {
-          promptedBrowseKey = wsKey;
-          await browseForPdf();
-        }
       }
     } catch {
       if (reqId !== pdfDiscoveryReqId) return;
@@ -211,11 +236,61 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   };
 
   const syncActionButtons = () => {
+    const melomgReady = Boolean(appState.melomgAvailable);
     const hasPdf = Boolean(pdfPath.trim());
     const scanBtn = containerEl.querySelector("#ext-scan");
-    if (scanBtn) scanBtn.disabled = busy || !hasPdf;
+    if (scanBtn) {
+      scanBtn.disabled = busy || !melomgReady || !hasPdf;
+      const alreadyScannedSame = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+      const confChanged = alreadyScannedSame && scannedConfidence !== null && Math.abs(confidence - scannedConfidence) > 0.001;
+      scanBtn.textContent = busy ? "Scanning..." : (confChanged ? "Re-scan" : (alreadyScannedSame ? "Re-scan PDF" : "Scan PDF"));
+    }
     const runBtn = containerEl.querySelector("#ext-run");
-    if (runBtn) runBtn.disabled = busy || (!ingestSummary && !hasPdf);
+    if (runBtn) runBtn.disabled = busy || !melomgReady || (!ingestSummary && !hasPdf);
+  };
+
+  const runIngest = async ({ forceRefresh = false } = {}) => {
+    if (!appState.melomgAvailable || busy) return;
+    pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
+    if (!pdfPath) {
+      toast("Choose a PDF file first.", "warn");
+      return;
+    }
+    const confidenceOverride = parseFloat(containerEl.querySelector("#ext-conf")?.value);
+    if (Number.isFinite(confidenceOverride)) confidence = confidenceOverride;
+
+    const alreadyLoadedSamePdf = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+    const confChanged = alreadyLoadedSamePdf && scannedConfidence !== null && Math.abs(confidence - scannedConfidence) > 0.001;
+    if (alreadyLoadedSamePdf && !confChanged && !forceRefresh) return;
+
+    const reqId = ++ingestReqId;
+    busy = true;
+    render();
+    try {
+      const res = await rpc.call("melomg.pdf.ingest", {
+        pdfPath,
+        workspaceDirectory: appState.activeWorkspaceDir || undefined,
+        confidenceOverride: Number.isFinite(confidence) ? confidence : undefined,
+        refresh: Boolean(forceRefresh || confChanged)
+      });
+      if (reqId !== ingestReqId) return;
+      ingestSummary = res;
+      scannedPdfPath = pdfPath;
+      scannedConfidence = confidence;
+      selectedFigureIds = new Set();
+      figureFilter = "";
+      selectFiguresOpen = true;
+      toast(`Detected ${ingestSummary?.figureCount ?? 0} figure(s).`, "ok");
+    } catch (err) {
+      if (reqId !== ingestReqId) return;
+      toast(err.message, "error");
+    } finally {
+      if (reqId === ingestReqId) {
+        busy = false;
+        setProgress("");
+        if (active) render();
+      }
+    }
   };
 
   const setProgress = (payload) => {
@@ -288,7 +363,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     if (!focusedItem) return "";
     const filePath = focusedItem.imagePath || "";
     const imgUrl = previewUrls[filePath];
-    const maskCount = maskCounts[focusedItem.figureId] ?? (Array.isArray(focusedItem.masks) ? focusedItem.masks.length : 0);
+    const figBoxes = maskBoxesByFigureId[focusedItem.figureId] || (Array.isArray(focusedItem.masks) ? focusedItem.masks : []);
+    const maskCount = maskCounts[focusedItem.figureId] ?? figBoxes.length;
     const addedRel = addedRelativePaths[filePath];
     const canAddToWorkspace = Boolean(appState.activeWorkspaceDir && filePath);
     const captionText = String(focusedItem.caption || "").trim();
@@ -298,6 +374,19 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       dims,
       maskCount > 0 ? `${maskCount} mask${maskCount === 1 ? "" : "s"}` : ""
     ].filter(Boolean).join(" · ");
+
+    const overlayHtml = showMaskOverlay && figBoxes.length > 0
+      ? `<div class="ext-mask-overlay-layer" id="ext-mask-overlay-layer">
+          ${figBoxes.map((b, i) => {
+            const left = Math.max(0, Math.min(100, (Number(b.x) || 0) * 100));
+            const top = Math.max(0, Math.min(100, (Number(b.y) || 0) * 100));
+            const width = Math.max(0, Math.min(100 - left, (Number(b.width) || 0) * 100));
+            const height = Math.max(0, Math.min(100 - top, (Number(b.height) || 0) * 100));
+            const lbl = b.labelText || `#${(b.index ?? i) + 1}`;
+            return `<div class="ext-mask-box" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%;" title="${esc(lbl)}"><span class="ext-mask-box-label">${esc(lbl)}</span></div>`;
+          }).join("")}
+        </div>`
+      : "";
 
     return `
       <div class="row-between gap-8">
@@ -315,19 +404,24 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
           <button class="btn btn-xs btn-ghost" type="button" id="ext-zoom-in" title="Zoom in">+</button>
           <button class="btn btn-xs btn-ghost" type="button" id="ext-zoom-reset">Reset</button>
         </div>
-        <span class="muted" style="font-size:11px;">Scroll to zoom · Drag to pan</span>
+        <span class="muted" style="font-size:11px;">Scroll to zoom · Drag when zoomed</span>
       </div>
 
-      <div id="ext-magnify-stage" class="ext-magnify-stage">
+      <div id="ext-magnify-stage" class="ext-magnify-stage ${zoomScale > 1 ? "can-pan" : ""}">
         ${imgUrl
-          ? `<img id="ext-magnify-img" class="ext-magnify-img" src="${esc(imgUrl)}" alt="${esc(focusedItem.figureNumber || focusedItem.figureId || "Figure")}" style="transform:translate(${panX}px, ${panY}px) scale(${zoomScale});" draggable="false" />`
+          ? `<div id="ext-magnify-canvas" class="ext-magnify-canvas" style="transform:translate(${panX}px, ${panY}px) scale(${zoomScale});">
+              <img id="ext-magnify-img" class="ext-magnify-img" src="${esc(imgUrl)}" alt="${esc(focusedItem.figureNumber || focusedItem.figureId || "Figure")}" draggable="false" />
+              ${overlayHtml}
+            </div>`
           : `<span class="muted">No preview available</span>`}
       </div>
 
       ${addedRel ? `<div class="muted" style="font-size:11px;font-family:Consolas,monospace;">Workspace asset: ${esc(addedRel)}</div>` : ""}
 
       <div class="row gap-6 wrap">
-        <button class="btn btn-xs btn-ghost" type="button" data-automask="${esc(focusedItem.figureId || "")}">Auto-Mask</button>
+        <button class="btn btn-xs btn-ghost" type="button" data-automask="${esc(focusedItem.figureId || "")}" ${busy ? "disabled" : ""}>Auto-Mask</button>
+        ${figBoxes.length > 0 ? `<button class="btn btn-xs btn-ghost" type="button" id="ext-toggle-mask-overlay">${showMaskOverlay ? "Hide Masks" : "Show Masks"}</button>` : ""}
+        ${maskCount > 0 ? `<button class="btn btn-xs btn-accent-soft" type="button" data-reextract-fig="${esc(focusedItem.figureId || "")}" ${busy ? "disabled" : ""}>Apply Masks</button>` : ""}
         <button class="btn btn-xs btn-ghost" type="button" data-copy-rel="${esc(filePath)}">Copy Rel</button>
         <button class="btn btn-xs btn-ghost" type="button" data-add-asset="${esc(filePath)}" ${canAddToWorkspace ? "" : "disabled title=\"Activate or open a project workspace first\""}>
           ${addedRel ? "Added" : "Add Asset"}
@@ -391,6 +485,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   };
 
   const bindFocusPanelEvents = () => {
+    activePanCleanup?.();
+    activePanCleanup = null;
     const panel = containerEl.querySelector("#ext-focus-panel");
     if (!panel) return;
 
@@ -400,11 +496,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       syncFocusPanelInPlace();
     });
 
+    const magnifyStage = panel.querySelector("#ext-magnify-stage");
     const applyZoomTransform = () => {
-      const img = panel.querySelector("#ext-magnify-img");
-      if (img) img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomScale})`;
+      const canvas = panel.querySelector("#ext-magnify-canvas");
+      if (canvas) canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomScale})`;
       const pct = panel.querySelector("#ext-zoom-pct");
       if (pct) pct.textContent = `${Math.round(zoomScale * 100)}%`;
+      magnifyStage?.classList.toggle("can-pan", zoomScale > 1);
     };
 
     panel.querySelector("#ext-zoom-in")?.addEventListener("click", () => {
@@ -426,7 +524,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       applyZoomTransform();
     });
 
-    const magnifyStage = panel.querySelector("#ext-magnify-stage");
     magnifyStage?.addEventListener("wheel", (e) => {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.2 : -0.2;
@@ -439,8 +536,9 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     }, { passive: false });
 
     magnifyStage?.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || zoomScale <= 1) return;
       e.preventDefault();
+      activePanCleanup?.();
       const startX = e.clientX - panX;
       const startY = e.clientY - panY;
       magnifyStage.classList.add("is-dragging");
@@ -449,13 +547,17 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         panY = mv.clientY - startY;
         applyZoomTransform();
       };
-      const onUp = () => {
+      const cleanupPan = () => {
         magnifyStage.classList.remove("is-dragging");
         window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("mouseup", cleanupPan);
+        window.removeEventListener("blur", cleanupPan);
+        if (activePanCleanup === cleanupPan) activePanCleanup = null;
       };
+      activePanCleanup = cleanupPan;
       window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
+      window.addEventListener("mouseup", cleanupPan);
+      window.addEventListener("blur", cleanupPan);
     });
 
     panel.querySelector("#ext-caption-box")?.addEventListener("click", () => {
@@ -463,18 +565,96 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       syncFocusPanelInPlace();
     });
 
+    panel.querySelector("#ext-toggle-mask-overlay")?.addEventListener("click", () => {
+      showMaskOverlay = !showMaskOverlay;
+      syncFocusPanelInPlace();
+    });
+
     for (const btn of panel.querySelectorAll("[data-automask]")) {
       btn.addEventListener("click", async () => {
         const figId = btn.dataset.automask;
-        if (!figId) return;
+        const targetIdx = focusedIndex;
+        const targetExtractReqId = extractReqId;
+        if (!figId || targetIdx < 0) return;
+        btn.disabled = true;
         try {
           const boxes = await rpc.call("melomg.figure.automask", { figureId: figId });
-          const count = Array.isArray(boxes) ? boxes.length : 0;
-          maskCounts[figId] = count;
-          toast(`Auto-masked ${count} label region(s).`, "ok");
-          render();
+          if (targetExtractReqId !== extractReqId || extracted[targetIdx]?.figureId !== figId) return;
+          const list = Array.isArray(boxes) ? boxes : [];
+          maskBoxesByFigureId[figId] = list;
+          maskCounts[figId] = list.length;
+          showMaskOverlay = true;
+          toast(`Auto-masked ${list.length} label region(s). Click "Apply Masks" to bake onto disk.`, "ok");
+          const stripItem = containerEl.querySelector(`[data-focus-idx="${targetIdx}"]`);
+          if (stripItem) {
+            const existingPill = stripItem.querySelector(".pill-accent");
+            if (list.length > 0) {
+              if (existingPill) {
+                existingPill.textContent = `${list.length}m`;
+              } else {
+                const headerRow = stripItem.querySelector(".row-between");
+                if (headerRow) {
+                  const pill = document.createElement("span");
+                  pill.className = "pill pill-accent";
+                  pill.textContent = `${list.length}m`;
+                  headerRow.appendChild(pill);
+                }
+              }
+            } else if (existingPill) {
+              existingPill.remove();
+            }
+          }
+          if (active && focusedIndex === targetIdx) syncFocusPanelInPlace();
         } catch (err) {
+          if (targetExtractReqId !== extractReqId) return;
           toast(err.message, "error");
+          if (btn.isConnected) btn.disabled = false;
+        }
+      });
+    }
+
+    for (const btn of panel.querySelectorAll("[data-reextract-fig]")) {
+      btn.addEventListener("click", async () => {
+        const figId = btn.dataset.reextractFig;
+        const targetIdx = focusedIndex;
+        const targetExtractReqId = extractReqId;
+        const focusedItem = getFocusedItem();
+        if (!figId || !focusedItem || targetIdx < 0) return;
+        btn.disabled = true;
+        btn.textContent = "Applying...";
+        try {
+          const res = await rpc.call("melomg.pdf.extract", {
+            target: ingestSummary?.documentId || pdfPath,
+            sourcePdfPath: pdfPath || undefined,
+            selectors: [figId],
+            outputDirectory: outputDir || undefined,
+            format,
+            dpi,
+            includeCaption,
+            ignoreSavedMasks: false,
+            obfuscateStyle: maskStyle
+          });
+          if (targetExtractReqId !== extractReqId || extracted[targetIdx]?.figureId !== figId) return;
+          const updated = Array.isArray(res) ? res[0] : null;
+          if (updated?.imagePath) {
+            extracted[targetIdx] = updated;
+            const mapped = await rpc.call("shell.assets.map", { filePath: updated.imagePath });
+            if (targetExtractReqId !== extractReqId || extracted[targetIdx]?.figureId !== figId) return;
+            if (mapped?.url) {
+              previewUrls[updated.imagePath] = mapped.url;
+              const stripImg = containerEl.querySelector(`[data-focus-idx="${targetIdx}"] img`);
+              if (stripImg) stripImg.src = mapped.url;
+            }
+            toast("Applied saved masks to extracted figure.", "ok");
+          }
+          if (active && focusedIndex === targetIdx) syncFocusPanelInPlace();
+        } catch (err) {
+          if (targetExtractReqId !== extractReqId) return;
+          toast(err.message, "error");
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = "Apply Masks";
+          }
         }
       });
     }
@@ -492,20 +672,25 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     for (const btn of panel.querySelectorAll("[data-add-asset]")) {
       btn.addEventListener("click", async () => {
         const p = btn.dataset.addAsset;
-        if (!p || !appState.activeWorkspaceDir) return;
+        const wsDir = appState.activeWorkspaceDir;
+        const targetExtractReqId = extractReqId;
+        if (!p || !wsDir || btn.disabled) return;
+        btn.disabled = true;
         try {
           const res = await rpc.call("workspace.assets.add", {
             sourceFilePath: p,
-            targetDirectory: appState.activeWorkspaceDir,
+            targetDirectory: wsDir,
             kind: "image"
           });
+          if (targetExtractReqId !== extractReqId || appState.activeWorkspaceDir !== wsDir) return;
           if (res?.relativeAssetPath) {
             addedRelativePaths[p] = res.relativeAssetPath;
           }
           toast(`Added to workspace: ${res?.relativeAssetPath || "assets/"}`, "ok");
-          syncFocusPanelInPlace();
+          if (active) syncFocusPanelInPlace();
         } catch (err) {
           toast(err.message, "error");
+          if (btn.isConnected) btn.disabled = false;
         }
       });
     }
@@ -547,18 +732,23 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   };
 
   const render = () => {
+    activePanCleanup?.();
+    activePanCleanup = null;
     active = true;
     const status = appState.melomgStatus;
     if (!runtimeSetupTouched) {
       showRuntimeSetup = false;
     }
-    const engineLabel = formatEngineLabel(status, appState.melomgAvailable);
-    const statusPillClass = appState.melomgAvailable ? "pill-ok" : "pill-warn";
+    const melomgReady = Boolean(appState.melomgAvailable);
+    const engineLabel = formatEngineLabel(status, melomgReady);
+    const statusPillClass = melomgReady ? "pill-ok" : "pill-warn";
     const defaultOut = outputDir || (appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\assets` : "");
     const figures = Array.isArray(ingestSummary?.figures) ? ingestSummary.figures : [];
     const filteredFigures = getFilteredFigures();
     const showProgress = busy || Boolean(progressText);
     const isFocused = Boolean(getFocusedItem());
+    const alreadyScannedSame = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+    const confChanged = alreadyScannedSame && scannedConfidence !== null && Math.abs(confidence - scannedConfidence) > 0.001;
 
     containerEl.innerHTML = `
       <div class="extractor-shell ${isFocused ? "is-focused" : ""}">
@@ -567,6 +757,12 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
             <h1 class="step-hero-title">Image Extractor</h1>
             <p class="step-hero-sub">Detect, select, mask, and extract textbook figures from PDFs using <code>melomg</code>.</p>
           </header>
+
+        ${!melomgReady ? `
+          <div class="outdated-bar incompatible-bar" style="border-radius:10px;">
+            <span><strong>MELOMG executable not detected.</strong> Install MELOMG (or set <code>MELOMG_EXE</code>) and click Re-check in Settings to enable PDF figure extraction.</span>
+          </div>
+        ` : ""}
 
         <section class="card row-between wrap gap-8">
           <div class="row gap-8 wrap" style="flex:1 1 auto;">
@@ -588,7 +784,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                 </select>
               </label>
               <label class="check-label"><input type="checkbox" id="ext-include-model" ${includeModel ? "checked" : ""} /> Include Detection Model</label>
-              <button class="btn btn-h30 btn-primary full-width" type="button" id="ext-install-runtime" ${busy ? "disabled" : ""}>Install / Update Runtime</button>
+              <button class="btn btn-h30 btn-primary full-width" type="button" id="ext-install-runtime" ${busy || !melomgReady ? "disabled" : ""}>Install / Update Runtime</button>
               ${appState.melomgAvailable ? `
                 <div class="menu-divider"></div>
                 <div class="row-between gap-6">
@@ -657,6 +853,9 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                   </label>
                 </div>
               </div>
+              <button class="btn btn-h30 btn-ghost" type="button" id="ext-scan" ${busy || !melomgReady || !pdfPath ? "disabled" : ""}>
+                ${busy ? "Scanning..." : (confChanged ? "Re-scan" : (alreadyScannedSame ? "Re-scan PDF" : "Scan PDF"))}
+              </button>
             </div>
 
             <details id="ext-select-figures-details" class="notes-disclosure" ${selectFiguresOpen ? "open" : ""}>
@@ -743,7 +942,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                 </div>
               </div>
 
-              <button class="btn btn-h32 btn-primary" type="button" id="ext-run" ${busy || (!ingestSummary && !pdfPath) ? "disabled" : ""}>
+              <button class="btn btn-h32 btn-primary" type="button" id="ext-run" ${busy || !melomgReady || (!ingestSummary && !pdfPath) ? "disabled" : ""}>
                 ${busy ? "Extracting..." : "Extract Figures"}
               </button>
             </div>
@@ -828,9 +1027,16 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       pdfPath = e.target.value.trim();
       if (ingestSummary && normPath(pdfPath) !== normPath(scannedPdfPath)) {
         clearIngestState();
+        selectFiguresOpen = false;
+        const detailsEl = containerEl.querySelector("#ext-select-figures-details");
+        if (detailsEl) {
+          detailsEl.open = false;
+          const summaryEl = detailsEl.querySelector("summary");
+          if (summaryEl) summaryEl.textContent = "Select specific figures";
+        }
         const listEl = containerEl.querySelector("#ext-figure-checklist");
         if (listEl) {
-          listEl.innerHTML = `<div class="muted">Scan a PDF to list detected figures, or enter selectors below.</div>`;
+          listEl.innerHTML = `<div class="muted">Click Scan PDF to detect figures, or click Extract Figures directly.</div>`;
         }
         const filterEl = containerEl.querySelector("#ext-fig-filter");
         if (filterEl) filterEl.remove();
@@ -859,12 +1065,16 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       render();
     });
     containerEl.querySelector("#ext-rescan-pdfs")?.addEventListener("click", () => {
-      void discoverWorkspacePdfs({ autoPromptIfEmpty: false });
+      void discoverWorkspacePdfs();
+    });
+    containerEl.querySelector("#ext-scan")?.addEventListener("click", () => {
+      void runIngest({ forceRefresh: true });
     });
     containerEl.querySelector("#ext-conf")?.addEventListener("input", (e) => {
       const val = parseFloat(e.target.value);
       if (Number.isFinite(val)) confidence = val;
       syncOptionBadges();
+      syncActionButtons();
     });
     containerEl.querySelector("#ext-selectors")?.addEventListener("input", (e) => {
       customSelectors = e.target.value;
@@ -875,18 +1085,22 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     });
     containerEl.querySelector("#ext-format")?.addEventListener("change", (e) => {
       format = e.target.value;
+      userModifiedExportOpts = true;
       syncOptionBadges();
     });
     containerEl.querySelector("#ext-dpi")?.addEventListener("input", (e) => {
       const val = parseInt(e.target.value, 10);
       if (Number.isFinite(val)) dpi = val;
+      userModifiedExportOpts = true;
       syncOptionBadges();
     });
     containerEl.querySelector("#ext-caption")?.addEventListener("change", (e) => {
       includeCaption = e.target.checked;
+      userModifiedExportOpts = true;
     });
     containerEl.querySelector("#ext-mask-style")?.addEventListener("change", (e) => {
       maskStyle = e.target.value;
+      userModifiedExportOpts = true;
     });
     containerEl.querySelector("#ext-mask-pattern")?.addEventListener("input", (e) => {
       maskPattern = e.target.value;
@@ -1017,39 +1231,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       ignoreInitialOpenToggle = false;
       selectFiguresOpen = Boolean(e.currentTarget.open);
       if (!selectFiguresOpen || busy) return;
-      pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
-      if (!pdfPath) return;
-      const alreadyLoaded = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
-      if (alreadyLoaded) return;
-
-      const confidenceOverride = parseFloat(containerEl.querySelector("#ext-conf")?.value);
-      if (Number.isFinite(confidenceOverride)) confidence = confidenceOverride;
-      const reqId = ++ingestReqId;
-      busy = true;
-      render();
-      try {
-        const res = await rpc.call("melomg.pdf.ingest", {
-          pdfPath,
-          workspaceDirectory: appState.activeWorkspaceDir || undefined,
-          confidenceOverride: Number.isFinite(confidenceOverride) ? confidenceOverride : undefined
-        });
-        if (reqId !== ingestReqId) return;
-        ingestSummary = res;
-        scannedPdfPath = pdfPath;
-        selectedFigureIds = new Set();
-        figureFilter = "";
-        toast(`Detected ${ingestSummary?.figureCount ?? 0} figures.`, "ok");
-      } catch (err) {
-        if (reqId !== ingestReqId) return;
-        selectFiguresOpen = false;
-        toast(err.message, "error");
-      } finally {
-        if (reqId === ingestReqId) {
-          busy = false;
-          setProgress("");
-          if (active) render();
-        }
-      }
+      await runIngest({ forceRefresh: false });
     });
 
     containerEl.querySelector("#ext-run")?.addEventListener("click", async () => {
@@ -1064,9 +1246,17 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       customSelectors = containerEl.querySelector("#ext-selectors").value.trim();
       if (maskMode === "pattern") {
         maskPattern = containerEl.querySelector("#ext-mask-pattern")?.value.trim() || "";
+        if (!maskPattern) {
+          toast("Enter at least one label pattern (e.g. A,B,C) or switch Masking Mode.", "warn");
+          return;
+        }
       }
 
-      const ingestMatchesPdf = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+      const ingestMatchesPdf = Boolean(
+        ingestSummary &&
+        normPath(pdfPath) === normPath(scannedPdfPath) &&
+        (scannedConfidence === null || Math.abs(confidence - scannedConfidence) <= 0.001)
+      );
       if (ingestSummary && !ingestMatchesPdf) {
         clearIngestState();
       }
@@ -1089,6 +1279,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       try {
         const res = await rpc.call("melomg.pdf.extract", {
           target: ingestMatchesPdf ? (ingestSummary.documentId || pdfPath) : pdfPath,
+          sourcePdfPath: pdfPath || undefined,
           selectors: selectors.length ? selectors : ["all"],
           outputDirectory: outputDir || undefined,
           format,
@@ -1097,6 +1288,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
           includeCaption,
           obfuscateAllLabels: maskMode === "all",
           obfuscateLabelPatterns: maskMode === "pattern" ? maskPattern : undefined,
+          ignoreSavedMasks: maskMode === "off",
           obfuscateStyle: maskMode !== "off" ? maskStyle : undefined
         });
         if (reqId !== extractReqId) return;
@@ -1110,6 +1302,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         previewUrls = {};
         addedRelativePaths = {};
         maskCounts = {};
+        maskBoxesByFigureId = {};
+        for (const item of extracted) {
+          if (item?.figureId && Array.isArray(item.masks) && item.masks.length > 0) {
+            maskBoxesByFigureId[item.figureId] = item.masks;
+            maskCounts[item.figureId] = item.masks.length;
+          }
+        }
         const filePaths = extracted.map((x) => x.imagePath).filter(Boolean);
         if (filePaths.length) {
           const mapped = await rpc.call("shell.assets.map", {
@@ -1175,6 +1374,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   return {
     render,
     setProgress,
+    refreshDefaults: () => void refreshDefaults({ force: true }),
     clearIngestState: () => {
       clearIngestState();
       cacheStatus = null;
@@ -1182,10 +1382,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     },
     onActivate: () => {
       active = true;
-      void discoverWorkspacePdfs({ autoPromptIfEmpty: true });
+      void refreshDefaults();
+      void discoverWorkspacePdfs();
     },
     onDeactivate: () => {
       active = false;
+      activePanCleanup?.();
+      activePanCleanup = null;
       closeExtractorDropdowns();
     },
     onEscape: () => {
@@ -1220,14 +1423,14 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       previewUrls = {};
       addedRelativePaths = {};
       maskCounts = {};
+      maskBoxesByFigureId = {};
       outputDir = "";
       discoveredPdfs = [];
       scanningWorkspacePdfs = false;
       workspaceScanEmpty = false;
-      promptedBrowseKey = "";
       if (isActive) {
         render();
-        void discoverWorkspacePdfs({ autoPromptIfEmpty: true });
+        void discoverWorkspacePdfs();
       }
     }
   };

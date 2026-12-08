@@ -559,6 +559,11 @@ public interface ILayoutEditorPageBuilder
         string? appTheme = null);
 }
 
+public interface IAssetUrlResolver
+{
+    string? ResolveAssetUrl(string fullFilePath);
+}
+
 public interface IDraftCanvasPageBuilder
 {
     string BuildHtml(
@@ -567,6 +572,17 @@ public interface IDraftCanvasPageBuilder
         string? activeComponentId,
         string? activeQuestionSpecId,
         string? appTheme = null);
+
+    Task<string> BuildHtmlAsync(
+        WorkspaceDraft draft,
+        string workspaceDirectory,
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        string? activeComponentId,
+        string? activeQuestionSpecId,
+        string? appTheme = null,
+        IAssetUrlResolver? assetUrlResolver = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(BuildHtml(draft, layouts, activeComponentId, activeQuestionSpecId, appTheme));
 }
 public interface ISpecIconProvider { IReadOnlyDictionary<string, string> GetIcons(IEnumerable<string>? topics = null); }
 

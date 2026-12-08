@@ -7,12 +7,15 @@ export function createOrganizeCanvasController(hostEl, {
   onOpenFullEditor,
   onInsertStarter,
   onAddComponent,
-  onAddSpec
+  onOpenAddSpec,
+  onRenameComponent,
+  onRemoveComponent
 }) {
   let disposed = false;
   let activeComponentId = "";
   let activeQuestionSpecId = "";
   let selectedSpec = null; // { compId, specId }
+  let addSlideMenuOpen = false;
   let loadSeq = 0;
 
   const getActiveComponents = () => {
@@ -36,6 +39,11 @@ export function createOrganizeCanvasController(hostEl, {
     return { comps, comp };
   };
 
+  const getTopicSelection = (comp, topic) => {
+    const t = String(topic || "").toLowerCase();
+    return (comp?.selections || []).find((s) => String(s?.topic || "").toLowerCase() === t) || null;
+  };
+
   const postToFrame = (msg) => {
     const frame = hostEl.querySelector("#orgCanvasFrame");
     try {
@@ -45,11 +53,20 @@ export function createOrganizeCanvasController(hostEl, {
     }
   };
 
+  const closeAddSlideMenu = () => {
+    if (!addSlideMenuOpen) return false;
+    addSlideMenuOpen = false;
+    hostEl.querySelector("#cvAddSlideMenu")?.classList.add("hidden");
+    return true;
+  };
+
   const closePopover = () => {
+    const wasOpen = Boolean(selectedSpec);
     selectedSpec = null;
     const pop = hostEl.querySelector("#orgCanvasPopover");
     if (pop) pop.classList.add("hidden");
     postToFrame({ type: "mby-canvas-highlight", specId: null });
+    return wasOpen;
   };
 
   const openPopover = (compId, specId, iframeRect) => {
@@ -59,6 +76,7 @@ export function createOrganizeCanvasController(hostEl, {
     const spec = items.find((s) => s.id === specId);
     if (!comp || !spec) return;
 
+    closeAddSlideMenu();
     selectedSpec = { compId, specId };
     postToFrame({ type: "mby-canvas-highlight", specId });
 
@@ -67,34 +85,49 @@ export function createOrganizeCanvasController(hostEl, {
     if (!pop || !frame) return;
 
     const mode = String(spec.content?.mode || "none").toLowerCase();
-    const isLinkedMode = mode === "imagefile" || mode === "markdownfile";
-    const rawText = mode === "rawtext" ? (spec.content?.rawText || "") : "";
-    const linkedPath = mode === "imagefile"
+    const isLinkedMd = mode === "markdownfile";
+    const isImageFile = mode === "imagefile";
+    const isLinkedOnly = isLinkedMd || (isImageFile && spec.topic === "image");
+    const rawText = (mode === "rawtext" || isImageFile) ? (spec.content?.rawText || "") : "";
+    const linkedPath = isImageFile
       ? (spec.content?.imagePath || "")
-      : (mode === "markdownfile" ? (spec.content?.markdownFilePath || "") : "");
+      : (isLinkedMd ? (spec.content?.markdownFilePath || "") : "");
     const specIdx = items.findIndex((s) => s.id === specId);
     const totalSpecs = items.length;
+    const sel = getTopicSelection(comp, spec.topic);
+    const modeBadges = [];
+    if (spec.subtype) modeBadges.push(spec.subtype);
+    for (const m of sel?.modes || []) {
+      if (m && !modeBadges.includes(m)) modeBadges.push(m);
+    }
 
     pop.innerHTML = `
       <div class="org-canvas-pop-head">
-        <div class="row gap-6">
+        <div class="row gap-6 wrap">
           <strong>${esc(spec.topic)}</strong>
           <span class="pill">${esc(mode === "none" ? "empty" : mode)}</span>
+          ${modeBadges.map((b) => `<span class="pill pill-accent">${esc(b)}</span>`).join("")}
         </div>
         <div class="row gap-4">
-          ${isLinkedMode ? "" : '<button type="button" class="btn btn-xs btn-ghost" id="cvPopFullEditor">Full Editor</button>'}
+          ${isLinkedOnly ? "" : '<button type="button" class="btn btn-xs btn-ghost" id="cvPopStarter" title="Insert starter template">+ Starter</button>'}
+          ${isLinkedOnly ? "" : '<button type="button" class="btn btn-xs btn-ghost" id="cvPopFullEditor">Full Editor</button>'}
           <button type="button" class="btn btn-xs btn-ghost" id="cvPopClose" aria-label="Close">&times;</button>
         </div>
       </div>
       <div class="org-canvas-pop-body">
-        ${isLinkedMode
+        ${isImageFile && linkedPath ? `
+          <div class="muted" style="font-size:11.5px;margin-bottom:${isLinkedOnly ? "0" : "8px"};line-height:1.4;">
+            <strong>Image:</strong> <span class="mono" style="word-break:break-all;">${esc(linkedPath)}</span>
+            ${spec.content?.caption ? `<div>Caption: ${esc(spec.content.caption)}</div>` : ""}
+          </div>
+        ` : ""}
+        ${isLinkedOnly
           ? `<div class="muted" style="font-size:12px;line-height:1.45;">
-              <div><strong>Linked ${mode === "imagefile" ? "Image" : "Markdown File"}</strong></div>
-              <div class="mono" style="word-break:break-all;margin-top:4px;">${esc(linkedPath || "(attached file)")}</div>
-              ${spec.content?.caption ? `<div style="margin-top:4px;">Caption: ${esc(spec.content.caption)}</div>` : ""}
-              <div style="margin-top:6px;">Use Full Editor to modify linked file content or metadata.</div>
+              ${isLinkedMd ? `<div><strong>Linked Markdown File</strong></div><div class="mono" style="word-break:break-all;margin-top:4px;">${esc(linkedPath || "(attached file)")}</div>` : ""}
+              <div style="margin-top:6px;">Use Full Editor to modify linked file, subtypes, or metadata.</div>
             </div>`
           : `<textarea id="cvPopTextarea" class="textarea" rows="5" placeholder="Write Markdown or content for this ${esc(spec.topic)}...">${esc(rawText)}</textarea>`}
+        ${sel?.notes ? `<div class="muted" style="font-size:11px;margin-top:6px;">Note: ${esc(sel.notes)}</div>` : ""}
       </div>
       <div class="org-canvas-pop-foot">
         <div class="row gap-4">
@@ -103,7 +136,7 @@ export function createOrganizeCanvasController(hostEl, {
           <button type="button" class="btn btn-xs btn-ghost" id="cvPopClone" title="Clone">Clone</button>
           <button type="button" class="btn btn-xs btn-danger-ghost" id="cvPopDelete" title="Delete">Delete</button>
         </div>
-        ${isLinkedMode
+        ${isLinkedOnly
           ? '<button type="button" class="btn btn-xs btn-primary" id="cvPopFullEditor">Open Full Editor</button>'
           : '<button type="button" class="btn btn-xs btn-primary" id="cvPopSave">Save</button>'}
       </div>
@@ -114,8 +147,8 @@ export function createOrganizeCanvasController(hostEl, {
     const anchorRight = fRect.left + (iframeRect?.right ?? 260);
     const anchorLeft = fRect.left + (iframeRect?.left ?? 40);
     const anchorTop = fRect.top + (iframeRect?.top ?? 40);
-    const pw = pop.offsetWidth || 360;
-    const ph = pop.offsetHeight || 240;
+    const pw = pop.offsetWidth || 380;
+    const ph = pop.offsetHeight || 250;
     const margin = 12;
 
     let left = anchorRight + margin;
@@ -129,18 +162,35 @@ export function createOrganizeCanvasController(hostEl, {
     const textarea = pop.querySelector("#cvPopTextarea");
     const doSave = async () => {
       const nextText = textarea?.value ?? "";
-      await mutate({
-        op: "set-content",
-        componentId: comp.id,
-        specId: spec.id,
-        contentMode: nextText.trim() ? "rawText" : "none",
-        rawText: nextText
-      });
+      if (isImageFile && linkedPath) {
+        await mutate({
+          op: "set-content",
+          componentId: comp.id,
+          specId: spec.id,
+          contentMode: "imageFile",
+          imagePath: linkedPath,
+          caption: spec.content?.caption || undefined,
+          altText: spec.content?.altText || undefined,
+          rawText: nextText.trim() ? nextText : undefined
+        });
+      } else {
+        await mutate({
+          op: "set-content",
+          componentId: comp.id,
+          specId: spec.id,
+          contentMode: nextText.trim() ? "rawText" : "none",
+          rawText: nextText
+        });
+      }
       closePopover();
     };
 
     pop.querySelector("#cvPopClose")?.addEventListener("click", closePopover);
     pop.querySelector("#cvPopSave")?.addEventListener("click", doSave);
+    pop.querySelector("#cvPopStarter")?.addEventListener("click", async () => {
+      closePopover();
+      await onInsertStarter?.(comp, spec);
+    });
     textarea?.addEventListener("keydown", (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
         ev.preventDefault();
@@ -183,18 +233,29 @@ export function createOrganizeCanvasController(hostEl, {
     const isSession = draft?.container === "session";
     const { comps, comp } = resolveActive();
     const activeIdx = comps.findIndex((c) => c.id === activeComponentId);
-    const quizSpecs = comp?.kind === "quiz" ? (comp.orderedItems || comp.specs || []) : [];
+    const specs = comp ? (comp.orderedItems || comp.specs || []) : [];
 
     strip.innerHTML = `
-      ${comp?.kind === "quiz" ? `
-        <div class="org-filmstrip-subrow">
-          <span class="muted" style="font-size:11px;font-weight:700;">Questions:</span>
-          ${quizSpecs.map((q, idx) => `
-            <button type="button" class="org-filmstrip-subpill ${q.id === activeQuestionSpecId ? "active" : ""}" data-cv-q="${esc(q.id)}">
-              Q${idx + 1} · ${esc(q.topic)}
-            </button>
-          `).join("")}
-          <button type="button" class="btn btn-xs btn-ghost" id="cvAddQuestionBtn">+ Question</button>
+      ${comp ? `
+        <div class="org-filmstrip-subrow row-between">
+          <div class="row gap-6" style="min-width:0;overflow-x:auto;flex:1 1 auto;">
+            ${comp.kind === "quiz" ? `
+              <span class="muted" style="font-size:11px;font-weight:700;flex-shrink:0;">Questions:</span>
+              ${specs.map((q, idx) => `
+                <button type="button" class="org-filmstrip-subpill ${q.id === activeQuestionSpecId ? "active" : ""}" data-cv-q="${esc(q.id)}">
+                  Q${idx + 1} · ${esc(q.topic)}
+                </button>
+              `).join("")}
+              <button type="button" class="btn btn-xs btn-accent-soft" id="cvAddSpecBtn" data-open-add-spec="${esc(comp.id)}">+ Question</button>
+            ` : `
+              <span class="muted" style="font-size:11px;font-weight:700;flex-shrink:0;">Article (${specs.length} block${specs.length === 1 ? "" : "s"}):</span>
+              <button type="button" class="btn btn-xs btn-accent-soft" id="cvAddSpecBtn" data-open-add-spec="${esc(comp.id)}">+ Block</button>
+            `}
+          </div>
+          <div class="row gap-6" style="flex-shrink:0;">
+            <input type="text" id="cvCompTitleInput" class="input input-sm" style="width:170px;height:24px;font-size:11.5px;" value="${esc(comp.title || "")}" placeholder="Slide title" aria-label="Active slide title" />
+            ${isSession ? `<button type="button" class="btn btn-xs btn-danger-ghost" id="cvRemoveCompBtn" title="Remove slide">Remove Slide</button>` : ""}
+          </div>
         </div>
       ` : ""}
       <div class="org-filmstrip-row">
@@ -209,7 +270,21 @@ export function createOrganizeCanvasController(hostEl, {
           `).join("")}
         </div>
         <button type="button" class="btn btn-xs btn-ghost" id="cvNextComp" ${activeIdx < 0 || activeIdx >= comps.length - 1 ? "disabled" : ""}>Next &rarr;</button>
-        ${isSession ? `<button type="button" class="btn btn-xs btn-primary" id="cvAddCompBtn">+ Slide</button>` : ""}
+        ${isSession ? `
+          <div class="menu-wrap" id="cvAddSlideWrap">
+            <button type="button" class="btn btn-xs btn-primary" id="cvAddCompBtn">+ Slide &#9662;</button>
+            <div id="cvAddSlideMenu" class="dropdown-menu dropdown-up ${addSlideMenuOpen ? "" : "hidden"}" style="min-width:170px;">
+              <button type="button" class="dropdown-item" id="cvOptAddArticle">
+                <span>Article</span>
+                <small>Teaching blocks</small>
+              </button>
+              <button type="button" class="dropdown-item" id="cvOptAddQuiz">
+                <span>Quiz</span>
+                <small>Practice questions</small>
+              </button>
+            </div>
+          </div>
+        ` : ""}
       </div>
     `;
 
@@ -248,9 +323,38 @@ export function createOrganizeCanvasController(hostEl, {
         void loadCanvasHtml();
       });
     }
-    strip.querySelector("#cvAddCompBtn")?.addEventListener("click", () => onAddComponent?.());
-    strip.querySelector("#cvAddQuestionBtn")?.addEventListener("click", () => {
-      if (comp) onAddSpec?.(comp);
+    strip.querySelector("#cvAddCompBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      addSlideMenuOpen = !addSlideMenuOpen;
+      strip.querySelector("#cvAddSlideMenu")?.classList.toggle("hidden", !addSlideMenuOpen);
+    });
+    strip.querySelector("#cvOptAddArticle")?.addEventListener("click", () => {
+      closeAddSlideMenu();
+      onAddComponent?.("article");
+    });
+    strip.querySelector("#cvOptAddQuiz")?.addEventListener("click", () => {
+      closeAddSlideMenu();
+      onAddComponent?.("quiz");
+    });
+    strip.querySelector("#cvAddSpecBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closePopover();
+      closeAddSlideMenu();
+      if (comp) onOpenAddSpec?.(e.currentTarget, comp.id, comp.kind);
+    });
+    strip.querySelector("#cvCompTitleInput")?.addEventListener("change", (e) => {
+      if (!comp) return;
+      const nextTitle = e.target.value.trim();
+      if (nextTitle && nextTitle !== comp.title) {
+        onRenameComponent?.(comp.id, nextTitle);
+      } else {
+        e.target.value = comp.title || "";
+      }
+    });
+    strip.querySelector("#cvRemoveCompBtn")?.addEventListener("click", () => {
+      if (!comp) return;
+      closePopover();
+      onRemoveComponent?.(comp.id);
     });
   };
 
@@ -299,12 +403,24 @@ export function createOrganizeCanvasController(hostEl, {
     }
   };
 
+  const onDocClick = (e) => {
+    if (!e.target.closest("#cvAddSlideWrap")) {
+      closeAddSlideMenu();
+    }
+  };
+
+  const onWindowBlur = () => {
+    closeAddSlideMenu();
+  };
+
   const unsubTheme = subscribe((state, reason) => {
     if (disposed || reason !== "theme") return;
     postToFrame({ type: "mby-host-theme", theme: state.theme || "berry" });
   });
 
   window.addEventListener("message", onWindowMessage);
+  window.addEventListener("blur", onWindowBlur);
+  document.addEventListener("click", onDocClick);
 
   hostEl.innerHTML = `
     <div class="org-canvas-shell">
@@ -321,12 +437,20 @@ export function createOrganizeCanvasController(hostEl, {
     refresh() {
       if (disposed) return;
       closePopover();
+      closeAddSlideMenu();
       renderFilmstrip();
       void loadCanvasHtml();
+    },
+    onEscape() {
+      if (closePopover()) return true;
+      if (closeAddSlideMenu()) return true;
+      return false;
     },
     dispose() {
       disposed = true;
       window.removeEventListener("message", onWindowMessage);
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("click", onDocClick);
       unsubTheme?.();
     }
   };

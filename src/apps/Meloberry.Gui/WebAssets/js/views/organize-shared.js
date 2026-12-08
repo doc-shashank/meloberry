@@ -2,6 +2,7 @@ import { rpc, toast, esc } from "../rpc.js";
 import {
   appState,
   setState,
+  notify,
   ensureSchemaCatalog,
   getTopicsForComponentKind,
   getTopicDefinition,
@@ -23,11 +24,26 @@ function loadOrganizeMode() {
   }
 }
 
+function getTopicSelection(comp, topic) {
+  const t = String(topic || "").toLowerCase();
+  return (comp?.selections || []).find((s) => String(s?.topic || "").toLowerCase() === t) || null;
+}
+
+function getSpecModeBadges(comp, spec) {
+  const badges = [];
+  if (spec?.subtype) badges.push(spec.subtype);
+  const sel = getTopicSelection(comp, spec?.topic);
+  for (const m of sel?.modes || []) {
+    if (m && !badges.includes(m)) badges.push(m);
+  }
+  return badges;
+}
+
 function isSpecFilled(spec) {
   const mode = String(spec?.content?.mode || "none").toLowerCase();
   if (mode === "rawtext") return Boolean(spec?.content?.rawText?.trim());
   if (mode === "markdownfile") return Boolean(spec?.content?.markdownFilePath?.trim());
-  if (mode === "imagefile") return Boolean(spec?.content?.imagePath?.trim());
+  if (mode === "imagefile") return Boolean(spec?.content?.imagePath?.trim() || spec?.content?.rawText?.trim());
   return false;
 }
 
@@ -42,7 +58,10 @@ function getSpecSnippet(spec) {
   return "";
 }
 
+let activeInputPromptCleanup = null;
+
 export function openInputPromptModal({ title, message, placeholder = "", initialValue = "" }) {
+  activeInputPromptCleanup?.(null);
   return new Promise((resolve) => {
     const modal = document.getElementById("inputPromptModal");
     const titleEl = document.getElementById("inputModalTitle");
@@ -60,6 +79,7 @@ export function openInputPromptModal({ title, message, placeholder = "", initial
     field.placeholder = placeholder;
     field.value = initialValue;
 
+    let settled = false;
     const onWindowKeyDown = (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -69,6 +89,11 @@ export function openInputPromptModal({ title, message, placeholder = "", initial
     };
 
     const cleanup = (val) => {
+      if (settled) return;
+      settled = true;
+      if (activeInputPromptCleanup === cleanup) {
+        activeInputPromptCleanup = null;
+      }
       window.removeEventListener("keydown", onWindowKeyDown, true);
       modal.classList.add("hidden");
       btnOk.onclick = null;
@@ -77,6 +102,7 @@ export function openInputPromptModal({ title, message, placeholder = "", initial
       field.onkeydown = null;
       resolve(val);
     };
+    activeInputPromptCleanup = cleanup;
 
     btnOk.onclick = () => cleanup(field.value.trim() || null);
     btnCancel.onclick = () => cleanup(null);
@@ -197,6 +223,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     try {
       await rpc.call("preset.save", { preset: presetObj });
       toast(`Saved preset '${name}'.`, "ok");
+      notify("presets-changed");
       await loadPresets();
     } catch (err) {
       toast(err.message, "error");
@@ -261,6 +288,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         try {
           await rpc.call("preset.delete", { presetId: btn.dataset.delPreset });
           toast("Preset deleted.", "ok");
+          notify("presets-changed");
           if (!disposed) await loadPresets();
         } catch (err) {
           toast(err.message, "error");
@@ -579,6 +607,8 @@ export function renderOrganizeView(hostEl, options = {}) {
     const def = getTopicDefinition(spec.topic);
     const filled = isSpecFilled(spec);
     const snippet = getSpecSnippet(spec);
+    const sel = getTopicSelection(comp, spec.topic);
+    const modeBadges = getSpecModeBadges(comp, spec);
 
     pop.className = `spec-inspector-popover ${kind === "quiz" ? "kind-quiz" : ""}`;
     pop.innerHTML = `
@@ -592,8 +622,9 @@ export function renderOrganizeView(hostEl, options = {}) {
       <div class="row gap-6 wrap">
         <code>${esc(spec.topic)}</code>
         <span class="pill ${filled ? "pill-ok" : "pill-warn"}">${filled ? "Filled" : "Empty"}</span>
-        ${spec.subtype ? `<span class="pill">${esc(spec.subtype)}</span>` : ""}
+        ${modeBadges.map((b) => `<span class="pill">${esc(b)}</span>`).join("")}
       </div>
+      ${sel?.notes ? `<div class="muted" style="font-size:11.5px;border-left:2px solid var(--accent);padding-left:7px;">${esc(sel.notes)}</div>` : ""}
       ${snippet ? `<div class="muted" style="font-size:12px;word-break:break-word;">${esc(snippet)}</div>` : `<div class="muted">No content yet. Click Edit Content to author or attach an image.</div>`}
       <div class="row-between gap-6" style="padding-top:6px;border-top:1px solid var(--border);">
         <div class="row gap-6">
@@ -649,7 +680,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         <div class="org-comp-body">
           <div class="org-spec-list" data-spec-list="${esc(comp.id)}">
             ${specs.length === 0 ? `<div class="org-empty-hint">No elements yet. Click <strong>+ ${addLabel}</strong> below or let an AI agent populate via <code>mby draft</code>.</div>` : ""}
-            ${specs.map((spec) => renderSpecTile(comp.id, spec, pulseIds)).join("")}
+            ${specs.map((spec) => renderSpecTile(comp, spec, pulseIds)).join("")}
           </div>
 
           <div class="org-card-footer">
@@ -661,11 +692,15 @@ export function renderOrganizeView(hostEl, options = {}) {
     `;
   };
 
-  const renderSpecTile = (compId, spec, pulseIds) => {
+  const renderSpecTile = (comp, spec, pulseIds) => {
+    const compId = comp.id;
     const def = getTopicDefinition(spec.topic);
     const label = def?.displayName || spec.topic;
     const filled = isSpecFilled(spec);
     const snippet = getSpecSnippet(spec);
+    const sel = getTopicSelection(comp, spec.topic);
+    const modeBadges = getSpecModeBadges(comp, spec);
+    const hasNotes = Boolean(sel?.notes && String(sel.notes).trim());
     const pulseIdx = pulseIds instanceof Map ? pulseIds.get(spec.id) : (pulseIds.has(spec.id) ? 0 : undefined);
     const touched = pulseIdx !== undefined ? " agent-touched" : "";
     const pulseStyle = pulseIdx !== undefined ? ` style="--pulse-delay:${Math.min(pulseIdx * 75, 1200)}ms"` : "";
@@ -678,7 +713,8 @@ export function renderOrganizeView(hostEl, options = {}) {
           <div class="org-spec-tile-meta">
             <div class="org-spec-tile-head-row">
               <span class="org-spec-tile-label">${esc(label)} #${spec.instanceNumber ?? 1}</span>
-              ${spec.subtype ? `<span class="org-spec-tile-sub">${esc(spec.subtype)}</span>` : ""}
+              ${modeBadges.slice(0, 2).map((b) => `<span class="org-spec-tile-sub">${esc(b)}</span>`).join("")}
+              ${hasNotes ? `<span class="has-note-dot" title="${esc(sel.notes)}"></span>` : ""}
             </div>
             ${snippet ? `<div class="org-spec-tile-snippet">${esc(snippet)}</div>` : ""}
           </div>
@@ -841,12 +877,20 @@ export function renderOrganizeView(hostEl, options = {}) {
               rawText: starter
             });
           },
-          onAddComponent: async () => {
-            await mutate({ op: "add-comp", componentKind: "article" });
+          onAddComponent: async (kind) => {
+            const targetKind = String(kind || "article").toLowerCase() === "quiz" ? "quiz" : "article";
+            const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === targetKind).length;
+            const title = `${targetKind === "quiz" ? "Quiz" : "Article"} ${count + 1}`;
+            await mutate({ op: "add-comp", componentKind: targetKind, title });
           },
-          onAddSpec: async (comp) => {
-            const topic = comp.kind === "quiz" ? "mcq" : "text";
-            await mutate({ op: "add-spec", componentId: comp.id, topic, quantity: 1 });
+          onOpenAddSpec: (anchorBtn, compId, kind) => {
+            void openAddSpecPopover(anchorBtn, compId, kind);
+          },
+          onRenameComponent: async (compId, title) => {
+            await mutate({ op: "rename-comp", componentId: compId, title });
+          },
+          onRemoveComponent: async (compId) => {
+            await mutate({ op: "rm-comp", componentId: compId });
           }
         });
       }
@@ -1077,9 +1121,11 @@ export function renderOrganizeView(hostEl, options = {}) {
     }
     paint();
   };
-  cleanup.onEscape = () => closePopovers();
+  cleanup.onEscape = () => Boolean(canvasController?.onEscape?.()) || closePopovers();
   return cleanup;
 }
+
+let lastSpecMelomgWorkspace = "";
 
 function openSpecContentModal(compId, specId, mutate, onClosed) {
   const modal = document.getElementById("specContentModal");
@@ -1089,8 +1135,12 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   let activeSpecId = specId;
   let currentMode = "rawText";
   let syntaxOpen = false;
+  let selectedModes = new Set();
+  let initialModesKey = "";
+  let initialNotes = "";
   let imagePreviewReqId = 0;
   let melomgReqId = 0;
+  let activeProgressHandler = null;
   let saving = false;
   let closed = false;
 
@@ -1193,13 +1243,58 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   };
 
   const syncModePanes = () => {
+    const { spec } = getContext();
+    const def = getTopicDefinition(spec?.topic);
+    const keepRawWithImage = Boolean(currentMode === "imageFile" && spec?.topic !== "image" && def?.supportsImage);
     for (const btn of modal.querySelectorAll("#specContentModeTabs .seg-btn")) {
       btn.classList.toggle("active", btn.dataset.specContentMode === currentMode);
     }
-    modal.querySelector("#specContentRawPane").classList.toggle("hidden", currentMode !== "rawText");
+    modal.querySelector("#specContentRawPane").classList.toggle("hidden", currentMode !== "rawText" && !keepRawWithImage);
     modal.querySelector("#specContentFilePane").classList.toggle("hidden", currentMode !== "markdownFile");
     modal.querySelector("#specContentImagePane").classList.toggle("hidden", currentMode !== "imageFile");
     modal.querySelector("#specMelomgDetails").classList.toggle("hidden", currentMode !== "imageFile");
+  };
+
+  const renderSubtypeControls = (def) => {
+    const bar = modal.querySelector("#specModalSubtypeBar");
+    if (!bar) return;
+    const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
+    if (!modeGroups.length) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+
+    bar.classList.remove("hidden");
+    bar.innerHTML = modeGroups.map((grp, gIdx) => `
+      <div class="row gap-6 wrap" style="align-items:center;">
+        <span class="mode-group-label">${esc(grp.label || grp.fieldName || "Options")}:</span>
+        ${(grp.options || []).map((opt) => `
+          <button type="button" class="mode-chip ${selectedModes.has(opt.key) ? "active" : ""}" data-modal-mode-key="${esc(opt.key)}" data-modal-group-idx="${gIdx}">
+            <span class="spec-icon-wrap">${getTopicIconSvg(opt.iconKey || def.topic)}</span>
+            <span>${esc(opt.label || opt.key)}</span>
+          </button>
+        `).join("")}
+      </div>
+    `).join("");
+
+    for (const chip of bar.querySelectorAll("[data-modal-mode-key]")) {
+      chip.addEventListener("click", () => {
+        const key = chip.dataset.modalModeKey;
+        const gIdx = Number(chip.dataset.modalGroupIdx);
+        const grp = modeGroups[gIdx];
+        if (grp?.multiSelect) {
+          if (selectedModes.has(key)) selectedModes.delete(key);
+          else selectedModes.add(key);
+        } else {
+          for (const o of grp?.options || []) selectedModes.delete(o.key);
+          selectedModes.add(key);
+        }
+        for (const sib of bar.querySelectorAll(`[data-modal-group-idx="${gIdx}"]`)) {
+          sib.classList.toggle("active", selectedModes.has(sib.dataset.modalModeKey));
+        }
+      });
+    }
   };
 
   const hydrate = () => {
@@ -1222,23 +1317,63 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     modal.querySelector("#specContentModalTitle").textContent = `${def?.displayName || spec.topic} #${spec.instanceNumber ?? 1}`;
     modal.querySelector("#specContentTopicBadge").textContent = spec.topic;
 
-    const badgesEl = modal.querySelector("#specModalMetaBadges");
-    if (badgesEl) {
-      const badgeValues = [];
-      if (spec.subtype) badgeValues.push(spec.subtype);
-      if (Array.isArray(spec.modes)) {
-        for (const m of spec.modes) {
-          if (m && !badgeValues.includes(m)) badgeValues.push(m);
+    const sel = getTopicSelection(comp, spec.topic);
+    selectedModes = new Set();
+    const specTokens = spec.subtype
+      ? String(spec.subtype).split(/[\s,]+/).filter(Boolean)
+      : [];
+    const topicModes = Array.isArray(sel?.modes) ? sel.modes.filter(Boolean) : [];
+    const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
+
+    if (modeGroups.length > 0) {
+      const assignedKeys = new Set();
+      for (const grp of modeGroups) {
+        const optionKeys = new Set((grp?.options || []).map((o) => String(o?.key || "").toLowerCase()));
+        if (grp?.multiSelect) {
+          for (const tok of [...specTokens, ...topicModes]) {
+            if (optionKeys.has(tok.toLowerCase())) {
+              selectedModes.add(tok);
+              assignedKeys.add(tok.toLowerCase());
+            }
+          }
+        } else {
+          // Single-select group: prefer the spec's own subtype; fall back to at most one topic mode.
+          const fromSpec = specTokens.find((tok) => optionKeys.has(tok.toLowerCase()));
+          const chosen = fromSpec || topicModes.find((tok) => optionKeys.has(tok.toLowerCase()));
+          if (chosen) {
+            selectedModes.add(chosen);
+            assignedKeys.add(chosen.toLowerCase());
+          }
         }
       }
-      if (badgeValues.length) {
+      for (const tok of specTokens) {
+        if (!assignedKeys.has(tok.toLowerCase())) selectedModes.add(tok);
+      }
+    } else {
+      for (const tok of specTokens) selectedModes.add(tok);
+      for (const m of topicModes) selectedModes.add(m);
+    }
+    initialModesKey = Array.from(selectedModes).sort().join("|");
+    renderSubtypeControls(def);
+
+    const badgesEl = modal.querySelector("#specModalMetaBadges");
+    if (badgesEl) {
+      if (!def?.modeGroups?.length && selectedModes.size > 0) {
         badgesEl.classList.remove("hidden");
-        badgesEl.innerHTML = badgeValues.map((b) => `<span class="pill">${esc(b)}</span>`).join("");
+        badgesEl.innerHTML = Array.from(selectedModes).map((b) => `<span class="pill">${esc(b)}</span>`).join("");
       } else {
         badgesEl.classList.add("hidden");
         badgesEl.innerHTML = "";
       }
     }
+
+    initialNotes = String(sel?.notes || "");
+    const notesInput = modal.querySelector("#specContentNotesInput");
+    const notesDetails = modal.querySelector("#specModalNotesDetails");
+    const notesSummary = modal.querySelector("#specModalNotesSummary");
+    if (notesInput) notesInput.value = initialNotes;
+    if (notesDetails) notesDetails.open = Boolean(initialNotes.trim());
+    if (notesSummary) notesSummary.textContent = initialNotes.trim() ? "Authoring Notes (set)" : "Authoring Notes (optional)";
 
     const hintBtn = modal.querySelector("#btnToggleSpecSyntax");
     const hintPre = modal.querySelector("#specContentSyntaxHint");
@@ -1265,6 +1400,12 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     const melomgDetails = modal.querySelector("#specMelomgDetails");
     if (melomgDetails) melomgDetails.open = false;
+    const currentWs = String(appState.activeWorkspaceDir || "").toLowerCase();
+    if (currentWs !== lastSpecMelomgWorkspace) {
+      lastSpecMelomgWorkspace = currentWs;
+      const melomgPdfEl = modal.querySelector("#specMelomgPdfPath");
+      if (melomgPdfEl) melomgPdfEl.value = "";
+    }
     const melomgQueryEl = modal.querySelector("#specMelomgQuery");
     if (melomgQueryEl) melomgQueryEl.value = "";
     const melomgDpiEl = modal.querySelector("#specMelomgDpi");
@@ -1313,20 +1454,53 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       const imgPath = modal.querySelector("#specContentImagePath").value.trim();
       const caption = modal.querySelector("#specContentImageCaption").value.trim();
       const altText = modal.querySelector("#specContentImageAlt").value.trim();
+      const nextNotes = modal.querySelector("#specContentNotesInput")?.value.trim() || "";
+      const nextModesArr = Array.from(selectedModes);
+      const nextModesKey = [...nextModesArr].sort().join("|");
+
+      if (nextModesKey !== initialModesKey || nextNotes !== initialNotes.trim()) {
+        const def = getTopicDefinition(spec.topic);
+        const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
+        let resolvedSubtype = nextModesArr.length === 1 ? nextModesArr[0] : "";
+        if (!resolvedSubtype && modeGroups.length > 0) {
+          for (const grp of modeGroups) {
+            if (grp?.multiSelect) continue;
+            const optionKeys = new Set((grp?.options || []).map((o) => String(o?.key || "").toLowerCase()));
+            const match = nextModesArr.find((m) => optionKeys.has(m.toLowerCase()));
+            if (match) {
+              resolvedSubtype = match;
+              break;
+            }
+          }
+        }
+        const metaOk = await mutate({
+          op: "update-spec",
+          componentId: activeCompId,
+          specId: activeSpecId,
+          subtype: resolvedSubtype,
+          modes: nextModesArr,
+          notes: nextNotes
+        });
+        if (!metaOk) return false;
+        initialModesKey = nextModesKey;
+        initialNotes = nextNotes;
+      }
 
       let effectiveMode = currentMode;
       if (effectiveMode === "imageFile" && !imgPath) {
-        effectiveMode = "none";
+        effectiveMode = rawText.trim() ? "rawText" : "none";
       } else if (effectiveMode === "markdownFile" && !mdPath) {
         effectiveMode = "none";
       }
+
+      const includeRawText = effectiveMode === "rawText" || (effectiveMode === "imageFile" && rawText.trim().length > 0);
 
       return await mutate({
         op: "set-content",
         componentId: activeCompId,
         specId: activeSpecId,
         contentMode: effectiveMode,
-        rawText: effectiveMode === "rawText" ? rawText : undefined,
+        rawText: includeRawText ? rawText : undefined,
         markdownFilePath: effectiveMode === "markdownFile" ? mdPath : undefined,
         imagePath: effectiveMode === "imageFile" ? imgPath : undefined,
         caption: effectiveMode === "imageFile" ? caption : undefined,
@@ -1363,6 +1537,10 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     window.removeEventListener("keydown", onKeyDown);
     imagePreviewReqId++;
     melomgReqId++;
+    if (activeProgressHandler && appState.inlineMelomgProgressHandler === activeProgressHandler) {
+      appState.inlineMelomgProgressHandler = null;
+    }
+    activeProgressHandler = null;
     clearMelomgPreview();
     modal.classList.add("hidden");
     onClosed?.();
@@ -1481,19 +1659,29 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     const reqId = ++melomgReqId;
     const targetSpecId = activeSpecId;
     const btn = modal.querySelector("#btnSpecMelomgExtract");
+    const statusEl = modal.querySelector("#specMelomgStatus");
     btn.disabled = true;
     btn.textContent = "Extracting...";
+    const progressHandler = (payload) => {
+      if (closed || reqId !== melomgReqId || !statusEl) return;
+      const msg = typeof payload === "object" ? (payload?.message || payload?.stage || "") : String(payload || "");
+      if (msg) statusEl.textContent = msg;
+    };
+    activeProgressHandler = progressHandler;
+    appState.inlineMelomgProgressHandler = progressHandler;
     try {
       const ingest = await rpc.call("melomg.pdf.ingest", { pdfPath });
       if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
       const outDir = appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\assets` : undefined;
       const extracted = await rpc.call("melomg.pdf.extract", {
         target: ingest?.documentId || pdfPath,
+        sourcePdfPath: pdfPath,
         selectors: query ? [query] : undefined,
         outputDirectory: outDir,
         format: "png",
         dpi,
-        obfuscateAllLabels: maskAll
+        obfuscateAllLabels: maskAll,
+        ignoreSavedMasks: !maskAll
       });
       if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
       const first = Array.isArray(extracted) ? extracted[0] : null;
@@ -1518,9 +1706,16 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         toast(err.message, "error");
       }
     } finally {
+      if (appState.inlineMelomgProgressHandler === progressHandler) {
+        appState.inlineMelomgProgressHandler = null;
+      }
+      if (activeProgressHandler === progressHandler) {
+        activeProgressHandler = null;
+      }
       if (!closed && reqId === melomgReqId) {
         btn.disabled = false;
         btn.textContent = "Extract";
+        if (statusEl) statusEl.textContent = appState.melomgAvailable ? "Ready" : "Not detected";
       }
     }
   };
@@ -1622,6 +1817,7 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
       : "";
     codeEl.textContent = basePrompt + pkgNote;
   } catch (err) {
+    if (reqId !== activeAgentPromptReqId || modal.classList.contains("hidden")) return;
     codeEl.textContent = `Error generating prompt: ${err.message}`;
   }
 }

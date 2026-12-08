@@ -40,6 +40,9 @@
     <Content Include="WebAssets\**\*.*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\..\core\Meloberry.Infrastructure\Web\Assets\katex\**\*.*" Link="WebAssets\katex\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <!-- Pure Win32 host: keep Microsoft.Web.WebView2.Core.dll + WebView2Loader.dll, strip unused WPF/WinForms wrappers -->

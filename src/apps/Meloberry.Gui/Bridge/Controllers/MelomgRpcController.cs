@@ -9,7 +9,8 @@ public sealed class MelomgRpcController(
     IPdfFigureExtractionPort pdfPort,
     IWorkingDirectoryProvider workingDirectoryProvider,
     IWebMessageTransport transport,
-    ExtractPdfFiguresHandler extractFiguresHandler) : IRpcController
+    ExtractPdfFiguresHandler extractFiguresHandler,
+    IMelomgControlPanelManager? controlPanelManager = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -19,7 +20,10 @@ public sealed class MelomgRpcController(
         "melomg.pdf.extract",
         "melomg.figure.automask",
         "melomg.cache.status",
-        "melomg.cache.clear"
+        "melomg.cache.clear",
+        "melomg.config.get",
+        "melomg.settings.open",
+        "melomg.settings.close"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -55,12 +59,14 @@ public sealed class MelomgRpcController(
                 var workspaceDir = RpcParams.GetString(parameters, "workspaceDirectory")
                     ?? workingDirectoryProvider.GetCurrentDirectory();
                 var confidenceOverride = RpcParams.GetNullableDouble(parameters, "confidenceOverride");
+                var refresh = RpcParams.GetBool(parameters, "refresh");
 
                 transport.PostEvent("melomg.progress", new { stage = "pdf.ingest", message = $"Analyzing '{Path.GetFileName(pdfPath)}'..." });
                 var res = await pdfPort.IngestPdfAsync(
                     pdfPath,
                     workspaceDir,
                     confidenceOverride,
+                    refresh,
                     p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent }),
                     cancellationToken);
                 if (res.IsSuccess)
@@ -86,7 +92,7 @@ public sealed class MelomgRpcController(
                         PdfPath: target,
                         Selectors: RpcParams.GetStringList(parameters, "selectors"),
                         OutputSubdirectory: null,
-                        Format: RpcParams.GetString(parameters, "format") ?? "png",
+                        Format: RpcParams.GetString(parameters, "format") ?? string.Empty,
                         IncludeCaption: RpcParams.GetBool(parameters, "includeCaption"),
                         ObfuscateAllLabels: RpcParams.GetBool(parameters, "obfuscateAllLabels"),
                         ConfidenceThreshold: RpcParams.GetNullableDouble(parameters, "confidenceThreshold"),
@@ -96,7 +102,7 @@ public sealed class MelomgRpcController(
                         SignalDirectory: workingDirectoryProvider.GetCurrentDirectory(),
                         ExplicitOutputDirectory: RpcParams.GetString(parameters, "outputDirectory"),
                         Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
-                        PaddingPx: RpcParams.GetNullableInt(parameters, "paddingPx") ?? 6,
+                        PaddingPx: RpcParams.GetNullableInt(parameters, "paddingPx"),
                         ObfuscateLabelPatterns: RpcParams.GetString(parameters, "obfuscateLabelPatterns"),
                         IgnoreSavedMasks: RpcParams.GetBool(parameters, "ignoreSavedMasks"),
                         ObfuscateStyle: RpcParams.GetString(parameters, "obfuscateStyle"),
@@ -104,7 +110,8 @@ public sealed class MelomgRpcController(
                         IncludeMetadata: RpcParams.GetBool(parameters, "includeMetadata", defaultValue: false),
                         RetainDatabase: RpcParams.GetBool(parameters, "retainDatabase", defaultValue: true),
                         Offline: RpcParams.GetBool(parameters, "offline"),
-                        OnProgress: p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent })),
+                        OnProgress: p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent }),
+                        SourcePdfPath: RpcParams.GetString(parameters, "sourcePdfPath")),
                     cancellationToken);
 
                 return res.IsSuccess
@@ -131,6 +138,30 @@ public sealed class MelomgRpcController(
             {
                 var res = await pdfPort.ClearCacheAsync(cancellationToken);
                 return RpcParams.Box(res);
+            }
+
+            case "melomg.config.get":
+            {
+                var res = await pdfPort.GetDefaultsAsync(cancellationToken);
+                return RpcParams.Box(res);
+            }
+
+            case "melomg.settings.open":
+            {
+                if (controlPanelManager is null)
+                    return new Error("PdfExtraction.Unavailable", "MELOMG Control Panel is not available in this host.", ErrorType.NotFound);
+                var res = await controlPanelManager.OpenAsync(cancellationToken);
+                return RpcParams.Box(res);
+            }
+
+            case "melomg.settings.close":
+            {
+                if (controlPanelManager is null)
+                    return Result<object?>.Success(new { closed = false });
+                var res = await controlPanelManager.CloseAsync(cancellationToken);
+                return res.IsSuccess
+                    ? Result<object?>.Success(new { closed = res.Value })
+                    : Result<object?>.Failure(res.Error!);
             }
 
             default:

@@ -33,6 +33,7 @@ code { font-family: var(--font-mono); background: var(--accent-soft); color: var
 .sync-status-text.live { color: var(--ok); }
 .row { display: flex; align-items: center; }
 .row-between { display: flex; align-items: center; justify-content: space-between; }
+.row-end { display: flex; align-items: center; justify-content: flex-end; }
 .wrap { flex-wrap: wrap; }
 .gap-6 { gap: 6px; }
 .gap-8 { gap: 8px; }

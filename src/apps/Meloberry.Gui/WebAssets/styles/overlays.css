@@ -227,6 +227,15 @@
 .spec-content-modal-foot {
   justify-content: space-between;
 }
+.spec-modal-subtype-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
 .spec-image-attach-box {
   padding: 9px 11px;
   border-radius: 9px;
@@ -311,10 +320,10 @@
   left: 0;
   width: 320px;
   max-height: 360px;
-  background: var(--surface-elevated);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
   padding: 10px;
   z-index: 95;
 }
