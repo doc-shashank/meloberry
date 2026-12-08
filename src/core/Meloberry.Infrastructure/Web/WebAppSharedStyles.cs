@@ -32,10 +32,10 @@ internal static class WebAppSharedStyles
         "html[data-app-theme=\"light\"] { " + LightVarsBody + " }\n" +
         "html[data-app-theme=\"dark\"] { " + DarkVarsBody + " }\n" +
         "html[data-app-theme=\"paper\"] { " + PaperVarsBody + " }\n" +
-        "#previewStage[data-theme=\"berry\"] { " + BerryVarsBody + " }\n" +
-        "#previewStage[data-theme=\"light\"] { " + LightVarsBody + " }\n" +
-        "#previewStage[data-theme=\"dark\"] { " + DarkVarsBody + " }\n" +
-        "#previewStage[data-theme=\"paper\"] { " + PaperVarsBody + " }";
+        "#previewStage[data-theme=\"berry\"], #canvasStage[data-theme=\"berry\"] { " + BerryVarsBody + " }\n" +
+        "#previewStage[data-theme=\"light\"], #canvasStage[data-theme=\"light\"] { " + LightVarsBody + " }\n" +
+        "#previewStage[data-theme=\"dark\"], #canvasStage[data-theme=\"dark\"] { " + DarkVarsBody + " }\n" +
+        "#previewStage[data-theme=\"paper\"], #canvasStage[data-theme=\"paper\"] { " + PaperVarsBody + " }";
 
     public static string BuildThemeCss(string? activeTheme) => activeTheme?.Trim().ToLowerInvariant() switch
     {

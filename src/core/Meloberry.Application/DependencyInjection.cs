@@ -70,6 +70,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IWorkspaceEventBus, InMemoryWorkspaceEventBus>();
         services.TryAddSingleton<ISignalPolicy>(_ => new DefaultSignalPolicy());
         services.TryAddSingleton<IPdfFigureExtractionPort, NullPdfFigureExtractionPort>();
+        services.TryAddSingleton<IMelomgControlPanelManager, NullMelomgControlPanelManager>();
         foreach (var type in HandlerTypes) services.AddScoped(type);
         return services;
     }

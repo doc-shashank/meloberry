@@ -962,7 +962,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(res.IsSuccess);
         Assert.Equal(compId, res.Value.ActiveComponentId);
         Assert.Contains("data-app-theme=\"dark\"", res.Value.Html);
-        Assert.Contains($"data-canvas-spec-id=\"{filledSpecId}\"", res.Value.Html);
+        Assert.Contains($"\"specId\":\"{filledSpecId}\"", res.Value.Html);
+        Assert.Contains("dataset.canvasSpecId", res.Value.Html);
         Assert.Contains("Glomerular Filtration", res.Value.Html);
         Assert.Contains("cv-empty-placeholder", res.Value.Html);
         Assert.Contains("+ Starter", res.Value.Html);

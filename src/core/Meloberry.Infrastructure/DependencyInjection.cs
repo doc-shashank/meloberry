@@ -55,6 +55,7 @@ public static class DependencyInjection
     public static IServiceCollection AddProcessMelomgExtraction(this IServiceCollection services)
     {
         services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, ProcessMelomgAdapter>());
+        services.Replace(ServiceDescriptor.Singleton<IMelomgControlPanelManager, ProcessMelomgControlPanelManager>());
         return services;
     }
 

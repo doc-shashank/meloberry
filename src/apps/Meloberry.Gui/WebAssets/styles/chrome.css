@@ -388,7 +388,8 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
 #view-create,
 #view-edit,
 #view-viewer,
-#view-layout-editor {
+#view-layout-editor,
+#view-melomg-settings {
   padding: 0;
   overflow: hidden;
 }

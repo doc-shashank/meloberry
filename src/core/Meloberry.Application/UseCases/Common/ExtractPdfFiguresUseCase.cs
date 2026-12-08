@@ -18,7 +18,7 @@ public sealed record ExtractPdfFiguresCommand(
     string? SignalDirectory = null,
     string? ExplicitOutputDirectory = null,
     int? Dpi = null,
-    int PaddingPx = 6,
+    int? PaddingPx = 6,
     string? ObfuscateLabelPatterns = null,
     bool IgnoreSavedMasks = false,
     string? ObfuscateStyle = null,
@@ -27,7 +27,8 @@ public sealed record ExtractPdfFiguresCommand(
     bool RetainDatabase = false,
     bool Offline = false,
     Action<PdfProgressDto>? OnProgress = null,
-    bool DetectLabelsMetadataOnly = false);
+    bool DetectLabelsMetadataOnly = false,
+    string? SourcePdfPath = null);
 
 public sealed record ExtractedPdfFigureArtifact(
     string FigureId,
@@ -83,9 +84,10 @@ public sealed class ExtractPdfFiguresHandler(
         {
             fullOutDir = Path.Combine(fullWorkspace, "assets");
         }
-        else if (File.Exists(command.PdfPath))
+        else if (File.Exists(command.PdfPath) || (!string.IsNullOrWhiteSpace(command.SourcePdfPath) && File.Exists(command.SourcePdfPath)))
         {
-            var pdfFull = Path.GetFullPath(command.PdfPath);
+            var resolvedSourcePdf = File.Exists(command.PdfPath) ? command.PdfPath : command.SourcePdfPath!;
+            var pdfFull = Path.GetFullPath(resolvedSourcePdf);
             var pdfDir = Path.GetDirectoryName(pdfFull) ?? Path.GetTempPath();
             var stem = Path.GetFileNameWithoutExtension(pdfFull);
             fullOutDir = Path.Combine(pdfDir, string.IsNullOrWhiteSpace(stem) ? "extracted_figures" : $"{stem}_figures");
@@ -109,7 +111,7 @@ public sealed class ExtractPdfFiguresHandler(
                 Target: command.PdfPath,
                 Selectors: effectiveSelectors,
                 OutputDirectory: fullOutDir,
-                Format: string.IsNullOrWhiteSpace(command.Format) ? "png" : command.Format.Trim().ToLowerInvariant(),
+                Format: string.IsNullOrWhiteSpace(command.Format) ? string.Empty : command.Format.Trim().ToLowerInvariant(),
                 Dpi: command.Dpi,
                 PaddingPx: command.PaddingPx,
                 IncludeCaption: command.IncludeCaption,

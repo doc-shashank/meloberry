@@ -1,4 +1,5 @@
 import { esc } from "../rpc.js";
+import { appState, subscribe } from "../state.js";
 import { hydrateIcons } from "../icons.js";
 
 const FOLLOWUPS = [
@@ -64,6 +65,14 @@ const LAYOUT_EDITOR_CARD = {
   cta: "Open Editor"
 };
 
+const MELOMG_SETTINGS_CARD = {
+  id: "melomg-settings",
+  title: "Melomg Settings",
+  desc: "Configure ONNX models, extraction DPI, pixel boundaries, masking, and cache.",
+  icon: "ui/wand",
+  cta: "Open Settings"
+};
+
 function getTimeGreeting(date = new Date()) {
   const hour = date.getHours();
   if (hour >= 5 && hour < 12) return "Good Morning!";
@@ -125,9 +134,16 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
     }
   });
 
+  subscribe((_state, reason) => {
+    if ((reason === "toolchain" || reason === "melomg-installed" || reason === "boot") && appState.activeView === "landing") {
+      render();
+    }
+  });
+
   const render = () => {
     closeGlossary();
     const greeting = getTimeGreeting();
+    const showMelomgSettings = Boolean(appState.toolchain?.melomgInstalled || appState.melomgAvailable);
 
     containerEl.innerHTML = `
       <div class="landing-shell">
@@ -157,20 +173,40 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
             `).join("")}
           </div>
 
-          <div class="landing-card landing-layout-editor-card" role="button" tabindex="0" data-wf-card="${LAYOUT_EDITOR_CARD.id}">
-            <div class="landing-card-top">
-              <span class="landing-icon" data-icon="${LAYOUT_EDITOR_CARD.icon}"></span>
+          <div class="landing-side-rail">
+            <div class="landing-card landing-layout-editor-card" role="button" tabindex="0" data-wf-card="${LAYOUT_EDITOR_CARD.id}">
+              <div class="landing-card-top">
+                <span class="landing-icon" data-icon="${LAYOUT_EDITOR_CARD.icon}"></span>
+              </div>
+              <div class="landing-card-body">
+                <div class="landing-card-title">${esc(LAYOUT_EDITOR_CARD.title)}</div>
+                <div class="landing-card-desc">${esc(LAYOUT_EDITOR_CARD.desc)}</div>
+              </div>
+              <div class="landing-card-foot">
+                <span class="landing-card-cta">
+                  <span>${esc(LAYOUT_EDITOR_CARD.cta)}</span>
+                  <span class="icon-slot" data-icon="ui/chevron-right"></span>
+                </span>
+              </div>
             </div>
-            <div class="landing-card-body">
-              <div class="landing-card-title">${esc(LAYOUT_EDITOR_CARD.title)}</div>
-              <div class="landing-card-desc">${esc(LAYOUT_EDITOR_CARD.desc)}</div>
-            </div>
-            <div class="landing-card-foot">
-              <span class="landing-card-cta">
-                <span>${esc(LAYOUT_EDITOR_CARD.cta)}</span>
-                <span class="icon-slot" data-icon="ui/chevron-right"></span>
-              </span>
-            </div>
+
+            ${showMelomgSettings ? `
+              <div class="landing-card landing-melomg-settings-card accent-blue" role="button" tabindex="0" data-wf-card="${MELOMG_SETTINGS_CARD.id}">
+                <div class="landing-card-top">
+                  <span class="landing-icon" data-icon="${MELOMG_SETTINGS_CARD.icon}"></span>
+                </div>
+                <div class="landing-card-body">
+                  <div class="landing-card-title">${esc(MELOMG_SETTINGS_CARD.title)}</div>
+                  <div class="landing-card-desc">${esc(MELOMG_SETTINGS_CARD.desc)}</div>
+                </div>
+                <div class="landing-card-foot">
+                  <span class="landing-card-cta">
+                    <span>${esc(MELOMG_SETTINGS_CARD.cta)}</span>
+                    <span class="icon-slot" data-icon="ui/chevron-right"></span>
+                  </span>
+                </div>
+              </div>
+            ` : ""}
           </div>
         </div>
       </div>

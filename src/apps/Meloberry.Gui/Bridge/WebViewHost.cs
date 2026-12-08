@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.Core;
 
 namespace Meloberry.Gui.Bridge;
 
-public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisposable
+public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAssetUrlResolver, IDisposable
 {
     public const string VirtualHostName = "app.meloberry.local";
     public const string AssetsVirtualHostName = "assets.meloberry.local";
@@ -22,6 +22,7 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
     private readonly ConcurrentDictionary<string, string> _registeredAssetFiles = new(StringComparer.OrdinalIgnoreCase);
     private string? _mappedAssetRoot;
     private CoreWebView2Environment? _environment;
+    private Task<CoreWebView2Environment>? _prewarmEnvTask;
     private CoreWebView2Controller? _controller;
     private CoreWebView2? _webView;
     private int _disposed;
@@ -46,20 +47,26 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
 
     public bool IsInitialized => _webView is not null;
 
+    public void PrewarmEnvironment()
+    {
+        if (IsDisposed || _prewarmEnvTask is not null) return;
+        Directory.CreateDirectory(_userDataFolder);
+        Directory.CreateDirectory(_webAssetsDirectory);
+        var envOptions = _cdpPort is > 0
+            ? new CoreWebView2EnvironmentOptions($"--remote-debugging-port={_cdpPort.Value}")
+            : null;
+        _prewarmEnvTask = CoreWebView2Environment.CreateAsync(
+            browserExecutableFolder: null,
+            userDataFolder: _userDataFolder,
+            options: envOptions);
+    }
+
     public async Task InitializeAsync(nint parentHwnd, int initialWidth, int initialHeight, int initialInset = 0)
     {
         if (IsDisposed) return;
 
-        Directory.CreateDirectory(_userDataFolder);
-        Directory.CreateDirectory(_webAssetsDirectory);
-
-        var envOptions = _cdpPort is > 0
-            ? new CoreWebView2EnvironmentOptions($"--remote-debugging-port={_cdpPort.Value}")
-            : null;
-        var environment = await CoreWebView2Environment.CreateAsync(
-            browserExecutableFolder: null,
-            userDataFolder: _userDataFolder,
-            options: envOptions);
+        PrewarmEnvironment();
+        var environment = await _prewarmEnvTask!;
 
         if (IsDisposed) return;
         _environment = environment;
@@ -177,6 +184,8 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
         return mapped ? $"https://{AssetsVirtualHostName}/" : null;
     }
 
+    public string? ResolveAssetUrl(string fullFilePath) => BuildAssetUrl(fullFilePath);
+
     public string? BuildAssetUrl(string filePath)
     {
         if (IsDisposed || string.IsNullOrWhiteSpace(filePath))
@@ -248,27 +257,74 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IDisp
             return;
         }
 
-        try
+        var deferral = e.GetDeferral();
+        var env = _environment;
+        var targetFile = fullFile;
+        _ = Task.Run(async () =>
         {
-            byte[] bytes;
-            using (var fs = new FileStream(fullFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            byte[]? bytes = null;
+            bool notFound = false;
+            try
             {
+                await using var fs = new FileStream(
+                    targetFile,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete,
+                    bufferSize: 81920,
+                    useAsync: true);
                 bytes = new byte[fs.Length];
-                fs.ReadExactly(bytes);
+                await fs.ReadExactlyAsync(bytes);
+            }
+            catch (FileNotFoundException)
+            {
+                notFound = true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                notFound = true;
+            }
+            catch
+            {
+                bytes = null;
             }
 
-            var stream = new MemoryStream(bytes, writable: false);
-            var contentType = GuessContentType(fullFile);
-            e.Response = _environment.CreateWebResourceResponse(
-                stream,
-                200,
-                "OK",
-                $"Content-Type: {contentType}\r\nCache-Control: no-cache");
-        }
-        catch
-        {
-            e.Response = _environment.CreateWebResourceResponse(null, 500, "Internal Server Error", "Content-Type: text/plain");
-        }
+            InvokeOnUiThread(() =>
+            {
+                try
+                {
+                    if (IsDisposed)
+                        return;
+
+                    if (notFound)
+                    {
+                        e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain");
+                    }
+                    else if (bytes is not null)
+                    {
+                        var stream = new MemoryStream(bytes, writable: false);
+                        var contentType = GuessContentType(targetFile);
+                        e.Response = env.CreateWebResourceResponse(
+                            stream,
+                            200,
+                            "OK",
+                            $"Content-Type: {contentType}\r\nCache-Control: no-cache");
+                    }
+                    else
+                    {
+                        e.Response = env.CreateWebResourceResponse(null, 500, "Internal Server Error", "Content-Type: text/plain");
+                    }
+                }
+                catch
+                {
+                    // Ignore COM exceptions if WebView2 closed mid-request.
+                }
+                finally
+                {
+                    try { deferral.Complete(); } catch { }
+                }
+            });
+        });
     }
 
     private static string GuessContentType(string path) =>

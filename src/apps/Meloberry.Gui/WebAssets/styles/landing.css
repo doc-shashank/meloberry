@@ -77,8 +77,16 @@
   border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
 }
 
-.landing-layout-editor-card {
-  height: 100%;
+.landing-side-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.landing-layout-editor-card,
+.landing-melomg-settings-card {
+  flex: 1 1 0;
 }
 
 .landing-card:hover {

@@ -16,6 +16,25 @@ public sealed class ProcessMelomgAdapter(
     IWorkingDirectoryProvider workingDirectoryProvider) : IPdfFigureExtractionPort
 {
     private static readonly string[] MelomgPathNames = ["melomg.exe"];
+    private static readonly object RuntimeCacheLock = new();
+    private static readonly TimeSpan RuntimeCacheTtl = TimeSpan.FromSeconds(5);
+    private static string? _cachedRuntimeKey;
+    private static DateTime _cachedRuntimeExpiresUtc;
+    private static PdfRuntimeStatusDto? _cachedRuntimeStatus;
+    private static string? _inflightRuntimeKey;
+    private static Task<Result<PdfRuntimeStatusDto>>? _inflightRuntimeTask;
+
+    public static void InvalidateRuntimeStatusCache()
+    {
+        lock (RuntimeCacheLock)
+        {
+            _cachedRuntimeKey = null;
+            _cachedRuntimeStatus = null;
+            _cachedRuntimeExpiresUtc = DateTime.MinValue;
+            _inflightRuntimeKey = null;
+            _inflightRuntimeTask = null;
+        }
+    }
 
     public bool IsAvailable => ResolveExecutablePath() is not null;
 
@@ -40,9 +59,59 @@ public sealed class ProcessMelomgAdapter(
                 DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe, in sibling MELOMG folder, or on PATH. Install MELOMG or set MELOMG_EXE.");
         }
 
-        var exec = await RunJsonCommandAsync(exe, ["runtime", "status"], onStderrLine: null, ct);
-        if (!exec.IsSuccess) return exec.Error!;
-        return ParseRuntimeStatus(exec.Value);
+        var cacheKey = $"{exe}|{storageOptions.AppDataDirectory}";
+        Task<Result<PdfRuntimeStatusDto>>? sharedTask;
+        lock (RuntimeCacheLock)
+        {
+            if (_cachedRuntimeStatus is not null &&
+                string.Equals(_cachedRuntimeKey, cacheKey, StringComparison.OrdinalIgnoreCase) &&
+                DateTime.UtcNow < _cachedRuntimeExpiresUtc)
+            {
+                return _cachedRuntimeStatus;
+            }
+
+            if (_inflightRuntimeTask is not null &&
+                string.Equals(_inflightRuntimeKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+            {
+                sharedTask = _inflightRuntimeTask;
+            }
+            else
+            {
+                sharedTask = FetchAndCacheRuntimeStatusAsync(exe, cacheKey);
+                _inflightRuntimeKey = cacheKey;
+                _inflightRuntimeTask = sharedTask;
+            }
+        }
+
+        return await sharedTask.WaitAsync(ct);
+    }
+
+    private async Task<Result<PdfRuntimeStatusDto>> FetchAndCacheRuntimeStatusAsync(string exe, string cacheKey)
+    {
+        try
+        {
+            var exec = await RunJsonCommandAsync(exe, ["runtime", "status"], onStderrLine: null, CancellationToken.None);
+            if (!exec.IsSuccess) return exec.Error!;
+            var parsed = ParseRuntimeStatus(exec.Value);
+            lock (RuntimeCacheLock)
+            {
+                _cachedRuntimeKey = cacheKey;
+                _cachedRuntimeStatus = parsed;
+                _cachedRuntimeExpiresUtc = DateTime.UtcNow.Add(RuntimeCacheTtl);
+            }
+            return parsed;
+        }
+        finally
+        {
+            lock (RuntimeCacheLock)
+            {
+                if (string.Equals(_inflightRuntimeKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    _inflightRuntimeKey = null;
+                    _inflightRuntimeTask = null;
+                }
+            }
+        }
     }
 
     public async Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(
@@ -68,6 +137,7 @@ public sealed class ProcessMelomgAdapter(
             };
         var exec = await RunJsonCommandAsync(exe, args, filteredProgress, ct);
         if (!exec.IsSuccess) return exec.Error!;
+        InvalidateRuntimeStatusCache();
         onProgress?.Invoke("MELOMG runtime setup completed.");
         return ParseRuntimeStatus(exec.Value);
     }
@@ -77,19 +147,28 @@ public sealed class ProcessMelomgAdapter(
         string workspaceDirectory,
         double? confidenceOverride = null,
         CancellationToken ct = default) =>
-        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, onProgress: null, ct);
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh: false, onProgress: null, ct);
+
+    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride,
+        Action<PdfProgressDto>? onProgress,
+        CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh: false, onProgress, ct);
 
     public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
         string pdfPath,
         string workspaceDirectory,
         double? confidenceOverride,
+        bool refresh,
         Action<PdfProgressDto>? onProgress,
         CancellationToken ct = default)
     {
         var exe = ResolveExecutablePath();
         if (exe is null) return MissingExecutableError();
 
-        var args = new List<string>(BuildIngestArguments(pdfPath, confidenceOverride));
+        var args = new List<string>(BuildIngestArguments(pdfPath, confidenceOverride, refresh));
         if (onProgress is not null) args.Add("--progress");
 
         var exec = await RunJsonCommandAsync(exe, args, onStderrLine: line => TryForwardProgressLine(line, onProgress), ct);
@@ -217,8 +296,11 @@ public sealed class ProcessMelomgAdapter(
             args.Add("--dpi");
             args.Add(request.Dpi.Value.ToString(CultureInfo.InvariantCulture));
         }
-        args.Add("--padding");
-        args.Add(request.PaddingPx.ToString(CultureInfo.InvariantCulture));
+        if (request.PaddingPx.HasValue)
+        {
+            args.Add("--padding");
+            args.Add(request.PaddingPx.Value.ToString(CultureInfo.InvariantCulture));
+        }
 
         if (request.IncludeCaption) args.Add("--include-caption");
         if (request.DetectLabelsMetadataOnly) args.Add("--detect-labels");
@@ -403,15 +485,50 @@ public sealed class ProcessMelomgAdapter(
         return masks;
     }
 
-    public static IReadOnlyList<string> BuildIngestArguments(string pdfPath, double? confidenceOverride = null)
+    public static IReadOnlyList<string> BuildIngestArguments(string pdfPath, double? confidenceOverride = null, bool refresh = false)
     {
         var args = new List<string> { "ingest", pdfPath, "--retain-db" };
+        if (refresh)
+            args.Add("--refresh");
         if (confidenceOverride.HasValue)
         {
             args.Add("--confidence");
             args.Add(confidenceOverride.Value.ToString("0.###", CultureInfo.InvariantCulture));
         }
         return args;
+    }
+
+    public async Task<Result<MelomgDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default)
+    {
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var exec = await RunJsonCommandAsync(exe, ["config", "get"], onStderrLine: null, ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var data = exec.Value;
+        return new MelomgDefaultsDto(
+            Format: GetString(data, "format") ?? "png",
+            Dpi: GetInt(data, "dpi") is > 0 and var dpi ? dpi : 150,
+            Quality: GetString(data, "quality") ?? "90",
+            PaddingPx: GetInt(data, "paddingPx"),
+            NamingMode: GetString(data, "namingMode") ?? "number",
+            IncludeCaption: GetBool(data, "includeCaption"),
+            IncludeMetadata: GetBool(data, "includeMetadata"),
+            EmitManifest: GetBool(data, "emitManifest"),
+            TightBounds: GetBool(data, "tightBounds"),
+            ExtractContour: GetBool(data, "extractContour"),
+            MaskStyle: GetString(data, "maskStyle") ?? "solid",
+            MaskColorHex: GetString(data, "maskColorHex") ?? "#1E293B",
+            MaskMode: GetString(data, "maskMode") ?? "apply",
+            PreferPolygonMasks: GetBool(data, "preferPolygonMasks"),
+            DefaultProvider: GetString(data, "defaultProvider") ?? "directml",
+            AutoInstallRuntime: GetBool(data, "autoInstallRuntime"),
+            OfflineByDefault: GetBool(data, "offlineByDefault"),
+            TextFormat: GetString(data, "textFormat") ?? "markdown",
+            ExcludeHeadersFooters: GetBool(data, "excludeHeadersFooters"),
+            DeHyphenate: GetBool(data, "deHyphenate"),
+            NormalizeLigatures: GetBool(data, "normalizeLigatures"));
     }
 
     public async Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default)

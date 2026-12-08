@@ -19,7 +19,8 @@ public sealed class GetDraftCanvasHtmlHandler(
     IDraftRepository draftRepository,
     ILayoutRepository layoutRepository,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IDraftCanvasPageBuilder canvasPageBuilder)
+    IDraftCanvasPageBuilder canvasPageBuilder,
+    IAssetUrlResolver? assetUrlResolver = null)
 {
     public async Task<Result<GetDraftCanvasHtmlResult>> HandleAsync(
         GetDraftCanvasHtmlQuery query,
@@ -55,7 +56,15 @@ public sealed class GetDraftCanvasHtmlHandler(
             activeQuestionSpecId ??= activeComp.OrderedItems[0].Id;
         }
 
-        var html = canvasPageBuilder.BuildHtml(draft, layouts, activeCompId, activeQuestionSpecId, query.AppTheme);
+        var html = await canvasPageBuilder.BuildHtmlAsync(
+            draft,
+            workspaceDir,
+            layouts,
+            activeCompId,
+            activeQuestionSpecId,
+            query.AppTheme,
+            assetUrlResolver,
+            cancellationToken);
         return Result<GetDraftCanvasHtmlResult>.Success(
             new GetDraftCanvasHtmlResult(html, activeCompId, activeQuestionSpecId));
     }

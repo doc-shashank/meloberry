@@ -35,7 +35,18 @@ public sealed partial class SlidingWebAppGenerator(
 
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
-    private static string RenderSafeMarkdownHtml(string markdown) =>
+    [ThreadStatic]
+    private static Func<string?, string?>? _activeAssetUrlRewriter;
+
+    internal static T WithAssetUrlRewriter<T>(Func<string?, string?>? rewriter, Func<T> action)
+    {
+        var prev = _activeAssetUrlRewriter;
+        _activeAssetUrlRewriter = rewriter;
+        try { return action(); }
+        finally { _activeAssetUrlRewriter = prev; }
+    }
+
+    internal static string RenderSafeMarkdownHtml(string markdown) =>
         MarkdownUrlAttributeRegex().Replace(Markdown.ToHtml(markdown, MarkdownPipeline), static match =>
         {
             var rawAttr = match.Groups["attr"].Value;
@@ -47,6 +58,16 @@ public sealed partial class SlidingWebAppGenerator(
                 normalized.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
             {
                 return $"{rawAttr}{q}#{q}";
+            }
+
+            if (rawAttr.TrimStart().StartsWith("src", StringComparison.OrdinalIgnoreCase) &&
+                _activeAssetUrlRewriter is { } rewriter &&
+                !decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                var rewritten = rewriter(decoded);
+                if (!string.IsNullOrWhiteSpace(rewritten))
+                    return $"{rawAttr}{q}{WebUtility.HtmlEncode(rewritten)}{q}";
             }
 
             if (rawAttr.TrimStart().StartsWith("href", StringComparison.OrdinalIgnoreCase) &&
@@ -73,10 +94,16 @@ public sealed partial class SlidingWebAppGenerator(
             return match.Value;
         });
 
-    private static string? EncodeAssetPath(string? path)
+    internal static string? EncodeAssetPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             return path;
+        if (_activeAssetUrlRewriter is { } rewriter)
+        {
+            var rewritten = rewriter(path);
+            if (!string.IsNullOrWhiteSpace(rewritten))
+                return rewritten;
+        }
         return string.Join('/', path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
     }
 
@@ -163,7 +190,7 @@ public sealed partial class SlidingWebAppGenerator(
         new(comp.Id, "article", MergeArticleComponentOverrides(layouts, comp.LayoutOverrides), null, null,
             comp.ArticleBlocks.Select(BuildArticleBlockRenderModel).ToList(), null, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index);
 
-    private static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b)
+    internal static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b)
     {
         if (b.Kind == ArticleBlockKind.Table)
         {
@@ -280,7 +307,7 @@ public sealed partial class SlidingWebAppGenerator(
         return html;
     }
 
-    private static SlideRenderModel BuildQuestionSlide(
+    internal static SlideRenderModel BuildQuestionSlide(
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides)
     {
         if (question is McqQuestion mcq)
@@ -603,7 +630,7 @@ public sealed partial class SlidingWebAppGenerator(
         return new(!string.IsNullOrWhiteSpace(side.Text) ? RenderSafeMarkdownHtml(side.Text) : null, EncodeAssetPath(side.ImagePath), pos);
     }
 
-    private static Dictionary<string, Dictionary<string, string>> BuildProfilesMap(IReadOnlyDictionary<string, LayoutProfile> layouts)
+    internal static Dictionary<string, Dictionary<string, string>> BuildProfilesMap(IReadOnlyDictionary<string, LayoutProfile> layouts)
     {
         var map = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in LayoutBoundsCatalog.SupportedTargets)
@@ -1252,7 +1279,7 @@ window.addEventListener('message', e => {
   if (e.origin && e.origin !== 'null') {
     try {
       const u = new URL(e.origin);
-      if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') return;
+      if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost' && u.hostname !== 'app.meloberry.local') return;
     } catch { return; }
   }
   const msg = e.data;

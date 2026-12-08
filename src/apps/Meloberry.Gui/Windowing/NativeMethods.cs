@@ -9,6 +9,7 @@ internal static unsafe partial class NativeMethods
     internal const uint WM_PAINT = 0x000F;
     internal const uint WM_CLOSE = 0x0010;
     internal const uint WM_ERASEBKGND = 0x0014;
+    internal const uint WM_GETMINMAXINFO = 0x0024;
     internal const uint WM_NCCALCSIZE = 0x0083;
     internal const uint WM_NCHITTEST = 0x0084;
     internal const uint WM_NCLBUTTONDOWN = 0x00A1;
@@ -74,6 +75,16 @@ internal static unsafe partial class NativeMethods
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MINMAXINFO
+    {
+        public POINT PtReserved;
+        public POINT PtMaxSize;
+        public POINT PtMaxPosition;
+        public POINT PtMinTrackSize;
+        public POINT PtMaxTrackSize;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -232,6 +243,10 @@ internal static unsafe partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool UpdateWindow(nint hWnd);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool InvalidateRect(nint hWnd, nint lpRect, [MarshalAs(UnmanagedType.Bool)] bool bErase);
+
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool DestroyWindow(nint hWnd);
@@ -374,11 +389,16 @@ internal static unsafe partial class NativeMethods
 
     internal static void TryApplyDarkMicaChrome(nint hwnd)
     {
-        int useDark = 1;
-        _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(int));
+        TrySetDarkMode(hwnd, dark: true);
 
         int backdrop = DWMSBT_MAINWINDOW;
         _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(int));
+    }
+
+    internal static void TrySetDarkMode(nint hwnd, bool dark)
+    {
+        int useDark = dark ? 1 : 0;
+        _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(int));
     }
 
     internal static void TryExtendFrameIntoClientArea(nint hwnd)

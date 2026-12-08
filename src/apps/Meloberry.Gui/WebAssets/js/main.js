@@ -20,11 +20,12 @@ import { createEditFlowController } from "./views/edit-flow.js";
 import { createViewerController } from "./views/viewer.js";
 import { createExtractorController } from "./views/extractor.js";
 import { createLayoutEditorController } from "./views/layout-editor.js";
+import { createMelomgSettingsController } from "./views/melomg-settings.js";
 
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "layout-editor"];
+const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "layout-editor", "melomg-settings"];
 
 function updateTitlebarCenter(stepperCfg) {
   const centerEl = $("titlebarCenter");
@@ -35,13 +36,20 @@ function updateTitlebarCenter(stepperCfg) {
     return;
   }
 
-  if (appState.activeView === "viewer" || appState.activeView === "extractor" || appState.activeView === "layout-editor") {
+  if (
+    appState.activeView === "viewer" ||
+    appState.activeView === "extractor" ||
+    appState.activeView === "layout-editor" ||
+    appState.activeView === "melomg-settings"
+  ) {
     const label =
       appState.activeView === "viewer"
         ? "Viewer"
         : appState.activeView === "layout-editor"
           ? "Layout Editor"
-          : "Image Extractor";
+          : appState.activeView === "melomg-settings"
+            ? "Melomg Settings"
+            : "Image Extractor";
     centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${label}</span>`;
     return;
   }
@@ -135,8 +143,19 @@ function syncChromeOffset() {
 }
 
 function closeOverlayModals() {
-  for (const id of ["settingsModal", "inspectAgentsModal", "agentPromptModal", "glossaryPopover"]) {
+  for (const id of [
+    "settingsModal",
+    "inspectAgentsModal",
+    "agentPromptModal",
+    "glossaryPopover",
+    "addSpecPopover",
+    "specInspectorPopover"
+  ]) {
     $(id)?.classList.add("hidden");
+  }
+  const inputPromptModal = $("inputPromptModal");
+  if (inputPromptModal && !inputPromptModal.classList.contains("hidden")) {
+    $("btnInputModalCancel")?.click();
   }
   if (!layoutSaveInFlight) {
     pendingLayoutExitAction = null;
@@ -196,22 +215,33 @@ function switchViewImmediate(viewName) {
   if (prevView !== viewName) {
     controllers[viewName]?.onActivate?.();
   }
-  if (viewName === "landing" || viewName === "viewer" || viewName === "extractor" || viewName === "layout-editor") {
+  if (
+    viewName === "landing" ||
+    viewName === "viewer" ||
+    viewName === "extractor" ||
+    viewName === "layout-editor" ||
+    viewName === "melomg-settings"
+  ) {
     updateTitlebarCenter(null);
   }
 }
 
-function switchView(viewName) {
+function switchView(viewName, onSwitched = null) {
+  const proceed = () => {
+    switchViewImmediate(viewName);
+    onSwitched?.();
+  };
   if (appState.activeView === "layout-editor" && viewName !== "layout-editor") {
-    confirmLeaveLayoutEditorIfDirty(() => switchViewImmediate(viewName));
+    confirmLeaveLayoutEditorIfDirty(proceed);
     return;
   }
-  switchViewImmediate(viewName);
+  proceed();
 }
 
 function openTargetInViewer(targetPath) {
-  switchView("viewer");
-  controllers.viewer?.openTarget?.(targetPath);
+  switchView("viewer", () => {
+    controllers.viewer?.openTarget?.(targetPath);
+  });
 }
 
 function formatWorkspaceLabel(dirPath, emptyLabel = "No Active Workspace") {
@@ -239,6 +269,11 @@ function updateChrome() {
   if (agentsWrap) {
     const hasAgents = Boolean(appState.activation?.agentsMdPath || appState.draft?.agentsMdExists);
     agentsWrap.classList.toggle("hidden", !hasAgents);
+    const metricsEl = $("agentsMenuMetrics");
+    if (metricsEl) {
+      metricsEl.textContent = appState.activation?.agentsMdPath
+        || (appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\AGENTS.md` : "Ready in workspace");
+    }
   }
 
   const versionEl = $("host-version");
@@ -439,19 +474,17 @@ function openSettingsModal() {
   `;
 
   body.querySelector("#btnSettingsCopyCliPath")?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard?.writeText(cliPath);
+    if (await copyToClipboard(cliPath)) {
       toast("CLI path copied to clipboard.", "ok");
-    } catch {
+    } else {
       toast("Could not copy CLI path.", "warn");
     }
   });
 
   body.querySelector("#btnSettingsCopyWsPath")?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard?.writeText(activeWs);
+    if (await copyToClipboard(activeWs)) {
       toast("Workspace path copied to clipboard.", "ok");
-    } catch {
+    } else {
       toast("Could not copy workspace path.", "warn");
     }
   });
@@ -466,8 +499,11 @@ function openSettingsModal() {
 
   for (const btn of body.querySelectorAll("[data-pick-theme]")) {
     btn.addEventListener("click", () => {
-      setTheme(btn.dataset.pickTheme);
-      openSettingsModal();
+      const picked = btn.dataset.pickTheme;
+      setTheme(picked);
+      for (const card of body.querySelectorAll("[data-pick-theme]")) {
+        card.classList.toggle("drop-target-active", card.dataset.pickTheme === appState.theme);
+      }
     });
   }
 
@@ -840,6 +876,20 @@ function bindShellControls() {
 
   window.addEventListener("keydown", (e) => {
     if (e.altKey && e.key === "ArrowLeft") {
+      const blockingModals = [
+        "inputPromptModal",
+        "layoutUnsavedModal",
+        "settingsModal",
+        "inspectAgentsModal",
+        "agentPromptModal",
+        "specContentModal"
+      ];
+      if (blockingModals.some((id) => {
+        const el = $(id);
+        return el && !el.classList.contains("hidden");
+      })) {
+        return;
+      }
       e.preventDefault();
       if (!controllers[appState.activeView]?.goBack?.() && appState.activeView !== "landing") {
         switchView("landing");
@@ -849,6 +899,15 @@ function bindShellControls() {
     if (e.key !== "Escape") return;
     const inputPromptModal = $("inputPromptModal");
     if (inputPromptModal && !inputPromptModal.classList.contains("hidden")) {
+      return;
+    }
+    const layoutUnsavedModal = $("layoutUnsavedModal");
+    if (layoutUnsavedModal && !layoutUnsavedModal.classList.contains("hidden")) {
+      if (!layoutSaveInFlight) {
+        pendingLayoutExitAction = null;
+        layoutUnsavedModal.classList.add("hidden");
+      }
+      e.stopImmediatePropagation();
       return;
     }
     const settingsModal = $("settingsModal");
@@ -893,6 +952,11 @@ function bindShellControls() {
     if (!e.target.closest("#agentActivityWrap")) $("agentActivityPopover")?.classList.add("hidden");
   });
 
+  // Clicking inside embedded iframes shifts focus out of the host document without bubbling click.
+  window.addEventListener("blur", () => {
+    closeHeaderPopovers();
+  });
+
   window.addEventListener("resize", syncChromeOffset);
   const overlayEl = $("topChromeOverlay");
   if (overlayEl && typeof ResizeObserver === "function") {
@@ -931,6 +995,11 @@ function diffChangedDraftIds(prevDraft, nextDraft) {
       mark(comp.id);
       for (const s of comp.orderedItems || []) mark(s.id);
       continue;
+    }
+    const prevSelSig = JSON.stringify(prevComp.selections || []);
+    const nextSelSig = JSON.stringify(comp.selections || []);
+    if (prevSelSig !== nextSelSig) {
+      mark(comp.id);
     }
     const prevSpecs = new Map((prevComp.orderedItems || []).map((s) => [s.id, s]));
     for (const s of comp.orderedItems || []) {
@@ -1065,7 +1134,11 @@ function bindLiveEvents() {
   });
 
   rpc.on("melomg.progress", (payload) => {
-    controllers.extractor?.setProgress?.(payload);
+    if (typeof appState.inlineMelomgProgressHandler === "function") {
+      appState.inlineMelomgProgressHandler(payload);
+    } else {
+      controllers.extractor?.setProgress?.(payload);
+    }
   });
 
   rpc.on("shell.window.stateChanged", (payload) => {
@@ -1077,8 +1150,6 @@ function bindLiveEvents() {
 
 async function boot() {
   document.documentElement.dataset.theme = appState.theme;
-  await preloadCommonIcons();
-  await hydrateIcons(document);
 
   controllers.landing = createLandingController($("view-landing"), {
     onSelectWorkflow: (wfId) => switchView(wfId)
@@ -1100,107 +1171,128 @@ async function boot() {
     onRefreshToolchain: refreshToolchainStatus
   });
   controllers["layout-editor"] = createLayoutEditorController($("view-layout-editor"));
+  controllers["melomg-settings"] = createMelomgSettingsController($("view-melomg-settings"), {
+    onSettingsClosed: () => {
+      void refreshToolchainStatus();
+      controllers.extractor?.refreshDefaults?.();
+    }
+  });
 
   subscribe(updateChrome);
   bindShellControls();
   bindLiveEvents();
 
+  // First-paint immediately so the user sees the Landing Page without waiting on subprocesses or disk scans.
+  updateMaximizeButton(true);
+  updateChrome();
+  switchView("landing");
+  void hydrateIcons(document);
+  void preloadCommonIcons();
+
   if (!rpc.isAvailable) {
-    updateChrome();
-    switchView("landing");
     return;
   }
 
-  const [hostInfoRes, workspaceListRes, runtimeRes, toolchainRes] = await Promise.allSettled([
-    rpc.call("shell.host.info"),
-    rpc.call("workspace.list", { includeAll: true }),
-    rpc.call("melomg.runtime.status"),
-    rpc.call("shell.toolchain.status")
-  ]);
+  rpc.call("shell.window.setTheme", { theme: appState.theme }).catch(() => {});
 
-  const hostInfo = hostInfoRes.status === "fulfilled" ? hostInfoRes.value : null;
-  const runtime = runtimeRes.status === "fulfilled" ? runtimeRes.value : null;
-  const tc = toolchainRes.status === "fulfilled" ? toolchainRes.value : null;
+  // Kick off all boot RPCs in parallel; fast host info hydrates immediately while slower toolchain/melomg checks resolve in background.
+  const hostInfoPromise = rpc.call("shell.host.info");
+  const workspaceListPromise = rpc.call("workspace.list", { includeAll: true });
+  const runtimePromise = rpc.call("melomg.runtime.status");
+  const toolchainPromise = rpc.call("shell.toolchain.status");
+  void ensureSchemaCatalog().catch(() => {});
 
-  if (hostInfoRes.status === "rejected") {
-    const msg = hostInfoRes.reason?.message || "Failed to load host info.";
-    toast(msg, "error");
-    addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
-  }
-  if (workspaceListRes.status === "rejected") {
-    const msg = workspaceListRes.reason?.message || "Failed to list workspaces.";
-    addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
-  }
-  if (runtimeRes.status === "rejected") {
-    const msg = runtimeRes.reason?.message || "MELOMG runtime unavailable.";
-    addNotification({ title: "MELOMG Unavailable", message: msg, kind: "warn" });
-  }
+  // 1. Fast path: host metadata, window maximize state, and active workspace/draft hydration.
+  hostInfoPromise
+    .then(async (hostInfo) => {
+      updateMaximizeButton(Boolean(hostInfo?.isMaximized));
+      setState({
+        hostInfo,
+        hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.4.0",
+        borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome
+      }, "host-info");
 
-  let initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
-  let initialWatchedDir = hostInfo?.watchedDirectory || "";
-  if (hostInfo && !hostInfo.workspaceSpecifiedByCli) {
-    const savedLastWs = loadLastWorkspace();
-    if (savedLastWs && savedLastWs.toLowerCase() !== initialWorkspaceDir.toLowerCase()) {
-      try {
-        const dirRes = await rpc.call("workspace.directory.set", { directory: savedLastWs });
-        initialWorkspaceDir = dirRes?.directory || savedLastWs;
-        initialWatchedDir = dirRes?.watchedDirectory || initialWatchedDir;
-      } catch {
-        removeRecentWorkspace(savedLastWs);
+      let initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
+      let initialWatchedDir = hostInfo?.watchedDirectory || "";
+      if (hostInfo && !hostInfo.workspaceSpecifiedByCli) {
+        const savedLastWs = loadLastWorkspace();
+        if (savedLastWs && savedLastWs.toLowerCase() !== initialWorkspaceDir.toLowerCase()) {
+          try {
+            const dirRes = await rpc.call("workspace.directory.set", { directory: savedLastWs });
+            initialWorkspaceDir = dirRes?.directory || savedLastWs;
+            initialWatchedDir = dirRes?.watchedDirectory || initialWatchedDir;
+          } catch {
+            removeRecentWorkspace(savedLastWs);
+          }
+        }
       }
+      if (initialWorkspaceDir && !initialWatchedDir) {
+        try {
+          const dirRes = await rpc.call("workspace.directory.set", { directory: initialWorkspaceDir });
+          initialWorkspaceDir = dirRes?.directory || initialWorkspaceDir;
+          initialWatchedDir = dirRes?.watchedDirectory || initialWatchedDir;
+        } catch {
+          // Non-fatal: keep hostInfo fallback
+        }
+      }
+
+      let initialDraft = null;
+      if (initialWorkspaceDir) {
+        try {
+          const draftRes = await rpc.call("draft.get", { workspacePath: initialWorkspaceDir });
+          initialDraft = draftRes?.draft || null;
+        } catch {
+          initialDraft = null;
+        }
+      }
+
+      setState({
+        activeWorkspaceDir: initialWorkspaceDir,
+        watchedDirectory: initialWatchedDir,
+        liveSyncActive: Boolean(initialWatchedDir),
+        draft: initialDraft
+      }, "boot-workspace");
+
+      if (initialWorkspaceDir) {
+        notifyWorkspaceSwitched();
+      }
+    })
+    .catch((err) => {
+      const msg = err?.message || "Failed to load host info.";
+      toast(msg, "error");
+      addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
+    });
+
+  workspaceListPromise.catch((err) => {
+    const msg = err?.message || "Failed to list workspaces.";
+    addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
+  });
+
+  // 2. Background path: single-flight MELOMG runtime & toolchain status.
+  Promise.allSettled([runtimePromise, toolchainPromise]).then(([runtimeRes, toolchainRes]) => {
+    const runtime = runtimeRes.status === "fulfilled" ? runtimeRes.value : null;
+    const tc = toolchainRes.status === "fulfilled" ? toolchainRes.value : null;
+
+    if (runtimeRes.status === "rejected") {
+      const msg = runtimeRes.reason?.message || "MELOMG runtime unavailable.";
+      addNotification({ title: "MELOMG Unavailable", message: msg, kind: "warn" });
     }
-  }
-  if (initialWorkspaceDir && !initialWatchedDir) {
-    try {
-      const dirRes = await rpc.call("workspace.directory.set", { directory: initialWorkspaceDir });
-      initialWorkspaceDir = dirRes?.directory || initialWorkspaceDir;
-      initialWatchedDir = dirRes?.watchedDirectory || initialWatchedDir;
-    } catch {
-      // Non-fatal: keep hostInfo fallback
-    }
-  }
-  let initialDraft = null;
-  if (initialWorkspaceDir) {
-    try {
-      const draftRes = await rpc.call("draft.get", { workspacePath: initialWorkspaceDir });
-      initialDraft = draftRes?.draft || null;
-    } catch {
-      initialDraft = null;
-    }
-  }
 
-  updateMaximizeButton(Boolean(hostInfo?.isMaximized));
-
-  setState({
-    hostInfo,
-    hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.4.0",
-    borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
-    activeWorkspaceDir: initialWorkspaceDir,
-    watchedDirectory: initialWatchedDir,
-    liveSyncActive: Boolean(initialWatchedDir),
-    draft: initialDraft,
-    melomgAvailable: Boolean(runtime?.available),
-    melomgChecked: true,
-    melomgStatus: runtime?.status || null,
-    toolchain: {
-      checked: toolchainRes.status === "fulfilled",
-      cliInstalled: Boolean(tc?.cliInstalled),
-      cliPath: tc?.cliPath || null,
-      melomgInstalled: Boolean(tc?.melomgInstalled),
-      melomgRuntimeReady: Boolean(tc?.melomgRuntimeReady),
-      melomgEngine: tc?.melomgEngine || "",
-      melomgDiagnostic: tc?.melomgDiagnostic || ""
-    }
-  }, "boot");
-
-  if (initialWorkspaceDir) {
-    controllers.create?.onWorkspaceSwitched?.(false);
-    controllers.edit?.onWorkspaceSwitched?.(false);
-  }
-
-  await ensureSchemaCatalog().catch(() => {});
-
-  switchView("landing");
+    setState({
+      melomgAvailable: Boolean(runtime?.available ?? tc?.melomgInstalled),
+      melomgChecked: true,
+      melomgStatus: runtime?.status || tc?.melomgStatus || null,
+      toolchain: {
+        checked: toolchainRes.status === "fulfilled",
+        cliInstalled: Boolean(tc?.cliInstalled),
+        cliPath: tc?.cliPath || null,
+        melomgInstalled: Boolean(tc?.melomgInstalled),
+        melomgRuntimeReady: Boolean(tc?.melomgRuntimeReady),
+        melomgEngine: tc?.melomgEngine || "",
+        melomgDiagnostic: tc?.melomgDiagnostic || ""
+      }
+    }, "toolchain");
+  });
 }
 
 boot();

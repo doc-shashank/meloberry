@@ -91,7 +91,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   const renderPicker = (host) => {
     const tc = appState.toolchain || {};
     const cliReady = !tc.checked || tc.cliInstalled;
-    if (!cliReady) editManually = true;
+    const effectiveManual = !cliReady || editManually;
 
     let toolchainBanner = "";
     if (tc.checked && !tc.cliInstalled) {
@@ -100,12 +100,12 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
           <span><strong>Meloberry CLI (mby) not detected.</strong> Exporting <code>AGENTS.md</code> is disabled until <code>mby</code> is installed.</span>
           <button class="btn btn-xs btn-ghost" type="button" id="edit-recheck-tc">Re-check</button>
         </div>`;
-    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !editManually) {
+    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !effectiveManual) {
       toolchainBanner = `
         <div class="outdated-bar mt-8" style="border-radius:8px;">
           <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
         </div>`;
-    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !editManually) {
+    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !effectiveManual) {
       toolchainBanner = `
         <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
           <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
@@ -142,7 +142,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
 
           <div class="row-between wrap gap-8 mt-8" style="padding-top:10px;border-top:1px solid var(--border);">
             <label class="check-label">
-              <input type="checkbox" id="edit-agent-bridge" ${editManually ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
+              <input type="checkbox" id="edit-agent-bridge" ${effectiveManual ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
               Edit manually (skip AGENTS.md)
             </label>
             <button class="btn btn-h32 btn-primary" type="button" id="edit-open-btn" ${busy || !packagePath ? "disabled" : ""}>
@@ -164,7 +164,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       const workDirEl = host.querySelector("#edit-workdir");
       if (workDirEl) workingDirectory = workDirEl.value;
       const bridgeEl = host.querySelector("#edit-agent-bridge");
-      if (bridgeEl) editManually = bridgeEl.checked;
+      if (bridgeEl && !bridgeEl.disabled) editManually = bridgeEl.checked;
     };
 
     host.querySelector("#edit-workdir")?.addEventListener("input", (e) => {
@@ -279,7 +279,9 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
 
     host.querySelector("#edit-open-btn")?.addEventListener("click", async () => {
       workingDirectory = host.querySelector("#edit-workdir").value.trim();
-      editManually = host.querySelector("#edit-agent-bridge").checked;
+      const bridgeEl = host.querySelector("#edit-agent-bridge");
+      if (bridgeEl && !bridgeEl.disabled) editManually = bridgeEl.checked;
+      const useManual = !cliReady || editManually;
       errorMsg = "";
       const token = renderToken;
       busy = true;
@@ -290,7 +292,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         const res = await rpc.call("workflow.openPackageForEdit", {
           packagePath,
           workingDirectory: workingDirectory || undefined,
-          activateAgentBridge: !editManually
+          activateAgentBridge: !useManual
         });
 
         editSession = res;
@@ -309,7 +311,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         toast(`Loaded package (${res.copiedAssetCount || 0} assets copied).`, "ok");
         busy = false;
         if (active && token === renderToken && stage === "pick") {
-          if (!editManually && res.agentsMdPath) {
+          if (!useManual && res.agentsMdPath) {
             onStepperUpdate?.(getStepper());
             renderPicker(host);
             void openAgentPromptModal({
