@@ -33,7 +33,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
 
 # GUI headless smoke test
 dotnet run --project src/apps/Meloberry.Gui/Meloberry.Gui.csproj -- --smoke-report artifacts/smoke-report.json --app-data artifacts/smoke-appdata
+
+# Cross-platform CLI test suite (Windows / Linux / macOS)
+dotnet test Meloberry.Cli.slnf -c Release --nologo
+
+# Cross-platform CLI publishes (framework-dependent single-file)
+dotnet publish src/apps/Meloberry.Cli/Meloberry.Cli.csproj -c Release -r win-x64 --self-contained false
+dotnet publish src/apps/Meloberry.Cli/Meloberry.Cli.csproj -c Release -r linux-x64 --self-contained false
+dotnet publish src/apps/Meloberry.Cli/Meloberry.Cli.csproj -c Release -r osx-arm64 --self-contained false
 ```
+
+---
+
+## GitHub Actions CI & Cross-Platform CLI Releases
+
+- **`.github/workflows/ci.yml`:** Runs on `push` (`master`/`main`) and `pull_request` across:
+  - `windows-latest`: full `dotnet test Meloberry.sln -c Release` (`UnitTests`, `CliTests`, `GuiTests`, `ArchitectureTests`, plus headless Edge CDP in `KitchenSinkGoldenIntegrationTests`) and `win-x64` CLI smoke check.
+  - `ubuntu-latest`: `dotnet test Meloberry.Cli.slnf -c Release` (ensuring Chromium/Chrome is installed for Linux CDP verification) + `linux-x64` `mby` publish & smoke check.
+  - `macos-latest`: `dotnet test Meloberry.Cli.slnf -c Release` + `osx-arm64` `mby` publish & smoke check.
+- **`.github/workflows/release-cli.yml`:** Runs on `v*` and `cli-v*` tags (or manual dispatch), building and smoke-testing `win-x64` (`mby-cli-<ver>-win-x64.zip` containing `mby.exe`), `linux-x64` (`mby-cli-<ver>-linux-x64.tar.gz` containing `mby`), and `osx-arm64` (`mby-cli-<ver>-osx-arm64.tar.gz` containing `mby`), and attaching the archives plus `SHA256SUMS.txt` to the GitHub Release.
 
 ---
 

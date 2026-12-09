@@ -7,7 +7,7 @@
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <AssemblyName>mby</AssemblyName>
-    <AssemblyName Condition="'$(Configuration)' == 'Release'">mby-cli-$(Version)</AssemblyName>
+    <AssemblyName Condition="'$(Configuration)' == 'Release' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win'))">mby-cli-$(Version)</AssemblyName>
     <RootNamespace>Meloberry.Cli</RootNamespace>
     <Version>0.4.0</Version>
     <VersionPrefix>0.4.0</VersionPrefix>
@@ -18,7 +18,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <PublishDir>..\..\..\app\</PublishDir>
+    <PublishDir Condition="'$(RuntimeIdentifier)' == '' or $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win'))">..\..\..\app\</PublishDir>
     <PublishSingleFile Condition="'$(_IsPublishing)' == 'true'">true</PublishSingleFile>
     <EnableCompressionInSingleFile Condition="'$(_IsPublishing)' == 'true' and '$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(_IsPublishing)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
