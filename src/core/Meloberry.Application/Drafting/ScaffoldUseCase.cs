@@ -3,24 +3,22 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Drafting;
 
-public sealed record ScaffoldCommand(
+public sealed record GenerateScaffoldCommand(
     string? InputFilePath = null,
     string? InlineJson = null,
     string Format = "md",
     string? OutputPath = null,
-    bool Apply = false,
+    bool StageForApply = false,
     bool AllowPlaceholders = false,
-    string? ApplyWorkingDirectory = null,
     string? BaseDirectoryOverride = null);
 
-public sealed record ScaffoldResponse(
+public sealed record GeneratedScaffoldResult(
     string Format,
     string Slug,
     string? RawJson = null,
@@ -30,17 +28,18 @@ public sealed record ScaffoldResponse(
     IReadOnlyList<string>? ReferencedAssetPaths = null,
     IReadOnlyList<string>? PlaceholderSpecsUsed = null,
     IReadOnlyList<string>? Warnings = null,
-    ApplySpecResponse? Applied = null);
+    string? ApplySourcePath = null,
+    string? ApplyAssetBaseDirectory = null,
+    string? TempStageDirectory = null);
 
-public sealed class ScaffoldHandler(
+public sealed class GenerateScaffoldHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
-    ApplySpecHandler applyHandler,
     IChainTransactionManager? transactionManager = null,
     IDeclarativeSpecLoader? specLoader = null)
 {
     private static readonly JsonSerializerOptions ReadOptions = MeloberryJsonOptions.LenientCamelCase;
 
-    public async Task<Result<ScaffoldResponse>> HandleAsync(ScaffoldCommand command, CancellationToken cancellationToken = default)
+    public async Task<Result<GeneratedScaffoldResult>> HandleAsync(GenerateScaffoldCommand command, CancellationToken cancellationToken = default)
     {
         var format = string.IsNullOrWhiteSpace(command.Format) ? "md" : command.Format.Trim().ToLowerInvariant();
         if (format is not ("md" or "markdown" or "json"))
@@ -114,13 +113,14 @@ public sealed class ScaffoldHandler(
 
         string? writtenPath = null;
         string? tempStageDir = null;
+        bool succeeded = false;
         try
         {
             if (format == "md")
             {
                 string? targetDir = !string.IsNullOrWhiteSpace(command.OutputPath)
                     ? Path.GetFullPath(command.OutputPath)
-                    : (command.Apply ? Path.Combine(Path.GetTempPath(), $"mby_scaffold_{Guid.NewGuid():N}") : null);
+                    : (command.StageForApply ? Path.Combine(Path.GetTempPath(), $"mby_scaffold_{Guid.NewGuid():N}") : null);
 
                 if (!string.IsNullOrWhiteSpace(targetDir))
                 {
@@ -136,17 +136,8 @@ public sealed class ScaffoldHandler(
                         writtenPath = targetDir;
                 }
 
-                ApplySpecResponse? applied = null;
-                if (command.Apply)
-                {
-                    var applyRes = await applyHandler.HandleAsync(
-                        new ApplySpecCommand(null, targetDir, WorkingDirectory: command.ApplyWorkingDirectory, AssetBaseDirectoryOverride: targetDir),
-                        cancellationToken);
-                    if (!applyRes.IsSuccess) return applyRes.Error!;
-                    applied = applyRes.Value;
-                }
-
-                return new ScaffoldResponse(
+                succeeded = true;
+                return new GeneratedScaffoldResult(
                     "md",
                     generated.Slug,
                     MarkdownFiles: generated.MarkdownFiles,
@@ -155,7 +146,9 @@ public sealed class ScaffoldHandler(
                     ReferencedAssetPaths: generated.ReferencedAssetPaths.Count > 0 ? generated.ReferencedAssetPaths : null,
                     PlaceholderSpecsUsed: generated.PlaceholderSpecsUsed.Count > 0 ? generated.PlaceholderSpecsUsed : null,
                     Warnings: generated.Warnings.Count > 0 ? generated.Warnings : null,
-                    Applied: applied);
+                    ApplySourcePath: targetDir,
+                    ApplyAssetBaseDirectory: targetDir,
+                    TempStageDirectory: tempStageDir);
             }
 
             // format == "json"
@@ -175,7 +168,7 @@ public sealed class ScaffoldHandler(
                 writtenPath = jsonFile;
                 assetBaseForApply = parentDir;
             }
-            else if (command.Apply && (generated.RequiresPlaceholderImage || generated.ReferencedAssetPaths.Count > 0))
+            else if (command.StageForApply && (generated.RequiresPlaceholderImage || generated.ReferencedAssetPaths.Count > 0))
             {
                 tempStageDir = Path.Combine(Path.GetTempPath(), $"mby_scaffold_{Guid.NewGuid():N}");
                 Directory.CreateDirectory(tempStageDir);
@@ -183,17 +176,8 @@ public sealed class ScaffoldHandler(
                 assetBaseForApply = tempStageDir;
             }
 
-            ApplySpecResponse? jsonApplied = null;
-            if (command.Apply)
-            {
-                var applyRes = await applyHandler.HandleAsync(
-                    new ApplySpecCommand(null, null, generated.RawJson, WorkingDirectory: command.ApplyWorkingDirectory, AssetBaseDirectoryOverride: assetBaseForApply),
-                    cancellationToken);
-                if (!applyRes.IsSuccess) return applyRes.Error!;
-                jsonApplied = applyRes.Value;
-            }
-
-            return new ScaffoldResponse(
+            succeeded = true;
+            return new GeneratedScaffoldResult(
                 "json",
                 generated.Slug,
                 RawJson: generated.RawJson,
@@ -202,11 +186,14 @@ public sealed class ScaffoldHandler(
                 ReferencedAssetPaths: generated.ReferencedAssetPaths.Count > 0 ? generated.ReferencedAssetPaths : null,
                 PlaceholderSpecsUsed: generated.PlaceholderSpecsUsed.Count > 0 ? generated.PlaceholderSpecsUsed : null,
                 Warnings: generated.Warnings.Count > 0 ? generated.Warnings : null,
-                Applied: jsonApplied);
+                ApplySourcePath: null,
+                ApplyAssetBaseDirectory: assetBaseForApply,
+                TempStageDirectory: tempStageDir);
         }
         finally
         {
-            TemporaryWorkspaceCleanup.TryDeleteDirectory(tempStageDir);
+            if (!succeeded)
+                TemporaryWorkspaceCleanup.TryDeleteDirectory(tempStageDir);
         }
     }
 

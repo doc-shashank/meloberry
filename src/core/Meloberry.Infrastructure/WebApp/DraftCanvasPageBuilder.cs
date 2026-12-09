@@ -2,14 +2,11 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.WebApp;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 using Meloberry.Infrastructure.ContentSpecs;
@@ -33,7 +30,7 @@ public sealed class DraftCanvasPageBuilder(
     private readonly ISpecIconProvider _specIconProvider = specIconProvider ?? new EmbeddedSpecIconProvider();
 
     public string BuildHtml(
-        WorkspaceDraft draft,
+        CanvasDraftModel draft,
         IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? activeComponentId,
         string? activeQuestionSpecId,
@@ -43,7 +40,7 @@ public sealed class DraftCanvasPageBuilder(
             .GetResult();
 
     public async Task<string> BuildHtmlAsync(
-        WorkspaceDraft draft,
+        CanvasDraftModel draft,
         string workspaceDirectory,
         IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? activeComponentId,
@@ -83,7 +80,7 @@ public sealed class DraftCanvasPageBuilder(
         }
 
         var icons = _specIconProvider.GetIcons();
-        var activeComponents = draft.ResolveActiveComponents();
+        var activeComponents = draft.Components;
         var activeComp = !string.IsNullOrWhiteSpace(activeComponentId)
             ? activeComponents.FirstOrDefault(c => string.Equals(c.Id, activeComponentId, StringComparison.OrdinalIgnoreCase))
             : null;
@@ -97,8 +94,8 @@ public sealed class DraftCanvasPageBuilder(
         if (activeComp is not null)
         {
             var items = activeComp.OrderedItems ?? [];
-            IEnumerable<BlueprintSpecInstance> targetSpecs;
-            if (activeComp.Kind == BlueprintComponentKind.Quiz && items.Count > 0)
+            IEnumerable<CanvasSpecModel> targetSpecs;
+            if (activeComp.IsQuiz && items.Count > 0)
             {
                 var qSpec = !string.IsNullOrWhiteSpace(activeQuestionSpecId)
                     ? items.FirstOrDefault(s => string.Equals(s.Id, activeQuestionSpecId, StringComparison.OrdinalIgnoreCase))
@@ -134,8 +131,8 @@ public sealed class DraftCanvasPageBuilder(
         var canvasData = new CanvasPagePayload(
             HasComponent: activeComp is not null,
             CompId: activeComp?.Id ?? string.Empty,
-            CompKind: activeComp?.Kind == BlueprintComponentKind.Quiz ? "quiz" : "article",
-            CompTitle: activeComp?.Title ?? (activeComp?.Kind == BlueprintComponentKind.Quiz ? "Untitled Quiz" : "Untitled Article"),
+            CompKind: activeComp?.IsQuiz == true ? "quiz" : "article",
+            CompTitle: activeComp?.Title ?? (activeComp?.IsQuiz == true ? "Untitled Quiz" : "Untitled Article"),
             Profiles: profilesMap,
             LinkCards: linkCardsDict,
             Specs: specPayloads);
@@ -588,8 +585,8 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
     }
 
     private async Task<CanvasSpecPayload> BuildSpecPayloadAsync(
-        BlueprintComponent comp,
-        BlueprintSpecInstance spec,
+        CanvasComponentModel comp,
+        CanvasSpecModel spec,
         string fullWs,
         IReadOnlyDictionary<string, LayoutProfile> layouts,
         IReadOnlyDictionary<string, string> icons,
@@ -598,12 +595,12 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         CancellationToken cancellationToken)
     {
         var iconSvg = icons.TryGetValue(spec.Topic, out var svg) ? svg : string.Empty;
-        var mode = spec.Content?.Mode ?? BlueprintContentMode.None;
+        var mode = spec.Content?.Mode ?? CanvasContentMode.None;
         bool isEmpty = mode switch
         {
-            BlueprintContentMode.RawText => string.IsNullOrWhiteSpace(spec.Content?.RawText),
-            BlueprintContentMode.MarkdownFile => string.IsNullOrWhiteSpace(spec.Content?.MarkdownFilePath),
-            BlueprintContentMode.ImageFile => string.IsNullOrWhiteSpace(spec.Content?.ImagePath) && string.IsNullOrWhiteSpace(spec.Content?.RawText),
+            CanvasContentMode.RawText => string.IsNullOrWhiteSpace(spec.Content?.RawText),
+            CanvasContentMode.MarkdownFile => string.IsNullOrWhiteSpace(spec.Content?.MarkdownFilePath),
+            CanvasContentMode.ImageFile => string.IsNullOrWhiteSpace(spec.Content?.ImagePath) && string.IsNullOrWhiteSpace(spec.Content?.RawText),
             _ => true
         };
 
@@ -619,7 +616,7 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
 
         string rawBody = string.Empty;
         string? linkedFilePath = null;
-        if (mode == BlueprintContentMode.MarkdownFile)
+        if (mode == CanvasContentMode.MarkdownFile)
         {
             linkedFilePath = spec.Content!.MarkdownFilePath;
             if (string.IsNullOrWhiteSpace(fullWs) ||
@@ -672,11 +669,11 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         var articleBlocks = new List<ArticleBlock>();
         var linkCards = new List<ArticleLinkCard>();
         var quizQuestions = new List<Question>();
-        var issues = new List<DraftSpecValidationIssue>();
+        var issues = new List<SpecMaterializationIssue>();
 
         await DraftSpecMaterializer.CollectInMemoryEntitiesAsync(
-            comp,
-            spec,
+            comp.Id,
+            spec.Id,
             parseRes.Value,
             fullWs,
             articleBlocks,

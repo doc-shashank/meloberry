@@ -1,0 +1,4 @@
+.mby-rating-row { display: flex; gap: var(--rate-btn-gap, 12px); margin-top: 8px; justify-content: center; }
+.mby-rate-btn { padding: 9px 18px; border-radius: var(--rate-btn-radius, 8px); border: 1.5px solid var(--border); background: transparent; color: var(--text); font-weight: 600; cursor: pointer; }
+.mby-rate-btn.active-known { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
+.mby-rate-btn.active-review { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }

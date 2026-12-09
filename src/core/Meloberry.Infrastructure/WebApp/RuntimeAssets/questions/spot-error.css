@@ -1,0 +1,13 @@
+.mby-spot-statement { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 500); line-height: var(--prompt-line-height, 2.0); color: var(--prompt-color, var(--text)); margin-bottom: 16px; }
+.mby-error-chip-wrap { display: inline-flex; flex-direction: column; align-items: center; vertical-align: bottom; margin: 0 2px; }
+.mby-error-chip { display: inline; padding: 1px var(--error-chip-px, 6px); margin: 0; border-radius: var(--error-chip-radius, 6px); border: 1.5px solid var(--error-chip-border, var(--border)); background: var(--bg); color: var(--text); font: inherit; font-size: 0.88em; line-height: 1.35; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.mby-error-chip:hover { border-color: var(--error-chip-selected, var(--select)); }
+.mby-error-chip.selected { border-color: var(--error-chip-selected, var(--select)); background: var(--select-soft); color: var(--error-chip-selected, var(--select)); font-weight: 650; }
+.mby-error-chip.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
+.mby-error-chip.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }
+.mby-error-chip.missed-error { border-color: var(--bad); border-style: dashed; background: rgba(220, 53, 69, 0.08); }
+.mby-error-fix-badge { display: inline-block; margin-bottom: 3px; padding: 1px 7px; border-radius: 6px; background: rgba(25, 135, 84, 0.16); color: var(--ok); font-size: 0.72em; font-weight: 700; line-height: 1.25; white-space: nowrap; }
+.mby-fix-input-row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); }
+.mby-fix-input-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.mby-fix-input { font: inherit; font-size: 15px; padding: 7px 11px; border-radius: 8px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); outline: none; }
+.mby-fix-input:focus { border-color: var(--select); }

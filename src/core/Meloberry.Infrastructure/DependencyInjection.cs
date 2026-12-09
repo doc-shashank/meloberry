@@ -50,6 +50,7 @@ public static class DependencyInjection
 
         services.AddSingleton(options);
         services.AddSingleton<IStoragePathProvider>(options);
+        services.AddSingleton<SqliteAppSettingsStore>();
         services.TryAddSingleton<IHostMetadataProvider>(
             new AssemblyHostMetadataProvider(typeof(DependencyInjection).Assembly, "mby"));
         services.AddSingleton<ChainTransactionManager>();
@@ -83,14 +84,14 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureLayoutsDomain(this IServiceCollection services)
     {
-        services.AddSingleton<SqliteLayoutRepository>();
-        services.AddSingleton<ILayoutRepository>(sp => sp.GetRequiredService<SqliteLayoutRepository>());
+        services.AddSingleton<ILayoutRepository, SqliteLayoutRepository>();
         services.AddSingleton<ILayoutEditorPageBuilder, LayoutEditorPageBuilder>();
         return services;
     }
 
     public static IServiceCollection AddInfrastructureWebAppDomain(this IServiceCollection services)
     {
+        services.AddSingleton<ILayoutPreviewAssetsProvider, WebAppPreviewAssetsProvider>();
         services.AddSingleton<IDraftCanvasPageBuilder, DraftCanvasPageBuilder>();
         services.AddSingleton<ILocalWebHost, HttpLocalWebHost>();
         services.AddSingleton<IViewerSessionManager, ViewerSessionManager>();
@@ -106,7 +107,9 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureMediaDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IContentInspector, FileContentInspector>();
+        services.AddSingleton<FileContentInspector>();
+        services.AddSingleton<IContentInspector>(sp => sp.GetRequiredService<FileContentInspector>());
+        services.AddSingleton<IStoredAssetVerifier>(sp => sp.GetRequiredService<FileContentInspector>());
         services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
         return services;
     }

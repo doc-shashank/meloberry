@@ -731,8 +731,12 @@ public sealed class WorkspaceDraft
         };
     }
 
-    public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind) =>
-        ContentTopicCatalog.IsValidTopicForKind(kind, topic);
+    public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind) => kind switch
+    {
+        BlueprintComponentKind.Article => ContentTopicCatalog.IsArticleTopic(topic),
+        BlueprintComponentKind.Quiz => ContentTopicCatalog.IsQuizTopic(topic),
+        _ => false
+    };
 
     private int FindComponentIndex(string componentId) =>
         _components.FindIndex(c => string.Equals(c.Id, componentId?.Trim(), StringComparison.OrdinalIgnoreCase));

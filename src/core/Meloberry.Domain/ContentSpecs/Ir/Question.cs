@@ -1,5 +1,4 @@
 using Meloberry.Domain.Kernel;
-using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Domain.ContentSpecs.Ir;
 
@@ -74,7 +73,7 @@ public abstract class Question : IIndexedEntity
 
     public Result<string> SetLayoutOverride(string propertyName, string rawValue)
     {
-        var resolved = LayoutBoundsCatalog.ValidateAndResolveForEntityOverride(LayoutTargetKey, propertyName, rawValue);
+        var resolved = EntityLayoutValidationRegistry.ValidateAndResolveForEntityOverride(LayoutTargetKey, propertyName, rawValue);
         if (!resolved.IsSuccess) return resolved.Error!;
         _layoutOverrides[resolved.Value.CanonicalName] = resolved.Value.Value;
         return resolved.Value.Value;

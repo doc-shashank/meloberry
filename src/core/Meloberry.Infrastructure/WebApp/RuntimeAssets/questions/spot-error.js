@@ -1,0 +1,152 @@
+(function (MBY) {
+  function buildSpotErrorCard(slide, ctx, onAnswered) {
+    const m = ctx.metricById.get(slide.id), se = slide.spotError;
+    const card = mk('div', 'mby-card', null, [createUpperTab('SPOT THE ERROR')]);
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'spot-error'));
+    if (!ctx.gradedStateMap.has(slide.id)) ctx.gradedStateMap.set(slide.id, { selectedSpans: new Set(), pickedNoError: false, fixes: {}, checked: false, isCorrect: null });
+    const st = ctx.gradedStateMap.get(slide.id);
+
+    const promptMedia = se.imagePath ? mk('div', 'mby-prompt-media', null, [ctx.makeZoomImg(se.imagePath)]) : null;
+    const stmtEl = mk('div', 'mby-spot-statement');
+    const chipByIdx = new Map();
+    const fixRow = mk('div', 'mby-fix-input-row hidden');
+    const checkBtn = mk('button', 'mby-check-btn', 'Check Answer'); checkBtn.type = 'button';
+
+    function rebuildFixInputs() {
+      if (!se.requireFix) return;
+      fixRow.innerHTML = '';
+      if (st.pickedNoError || st.selectedSpans.size === 0) { fixRow.classList.add('hidden'); return; }
+      fixRow.classList.remove('hidden');
+      Array.from(st.selectedSpans).sort((a, b) => a - b).forEach(spanIdx => {
+        const seg = se.segments.find(s => s.spanIndex === spanIdx);
+        const label = mk('label', 'mby-fix-input-label', `Correction for "${ctx.htmlToPlainText(seg?.html || '')}":`);
+        const inp = mk('input', 'mby-fix-input');
+        inp.type = 'text'; inp.autocomplete = 'off'; inp.placeholder = 'Type the corrected wording...';
+        if (st.fixes[spanIdx]) inp.value = st.fixes[spanIdx];
+        inp.addEventListener('input', () => { st.fixes[spanIdx] = inp.value; });
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+        fixRow.appendChild(label); fixRow.appendChild(inp);
+      });
+    }
+
+    let noErrorBtn = null;
+    (se.segments || []).forEach(seg => {
+      if (!seg.isCandidate) {
+        const sp = mk('span'); sp.innerHTML = seg.html; ctx.renderMathIn(sp);
+        stmtEl.appendChild(sp);
+        return;
+      }
+      const chipWrap = mk('span', 'mby-error-chip-wrap');
+      const chip = mk('button', 'mby-error-chip'); chip.type = 'button';
+      chip.innerHTML = seg.html; ctx.renderMathIn(chip);
+      if (st.selectedSpans.has(seg.spanIndex)) chip.classList.add('selected');
+      chip.addEventListener('click', () => {
+        st.pickedNoError = false;
+        if (noErrorBtn) noErrorBtn.classList.remove('selected');
+        if (st.selectedSpans.has(seg.spanIndex)) { st.selectedSpans.delete(seg.spanIndex); chip.classList.remove('selected'); }
+        else { st.selectedSpans.add(seg.spanIndex); chip.classList.add('selected'); }
+        rebuildFixInputs();
+      });
+      chipWrap.appendChild(chip);
+      chipByIdx.set(seg.spanIndex, { chip, seg });
+      stmtEl.appendChild(chipWrap);
+    });
+
+    if (se.allowNoError || se.noError) {
+      noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No error in this statement');
+      noErrorBtn.type = 'button';
+      noErrorBtn.addEventListener('click', () => {
+        st.pickedNoError = !st.pickedNoError;
+        noErrorBtn.classList.toggle('selected', st.pickedNoError);
+        if (st.pickedNoError) {
+          st.selectedSpans.clear();
+          chipByIdx.forEach(({ chip }) => chip.classList.remove('selected'));
+        }
+        rebuildFixInputs();
+      });
+    }
+
+    rebuildFixInputs();
+    const feedback = mk('span');
+    const explanationBox = MBY.helpers.createExplanationBox(se.explanationHtml, st.checked, ctx);
+    const retryBtn = MBY.helpers.createRetryBtn(() => {
+      st.selectedSpans.clear();
+      st.pickedNoError = false;
+      st.fixes = {};
+      st.checked = false;
+      st.isCorrect = null;
+      stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
+      chipByIdx.forEach(({ chip }) => chip.classList.remove('selected', 'correct', 'wrong', 'missed-error'));
+      if (noErrorBtn) noErrorBtn.classList.remove('selected', 'correct', 'wrong');
+      rebuildFixInputs();
+      feedback.textContent = '';
+      if (explanationBox) explanationBox.classList.add('hidden');
+      retryBtn.classList.add('hidden');
+      if (m) m.isCorrect = null;
+      if (onAnswered) onAnswered();
+      requestAnimationFrame(ctx.updateScrollDownHint);
+    }, st.checked);
+
+    checkBtn.addEventListener('click', () => {
+      let allOk = true;
+      stmtEl.querySelectorAll('.mby-error-fix-badge').forEach(el => el.remove());
+
+      if (se.noError) {
+        allOk = st.pickedNoError && st.selectedSpans.size === 0;
+        if (noErrorBtn) { noErrorBtn.classList.remove('correct', 'wrong'); noErrorBtn.classList.add('correct'); }
+        chipByIdx.forEach(({ chip, seg }) => {
+          chip.classList.remove('correct', 'wrong', 'missed-error');
+          if (st.selectedSpans.has(seg.spanIndex)) chip.classList.add('wrong');
+        });
+      } else {
+        if (st.pickedNoError) { allOk = false; noErrorBtn?.classList.add('wrong'); }
+        else { noErrorBtn?.classList.remove('wrong', 'correct'); }
+
+        chipByIdx.forEach(({ chip, seg }) => {
+          const picked = st.selectedSpans.has(seg.spanIndex);
+          chip.classList.remove('correct', 'wrong', 'missed-error');
+          if (seg.isError) {
+            if (picked) {
+              const fixOk = !se.requireFix || MBY.helpers.evaluateRecallMatch(st.fixes[seg.spanIndex] || '', seg.corrections || [], true, false) !== 'wrong';
+              chip.classList.add(fixOk ? 'correct' : 'wrong');
+              if (!fixOk) allOk = false;
+            } else {
+              chip.classList.add('missed-error');
+              allOk = false;
+            }
+            if (seg.corrections?.length) {
+              const badge = mk('span', 'mby-error-fix-badge');
+              badge.innerHTML = '→ ' + (seg.primaryCorrectionHtml || '');
+              ctx.renderMathIn(badge);
+              chip.insertAdjacentElement('beforebegin', badge);
+            }
+          } else if (picked) {
+            chip.classList.add('wrong');
+            allOk = false;
+          }
+        });
+      }
+
+      st.checked = true; st.isCorrect = allOk;
+      MBY.helpers.recordGradeAttempt(m, allOk);
+      MBY.helpers.setFeedbackMessage(feedback, allOk ? 'Correct!' : 'Review highlighted segments.', allOk);
+      retryBtn.classList.remove('hidden');
+      if (explanationBox) explanationBox.classList.remove('hidden');
+      if (onAnswered) onAnswered();
+      requestAnimationFrame(ctx.updateScrollDownHint);
+    });
+
+    const actionRowItems = noErrorBtn ? [noErrorBtn, checkBtn, retryBtn, feedback] : [checkBtn, retryBtn, feedback];
+    card.appendChild(mk('div', 'mby-card-body', null, [promptMedia, stmtEl, fixRow, mk('div', 'mby-action-row', null, actionRowItems), explanationBox]));
+    return card;
+  }
+
+  MBY.gradedKinds['spot-error'] = true;
+  MBY.kindLabels['spot-error'] = 'Spot the Error';
+  MBY.questions['spot-error'] = buildSpotErrorCard;
+  MBY.search['spot-error'] = (q, parts, ctx) => {
+    if (!q.spotError) return;
+    (q.spotError.segments || []).forEach(s => { parts.push(ctx.htmlToPlainText(s.html)); if (s.corrections) parts.push(s.corrections.join(' ')); });
+    if (q.spotError.explanationHtml) parts.push(ctx.htmlToPlainText(q.spotError.explanationHtml));
+  };
+})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

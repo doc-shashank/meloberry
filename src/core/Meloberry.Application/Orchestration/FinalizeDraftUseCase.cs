@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Packaging;

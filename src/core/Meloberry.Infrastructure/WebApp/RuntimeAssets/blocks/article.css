@@ -1,0 +1,10 @@
+.mby-article-blocks { display: flex; flex-direction: column; gap: var(--block-spacing, 20px); }
+.mby-article-blocks table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.94em; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: block; overflow-x: auto; }
+.mby-article-blocks thead { background: var(--accent-soft); color: var(--accent); }
+.mby-article-blocks th, .mby-article-blocks td { padding: 10px 14px; border: 1px solid var(--border); text-align: left; }
+.mby-article-blocks tbody tr:nth-child(even) { background: var(--bg); }
+.mby-article-blocks blockquote { margin: 12px 0; padding: 10px 16px; border-left: var(--blockquote-border-w, 4px) solid var(--blockquote-accent, var(--accent)); background: var(--blockquote-bg, var(--accent-soft)); border-radius: 0 10px 10px 0; color: var(--text); }
+.mby-article-blocks blockquote p { margin: 0.25em 0; }
+.mby-article-blocks hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+.mby-article-blocks ul.contains-task-list { list-style: none; padding-left: 4px; }
+.mby-article-blocks .task-list-item { display: flex; align-items: baseline; gap: 8px; margin: 4px 0; }

@@ -1,7 +1,7 @@
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Application.ContentSpecs;
+namespace Meloberry.Application.Workspaces;
 
 internal static class DiagramExploreMaterializer
 {

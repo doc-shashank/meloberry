@@ -5,6 +5,7 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
+using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
@@ -256,17 +257,17 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         // Every content spec & auxiliary runtime component should be emitted for the kitchen-sink deck
         var expectedComponentAssets = new[]
         {
-            "components/aux/media-zoom.css",
-            "components/aux/media-zoom.js",
-            "components/aux/links.css",
-            "components/aux/links.js",
-            "components/aux/quiz-bundle.css",
-            "components/aux/quiz-bundle.js",
-            "components/aux/graded-core.css",
-            "components/aux/graded-core.js",
-            "components/aux/rating-row.css",
-            "components/aux/dnd-shuffle.css",
-            "components/aux/dnd-shuffle.js",
+            "components/auxiliary/media-zoom.css",
+            "components/auxiliary/media-zoom.js",
+            "components/auxiliary/links.css",
+            "components/auxiliary/links.js",
+            "components/auxiliary/quiz-bundle.css",
+            "components/auxiliary/quiz-bundle.js",
+            "components/auxiliary/graded-core.css",
+            "components/auxiliary/graded-core.js",
+            "components/auxiliary/rating-row.css",
+            "components/auxiliary/dnd-shuffle.css",
+            "components/auxiliary/dnd-shuffle.js",
             "components/blocks/article.css",
             "components/blocks/callout.css",
             "components/blocks/callout.js",

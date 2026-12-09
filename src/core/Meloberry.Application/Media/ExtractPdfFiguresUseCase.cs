@@ -1,6 +1,4 @@
-using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -157,7 +155,7 @@ public sealed class ExtractPdfFiguresHandler(
             artifacts.Add(new ExtractedPdfFigureArtifact(
                 fig.FigureId,
                 fig.PageNumber,
-                relImg ?? ContentTopicCatalog.NormalizeRelativeAssetPath(fig.ImagePath),
+                relImg ?? PathConfinement.NormalizeRelativeAssetPath(fig.ImagePath),
                 relMasks,
                 fig.PixelWidth,
                 fig.PixelHeight,
@@ -206,7 +204,7 @@ public sealed class ExtractPdfFiguresHandler(
 
         var full = Path.GetFullPath(fullPath);
         return PathConfinement.TryResolveInsideAllowingAbsolute(workspaceDir, full, out _)
-            ? ContentTopicCatalog.NormalizeRelativeAssetPath(Path.GetRelativePath(workspaceDir, full))
+            ? PathConfinement.NormalizeRelativeAssetPath(Path.GetRelativePath(workspaceDir, full))
             : null;
     }
 }

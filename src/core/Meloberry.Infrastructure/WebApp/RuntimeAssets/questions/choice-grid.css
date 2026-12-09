@@ -1,0 +1,11 @@
+.mby-options-grid { display: grid; grid-template-columns: repeat(var(--option-columns, 1), minmax(0, 1fr)); gap: var(--option-gap, 12px); align-items: stretch; }
+.mby-option-btn { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 10px; width: 100%; height: 100%; text-align: inherit; padding: var(--option-padding, 15px); border-radius: var(--option-radius, 12px); border: 2px solid var(--border); background: transparent; color: var(--text); cursor: pointer; font: inherit; transition: border-color 140ms ease, background 140ms ease; }
+.mby-option-btn:hover { border-color: var(--option-selected-color, var(--select)); }
+.mby-option-btn.selected { border-color: var(--option-selected-color, var(--select)); background: var(--select-soft); }
+.mby-option-btn.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
+.mby-option-btn.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
+.mby-option-media { width: 100%; display: flex; justify-content: var(--media-align, flex-start); align-items: center; }
+.mby-option-media .mby-media-wrap { width: fit-content; max-width: 100%; }
+.mby-option-text { width: 100%; }
+.mby-option-text p { margin: 0; }
+.mby-option-text p + p { margin-top: 0.4em; }

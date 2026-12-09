@@ -227,42 +227,9 @@ public sealed class ActivateWorkspaceHandler(
         string cliPrefix,
         string containerWire,
         bool includeMelomg = true,
-        bool melomgRuntimeReady = true)
-    {
-        var pdfLines = includeMelomg
-            ? $"""
-              - **PDF Figure Extraction (`{cliPrefix} pdf`)**:
-                - `{cliPrefix} pdf status --json`
-                -{(melomgRuntimeReady ? "" : $" `{cliPrefix} pdf install` *(run once before indexing/extracting)*\n  -")} `{cliPrefix} pdf index <pdf> --workspace . --json`
-                - `{cliPrefix} pdf extract <pdf|docId> [selectors...] --workspace . --json`
-                - `{cliPrefix} pdf masks <figureId> --json`
-              """
-            : "- **PDF Figure Extraction**: `melomg` is not installed in this environment; reference images directly from `./assets/` or ask the user to extract figures in Meloberry Studio.";
-
-        return $$"""
-        ## 5. Live CLI & Workspace Sync Workflow
-
-        - **Primary CLI (`{{cliPrefix}}`)** (container: `{{containerWire}}`, CWD/workspace-scoped):
-          - `{{cliPrefix}} draft get --workspace . --json`
-          - `{{cliPrefix}} draft sync ./session.yaml --dry-run --workspace . --json`
-          - `{{cliPrefix}} draft sync ./session.yaml --workspace . --json`
-          - `{{cliPrefix}} check --readiness --workspace . --json`
-          - `{{cliPrefix}} draft finalize --workspace . --all-themes --verify --json`
-        - **Live Studio Sync**: `{{cliPrefix}} draft` and `{{cliPrefix}} pdf extract` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
-        {{pdfLines}}
-        """;
-    }
+        bool melomgRuntimeReady = true) =>
+        AgentsMdRenderer.BuildLiveCliWorkflowSection(cliPrefix, containerWire, includeMelomg, melomgRuntimeReady);
 
     public static string BuildEditingExistingPackageSection(string cliPrefix, string sourcePackagePath) =>
-        $$"""
-        ## 6. Editing Existing `.mbypkg` Package
-
-        - **Source Package**: `{{sourcePackagePath}}`
-        - This workspace was unpacked from an existing `.mbypkg` archive into `.meloberry/draft.json` and `./assets/`.
-        - Inspect and edit the draft using `{{cliPrefix}} draft get --workspace . --json` and `{{cliPrefix}} draft sync ./session.yaml --workspace . --json` (or `{{cliPrefix}} draft comp` / `{{cliPrefix}} draft spec`).
-        - **Re-export & overwrite the original `.mbypkg`**:
-          - `{{cliPrefix}} draft finalize --workspace . --export-target mbypkg --package-out "{{sourcePackagePath}}" --include-layout --json`
-        - **Export to a new `.mbypkg` + WebApp** (without overwriting the original):
-          - `{{cliPrefix}} draft finalize --workspace . --export-target both --all-themes --include-layout --json`
-        """;
+        AgentsMdRenderer.BuildEditingExistingPackageSection(cliPrefix, sourcePackagePath);
 }

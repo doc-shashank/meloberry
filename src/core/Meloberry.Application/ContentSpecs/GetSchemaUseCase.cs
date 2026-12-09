@@ -1,8 +1,7 @@
 using System.Text.Json.Serialization;
-using Meloberry.Domain.AgentBridge;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
-using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.ContentSpecs;
 
@@ -1204,42 +1203,18 @@ public sealed class GetSchemaHandler(ISpecIconProvider? iconProvider = null)
             Scope: "content",
             Category: "question");
 
-    private static IReadOnlyList<SchemaLayoutPropertySpec> BuildLayoutSpecs()
-    {
-        var seen = new Dictionary<string, (LayoutPropertySpec Spec, HashSet<string> Targets)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in LayoutBoundsCatalog.AllValidTargets)
-        {
-            foreach (var spec in LayoutBoundsCatalog.GetSpecsForTarget(target))
-            {
-                if (!seen.TryGetValue(spec.Name, out var entry))
-                {
-                    entry = (spec, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-                    seen[spec.Name] = entry;
-                }
-                entry.Targets.Add(target);
-            }
-        }
-
-        return seen.Values
+    private static IReadOnlyList<SchemaLayoutPropertySpec> BuildLayoutSpecs() =>
+        EntityLayoutValidationRegistry.GetAllLayoutPropertyDescriptors()
             .Select(v => new SchemaLayoutPropertySpec(
-                v.Spec.Name,
-                v.Spec.ValueType switch
-                {
-                    LayoutPropertyType.Integer => "integer",
-                    LayoutPropertyType.Boolean => "boolean",
-                    LayoutPropertyType.Color => "color",
-                    _ => "enum"
-                },
-                v.Spec.DefaultValue,
-                v.Spec.MinValue,
-                v.Spec.MaxValue,
-                v.Spec.ValueType == LayoutPropertyType.Boolean
-                    ? ["true", "false"]
-                    : (v.Spec.AllowedValues.Count > 0 ? v.Spec.AllowedValues : null),
-                v.Targets.ToList(),
-                v.Spec.Description))
+                v.Name,
+                v.ValueType,
+                v.DefaultValue,
+                v.MinValue,
+                v.MaxValue,
+                v.AllowedValues,
+                v.ApplicableTargets,
+                v.Description))
             .ToList();
-    }
 
     private static readonly Dictionary<string, string[]> TopicNestedTypeMap = new(StringComparer.OrdinalIgnoreCase)
     {

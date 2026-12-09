@@ -22,6 +22,14 @@
     <EmbeddedResource Include="WebApp\Assets\katex\katex.min.css" LogicalName="Meloberry.Infrastructure.Web.Assets.katex.katex.min.css" />
     <EmbeddedResource Include="WebApp\Assets\katex\fonts\*.woff2" LogicalName="Meloberry.Infrastructure.Web.Assets.katex.fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="ContentSpecs\Assets\SpecIcons\*.svg" LogicalName="Meloberry.Infrastructure.Web.Assets.SpecIcons.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Analytics\Assets\cdp-verify.js" LogicalName="Meloberry.Infrastructure.Analytics.Assets.cdp-verify.js" />
+    <EmbeddedResource Include="Layouts\Assets\LayoutEditor\editor.html" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.html" />
+    <EmbeddedResource Include="Layouts\Assets\LayoutEditor\editor.css" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.css" />
+    <EmbeddedResource Include="Layouts\Assets\LayoutEditor\editor.js" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.js" />
+    <EmbeddedResource Include="WebApp\RuntimeAssets\core\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.core.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="WebApp\RuntimeAssets\auxiliary\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.auxiliary.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="WebApp\RuntimeAssets\blocks\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.blocks.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="WebApp\RuntimeAssets\questions\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.questions.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

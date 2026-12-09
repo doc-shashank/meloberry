@@ -2,12 +2,12 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.WebApp;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
+using Meloberry.Infrastructure.Kernel;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meloberry.Infrastructure.WebApp;
@@ -275,7 +275,7 @@ public sealed class HttpLocalWebHost(
         }
 
         using var scope = scopeFactory.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<IAnalysisReportStore>();
+        var store = scope.ServiceProvider.GetRequiredService<IWebAppAnalysisIngestor>();
         var saveRes = await store.SaveReportToWebAppDirectoryAsync(fullDir, reportElement, markdownText, cancellationToken);
         if (!saveRes.IsSuccess)
         {

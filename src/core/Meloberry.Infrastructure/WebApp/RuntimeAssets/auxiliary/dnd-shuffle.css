@@ -1,0 +1,4 @@
+.mby-draggable { cursor: grab; }
+.mby-draggable:active { cursor: grabbing; }
+.is-dragging { opacity: 0.45; cursor: grabbing; }
+.mby-drop-over { border-color: var(--select) !important; background: var(--select-soft) !important; box-shadow: 0 0 0 2px var(--select-soft); }

@@ -3,6 +3,7 @@ using Meloberry.Application.Analytics;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
+using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
@@ -450,7 +451,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(textWeb, "components", "blocks", "article.css")));
         Assert.False(Directory.Exists(Path.Combine(textWeb, "components", "questions")));
-        Assert.False(Directory.Exists(Path.Combine(textWeb, "components", "aux")));
+        Assert.False(Directory.Exists(Path.Combine(textWeb, "components", "auxiliary")));
         Assert.False(Directory.Exists(Path.Combine(textWeb, "katex")));
         Assert.True(File.Exists(Path.Combine(textWeb, "preview-index.json")));
         Assert.True(File.Exists(Path.Combine(textWeb, "preview-index.js")));
@@ -558,13 +559,13 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var mcqBuilt = await build.HandleAsync(new BuildWebAppCommand(mcqApplied.TargetId, mcqWeb, StaticVerifyOnly: true));
         Assert.True(mcqBuilt.IsSuccess && mcqBuilt.Value.Verify?.Passed == true);
 
-        Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "aux", "graded-core.css")));
-        Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "aux", "graded-core.js")));
+        Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "graded-core.css")));
+        Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "graded-core.js")));
         Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "questions", "choice-grid.css")));
         Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "questions", "mcq.js")));
         Assert.False(Directory.Exists(Path.Combine(mcqWeb, "components", "blocks")));
-        Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "aux", "media-zoom.js")));
-        Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "aux", "quiz-bundle.js")));
+        Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "media-zoom.js")));
+        Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "quiz-bundle.js")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "questions", "flashcard.js")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.json")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.js")));
@@ -603,14 +604,14 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(File.Exists(Path.Combine(caseWeb, "components", "questions", "fill-blank.js")));
         Assert.True(File.Exists(Path.Combine(caseWeb, "components", "questions", "recall-utils.js")));
         Assert.True(File.Exists(Path.Combine(caseWeb, "components", "questions", "blank-input.css")));
-        Assert.True(File.Exists(Path.Combine(caseWeb, "components", "aux", "graded-core.css")));
-        Assert.True(File.Exists(Path.Combine(caseWeb, "components", "aux", "graded-core.js")));
+        Assert.True(File.Exists(Path.Combine(caseWeb, "components", "auxiliary", "graded-core.css")));
+        Assert.True(File.Exists(Path.Combine(caseWeb, "components", "auxiliary", "graded-core.js")));
 
         Assert.False(File.Exists(Path.Combine(caseWeb, "components", "questions", "relabel.js")));
         Assert.False(File.Exists(Path.Combine(caseWeb, "components", "questions", "diff.js")));
         Assert.False(File.Exists(Path.Combine(caseWeb, "components", "questions", "mechanism.js")));
         Assert.False(File.Exists(Path.Combine(caseWeb, "components", "questions", "flashcard.js")));
-        Assert.False(File.Exists(Path.Combine(caseWeb, "components", "aux", "media-zoom.js")));
+        Assert.False(File.Exists(Path.Combine(caseWeb, "components", "auxiliary", "media-zoom.js")));
 
         // 4. Stale file cleanup on rebuild into the same output directory
         var heavyDir = _fx.SubDir("heavy_src");
@@ -784,7 +785,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var built = await build.HandleAsync(new BuildWebAppCommand(applied.Value.TargetId, webOut, StaticVerifyOnly: true));
         Assert.True(built.IsSuccess && built.Value.Verify?.Passed == true);
 
-        var quizBundleJs = await File.ReadAllTextAsync(Path.Combine(webOut, "components", "aux", "quiz-bundle.js"));
+        var quizBundleJs = await File.ReadAllTextAsync(Path.Combine(webOut, "components", "auxiliary", "quiz-bundle.js"));
         Assert.Contains("const answered = Boolean(", quizBundleJs);
     }
 
@@ -925,7 +926,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var mutate = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Drafting.MutateDraftHandler>();
-        var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.WebApp.GetDraftCanvasHtmlHandler>();
+        var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.GetDraftCanvasHtmlHandler>();
 
         var addComp = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
             Op: "add-comp",
@@ -959,7 +960,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
             Topic: "callout"));
         Assert.True(addEmpty.IsSuccess);
 
-        var res = await canvasHandler.HandleAsync(new Meloberry.Application.WebApp.GetDraftCanvasHtmlQuery(
+        var res = await canvasHandler.HandleAsync(new Meloberry.Application.Orchestration.GetDraftCanvasHtmlQuery(
             WorkspacePath: _fx.WorkDir,
             ComponentId: compId,
             AppTheme: "dark"));

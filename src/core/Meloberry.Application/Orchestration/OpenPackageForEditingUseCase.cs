@@ -110,7 +110,7 @@ public sealed class OpenPackageForEditingHandler(
             await draftRepository.SaveAsync(workDir, projectedDraft, cancellationToken);
 
             // Clean up the temporary imported workspace entry before optional activation.
-            await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+            await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                 workspaceRepository,
                 string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
                 string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
@@ -160,7 +160,7 @@ public sealed class OpenPackageForEditingHandler(
         }
         finally
         {
-            await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+            await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                 workspaceRepository,
                 string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
                 string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,

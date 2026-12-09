@@ -82,3 +82,20 @@ public interface IDeclarativeSpecLoader
 }
 
 public interface ISpecIconProvider { IReadOnlyDictionary<string, string> GetIcons(IEnumerable<string>? topics = null); }
+
+public sealed record ResolvedLintEntity(
+    string EntityKind,
+    string EntityId,
+    string WorkspaceId,
+    string StorageDirectory,
+    StudySession? Session = null,
+    SessionComponent? Component = null,
+    ArticleBlock? ArticleBlock = null,
+    Quiz? Quiz = null,
+    Question? Question = null);
+
+public interface IWorkspaceEntityLintResolver
+{
+    Task<Result<ResolvedLintEntity>> ResolveEntityAsync(string address, CancellationToken cancellationToken = default);
+    Task<StudySession?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default);
+}

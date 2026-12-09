@@ -1,4 +1,4 @@
-using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Kernel;
 using Meloberry.Infrastructure.AgentBridge;
 
 namespace Meloberry.Gui.Hosting;

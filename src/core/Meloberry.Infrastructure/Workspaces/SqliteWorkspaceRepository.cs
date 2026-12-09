@@ -4,13 +4,12 @@ using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Infrastructure.Kernel;
-using Meloberry.Infrastructure.Layouts;
 using Microsoft.Data.Sqlite;
 
 namespace Meloberry.Infrastructure.Workspaces;
 
 public sealed class SqliteWorkspaceRepository(
-    SqliteLayoutRepository appRegistry,
+    SqliteAppSettingsStore appRegistry,
     IWorkingDirectoryProvider workingDirectoryProvider,
     ChainTransactionManager? transactionManager = null) : IWorkspaceRepository
 {

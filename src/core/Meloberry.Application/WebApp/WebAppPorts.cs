@@ -1,5 +1,4 @@
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 
@@ -16,22 +15,68 @@ public interface IWebAppGenerator
         string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default);
 }
 
+public interface IExternalSessionPreviewProvider
+{
+    Task<StudySession?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default);
+}
+
+public sealed record CapturedAnalysisResult(
+    string JsonPath,
+    string MarkdownPath,
+    string MarkdownReport,
+    object Report);
+
+public interface IWebAppAnalysisIngestor
+{
+    Task<Result<CapturedAnalysisResult>> SaveReportToWebAppDirectoryAsync(
+        string webAppDirectory,
+        string rawReportJson,
+        string? rawMarkdown = null,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IAssetUrlResolver
 {
     string? ResolveAssetUrl(string fullFilePath);
 }
 
+public enum CanvasContentMode { None, RawText, MarkdownFile, ImageFile }
+
+public sealed record CanvasSpecContentModel(
+    CanvasContentMode Mode = CanvasContentMode.None,
+    string? RawText = null,
+    string? MarkdownFilePath = null,
+    string? ImagePath = null,
+    string? Caption = null,
+    string? AltText = null);
+
+public sealed record CanvasSpecModel(
+    string Id,
+    string Topic,
+    string? Subtype = null,
+    CanvasSpecContentModel? Content = null);
+
+public sealed record CanvasComponentModel(
+    string Id,
+    bool IsQuiz,
+    string? Title,
+    IReadOnlyList<CanvasSpecModel> OrderedItems);
+
+public sealed record CanvasDraftModel(
+    string? WorkingDirectory,
+    IReadOnlyList<CanvasComponentModel> Components);
+
 public interface IDraftCanvasPageBuilder
 {
     string BuildHtml(
-        WorkspaceDraft draft,
+        CanvasDraftModel draft,
         IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? activeComponentId,
         string? activeQuestionSpecId,
         string? appTheme = null);
 
     Task<string> BuildHtmlAsync(
-        WorkspaceDraft draft,
+        CanvasDraftModel draft,
         string workspaceDirectory,
         IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? activeComponentId,

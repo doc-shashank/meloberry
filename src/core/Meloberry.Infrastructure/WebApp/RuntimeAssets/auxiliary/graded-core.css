@@ -1,0 +1,9 @@
+.mby-prompt-media { margin-bottom: 16px; }
+.mby-action-row { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.mby-check-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 18px; border-radius: var(--action-btn-radius, 10px); border: 1px solid var(--check-btn-bg, var(--accent)); background: var(--check-btn-bg, var(--accent)); color: #ffffff; font-weight: 600; cursor: pointer; user-select: none; }
+.mby-explanation-box { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--explanation-accent, var(--accent)); background: var(--bg); font-size: var(--explanation-size, 15px); line-height: 1.5; }
+.mby-explanation-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--explanation-accent, var(--accent)); margin-bottom: 6px; }
+.mby-override-btn { padding: 7px 13px; border-radius: var(--action-btn-radius, 9px); border: 1.5px solid var(--ok); background: rgba(25, 135, 84, 0.1); color: var(--ok); font-size: 13px; font-weight: 700; cursor: pointer; }
+.mby-mech-badge { min-width: 26px; height: 26px; border-radius: 8px; background: var(--mech-badge-bg, var(--accent-soft)); color: var(--mech-badge-color, var(--accent)); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.mby-diff-title { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 700); line-height: var(--prompt-line-height, 1.4); color: var(--prompt-color, var(--text)); }
+.mby-diff-fix-badge { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 6px; background: rgba(25, 135, 84, 0.16); color: var(--ok); font-size: 12px; font-weight: 700; }

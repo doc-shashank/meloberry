@@ -1,0 +1,19 @@
+.mby-mech-layout { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.mby-mech-title { font-size: var(--prompt-font-size, 22px); font-family: var(--prompt-font-family, inherit); font-weight: var(--prompt-font-weight, 700); line-height: var(--prompt-line-height, 1.4); color: var(--prompt-color, var(--text)); }
+.mby-mech-section-label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.mby-mech-bank { display: flex; flex-wrap: wrap; gap: 8px; padding: var(--mech-zone-padding, 12px); border-radius: 12px; border: 1px solid var(--border); background: var(--bg); min-height: 52px; }
+.mby-mech-chip { padding: 8px 13px; border-radius: var(--mech-chip-radius, 10px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: var(--mech-chip-size, 14px); font-weight: 600; text-align: left; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.mby-mech-chip:hover { border-color: var(--select); background: var(--select-soft); }
+.mby-mech-seq { display: flex; flex-direction: column; gap: var(--mech-slot-gap, 8px); padding: var(--mech-zone-padding, 12px); border-radius: 12px; border: 1.5px dashed var(--border); background: var(--bg); min-height: 68px; }
+.mby-mech-empty { font-size: 13px; color: var(--muted); padding: 8px 4px; text-align: center; }
+.mby-mech-slot { display: flex; align-items: center; gap: 10px; padding: var(--mech-slot-padding, 11px); border-radius: var(--mech-slot-radius, 10px); border: 1.5px solid var(--border); background: var(--surface); will-change: transform; }
+.mby-mech-slot.is-moving { border-color: var(--select); box-shadow: 0 6px 18px rgba(15, 10, 20, 0.14); z-index: 2; }
+.mby-mech-slot.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
+.mby-mech-slot.wrong, .mby-mech-slot.distractor-wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
+.mby-mech-slot-text { flex: 1; min-width: 0; line-height: 1.45; }
+.mby-mech-slot-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.mby-mech-ctrl-btn { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.mby-mech-ctrl-btn:hover:not(:disabled) { border-color: var(--select); color: var(--select); }
+.mby-mech-ctrl-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.mby-mech-canonical { margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--ok); background: var(--bg); font-size: 0.94em; }
+.mby-mech-canonical ol { margin: 6px 0 0; padding-left: 20px; }

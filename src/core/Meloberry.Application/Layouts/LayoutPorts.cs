@@ -20,3 +20,9 @@ public interface ILayoutEditorPageBuilder
         LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http,
         string? appTheme = null);
 }
+
+public interface ILayoutPreviewAssetsProvider
+{
+    string BuildEditorCss();
+    string BuildEditorCoreJs();
+}

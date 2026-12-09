@@ -1,7 +1,6 @@
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
-using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Domain.ContentSpecs.Ir;
 
@@ -301,7 +300,7 @@ public sealed class SessionComponent : IIndexedEntity
     public Result<(string CanonicalName, string Value)> SetLayoutOverride(string propertyName, string rawValue)
     {
         var targets = GetLayoutTargets();
-        var resolved = LayoutBoundsCatalog.ValidateAndResolveForEntityOverride(targets, propertyName, rawValue);
+        var resolved = EntityLayoutValidationRegistry.ValidateAndResolveForEntityOverride(targets, propertyName, rawValue);
         if (!resolved.IsSuccess) return resolved.Error!;
         _layoutOverrides[resolved.Value.CanonicalName] = resolved.Value.Value;
         return resolved.Value;
@@ -309,10 +308,10 @@ public sealed class SessionComponent : IIndexedEntity
 
     private IReadOnlyList<string> GetLayoutTargets() =>
         Kind == ComponentKind.Article
-            ? ["article", .. LayoutBoundsCatalog.ArticleSpecTargets]
+            ? ["article", .. ContentTopicCatalog.ArticleTopics]
             : Quiz?.Type == QuizType.Flashcard
                 ? ["flashcard"]
-                : LayoutBoundsCatalog.QuizSpecTargets;
+                : ContentTopicCatalog.QuizTopics;
 
     void IIndexedEntity.SetIndexInternal(int index)
     {

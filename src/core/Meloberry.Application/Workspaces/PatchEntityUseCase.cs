@@ -192,7 +192,7 @@ public sealed class PatchEntityHandler(
         }
 
         var updatedFields = patchObj.Select(kv => kv.Key).ToList();
-        var existingAssets = ApplySpecHandler.CaptureExistingAssets(target.StorageDirectory);
+        var existingAssets = WorkspaceApplyHandler.CaptureExistingAssets(target.StorageDirectory);
         bool persisted = false;
 
         try
@@ -295,7 +295,7 @@ public sealed class PatchEntityHandler(
         finally
         {
             if (!persisted)
-                ApplySpecHandler.CleanupNewlyAddedAssets(target.StorageDirectory, existingAssets);
+                WorkspaceApplyHandler.CleanupNewlyAddedAssets(target.StorageDirectory, existingAssets);
         }
     }
 
@@ -362,7 +362,7 @@ public sealed class PatchEntityHandler(
         if (!fragRes.IsSuccess) return fragRes.Error!;
         var spec = fragRes.Value;
 
-        var existingAssets = ApplySpecHandler.CaptureExistingAssets(target.StorageDirectory);
+        var existingAssets = WorkspaceApplyHandler.CaptureExistingAssets(target.StorageDirectory);
         bool persisted = false;
         try
         {
@@ -461,7 +461,7 @@ public sealed class PatchEntityHandler(
         finally
         {
             if (!persisted)
-                ApplySpecHandler.CleanupNewlyAddedAssets(target.StorageDirectory, existingAssets);
+                WorkspaceApplyHandler.CleanupNewlyAddedAssets(target.StorageDirectory, existingAssets);
         }
     }
 

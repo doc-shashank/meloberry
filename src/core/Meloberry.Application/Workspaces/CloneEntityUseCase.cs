@@ -46,7 +46,7 @@ public sealed class CloneEntityHandler(
         }
 
         var usedRefs = src.Session is not null
-            ? ApplySpecHandler.CollectSessionRefs(src.Session)
+            ? WorkspaceApplyHandler.CollectSessionRefs(src.Session)
             : src.Quiz!.Questions.Where(q => q.RefKey is not null).Select(q => q.RefKey!).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (requestedRef is not null && !usedRefs.Add(requestedRef))

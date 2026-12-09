@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Packaging;
-using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -16,7 +15,7 @@ using Meloberry.Infrastructure.Media;
 namespace Meloberry.Infrastructure.Packaging;
 
 public sealed class MbypkgExporter(
-    IWorkspaceRepository workspaceRepository,
+    IPackageWorkspaceStore workspaceStore,
     ILayoutRepository layoutRepository,
     ChainTransactionManager? transactionManager = null,
     IWorkingDirectoryProvider? workingDirectoryProvider = null) : IPackageExporter
@@ -227,17 +226,17 @@ public sealed class MbypkgExporter(
 
             if (importedSession is not null)
             {
-                await workspaceRepository.CreateSessionAsync(importedSession, cancellationToken);
+                await workspaceStore.CreateSessionAsync(importedSession, cancellationToken);
                 return new PackageImportResult(
-                    new WorkspaceListItem(importedSession.Id, "session", "session", targetStorageDir, importedSession.Components.Count),
+                    new ImportedWorkspaceInfo(importedSession.Id, "session", "session", targetStorageDir, importedSession.Components.Count),
                     targetPlatform,
                     includedLayout,
                     validatedProfileMap);
             }
 
-            await workspaceRepository.CreateQuizAsync(importedQuiz!, cancellationToken);
+            await workspaceStore.CreateQuizAsync(importedQuiz!, cancellationToken);
             return new PackageImportResult(
-                new WorkspaceListItem(importedQuiz!.Id, "quiz", importedQuiz.Type.ToString().ToLowerInvariant(), targetStorageDir, importedQuiz.Questions.Count),
+                new ImportedWorkspaceInfo(importedQuiz!.Id, "quiz", importedQuiz.Type.ToString().ToLowerInvariant(), targetStorageDir, importedQuiz.Questions.Count),
                 targetPlatform,
                 includedLayout,
                 validatedProfileMap);
@@ -399,7 +398,7 @@ public sealed class MbypkgExporter(
     private static string ResolvePackageOutputPath(string id, string storageDirectory, string? outputPath, IWorkingDirectoryProvider? workingDirectoryProvider)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
-            return Path.Combine(ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}.mbypkg");
+            return Path.Combine(WorkspaceOutputPaths.ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}.mbypkg");
 
         var trimmed = outputPath.Trim();
         bool endsWithDirSep = trimmed.EndsWith(Path.DirectorySeparatorChar) || trimmed.EndsWith(Path.AltDirectorySeparatorChar);
@@ -408,20 +407,6 @@ public sealed class MbypkgExporter(
             return Path.Combine(full, $"{id}.mbypkg");
 
         return full.EndsWith(".mbypkg", StringComparison.OrdinalIgnoreCase) ? full : $"{full}.mbypkg";
-    }
-
-    internal static string ResolveDefaultOutputBaseDirectory(string storageDirectory, IWorkingDirectoryProvider? workingDirectoryProvider = null)
-    {
-        var parent = Directory.GetParent(storageDirectory);
-        if (parent is not null &&
-            string.Equals(parent.Name, "workspaces", StringComparison.OrdinalIgnoreCase) &&
-            parent.Parent is not null &&
-            string.Equals(parent.Parent.Name, ".meloberry", StringComparison.OrdinalIgnoreCase) &&
-            parent.Parent.Parent is not null)
-        {
-            return parent.Parent.Parent.FullName;
-        }
-        return parent?.FullName ?? workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
     }
 
     private static async Task WriteJsonEntryAsync<T>(ZipArchive archive, string entryName, T payload, CancellationToken ct)

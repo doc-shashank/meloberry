@@ -11,6 +11,7 @@ using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.AgentBridge;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
@@ -1828,7 +1829,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
-        var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
+        var discover = scope.ServiceProvider.GetRequiredService<DiscoverWebAppsHandler>();
         var analyze = scope.ServiceProvider.GetRequiredService<AnalyzeWebAppHandler>();
 
         var scanDir = _fx.SubDir("web_scan");
@@ -1903,7 +1904,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var missingDir = await analyze.IngestAsync(new IngestAnalysisCommand(Path.Combine(scanDir, "missing_web"), InlineJson: rawReport));
         Assert.False(missingDir.IsSuccess);
 
-        var discovered = await list.DiscoverWebAppsAsync(scanDir);
+        var discovered = await discover.DiscoverWebAppsAsync(scanDir);
         Assert.True(discovered.IsSuccess, discovered.Error?.Description);
         Assert.Equal(2, discovered.Value.Count);
         var beta = Assert.Single(discovered.Value, w => w.Name == "beta_web");

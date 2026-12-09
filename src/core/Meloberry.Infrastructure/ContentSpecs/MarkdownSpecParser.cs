@@ -5,7 +5,6 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Infrastructure.ContentSpecs;
@@ -233,7 +232,7 @@ internal static partial class MarkdownSpecParser
             return new Error("Markdown.InvalidFragment", "Fragment topic cannot be empty.", ErrorType.Validation);
 
         var t = topic.Trim().ToLowerInvariant();
-        var wrapped = Domain.Drafting.Scaffolding.MarkdownSmartWrapper.SmartWrapSingleFragment(t, subtype, rawBody, imagePath, caption, alt, out _);
+        var wrapped = MarkdownSmartWrapper.SmartWrapSingleFragment(t, subtype, rawBody, imagePath, caption, alt, out _);
         bool isArticleBlock = t is "text" or "image" or "callout" or "table" or "diagram-explore" or "reveal" or "link";
         string docText;
         if (t == "link")

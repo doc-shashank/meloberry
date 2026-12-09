@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en" data-app-theme="__APP_THEME__">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="generator" content="__GENERATOR_META__" />
+  <link rel="icon" href="data:," />
+  <title>Meloberry Component Layout Editor — __TITLE_VERSION__</title>
+  <style>
+/*__SHARED_EDITOR_CSS__*/
+/*__EDITOR_CSS__*/
+  </style>
+</head>
+<body>
+  <div class="ed-shell">
+    <header class="ed-topbar">
+      <div class="ed-brand-group">
+        __TITLE_BRAND_HTML__
+        <div class="ed-spec-picker">
+          <button id="specPickerBtn" type="button" class="ed-spec-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span id="specPickerIcon" class="ed-spec-icon" aria-hidden="true"></span>
+            <span id="specPickerCat" class="ed-spec-picker-cat">Article</span>
+            <span id="specPickerLabel">Text</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+          <div id="specPickerMenu" class="ed-spec-picker-menu hidden" role="listbox" aria-label="Select layout spec">
+            <div class="ed-spec-search-wrap">
+              <input id="specSearchInput" class="ed-spec-search" type="search" placeholder="Filter 19 specs..." autocomplete="off" />
+            </div>
+            <div id="specPickerList" class="ed-spec-list"></div>
+          </div>
+        </div>
+        <span id="dirtyBadge" class="ed-dirty-pill hidden">Unsaved edits</span>
+      </div>
+      <div class="ed-top-controls">
+        <div class="ed-inline-ctrl">
+          <div id="modeSeg" class="ed-seg-group" role="group" aria-label="Editor interaction mode">
+            <button type="button" class="ed-seg-btn active" data-mode="edit" title="Click elements on the card to edit styles (Alt+Click to interact)">Edit ✎</button>
+            <button type="button" class="ed-seg-btn" data-mode="interact" title="Interact with card widgets normally">Interact ▶</button>
+          </div>
+        </div>
+__THEME_CONTROL_HTML__
+        <div class="ed-inline-ctrl">
+          <span>Slide:</span>
+          <input id="globalSlideRange" class="ed-speed-range" type="range" min="100" max="1200" step="1" value="380" aria-label="Slide transition duration slider" />
+          <input id="globalSlideNum" class="ed-speed-num" type="number" min="100" max="1200" value="380" aria-label="Slide transition milliseconds" />
+          <span id="globalSlideVal" class="ed-unit">ms</span>
+          <button id="testSlideBtn" type="button" class="ed-mini-btn">Test Slide ↔</button>
+        </div>
+        <div class="ed-actions">
+          <button id="resetCompBtn" type="button" class="mby-nav-btn">Reset Component</button>
+          <button id="saveAllBtn" type="button" class="mby-nav-btn primary">Save Layout</button>
+        </div>
+      </div>
+    </header>
+    <main id="edStage" class="ed-stage ed-mode-edit">
+      <div class="ed-stage-bar">
+        <div class="ed-stage-left">
+          <span id="stageBreadcrumb" class="ed-breadcrumb"></span>
+          <span id="stageHint" class="ed-breadcrumb-hint">Click any element to style (Alt+Click to interact)</span>
+          <div id="imageScopeHost"></div>
+        </div>
+        <div class="ed-stage-right">
+          <div id="stageQuickActions"></div>
+          <span id="saveStatus" class="ed-status"></span>
+        </div>
+      </div>
+      <div id="previewScroll" class="ed-preview-scroll">
+        <div id="previewStage" class="ed-slide-demo-wrap"></div>
+      </div>
+    </main>
+  </div>
+  <div id="edHoverTag" class="ed-hover-tag hidden"></div>
+  <div id="edPopover" class="ed-popover hidden" role="dialog" aria-label="Element style inspector">
+    <div class="ed-pop-head">
+      <span id="edPopTitle" class="ed-pop-title">Element</span>
+      <button id="edPopClose" type="button" class="ed-pop-close" aria-label="Close popover">✕</button>
+    </div>
+    <div id="edPopBody" class="ed-pop-body"></div>
+    <div class="ed-pop-footer">
+      <span id="edPopScope" class="ed-pop-val"></span>
+      <button id="edPopResetBtn" type="button" class="ed-mini-btn">Reset Element</button>
+    </div>
+  </div>
+  <div id="editorZoomModal" class="mby-zoom-modal hidden" role="dialog" aria-modal="true" aria-label="Image zoom preview">
+    <div class="mby-zoom-topbar">
+      <span id="editorZoomTitle" class="mby-zoom-pill">Preview Zoom</span>
+      <div class="mby-zoom-actions">
+        <button id="edZoomInBtn" type="button" class="mby-zoom-btn">+</button>
+        <button id="edZoomOutBtn" type="button" class="mby-zoom-btn">−</button>
+        <button id="edZoomResetBtn" type="button" class="mby-zoom-btn">Reset</button>
+        <button id="edZoomCloseBtn" type="button" class="mby-zoom-btn">Close</button>
+      </div>
+    </div>
+    <div id="editorZoomStage" class="mby-zoom-stage"><img id="editorZoomImg" class="mby-zoom-img" alt="Zoomed preview diagram" /></div>
+  </div>
+  <script>
+/*__SHARED_EDITOR_JS__*/
+    const INITIAL_COMPONENT = __INITIAL_COMPONENT__;
+    const EDITOR_CSRF_TOKEN = __EDITOR_CSRF_TOKEN__;
+    const TRANSPORT_MODE = __TRANSPORT_MODE__;
+    const SPEC_ICONS = __SPEC_ICONS__;
+/*__EDITOR_JS__*/
+  </script>
+</body>
+</html>

@@ -1,0 +1,773 @@
+const DATA = __PAYLOAD_JSON__;
+const MBY = window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} };
+const track = document.getElementById('slidesTrack');
+const $ = id => document.getElementById(id);
+const scrollDownBtn = $('scrollDownBtn'), greetingScreen = $('greetingScreen'), greetingMeta = $('greetingMeta'), greetingGeneratorFooter = $('greetingGeneratorFooter');
+/*__BASE_CORE_JS__*/
+const startSessionBtn = $('startSessionBtn'), playerTopbar = $('playerTopbar'), playerViewport = $('playerViewport'), playerControls = $('playerControls'), finishScreen = $('finishScreen');
+const backToSlidesBtn = $('backToSlidesBtn'), topbarModeHint = $('topbarModeHint'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
+const nextBtn = $('nextBtn'), finishBtn = $('finishBtn'), continueSessionBtn = $('continueSessionBtn'), earlyFinishModal = $('earlyFinishModal'), dotsNav = $('dotsNav');
+const searchModal = $('searchModal'), searchInput = $('searchInput'), searchClearBtn = $('searchClearBtn'), searchFiltersEl = $('searchFilters'), searchResultsEl = $('searchResults'), searchMetaEl = $('searchMeta'), topbarSearchBtn = $('topbarSearchBtn'), greetingSearchBtn = $('greetingSearchBtn'), searchCloseBtn = $('searchCloseBtn');
+const SAVE_ICON_SVG = '<svg class="mby-save-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-save"/></svg>';
+const GITHUB_ICON_SVG = '<svg class="mby-github-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-github"/></svg>';
+
+let currentIndex = 0, isFinished = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false;
+const activeQuizQuestionIdx = new Map(), quizControllers = new Map(), mcqStateMap = new Map(), flashcardStateMap = new Map(), gradedStateMap = new Map();
+const isGradedKind = k => !!MBY.gradedKinds[k];
+const leafSlides = DATA.slides.flatMap(s => (s.kind === 'quiz' && Array.isArray(s.questions)) ? s.questions : [s]);
+const slideTelemetry = leafSlides.map((s, idx) => ({
+  slideIndex: idx + 1, id: s.id, kind: s.kind, timeSpentMs: 0, visitedCount: 0,
+  checkAttempts: isGradedKind(s.kind) ? 0 : null,
+  selectedOptionIndices: s.kind === 'mcq' ? [] : null,
+  correctOptionIndices: s.kind === 'mcq' ? s.mcq.options.filter(o => o.isCorrect).map(o => o.index) : null,
+  firstTryCorrect: null, isCorrect: null, flipCount: s.kind === 'flashcard' ? 0 : null, flashcardRating: null
+}));
+const metricById = new Map(slideTelemetry.map(m => [m.id, m]));
+
+function getActiveLeafId() {
+  const s = DATA.slides[currentIndex];
+  if (!s) return null;
+  if (s.kind === 'quiz' && s.questions?.length) return s.questions[Math.max(0, Math.min(activeQuizQuestionIdx.get(s.id) || 0, s.questions.length - 1))].id;
+  return s.id;
+}
+function enterActiveLeaf(forceRecord = false) {
+  const leafId = getActiveLeafId();
+  if (!leafId) return;
+  if (forceRecord || leafId !== lastVisitedLeafId) {
+    const m = metricById.get(leafId);
+    if (m) m.visitedCount += 1;
+    lastVisitedLeafId = leafId;
+  }
+  activeLeafEnterMs = Date.now();
+}
+function flushActiveLeafTime() {
+  if (activeLeafEnterMs === null) return;
+  const m = metricById.get(getActiveLeafId());
+  if (m) m.timeSpentMs += Math.max(0, Math.round(Date.now() - activeLeafEnterMs));
+  activeLeafEnterMs = Date.now();
+}
+function populateGeneratorFooter(footerEl, includeTimestamp) {
+  if (!footerEl || !DATA.generator) return;
+  const g = DATA.generator;
+  const appName = g.appName || 'Meloberry';
+  const rawVer = String(g.version || '2.1.1').trim();
+  const ver = rawVer.startsWith('v') ? rawVer : ('v' + rawVer);
+  const repoUrl = g.repositoryUrl || 'https://github.com/doc-shashank/meloberry-cli/';
+  footerEl.innerHTML = '';
+  const ghLink = mk('a', 'mby-generator-link');
+  ghLink.href = repoUrl;
+  ghLink.target = '_blank';
+  ghLink.rel = 'noopener noreferrer';
+  ghLink.innerHTML = `${GITHUB_ICON_SVG}<span>GitHub</span>`;
+  footerEl.appendChild(ghLink);
+  footerEl.appendChild(mk('span', 'mby-generator-meta', `Generator: ${appName} ${ver}${includeTimestamp && g.generatedAtUtc ? ` • Built ${g.generatedAtUtc.slice(0, 10)}` : ''}`));
+}
+
+const _plainDiv = document.createElement('div');
+function htmlToPlainText(html) {
+  if (!html) return '';
+  _plainDiv.innerHTML = html;
+  return (_plainDiv.textContent || _plainDiv.innerText || '').replace(/\s+/g, ' ').trim();
+}
+/*__RENDER_MATH_BLOCK__*/MBY.helpers.renderMathIn = renderMathIn;
+
+const ctx = {
+  DATA,
+  getCurrentIndex: () => currentIndex,
+  setSessionStarted: () => { sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; },
+  greetingScreen, playerTopbar, playerViewport, playerControls,
+  activeQuizQuestionIdx, quizControllers, mcqStateMap, flashcardStateMap, gradedStateMap,
+  metricById,
+  isGradedKind,
+  renderMathIn,
+  htmlToPlainText,
+  makeZoomImg: (src, alt) => MBY.helpers.makeZoomImg ? MBY.helpers.makeZoomImg(src, alt, ctx) : mk('img', 'mby-media-img'),
+  openZoomLightbox: (src, alt) => MBY.helpers.openZoomLightbox?.(src, alt),
+  updateScrollDownHint: () => updateScrollDownHint(),
+  renderSingleQuestionWidget: (q, onChanged, onFlipStart, onFlipEnd) => renderSingleQuestionWidget(q, onChanged, onFlipStart, onFlipEnd),
+  closePrevCompMenu: () => closePrevCompMenu(),
+  flushActiveLeafTime,
+  enterActiveLeaf,
+  updateNavButtonsUi: () => updateNavButtonsUi(),
+  scrollSlideToTop: el => scrollSlideToTop(el),
+  goToSlide: (idx, targetQIdx, opts) => goToSlide(idx, targetQIdx, opts)
+};
+
+function renderSingleQuestionWidget(q, onChanged, onFlipStart, onFlipEnd) {
+  const builder = MBY.questions[q.kind];
+  return builder ? builder(q, ctx, onChanged, onFlipStart, onFlipEnd) : mk('div', 'mby-card', 'Unsupported question type: ' + q.kind);
+}
+
+function buildAnalysisReport() {
+  flushActiveLeafTime();
+  const completedAt = new Date(), totalDurationMs = Math.max(0, completedAt.getTime() - sessionStartedAt.getTime());
+  const mcqs = slideTelemetry.filter(s => isGradedKind(s.kind)), cards = slideTelemetry.filter(s => s.kind === 'flashcard'), articles = slideTelemetry.filter(s => s.kind === 'article');
+  const mcqCorrectFinal = mcqs.filter(m => m.isCorrect === true).length, mcqCorrectFirstTry = mcqs.filter(m => m.firstTryCorrect === true).length;
+  const mcqAccuracy = mcqs.length === 0 ? 100 : Math.round((mcqCorrectFinal / mcqs.length) * 1000) / 10;
+  const weakItemIds = [...mcqs.filter(m => m.isCorrect !== true).map(m => m.id), ...cards.filter(c => c.flashcardRating === 'needsReview').map(c => c.id)];
+  return {
+    schemaVersion: '1.0', workspaceId: DATA.id, title: DATA.title, startedAtUtc: sessionStartedAt.toISOString(), completedAtUtc: completedAt.toISOString(), totalDurationMs,
+    summary: { totalSlides: leafSlides.length, mcqTotal: mcqs.length, mcqCorrectFirstTry, mcqCorrectFinal, mcqAccuracyPercent: mcqAccuracy,
+      flashcardTotal: cards.length, flashcardKnown: cards.filter(c => c.flashcardRating === 'known').length, flashcardNeedsReview: cards.filter(c => c.flashcardRating === 'needsReview').length, articleSlidesViewed: articles.filter(a => a.visitedCount > 0).length },
+    slides: slideTelemetry.map(s => ({ ...s })), weakItemIds
+  };
+}
+
+function buildAnalysisMarkdown(report) {
+  const lines = ['# Meloberry Session Analysis — ' + report.workspaceId, '', '- **Title:** ' + report.title, '- **Started (UTC):** ' + report.startedAtUtc, '- **Completed (UTC):** ' + report.completedAtUtc, '- **Total Duration:** ' + (report.totalDurationMs / 1000).toFixed(1) + 's', '', '## Summary', '',
+    '- **Total Content Slides:** ' + report.summary.totalSlides,
+    '- **Graded Questions:** ' + report.summary.mcqCorrectFinal + ' / ' + report.summary.mcqTotal + ' correct (' + report.summary.mcqAccuracyPercent.toFixed(1) + '% | First-try: ' + report.summary.mcqCorrectFirstTry + ')',
+    '- **Flashcards:** ' + report.summary.flashcardKnown + ' known, ' + report.summary.flashcardNeedsReview + ' needs review (of ' + report.summary.flashcardTotal + ')',
+    '- **Articles Viewed:** ' + report.summary.articleSlidesViewed, ''];
+  if (report.weakItemIds.length > 0) { lines.push('## Weak / Review Items', ''); report.weakItemIds.forEach(id => lines.push('- `' + id + '`')); lines.push(''); }
+  lines.push('## Per-Slide Breakdown', '', '| # | ID | Kind | Time (s) | Visits | Result / Details |', '| :---: | :--- | :--- | ---: | ---: | :--- |');
+  report.slides.forEach(s => {
+    let d = s.visitedCount > 0 ? 'Viewed' : 'Skipped';
+    if (s.kind === 'mcq') d = 'Correct: ' + (s.isCorrect === true ? 'Yes' : 'No') + ', Checks: ' + (s.checkAttempts || 0) + ', Selected: [' + (s.selectedOptionIndices || []).join(',') + ']';
+    else if (isGradedKind(s.kind)) d = 'Correct: ' + (s.isCorrect === true ? 'Yes' : 'No') + ', Checks: ' + (s.checkAttempts || 0);
+    else if (s.kind === 'flashcard') d = 'Flips: ' + (s.flipCount || 0) + ', Rating: ' + (s.flashcardRating || 'unrated');
+    lines.push('| ' + s.slideIndex + ' | `' + s.id + '` | ' + s.kind + ' | ' + (s.timeSpentMs / 1000).toFixed(1) + ' | ' + s.visitedCount + ' | ' + d + ' |');
+  });
+  return lines.join('\n');
+}
+
+function downloadTextFile(filename, content, mimeType) {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType })), a = mk('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+}
+
+async function postAnalysisIfHosted(report, markdown, statusEl) {
+  if (!window.location.protocol.startsWith('http')) { statusEl.textContent = 'Offline mode: use Export .analysis.json / Export .md to save reports.'; return; }
+  try {
+    const res = await fetch('/api/analysis', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report, markdown }) });
+    statusEl.textContent = res.ok ? ('Saved to reports: ' + (await res.json()).jsonPath) : 'Could not auto-save to server; use Download buttons.';
+  } catch { statusEl.textContent = 'Server unreachable; use Download buttons.'; }
+}
+
+function getActiveCardElement() {
+  const activeSlideEl = track.children[currentIndex], slide = DATA.slides[currentIndex];
+  if (!activeSlideEl) return null;
+  if (slide?.kind === 'quiz') {
+    const qSlide = activeSlideEl.querySelectorAll('.mby-quiz-q-slide')[activeQuizQuestionIdx.get(slide.id) || 0];
+    return qSlide ? (qSlide.querySelector('.mby-card, .mby-flashcard-scene') || qSlide) : null;
+  }
+  return activeSlideEl.querySelector('.mby-card, .mby-flashcard-scene');
+}
+
+function updateScrollDownHint() {
+  if (!scrollDownBtn) return;
+  if (!greetingScreen.classList.contains('hidden') || isFinished || playerViewport.classList.contains('hidden')) { scrollDownBtn.classList.add('hidden'); return; }
+  const activeSlideEl = track.children[currentIndex];
+  if (!activeSlideEl || (activeSlideEl.scrollHeight - activeSlideEl.scrollTop - activeSlideEl.clientHeight) <= 8) { scrollDownBtn.classList.add('hidden'); return; }
+  const cardEl = getActiveCardElement(), vpRect = playerViewport.getBoundingClientRect();
+  if (!cardEl || vpRect.width <= 0) { scrollDownBtn.classList.add('hidden'); return; }
+  scrollDownBtn.style.left = Math.max(12, Math.min((cardEl.getBoundingClientRect().right - vpRect.left) + 12, Math.max(12, vpRect.width - 52))) + 'px';
+  scrollDownBtn.classList.remove('hidden');
+}
+
+function getHumanKindLabel(kind) {
+  return MBY.kindLabels[kind] || ({ article: 'Article', quiz: 'Quiz' })[kind] || String(kind || 'Item').toUpperCase();
+}
+
+function openFinishScreen(triggerSave) {
+  isFinished = true;
+  if (scrollDownBtn) scrollDownBtn.classList.add('hidden');
+  playerViewport.classList.add('hidden'); playerControls.classList.add('hidden');
+  finishScreen.classList.remove('hidden'); backToSlidesBtn.classList.remove('hidden');
+  topbarModeHint.textContent = 'Session Analysis';
+
+  const report = buildAnalysisReport(), markdown = buildAnalysisMarkdown(report), metricBySlideId = new Map(report.slides.map(s => [s.id, s]));
+  activeLeafEnterMs = null;
+  finishScreen.innerHTML = '';
+  const body = mk('div', 'mby-card-body');
+  body.dataset.workspaceId = report.workspaceId;
+  body.appendChild(mk('div', 'mby-summary-header', null, [
+    mk('h2', null, report.title || 'Session Summary'),
+    mk('div', 'mby-summary-meta', `Completed in ${(report.totalDurationMs / 1000).toFixed(1)}s`)
+  ]));
+
+  const statItems = [];
+  if (report.summary.mcqTotal > 0) {
+    statItems.push(['Graded Score', `${report.summary.mcqCorrectFinal} / ${report.summary.mcqTotal}`]);
+    statItems.push(['Accuracy', `${report.summary.mcqAccuracyPercent.toFixed(1)}%`]);
+  }
+  if (report.summary.flashcardTotal > 0) {
+    statItems.push(['Flashcards Known', `${report.summary.flashcardKnown} / ${report.summary.flashcardTotal}`]);
+  }
+  const articleTotal = report.slides.filter(s => s.kind === 'article').length;
+  if (articleTotal > 0) {
+    statItems.push(['Articles Viewed', `${report.summary.articleSlidesViewed} / ${articleTotal}`]);
+  }
+  if (statItems.length > 0) {
+    const grid = mk('div', 'mby-stats-grid', null, statItems.map(([l, v]) => mk('div', 'mby-stat-box', null, [mk('div', 'mby-stat-label', l), mk('div', 'mby-stat-value', v)])));
+    body.appendChild(grid);
+  }
+
+  if (report.summary.mcqTotal === 0 && report.summary.flashcardTotal === 0) {
+    body.appendChild(mk('div', 'mby-review-box ok', `Reading session complete — ${report.summary.articleSlidesViewed} of ${articleTotal} article(s) viewed.`));
+  } else if (report.weakItemIds.length === 0) {
+    const okMsg = report.summary.flashcardTotal === 0
+      ? 'All graded questions look solid — no review flags raised.'
+      : (report.summary.mcqTotal === 0 ? 'All flashcards rated known — no review flags raised.' : 'All graded questions & flashcards look solid — no review flags raised.');
+    body.appendChild(mk('div', 'mby-review-box ok', okMsg));
+  } else {
+    const chips = mk('div', 'mby-weak-chips', null, report.weakItemIds.map(id => {
+      const s = metricBySlideId.get(id);
+      const chip = mk('button', 'mby-weak-chip', s ? `#${s.slideIndex} ${getHumanKindLabel(s.kind)}` : 'Review Item');
+      chip.type = 'button';
+      chip.dataset.questionId = id;
+      chip.addEventListener('click', () => {
+        const entry = getSearchIndex().find(e => e.leafId === id);
+        if (entry) jumpToSearchEntry(entry);
+      });
+      return chip;
+    }));
+    body.appendChild(mk('div', 'mby-review-box warn', null, [mk('div', 'mby-review-title', `Needs Review (${report.weakItemIds.length})`), chips]));
+  }
+
+  body.appendChild(mk('strong', null, `Item-by-Item Breakdown (${report.slides.length})`));
+  const list = mk('div', 'mby-breakdown-list', null, report.slides.map(s => {
+    let statusText = s.visitedCount > 0 ? 'Viewed' : 'Skipped', statusCls = s.visitedCount > 0 ? 'accent' : 'muted', activity = `Visits: ${s.visitedCount}`;
+    if (isGradedKind(s.kind)) { statusText = s.isCorrect === true ? 'Correct' : 'Missed'; statusCls = s.isCorrect === true ? 'ok' : 'bad'; activity = `Checks: ${s.checkAttempts || 0} • Visits: ${s.visitedCount}`; }
+    else if (s.kind === 'flashcard') { statusText = s.flashcardRating === 'known' ? 'Known' : (s.flashcardRating === 'needsReview' ? 'Review' : 'Unrated'); statusCls = s.flashcardRating === 'known' ? 'ok' : (s.flashcardRating === 'needsReview' ? 'bad' : 'muted'); activity = `Flips: ${s.flipCount || 0} • Visits: ${s.visitedCount}`; }
+    const left = mk('div', 'mby-breakdown-left'), right = mk('div', 'mby-breakdown-right');
+    left.innerHTML = `<span class="mby-idx-badge">#${s.slideIndex}</span><div><div class="mby-item-kind">${escapeHtml(getHumanKindLabel(s.kind))}</div><div class="mby-item-sub">${escapeHtml(activity)}</div></div>`;
+    right.innerHTML = `<span class="mby-status-pill ${statusCls}">${statusText}</span><span class="mby-item-sub">${(s.timeSpentMs / 1000).toFixed(1)}s</span>`;
+    const rowEl = mk('div', 'mby-breakdown-item', null, [left, right]);
+    rowEl.dataset.componentId = s.id;
+    rowEl.dataset.slideKind = s.kind;
+    return rowEl;
+  }));
+  body.appendChild(list); body.appendChild(mk('hr', 'mby-divider'));
+
+  const dlJson = mk('button', 'mby-nav-btn primary', 'Export .analysis.json'); dlJson.type = 'button';
+  dlJson.addEventListener('click', () => downloadTextFile(report.workspaceId + '.analysis.json', JSON.stringify(report, null, 2), 'application/json'));
+  const dlMd = mk('button', 'mby-nav-btn', 'Export .analysis.md'); dlMd.type = 'button';
+  dlMd.addEventListener('click', () => downloadTextFile(report.workspaceId + '.analysis.md', markdown, 'text/markdown'));
+  const statusEl = mk('div', 'mby-save-status');
+  body.appendChild(mk('div', 'mby-export-stack', null, [mk('div', 'mby-export-row', null, [dlJson, dlMd])]));
+  body.appendChild(statusEl);
+
+  const card = mk('div', 'mby-card', null, [createUpperTab('SESSION SUMMARY'), body]);
+  if (DATA.generator) { const f = mk('div', 'mby-generator-footer'); populateGeneratorFooter(f, true); card.appendChild(f); }
+  finishScreen.appendChild(card);
+
+  if (!autoSaveSent && triggerSave) { autoSaveSent = true; postAnalysisIfHosted(report, markdown, statusEl); }
+}
+
+function returnToSlides() {
+  isFinished = false; autoSaveSent = false; finishScreen.classList.add('hidden');
+  playerViewport.classList.remove('hidden'); playerControls.classList.remove('hidden'); backToSlidesBtn.classList.add('hidden');
+  topbarModeHint.textContent = ''; activeLeafEnterMs = Date.now(); requestAnimationFrame(updateScrollDownHint);
+}
+const closePrevCompMenu = () => { if (prevCompMenu) prevCompMenu.classList.add('hidden'); };
+function getActiveQuizContext() {
+  const slide = DATA.slides[currentIndex], isQuiz = !!(slide?.kind === 'quiz' && slide.questions?.length);
+  return { slide, isQuiz, qIdx: isQuiz ? (activeQuizQuestionIdx.get(slide.id) || 0) : 0, qCount: isQuiz ? slide.questions.length : 0 };
+}
+function isAtFinalSaveStep() {
+  const { isQuiz, qIdx, qCount } = getActiveQuizContext();
+  return (currentIndex >= DATA.slides.length - 1) && (!isQuiz || qIdx >= qCount - 1);
+}
+function getComponentDisplayName(slide) {
+  return slide?.title || getHumanKindLabel(slide?.kind);
+}
+function updateNavButtonsUi() {
+  const { isQuiz, qIdx } = getActiveQuizContext();
+  prevBtn.disabled = (currentIndex === 0) && (!isQuiz || qIdx === 0);
+  if (isAtFinalSaveStep()) { nextBtn.innerHTML = SAVE_ICON_SVG + '<span>Next</span>'; nextBtn.title = 'Save and Finish Session'; }
+  else { nextBtn.textContent = 'Next →'; nextBtn.title = isQuiz ? 'Click for next question, hold to finish early' : 'Click for next component, hold to finish early'; }
+}
+
+const activeScrollAnimMap = new WeakMap();
+function cancelScrollAnimation(slideEl) {
+  if (!slideEl) return;
+  const prevId = activeScrollAnimMap.get(slideEl);
+  if (prevId) { cancelAnimationFrame(prevId); activeScrollAnimMap.delete(slideEl); }
+}
+function scrollSlideToTop(slideEl) {
+  if (!slideEl) return;
+  cancelScrollAnimation(slideEl);
+  const startTop = slideEl.scrollTop; if (startTop <= 0) { slideEl.scrollTop = 0; return; }
+  const startMs = performance.now();
+  function step(now) {
+    const t = Math.min(1, (now - startMs) / 220);
+    slideEl.scrollTop = Math.round(startTop * (1 - Math.pow(1 - t, 3)));
+    if (t < 1) activeScrollAnimMap.set(slideEl, requestAnimationFrame(step));
+    else { slideEl.scrollTop = 0; activeScrollAnimMap.delete(slideEl); updateScrollDownHint(); }
+  }
+  activeScrollAnimMap.set(slideEl, requestAnimationFrame(step));
+}
+
+const hydratedSlides = new Set();
+function ensureSlideRendered(idx, eagerImages = false) {
+  if (idx < 0 || idx >= DATA.slides.length) return;
+  const slideEl = track.children[idx];
+  if (!slideEl) return;
+  if (!hydratedSlides.has(idx)) {
+    hydratedSlides.add(idx);
+    const slide = DATA.slides[idx];
+    if (slide.kind === 'article') {
+      const card = mk('div', 'mby-card', null, [createUpperTab(slide.title ? 'ARTICLE • ' + slide.title : 'ARTICLE')]);
+      applySlideLayoutVars(card, resolveSlideLayout(slide, 'article', 'text'));
+      const stack = mk('div', 'mby-article-blocks', null, (slide.articleBlocks || []).map(b => {
+        if (b.kind === 'text' && b.textHtml) {
+          const d = mk('div');
+          d.dataset.blockId = b.id;
+          d.innerHTML = b.textHtml;
+          renderMathIn(d);
+          return d;
+        }
+        if (b.kind === 'image' && b.imagePath) {
+          const plainCap = htmlToPlainText(b.captionHtml);
+          const figChildren = [ctx.makeZoomImg(b.imagePath, b.alt || plainCap)];
+          if (b.captionHtml) {
+            const figCap = mk('figcaption', 'mby-figcaption');
+            figCap.innerHTML = b.captionHtml;
+            renderMathIn(figCap);
+            figChildren.push(figCap);
+          }
+          const fig = mk('figure', 'mby-figure', null, figChildren);
+          fig.dataset.blockId = b.id;
+          applySlideLayoutVars(fig, resolveSlideLayout(slide, 'article', 'image'));
+          return fig;
+        }
+        const blockBuilder = MBY.blocks[b.kind];
+        if (!blockBuilder) return null;
+        const blockEl = blockBuilder(b, ctx);
+        if (blockEl) applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind));
+        return blockEl;
+      }));
+      card.appendChild(mk('div', 'mby-card-body', null, [stack]));
+      slideEl.appendChild(card);
+    } else if (slide.kind === 'quiz') {
+      slideEl.appendChild(MBY.helpers.buildBundledQuiz(slide, ctx));
+    } else {
+      slideEl.appendChild(renderSingleQuestionWidget(slide, null));
+    }
+  }
+  if (eagerImages) {
+    slideEl.querySelectorAll('img').forEach(img => { img.loading = 'eager'; });
+  }
+}
+
+function goToSlide(idx, targetQIdx = null, opts = {}) {
+  if (DATA.slides.length === 0) return;
+  const shouldScrollToTop = opts?.scrollToTop !== false;
+  closePrevCompMenu(); flushActiveLeafTime();
+  currentIndex = Math.max(0, Math.min(idx, DATA.slides.length - 1));
+  ensureSlideRendered(currentIndex, true);
+  const slide = DATA.slides[currentIndex];
+  if (slide?.kind === 'quiz' && targetQIdx !== null && targetQIdx !== undefined) {
+    quizControllers.get(slide.id)?.selectQuestion(targetQIdx, { recordVisit: false, flushPrevious: false, scrollToTop: shouldScrollToTop });
+  }
+  enterActiveLeaf();
+  track.style.transform = 'translateX(-' + (currentIndex * 100) + '%)';
+  updateNavButtonsUi();
+  Array.from(dotsNav.children).forEach((d, i) => d.classList.toggle('active', i === currentIndex));
+  if (shouldScrollToTop) scrollSlideToTop(track.children[currentIndex]);
+  else cancelScrollAnimation(track.children[currentIndex]);
+  requestAnimationFrame(() => { if (slide?.kind === 'quiz') quizControllers.get(slide.id)?.syncHeight(); updateScrollDownHint(); });
+  if (currentIndex + 1 < DATA.slides.length) {
+    const idle = window.requestIdleCallback || (fn => setTimeout(fn, 120));
+    idle(() => ensureSlideRendered(currentIndex + 1, false));
+  }
+}
+function navigatePrevious() {
+  closePrevCompMenu();
+  const { slide, isQuiz, qIdx } = getActiveQuizContext();
+  if (isQuiz && qIdx > 0) quizControllers.get(slide.id)?.selectQuestion(qIdx - 1);
+  else if (currentIndex > 0) goToSlide(currentIndex - 1);
+}
+function navigateNext() {
+  closePrevCompMenu();
+  const { slide, isQuiz, qIdx, qCount } = getActiveQuizContext();
+  if (isQuiz && qIdx < qCount - 1) quizControllers.get(slide.id)?.selectQuestion(qIdx + 1);
+  else if (currentIndex >= DATA.slides.length - 1) openFinishScreen(true);
+  else goToSlide(currentIndex + 1);
+}
+
+function renderSlides() {
+  document.documentElement.style.setProperty('--slide-ms', (DATA.slideTransitionMs || '380') + 'ms');
+  if (DATA.profiles?.link) {
+    applyLinkRootLayoutVars(DATA.profiles.link);
+  }
+  const articleCount = DATA.slides.filter(s => s.kind === 'article').length;
+  const questionCount = leafSlides.filter(s => s.kind !== 'article').length;
+  const greetingParts = [];
+  if (articleCount > 0) greetingParts.push(`${articleCount} Article${articleCount === 1 ? '' : 's'}`);
+  if (questionCount > 0) greetingParts.push(`${questionCount} Question${questionCount === 1 ? '' : 's'}`);
+  greetingMeta.textContent = greetingParts.join('  •  ');
+  populateGeneratorFooter(greetingGeneratorFooter, false);
+
+  DATA.slides.forEach((slide, idx) => {
+    const slideEl = mk('section', 'mby-slide');
+    slideEl.dataset.slideIdx = String(idx);
+    slideEl.addEventListener('scroll', updateScrollDownHint, { passive: true });
+    track.appendChild(slideEl);
+    const dot = mk('button', 'mby-dot'); dot.type = 'button'; dot.title = getComponentDisplayName(slide); dot.addEventListener('click', () => goToSlide(idx)); dotsNav.appendChild(dot);
+  });
+
+  track.addEventListener('transitionend', e => { if (e.target === track && e.propertyName === 'transform') requestAnimationFrame(updateScrollDownHint); });
+  window.addEventListener('resize', () => requestAnimationFrame(updateScrollDownHint));
+  if (scrollDownBtn) scrollDownBtn.addEventListener('click', () => track.children[currentIndex]?.scrollBy({ top: 180, behavior: 'smooth' }));
+  MBY.helpers.initZoom?.(ctx);
+  MBY.helpers.initLinks?.(ctx);
+  MBY.helpers.applyInitialArticleHashRoute?.(ctx);
+}
+
+startSessionBtn.addEventListener('click', () => {
+  greetingScreen.classList.add('hidden'); playerTopbar.classList.remove('hidden'); playerViewport.classList.remove('hidden'); playerControls.classList.remove('hidden');
+  sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; goToSlide(0);
+});
+backToSlidesBtn.addEventListener('click', returnToSlides);
+
+function bindLongPress(btn, opts) {
+  let timer = null, triggered = false;
+  const clear = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  btn.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    triggered = false;
+    if (opts.canTrigger()) timer = setTimeout(() => { triggered = true; opts.onLongPress(); }, opts.delayMs);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, clear));
+  if (opts.preventContextMenu) btn.addEventListener('contextmenu', e => { if (opts.canTrigger()) e.preventDefault(); });
+  btn.addEventListener('click', () => { if (triggered) { triggered = false; return; } opts.onClick(); });
+}
+
+bindLongPress(prevBtn, { delayMs: 500, preventContextMenu: true, canTrigger: () => getActiveQuizContext().isQuiz && currentIndex > 0,
+  onLongPress: () => { const prevSlide = DATA.slides[currentIndex - 1]; prevCompMenuItem.textContent = 'Previous ' + getComponentDisplayName(prevSlide); prevCompMenu.classList.remove('hidden'); }, onClick: navigatePrevious });
+prevCompMenuItem.addEventListener('click', e => { e.stopPropagation(); closePrevCompMenu(); if (currentIndex > 0) goToSlide(currentIndex - 1); });
+document.addEventListener('click', e => { if (!prevCompMenu.classList.contains('hidden') && !prevCompMenu.contains(e.target) && e.target !== prevBtn) closePrevCompMenu(); });
+bindLongPress(nextBtn, { delayMs: 550, preventContextMenu: false, canTrigger: () => !isAtFinalSaveStep(), onLongPress: () => earlyFinishModal.classList.remove('hidden'), onClick: navigateNext });
+continueSessionBtn.addEventListener('click', () => earlyFinishModal.classList.add('hidden'));
+finishBtn.addEventListener('click', () => { earlyFinishModal.classList.add('hidden'); openFinishScreen(true); });
+let _searchIndexCache = null;
+function getSearchIndex() {
+  if (_searchIndexCache) return _searchIndexCache;
+  const entries = [];
+  const collectQuestionSearchText = (q, parts) => {
+    MBY.search[q.kind]?.(q, parts, ctx);
+  };
+  DATA.slides.forEach((slide, slideIdx) => {
+    const slideName = getComponentDisplayName(slide);
+    if (slide.kind === 'article') {
+      (slide.articleBlocks || []).forEach(b => {
+        const parts = [];
+        if (slide.title) parts.push(slide.title);
+        if (b.title) parts.push(b.title);
+        if (b.textHtml) parts.push(htmlToPlainText(b.textHtml));
+        if (b.captionHtml) parts.push(htmlToPlainText(b.captionHtml));
+        if (b.alt) parts.push(b.alt);
+        MBY.blockSearch[b.kind]?.(b, parts, ctx);
+        const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
+        if (rawText) {
+          const badge = b.kind === 'table' ? 'TABLE' : (b.kind === 'callout' ? 'CALLOUT' : (b.kind === 'diagram-explore' ? 'DIAGRAM' : (b.kind === 'reveal' ? 'REVEAL' : (b.kind === 'image' ? 'FIGURE' : 'ARTICLE'))));
+          entries.push({
+            slideIdx, qIdx: null, blockId: b.id, leafId: slide.id, kind: 'article', badge,
+            componentTitle: slideName, title: b.title || b.table?.title || b.diagramExplore?.title || b.reveal?.title || slideName,
+            refKey: slide.refKey || '', titleLower: (slideName + ' ' + (b.title || '')).toLowerCase(),
+            rawText, lower: rawText.toLowerCase()
+          });
+        }
+      });
+    } else if (slide.kind === 'quiz' && Array.isArray(slide.questions)) {
+      slide.questions.forEach((q, qIdx) => {
+        const parts = [slideName];
+        collectQuestionSearchText(q, parts);
+        const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
+        if (rawText) {
+          entries.push({
+            slideIdx, qIdx, blockId: null, leafId: q.id, kind: 'question', badge: `Q${qIdx + 1} • ${getHumanKindLabel(q.kind).toUpperCase()}`,
+            componentTitle: slideName, title: `${slideName} • Q${qIdx + 1}`,
+            refKey: q.refKey || '', titleLower: (slideName + ' q' + (qIdx + 1) + ' ' + getHumanKindLabel(q.kind)).toLowerCase(),
+            rawText, lower: rawText.toLowerCase()
+          });
+        }
+      });
+    } else if (MBY.search[slide.kind]) {
+      const parts = [slideName];
+      collectQuestionSearchText(slide, parts);
+      const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
+      if (rawText) {
+        entries.push({
+          slideIdx, qIdx: null, blockId: null, leafId: slide.id, kind: 'question', badge: getHumanKindLabel(slide.kind).toUpperCase(),
+          componentTitle: slideName, title: slideName,
+          refKey: slide.refKey || '', titleLower: (slideName + ' ' + getHumanKindLabel(slide.kind)).toLowerCase(),
+          rawText, lower: rawText.toLowerCase()
+        });
+      }
+    }
+  });
+  _searchIndexCache = entries;
+  return entries;
+}
+
+let activeSearchIdx = 0;
+let activeSearchFilter = 'all';
+let currentSearchMatches = [];
+const SEARCH_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'article', label: 'Articles' },
+  { id: 'question', label: 'Questions' },
+  { id: 'unanswered', label: 'Unanswered' },
+  { id: 'weak', label: 'Needs Review' }
+];
+
+function getEntryStatus(item) {
+  const m = metricById.get(item.leafId);
+  if (!m) return { key: 'unanswered', text: '', cls: '' };
+  if (item.kind === 'article') {
+    return m.visitedCount > 0 ? { key: 'viewed', text: 'Viewed', cls: 'ok' } : { key: 'unanswered', text: 'Unread', cls: '' };
+  }
+  if (m.kind === 'flashcard') {
+    if (m.flashcardRating === 'known') return { key: 'correct', text: 'Known', cls: 'ok' };
+    if (m.flashcardRating === 'needsReview') return { key: 'weak', text: 'Needs Review', cls: 'bad' };
+    return { key: 'unanswered', text: 'Unrated', cls: '' };
+  }
+  if (m.isCorrect === true) return { key: 'correct', text: 'Correct', cls: 'ok' };
+  if (m.isCorrect === false) return { key: 'weak', text: 'Needs Review', cls: 'bad' };
+  return { key: 'unanswered', text: 'Unanswered', cls: '' };
+}
+
+function matchesSearchFilter(item, filterId) {
+  if (filterId === 'all') return true;
+  if (filterId === 'article') return item.kind === 'article';
+  if (filterId === 'question') return item.kind === 'question';
+  const st = getEntryStatus(item);
+  if (filterId === 'unanswered') return st.key === 'unanswered';
+  if (filterId === 'weak') return st.key === 'weak';
+  return true;
+}
+
+function renderSearchFilters(tokens) {
+  if (!searchFiltersEl) return;
+  const idx = getSearchIndex();
+  const textMatched = tokens.length === 0
+    ? idx
+    : idx.filter(item => tokens.every(t => item.lower.includes(t)));
+  searchFiltersEl.innerHTML = '';
+  SEARCH_FILTERS.forEach(f => {
+    const count = textMatched.filter(it => matchesSearchFilter(it, f.id)).length;
+    const pill = mk('button', 'mby-search-filter-pill' + (activeSearchFilter === f.id ? ' active' : ''));
+    pill.type = 'button';
+    pill.setAttribute('role', 'tab');
+    pill.setAttribute('aria-selected', activeSearchFilter === f.id ? 'true' : 'false');
+    pill.textContent = `${f.label} (${count})`;
+    pill.addEventListener('click', () => {
+      activeSearchFilter = f.id;
+      activeSearchIdx = 0;
+      renderSearchResults();
+      searchInput?.focus();
+    });
+    searchFiltersEl.appendChild(pill);
+  });
+}
+
+function scoreSearchEntry(item, tokens, fullQuery) {
+  let score = 0;
+  if (fullQuery && item.titleLower.includes(fullQuery)) score += 45;
+  if (fullQuery && item.lower.includes(fullQuery)) score += 25;
+  tokens.forEach(t => {
+    if (item.titleLower.includes(t)) score += 20;
+    if (item.refKey && item.refKey.toLowerCase().includes(t)) score += 15;
+    if (item.lower.includes(t)) score += 8;
+  });
+  return score;
+}
+
+function highlightMatchSnippet(rawText, tokens) {
+  let center = 0;
+  const lower = rawText.toLowerCase();
+  for (const t of tokens) {
+    const pos = lower.indexOf(t);
+    if (pos >= 0) { center = pos; break; }
+  }
+  const start = Math.max(0, center - 45);
+  const end = Math.min(rawText.length, start + 165);
+  const slice = (start > 0 ? '...' : '') + rawText.slice(start, end) + (end < rawText.length ? '...' : '');
+  if (tokens.length === 0) return escapeHtml(slice);
+  const uniqueTokens = Array.from(new Set(tokens)).sort((a, b) => b.length - a.length);
+  const pattern = uniqueTokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const regex = new RegExp(pattern, 'gi');
+  let out = '', lastIdx = 0, match;
+  while ((match = regex.exec(slice)) !== null) {
+    if (match[0].length === 0) { regex.lastIndex += 1; continue; }
+    if (match.index > lastIdx) out += escapeHtml(slice.slice(lastIdx, match.index));
+    out += '<mark>' + escapeHtml(match[0]) + '</mark>';
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < slice.length) out += escapeHtml(slice.slice(lastIdx));
+  return out;
+}
+
+function buildSearchItemButton(item, idx, tokens) {
+  const btn = mk('button', 'mby-search-item' + (idx === activeSearchIdx ? ' active' : ''));
+  btn.type = 'button';
+  btn.setAttribute('role', 'option');
+  const row = mk('div', 'mby-search-item-row');
+  const meta = mk('div', 'mby-search-item-meta');
+  meta.appendChild(mk('span', 'mby-search-badge', item.badge));
+  meta.appendChild(mk('span', 'mby-search-crumb', item.title));
+  row.appendChild(meta);
+  const st = getEntryStatus(item);
+  if (st.text) row.appendChild(mk('span', 'mby-search-status' + (st.cls ? ' ' + st.cls : ''), st.text));
+  btn.appendChild(row);
+  const snip = mk('div', 'mby-search-item-snippet');
+  snip.innerHTML = highlightMatchSnippet(item.rawText, tokens);
+  btn.appendChild(snip);
+  btn.addEventListener('click', () => jumpToSearchEntry(item));
+  return btn;
+}
+
+function renderSessionOutline(items) {
+  let lastComp = null;
+  items.forEach((item, idx) => {
+    if (item.componentTitle !== lastComp) {
+      lastComp = item.componentTitle;
+      searchResultsEl.appendChild(mk('div', 'mby-search-group-hdr', item.componentTitle));
+    }
+    searchResultsEl.appendChild(buildSearchItemButton(item, idx, []));
+  });
+}
+
+function renderSearchResults() {
+  const rawQ = (searchInput?.value || '').trim();
+  if (searchClearBtn) searchClearBtn.classList.toggle('hidden', rawQ.length === 0);
+  const q = rawQ.toLowerCase();
+  const tokens = q.split(/\s+/).filter(Boolean);
+  renderSearchFilters(tokens);
+
+  const filtered = getSearchIndex().filter(item =>
+    matchesSearchFilter(item, activeSearchFilter) &&
+    (tokens.length === 0 || tokens.every(t => item.lower.includes(t))));
+
+  currentSearchMatches = tokens.length === 0
+    ? filtered.slice(0, 40)
+    : filtered
+        .map(item => ({ item, score: scoreSearchEntry(item, tokens, q) }))
+        .sort((a, b) => b.score - a.score || a.item.slideIdx - b.item.slideIdx)
+        .map(x => x.item)
+        .slice(0, 40);
+
+  if (activeSearchIdx >= currentSearchMatches.length) activeSearchIdx = Math.max(0, currentSearchMatches.length - 1);
+  if (searchMetaEl) {
+    searchMetaEl.textContent = tokens.length === 0
+      ? `Session outline • ${currentSearchMatches.length} of ${filtered.length} item(s)`
+      : `${filtered.length} match(es) for "${rawQ}"`;
+  }
+  searchResultsEl.innerHTML = '';
+  if (currentSearchMatches.length === 0) {
+    searchResultsEl.appendChild(mk('div', 'mby-search-empty', 'No matching study blocks or questions found for this filter.'));
+    return;
+  }
+  if (tokens.length === 0) {
+    renderSessionOutline(currentSearchMatches);
+    return;
+  }
+  currentSearchMatches.forEach((item, idx) => {
+    searchResultsEl.appendChild(buildSearchItemButton(item, idx, tokens));
+  });
+}
+
+function openSearchModal() {
+  if (!searchModal) return;
+  MBY.helpers.hideLinkPopover?.();
+  searchModal.classList.remove('hidden');
+  activeSearchIdx = 0;
+  renderSearchResults();
+  requestAnimationFrame(() => { searchInput?.focus(); searchInput?.select(); });
+}
+function closeSearchModal() { if (searchModal) searchModal.classList.add('hidden'); }
+function jumpToSearchEntry(item) {
+  closeSearchModal();
+  if (!greetingScreen.classList.contains('hidden')) {
+    greetingScreen.classList.add('hidden'); playerTopbar.classList.remove('hidden'); playerViewport.classList.remove('hidden'); playerControls.classList.remove('hidden');
+    sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null;
+  } else if (isFinished) {
+    returnToSlides();
+  }
+  goToSlide(item.slideIdx, item.qIdx, { scrollToTop: !item.blockId });
+  if (item.blockId) {
+    requestAnimationFrame(() => {
+      const slideEl = track.children[item.slideIdx];
+      cancelScrollAnimation(slideEl);
+      const targetEl = slideEl?.querySelector(`[data-block-id="${CSS.escape(item.blockId)}"]`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        targetEl.classList.add('mby-search-pulse');
+        setTimeout(() => targetEl.classList.remove('mby-search-pulse'), 1600);
+      }
+    });
+  }
+}
+
+topbarSearchBtn?.addEventListener('click', openSearchModal);
+greetingSearchBtn?.addEventListener('click', openSearchModal);
+searchCloseBtn?.addEventListener('click', closeSearchModal);
+searchClearBtn?.addEventListener('click', () => {
+  if (searchInput) { searchInput.value = ''; searchInput.focus(); }
+  activeSearchIdx = 0;
+  renderSearchResults();
+});
+searchModal?.addEventListener('click', e => { if (e.target === searchModal) closeSearchModal(); });
+searchInput?.addEventListener('input', () => { activeSearchIdx = 0; renderSearchResults(); });
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    if (searchModal && !searchModal.classList.contains('hidden')) closeSearchModal();
+    else openSearchModal();
+    return;
+  }
+  if (!searchModal?.classList.contains('hidden')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); return; }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const idx = SEARCH_FILTERS.findIndex(f => f.id === activeSearchFilter);
+      const next = SEARCH_FILTERS[(idx + (e.shiftKey ? SEARCH_FILTERS.length - 1 : 1)) % SEARCH_FILTERS.length];
+      activeSearchFilter = next.id;
+      activeSearchIdx = 0;
+      renderSearchResults();
+      return;
+    }
+    const optionEls = Array.from(searchResultsEl.querySelectorAll('.mby-search-item'));
+    if (e.key === 'ArrowDown' && currentSearchMatches.length > 0) {
+      e.preventDefault();
+      activeSearchIdx = Math.min(currentSearchMatches.length - 1, activeSearchIdx + 1);
+      optionEls.forEach((el, i) => el.classList.toggle('active', i === activeSearchIdx));
+      optionEls[activeSearchIdx]?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (e.key === 'ArrowUp' && currentSearchMatches.length > 0) {
+      e.preventDefault();
+      activeSearchIdx = Math.max(0, activeSearchIdx - 1);
+      optionEls.forEach((el, i) => el.classList.toggle('active', i === activeSearchIdx));
+      optionEls[activeSearchIdx]?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (e.key === 'Enter' && currentSearchMatches[activeSearchIdx]) {
+      e.preventDefault();
+      jumpToSearchEntry(currentSearchMatches[activeSearchIdx]);
+      return;
+    }
+    return;
+  }
+  if (e.key === 'Escape' && MBY.helpers.isLinkPopoverOpen?.()) {
+    MBY.helpers.hideLinkPopover?.();
+    return;
+  }
+  const tag = (e.target?.tagName || '').toLowerCase();
+  const isTyping = tag === 'input' || tag === 'textarea' || e.target?.isContentEditable;
+  if (e.key === '/' && !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    openSearchModal();
+    return;
+  }
+  if (MBY.helpers.isZoomOpen?.()) { if (e.key === 'Escape') MBY.helpers.closeZoomLightbox?.(); return; }
+  if (!earlyFinishModal.classList.contains('hidden')) { if (e.key === 'Escape') earlyFinishModal.classList.add('hidden'); return; }
+  if (!prevCompMenu.classList.contains('hidden') && e.key === 'Escape') { closePrevCompMenu(); return; }
+  if (!isTyping && greetingScreen.classList.contains('hidden') && !isFinished) { if (e.key === 'ArrowLeft') navigatePrevious(); if (e.key === 'ArrowRight') navigateNext(); }
+});
+renderSlides();
+/*__THEME_BRIDGE_JS__*/

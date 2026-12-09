@@ -1,11 +1,7 @@
 using System.Text.Json.Serialization;
-using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
-using Meloberry.Application.Orchestration;
-using Meloberry.Application.Packaging;
-using Meloberry.Application.WebApp;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -13,27 +9,17 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Workspaces;
 
-public sealed record ApplySpecCommand(
+public sealed record ApplyWorkspaceSpecCommand(
     string? TargetAddress,
     string? JsonFilePath,
     string? InlineJson = null,
     string? WorkingDirectory = null,
     bool DryRun = false,
-    string? BuildOutDir = null,
-    string? ExportSpec = null,
+    bool DeferPostPersistLint = false,
     bool Quiet = false,
     bool Verbose = false,
-    bool VerifyWeb = false,
-    bool StaticVerifyOnly = false,
-    int VerifyTimeoutSeconds = 30,
-    bool Ephemeral = false,
     string? AssetBaseDirectoryOverride = null,
-    int? InsertAtIndex = null,
-    bool IncludeAllThemes = false,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
-    bool SyncDraft = false,
-    bool SuppressSignal = false);
+    int? InsertAtIndex = null);
 
 public sealed record AppliedComponentSummary(
     string P,
@@ -42,12 +28,7 @@ public sealed record AppliedComponentSummary(
     string Kind,
     int Count);
 
-public sealed record ApplyLintSummary(
-    bool IsClean,
-    int Errors,
-    int Warnings);
-
-public sealed record ApplySpecResponse(
+public sealed record ApplyWorkspaceSpecResponse(
     string TargetId,
     string EntityKind,
     string StorageDirectory,
@@ -57,39 +38,20 @@ public sealed record ApplySpecResponse(
     IReadOnlyList<string>? AddedBlockIds = null,
     IReadOnlyList<string>? AddedQuestionIds = null,
     ApplyLintSummary? Lint = null,
-    string? WebOutputPath = null,
-    string? PackagePath = null,
-    WebAppVerificationReport? Verify = null,
     [property: JsonIgnore] StudySession? InMemorySession = null,
-    [property: JsonIgnore] Quiz? InMemoryQuiz = null,
-    string? SignalPath = null);
+    [property: JsonIgnore] Quiz? InMemoryQuiz = null);
 
-public sealed class ApplySpecHandler(
+public sealed class WorkspaceApplyHandler(
     IIdGenerator idGenerator,
     IWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceRepository repository,
     IDeclarativeSpecLoader specLoader,
     IContentInspector contentInspector,
     EntityAddressResolver addressResolver,
-    LintHandler lintHandler,
-    BuildWebAppHandler buildWebHandler,
-    ExportPackageHandler exportHandler,
-    SyncDraftFromSourceHandler? syncDraftHandler = null)
+    LintHandler lintHandler)
 {
-    public async Task<Result<ApplySpecResponse>> HandleAsync(ApplySpecCommand command, CancellationToken cancellationToken = default)
+    public async Task<Result<ApplyWorkspaceSpecResponse>> HandleAsync(ApplyWorkspaceSpecCommand command, CancellationToken cancellationToken = default)
     {
-        if ((command.VerifyWeb || command.StaticVerifyOnly) && string.IsNullOrWhiteSpace(command.BuildOutDir))
-            return new Error("Cli.InvalidArgs", "Options '--verify' and '--static-only' require '--build <webDir>'.", ErrorType.Validation);
-
-        if ((command.IncludeAllThemes || command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory)) &&
-            string.IsNullOrWhiteSpace(command.BuildOutDir))
-        {
-            return new Error("Cli.InvalidArgs", "Options '--all-themes', '--signal', and '--signal-dir' require '--build <webDir>'.", ErrorType.Validation);
-        }
-
-        if (command.Ephemeral && !string.IsNullOrWhiteSpace(command.TargetAddress))
-            return new Error("Cli.InvalidArgs", "Option '--ephemeral' cannot be used when appending to an existing workspace.", ErrorType.Validation);
-
         if (command.InsertAtIndex.HasValue && string.IsNullOrWhiteSpace(command.TargetAddress))
             return new Error("Cli.InvalidArgs", "Option '--at' requires a target address.", ErrorType.Validation);
 
@@ -127,159 +89,27 @@ public sealed class ApplySpecHandler(
         var addedComponents = new List<SessionComponent>();
         var addedBlocks = new List<string>();
         var addedQuestions = new List<string>();
-        bool deferLintToBuildOrExport = !command.DryRun &&
-            (!string.IsNullOrWhiteSpace(command.BuildOutDir) || !string.IsNullOrWhiteSpace(command.ExportSpec));
+        bool deferLint = !command.DryRun && command.DeferPostPersistLint;
 
-        string? ephemeralRoot = command.Ephemeral && !command.DryRun
-            ? Path.Combine(Path.GetTempPath(), $"mby_ephemeral_{Guid.NewGuid():N}")
-            : null;
-        var effectiveWorkingDir = ephemeralRoot ?? command.WorkingDirectory;
-
-        Result<ApplySpecResponse> applyRes;
         if (string.IsNullOrWhiteSpace(command.TargetAddress))
         {
-            applyRes = await CreateNewWorkspaceAsync(spec, effectiveWorkingDir, command.DryRun, deferLintToBuildOrExport, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, cancellationToken);
+            return await CreateNewWorkspaceAsync(spec, command.WorkingDirectory, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, cancellationToken);
         }
-        else
+
+        var resolved = await addressResolver.ResolveAsync(command.TargetAddress, cancellationToken);
+        if (!resolved.IsSuccess) return resolved.Error!;
+        var target = resolved.Value;
+
+        return target.EntityKind switch
         {
-            var resolved = await addressResolver.ResolveAsync(command.TargetAddress, cancellationToken);
-            if (!resolved.IsSuccess) return resolved.Error!;
-            var target = resolved.Value;
-
-            applyRes = target.EntityKind switch
-            {
-                "session" => await AppendToSessionAsync(target.Session!, target.StorageDirectory, spec, command.DryRun, deferLintToBuildOrExport, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, command.InsertAtIndex, cancellationToken),
-                "component" => await AppendToComponentAsync(target.Session!, target.Component!, target.StorageDirectory, spec, command.DryRun, command.Quiet, command.Verbose, jsonDir, cwd, addedBlocks, addedQuestions, command.InsertAtIndex, cancellationToken),
-                "quiz" => await AppendToQuizAsync(target.Quiz!, target.StorageDirectory, spec, command.DryRun, deferLintToBuildOrExport, command.Quiet, command.Verbose, jsonDir, cwd, addedQuestions, command.InsertAtIndex, cancellationToken),
-                _ => new Error("Apply.UnsupportedTarget", $"Target '{command.TargetAddress}' ({target.EntityKind}) cannot be used with apply. Target a session, component, quiz, or omit target.", ErrorType.Validation)
-            };
-        }
-
-        if (!applyRes.IsSuccess || command.DryRun)
-        {
-            if (ephemeralRoot is not null) CleanupDirectory(ephemeralRoot);
-            return applyRes;
-        }
-
-        var res = applyRes.Value;
-        try
-        {
-            string? webOut = null;
-            string? signalOut = null;
-            string? pkgOut = null;
-            ApplyLintSummary? lintSummary = res.Lint;
-            LintReportResponse? cachedLintReport = null;
-            WebAppVerificationReport? verifyReport = null;
-
-            var ownerWorkspaceId = res.InMemorySession?.Id ?? res.InMemoryQuiz?.Id ?? res.TargetId;
-
-            if (!string.IsNullOrWhiteSpace(command.BuildOutDir))
-            {
-                var buildCmd = new BuildWebAppCommand(
-                    ownerWorkspaceId,
-                    command.BuildOutDir,
-                    command.VerifyWeb,
-                    command.Verbose,
-                    command.Quiet,
-                    command.StaticVerifyOnly,
-                    command.VerifyTimeoutSeconds,
-                    IncludeAllThemes: command.IncludeAllThemes,
-                    EmitSignal: command.EmitSignal,
-                    SignalDirectory: command.SignalDirectory,
-                    SuppressSignal: command.SuppressSignal);
-                var buildRes = (res.InMemorySession is not null || res.InMemoryQuiz is not null)
-                    ? await buildWebHandler.BuildResolvedWorkspaceAsync(
-                        res.InMemorySession,
-                        res.InMemoryQuiz,
-                        res.StorageDirectory,
-                        buildCmd,
-                        includeLintReport: !string.IsNullOrWhiteSpace(command.ExportSpec),
-                        cancellationToken)
-                    : await buildWebHandler.HandleAsync(buildCmd, cancellationToken);
-                if (!buildRes.IsSuccess) return buildRes.Error!;
-                webOut = buildRes.Value.IndexHtmlPath;
-                signalOut = buildRes.Value.SignalPath;
-                lintSummary = buildRes.Value.Lint;
-                cachedLintReport = buildRes.Value.LintReport;
-                verifyReport = buildRes.Value.Verify;
-            }
-
-            if (!string.IsNullOrWhiteSpace(command.ExportSpec))
-            {
-                var colonIdx = command.ExportSpec.IndexOf(':');
-                var platform = colonIdx >= 0 ? command.ExportSpec[..colonIdx] : command.ExportSpec;
-                var outPath = colonIdx >= 0 && colonIdx + 1 < command.ExportSpec.Length ? command.ExportSpec[(colonIdx + 1)..] : null;
-                var expCmd = new ExportPackageCommand(ownerWorkspaceId, outPath, platform);
-                var expRes = (res.InMemorySession is not null || res.InMemoryQuiz is not null)
-                    ? await exportHandler.ExportResolvedWorkspaceAsync(
-                        res.InMemorySession,
-                        res.InMemoryQuiz,
-                        res.StorageDirectory,
-                        expCmd,
-                        cachedLintReport,
-                        cancellationToken)
-                    : await exportHandler.HandleAsync(expCmd, cancellationToken);
-                if (!expRes.IsSuccess) return expRes.Error!;
-                pkgOut = expRes.Value.PackagePath;
-                lintSummary = new ApplyLintSummary(expRes.Value.LintReport.IsClean, expRes.Value.LintReport.ErrorCount, expRes.Value.LintReport.WarningCount);
-            }
-
-            if (command.SyncDraft && !command.DryRun && syncDraftHandler is not null)
-            {
-                var syncWsDir = !string.IsNullOrWhiteSpace(command.WorkingDirectory)
-                    ? workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory)
-                    : cwd;
-                if (workingDirectoryProvider.DirectoryExists(syncWsDir))
-                {
-                    var syncTarget = !command.Ephemeral && !string.IsNullOrWhiteSpace(ownerWorkspaceId)
-                        ? ownerWorkspaceId
-                        : (command.JsonFilePath ?? string.Empty);
-                    if (!string.IsNullOrWhiteSpace(syncTarget))
-                    {
-                        var syncRes = await syncDraftHandler.HandleAsync(
-                            new SyncDraftFromSourceCommand(
-                                Target: syncTarget,
-                                WorkspacePath: syncWsDir,
-                                EmitSignal: command.EmitSignal,
-                                SignalDirectory: command.SignalDirectory,
-                                Source: "apply",
-                                SuppressSignal: command.SuppressSignal),
-                            cancellationToken);
-                        if (!syncRes.IsSuccess) return syncRes.Error!;
-                    }
-                }
-            }
-
-            return res with
-            {
-                CreatedWorkspace = command.Ephemeral ? false : res.CreatedWorkspace,
-                Lint = lintSummary,
-                WebOutputPath = webOut,
-                PackagePath = pkgOut,
-                Verify = verifyReport,
-                InMemorySession = null,
-                InMemoryQuiz = null,
-                SignalPath = signalOut
-            };
-        }
-        finally
-        {
-            if (command.Ephemeral)
-            {
-                try
-                {
-                    if (string.Equals(res.EntityKind, "session", StringComparison.OrdinalIgnoreCase))
-                        await repository.DeleteSessionAsync(res.TargetId, CancellationToken.None);
-                    else if (string.Equals(res.EntityKind, "quiz", StringComparison.OrdinalIgnoreCase))
-                        await repository.DeleteQuizAsync(res.TargetId, CancellationToken.None);
-                }
-                catch { }
-                if (ephemeralRoot is not null) CleanupDirectory(ephemeralRoot);
-            }
-        }
+            "session" => await AppendToSessionAsync(target.Session!, target.StorageDirectory, spec, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, command.InsertAtIndex, cancellationToken),
+            "component" => await AppendToComponentAsync(target.Session!, target.Component!, target.StorageDirectory, spec, command.DryRun, command.Quiet, command.Verbose, jsonDir, cwd, addedBlocks, addedQuestions, command.InsertAtIndex, cancellationToken),
+            "quiz" => await AppendToQuizAsync(target.Quiz!, target.StorageDirectory, spec, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedQuestions, command.InsertAtIndex, cancellationToken),
+            _ => new Error("Apply.UnsupportedTarget", $"Target '{command.TargetAddress}' ({target.EntityKind}) cannot be used with apply. Target a session, component, quiz, or omit target.", ErrorType.Validation)
+        };
     }
 
-    private async Task<Result<ApplySpecResponse>> CreateNewWorkspaceAsync(
+    private async Task<Result<ApplyWorkspaceSpecResponse>> CreateNewWorkspaceAsync(
         DeclarativeApplySpec spec,
         string? workingDirectory,
         bool dryRun,
@@ -382,7 +212,7 @@ public sealed class ApplySpecHandler(
                 if (dryRun)
                 {
                     var report = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
-                    return new ApplySpecResponse(
+                    return new ApplyWorkspaceSpecResponse(
                         session.Id, "session", Path.Combine(baseDir, sessionId), CreatedWorkspace: false, DryRun: true,
                         Components: MapComponentSummaries(addedComponents),
                         AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
@@ -397,7 +227,7 @@ public sealed class ApplySpecHandler(
                     var createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
                     lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
                 }
-                return new ApplySpecResponse(
+                return new ApplyWorkspaceSpecResponse(
                     session.Id, "session", storageDir, CreatedWorkspace: true, DryRun: false,
                     Components: MapComponentSummaries(addedComponents),
                     AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
@@ -460,7 +290,7 @@ public sealed class ApplySpecHandler(
                 if (dryRun)
                 {
                     var report = await lintHandler.LintQuizInMemoryAsync(quiz, storageDir, ct);
-                    return new ApplySpecResponse(
+                    return new ApplyWorkspaceSpecResponse(
                         quiz.Id, "quiz", Path.Combine(baseDir, quizId), CreatedWorkspace: false, DryRun: true,
                         AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
                         Lint: new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount));
@@ -473,7 +303,7 @@ public sealed class ApplySpecHandler(
                     var createdReport = await lintHandler.LintQuizInMemoryAsync(quiz, storageDir, ct);
                     lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
                 }
-                return new ApplySpecResponse(
+                return new ApplyWorkspaceSpecResponse(
                     quiz.Id, "quiz", storageDir, CreatedWorkspace: true, DryRun: false,
                     AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
                     Lint: lintSummary,
@@ -493,7 +323,7 @@ public sealed class ApplySpecHandler(
         return new Error("Json.InvalidSpec", $"Unsupported workspace kind '{spec.Kind}'. Use 'session' or 'quiz'.", ErrorType.Validation);
     }
 
-    private async Task<Result<ApplySpecResponse>> AppendToSessionAsync(
+    private async Task<Result<ApplyWorkspaceSpecResponse>> AppendToSessionAsync(
         StudySession session,
         string realStorageDir,
         DeclarativeApplySpec spec,
@@ -573,7 +403,7 @@ public sealed class ApplySpecHandler(
             },
             () => repository.SaveSessionAsync(session, ct),
             assetRoot => lintHandler.LintSessionInMemoryAsync(session, assetRoot, ct),
-            report => new ApplySpecResponse(
+            report => new ApplyWorkspaceSpecResponse(
                 session.Id, "session", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
                 Components: MapComponentSummaries(addedComponents),
                 AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
@@ -582,7 +412,7 @@ public sealed class ApplySpecHandler(
                 InMemorySession: dryRun ? null : session));
     }
 
-    private async Task<Result<ApplySpecResponse>> AppendToComponentAsync(
+    private async Task<Result<ApplyWorkspaceSpecResponse>> AppendToComponentAsync(
         StudySession session,
         SessionComponent comp,
         string realStorageDir,
@@ -661,7 +491,7 @@ public sealed class ApplySpecHandler(
             },
             () => repository.SaveSessionAsync(session, ct),
             assetRoot => lintHandler.LintSessionInMemoryAsync(session, assetRoot, ct),
-            report => new ApplySpecResponse(
+            report => new ApplyWorkspaceSpecResponse(
                 comp.Id, "component", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
                 AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
                 AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
@@ -669,7 +499,7 @@ public sealed class ApplySpecHandler(
                 InMemorySession: session));
     }
 
-    private async Task<Result<ApplySpecResponse>> AppendToQuizAsync(
+    private async Task<Result<ApplyWorkspaceSpecResponse>> AppendToQuizAsync(
         Quiz quiz,
         string realStorageDir,
         DeclarativeApplySpec spec,
@@ -714,21 +544,21 @@ public sealed class ApplySpecHandler(
             },
             () => repository.SaveQuizAsync(quiz, ct),
             assetRoot => lintHandler.LintQuizInMemoryAsync(quiz, assetRoot, ct),
-            report => new ApplySpecResponse(
+            report => new ApplyWorkspaceSpecResponse(
                 quiz.Id, "quiz", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
                 AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
                 Lint: report is null ? null : new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount),
                 InMemoryQuiz: dryRun ? null : quiz));
     }
 
-    private static async Task<Result<ApplySpecResponse>> ExecuteAppendWithRollbackAsync<TLintReport>(
+    private static async Task<Result<ApplyWorkspaceSpecResponse>> ExecuteAppendWithRollbackAsync<TLintReport>(
         string realStorageDir,
         bool dryRun,
         bool skipPostPersistLint,
         Func<string, Task<Result>> applyMutationsAsync,
         Func<Task> persistAsync,
         Func<string, Task<TLintReport>> lintAsync,
-        Func<TLintReport?, ApplySpecResponse> buildResponse) where TLintReport : class
+        Func<TLintReport?, ApplyWorkspaceSpecResponse> buildResponse) where TLintReport : class
     {
         var workingAssetRoot = dryRun ? CreateDryRunStagingCopy(realStorageDir) : realStorageDir;
         var existingAssets = dryRun ? null : CaptureExistingAssets(realStorageDir);

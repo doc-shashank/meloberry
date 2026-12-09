@@ -1,0 +1,9 @@
+.mby-quiz-section-title { font-size: 15px; font-weight: 750; color: var(--text); text-align: center; }
+.mby-quiz-bundle { width: 100%; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.mby-quiz-pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
+.mby-q-pill { min-width: 38px; height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease; }
+.mby-q-pill.answered { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.mby-q-pill.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.mby-quiz-viewport { width: 100%; overflow: hidden; transition: height var(--slide-ms) cubic-bezier(0.22, 1, 0.36, 1); }
+.mby-quiz-track { display: flex; width: 100%; transition: transform var(--slide-ms) cubic-bezier(0.22, 1, 0.36, 1); align-items: flex-start; }
+.mby-quiz-q-slide { min-width: 100%; width: 100%; padding: 0; display: flex; justify-content: center; align-items: flex-start; }

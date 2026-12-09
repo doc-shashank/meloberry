@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Kernel;
-using Meloberry.Infrastructure.WebApp;
+using Meloberry.Infrastructure.Kernel;
 
 namespace Meloberry.Infrastructure.Analytics;
 
@@ -17,6 +17,16 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
     [GeneratedRegex(@"(?:<link\b[^>]*\bhref|<script\b[^>]*\bsrc)\s*=\s*[""'](?<path>[^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex HtmlLocalAssetRegex();
     private static readonly JsonSerializerOptions ReportJsonOptions = MeloberryJsonOptions.IndentedCamelCase;
+    private static readonly Lazy<string> EmbeddedVerifyScript = new(LoadEmbeddedVerifyScript);
+
+    private static string LoadEmbeddedVerifyScript()
+    {
+        const string resourceName = "Meloberry.Infrastructure.Analytics.Assets.cdp-verify.js";
+        using var stream = typeof(CdpHeadlessWebAppVerifier).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' was not found.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
 
     public async Task<Result<WebAppVerificationReport>> VerifyAsync(
         string webDirectory,
@@ -107,12 +117,20 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             var psi = new ProcessStartInfo
             {
                 FileName = browserPath,
-                Arguments = $"--headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --remote-debugging-port={cdpPort} --user-data-dir=\"{tempProfileDir}\" --window-size=1280,900 \"about:blank\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            psi.ArgumentList.Add("--headless=new");
+            psi.ArgumentList.Add("--disable-gpu");
+            psi.ArgumentList.Add("--no-first-run");
+            psi.ArgumentList.Add("--no-default-browser-check");
+            psi.ArgumentList.Add("--disable-extensions");
+            psi.ArgumentList.Add($"--remote-debugging-port={cdpPort}");
+            psi.ArgumentList.Add($"--user-data-dir={tempProfileDir}");
+            psi.ArgumentList.Add("--window-size=1280,900");
+            psi.ArgumentList.Add("about:blank");
             browserProc = Process.Start(psi);
             if (browserProc is null)
                 return new Error("Verify.BrowserLaunchFailed", $"Failed to start browser process '{browserPath}'.", ErrorType.Validation);
@@ -533,256 +551,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         await SendCdpAsync("Page.navigate", new { url = targetUrl });
         await pageLoadedTcs.Task.WaitAsync(ct);
 
-        const string verifyScript = """
-            (async () => {
-              const sleep = ms => new Promise(r => setTimeout(r, ms));
-              const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-              const out = { slidesChecked: 0, imagesChecked: 0, brokenAssets: [], overflowIssues: [], katexErrors: [], consoleErrors: [], overlayTargets: [] };
-              if (typeof DATA !== 'object' || !Array.isArray(DATA.slides)) {
-                out.consoleErrors.push('DATA.slides not found on page.');
-                return out;
-              }
-              const startBtn = document.getElementById('startSessionBtn');
-              if (!startBtn) { out.consoleErrors.push('#startSessionBtn missing'); return out; }
-
-              // Eliminate slide/quiz track transition lag so layout measurements never occur mid-animation
-              const verifyStyle = document.createElement('style');
-              verifyStyle.textContent = '.mby-slides-track, .mby-quiz-track, .mby-quiz-viewport { transition-duration: 0ms !important; }';
-              document.head.appendChild(verifyStyle);
-
-              startBtn.click();
-              await settle();
-
-              const imgsSeen = new Set();
-              const isHorizontallyScrollable = el => {
-                const ox = getComputedStyle(el).overflowX;
-                return ox === 'auto' || ox === 'scroll';
-              };
-              const checkOverflowOnElement = (el, cardRect, sIdx, qLabel) => {
-                const tag = el.tagName?.toLowerCase();
-                if (!tag || tag === 'table' || tag === 'pre' || el.classList?.contains('math') || isHorizontallyScrollable(el)) return;
-                const r = el.getBoundingClientRect();
-                if (r.width <= 0 || r.height <= 0) return;
-                if (r.right > cardRect.right + 4 || r.left < cardRect.left - 4) {
-                  out.overflowIssues.push(`Horizontal overflow on slide ${sIdx + 1}${qLabel}: ${tag}.${el.className}`);
-                  return;
-                }
-                if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 4 && !el.querySelector?.('table, pre, .math')) {
-                  out.overflowIssues.push(`Horizontal overflow on slide ${sIdx + 1}${qLabel}: ${tag}.${el.className}`);
-                }
-              };
-              const checkCardOverflow = (card, sIdx, qLabel) => {
-                if (!card) return;
-                const cardRect = card.getBoundingClientRect();
-                if (cardRect.width <= 0) return;
-                const children = card.querySelectorAll('.mby-card-body > *, .mby-article-blocks > *, .mby-flashcard-face.is-active .mby-flashcard-body > *');
-                for (const child of children) {
-                  const tag = child.tagName?.toLowerCase();
-                  if (tag === 'table' || tag === 'pre' || child.classList?.contains('math')) continue;
-                  if (child.classList?.contains('mby-native-table')) {
-                    for (const sub of child.querySelectorAll('.mby-table-toolbar, .mby-table-caption, .mby-table-footnote'))
-                      checkOverflowOnElement(sub, cardRect, sIdx, qLabel);
-                    continue;
-                  }
-                  if (child.classList?.contains('mby-diff-wrap')) {
-                    for (const sub of child.querySelectorAll('.mby-diff-title, .mby-diff-bank'))
-                      checkOverflowOnElement(sub, cardRect, sIdx, qLabel);
-                    continue;
-                  }
-                  if (child.parentElement?.classList?.contains('mby-article-blocks') && tag === 'div' && child.querySelector?.('table, pre, .math')) {
-                    for (const sub of child.children)
-                      checkOverflowOnElement(sub, cardRect, sIdx, qLabel);
-                    continue;
-                  }
-                  checkOverflowOnElement(child, cardRect, sIdx, qLabel);
-                }
-                for (const optBtn of card.querySelectorAll('.mby-option-btn')) {
-                  checkOverflowOnElement(optBtn, cardRect, sIdx, qLabel);
-                }
-              };
-
-              const checkSlide = async (sIdx, qIdx, qLabel) => {
-                const track = document.getElementById('slidesTrack');
-                const slideEl = track?.children?.[sIdx];
-                if (!slideEl) return;
-                const scopeEl = (qIdx !== null)
-                  ? (slideEl.querySelectorAll('.mby-quiz-q-slide')[qIdx] || slideEl)
-                  : slideEl;
-
-                const imgs = Array.from(scopeEl.querySelectorAll('img'));
-                for (const img of imgs) {
-                  if (!img.complete) {
-                    await Promise.race([
-                      new Promise(res => { img.addEventListener('load', res, { once: true }); img.addEventListener('error', res, { once: true }); }),
-                      sleep(1500)
-                    ]);
-                  }
-                  const src = img.getAttribute('src') || img.src || '';
-                  if (!imgsSeen.has(src)) { imgsSeen.add(src); out.imagesChecked += 1; }
-                  if (!img.complete || img.naturalWidth === 0)
-                    out.brokenAssets.push(`Image failed to decode on slide ${sIdx + 1}${qLabel}: ${src}`);
-                }
-                const kErrors = scopeEl.querySelectorAll('.katex-error');
-                if (kErrors.length > 0)
-                  out.katexErrors.push(`${kErrors.length} KaTeX parse error(s) on slide ${sIdx + 1}${qLabel}`);
-
-                const card = scopeEl.querySelector('.mby-card, .mby-flashcard-scene');
-                checkCardOverflow(card, sIdx, qLabel);
-
-                // Verify Relabel & Diagram-Explore image stage dimensions and overlay bounds (within 4px tolerance)
-                const relabelStages = card?.querySelectorAll('.mby-relabel-stage, .mby-diagram-stage') || [];
-                if (relabelStages.length > 0) {
-                  out.overlayTargets.push({ slideIndex: sIdx, questionIndex: qIdx, kind: card?.querySelector('.mby-diagram-stage') ? 'diagram-explore' : 'relabel' });
-                }
-                for (const stage of relabelStages) {
-                  const stageImg = stage.querySelector('.mby-relabel-img, .mby-diagram-img');
-                  const imgRect = stageImg?.getBoundingClientRect();
-                  if (!imgRect || imgRect.width <= 0 || imgRect.height <= 0) {
-                    out.brokenAssets.push(`Diagram/Relabel stage image has zero dimensions on slide ${sIdx + 1}${qLabel}`);
-                    continue;
-                  }
-                  for (const box of stage.querySelectorAll('.mby-mask-box, .mby-diagram-hotspot')) {
-                    const br = box.getBoundingClientRect();
-                    if (br.left < imgRect.left - 4 || br.top < imgRect.top - 4 ||
-                        br.right > imgRect.right + 4 || br.bottom > imgRect.bottom + 4) {
-                      out.overflowIssues.push(`Overlay hotspot/mask out of image bounds on slide ${sIdx + 1}${qLabel}`);
-                    }
-                  }
-                }
-
-                // Exercise Diagram-Explore hotspot click and verify annotation card KaTeX/overflow
-                const diagSpots = card?.querySelectorAll('.mby-diagram-hotspot') || [];
-                if (diagSpots.length > 0) {
-                  diagSpots[0].click();
-                  await settle();
-                  checkCardOverflow(card, sIdx, `${qLabel} (Diagram Card)`);
-                  const diagKErrs = scopeEl.querySelectorAll('.katex-error');
-                  if (diagKErrs.length > 0)
-                    out.katexErrors.push(`${diagKErrs.length} diagram hotspot KaTeX error(s) on slide ${sIdx + 1}${qLabel}`);
-                }
-
-                // Exercise Progressive Reveal unlock button
-                const revBtns = card?.querySelectorAll('.mby-reveal-unlock-btn') || [];
-                if (revBtns.length > 0) {
-                  revBtns[0].click();
-                  await settle();
-                  checkCardOverflow(card, sIdx, `${qLabel} (Reveal)`);
-                }
-
-                // Exercise interactive mechanism/classify/match/numeric widgets before grading
-                const mechChips = card?.querySelectorAll('.mby-mech-chip, .mby-classify-chip, .mby-match-chip') || [];
-                if (mechChips.length > 0) {
-                  mechChips[0].click();
-                  await settle();
-                }
-                const clsBucket = card?.querySelector('.mby-classify-bucket');
-                if (clsBucket) { clsBucket.click(); await settle(); }
-                const matchSlot = card?.querySelector('.mby-match-slot');
-                if (matchSlot) { matchSlot.click(); await settle(); }
-                const numIn = card?.querySelector('.mby-numeric-input');
-                if (numIn) {
-                  numIn.value = '10';
-                  numIn.dispatchEvent(new Event('input', { bubbles: true }));
-                  await settle();
-                }
-
-                // Exercise interactive relabel mask overlay clicks to verify zero runtime console errors
-                const maskBoxes = card?.querySelectorAll('.mby-mask-box') || [];
-                if (maskBoxes.length > 0) {
-                  maskBoxes[0].click();
-                  await settle();
-                }
-
-                // Exercise Case-Group sub-question tabs if present
-                const caseTabs = card?.querySelectorAll('.mby-case-tab') || [];
-                if (caseTabs.length > 0) {
-                  for (let ctIdx = 0; ctIdx < caseTabs.length; ctIdx++) {
-                    caseTabs[ctIdx].click();
-                    await settle();
-                    checkCardOverflow(card, sIdx, `${qLabel} (Case Part ${ctIdx + 1})`);
-                    const subCheck = card?.querySelector('.mby-case-subhost .mby-check-btn');
-                    if (subCheck) {
-                      subCheck.click();
-                      await settle();
-                      checkCardOverflow(card, sIdx, `${qLabel} (Case Part ${ctIdx + 1} Checked)`);
-                    }
-                    const subKErrs = scopeEl.querySelectorAll('.katex-error');
-                    if (subKErrs.length > 0)
-                      out.katexErrors.push(`${subKErrs.length} case sub-question KaTeX error(s) on slide ${sIdx + 1}${qLabel}`);
-                  }
-                } else {
-                  // Trigger Check Answer for graded questions (with or without explanation) and verify post-check layout
-                  const checkBtn = card?.querySelector('.mby-check-btn');
-                  if (checkBtn) {
-                    checkBtn.click();
-                    await settle();
-                    checkCardOverflow(card, sIdx, `${qLabel} (Checked)`);
-                    const postKErrors = scopeEl.querySelectorAll('.katex-error');
-                    if (postKErrors.length > 0)
-                      out.katexErrors.push(`${postKErrors.length} post-check KaTeX parse error(s) on slide ${sIdx + 1}${qLabel}`);
-                  }
-                }
-
-                // Exercise Native Table hide/show toggles if present (B-3)
-                const tblBtns = card?.querySelectorAll('.mby-th-hideable') || [];
-                for (const tb of tblBtns) {
-                  tb.click();
-                  await settle();
-                  tb.click();
-                  await settle();
-                }
-
-                // Flip flashcards to verify back-face layout as well
-                if (card?.classList?.contains('mby-flashcard-scene')) {
-                  const backFace = card.querySelector('.mby-flashcard-back');
-                  if (backFace && !backFace.classList.contains('is-active')) {
-                    card.click();
-                    const deadline = Date.now() + 1200;
-                    while (Date.now() < deadline && (card.classList.contains('is-flipping') || !backFace.classList.contains('is-active'))) {
-                      await sleep(20);
-                    }
-                    await settle();
-                    checkCardOverflow(card, sIdx, `${qLabel} (Back)`);
-                  }
-                }
-              };
-
-              for (let i = 0; i < DATA.slides.length; i++) {
-                if (typeof goToSlide === 'function') goToSlide(i);
-                await settle();
-                out.slidesChecked += 1;
-                const slide = DATA.slides[i];
-                if (slide?.kind === 'quiz' && Array.isArray(slide.questions) && slide.questions.length > 0) {
-                  const pills = document.getElementById('slidesTrack')?.children?.[i]?.querySelectorAll('.mby-q-pill') || [];
-                  for (let q = 0; q < pills.length; q++) {
-                    pills[q].click();
-                    await settle();
-                    await checkSlide(i, q, ` Q${q + 1}`);
-                  }
-                } else {
-                  await checkSlide(i, null, '');
-                }
-              }
-
-              // Test search modal open & live filter
-              const searchBtn = document.getElementById('topbarSearchBtn');
-              const searchModal = document.getElementById('searchModal');
-              const searchInput = document.getElementById('searchInput');
-              if (searchBtn && searchModal && searchInput) {
-                searchBtn.click();
-                await settle();
-                if (searchModal.classList.contains('hidden'))
-                  out.consoleErrors.push('Search modal failed to open on button click.');
-                searchInput.value = 'a';
-                searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-                await settle();
-                document.getElementById('searchCloseBtn')?.click();
-              } else {
-                out.consoleErrors.push('Search UI elements missing.');
-              }
-              return out;
-            })()
-            """;
+        var verifyScript = EmbeddedVerifyScript.Value;
 
         var evalResp = await SendCdpAsync("Runtime.evaluate", new
         {
@@ -927,21 +696,67 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         if (!string.IsNullOrWhiteSpace(envPath) && File.Exists(envPath.Trim()))
             return envPath.Trim();
 
-        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var candidates = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            candidates.AddRange(
+            [
+                Path.Combine(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+                Path.Combine(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+                Path.Combine(localApp, "Microsoft", "Edge", "Application", "msedge.exe"),
+                Path.Combine(pf, "Google", "Chrome", "Application", "chrome.exe"),
+                Path.Combine(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+                Path.Combine(localApp, "Google", "Chrome", "Application", "chrome.exe")
+            ]);
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            candidates.AddRange(
+            [
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium"
+            ]);
+        }
+        else
+        {
+            candidates.AddRange(
+            [
+                "/usr/bin/microsoft-edge",
+                "/usr/bin/microsoft-edge-stable",
+                "/usr/bin/google-chrome",
+                "/usr/bin/google-chrome-stable",
+                "/usr/bin/chromium",
+                "/usr/bin/chromium-browser",
+                "/snap/bin/chromium"
+            ]);
+        }
 
-        string[] candidates =
-        [
-            Path.Combine(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
-            Path.Combine(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
-            Path.Combine(localApp, "Microsoft", "Edge", "Application", "msedge.exe"),
-            Path.Combine(pf, "Google", "Chrome", "Application", "chrome.exe"),
-            Path.Combine(pf86, "Google", "Chrome", "Application", "chrome.exe"),
-            Path.Combine(localApp, "Google", "Chrome", "Application", "chrome.exe")
-        ];
+        var direct = candidates.FirstOrDefault(File.Exists);
+        if (!string.IsNullOrWhiteSpace(direct))
+            return direct;
 
-        return candidates.FirstOrDefault(File.Exists);
+        var pathVar = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathVar))
+        {
+            string[] pathNames = OperatingSystem.IsWindows()
+                ? ["msedge.exe", "chrome.exe"]
+                : ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"];
+            foreach (var entry in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                foreach (var name in pathNames)
+                {
+                    var candidate = Path.Combine(entry, name);
+                    if (File.Exists(candidate))
+                        return candidate;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static async Task<string?> WaitForCdpWebSocketUrlAsync(int cdpPort, Process proc, CancellationToken ct)
