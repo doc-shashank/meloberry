@@ -220,7 +220,9 @@ for %%E in (ps1 bat cmd) do (
             set "SIMPLE=!BASE!"
             if /i "!BASE:~-4!"=="-all" set "SIMPLE=!BASE:~0,-4!"
             set "EXTRA="
-            if /i "!BASE!"=="build" set "EXTRA= (<debug|release>)"
+            if /i "!BASE!"=="build" set "EXTRA= (<debug|release> [-CrossPlatform])"
+            if /i "!BASE!"=="verify-all" set "EXTRA= ([-Configuration Debug|Release] [-NoBuild] [-CrossPlatform])"
+            if /i "!BASE!"=="publish-all" set "EXTRA= ([-CleanGuiOutput] [-PruneOldCli] [-CrossPlatform])"
             if /i "!BASE!"=="build-installers" set "EXTRA= (alias: installers)"
             if /i "!BASE!"=="change-version" set "EXTRA= (<core|gui|cli|melomg> <X.Y.Z> [--force], alias: chgver)"
             if /i "!BASE!"=="test-version" set "EXTRA= ([--json], alias: chkver)"
@@ -249,7 +251,10 @@ echo   build debug
 echo   build release
 echo   verify
 echo   verify -Configuration Release -NoBuild
+echo   verify -CrossPlatform
+echo   build release -CrossPlatform
 echo   publish -CleanGuiOutput -PruneOldCli
+echo   publish -CrossPlatform -PruneOldCli
 echo   installers -SkipPublish
 echo   closing -WhatIf
 call :list_scripts

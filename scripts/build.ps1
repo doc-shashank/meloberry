@@ -4,7 +4,10 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
 
-    [switch]$NoRestore
+    [switch]$NoRestore,
+
+    # Also builds the cross-platform mby CLI for linux-x64 and osx-arm64.
+    [switch]$CrossPlatform
 )
 
 Set-StrictMode -Version Latest
@@ -40,6 +43,15 @@ try {
 
     Invoke-BuildStep -Title "Building modules/melomg/Melomg.sln ($config)" -Action {
         & dotnet build (Join-Path $repoRoot 'modules\melomg\Melomg.sln') @buildArgs
+    }
+
+    if ($CrossPlatform) {
+        $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
+        foreach ($rid in @('linux-x64', 'osx-arm64')) {
+            Invoke-BuildStep -Title "Building mby CLI for $rid ($config)" -Action {
+                & dotnet build $cliProj -r $rid @buildArgs
+            }
+        }
     }
 
     Write-Host ""
