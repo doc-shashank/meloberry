@@ -59,9 +59,10 @@ try {
             ForEach-Object { $targetsToRemove.Add($_.FullName) }
     }
 
-    # Avoid duplicating meloberry-melomg-*.exe in modules/melomg/app once copied into root app/
+    # Avoid duplicating melomg artifacts in modules/melomg/app once published into root app/melomg/
     $submoduleAppDir = Join-Path $repoRoot 'modules\melomg\app'
-    $rootHasMelomgExe = @(Get-ChildItem -Path $appDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue).Count -gt 0
+    $rootHasMelomgExe = (Test-Path (Join-Path $appDir 'melomg\melomg.exe')) -or
+        (@(Get-ChildItem -Path $appDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue).Count -gt 0)
     if (-not $KeepSubmoduleApp -and $rootHasMelomgExe -and (Test-Path $submoduleAppDir)) {
         $targetsToRemove.Add($submoduleAppDir)
     }

@@ -10,6 +10,7 @@
 
 #define WebView2RuntimeUrl "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 #define WebView2RuntimeFile "MicrosoftEdgeWebview2Setup.exe"
-#define WebView2RuntimeSha256 "73a3c800e8f46029116bebd78e617a8036510fadb4d09f0285535b6b009ebcac"
+; Evergreen bootstrapper URL rotates on Microsoft updates; rely on HTTPS + Microsoft Authenticode signature.
+#define WebView2RuntimeSha256 ""
 #define WebView2RuntimeArgs "/silent /install"
 #define WebView2ManualUrl "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"

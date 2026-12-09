@@ -35,7 +35,7 @@
 #endif
 
 #ifndef MelomgVersion
-  #define MelomgVersion "2.6.0"
+  #define MelomgVersion "3.0.0"
 #endif
 
 #ifndef OutputDir
@@ -64,7 +64,7 @@
   #define MyAppVerName "Meloberry GUI Studio " + GuiVersion
   #define MyAppExeName "Meloberry.exe"
   #define MyDefaultDir "{autopf}\Meloberry\GUI"
-  #define MyOutputBase "meloberry-GUI-" + GuiVersion + "-Setup"
+  #define MyOutputBase "Meloberry-GUI-" + GuiVersion + "-Setup"
   #define MySetupIcon "..\icons\meloberry-gui.ico"
   #define MyWizardImage "..\icons\wizard-banner-gui.bmp"
   #define MyWizardSmallImage "..\icons\wizard-small-gui.bmp"
@@ -74,7 +74,7 @@
   #define MyAppVerName "Meloberry Complete (GUI " + GuiVersion + ", CLI " + CliVersion + ", MELOMG " + MelomgVersion + ")"
   #define MyAppExeName "GUI\Meloberry.exe"
   #define MyDefaultDir "{autopf}\Meloberry"
-  #define MyOutputBase "meloberry-complete-Setup"
+  #define MyOutputBase "Meloberry-Complete-Setup"
   #define MySetupIcon "..\icons\meloberry-complete.ico"
   #define MyWizardImage "..\icons\wizard-banner-complete.bmp"
   #define MyWizardSmallImage "..\icons\wizard-small-complete.bmp"
@@ -85,10 +85,18 @@ AppId={#MyAppId}
 AppName={#MyAppName}
 #if Variant != "suite"
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductVersion={#AppVersion}
 #endif
 AppVerName={#MyAppVerName}
-AppPublisher=Meloberry
+AppPublisher=Quartz Technologies
 AppPublisherURL=https://github.com/doc-shashank/meloberry-cli/
+AppSupportURL=https://github.com/doc-shashank/meloberry-cli/issues
+AppUpdatesURL=https://github.com/doc-shashank/meloberry-cli/releases
+VersionInfoCompany=Quartz Technologies
+VersionInfoProductName={#MyAppName}
+VersionInfoDescription={#MyAppName} Setup
+VersionInfoCopyright=Copyright (C) 2025-2026 Quartz Technologies
 DefaultDirName={#MyDefaultDir}
 DefaultGroupName={#MyAppName}
 DisableWelcomePage=no
@@ -98,6 +106,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 Compression=lzma2/ultra64
+InternalCompressLevel=ultra64
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 WizardImageFile={#MyWizardImage}
@@ -143,14 +153,29 @@ Name: "addmelomgtopath"; Description: "Add MELOMG (melomg) to PATH"; GroupDescri
 
 [InstallDelete]
 #if Variant == "cli"
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.json"
+Type: filesandordirs; Name: "{app}\runtimes"
 Type: filesandordirs; Name: "{app}\docs"
 #elif Variant == "gui"
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.json"
+Type: filesandordirs; Name: "{app}\runtimes"
 Type: filesandordirs; Name: "{app}\WebAssets"
 Type: filesandordirs; Name: "{app}\docs"
 #else
+Type: files; Name: "{app}\GUI\*.dll"; Components: gui
+Type: files; Name: "{app}\GUI\*.json"; Components: gui
+Type: filesandordirs; Name: "{app}\GUI\runtimes"; Components: gui
 Type: filesandordirs; Name: "{app}\GUI\WebAssets"; Components: gui
 Type: filesandordirs; Name: "{app}\GUI\docs"; Components: gui
+Type: files; Name: "{app}\CLI\*.dll"; Components: cli
+Type: files; Name: "{app}\CLI\*.json"; Components: cli
+Type: filesandordirs; Name: "{app}\CLI\runtimes"; Components: cli
 Type: filesandordirs; Name: "{app}\CLI\docs"; Components: cli
+Type: files; Name: "{app}\MELOMG\*.dll"; Components: melomg
+Type: files; Name: "{app}\MELOMG\*.json"; Components: melomg
+Type: filesandordirs; Name: "{app}\MELOMG\runtimes"; Components: melomg
 Type: filesandordirs; Name: "{app}\MELOMG\docs"; Components: melomg
 Type: filesandordirs; Name: "{app}\GUI"; Components: not gui
 Type: filesandordirs; Name: "{app}\CLI"; Components: not cli
@@ -162,7 +187,7 @@ Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"; Components: not gui
 [Files]
 Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 #if Variant == "cli"
-Source: "..\app\mby-cli-{#CliVersion}.exe"; DestDir: "{app}"; DestName: "mby.exe"; Flags: ignoreversion
+Source: "..\app\cli\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\docs\cli\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 #elif Variant == "gui"
 Source: "..\app\gui\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -171,9 +196,9 @@ Source: "..\docs\GUI.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\icons\meloberry-complete.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app\gui\*"; DestDir: "{app}\GUI"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui
 Source: "..\docs\GUI.md"; DestDir: "{app}\GUI\docs"; Flags: ignoreversion; Components: gui
-Source: "..\app\mby-cli-{#CliVersion}.exe"; DestDir: "{app}\CLI"; DestName: "mby.exe"; Flags: ignoreversion; Components: cli
+Source: "..\app\cli\*"; DestDir: "{app}\CLI"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: cli
 Source: "..\docs\cli\*.md"; DestDir: "{app}\CLI\docs"; Flags: ignoreversion; Components: cli
-Source: "..\app\meloberry-melomg-{#MelomgVersion}.exe"; DestDir: "{app}\MELOMG"; DestName: "melomg.exe"; Flags: ignoreversion; Components: melomg
+Source: "..\app\melomg\*"; DestDir: "{app}\MELOMG"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: melomg
 Source: "..\modules\melomg\README.md"; DestDir: "{app}\MELOMG"; Flags: ignoreversion; Components: melomg
 Source: "..\modules\melomg\docs\*.md"; DestDir: "{app}\MELOMG\docs"; Flags: ignoreversion; Components: melomg
 #endif
@@ -593,6 +618,14 @@ begin
   LayoutPrereqPage;
 end;
 
+function RunElevatedPrereqInstaller(InstallerPath, Args: string; var ResultCode: Integer): Boolean;
+begin
+  if IsAdminInstallMode then
+    Result := Exec(InstallerPath, Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+  else
+    Result := ShellExec('runas', InstallerPath, Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure AutoInstallPrereqsClick(Sender: TObject);
 var
   NeedDotNet, NeedWebView, Ok: Boolean;
@@ -616,7 +649,7 @@ begin
     ConfirmMsg := ConfirmMsg + '  - .NET {#DotNet10RuntimeVersion} Runtime (x64) (' + DOTNET_RUNTIME_FILE + ')' + #13#10;
   if NeedWebView then
     ConfirmMsg := ConfirmMsg + '  - Microsoft Edge WebView2 Runtime (' + WEBVIEW2_RUNTIME_FILE + ')' + #13#10;
-  ConfirmMsg := ConfirmMsg + #13#10 + 'SHA-256 integrity will be verified before execution. Do you want to proceed?';
+  ConfirmMsg := ConfirmMsg + #13#10 + 'Administrator approval (UAC) may be requested to install system runtimes. Do you want to proceed?';
 
   if SuppressibleMsgBox(ConfirmMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) <> IDYES then
     Exit;
@@ -649,32 +682,32 @@ begin
     if NeedDotNet then
     begin
       InstallerPath := ExpandConstant('{tmp}\') + DOTNET_RUNTIME_FILE;
-      if Exec(InstallerPath, DOTNET_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      if RunElevatedPrereqInstaller(InstallerPath, DOTNET_RUNTIME_ARGS, ResultCode) then
       begin
-        if (ResultCode <> 0) and (ResultCode <> 3010) then
+        if IsAdminInstallMode and (ResultCode <> 0) and (ResultCode <> 3010) then
           SuppressibleMsgBox(
             '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
             mbError, MB_OK, IDOK);
       end
       else
         SuppressibleMsgBox(
-          'Failed to launch .NET 10 Runtime installer (error ' + IntToStr(ResultCode) + ').',
+          'Failed to launch .NET 10 Runtime installer (error ' + IntToStr(ResultCode) + '). If UAC was cancelled, retry or use "Manual Download...".',
           mbError, MB_OK, IDOK);
     end;
 
     if NeedWebView then
     begin
       InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
-      if Exec(InstallerPath, WEBVIEW2_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      if RunElevatedPrereqInstaller(InstallerPath, WEBVIEW2_RUNTIME_ARGS, ResultCode) then
       begin
-        if (ResultCode <> 0) and (ResultCode <> 3010) then
+        if IsAdminInstallMode and (ResultCode <> 0) and (ResultCode <> 3010) then
           SuppressibleMsgBox(
             'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
             mbError, MB_OK, IDOK);
       end
       else
         SuppressibleMsgBox(
-          'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + ').',
+          'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + '). If UAC was cancelled, retry or use "Manual Download...".',
           mbError, MB_OK, IDOK);
     end;
   end;
