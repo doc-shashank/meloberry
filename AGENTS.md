@@ -4,9 +4,9 @@
 
 1. **Keep `AGENTS.md` Synchronized:** Update this file whenever projects, top-level folders, solutions, or architectural boundaries change.
 2. **Submodule Sanctity (`modules/melomg`):**
-   - `modules/melomg` is an independent git submodule (`doc-shashank/meloberry-melomg`, v2.5.0).
+   - `modules/melomg` is an independent git submodule (`doc-shashank/meloberry-melomg`, v2.6.0).
    - **Hard ban:** No project under `modules/melomg/` may ever reference any `Meloberry.*` project or inherit `Meloberry` version/build properties.
-   - `modules/melomg/Directory.Build.props` intentionally does **not** import the parent `Directory.Build.props` so MSBuild upward search stops at the submodule boundary and keeps `Melomg` version `2.5.0` isolated.
+   - `modules/melomg/Directory.Build.props` intentionally does **not** import the parent `Directory.Build.props` so MSBuild upward search stops at the submodule boundary and keeps `Melomg` version `2.6.0` isolated.
    - Any change inside `modules/melomg/` must be minimal, committed independently inside the submodule, and pass `dotnet test modules/melomg/Melomg.sln`.
 3. **Strict Clean Architecture & Layer Isolation** (enforced by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`):
    - **`Meloberry.Domain`** (`net10.0`): Zero project or third-party NuGet dependencies; zero `System.Console` usage; domain entities (`Sessions`, `Quizzes`, `Questions`, `WorkspaceDraft`) keep non-public constructors and non-public property setters.
@@ -26,12 +26,16 @@
 
 ```text
 Meloberry/
+├── .github/
+│   └── workflows/                           # GitHub Actions cross-platform CI (ci.yml) & CLI release matrix (release-cli.yml)
 ├── .gitmodules                              # Submodule registration for modules/melomg
 ├── .gitignore
 ├── AGENTS.md                                # Monorepo architecture & agent directives (this file)
 ├── README.md                                # Project overview, quick start, installers & documentation index
+├── REFACTOR_RULES.md                        # Mandatory refactoring contract & Phases 7–11 guardrails
 ├── Directory.Build.props                    # Root MSBuild defaults (UseArtifactsOutput=true, NuGetAudit=false)
 ├── Meloberry.sln                            # Master solution (Core + CLI + GUI + Melomg src + Meloberry tests)
+├── Meloberry.Cli.slnf                       # Cross-platform CLI solution filter (Core + CLI + UnitTests + CliTests)
 ├── artifacts/                               # (gitignored) Centralized MSBuild bin/obj output
 ├── app/                                     # (gitignored) Published executables (mby-cli-*.exe, gui/Meloberry.exe, meloberry-melomg-*.exe) + installers/
 ├── release-notes/                           # (gitignored) Templates (templates/) & finalized notes (<component>/v<ver>/)
@@ -67,7 +71,7 @@ Meloberry/
 ├── modules/
 │   └── melomg/                              # Git submodule (doc-shashank/meloberry-melomg)
 │       ├── AGENTS.md                        # Standalone melomg repository guide
-│       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 2.5.0
+│       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 2.6.0
 │       ├── Melomg.sln                       # Standalone Melomg solution (4 src + 3 test projects)
 │       ├── src/                             # Melomg.Domain, Melomg.Application, Melomg.Infrastructure, Melomg.Cli
 │       └── tests/                           # Melomg.UnitTests, Melomg.CliTests, Melomg.ArchitectureTests
@@ -100,7 +104,7 @@ Meloberry/
 
 ## Two-Solution Workflow & Verification Commands
 
-`Meloberry.sln` builds all Meloberry projects, `Melomg` source projects, and all 4 Meloberry test suites. `modules/melomg/Melomg.sln` builds and tests the `melomg` submodule standalone (including its 3 test suites and `AllMelomgAssemblies_ShareUnifiedProjectVersion`).
+`Meloberry.sln` builds all Meloberry projects, `Melomg` source projects, and all 4 Meloberry test suites (Windows). `Meloberry.Cli.slnf` builds and tests the cross-platform CLI subset (`Domain`, `Application`, `Infrastructure`, `Cli`, `UnitTests`, `CliTests`) on Windows, Linux, and macOS. `modules/melomg/Melomg.sln` builds and tests the `melomg` submodule standalone (including its 3 test suites and `AllMelomgAssemblies_ShareUnifiedProjectVersion`).
 
 ### Full Verification Gate
 
@@ -113,8 +117,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 ### Individual Commands
 
 ```powershell
-# Build & test Meloberry monorepo (Unit, CLI, GUI, Architecture)
+# Build & test Meloberry monorepo (Unit, CLI, GUI, Architecture — Windows)
 dotnet test Meloberry.sln --nologo
+
+# Build & test cross-platform CLI subset (Unit, CLI — Windows / Linux / macOS)
+dotnet test Meloberry.Cli.slnf --nologo
 
 # Build & test MELOMG submodule standalone (Unit, CLI, Architecture)
 dotnet test modules/melomg/Melomg.sln --nologo

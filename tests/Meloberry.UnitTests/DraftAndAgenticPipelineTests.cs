@@ -763,6 +763,28 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
     }
 
     [Fact]
+    public void CliExecutableResolver_ResolvesExtensionlessUnixMbyAcrossPathSiblingAndVersionedAppDir()
+    {
+        var root = _fx.SubDir("unix_install_root");
+        var guiDir = Directory.CreateDirectory(Path.Combine(root, "GUI")).FullName;
+        var cliDir = Directory.CreateDirectory(Path.Combine(root, "CLI")).FullName;
+        var pathDir = Directory.CreateDirectory(Path.Combine(root, "path_bin")).FullName;
+
+        var pathMby = Path.Combine(pathDir, "mby");
+        File.WriteAllText(pathMby, "path");
+        Assert.Equal(pathMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
+
+        var siblingCliMby = Path.Combine(cliDir, "mby");
+        File.WriteAllText(siblingCliMby, "cli");
+        Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
+
+        var appDir = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
+        var versionedCli = Path.Combine(appDir, "mby-cli-0.4.0");
+        File.WriteAllText(versionedCli, "versioned");
+        Assert.Equal(versionedCli, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
+    }
+
+    [Fact]
     public async Task FileSystemWorkspaceSignalWatcher_PublishesExternalSignals_SuppressesGuiEchoes_AndCatchesDirectDraftEdits()
     {
         var ws = _fx.SubDir("watched_ws");

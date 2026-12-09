@@ -1,14 +1,14 @@
-# Meloberry Architecture
+# Meloberry Architecture (`v0.4.0+`)
 
-Meloberry follows **Clean Architecture** with strict compile-time project references and IL-level dependency rules enforced by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`.
+Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Architecture layers** (`.csproj` compile-time boundaries) with **10 Vertical Domains + `Application/Orchestration/`** (IL-level isolation). All rules are enforced automatically with **0 temporary exceptions** by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`.
 
 ---
 
-## Layer & Dependency Matrix
+## 1. Horizontal Layer & Dependency Matrix
 
 | Layer / Project | TFM | Allowed Dependencies | Forbidden Dependencies |
 | :--- | :--- | :--- | :--- |
-| `Meloberry.Domain` | `net10.0` | None (pure .NET BCL) | Any project or NuGet package, `System.Console` |
+| `Meloberry.Domain` | `net10.0` | None (pure .NET BCL) | Any project/NuGet package, `System.Console`, public entity ctors/setters |
 | `Meloberry.Application` | `net10.0` | `Meloberry.Domain`, `Microsoft.Extensions.DependencyInjection.Abstractions` | Infrastructure, CLI, GUI, Melomg, SQLite, Markdig, `System.Console`, `Environment.GetEnvironmentVariable`, `Directory.GetCurrentDirectory` |
 | `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, DI Abstractions | CLI, GUI, `Melomg.*` |
 | `Meloberry.Cli` | `net10.0` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), DI | `Melomg.*`, WinRT, ONNX Runtime |
@@ -17,49 +17,74 @@ Meloberry follows **Clean Architecture** with strict compile-time project refere
 
 ---
 
-## DI Composition Roots & Key Ports
+## 2. Vertical Domain Isolation Matrix (0 Exceptions)
 
-- **Application (`AddApplication()`):** Registers all use-case handlers (`ApplyDeclarativeSpecHandler`, `PatchEntityHandler`, `BatchOperationsHandler`, `ActivateWorkspaceHandler`, `MutateDraftHandler`, `FinalizeDraftHandler`, `BatchDraftMutationsHandler`, `SyncDraftFromSourceHandler`, `BuildWebAppHandler`, `GetLayoutBoundsHandler`, `GetLayoutEditorHtmlHandler`, `ExtractPdfFiguresHandler`, `GetPrimeGuideHandler`, `GetSchemaHandler`, etc.).
-- **Infrastructure (`AddInfrastructure()` & `AddProcessMelomgExtraction()`):**
-  - **Persistence:** `SqliteWorkspaceRepository`, `SqliteLayoutRepository`, `JsonDraftRepository`, `JsonPresetRepository`, `ChainTransactionManager`, `AtomicFileWriter`, `SqliteSchemaHelper`.
-  - **Authoring & Validation:** `DeclarativeSpecLoader`, `MarkdownSpecParser`, `DraftContentValidator`, `FileContentInspector`, `WorkspacePdfDiscoveryService`.
-  - **Web & Verification:** `SlidingWebAppGenerator`, `LayoutEditorPageBuilder` (`Http` & `HostBridge` modes), `HttpLocalWebHost`, `ViewerSessionManager`, `CdpHeadlessWebAppVerifier`, `EmbeddedSpecIconProvider`.
-  - **Signals & Subprocesses:** `FileBuildSignalWriter`, `FileSystemWorkspaceSignalWatcher`, `WorkspaceAgentBridgeWriter`, `ProcessMelomgAdapter` (invokes standalone `melomg.exe --json`).
+Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may reference only its allowed target domains (`VerticalDomainIsolation_CoreLayersRespectAllowedDomainDependencies`):
 
----
-
-## SQLite Schemas
-
-### Workspace Database (`<id>.db`, `PRAGMA user_version = 2`)
-- **`WorkspaceMeta`**: `Id`, `Kind` (`session` | `quiz`), `SubType`, `ActiveComponentId`, `Name`, `Description`
-- **`Components`**: `Id`, `SortIndex`, `Kind` (`Article` | `Quiz`), `QuizType`, `LayoutOverridesJson`, `Title`, `RefKey`, `LinksJson`
-- **`ArticleBlocks`**: `Id`, `ComponentId`, `SortIndex`, `BlockKind`, `TextContent`, `ImagePath`, `RefKey`, `Caption`, `Alt`, `CalloutTone`, `CalloutTitle`, `PayloadJson`
-- **`Questions`**: `Id`, `ContainerId`, `SortIndex`, `QuestionType`, `PromptText`, `MaxOptions`, `IsMultiCorrect`, `FrontText`, `FrontImagePath`, `FrontPosition`, `BackText`, `BackImagePath`, `BackPosition`, `LayoutOverridesJson`, `PromptImagePath`, `Explanation`, `RefKey`, `PayloadJson`
-- **`McqOptions`**: `QuestionId`, `OptionIndex`, `OptionText`, `ImagePath`, `IsCorrect`
-
-### App Settings Database (`<app-data>/app_settings.db`)
-- **`LayoutProfiles`**: `TargetType` (Tier-1 `article`/`mcq`/`flashcard` or Tier-2 17 per-spec targets; 20 total), `PropertiesJson`, `UpdatedAtUtc`
-- **`WorkspaceRegistry`**: `WorkspaceId`, `Kind`, `SubType`, `DbPath`, `StorageDirectory`, `UpdatedAtUtc`, `ItemCount`, `DbLastWriteUtc`
-- **`EntityIndex`**: `EntityId` -> `WorkspaceId` fast lookup
+| Source Domain | Allowed Target Domains | Role |
+| :--- | :--- | :--- |
+| `Kernel` | `Kernel` | Shared primitives (`Result`, `PathConfinement`, `ChainTransactionManager`, `SqliteAppSettingsStore`, `ExecutableResolver`) |
+| `ContentSpecs` | `Kernel`, `ContentSpecs` | 19-spec IR, payloads, registries, schema, linting, spec/Markdown projection, parsers |
+| `Workspaces` | `Kernel`, `ContentSpecs`, `Workspaces`, `Media` | Workspace CRUD, entity addressing, patching, SQLite workspace persistence |
+| `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media` | Workspace drafts, presets, scaffolding, `session.yaml` manifest parsing, readiness validation |
+| `Layouts` | `Kernel`, `ContentSpecs`, `Layouts` | 20 layout profiles (Tier-1 + Tier-2), bounds catalog, `LayoutEditorPageBuilder`, SQLite layout store |
+| `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
+| `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v1/v2 reader, writer, export/import handlers |
+| `Media` | `Kernel`, `Media` | Image verification (`FileContentInspector`), PDF discovery, subprocess `ProcessMelomgAdapter` |
+| `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier` |
+| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `mby prime`, `AGENTS.md`/docs/Python SDK renderers, signal writer/watcher, CLI resolver |
+| `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `ScaffoldHandler`, `BatchOperationsHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`) |
 
 ---
 
-## Atomic Transactions & Rollback (`ChainTransactionManager`)
+## 3. 19-Spec Plugin Registry
 
-`batch` (and multi-step mutations) execute inside `ChainTransactionManager`. Before mutating any workspace directory or SQLite file, `NotifyWorkspaceMutating` snapshots the workspace directory and `app_settings.db` state. On any step failure, `ChainTransactionManager` clears targeted SQLite connection pools (`SqliteConnection.ClearPool`) and restores the pre-transaction snapshot, guaranteeing zero partial writes.
+Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`; 12 question: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`, `case`) are registered in two registries:
+
+* **Domain (`DomainContentSpecRegistry` / `IContentSpecDescriptor`)**: Canonical spec identity, payload rules, asset collection (`WorkspaceAssetCollector`), Markdown text enumeration, and `.mbypkg` payload validation.
+* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), JSON spec projection (`WorkspaceSpecProjector`), and Markdown round-trip projection (`WorkspaceMarkdownProjector`).
+* **Queued for Phase 10 Strangler Migration (3 remaining monolithic switches)**:
+  1. `Application/Workspaces/PatchEntityUseCase.cs`
+  2. `Infrastructure/WebApp/SlidingWebAppGenerator.cs`
+  3. `Infrastructure/ContentSpecs/MarkdownSpecParser.cs`
 
 ---
 
-## WebApp Tree-Shaking & KaTeX Subsetting
+## 4. Per-Domain DI Composition
 
-`SlidingWebAppGenerator` inspects the compiled workspace's `WebAppFeatureSet` and emits **only** the CSS and JS modules required by the content specs actually present (e.g., omitting `classify`, `match`, or `relabel` runtime code when unused). When math delimiters (`$...$` / `$$...$$`) are absent, KaTeX assets are omitted completely.
+* **Application (`AddApplication()`):** Composes `AddKernel()` → `AddContentSpecsDomain()` → `AddWorkspacesDomain()` → `AddDraftingDomain()` → `AddLayoutsDomain()` → `AddWebAppDomain()` → `AddPackagingDomain()` → `AddMediaDomain()` → `AddAnalyticsDomain()` → `AddAgentBridgeDomain()` → `AddOrchestration()`.
+* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureAgentBridgeDomain()` → `AddInfrastructureOrchestration()`.
+* **Host Opt-Ins:** `AddProcessMelomgExtraction()` binds `IPdfFigureExtractionPort` and `IMelomgControlPanelManager` to standalone `melomg --json`; `AddMutableWorkingDirectory()` enables GUI workspace switching.
 
 ---
 
-## Test Suites
+## 5. Persistence, Transactions & Compilation Pipeline
 
-`Meloberry.sln` includes 4 Meloberry test suites (plus 3 standalone suites in `modules/melomg/Melomg.sln`):
-1. `tests/Meloberry.UnitTests` — Domain invariants, payloads, lint rules, Markdown/JSON parsing, SQLite persistence, and packaging.
-2. `tests/Meloberry.CliTests` — End-to-end `mby` CLI contracts, `prime` token budget, `draft`/`preset`/`batch`, and `HttpLocalWebHost` layout editor tests.
-3. `tests/Meloberry.GuiTests` — Headless `RpcRouter`, all 6 RPC controllers, `ViewerSessionManager`, `Win32SynchronizationContext`, and `ProcessMelomgAdapter` argument tests.
-4. `tests/Meloberry.ArchitectureTests` — Clean Architecture layer rules, `Melomg` submodule isolation, and unified assembly version checks.
+### SQLite Schemas & WAL Mode
+* **Workspace DB (`<id>.db`, `PRAGMA user_version = 2`):** Runs in `PRAGMA journal_mode = WAL;` with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `WorkspaceMeta`, `Components`, `ArticleBlocks`, `Questions`, `McqOptions`.
+* **App Settings DB (`<app-data>/app_settings.db`):** Runs with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `LayoutProfiles` (20 targets), `WorkspaceRegistry`, and `EntityIndex` (composite PK `(EntityId, WorkspaceId)`).
+
+### Atomic Transactions & Rollback (`ChainTransactionManager`)
+* Multi-step operations (`batch`, `finalize`, `apply`, `sync`) run inside `IChainTransactionManager.Begin()`.
+* Before mutating a workspace or `app_settings.db`, `ChainTransactionManager` runs `PRAGMA wal_checkpoint(TRUNCATE);`, clears targeted pools (`SqliteConnection.ClearPool`, never global `ClearAllPools`), backs up `.db` files, and records initial `assets/` file/directory manifests.
+* On rollback, WAL/SHM sidecars are purged, `.db` backups are restored, moved workspace deletions are moved back, and **journaled asset rollback** deletes only newly introduced files/empty directories under `assets/`.
+
+### In-Memory `FinalizeDraftHandler` Compilation
+* `FinalizeDraftHandler` compiles draft Markdown files **in memory** via `GenerateScaffoldHandler` and parses them directly via `IDeclarativeSpecLoader.LoadFromMarkdownFilesAsync` (staging a lightweight temp overlay only if `assets/placeholder.png` is needed and absent).
+* On success, no `.meloberry/build-src/stage_*` directory is written. On failure after scaffold generation, staging files are preserved in `.meloberry/build-src/stage_*` for diagnosis (pruned to retain the 3 most recent failed stages).
+
+---
+
+## 6. WebApp Assets, Tree-Shaking & Local Preview Host
+
+* **Embedded Assets (`Meloberry.Infrastructure.csproj`):** 56 modular runtime JS/CSS files under `WebApp/RuntimeAssets/{core,auxiliary,blocks,questions}/` (loaded via `WebAppRuntimeAssetLoader`), `Layouts/Assets/LayoutEditor/editor.{html,css,js}`, `ContentSpecs/Assets/SpecIcons/*.svg`, `Analytics/Assets/cdp-verify.js`, and KaTeX (`WebApp/Assets/katex/`). Embedded `<LogicalName>` values are contract-stable.
+* **Tree-Shaking:** `SlidingWebAppGenerator` inspects `WebAppFeatureSet` to emit only CSS/JS modules used by active specs, and omits KaTeX when math delimiters (`$...$` / `$$...$$`) are absent. `DraftCanvasPageBuilder` and `LayoutEditorPageBuilder` reuse these assets for 1:1 WYSIWYG parity.
+* **Bounded Concurrent Static Serving (`HttpLocalWebHost`):** Serves read-only `GET`/`HEAD` preview assets concurrently behind a `SemaphoreSlim` concurrency gate (`maxConcurrentStaticRequests = 16`) with tracked in-flight drain on shutdown, while serializing mutating `POST` endpoints (`/api/analysis` and CSRF-protected 64 KB-bounded layout editor APIs).
+
+---
+
+## 7. Solutions & Test Suites
+
+* **`Meloberry.sln` (Windows full monorepo):** Builds Core, CLI, GUI, `Melomg` src, and 4 test suites: `Meloberry.UnitTests`, `Meloberry.CliTests`, `Meloberry.GuiTests` (`net10.0-windows`), and `Meloberry.ArchitectureTests` (`net10.0-windows10.0.19041.0`).
+* **`Meloberry.Cli.slnf` (Cross-platform CLI subset):** Builds/tests Core + CLI + `Meloberry.UnitTests` + `Meloberry.CliTests` on Windows, Linux, and macOS.
+* **`modules/melomg/Melomg.sln`:** Independent submodule build + 3 standalone test suites.

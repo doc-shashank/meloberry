@@ -10,6 +10,25 @@ internal static class ExecutableResolver
         IReadOnlyList<string> pathCandidateNames,
         string? baseDirectory = null,
         string? envExecutable = null,
+        string? pathVariable = null) =>
+        Resolve(
+            configuredPath,
+            appSubdirectory,
+            [directExeName],
+            versionedPattern,
+            pathCandidateNames,
+            baseDirectory,
+            envExecutable,
+            pathVariable);
+
+    public static string? Resolve(
+        string? configuredPath,
+        string appSubdirectory,
+        IReadOnlyList<string> directExeNames,
+        string versionedPattern,
+        IReadOnlyList<string> pathCandidateNames,
+        string? baseDirectory = null,
+        string? envExecutable = null,
         string? pathVariable = null)
     {
         if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
@@ -32,7 +51,7 @@ internal static class ExecutableResolver
 
         foreach (var dir in candidateDirs)
         {
-            var found = FindBinaryInDirectory(dir, directExeName, versionedPattern);
+            var found = FindBinaryInDirectory(dir, directExeNames, versionedPattern);
             if (!string.IsNullOrWhiteSpace(found))
                 return found;
         }
@@ -59,14 +78,17 @@ internal static class ExecutableResolver
         return null;
     }
 
-    private static string? FindBinaryInDirectory(string dir, string directExeName, string versionedPattern)
+    private static string? FindBinaryInDirectory(string dir, IReadOnlyList<string> directExeNames, string versionedPattern)
     {
         if (!Directory.Exists(dir))
             return null;
 
-        var direct = Path.Combine(dir, directExeName);
-        if (File.Exists(direct))
-            return Path.GetFullPath(direct);
+        foreach (var directExeName in directExeNames)
+        {
+            var direct = Path.Combine(dir, directExeName);
+            if (File.Exists(direct))
+                return Path.GetFullPath(direct);
+        }
 
         var versioned = Directory.GetFiles(dir, versionedPattern, SearchOption.TopDirectoryOnly)
             .OrderByDescending(File.GetLastWriteTimeUtc)
