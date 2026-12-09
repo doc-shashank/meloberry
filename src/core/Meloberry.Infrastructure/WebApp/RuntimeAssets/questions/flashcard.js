@@ -1,5 +1,5 @@
 (function (MBY) {
-/*__FLASHCARD_FLIP_JS__*/
+/*!__FLASHCARD_FLIP_JS__*/
   function renderFlashcardSide(side, faceLabel, slideMetric, fcState, ctx, onRated) {
     const body = mk('div', 'mby-flashcard-body');
     const txt = side.textHtml ? (() => { const d = mk('div'); d.innerHTML = side.textHtml; ctx.renderMathIn(d); return d; })() : null;

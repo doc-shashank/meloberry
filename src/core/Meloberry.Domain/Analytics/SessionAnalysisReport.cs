@@ -11,7 +11,8 @@ public sealed record SessionAnalysisSummary(
 public sealed record SlideAnalysisEntry(
     int SlideIndex, string Id, string Kind, long TimeSpentMs, int VisitedCount,
     int? CheckAttempts, IReadOnlyList<int>? SelectedOptionIndices, IReadOnlyList<int>? CorrectOptionIndices,
-    bool? FirstTryCorrect, bool? IsCorrect, int? FlipCount, string? FlashcardRating);
+    bool? FirstTryCorrect, bool? IsCorrect, int? FlipCount, string? FlashcardRating,
+    string? SourceWorkspaceId = null, string? SourceQuestionId = null);
 
 public sealed record SessionAnalysisReport(
     string SchemaVersion, string WorkspaceId, string Title, string StartedAtUtc, string CompletedAtUtc,

@@ -52,12 +52,13 @@ try {
         }
 
         $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
-        Invoke-DotnetPublish -Title "Publishing Meloberry.Cli ($Configuration) -> app\" -Arguments @(
+        $webAssetArgs = if ($Configuration -ieq 'Release') { @('-p:MinifyWebAssets=true') } else { @() }
+        Invoke-DotnetPublish -Title "Publishing Meloberry.Cli ($Configuration) -> app\" -Arguments (@(
             $cliProj,
             '-c', $Configuration,
             '-r', 'win-x64',
             '--nologo'
-        )
+        ) + $webAssetArgs)
 
         if ($CrossPlatform) {
             $cliCsprojRaw = Get-Content -Path $cliProj -Raw
@@ -77,14 +78,14 @@ try {
                     Remove-Item -Path $ridOutDir -Recurse -Force
                 }
 
-                Invoke-DotnetPublish -Title "Publishing Meloberry.Cli for $rid ($Configuration) -> app\mby-cli-$cliVersion-$rid" -Arguments @(
+                Invoke-DotnetPublish -Title "Publishing Meloberry.Cli for $rid ($Configuration) -> app\mby-cli-$cliVersion-$rid" -Arguments (@(
                     $cliProj,
                     '-c', $Configuration,
                     '-r', $rid,
                     '--self-contained', 'false',
                     '-o', $ridOutDir,
                     '--nologo'
-                )
+                ) + $webAssetArgs)
 
                 $ridBin = Join-Path $ridOutDir 'mby'
                 if (-not (Test-Path $ridBin)) {
@@ -105,13 +106,14 @@ try {
 
         New-Item -ItemType Directory -Path $guiOutDir -Force | Out-Null
         $guiProj = Join-Path $repoRoot 'src\apps\Meloberry.Gui\Meloberry.Gui.csproj'
-        Invoke-DotnetPublish -Title "Publishing Meloberry.Gui ($Configuration) -> app\gui\" -Arguments @(
+        $guiWebAssetArgs = if ($Configuration -ieq 'Release') { @('-p:MinifyWebAssets=true') } else { @() }
+        Invoke-DotnetPublish -Title "Publishing Meloberry.Gui ($Configuration) -> app\gui\" -Arguments (@(
             $guiProj,
             '-c', $Configuration,
             '-r', 'win-x64',
             '-o', $guiOutDir,
             '--nologo'
-        )
+        ) + $guiWebAssetArgs)
 
         # Strip debug symbols, XML docs, and duplicate native loader already copied to app\gui\
         Get-ChildItem -Path $guiOutDir -Include '*.pdb', '*.xml' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force

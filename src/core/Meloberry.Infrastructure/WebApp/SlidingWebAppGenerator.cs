@@ -12,6 +12,7 @@ using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.WebApp.Components;
+using Meloberry.Infrastructure.WebApp.Specs;
 
 namespace Meloberry.Infrastructure.WebApp;
 
@@ -108,7 +109,8 @@ public sealed partial class SlidingWebAppGenerator(
 
     public async Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default)
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null)
     {
         var slides = new List<SlideRenderModel>();
         var linkCards = new Dictionary<string, LinkCardRenderModel>(StringComparer.OrdinalIgnoreCase);
@@ -140,7 +142,9 @@ public sealed partial class SlidingWebAppGenerator(
             {
                 var baseProfile = comp.Quiz.Type == QuizType.Flashcard ? "flashcard" : "mcq";
                 var mergedQuizLayout = MergeProfile(layouts, baseProfile, comp.LayoutOverrides, null);
-                var questionSlides = comp.Quiz.Questions.Select(q => BuildQuestionSlide(q, layouts, comp.LayoutOverrides)).ToList();
+                var questionSlides = comp.Quiz.Questions
+                    .Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, comp.LayoutOverrides), slideOrigins))
+                    .ToList();
                 slides.Add(new SlideRenderModel(comp.Id, "quiz", mergedQuizLayout, null, null, null, questionSlides, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index));
             }
         }
@@ -177,13 +181,38 @@ public sealed partial class SlidingWebAppGenerator(
 
     public Task<Result<string>> GenerateForQuizAsync(
         Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default)
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null)
     {
         var title = string.IsNullOrWhiteSpace(quiz.Name) ? "Meloberry Quiz" : quiz.Name;
         var desc = string.IsNullOrWhiteSpace(quiz.Description) ? $"Standalone quiz ({quiz.Questions.Count} questions)" : quiz.Description;
         return WriteWebAppBundleAsync(quiz.Id, title, desc, storageDirectory,
-            quiz.Questions.Select(q => BuildQuestionSlide(q, layouts, null)).ToList(), layouts, WorkspaceAssetCollector.CollectQuizAssets(quiz), outputDirectory, null, null, isSession: false, includeAllThemes, themeOverride, cancellationToken);
+            quiz.Questions.Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, null), slideOrigins)).ToList(), layouts, WorkspaceAssetCollector.CollectQuizAssets(quiz), outputDirectory, null, null, isSession: false, includeAllThemes, themeOverride, cancellationToken);
     }
+
+    private static SlideRenderModel ApplySlideOrigin(
+        SlideRenderModel slide,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins)
+    {
+        if (slideOrigins is not null && slideOrigins.TryGetValue(slide.Id, out var origin))
+        {
+            return slide with
+            {
+                SourceWorkspaceId = origin.SourceWorkspaceId,
+                SourceQuestionId = origin.SourceQuestionId
+            };
+        }
+        return slide;
+    }
+
+    private static readonly WebSpecRenderContext RenderContext = new(
+        RenderSafeMarkdownHtml,
+        RenderInlineSafeMarkdownHtml,
+        RenderOptionalTitleHtml,
+        EncodeAssetPath,
+        BuildQuestionSlide,
+        MergeSparseOverrides,
+        FilterOverridesForTarget);
 
     private static SlideRenderModel BuildArticleSlide(SessionComponent comp, IReadOnlyDictionary<string, LayoutProfile> layouts) =>
         new(comp.Id, "article", MergeArticleComponentOverrides(layouts, comp.LayoutOverrides), null, null,
@@ -191,99 +220,10 @@ public sealed partial class SlidingWebAppGenerator(
 
     internal static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b)
     {
-        if (b.Kind == ArticleBlockKind.Table)
-        {
-            TableRenderModel? tableModel = null;
-            if (Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var p) && p is not null)
-            {
-                var headersHtml = (p.Headers ?? []).Select(RenderInlineSafeMarkdownHtml).ToList();
-                var rowsHtml = (p.Rows ?? []).Select(r => (r ?? []).Select(RenderInlineSafeMarkdownHtml).ToList()).ToList();
-                tableModel = new TableRenderModel(
-                    p.Title,
-                    !string.IsNullOrWhiteSpace(p.Caption) ? RenderSafeMarkdownHtml(p.Caption) : null,
-                    p.StickyFirstCol,
-                    (p.HideableCols ?? []).ToList(),
-                    headersHtml,
-                    (p.Alignments ?? []).ToList(),
-                    rowsHtml,
-                    !string.IsNullOrWhiteSpace(p.Footnote) ? RenderSafeMarkdownHtml(p.Footnote) : null,
-                    RenderOptionalTitleHtml(p.Title));
-            }
-            return new ArticleBlockRenderModel(
-                b.Id, "table", null, null,
-                Title: b.CalloutTitle,
-                Table: tableModel,
-                TitleHtml: RenderOptionalTitleHtml(b.CalloutTitle));
-        }
+        if (WebSpecRendererRegistry.Default.TryGetByBlockKind(b.Kind, out var renderer))
+            return renderer.BuildArticleBlock(b, RenderContext);
 
-        if (b.Kind == ArticleBlockKind.DiagramExplore)
-        {
-            DiagramExploreRenderModel? diagModel = null;
-            if (Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var dp) && dp is not null)
-            {
-                var imgPath = EncodeAssetPath(!string.IsNullOrWhiteSpace(dp.ImagePath) ? dp.ImagePath : b.ImagePath) ?? string.Empty;
-                var hotspots = (dp.Hotspots ?? [])
-                    .Where(h => h is not null)
-                    .Select(h => new DiagramHotspotRenderModel(h.Index, h.Label, RenderSafeMarkdownHtml(h.Note), h.X, h.Y, h.W, h.H))
-                    .ToList();
-                var diagTitle = dp.Title ?? b.CalloutTitle;
-                diagModel = new DiagramExploreRenderModel(
-                    imgPath,
-                    diagTitle,
-                    RenderOptionalTitleHtml(diagTitle),
-                    !string.IsNullOrWhiteSpace(dp.Caption ?? b.Caption) ? RenderSafeMarkdownHtml((dp.Caption ?? b.Caption)!) : null,
-                    b.Alt,
-                    hotspots);
-            }
-            return new ArticleBlockRenderModel(
-                b.Id, "diagram-explore", null, EncodeAssetPath(b.ImagePath),
-                CaptionHtml: !string.IsNullOrWhiteSpace(b.Caption) ? RenderSafeMarkdownHtml(b.Caption) : null,
-                Alt: b.Alt,
-                Title: b.CalloutTitle,
-                TitleHtml: RenderOptionalTitleHtml(b.CalloutTitle),
-                DiagramExplore: diagModel);
-        }
-
-        if (b.Kind == ArticleBlockKind.Reveal)
-        {
-            RevealBlockRenderModel? revModel = null;
-            if (Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var rp) && rp is not null)
-            {
-                var steps = (rp.Steps ?? [])
-                    .Where(s => s is not null)
-                    .Select(s => new RevealStepRenderModel(s.Index, RenderInlineSafeMarkdownHtml(s.Heading), RenderSafeMarkdownHtml(s.Body)))
-                    .ToList();
-                var revTitle = rp.Title ?? b.CalloutTitle;
-                revModel = new RevealBlockRenderModel(
-                    revTitle,
-                    RenderOptionalTitleHtml(revTitle),
-                    rp.ShowFirst,
-                    steps);
-            }
-            return new ArticleBlockRenderModel(
-                b.Id, "reveal", null, null,
-                Title: b.CalloutTitle,
-                TitleHtml: RenderOptionalTitleHtml(b.CalloutTitle),
-                Reveal: revModel);
-        }
-
-        return new ArticleBlockRenderModel(
-            b.Id,
-            b.Kind switch
-            {
-                ArticleBlockKind.Image => "image",
-                ArticleBlockKind.Callout => "callout",
-                _ => "text"
-            },
-            (b.Kind is ArticleBlockKind.Text or ArticleBlockKind.Callout) && !string.IsNullOrWhiteSpace(b.TextContent)
-                ? RenderSafeMarkdownHtml(b.TextContent)
-                : null,
-            EncodeAssetPath(b.ImagePath),
-            !string.IsNullOrWhiteSpace(b.Caption) ? RenderSafeMarkdownHtml(b.Caption) : null,
-            b.Alt,
-            b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
-            b.CalloutTitle,
-            TitleHtml: RenderOptionalTitleHtml(b.CalloutTitle));
+        return TextWebSpecRenderer.Instance.BuildArticleBlock(b, RenderContext);
     }
 
     private static string? RenderOptionalTitleHtml(string? title)
@@ -309,324 +249,14 @@ public sealed partial class SlidingWebAppGenerator(
     internal static SlideRenderModel BuildQuestionSlide(
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides)
     {
-        if (question is McqQuestion mcq)
-        {
-            var merged = MergeProfile(layouts, "mcq", componentOverrides, mcq.LayoutOverrides);
-            var options = mcq.Options.Select(o => new McqOptionRenderModel(
-                o.Index, !string.IsNullOrWhiteSpace(o.Text) ? RenderSafeMarkdownHtml(o.Text) : null, EncodeAssetPath(o.ImagePath), o.IsCorrect)).ToList();
-            var explanationHtml = !string.IsNullOrWhiteSpace(mcq.Explanation) ? RenderSafeMarkdownHtml(mcq.Explanation) : null;
-            return new SlideRenderModel(mcq.Id, "mcq", merged, new McqRenderModel(RenderSafeMarkdownHtml(mcq.Text), mcq.IsMultiCorrect, options, EncodeAssetPath(mcq.ImagePath), explanationHtml), null, null, null);
-        }
-
-        if (question is FlashcardQuestion card)
-        {
-            var fullLayout = MergeProfileRaw(layouts, "flashcard", componentOverrides, card.LayoutOverrides);
-            var prunedLayout = PruneLayoutForWire("flashcard", layouts, fullLayout);
-            return new SlideRenderModel(card.Id, "flashcard", prunedLayout, null,
-                new FlashcardRenderModel(BuildSideRenderModel(card.Front, fullLayout), BuildSideRenderModel(card.Back, fullLayout)), null, null);
-        }
-
         var specTarget = Question.ToWireString(question.Type);
-        var fullQuestionLayout = MergeProfileRaw(layouts, specTarget, componentOverrides, question.LayoutOverrides);
-        var mergedLayout = PruneLayoutForWire(specTarget, layouts, fullQuestionLayout);
-        if (question.Type == QuestionType.FillBlank && Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb) && fb is not null)
-        {
-            var promptHtml = RenderFillBlankPromptHtml(fb.Template);
-            var blanks = (fb.Blanks ?? []).Select(b =>
-            {
-                var answers = (b.Answers ?? []).ToList();
-                var primaryHtml = answers.Count > 0 ? RenderInlineSafeMarkdownHtml(answers[0]) : null;
-                return new FillBlankSlotRenderModel(b.Index, answers, primaryHtml);
-            }).ToList();
-            var expHtml = !string.IsNullOrWhiteSpace(fb.Explanation) ? RenderSafeMarkdownHtml(fb.Explanation) : null;
-            return new SlideRenderModel(question.Id, "fill-blank", mergedLayout, null, null, null, null,
-                FillBlank: new FillBlankRenderModel(promptHtml, blanks, fb.Fuzzy, fb.CaseSensitive, expHtml, fb.Placeholder));
-        }
+        var fullLayout = MergeProfileRaw(layouts, specTarget, componentOverrides, question.LayoutOverrides);
+        var mergedLayout = PruneLayoutForWire(specTarget, layouts, fullLayout);
 
-        if (question.Type == QuestionType.AssertionReason && Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) && ar is not null)
-        {
-            var expHtml = !string.IsNullOrWhiteSpace(ar.Explanation) ? RenderSafeMarkdownHtml(ar.Explanation) : null;
-            return new SlideRenderModel(question.Id, "assertion-reason", mergedLayout, null, null, null, null,
-                AssertionReason: new AssertionReasonRenderModel(
-                    RenderSafeMarkdownHtml(ar.Assertion),
-                    RenderSafeMarkdownHtml(ar.Reason),
-                    ar.Answer,
-                    ar.Scheme,
-                    expHtml));
-        }
+        if (WebSpecRendererRegistry.Default.TryGetByQuestionType(question.Type, out var renderer))
+            return renderer.BuildQuestionSlide(question, layouts, componentOverrides, mergedLayout, fullLayout, RenderContext);
 
-        if (question.Type == QuestionType.SpotError && Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se) && se is not null)
-        {
-            var segs = (se.Segments ?? []).Select(s =>
-            {
-                var corrections = s.Corrections?.ToList();
-                var primaryFixHtml = corrections is { Count: > 0 } ? RenderInlineSafeMarkdownHtml(corrections[0]) : null;
-                return new SpotErrorSegmentRenderModel(
-                    s.SpanIndex,
-                    RenderInlineSafeMarkdownHtml(s.Text),
-                    s.IsCandidate,
-                    s.IsError,
-                    corrections,
-                    primaryFixHtml);
-            }).ToList();
-            var expHtml = !string.IsNullOrWhiteSpace(se.Explanation) ? RenderSafeMarkdownHtml(se.Explanation) : null;
-            return new SlideRenderModel(question.Id, "spot-error", mergedLayout, null, null, null, null,
-                SpotError: new SpotErrorRenderModel(segs, se.RequireFix, se.AllowNoError, se.NoError, expHtml, EncodeAssetPath(se.ImagePath)));
-        }
-
-        if (question.Type == QuestionType.Differentiation && Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) && dp is not null)
-        {
-            var mode = Phase2PayloadRules.NormalizeDiffMode(dp.Mode);
-            var headersList = dp.Headers ?? [];
-            var alignmentsList = dp.Alignments ?? [];
-            var rowsList = dp.Rows ?? [];
-            var specials = dp.SpecialCells ?? [];
-            var specialMap = specials
-                .Where(sc => sc is not null)
-                .GroupBy(sc => (sc.RowIndex, sc.ColIndex))
-                .ToDictionary(g => g.Key, g => g.First());
-
-            var headersHtml = headersList.Select(h => RenderInlineSafeMarkdownHtml(h ?? string.Empty)).ToList();
-            var rowsHtml = new List<List<string>>(rowsList.Count);
-            var rowsRaw = mode == "rearrange" ? new List<List<string>>(rowsList.Count) : null;
-            int blankCounter = 0;
-
-            for (int r = 0; r < rowsList.Count; r++)
-            {
-                var srcRow = rowsList[r] ?? [];
-                var htmlRow = new List<string>(srcRow.Count);
-                var rawRow = rowsRaw is not null ? new List<string>(srcRow.Count) : null;
-                for (int c = 0; c < srcRow.Count; c++)
-                {
-                    var cellText = srcRow[c] ?? string.Empty;
-                    rawRow?.Add(cellText);
-                    if (specialMap.TryGetValue((r, c), out var spec))
-                    {
-                        if (mode == "fill" && spec.IsBlank)
-                        {
-                            htmlRow.Add(RenderDiffFillCellHtml(cellText, blankCounter++));
-                            continue;
-                        }
-                        if (mode == "spot-wrong" && spec.IsError)
-                        {
-                            htmlRow.Add(RenderInlineSafeMarkdownHtml(spec.WrongText ?? cellText));
-                            continue;
-                        }
-                    }
-                    htmlRow.Add(RenderInlineSafeMarkdownHtml(cellText));
-                }
-                rowsHtml.Add(htmlRow);
-                rowsRaw?.Add(rawRow!);
-            }
-
-            int slotIdx = 0;
-            var specialModels = specials
-                .Where(sc => sc is not null)
-                .Select(sc =>
-                {
-                    var answers = sc.BlankAnswers?.ToList();
-                    var corrections = sc.Corrections?.ToList();
-                    return new DiffCellRenderModel(
-                        sc.RowIndex,
-                        sc.ColIndex,
-                        sc.IsBlank ? slotIdx++ : -1,
-                        sc.IsBlank,
-                        answers,
-                        answers is { Count: > 0 } ? RenderInlineSafeMarkdownHtml(answers[0]) : null,
-                        sc.IsError,
-                        corrections,
-                        corrections is { Count: > 0 } ? RenderInlineSafeMarkdownHtml(corrections[0]) : null);
-                }).ToList();
-
-            var expHtml = !string.IsNullOrWhiteSpace(dp.Explanation) ? RenderSafeMarkdownHtml(dp.Explanation) : null;
-            var effectiveAlignments = (alignmentsList.Count == 0 || alignmentsList.All(a => string.Equals(a, "left", StringComparison.OrdinalIgnoreCase)))
-                ? null
-                : alignmentsList.ToList();
-            return new SlideRenderModel(question.Id, "diff", mergedLayout, null, null, null, null,
-                Differentiation: new DifferentiationRenderModel(
-                    mode,
-                    dp.Title,
-                    RenderOptionalTitleHtml(dp.Title),
-                    dp.Bank,
-                    dp.Fuzzy,
-                    dp.CaseSensitive,
-                    dp.AllowNoError,
-                    headersHtml,
-                    effectiveAlignments,
-                    rowsHtml,
-                    rowsRaw,
-                    specialModels,
-                    expHtml,
-                    dp.Placeholder));
-        }
-
-        if (question.Type == QuestionType.Mechanism && Phase1PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mp) && mp is not null)
-        {
-            var steps = (mp.Steps ?? [])
-                .Where(s => s is not null)
-                .Select(s => new MechanismStepRenderModel(s.StepId, s.OrderGroup, RenderInlineSafeMarkdownHtml(s.Text ?? string.Empty), s.IsDistractor))
-                .ToList();
-            var expHtml = !string.IsNullOrWhiteSpace(mp.Explanation) ? RenderSafeMarkdownHtml(mp.Explanation) : null;
-            return new SlideRenderModel(question.Id, "mechanism", mergedLayout, null, null, null, null,
-                Mechanism: new MechanismRenderModel(
-                    mp.Title,
-                    RenderOptionalTitleHtml(mp.Title),
-                    steps,
-                    expHtml));
-        }
-
-        if (question.Type == QuestionType.RelabelImage && Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) && rel is not null)
-        {
-            var boxes = (rel.Boxes ?? [])
-                .Where(b => b is not null)
-                .Select(b => new RelabelBoxRenderModel(b.Index, b.Label, (b.Aliases ?? []).ToList(), b.X, b.Y, b.W, b.H))
-                .ToList();
-            var promptHtml = !string.IsNullOrWhiteSpace(rel.Prompt) ? RenderSafeMarkdownHtml(rel.Prompt) : null;
-            var expHtml = !string.IsNullOrWhiteSpace(rel.Explanation) ? RenderSafeMarkdownHtml(rel.Explanation) : null;
-            return new SlideRenderModel(question.Id, "relabel", mergedLayout, null, null, null, null,
-                Relabel: new RelabelRenderModel(
-                    EncodeAssetPath(rel.ImagePath) ?? string.Empty,
-                    promptHtml,
-                    Phase2PayloadRules.NormalizeRelabelMode(rel.Mode),
-                    Phase2PayloadRules.NormalizeRelabelStyle(rel.Style),
-                    rel.Fuzzy,
-                    rel.CaseSensitive,
-                    boxes,
-                    (rel.Distractors ?? []).ToList(),
-                    expHtml));
-        }
-
-        if (question.Type == QuestionType.Classify && Phase1PayloadCodec.TryDeserialize<ClassifyPayload>(question.PayloadJson, out var cl) && cl is not null)
-        {
-            var buckets = (cl.Buckets ?? [])
-                .Where(b => b is not null)
-                .Select(b => new ClassifyBucketRenderModel(b.BucketId, b.Name, RenderInlineSafeMarkdownHtml(b.Name)))
-                .ToList();
-            var items = (cl.Items ?? [])
-                .Where(it => it is not null)
-                .Select(it => new ClassifyItemRenderModel(it.ItemId, it.BucketId, RenderInlineSafeMarkdownHtml(it.Text)))
-                .ToList();
-            var expHtml = !string.IsNullOrWhiteSpace(cl.Explanation) ? RenderSafeMarkdownHtml(cl.Explanation) : null;
-            return new SlideRenderModel(question.Id, "classify", mergedLayout, null, null, null, null,
-                Classify: new ClassifyRenderModel(
-                    cl.Title,
-                    RenderOptionalTitleHtml(cl.Title),
-                    buckets,
-                    items,
-                    expHtml),
-                RefKey: question.RefKey);
-        }
-
-        if (question.Type == QuestionType.Match && Phase1PayloadCodec.TryDeserialize<MatchPayload>(question.PayloadJson, out var mt) && mt is not null)
-        {
-            var pairs = (mt.Pairs ?? [])
-                .Where(p => p is not null)
-                .Select(p => new MatchPairRenderModel(p.PairId, RenderInlineSafeMarkdownHtml(p.Left), RenderInlineSafeMarkdownHtml(p.Right)))
-                .ToList();
-            var pool = pairs.Select((p, idx) => new MatchBankOptionRenderModel(idx, p.RightHtml, p.PairId)).ToList();
-            int nextOptId = pool.Count;
-            foreach (var dec in (mt.Distractors ?? []).Where(d => !string.IsNullOrWhiteSpace(d)))
-                pool.Add(new MatchBankOptionRenderModel(nextOptId++, RenderInlineSafeMarkdownHtml(dec), null));
-            var expHtml = !string.IsNullOrWhiteSpace(mt.Explanation) ? RenderSafeMarkdownHtml(mt.Explanation) : null;
-            return new SlideRenderModel(question.Id, "match", mergedLayout, null, null, null, null,
-                Match: new MatchRenderModel(
-                    mt.Title,
-                    RenderOptionalTitleHtml(mt.Title),
-                    pairs,
-                    pool,
-                    expHtml),
-                RefKey: question.RefKey);
-        }
-
-        if (question.Type == QuestionType.Numeric && Phase1PayloadCodec.TryDeserialize<NumericPayload>(question.PayloadJson, out var nm) && nm is not null)
-        {
-            var expHtml = !string.IsNullOrWhiteSpace(nm.Explanation) ? RenderSafeMarkdownHtml(nm.Explanation) : null;
-            return new SlideRenderModel(question.Id, "numeric", mergedLayout, null, null, null, null,
-                Numeric: new NumericRenderModel(
-                    RenderSafeMarkdownHtml(nm.Prompt),
-                    nm.Answer,
-                    nm.Tolerance,
-                    Phase3PayloadRules.NormalizeToleranceMode(nm.ToleranceMode),
-                    nm.Unit,
-                    nm.Placeholder,
-                    EncodeAssetPath(nm.ImagePath),
-                    expHtml),
-                RefKey: question.RefKey);
-        }
-
-        if (question.Type == QuestionType.CaseGroup && Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(question.PayloadJson, out var cs) && cs is not null)
-        {
-            var parentExplicitOverrides = MergeSparseOverrides("mcq", componentOverrides, question.LayoutOverrides);
-            var subSlides = new List<SlideRenderModel>();
-            foreach (var sub in cs.Questions ?? [])
-            {
-                if (sub is null || !Quiz.TryParseQuestionType(sub.Type, out var subType) || subType == QuestionType.CaseGroup)
-                    continue;
-                var subTargetType = subType == QuestionType.Flashcard ? "flashcard" : "mcq";
-                var filteredOverrides = FilterOverridesForTarget(subTargetType, parentExplicitOverrides);
-                var subId = $"{question.Id}_sub{sub.Index}";
-                var childDomain = sub.RehydrateToDomainQuestion(subType, subId, question.ContainerId);
-                subSlides.Add(BuildQuestionSlide(childDomain, layouts, filteredOverrides));
-            }
-
-            var expHtml = !string.IsNullOrWhiteSpace(cs.Explanation) ? RenderSafeMarkdownHtml(cs.Explanation) : null;
-            return new SlideRenderModel(question.Id, "case", mergedLayout, null, null, null, null,
-                CaseGroup: new CaseGroupRenderModel(
-                    cs.Title,
-                    RenderOptionalTitleHtml(cs.Title),
-                    RenderSafeMarkdownHtml(cs.Stem),
-                    EncodeAssetPath(cs.ImagePath),
-                    !string.IsNullOrWhiteSpace(cs.Caption) ? RenderSafeMarkdownHtml(cs.Caption) : null,
-                    subSlides,
-                    expHtml),
-                RefKey: question.RefKey);
-        }
-
-        return new SlideRenderModel(question.Id, Question.ToWireString(question.Type), mergedLayout, null, null, null, null);
-    }
-
-    private static string RenderFillBlankPromptHtml(string template)
-    {
-        if (string.IsNullOrWhiteSpace(template)) return string.Empty;
-        var spansRes = Phase1PayloadRules.FindFillBlankSpans(template);
-        if (!spansRes.IsSuccess || spansRes.Value.Count == 0)
-            return RenderSafeMarkdownHtml(template);
-
-        var sb = new System.Text.StringBuilder();
-        int pos = 0;
-        for (int slotIdx = 0; slotIdx < spansRes.Value.Count; slotIdx++)
-        {
-            var span = spansRes.Value[slotIdx];
-            sb.Append(template, pos, span.OpenIndex - pos);
-            sb.Append($"MBYBLANKSLOT{slotIdx}END");
-            pos = span.CloseIndex + 2;
-        }
-        if (pos < template.Length)
-            sb.Append(template, pos, template.Length - pos);
-        return RenderSafeMarkdownHtml(sb.ToString());
-    }
-
-    private static string RenderDiffFillCellHtml(string cellText, int slotIdx)
-    {
-        var spansRes = Phase1PayloadRules.FindFillBlankSpans(cellText);
-        if (!spansRes.IsSuccess || spansRes.Value.Count == 0)
-            return RenderInlineSafeMarkdownHtml(cellText);
-        var span = spansRes.Value[0];
-        var replaced = string.Concat(
-            cellText.AsSpan(0, span.OpenIndex),
-            $"MBYDIFFSLOT{slotIdx}END",
-            cellText.AsSpan(span.CloseIndex + 2));
-        return RenderInlineSafeMarkdownHtml(replaced);
-    }
-
-    private static FlashcardSideRenderModel BuildSideRenderModel(FlashcardSide side, IReadOnlyDictionary<string, string> cardLayout)
-    {
-        var defaultPos = cardLayout.TryGetValue("defaultTextPosition", out var dtp) && string.Equals(dtp, "aboveImage", StringComparison.OrdinalIgnoreCase)
-            ? "aboveImage" : "belowImage";
-        var pos = side.IsPositionExplicit
-            ? (side.Position == MediaPosition.TextAboveImage ? "aboveImage" : "belowImage")
-            : (side.Position == MediaPosition.TextAboveImage ? "aboveImage" : defaultPos);
-        return new(!string.IsNullOrWhiteSpace(side.Text) ? RenderSafeMarkdownHtml(side.Text) : null, EncodeAssetPath(side.ImagePath), pos);
+        return new SlideRenderModel(question.Id, specTarget, mergedLayout, null, null, null, null);
     }
 
     internal static Dictionary<string, Dictionary<string, string>> BuildProfilesMap(IReadOnlyDictionary<string, LayoutProfile> layouts)
@@ -851,19 +481,19 @@ public sealed partial class SlidingWebAppGenerator(
             if (!string.IsNullOrWhiteSpace(mod.Css))
             {
                 Directory.CreateDirectory(subDir);
-                await File.WriteAllTextAsync(Path.Combine(subDir, $"{mod.Name}.css"), MinifyCss(mod.Css) + "\n", cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(subDir, $"{mod.Name}.css"), mod.Css.Trim() + "\n", cancellationToken);
             }
             if (!string.IsNullOrWhiteSpace(mod.Js))
             {
                 Directory.CreateDirectory(subDir);
-                await File.WriteAllTextAsync(Path.Combine(subDir, $"{mod.Name}.js"), MinifyJs(mod.Js) + "\n", cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(subDir, $"{mod.Name}.js"), mod.Js.Trim() + "\n", cancellationToken);
             }
         }
 
         var indexPath = Path.Combine(outDir, "index.html");
         await File.WriteAllTextAsync(indexPath, BuildHtml(title, description, globalTheme, toolMeta, features, neededModules), cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "styles.css"), MinifyCss(BuildCss(globalTheme, includeAllThemes)) + "\n", cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "app.js"), MinifyJs(BuildJs(payloadJson, features, includeAllThemes)) + "\n", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(outDir, "styles.css"), BuildCss(globalTheme, includeAllThemes).Trim() + "\n", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(outDir, "app.js"), BuildJs(payloadJson, features, includeAllThemes).Trim() + "\n", cancellationToken);
 
         var previewJsonPath = Path.Combine(outDir, "preview-index.json");
         var previewJsPath = Path.Combine(outDir, "preview-index.js");
@@ -1171,186 +801,10 @@ public sealed partial class SlidingWebAppGenerator(
             : "function renderMathIn() {}\n";
 
         return WebAppRuntimeAssetLoader.Load("core", "player.js")
-            .Replace("const DATA = __PAYLOAD_JSON__;", $"const DATA = {payloadJson};", StringComparison.Ordinal)
-            .Replace("/*__BASE_CORE_JS__*/", WebAppSharedStyles.BuildBaseCoreJs(), StringComparison.Ordinal)
-            .Replace("/*__RENDER_MATH_BLOCK__*/", renderMathBlock, StringComparison.Ordinal)
-            .Replace("/*__THEME_BRIDGE_JS__*/", themeBridgeJs, StringComparison.Ordinal);
-    }
-
-    private static string MinifyCss(string css)
-    {
-        if (string.IsNullOrWhiteSpace(css)) return string.Empty;
-        var sb = new System.Text.StringBuilder(css.Length);
-        bool inString = false;
-        char quote = '\0';
-        for (int i = 0; i < css.Length; i++)
-        {
-            char c = css[i];
-            if (inString)
-            {
-                sb.Append(c);
-                if (c == '\\' && i + 1 < css.Length) { sb.Append(css[++i]); continue; }
-                if (c == quote) inString = false;
-                continue;
-            }
-            if (c == '"' || c == '\'')
-            {
-                inString = true;
-                quote = c;
-                sb.Append(c);
-                continue;
-            }
-            if (c == '/' && i + 1 < css.Length && css[i + 1] == '*')
-            {
-                i += 2;
-                while (i + 1 < css.Length && !(css[i] == '*' && css[i + 1] == '/')) i++;
-                i++;
-                continue;
-            }
-            if (char.IsWhiteSpace(c))
-            {
-                if (sb.Length == 0) continue;
-                char prev = sb[^1];
-                int j = i + 1;
-                while (j < css.Length && char.IsWhiteSpace(css[j])) j++;
-                if (j >= css.Length) break;
-                char next = css[j];
-                if (prev is '{' or '}' or ';' or ':' or ',' || next is '{' or '}' or ';' or ':' or ',')
-                {
-                    i = j - 1;
-                    continue;
-                }
-                if (prev != ' ') sb.Append(' ');
-                i = j - 1;
-                continue;
-            }
-            sb.Append(c);
-        }
-        return sb.ToString().Trim();
-    }
-
-    private static string MinifyJs(string js)
-    {
-        if (string.IsNullOrWhiteSpace(js)) return string.Empty;
-        var sb = new System.Text.StringBuilder(js.Length);
-        int startIdx = 0;
-        if (js.StartsWith("const DATA = ", StringComparison.Ordinal))
-        {
-            int nl = js.IndexOf('\n');
-            if (nl > 0)
-            {
-                sb.Append(js, 0, nl + 1);
-                startIdx = nl + 1;
-            }
-        }
-
-        bool inString = false;
-        char quote = '\0';
-        bool inRegex = false;
-        bool inRegexCharClass = false;
-        char lastSig = '\n';
-        string lastWord = string.Empty;
-        var wordBuf = new System.Text.StringBuilder();
-
-        void FlushWord()
-        {
-            if (wordBuf.Length > 0)
-            {
-                lastWord = wordBuf.ToString();
-                wordBuf.Clear();
-            }
-        }
-
-        static bool CanPrecedeRegex(char sig, string word) =>
-            sig is '(' or ',' or '=' or ':' or '[' or '!' or '&' or '|' or '?' or '{' or '}' or ';' or '~' or '^' or '+' or '-' or '*' or '%' or '<' or '>' or '\n' ||
-            word is "return" or "typeof" or "void" or "delete" or "throw" or "in" or "of" or "case" or "else" or "yield" or "await";
-
-        for (int i = startIdx; i < js.Length; i++)
-        {
-            char c = js[i];
-            if (inString)
-            {
-                sb.Append(c);
-                if (c == '\\' && i + 1 < js.Length) { sb.Append(js[++i]); continue; }
-                if (c == quote) { inString = false; lastSig = quote; lastWord = string.Empty; }
-                continue;
-            }
-            if (inRegex)
-            {
-                sb.Append(c);
-                if (c == '\\' && i + 1 < js.Length) { sb.Append(js[++i]); continue; }
-                if (c == '[' && !inRegexCharClass) inRegexCharClass = true;
-                else if (c == ']' && inRegexCharClass) inRegexCharClass = false;
-                else if (c == '/' && !inRegexCharClass)
-                {
-                    inRegex = false;
-                    lastSig = '/';
-                    lastWord = string.Empty;
-                }
-                continue;
-            }
-            if (c is '"' or '\'' or '`')
-            {
-                FlushWord();
-                inString = true;
-                quote = c;
-                sb.Append(c);
-                continue;
-            }
-            if (c == '/' && i + 1 < js.Length && js[i + 1] == '/')
-            {
-                FlushWord();
-                i += 2;
-                while (i < js.Length && js[i] != '\n') i++;
-                i--;
-                continue;
-            }
-            if (c == '/' && i + 1 < js.Length && js[i + 1] == '*')
-            {
-                FlushWord();
-                i += 2;
-                while (i + 1 < js.Length && !(js[i] == '*' && js[i + 1] == '/')) i++;
-                i++;
-                if (sb.Length > 0 && sb[^1] is not (' ' or '\n')) sb.Append(' ');
-                continue;
-            }
-            if (c == '/' && CanPrecedeRegex(lastSig, lastWord))
-            {
-                FlushWord();
-                inRegex = true;
-                inRegexCharClass = false;
-                sb.Append(c);
-                continue;
-            }
-            if (c == '\r') continue;
-            if (c == '\n')
-            {
-                FlushWord();
-                while (sb.Length > 0 && sb[^1] == ' ') sb.Length--;
-                if (sb.Length > 0 && sb[^1] != '\n') sb.Append('\n');
-                lastSig = '\n';
-                continue;
-            }
-            if (c is ' ' or '\t')
-            {
-                FlushWord();
-                if (sb.Length > 0 && sb[^1] is not (' ' or '\n')) sb.Append(' ');
-                continue;
-            }
-
-            if (char.IsLetterOrDigit(c) || c is '_' or '$')
-            {
-                wordBuf.Append(c);
-            }
-            else
-            {
-                FlushWord();
-                lastWord = string.Empty;
-            }
-            lastSig = c;
-            sb.Append(c);
-        }
-        return sb.ToString().Trim();
+            .Replace("__PAYLOAD_JSON__", payloadJson, StringComparison.Ordinal)
+            .Replace("/*!__BASE_CORE_JS__*/", WebAppSharedStyles.BuildBaseCoreJs() + "\n", StringComparison.Ordinal)
+            .Replace("/*!__RENDER_MATH_BLOCK__*/", renderMathBlock, StringComparison.Ordinal)
+            .Replace("/*!__THEME_BRIDGE_JS__*/", "\n" + themeBridgeJs, StringComparison.Ordinal);
     }
 
     private sealed record WebBundlePayload(
@@ -1388,7 +842,9 @@ public sealed partial class SlidingWebAppGenerator(
         ClassifyRenderModel? Classify = null,
         MatchRenderModel? Match = null,
         NumericRenderModel? Numeric = null,
-        CaseGroupRenderModel? CaseGroup = null);
+        CaseGroupRenderModel? CaseGroup = null,
+        string? SourceWorkspaceId = null,
+        string? SourceQuestionId = null);
     internal sealed record ArticleBlockRenderModel(
         string Id,
         string Kind,

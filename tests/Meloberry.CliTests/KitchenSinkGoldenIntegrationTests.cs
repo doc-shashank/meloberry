@@ -204,7 +204,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             Assert.Contains("Meloberry Layout Editor", httpHtml);
             Assert.Contains("golden-csrf", httpHtml);
             foreach (var target in LayoutBoundsCatalog.AllSpecTargets)
-                Assert.Contains($"id: '{target}'", httpHtml);
+                Assert.Matches($@"\bid\s*:\s*['""]{System.Text.RegularExpressions.Regex.Escape(target)}['""]", httpHtml);
 
             var bridgeHtml = layoutEditor.BuildHtml("mcq", meta, null, LayoutEditorTransportMode.HostBridge, "dark");
             Assert.Contains("mby-layout-dirty", bridgeHtml);

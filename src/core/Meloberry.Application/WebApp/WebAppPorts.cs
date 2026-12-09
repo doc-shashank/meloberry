@@ -4,15 +4,19 @@ using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.WebApp;
 
+public sealed record SlideOriginMetadata(string SourceWorkspaceId, string SourceQuestionId);
+
 public interface IWebAppGenerator
 {
     Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default);
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null);
 
     Task<Result<string>> GenerateForQuizAsync(
         Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default);
+        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null);
 }
 
 public interface IExternalSessionPreviewProvider

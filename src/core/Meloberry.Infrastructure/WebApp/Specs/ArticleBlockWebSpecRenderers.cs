@@ -1,0 +1,201 @@
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Payloads;
+using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
+
+namespace Meloberry.Infrastructure.WebApp.Specs;
+
+internal sealed class TextWebSpecRenderer : IWebSpecRenderer
+{
+    public static TextWebSpecRenderer Instance { get; } = new();
+    public string Kind => "text";
+    public ArticleBlockKind? BlockKind => ArticleBlockKind.Text;
+
+    public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx) =>
+        new(
+            b.Id,
+            "text",
+            !string.IsNullOrWhiteSpace(b.TextContent) ? ctx.RenderSafeMarkdownHtml(b.TextContent) : null,
+            ctx.EncodeAssetPath(b.ImagePath),
+            !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
+            b.Alt,
+            b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
+            b.CalloutTitle,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+}
+
+internal sealed class ImageWebSpecRenderer : IWebSpecRenderer
+{
+    public static ImageWebSpecRenderer Instance { get; } = new();
+    public string Kind => "image";
+    public ArticleBlockKind? BlockKind => ArticleBlockKind.Image;
+
+    public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx) =>
+        new(
+            b.Id,
+            "image",
+            null,
+            ctx.EncodeAssetPath(b.ImagePath),
+            !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
+            b.Alt,
+            b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
+            b.CalloutTitle,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+}
+
+internal sealed class CalloutWebSpecRenderer : IWebSpecRenderer
+{
+    public static CalloutWebSpecRenderer Instance { get; } = new();
+    public string Kind => "callout";
+    public ArticleBlockKind? BlockKind => ArticleBlockKind.Callout;
+
+    public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx) =>
+        new(
+            b.Id,
+            "callout",
+            !string.IsNullOrWhiteSpace(b.TextContent) ? ctx.RenderSafeMarkdownHtml(b.TextContent) : null,
+            ctx.EncodeAssetPath(b.ImagePath),
+            !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
+            b.Alt,
+            b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
+            b.CalloutTitle,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+
+    public void ContributeBlockFeatures(ArticleBlockRenderModel block, WebAppFeatureAccumulator features) =>
+        features.HasCallout = true;
+}
+
+internal sealed class TableWebSpecRenderer : IWebSpecRenderer
+{
+    public static TableWebSpecRenderer Instance { get; } = new();
+    public string Kind => "table";
+    public ArticleBlockKind? BlockKind => ArticleBlockKind.Table;
+
+    public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx)
+    {
+        TableRenderModel? tableModel = null;
+        if (Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var p) && p is not null)
+        {
+            var headersHtml = (p.Headers ?? []).Select(ctx.RenderInlineSafeMarkdownHtml).ToList();
+            var rowsHtml = (p.Rows ?? []).Select(r => (r ?? []).Select(ctx.RenderInlineSafeMarkdownHtml).ToList()).ToList();
+            tableModel = new TableRenderModel(
+                p.Title,
+                !string.IsNullOrWhiteSpace(p.Caption) ? ctx.RenderSafeMarkdownHtml(p.Caption) : null,
+                p.StickyFirstCol,
+                (p.HideableCols ?? []).ToList(),
+                headersHtml,
+                (p.Alignments ?? []).ToList(),
+                rowsHtml,
+                !string.IsNullOrWhiteSpace(p.Footnote) ? ctx.RenderSafeMarkdownHtml(p.Footnote) : null,
+                ctx.RenderOptionalTitleHtml(p.Title));
+        }
+        return new ArticleBlockRenderModel(
+            b.Id, "table", null, null,
+            Title: b.CalloutTitle,
+            Table: tableModel,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+    }
+
+    public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
+    {
+        features.HasTable = true;
+        if (b.Table is not null)
+        {
+            features.InspectHtml(b.Table.TitleHtml);
+            features.InspectHtml(b.Table.CaptionHtml);
+            features.InspectHtml(b.Table.FootnoteHtml);
+            foreach (var h in b.Table.HeadersHtml) features.InspectHtml(h);
+            foreach (var r in b.Table.RowsHtml) foreach (var c in r) features.InspectHtml(c);
+        }
+    }
+}
+
+internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
+{
+    public static DiagramExploreWebSpecRenderer Instance { get; } = new();
+    public string Kind => "diagram-explore";
+    public ArticleBlockKind? BlockKind => ArticleBlockKind.DiagramExplore;
+
+    public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx)
+    {
+        DiagramExploreRenderModel? diagModel = null;
+        if (Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var dp) && dp is not null)
+        {
+            var imgPath = ctx.EncodeAssetPath(!string.IsNullOrWhiteSpace(dp.ImagePath) ? dp.ImagePath : b.ImagePath) ?? string.Empty;
+            var hotspots = (dp.Hotspots ?? [])
+                .Where(h => h is not null)
+                .Select(h => new DiagramHotspotRenderModel(h.Index, h.Label, ctx.RenderSafeMarkdownHtml(h.Note), h.X, h.Y, h.W, h.H))
+                .ToList();
+            var diagTitle = dp.Title ?? b.CalloutTitle;
+            diagModel = new DiagramExploreRenderModel(
+                imgPath,
+                diagTitle,
+                ctx.RenderOptionalTitleHtml(diagTitle),
+                !string.IsNullOrWhiteSpace(dp.Caption ?? b.Caption) ? ctx.RenderSafeMarkdownHtml((dp.Caption ?? b.Caption)!) : null,
+                b.Alt,
+                hotspots);
+        }
+        return new ArticleBlockRenderModel(
+            b.Id, "diagram-explore", null, ctx.EncodeAssetPath(b.ImagePath),
+            CaptionHtml: !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
+            Alt: b.Alt,
+            Title: b.CalloutTitle,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle),
+            DiagramExplore: diagModel);
+    }
+
+    public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
+    {
+        features.HasDiagramExplore = true;
+        features.HasImages = true;
+        if (b.DiagramExplore is not null)
+        {
+            features.InspectHtml(b.DiagramExplore.TitleHtml);
+            features.InspectHtml(b.DiagramExplore.CaptionHtml);
+            foreach (var hs in b.DiagramExplore.Hotspots) features.InspectHtml(hs.NoteHtml);
+        }
+    }
+}
+
+internal sealed class RevealWebSpecRenderer : IWebSpecRenderer
+{
+    public static RevealWebSpecRenderer Instance { get; } = new();
+    public string Kind => "reveal";
+    public ArticleBlockKind? BlockKind => ArticleBlockKind.Reveal;
+
+    public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx)
+    {
+        RevealBlockRenderModel? revModel = null;
+        if (Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var rp) && rp is not null)
+        {
+            var steps = (rp.Steps ?? [])
+                .Where(s => s is not null)
+                .Select(s => new RevealStepRenderModel(s.Index, ctx.RenderInlineSafeMarkdownHtml(s.Heading), ctx.RenderSafeMarkdownHtml(s.Body)))
+                .ToList();
+            var revTitle = rp.Title ?? b.CalloutTitle;
+            revModel = new RevealBlockRenderModel(
+                revTitle,
+                ctx.RenderOptionalTitleHtml(revTitle),
+                rp.ShowFirst,
+                steps);
+        }
+        return new ArticleBlockRenderModel(
+            b.Id, "reveal", null, null,
+            Title: b.CalloutTitle,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle),
+            Reveal: revModel);
+    }
+
+    public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
+    {
+        features.HasReveal = true;
+        if (b.Reveal is not null)
+        {
+            features.InspectHtml(b.Reveal.TitleHtml);
+            foreach (var st in b.Reveal.Steps)
+            {
+                features.InspectHtml(st.HeadingHtml);
+                features.InspectHtml(st.BodyHtml);
+            }
+        }
+    }
+}

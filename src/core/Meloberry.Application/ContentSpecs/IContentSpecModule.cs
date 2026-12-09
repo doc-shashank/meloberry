@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs;
 
@@ -57,6 +58,20 @@ public interface IContentSpecModule
 
     string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion) =>
         throw new NotSupportedException($"Spec '{Topic}' does not support question Markdown projection.");
+
+    IReadOnlySet<string> AllowedPatchFields => SpecPatchHelpers.EmptyFields;
+
+    bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
+    {
+        parsedValue = null;
+        return false;
+    }
+
+    Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct) =>
+        Task.FromResult<Result>(new Error("Patch.UnsupportedTarget", $"Unsupported article block kind '{Topic}'.", ErrorType.Validation));
+
+    Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct) =>
+        Task.FromResult<Result>(new Error("Patch.UnsupportedTarget", $"Unsupported question type '{Topic}'.", ErrorType.Validation));
 }
 
 public interface IContentSpecRegistry

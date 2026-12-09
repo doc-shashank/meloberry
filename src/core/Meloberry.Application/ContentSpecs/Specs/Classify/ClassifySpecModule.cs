@@ -1,9 +1,11 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Classify;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Classify;
 
@@ -153,5 +155,100 @@ public sealed class ClassifySpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, cls?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "buckets", "items", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<ClassifyPayload>(pq.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Existing classify question has corrupted payload JSON.", ErrorType.Validation));
+
+        var title = current.Title;
+        var buckets = current.Buckets ?? [];
+        var items = current.Items ?? [];
+        var explanation = current.Explanation;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) title = tVal;
+        else if (tErr is not null) return Task.FromResult<Result>(tErr);
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return Task.FromResult<Result>(expErr);
+        if (SpecPatchHelpers.TryGetProp(patch, "buckets", out var bN))
+        {
+            if (bN is not JsonArray bArr || bArr.Count < 2)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'buckets' must be an array with at least 2 buckets.", ErrorType.Validation, Path: "buckets"));
+            var parsedB = new List<ClassifyBucket>(bArr.Count);
+            var seenBucketIds = new HashSet<int>();
+            for (int i = 0; i < bArr.Count; i++)
+            {
+                var el = bArr[i];
+                if (el is JsonValue sv && sv.GetValueKind() == JsonValueKind.String)
+                {
+                    var bucketName = sv.GetValue<string>().Trim();
+                    if (string.IsNullOrWhiteSpace(bucketName))
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify bucket at index {i} cannot be empty.", ErrorType.Validation, Path: "buckets"));
+                    if (!seenBucketIds.Add(i))
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Duplicate classify bucketId {i} at index {i}.", ErrorType.Validation, Path: "buckets"));
+                    parsedB.Add(new ClassifyBucket(i, bucketName));
+                }
+                else if (el is JsonObject bo && SpecPatchHelpers.TryReadRequiredString(bo, "name", out var bucketObjName, out _, trim: true))
+                {
+                    int bid = SpecPatchHelpers.TryGetProp(bo, "bucketId", out var bi) && bi is JsonValue biv && biv.TryGetValue<int>(out var bIdVal) ? bIdVal : i;
+                    if (!seenBucketIds.Add(bid))
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Duplicate classify bucketId {bid} at index {i}.", ErrorType.Validation, Path: "buckets"));
+                    parsedB.Add(new ClassifyBucket(bid, bucketObjName));
+                }
+                else return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify bucket at index {i} must be a non-empty string or {{bucketId, name}} with non-empty 'name'.", ErrorType.Validation, Path: "buckets"));
+            }
+            buckets = parsedB;
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "items", out var itN))
+        {
+            if (itN is not JsonArray itArr || itArr.Count == 0)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'items' must be a non-empty array.", ErrorType.Validation, Path: "items"));
+            var validBucketIds = buckets.Select(b => b.BucketId).ToHashSet();
+            var parsedItems = new List<ClassifyItem>(itArr.Count);
+            for (int i = 0; i < itArr.Count; i++)
+            {
+                if (itArr[i] is not JsonObject io || !SpecPatchHelpers.TryReadRequiredString(io, "text", out var itemText, out _, trim: true))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify item at index {i} must have non-empty 'text'.", ErrorType.Validation, Path: "items"));
+                int bid;
+                if (SpecPatchHelpers.TryGetProp(io, "bucketId", out var biN) && biN is JsonValue biv && biv.TryGetValue<int>(out var bidVal))
+                {
+                    if (!validBucketIds.Contains(bidVal))
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify item at index {i} references unknown bucketId {bidVal}.", ErrorType.Validation, Path: "items"));
+                    bid = bidVal;
+                }
+                else if (SpecPatchHelpers.TryGetProp(io, "bucket", out var bNameN))
+                {
+                    if (bNameN is null || bNameN.GetValueKind() != JsonValueKind.String || string.IsNullOrWhiteSpace(bNameN.GetValue<string>()))
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify item at index {i} 'bucket' must be a non-empty string.", ErrorType.Validation, Path: "items"));
+                    var matchedBucket = buckets.FirstOrDefault(b => string.Equals(b.Name, bNameN.GetValue<string>().Trim(), StringComparison.OrdinalIgnoreCase));
+                    if (matchedBucket is null)
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify item at index {i} references unknown bucket '{bNameN.GetValue<string>().Trim()}'.", ErrorType.Validation, Path: "items"));
+                    bid = matchedBucket.BucketId;
+                }
+                else
+                {
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Classify item at index {i} must specify 'bucket' or 'bucketId'.", ErrorType.Validation, Path: "items"));
+                }
+                parsedItems.Add(new ClassifyItem(i, bid, itemText));
+            }
+            items = parsedItems;
+        }
+        else
+        {
+            var validBucketIds = buckets.Select(b => b.BucketId).ToHashSet();
+            if (items.Any(it => !validBucketIds.Contains(it.BucketId)))
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Updated 'buckets' orphans one or more existing classify items; update 'items' as well.", ErrorType.Validation, Path: "buckets"));
+        }
+
+        return Task.FromResult(pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new ClassifyPayload(title, buckets, items, explanation))));
     }
 }

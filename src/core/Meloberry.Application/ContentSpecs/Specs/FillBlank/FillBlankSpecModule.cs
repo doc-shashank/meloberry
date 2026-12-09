@@ -1,9 +1,11 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.FillBlank;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.FillBlank;
 
@@ -116,5 +118,54 @@ public sealed class FillBlankSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, fb?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "text", "fuzzy", "caseSensitive", "placeholder", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
+    {
+        if (topKeyLower is "fuzzy" or "casesensitive" && !string.Equals(rawValue.Trim(), "null", StringComparison.OrdinalIgnoreCase))
+            return SpecPatchHelpers.TryParseBoolSetValue(rawValue, out parsedValue);
+        parsedValue = null;
+        return false;
+    }
+
+    public Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(pq.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Existing fill-blank question has corrupted payload JSON.", ErrorType.Validation));
+
+        var template = current.Template;
+        var blanks = current.Blanks ?? [];
+        var fuzzy = current.Fuzzy;
+        var caseSensitive = current.CaseSensitive;
+        var explanation = current.Explanation;
+        var placeholder = current.Placeholder;
+
+        if (SpecPatchHelpers.TryGetProp(patch, "text", out var textNode))
+        {
+            if (textNode is null || textNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'text' must be a non-empty string.", ErrorType.Validation, Path: "text"));
+            template = textNode.GetValue<string>();
+            var slotsRes = Phase1PayloadRules.ParseFillBlankTemplate(template);
+            if (!slotsRes.IsSuccess) return Task.FromResult<Result>(slotsRes.Error!);
+            blanks = slotsRes.Value;
+        }
+        if (SpecPatchHelpers.TryReadBool(patch, "fuzzy", out var fv, out var fErr)) fuzzy = fv;
+        else if (fErr is not null) return Task.FromResult<Result>(fErr);
+        if (SpecPatchHelpers.TryReadBool(patch, "caseSensitive", out var csVal, out var csErr)) caseSensitive = csVal;
+        else if (csErr is not null) return Task.FromResult<Result>(csErr);
+        if (SpecPatchHelpers.TryReadNullableString(patch, "placeholder", out var phVal, out var phErr)) placeholder = phVal;
+        else if (phErr is not null) return Task.FromResult<Result>(phErr);
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return Task.FromResult<Result>(expErr);
+
+        return Task.FromResult(pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new FillBlankPayload(template, blanks, fuzzy, caseSensitive, explanation, placeholder))));
     }
 }

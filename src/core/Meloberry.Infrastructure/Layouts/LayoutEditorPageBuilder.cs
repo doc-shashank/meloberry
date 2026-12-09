@@ -63,16 +63,16 @@ public sealed class LayoutEditorPageBuilder(
             .Replace("__APP_THEME__", resolvedAppTheme, StringComparison.Ordinal)
             .Replace("__GENERATOR_META__", encodedGeneratorMeta, StringComparison.Ordinal)
             .Replace("__TITLE_VERSION__", encodedTitleVersion, StringComparison.Ordinal)
-            .Replace("/*__SHARED_EDITOR_CSS__*/", previewAssetsProvider.BuildEditorCss(), StringComparison.Ordinal)
-            .Replace("/*__EDITOR_CSS__*/", EditorCss.Value.TrimEnd('\r', '\n'), StringComparison.Ordinal)
+            .Replace("/*!__SHARED_EDITOR_CSS__*/", previewAssetsProvider.BuildEditorCss(), StringComparison.Ordinal)
+            .Replace("/*!__EDITOR_CSS__*/", EditorCss.Value.TrimEnd('\r', '\n'), StringComparison.Ordinal)
             .Replace("__TITLE_BRAND_HTML__", titleBrandHtml, StringComparison.Ordinal)
             .Replace("__THEME_CONTROL_HTML__", themeControlHtml, StringComparison.Ordinal)
-            .Replace("/*__SHARED_EDITOR_JS__*/", previewAssetsProvider.BuildEditorCoreJs(), StringComparison.Ordinal)
+            .Replace("/*!__SHARED_EDITOR_JS__*/", previewAssetsProvider.BuildEditorCoreJs(), StringComparison.Ordinal)
             .Replace("__INITIAL_COMPONENT__", encodedInitial, StringComparison.Ordinal)
             .Replace("__EDITOR_CSRF_TOKEN__", encodedCsrf, StringComparison.Ordinal)
             .Replace("__TRANSPORT_MODE__", encodedTransport, StringComparison.Ordinal)
             .Replace("__SPEC_ICONS__", encodedSpecIcons, StringComparison.Ordinal)
-            .Replace("/*__EDITOR_JS__*/", EditorJs.Value.TrimEnd('\r', '\n'), StringComparison.Ordinal);
+            .Replace("/*!__EDITOR_JS__*/", EditorJs.Value.TrimEnd('\r', '\n'), StringComparison.Ordinal);
     }
 
     private static string LoadEmbeddedResource(string resourceName)

@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Table;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Table;
 
@@ -159,5 +162,105 @@ public sealed class TableSpecModule : IContentSpecModule
         }
         sb.Append(":::");
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "caption", "stickyFirstCol", "hideableCols", "headers", "alignments", "rows", "footnote", "ref"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
+    {
+        var trimmed = rawValue.Trim();
+        if (topKeyLower == "hideablecols")
+        {
+            if (string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(trimmed))
+            {
+                parsedValue = new JsonArray();
+                return true;
+            }
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                try { parsedValue = JsonNode.Parse(trimmed); return true; } catch { }
+            }
+            var parts = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            var arr = new JsonArray();
+            foreach (var p in parts)
+            {
+                if (int.TryParse(p.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int colIdx))
+                    arr.Add(colIdx);
+                else
+                {
+                    parsedValue = JsonValue.Create(rawValue);
+                    return true;
+                }
+            }
+            parsedValue = arr;
+            return true;
+        }
+        if (topKeyLower == "stickyfirstcol" && !string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase))
+            return SpecPatchHelpers.TryParseBoolSetValue(rawValue, out parsedValue);
+
+        parsedValue = null;
+        return false;
+    }
+
+    public Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (!Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(ArticleErrors.InvalidTablePayload("Existing table block has corrupted payload JSON."));
+
+        var title = current.Title;
+        var caption = current.Caption;
+        var sticky = current.StickyFirstCol;
+        var hideableCols = current.HideableCols ?? [];
+        var headers = current.Headers ?? [];
+        var alignments = current.Alignments ?? [];
+        var rows = current.Rows ?? [];
+        var footnote = current.Footnote;
+        bool updateTitle = false;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var titleVal, out var titleErr)) { title = titleVal; updateTitle = true; }
+        else if (titleErr is not null) return Task.FromResult<Result>(titleErr);
+        if (SpecPatchHelpers.TryReadNullableString(patch, "caption", out var capVal, out var capErr)) caption = capVal;
+        else if (capErr is not null) return Task.FromResult<Result>(capErr);
+        if (SpecPatchHelpers.TryReadNullableString(patch, "footnote", out var fnVal, out var fnErr)) footnote = fnVal;
+        else if (fnErr is not null) return Task.FromResult<Result>(fnErr);
+        if (SpecPatchHelpers.TryReadBool(patch, "stickyFirstCol", out var stickyVal, out var stickyErr)) sticky = stickyVal;
+        else if (stickyErr is not null) return Task.FromResult<Result>(stickyErr);
+
+        if (SpecPatchHelpers.TryGetProp(patch, "hideableCols", out var hcNode))
+        {
+            if (hcNode is not JsonArray hcArr)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'hideableCols' must be an array of 1-based column integers.", ErrorType.Validation, Path: "hideableCols"));
+            var cols = new List<int>(hcArr.Count);
+            foreach (var item in hcArr)
+            {
+                if (item is not JsonValue iv || !iv.TryGetValue<int>(out int col) || col < 1)
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'hideableCols' entries must be positive integers.", ErrorType.Validation, Path: "hideableCols"));
+                if (!cols.Contains(col)) cols.Add(col);
+            }
+            hideableCols = cols;
+        }
+
+        var gridRes = SpecPatchHelpers.PatchTableGridFields(patch, 1, "Table", ref headers, ref alignments, ref rows, out _);
+        if (!gridRes.IsSuccess) return Task.FromResult<Result>(gridRes.Error!);
+
+        for (int r = 0; r < rows.Count; r++)
+        {
+            if (rows[r] is null || rows[r].Count != headers.Count)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Table row {r + 1} has {rows[r]?.Count ?? 0} cell(s), expected {headers.Count} to match 'headers'.", ErrorType.Validation, Path: "rows"));
+        }
+
+        foreach (var col in hideableCols)
+        {
+            if (col < 1 || col > headers.Count)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"'hideableCols' index {col} is out of bounds (1..{headers.Count}).", ErrorType.Validation, Path: "hideableCols"));
+        }
+
+        var updated = new TableBlockPayload(title, caption, sticky, hideableCols, headers, alignments, rows, footnote);
+        return Task.FromResult(block.UpdateTablePayload(Phase1PayloadCodec.Serialize(updated), title, updateTitle));
     }
 }

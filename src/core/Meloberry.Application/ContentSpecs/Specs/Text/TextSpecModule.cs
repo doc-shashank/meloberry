@@ -1,7 +1,9 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Text;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Text;
 
@@ -50,4 +52,20 @@ public sealed class TextSpecModule : IContentSpecModule
     }
 
     public string ProjectBlockMarkdown(ArticleBlock block) => block.TextContent ?? string.Empty;
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase) { "text", "ref" };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (SpecPatchHelpers.TryGetProp(patch, "text", out var textNode))
+        {
+            if (textNode is null || textNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'text' must be a non-empty string.", ErrorType.Validation, Path: "text"));
+            var res = block.UpdateText(textNode.GetValue<string>());
+            if (!res.IsSuccess) return Task.FromResult<Result>(res.Error!);
+        }
+        return Task.FromResult(Result.Success());
+    }
 }

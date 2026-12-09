@@ -1,4 +1,4 @@
-const MAGNIFIER_ICON_SVG = '__MAGNIFIER_ICON_SVG__';
+const MAGNIFIER_ICON_SVG = __MAGNIFIER_ICON_SVG_JSON__;
 function createZoomableImageNode(src, onZoom, onLoad, alt) {
   const wrap = mk('div', 'mby-media-wrap' + (onZoom ? '' : ' is-static'));
   const img = mk('img', 'mby-media-img');

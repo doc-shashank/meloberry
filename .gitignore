@@ -16,6 +16,9 @@ TestResults/
 .meloberry/
 .mby_id_clock
 
+# Frontend tooling dependencies
+tools/frontend/node_modules/
+
 # Published release binaries & debug symbols
 app/
 

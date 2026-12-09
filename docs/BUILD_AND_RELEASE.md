@@ -8,8 +8,8 @@
 | :--- | :--- |
 | `scripts/run.bat` | Interactive cmd REPL (and one-shot runner) for scripts in `scripts/` using short names (e.g. `verify`, `build debug`, `publish`). |
 | `scripts/build.ps1` | Builds `Meloberry.sln` and `modules/melomg/Melomg.sln` in `Debug` (default) or `Release` configuration. `-CrossPlatform` also builds the `mby` CLI for `linux-x64` and `osx-arm64`. |
-| `scripts/verify-all.ps1` | Runs all tests in `Meloberry.sln` and `modules/melomg/Melomg.sln` and verifies `git -C modules/melomg status` is clean. `-CrossPlatform` also publishes the `mby` CLI for `linux-x64` and `osx-arm64` into `artifacts/cross-platform/verify/<rid>/` (compile-only). |
-| `scripts/publish-all.ps1` | Publishes framework-dependent/self-contained binaries into `app/`: `mby-cli-<ver>.exe`, `app/gui/Meloberry.exe`, and `app/meloberry-melomg-<ver>.exe`. Supports `-CleanGuiOutput`, `-PruneOldCli`, and `-CrossPlatform` (adds `app/mby-cli-<ver>-linux-x64` and `app/mby-cli-<ver>-osx-arm64`). |
+| `scripts/verify-all.ps1` | Runs all tests in `Meloberry.sln` and `modules/melomg/Melomg.sln` and verifies `git -C modules/melomg status` is clean. Supports `-CrossPlatform` (compile-only `linux-x64` / `osx-arm64` CLI publish) and `-MinifyWebAssets` (opt-in Release `esbuild` minification of embedded WebApp/LayoutEditor assets). |
+| `scripts/publish-all.ps1` | Publishes framework-dependent/self-contained binaries into `app/`: `mby-cli-<ver>.exe`, `app/gui/Meloberry.exe`, and `app/meloberry-melomg-<ver>.exe`. Automatically enables `-p:MinifyWebAssets=true` in `Release` configuration. Supports `-CleanGuiOutput`, `-PruneOldCli`, and `-CrossPlatform` (adds `app/mby-cli-<ver>-linux-x64` and `app/mby-cli-<ver>-osx-arm64`). |
 | `scripts/change-version.ps1` | Bumps SemVer for `core`, `gui`, `cli`, or `melomg` (`change-version <subproject> <X.Y.Z> [--force]`; alias `chgver`). Halts on SemVer downgrade unless `--force` is passed. |
 | `scripts/test-version.ps1` | Prints all 4 component versions (`core`, `gui`, `cli`, `melomg`) and verifies cross-file sync (`meloberry.iss`, `melomg.iss`, `index.html`, `main.js`). Supports `--json` (alias `chkver`). |
 | `scripts/release-notes.ps1` | Generates GitHub Release `.md` notes in `release-notes/<component>/v<ver>/` from `release-notes/templates/UNRELEASED.md`, component versions, system requirements, and SHA-256 checksums (alias `relnotes`). |
@@ -42,6 +42,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1 -Cros
 
 # Publish all 3 apps + linux-x64 / osx-arm64 CLI binaries
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -CleanGuiOutput -PruneOldCli -CrossPlatform
+
+# Full gate + Release esbuild web asset minification (requires `npm ci` in tools/frontend/)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1 -Configuration Release -MinifyWebAssets
+
+# Lint embedded WebApp/LayoutEditor JS & CSS assets with Biome
+npm --prefix tools/frontend run lint
 ```
 
 ---

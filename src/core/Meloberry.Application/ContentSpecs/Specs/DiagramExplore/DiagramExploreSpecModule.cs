@@ -1,9 +1,11 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.DiagramExplore;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.DiagramExplore;
 
@@ -142,5 +144,66 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
         }
         sb.Append(":::");
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "caption", "alt", "imagePath", "hotspots", "ref"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public async Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var current) || current is null)
+            return ArticleErrors.InvalidDiagramExplorePayload("Existing diagram-explore block has corrupted payload JSON.");
+
+        var imagePath = !string.IsNullOrWhiteSpace(current.ImagePath) ? current.ImagePath : (block.ImagePath ?? string.Empty);
+        var title = current.Title ?? block.CalloutTitle;
+        var caption = current.Caption ?? block.Caption;
+        var alt = block.Alt;
+        var hotspots = current.Hotspots ?? [];
+        bool updateTitle = false, updateCaption = false, updateAlt = false;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) { title = tVal; updateTitle = true; }
+        else if (tErr is not null) return tErr;
+        if (SpecPatchHelpers.TryReadNullableString(patch, "caption", out var cVal, out var cErr)) { caption = cVal; updateCaption = true; }
+        else if (cErr is not null) return cErr;
+        if (SpecPatchHelpers.TryReadNullableString(patch, "alt", out var aVal, out var aErr)) { alt = aVal; updateAlt = true; }
+        else if (aErr is not null) return aErr;
+
+        if (SpecPatchHelpers.TryGetProp(patch, "imagePath", out var imgN))
+        {
+            var imgRes = await context.CopyPatchedImageAsync(imgN, "imagePath", allowNull: false, "'imagePath' must be a non-empty string.", ct);
+            if (!imgRes.IsSuccess) return imgRes.Error!;
+            imagePath = imgRes.Value ?? imagePath;
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "hotspots", out var hsN))
+        {
+            if (hsN is not JsonArray hArr || hArr.Count == 0)
+                return new Error("Patch.InvalidValue", "'hotspots' must be a non-empty array.", ErrorType.Validation, Path: "hotspots");
+            var parsed = new List<DiagramHotspot>(hArr.Count);
+            for (int i = 0; i < hArr.Count; i++)
+            {
+                if (hArr[i] is not JsonObject ho)
+                    return new Error("Patch.InvalidValue", $"Hotspot at index {i} must specify 'label' and 'note' strings.", ErrorType.Validation, Path: "hotspots");
+
+                if (!SpecPatchHelpers.TryReadRequiredString(ho, "label", out var labelStr, out _, trim: true) ||
+                    !SpecPatchHelpers.TryReadRequiredString(ho, "note", out var noteStr, out _, trim: true))
+                    return new Error("Patch.InvalidValue", $"Hotspot at index {i} must specify non-empty 'label' and 'note' strings.", ErrorType.Validation, Path: "hotspots");
+
+                var rectRes = SpecPatchHelpers.ReadNormalizedRect(ho, $"hotspots[{i}]");
+                if (!rectRes.IsSuccess) return rectRes.Error!;
+
+                var candidate = new DiagramHotspot(i, labelStr, noteStr, rectRes.Value.X, rectRes.Value.Y, rectRes.Value.W, rectRes.Value.H);
+                if (!Phase3PayloadRules.HasValidHotspotBounds(candidate))
+                    return new Error("Patch.InvalidValue", $"Hotspot at index {i} bounds are out of [0..1] range.", ErrorType.Validation, Path: "hotspots");
+                parsed.Add(candidate);
+            }
+            hotspots = parsed;
+        }
+
+        var canonical = Phase1PayloadCodec.Serialize(new DiagramExplorePayload(imagePath, title, caption, hotspots));
+        return block.UpdateDiagramExplorePayload(imagePath, canonical, title, updateTitle, caption, updateCaption, alt, updateAlt);
     }
 }

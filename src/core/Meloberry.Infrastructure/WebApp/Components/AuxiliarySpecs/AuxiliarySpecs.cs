@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Infrastructure.WebApp;
 using Meloberry.Infrastructure.WebApp.Components;
 
@@ -7,7 +8,7 @@ internal static class AuxiliarySpecsCatalog
 {
     private static string BuildCreateZoomableImageNodeJs(string magnifierIconSvgLiteral) =>
         WebAppRuntimeAssetLoader.Load("auxiliary", "create-zoomable-image-node.js")
-            .Replace("__MAGNIFIER_ICON_SVG__", magnifierIconSvgLiteral, StringComparison.Ordinal);
+            .Replace("__MAGNIFIER_ICON_SVG_JSON__", JsonSerializer.Serialize(magnifierIconSvgLiteral), StringComparison.Ordinal);
 
     internal static readonly string EditorMediaZoomJs = BuildCreateZoomableImageNodeJs(
         @"<svg class=""mby-zoom-icon"" viewBox=""0 0 24 24"" fill=""none"" stroke=""#ffffff"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><circle cx=""11"" cy=""11"" r=""7""/><line x1=""21"" y1=""21"" x2=""16.65"" y2=""16.65""/></svg>");
@@ -18,13 +19,13 @@ internal static class AuxiliarySpecsCatalog
     private static string BuildMediaZoomJs() =>
         WebAppRuntimeAssetLoader.Load("auxiliary", "media-zoom.js")
             .Replace(
-                "/*__CREATE_ZOOMABLE_IMAGE_NODE_JS__*/",
-                BuildCreateZoomableImageNodeJs(@"<svg class=""mby-zoom-icon"" viewBox=""0 0 24 24"" fill=""none"" stroke=""#ffffff"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><use href=""#mby-ico-zoom""/></svg>"),
+                "/*!__CREATE_ZOOMABLE_IMAGE_NODE_JS__*/",
+                BuildCreateZoomableImageNodeJs(@"<svg class=""mby-zoom-icon"" viewBox=""0 0 24 24"" fill=""none"" stroke=""#ffffff"" stroke-width=""2.2"" stroke-linecap=""round"" stroke-linejoin=""round"" aria-hidden=""true""><use href=""#mby-ico-zoom""/></svg>") + "\n",
                 StringComparison.Ordinal);
 
     private static string BuildGradedCoreJs() =>
         WebAppRuntimeAssetLoader.Load("auxiliary", "graded-core.js")
-            .Replace("/*__EDITOR_GRADED_FEEDBACK_JS__*/", EditorGradedFeedbackJs, StringComparison.Ordinal);
+            .Replace("/*!__EDITOR_GRADED_FEEDBACK_JS__*/", EditorGradedFeedbackJs + "\n", StringComparison.Ordinal);
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [

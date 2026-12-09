@@ -4,6 +4,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Case;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Case;
 
@@ -139,5 +140,52 @@ public sealed class CaseSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, cs?.Explanation, question.LayoutOverrides, ":::");
         sb.Append(":::");
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "stem", "imagePath", "caption", "questions", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public async Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var current) || current is null)
+            return new Error("Patch.InvalidValue", "Existing case question has corrupted payload JSON.", ErrorType.Validation);
+
+        var title = current.Title;
+        var stem = current.Stem;
+        var imagePath = current.ImagePath;
+        var caption = current.Caption;
+        var questions = current.Questions ?? [];
+        var explanation = current.Explanation;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) title = tVal;
+        else if (tErr is not null) return tErr;
+        if (SpecPatchHelpers.TryReadRequiredString(patch, "stem", out var stemVal, out var stemErr)) stem = stemVal;
+        else if (stemErr is not null) return stemErr;
+        if (SpecPatchHelpers.TryReadNullableString(patch, "caption", out var capVal, out var capErr)) caption = capVal;
+        else if (capErr is not null) return capErr;
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return expErr;
+        if (SpecPatchHelpers.TryGetProp(patch, "imagePath", out var imgN))
+        {
+            var imgRes = await context.CopyPatchedImageAsync(imgN, "imagePath", allowNull: true, "'imagePath' must be a string or null.", ct, treatWhitespaceAsNull: false);
+            if (!imgRes.IsSuccess) return imgRes.Error!;
+            imagePath = imgRes.Value;
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "questions", out var qN))
+        {
+            if (qN is not JsonArray qArr || qArr.Count < 2)
+                return new Error("Patch.InvalidValue", "'questions' must be an array containing at least 2 valid sub-questions.", ErrorType.Validation, Path: "questions");
+
+            var matRes = await context.MaterializeCaseSubQuestionsAsync(pq.Id, pq.ContainerId, stem, qArr, ct);
+            if (!matRes.IsSuccess) return matRes.Error!;
+            questions = matRes.Value;
+        }
+
+        return pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new CaseGroupPayload(title, stem, imagePath, caption, questions, explanation)));
     }
 }

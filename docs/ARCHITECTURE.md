@@ -39,14 +39,18 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 
 ## 3. 19-Spec Plugin Registry
 
-Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`; 12 question: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`, `case`) are registered in two registries:
+Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`; 12 question: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`, `case`) are modularized across four registries:
 
 * **Domain (`DomainContentSpecRegistry` / `IContentSpecDescriptor`)**: Canonical spec identity, payload rules, asset collection (`WorkspaceAssetCollector`), Markdown text enumeration, and `.mbypkg` payload validation.
-* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), JSON spec projection (`WorkspaceSpecProjector`), and Markdown round-trip projection (`WorkspaceMarkdownProjector`).
-* **Queued for Phase 10 Strangler Migration (3 remaining monolithic switches)**:
-  1. `Application/Workspaces/PatchEntityUseCase.cs`
-  2. `Infrastructure/WebApp/SlidingWebAppGenerator.cs`
-  3. `Infrastructure/ContentSpecs/MarkdownSpecParser.cs`
+* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), JSON spec projection (`WorkspaceSpecProjector`), Markdown round-trip projection (`WorkspaceMarkdownProjector`), and entity patching (`PatchEntityHandler` via `SpecPatchContext`).
+* **Infrastructure WebApp (`WebSpecRendererRegistry` / `IWebSpecRenderer`)**: Slide/block HTML model rendering (`SlidingWebAppGenerator`, `DraftCanvasPageBuilder`) and `WebAppFeatureSet` tree-shaking contributions.
+* **Infrastructure Markdown (`MarkdownDirectiveParserRegistry` / `IMarkdownDirectiveParser`)**: Fenced `:::` / `::::` directive parsing (`MarkdownSpecParser` + `MarkdownDirectiveFrame`).
+
+### Adding a 20th Spec Checklist
+1. **Domain**: Add `Domain/ContentSpecs/Specs/<Name>/` payload record + `IContentSpecDescriptor` and register in `DomainContentSpecRegistry.Default` (plus `ArticleBlockKind` or `QuestionType` enum).
+2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, JSON/Markdown projection, patch fields + `PatchBlockAsync`/`PatchQuestionAsync`) and register in `ContentSpecRegistry.Default`.
+3. **Infrastructure**: Add `IMarkdownDirectiveParser` in `Infrastructure/ContentSpecs/Directives/` (register in `MarkdownDirectiveParserRegistry.Default`), `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
+4. **Layouts & Tests**: Add bounds profile in `LayoutBoundsCatalog` and cover round-trip + CDP in `KitchenSinkGoldenIntegrationTests`.
 
 ---
 
@@ -78,7 +82,8 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 ## 6. WebApp Assets, Tree-Shaking & Local Preview Host
 
 * **Embedded Assets (`Meloberry.Infrastructure.csproj`):** 56 modular runtime JS/CSS files under `WebApp/RuntimeAssets/{core,auxiliary,blocks,questions}/` (loaded via `WebAppRuntimeAssetLoader`), `Layouts/Assets/LayoutEditor/editor.{html,css,js}`, `ContentSpecs/Assets/SpecIcons/*.svg`, `Analytics/Assets/cdp-verify.js`, and KaTeX (`WebApp/Assets/katex/`). Embedded `<LogicalName>` values are contract-stable.
-* **Tree-Shaking:** `SlidingWebAppGenerator` inspects `WebAppFeatureSet` to emit only CSS/JS modules used by active specs, and omits KaTeX when math delimiters (`$...$` / `$$...$$`) are absent. `DraftCanvasPageBuilder` and `LayoutEditorPageBuilder` reuse these assets for 1:1 WYSIWYG parity.
+* **Opt-In Frontend Tooling (`tools/frontend/`):** Static JS/CSS linting via `Biome` (`npm --prefix tools/frontend run lint`) and Release-only build-time `esbuild` minification (`-c Release -p:MinifyWebAssets=true`, auto-enabled by `scripts/publish-all.ps1` in Release; preserves `/*!__TOKEN__*/` markers and exact `<LogicalName>` values). Debug builds and default Release builds require zero Node/npm dependencies.
+* **Tree-Shaking:** `SlidingWebAppGenerator` inspects `WebAppFeatureSet` (via `WebSpecRendererRegistry`) to emit only CSS/JS modules used by active specs, and omits KaTeX when math delimiters (`$...$` / `$$...$$`) are absent. `DraftCanvasPageBuilder` and `LayoutEditorPageBuilder` reuse these assets for 1:1 WYSIWYG parity.
 * **Bounded Concurrent Static Serving (`HttpLocalWebHost`):** Serves read-only `GET`/`HEAD` preview assets concurrently behind a `SemaphoreSlim` concurrency gate (`maxConcurrentStaticRequests = 16`) with tracked in-flight drain on shutdown, while serializing mutating `POST` endpoints (`/api/analysis` and CSRF-protected 64 KB-bounded layout editor APIs).
 
 ---

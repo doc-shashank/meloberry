@@ -96,7 +96,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("id=\"edPopover\"", editorHtml);
         Assert.Contains("data-edit-zone", editorHtml);
         foreach (var targetId in LayoutBoundsCatalog.AllSpecTargets)
-            Assert.Contains($"id: '{targetId}'", editorHtml);
+            Assert.Matches($@"\bid\s*:\s*['""]{System.Text.RegularExpressions.Regex.Escape(targetId)}['""]", editorHtml);
 
         var bridgeHtml = sp.GetRequiredService<ILayoutEditorPageBuilder>().BuildHtml("relabel", infraMeta, null, LayoutEditorTransportMode.HostBridge);
         Assert.DoesNotContain("<span class=\"ed-title\">Meloberry Layout Editor</span>", bridgeHtml);
@@ -786,7 +786,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(built.IsSuccess && built.Value.Verify?.Passed == true);
 
         var quizBundleJs = await File.ReadAllTextAsync(Path.Combine(webOut, "components", "auxiliary", "quiz-bundle.js"));
-        Assert.Contains("const answered = Boolean(", quizBundleJs);
+        Assert.Matches(@"(?:Boolean|!!)\s*\(", quizBundleJs);
+        Assert.Matches(@"classList\.toggle\(\s*['""]answered['""]\s*,", quizBundleJs);
     }
 
     [Fact]
@@ -840,7 +841,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("\"hotspotPinSizePx\":\"34\"", appJs);
         Assert.Contains("\"revealStepGapPx\":\"22\"", appJs);
         Assert.Contains("\"linkCardMaxWidthPx\":\"640\"", appJs);
-        Assert.Contains("applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind))", appJs);
+        Assert.Matches(@"applySlideLayoutVars\(\s*\w+\s*,\s*resolveSlideLayout\(\s*\w+\s*,\s*['""]article['""]\s*,\s*\w+\.kind\s*\)\s*\)", appJs);
 
         var pkgPath = Path.Combine(_fx.TempRoot, "spec_layouts.mbypkg");
         var expRes = await exportPkg.HandleAsync(new ExportPackageCommand(ws.Value.TargetId, pkgPath, "desktop", IncludeLayout: true));

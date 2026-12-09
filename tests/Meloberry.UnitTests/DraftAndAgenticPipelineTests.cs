@@ -1805,7 +1805,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.True(built.IsSuccess, built.Error?.Description);
         var css = await File.ReadAllTextAsync(Path.Combine(outWeb, "styles.css"));
         var js = await File.ReadAllTextAsync(Path.Combine(outWeb, "app.js"));
-        Assert.Contains(":root{", css);
+        Assert.Matches(@":root\s*\{", css);
         Assert.Contains("#fdf6f9", css);
         Assert.Contains("light", css);
         Assert.Contains("dark", css);
