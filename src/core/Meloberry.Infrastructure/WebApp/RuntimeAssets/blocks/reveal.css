@@ -1,0 +1,11 @@
+.mby-reveal-block { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg); }
+.mby-reveal-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mby-reveal-title { font-size: var(--reveal-title-size, 15px); font-weight: 800; color: var(--reveal-title-color, var(--text)); }
+.mby-reveal-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mby-reveal-steps { display: flex; flex-direction: column; gap: var(--reveal-step-gap, 8px); }
+.mby-reveal-step { border-radius: var(--reveal-step-radius, 12px); border: 1px solid var(--border); background: var(--surface); padding: var(--reveal-step-padding, 12px); transition: border-color 140ms ease, opacity 140ms ease; }
+.mby-reveal-step.is-locked { opacity: var(--reveal-locked-opacity, 0.55); border-style: dashed; }
+.mby-reveal-step.is-next { opacity: 1; border-color: var(--reveal-next-accent, var(--select)); background: var(--select-soft); }
+.mby-reveal-step-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 700; font-size: 14px; color: var(--text); }
+.mby-reveal-step-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 14px; line-height: 1.55; }
+.mby-reveal-unlock-btn { margin-top: 6px; padding: 6px 12px; border-radius: var(--reveal-unlock-radius, 999px); border: 1.5px solid var(--reveal-unlock-color, var(--select)); background: var(--surface); color: var(--reveal-unlock-color, var(--select)); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }

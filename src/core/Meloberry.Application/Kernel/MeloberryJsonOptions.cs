@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Meloberry.Domain.Drafting.Scaffolding;
 
 namespace Meloberry.Application.Kernel;
 
@@ -17,14 +16,14 @@ public static class MeloberryJsonOptions
         AllowTrailingCommas = true,
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new BlueprintContainerKindJsonConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+        Converters = { new FallbackJsonStringEnumConverterFactory(JsonNamingPolicy.CamelCase) }
     };
 
     public static readonly JsonSerializerOptions CompactCamelCaseIgnoreNull = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new BlueprintContainerKindJsonConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+        Converters = { new FallbackJsonStringEnumConverterFactory(JsonNamingPolicy.CamelCase) }
     };
 
     public static readonly JsonSerializerOptions IndentedCamelCase = new()
@@ -32,4 +31,19 @@ public static class MeloberryJsonOptions
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true
     };
+
+    /// <summary>
+    /// Converts enums as camelCase strings unless the enum type declares its own
+    /// <see cref="JsonConverterAttribute"/> (e.g., legacy alias converters).
+    /// </summary>
+    private sealed class FallbackJsonStringEnumConverterFactory(JsonNamingPolicy namingPolicy) : JsonConverterFactory
+    {
+        private readonly JsonStringEnumConverter _inner = new(namingPolicy);
+
+        public override bool CanConvert(Type typeToConvert) =>
+            typeToConvert.IsEnum && !typeToConvert.IsDefined(typeof(JsonConverterAttribute), inherit: false);
+
+        public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
+            _inner.CreateConverter(typeToConvert, options);
+    }
 }

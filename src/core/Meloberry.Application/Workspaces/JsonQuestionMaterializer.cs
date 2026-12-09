@@ -1,3 +1,4 @@
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Domain.ContentSpecs;
@@ -5,7 +6,7 @@ using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Application.ContentSpecs;
+namespace Meloberry.Application.Workspaces;
 
 internal static class JsonQuestionMaterializer
 {

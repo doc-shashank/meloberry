@@ -181,7 +181,7 @@ public sealed class LocalPreviewHost(
         return ExitCodes.Success;
     }
 
-    private static void WriteCapturedAnalysis(IConsole console, SavedAnalysisFiles files, bool jsonOutput)
+    private static void WriteCapturedAnalysis(IConsole console, CapturedAnalysisResult files, bool jsonOutput)
     {
         if (jsonOutput)
         {
@@ -195,7 +195,7 @@ public sealed class LocalPreviewHost(
         }
 
         console.Out.WriteLine();
-        console.Out.WriteLine(files.Report.ToMarkdownReport());
+        console.Out.WriteLine(files.MarkdownReport);
         console.Out.WriteLine();
         console.Out.WriteLine($"Saved JSON:     {files.JsonPath}");
         console.Out.WriteLine($"Saved Markdown: {files.MarkdownPath}");

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
@@ -10,6 +11,7 @@ namespace Meloberry.Gui.Bridge.Controllers;
 
 public sealed class WorkspaceRpcController(
     ListWorkspacesHandler listWorkspacesHandler,
+    DiscoverWebAppsHandler discoverWebAppsHandler,
     DiscoverWorkspacePdfsHandler discoverWorkspacePdfsHandler,
     AddAssetHandler addAssetHandler,
     GetSchemaHandler getSchemaHandler,
@@ -46,7 +48,7 @@ public sealed class WorkspaceRpcController(
             case "workspace.discoverwebapps":
             {
                 var dir = RpcParams.GetString(parameters, "directory");
-                return RpcParams.Box(await listWorkspacesHandler.DiscoverWebAppsAsync(dir, cancellationToken));
+                return RpcParams.Box(await discoverWebAppsHandler.DiscoverWebAppsAsync(dir, cancellationToken));
             }
 
             case "workspace.discoverpdfs":

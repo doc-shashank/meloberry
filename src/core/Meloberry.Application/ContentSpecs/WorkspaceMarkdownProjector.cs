@@ -1,8 +1,9 @@
 using System.Globalization;
 using System.Text;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs;
 
@@ -19,7 +20,7 @@ public static class WorkspaceMarkdownProjector
 
         foreach (var comp in session.Components)
         {
-            var slug = ScaffoldGenerator.Slugify(comp.RefKey ?? comp.Title ?? string.Empty, comp.Kind == ComponentKind.Article ? $"article_{comp.Index}" : $"quiz_{comp.Index}");
+            var slug = RefKeyValidator.Slugify(comp.RefKey ?? comp.Title ?? string.Empty, comp.Kind == ComponentKind.Article ? $"article_{comp.Index}" : $"quiz_{comp.Index}");
             var fileName = $"{comp.Index:D2}_{slug}.md";
             order.Add(fileName);
             files[fileName] = ProjectComponentToMarkdown(comp);
@@ -45,7 +46,7 @@ public static class WorkspaceMarkdownProjector
 
     public static Dictionary<string, string> ProjectQuizToFiles(Quiz quiz)
     {
-        var slug = ScaffoldGenerator.Slugify(quiz.Name, "quiz");
+        var slug = RefKeyValidator.Slugify(quiz.Name, "quiz");
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             [$"{slug}.md"] = ProjectQuizToMarkdown(quiz, isStandalone: true, layoutOverrides: null, refKey: null)

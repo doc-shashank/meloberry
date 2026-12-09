@@ -111,6 +111,18 @@ public static class PathConfinement
                normalized.StartsWith("..\\", StringComparison.Ordinal);
     }
 
+    public static string? NormalizeRelativeAssetPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return null;
+
+        var normalized = rawPath.Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+            normalized = normalized[2..];
+
+        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
+    }
+
     private static bool EscapesRootBySegments(string relativePath, int initialDepth = 0)
     {
         int depth = initialDepth;

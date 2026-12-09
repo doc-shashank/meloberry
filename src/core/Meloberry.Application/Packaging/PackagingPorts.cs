@@ -1,15 +1,27 @@
-using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.Packaging;
 
+public sealed record ImportedWorkspaceInfo(
+    string Id,
+    string Kind,
+    string SubType,
+    string StorageDirectory,
+    int ItemCount);
+
 public sealed record PackageImportResult(
-    WorkspaceListItem Workspace,
+    ImportedWorkspaceInfo Workspace,
     string TargetPlatform = "desktop",
     bool IncludedLayout = false,
     IReadOnlyDictionary<string, LayoutProfile>? ImportedLayouts = null);
+
+public interface IPackageWorkspaceStore
+{
+    Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default);
+    Task CreateQuizAsync(Quiz quiz, CancellationToken cancellationToken = default);
+}
 
 public interface IPackageExporter
 {

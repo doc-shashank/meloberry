@@ -1,0 +1,15 @@
+.mby-diagram-wrap { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg); }
+.mby-diagram-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mby-diagram-title { font-size: var(--diagram-title-size, 15px); font-weight: 800; color: var(--diagram-title-color, var(--text)); }
+.mby-diagram-stage { position: relative; display: block; width: fit-content; max-width: 100%; margin: 0 auto; border-radius: var(--image-radius, 12px); overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
+.mby-diagram-img { display: block; max-width: 100%; max-height: var(--image-max-height, 360px); width: auto; height: auto; }
+.mby-diagram-hotspot { position: absolute; box-sizing: border-box; min-width: var(--hotspot-pin-size, 26px); min-height: var(--hotspot-pin-size, 26px); border-radius: var(--hotspot-radius, 8px); border: 2px solid var(--hotspot-color, var(--select)); background: color-mix(in srgb, var(--hotspot-color, var(--select)) 16%, transparent); color: var(--text); cursor: pointer; padding: 0; transition: transform 140ms ease, background 140ms ease, box-shadow 140ms ease; }
+.mby-diagram-hotspot:hover, .mby-diagram-hotspot.active { background: color-mix(in srgb, var(--hotspot-color, var(--select)) 28%, transparent); box-shadow: 0 0 0 3px var(--select-soft); transform: scale(1.02); }
+.mby-diagram-pin { position: absolute; top: 3px; left: 3px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--hotspot-color, var(--select)); color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+.mby-diagram-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mby-diagram-card { padding: var(--diagram-card-padding, 14px); border-radius: 12px; border: 1.5px solid var(--diagram-card-border, var(--select)); background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.mby-diagram-card-title { font-size: 14px; font-weight: 800; color: var(--diagram-card-title-color, var(--select)); }
+.mby-diagram-card-body { font-size: 0.96em; line-height: 1.55; color: var(--text); }
+.mby-diagram-card-body p:first-child { margin-top: 0; }
+.mby-diagram-card-body p:last-child { margin-bottom: 0; }
+.mby-diagram-all-list { display: flex; flex-direction: column; gap: 8px; }

@@ -1,6 +1,6 @@
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
-using Meloberry.Application.Orchestration;
+using Meloberry.Domain.AgentBridge;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.AgentBridge;
@@ -113,7 +113,7 @@ public sealed class ReadWorkspaceAgentsContractHandler(
                 Format: "agents-md",
                 CliPrefix: cliPrefix,
                 WorkspacePath: wsDir,
-                ExtraSections: [ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(cliPrefix, containerWire, melomgInstalled, melomgRuntimeReady)],
+                ExtraSections: [AgentsMdRenderer.BuildLiveCliWorkflowSection(cliPrefix, containerWire, melomgInstalled, melomgRuntimeReady)],
                 IncludeMelomgGuidance: melomgInstalled,
                 MelomgRuntimeReady: melomgRuntimeReady),
             cancellationToken);

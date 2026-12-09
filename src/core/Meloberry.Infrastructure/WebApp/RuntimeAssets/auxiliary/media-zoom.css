@@ -1,0 +1,16 @@
+.mby-media-wrap { position: relative; display: inline-flex; justify-content: center; align-self: var(--media-align, flex-start); width: fit-content; max-width: 100%; border-radius: var(--image-radius, 12px); overflow: hidden; cursor: zoom-in; background: rgba(0, 0, 0, 0.02); }
+.mby-media-wrap.is-static { cursor: default; }
+.mby-media-img { max-width: 100%; max-height: var(--image-max-height, 360px); border-radius: var(--image-radius, 12px); object-fit: contain; display: block; }
+.mby-zoom-hint { position: absolute; right: 10px; bottom: 10px; width: 30px; height: 30px; border-radius: 50%; background: rgba(0, 0, 0, 0.62); color: #ffffff; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.mby-zoom-icon { width: 16px; height: 16px; display: block; stroke: #ffffff; }
+.mby-figure { margin: 4px 0; padding: var(--figure-padding, 10px); border: 1px solid var(--border); border-radius: var(--figure-radius, 14px); background: var(--figure-bg, var(--bg)); display: flex; flex-direction: column; align-items: var(--media-align, flex-start); gap: 10px; break-inside: avoid; page-break-inside: avoid; }
+.mby-figcaption { width: 100%; font-size: var(--figcaption-size, 14px); line-height: 1.5; color: var(--figcaption-color, var(--muted)); text-align: var(--content-align, left); padding: 0 6px 2px; }
+.mby-figcaption p { margin: 0.15em 0; }
+.mby-zoom-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.94); display: flex; flex-direction: column; z-index: 60; }
+.mby-zoom-topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; z-index: 2; }
+.mby-zoom-pill { padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #ffffff; font-size: 13px; font-weight: 600; }
+.mby-zoom-actions { display: flex; gap: 8px; }
+.mby-zoom-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.12); color: #ffffff; font-weight: 700; cursor: pointer; }
+.mby-zoom-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: grab; }
+.mby-zoom-stage:active { cursor: grabbing; }
+.mby-zoom-img { max-width: 90vw; max-height: 82vh; object-fit: contain; user-select: none; transform-origin: center center; }

@@ -1,31 +1,34 @@
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
-using Meloberry.Infrastructure.Drafting;
-using Meloberry.Infrastructure.WebApp;
 
 namespace Meloberry.Infrastructure.ContentSpecs;
+
+internal sealed record SpecMaterializationIssue(
+    string ComponentId,
+    string SpecId,
+    string ErrorCode,
+    string Message,
+    string? Hint = null);
 
 /// <summary>
 /// Shared in-memory materializer that turns parsed <see cref="DeclarativeApplySpec"/> fragments
 /// (including <c>.masks.json</c> sidecars and nested <c>case</c> sub-questions) into domain
-/// entities for both <see cref="DraftContentValidator"/> and <see cref="Web.DraftCanvasPageBuilder"/>.
+/// entities for both draft validation and live canvas rendering.
 /// </summary>
 internal static class DraftSpecMaterializer
 {
     public static async Task CollectInMemoryEntitiesAsync(
-        BlueprintComponent comp,
-        BlueprintSpecInstance spec,
+        string componentId,
+        string specId,
         DeclarativeApplySpec parsed,
         string fullWs,
         List<ArticleBlock> articleBlocks,
         List<ArticleLinkCard> linkCards,
         List<Question> quizQuestions,
         Dictionary<string, (string CompId, string SpecId)>? targetLookup,
-        List<DraftSpecValidationIssue> issues,
+        List<SpecMaterializationIssue> issues,
         CancellationToken cancellationToken)
     {
         var blocks = parsed.Blocks ?? parsed.Components?.FirstOrDefault()?.Blocks;
@@ -36,9 +39,9 @@ internal static class DraftSpecMaterializer
         {
             foreach (var l in links)
             {
-                var cardKey = $"{comp.Id}:link:{l.Id}";
+                var cardKey = $"{componentId}:link:{l.Id}";
                 if (targetLookup is not null)
-                    targetLookup[cardKey] = (comp.Id, spec.Id);
+                    targetLookup[cardKey] = (componentId, specId);
                 linkCards.Add(new ArticleLinkCard(l.Id, l.Title, l.Text, l.ImagePath));
             }
         }
@@ -47,31 +50,31 @@ internal static class DraftSpecMaterializer
         {
             foreach (var b in blocks)
             {
-                var entityId = $"{comp.Id}__{spec.Id}__b{articleBlocks.Count + 1}";
+                var entityId = $"{componentId}__{specId}__b{articleBlocks.Count + 1}";
                 if (targetLookup is not null)
-                    targetLookup[entityId] = (comp.Id, spec.Id);
+                    targetLookup[entityId] = (componentId, specId);
                 var bKind = (b.Kind ?? string.Empty).Trim().ToLowerInvariant();
 
                 if (bKind == "text")
                 {
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, comp.Id, articleBlocks.Count + 1, ArticleBlockKind.Text, b.Text, null, b.Ref));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Text, b.Text, null, b.Ref));
                 }
                 else if (bKind == "image")
                 {
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, comp.Id, articleBlocks.Count + 1, ArticleBlockKind.Image, null, b.ImagePath, b.Ref, b.Caption, b.Alt));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Image, null, b.ImagePath, b.Ref, b.Caption, b.Alt));
                 }
                 else if (bKind == "callout")
                 {
                     ArticleBlock.TryParseCalloutTone(b.Tone, out var tone);
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, comp.Id, articleBlocks.Count + 1, ArticleBlockKind.Callout, b.Text, null, b.Ref, calloutTone: tone, calloutTitle: b.Title));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Callout, b.Text, null, b.Ref, calloutTone: tone, calloutTitle: b.Title));
                 }
                 else if (bKind == "table")
                 {
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, comp.Id, articleBlocks.Count + 1, ArticleBlockKind.Table, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Table, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
                 }
                 else if (bKind == "reveal")
                 {
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, comp.Id, articleBlocks.Count + 1, ArticleBlockKind.Reveal, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Reveal, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
                 }
                 else if (bKind is "diagram-explore" or "diagramexplore")
                 {
@@ -84,7 +87,7 @@ internal static class DraftSpecMaterializer
                         {
                             if (!PathConfinement.TryResolveInside(fullWs, parsedDiag.SourceMasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
                             {
-                                issues.Add(new DraftSpecValidationIssue(comp.Id, spec.Id, "Draft.AssetNotFound",
+                                issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
                                     $"Referenced masks sidecar '{parsedDiag.SourceMasksPath}' was not found.",
                                     "Extract or copy the .masks.json file into ./assets/."));
                                 continue;
@@ -93,7 +96,7 @@ internal static class DraftSpecMaterializer
                             var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar);
                             if (!boxesRes.IsSuccess)
                             {
-                                issues.Add(new DraftSpecValidationIssue(comp.Id, spec.Id, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
+                                issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
                                 continue;
                             }
                             var annotations = (parsedDiag.Hotspots ?? [])
@@ -103,14 +106,14 @@ internal static class DraftSpecMaterializer
                             var resolved = Phase3PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
                             if (!resolved.IsSuccess)
                             {
-                                issues.Add(new DraftSpecValidationIssue(comp.Id, spec.Id, resolved.Error!.Code, resolved.Error!.Description, resolved.Error!.Hint));
+                                issues.Add(new SpecMaterializationIssue(componentId, specId, resolved.Error!.Code, resolved.Error!.Description, resolved.Error!.Hint));
                                 continue;
                             }
                             payloadJson = Phase1PayloadCodec.Serialize(parsedDiag with { ImagePath = imgPath ?? string.Empty, Hotspots = resolved.Value, SourceMasksPath = null });
                         }
                     }
 
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, comp.Id, articleBlocks.Count + 1, ArticleBlockKind.DiagramExplore, null, imgPath, b.Ref, b.Caption, b.Alt, calloutTitle: b.Title, payloadJson: payloadJson));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.DiagramExplore, null, imgPath, b.Ref, b.Caption, b.Alt, calloutTitle: b.Title, payloadJson: payloadJson));
                 }
             }
         }
@@ -119,9 +122,9 @@ internal static class DraftSpecMaterializer
         {
             foreach (var q in questions)
             {
-                var entityId = $"{comp.Id}__{spec.Id}__q{quizQuestions.Count + 1}";
+                var entityId = $"{componentId}__{specId}__q{quizQuestions.Count + 1}";
                 if (targetLookup is not null)
-                    targetLookup[entityId] = (comp.Id, spec.Id);
+                    targetLookup[entityId] = (componentId, specId);
                 var qTypeNorm = (q.Type ?? string.Empty).Trim().ToLowerInvariant();
 
                 if (qTypeNorm == "mcq")
@@ -131,7 +134,7 @@ internal static class DraftSpecMaterializer
                         .ToList();
                     int maxOpts = q.MaxOptions ?? Math.Max(4, opts.Count > 0 ? opts.Max(o => o.Index) : 4);
                     quizQuestions.Add(McqQuestion.Rehydrate(
-                        entityId, comp.Id, quizQuestions.Count + 1,
+                        entityId, componentId, quizQuestions.Count + 1,
                         q.Text ?? string.Empty, maxOpts, q.IsMultiCorrect, opts,
                         q.LayoutOverrides, q.ImagePath, q.Explanation, q.Ref));
                 }
@@ -141,7 +144,7 @@ internal static class DraftSpecMaterializer
                     FlashcardSide.TryParsePosition(q.Back?.TextPosition, out var backPos);
                     var front = FlashcardSide.Rehydrate(q.Front?.Text, q.Front?.ImagePath, frontPos);
                     var back = FlashcardSide.Rehydrate(q.Back?.Text, q.Back?.ImagePath, backPos);
-                    quizQuestions.Add(FlashcardQuestion.Rehydrate(entityId, comp.Id, quizQuestions.Count + 1, front, back, q.LayoutOverrides, q.Ref));
+                    quizQuestions.Add(FlashcardQuestion.Rehydrate(entityId, componentId, quizQuestions.Count + 1, front, back, q.LayoutOverrides, q.Ref));
                 }
                 else if (Quiz.TryParseQuestionType(qTypeNorm, out var qType))
                 {
@@ -153,7 +156,7 @@ internal static class DraftSpecMaterializer
                     {
                         if (!PathConfinement.TryResolveInside(fullWs, parsedRel.SourceMasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
                         {
-                            issues.Add(new DraftSpecValidationIssue(comp.Id, spec.Id, "Draft.AssetNotFound",
+                            issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
                                 $"Referenced masks sidecar '{parsedRel.SourceMasksPath}' was not found.",
                                 "Extract or copy the .masks.json file into ./assets/."));
                             continue;
@@ -162,12 +165,12 @@ internal static class DraftSpecMaterializer
                         var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar, parsedRel.IncludeLabels);
                         if (!boxesRes.IsSuccess)
                         {
-                            issues.Add(new DraftSpecValidationIssue(comp.Id, spec.Id, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
+                            issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
                             continue;
                         }
                         if (parsedRel.IncludeLabels is { Count: > 0 } && boxesRes.Value.Count == 0)
                         {
-                            issues.Add(new DraftSpecValidationIssue(comp.Id, spec.Id, "Relabel.IncludeMatchedNoBoxes",
+                            issues.Add(new SpecMaterializationIssue(componentId, specId, "Relabel.IncludeMatchedNoBoxes",
                                 $"Relabel 'include' filter matched 0 boxes in sidecar '{parsedRel.SourceMasksPath}'."));
                             continue;
                         }
@@ -222,7 +225,7 @@ internal static class DraftSpecMaterializer
                         }
                     }
 
-                    quizQuestions.Add(PayloadQuestion.Rehydrate(entityId, comp.Id, quizQuestions.Count + 1, qType, payloadJson, q.LayoutOverrides, q.Ref));
+                    quizQuestions.Add(PayloadQuestion.Rehydrate(entityId, componentId, quizQuestions.Count + 1, qType, payloadJson, q.LayoutOverrides, q.Ref));
                 }
             }
         }

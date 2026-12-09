@@ -1,0 +1,5 @@
+.mby-no-error-btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--bg); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, color 140ms ease; }
+.mby-no-error-btn:hover { border-color: var(--select); }
+.mby-no-error-btn.selected { border-color: var(--select); background: var(--select-soft); color: var(--select); }
+.mby-no-error-btn.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.14); color: var(--ok); }
+.mby-no-error-btn.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.14); color: var(--bad); }

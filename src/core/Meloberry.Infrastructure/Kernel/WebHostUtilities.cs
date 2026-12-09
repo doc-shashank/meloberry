@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Infrastructure.WebApp;
+namespace Meloberry.Infrastructure.Kernel;
 
 public static class WebHostUtilities
 {

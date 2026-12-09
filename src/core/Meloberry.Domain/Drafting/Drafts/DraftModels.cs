@@ -103,7 +103,7 @@ public static class DraftErrors
         var oppositeLabel = oppositeKind.ToString().ToLowerInvariant();
 
         string hint;
-        if (ContentTopicCatalog.IsValidTopicForKind(oppositeKind, normalized))
+        if (WorkspaceDraft.IsValidTopicForKind(normalized, oppositeKind))
         {
             hint = $"Topic '{normalized}' is a {oppositeLabel}-only topic. Add it to a '{oppositeLabel}' component instead.";
         }

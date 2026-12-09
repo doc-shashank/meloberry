@@ -153,17 +153,20 @@ public sealed class DraftContentValidator(
                 if (assetMissing)
                     continue;
 
+                var matIssues = new List<SpecMaterializationIssue>();
                 await DraftSpecMaterializer.CollectInMemoryEntitiesAsync(
-                    comp,
-                    spec,
+                    comp.Id,
+                    spec.Id,
                     parseRes.Value,
                     fullWs,
                     articleBlocks,
                     linkCards,
                     quizQuestions,
                     targetLookup,
-                    issues,
+                    matIssues,
                     cancellationToken);
+                foreach (var mi in matIssues)
+                    issues.Add(new DraftSpecValidationIssue(mi.ComponentId, mi.SpecId, mi.ErrorCode, mi.Message, mi.Hint));
             }
 
             if (!hasAnyFilledSpec)

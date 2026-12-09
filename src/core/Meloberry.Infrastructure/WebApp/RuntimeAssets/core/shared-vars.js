@@ -1,0 +1,238 @@
+function mk(tag, cls, text, children) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = text;
+  if (children) children.forEach(c => { if (c) n.appendChild(c); });
+  return n;
+}
+function escapeHtml(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+const MBY_FONT_STACKS = {
+  system: '',
+  serif: "Georgia, Cambria, 'Times New Roman', serif",
+  editorial: "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif",
+  geometric: "'Trebuchet MS', 'Avenir Next', 'Segoe UI', sans-serif",
+  mono: "'Cascadia Code', 'Fira Code', ui-monospace, Consolas, monospace"
+};
+const MBY_SHADOW_PRESETS = {
+  none: 'none',
+  subtle: '0 4px 16px rgba(15, 10, 20, 0.08)',
+  elevated: '0 14px 36px rgba(15, 10, 20, 0.16)'
+};
+const MBY_MATCH_RATIOS = {
+  '1:1': 'minmax(0, 1fr) minmax(0, 1fr)',
+  '1:1.2': 'minmax(0, 1fr) minmax(0, 1.2fr)',
+  '1:1.5': 'minmax(0, 1fr) minmax(0, 1.5fr)'
+};
+function setColorCssVar(el, cssVar, val) {
+  if (!val || String(val).toLowerCase() === 'theme') el.style.removeProperty(cssVar);
+  else el.style.setProperty(cssVar, String(val));
+}
+function applySlideLayoutVars(el, l) {
+  if (!l) return;
+  const map = {
+    cardMaxWidthPx: ['--card-max-width', 'px'],
+    cardPaddingPx: ['--card-padding', 'px'],
+    cardBorderRadiusPx: ['--card-radius', 'px'],
+    cardBorderWidthPx: ['--card-border-width', 'px'],
+    typeTabFontSizePx: ['--type-tab-font-size', 'px'],
+    promptFontSizePx: ['--prompt-font-size', 'px'],
+    promptFontWeight: ['--prompt-font-weight', ''],
+    promptLineHeight: ['--prompt-line-height', ''],
+    bodyFontSizePx: ['--body-font-size', 'px'],
+    bodyLineHeight: ['--body-line-height', ''],
+    imageMaxHeightPx: ['--image-max-height', 'px'],
+    imageBorderRadiusPx: ['--image-radius', 'px'],
+    figurePaddingPx: ['--figure-padding', 'px'],
+    figureBorderRadiusPx: ['--figure-radius', 'px'],
+    figcaptionFontSizePx: ['--figcaption-size', 'px'],
+    actionBtnRadiusPx: ['--action-btn-radius', 'px'],
+    explanationFontSizePx: ['--explanation-size', 'px'],
+    contentAlign: ['--content-align', ''],
+    optionColumns: ['--option-columns', ''],
+    optionGapPx: ['--option-gap', 'px'],
+    optionPaddingPx: ['--option-padding', 'px'],
+    optionBorderRadiusPx: ['--option-radius', 'px'],
+    blockSpacingPx: ['--block-spacing', 'px'],
+    inlineCodeFontSizePct: ['--inline-code-size', '%'],
+    codeBlockFontSizePx: ['--code-block-size', 'px'],
+    codeBlockPaddingPx: ['--code-block-padding', 'px'],
+    codeBlockRadiusPx: ['--code-block-radius', 'px'],
+    blockquoteBorderWidthPx: ['--blockquote-border-w', 'px'],
+    calloutPaddingPx: ['--callout-padding', 'px'],
+    calloutBorderRadiusPx: ['--callout-radius', 'px'],
+    calloutAccentBarPx: ['--callout-accent-bar', 'px'],
+    calloutHeaderFontSizePx: ['--callout-header-size', 'px'],
+    calloutHeaderWeight: ['--callout-header-weight', ''],
+    calloutHeaderTransform: ['--callout-header-transform', ''],
+    tableTitleFontSizePx: ['--table-title-size', 'px'],
+    tableCellPaddingPx: ['--table-cell-padding', 'px'],
+    tableMaskBlurPx: ['--table-mask-blur', 'px'],
+    tableCaptionFontSizePx: ['--table-caption-size', 'px'],
+    diagramTitleFontSizePx: ['--diagram-title-size', 'px'],
+    hotspotPinSizePx: ['--hotspot-pin-size', 'px'],
+    hotspotBorderRadiusPx: ['--hotspot-radius', 'px'],
+    diagramCardPaddingPx: ['--diagram-card-padding', 'px'],
+    revealTitleFontSizePx: ['--reveal-title-size', 'px'],
+    revealStepGapPx: ['--reveal-step-gap', 'px'],
+    revealStepPaddingPx: ['--reveal-step-padding', 'px'],
+    revealStepRadiusPx: ['--reveal-step-radius', 'px'],
+    revealUnlockBtnRadiusPx: ['--reveal-unlock-radius', 'px'],
+    linkCardMaxWidthPx: ['--link-card-max-width', 'px'],
+    linkUnderlineStyle: ['--link-underline', ''],
+    linkCardPaddingPx: ['--link-card-padding', 'px'],
+    linkCardRadiusPx: ['--link-card-radius', 'px'],
+    linkTitleFontSizePx: ['--link-title-size', 'px'],
+    linkExcerptMaxHeightPx: ['--link-excerpt-max-h', 'px'],
+    arStackGapPx: ['--ar-stack-gap', 'px'],
+    arBoxPaddingPx: ['--ar-box-padding', 'px'],
+    arBoxRadiusPx: ['--ar-box-radius', 'px'],
+    flashcardMinHeightPx: ['--flashcard-min-height', 'px'],
+    rateBtnGapPx: ['--rate-btn-gap', 'px'],
+    rateBtnRadiusPx: ['--rate-btn-radius', 'px'],
+    blankInputMinWidthPx: ['--blank-input-min-width', 'px'],
+    blankInputMaxWidthPx: ['--blank-input-max-width', 'px'],
+    blankInputRadiusPx: ['--blank-input-radius', 'px'],
+    errorChipRadiusPx: ['--error-chip-radius', 'px'],
+    errorChipPaddingX: ['--error-chip-px', 'px'],
+    diffCellPaddingPx: ['--diff-cell-padding', 'px'],
+    diffCellRadiusPx: ['--diff-cell-radius', 'px'],
+    diffBankChipSizePx: ['--diff-bank-chip-size', 'px'],
+    diffBankChipRadiusPx: ['--diff-bank-chip-radius', 'px'],
+    diffBankGapPx: ['--diff-bank-gap', 'px'],
+    mechSlotGapPx: ['--mech-slot-gap', 'px'],
+    mechZonePaddingPx: ['--mech-zone-padding', 'px'],
+    mechSlotPaddingPx: ['--mech-slot-padding', 'px'],
+    mechSlotRadiusPx: ['--mech-slot-radius', 'px'],
+    mechChipFontSizePx: ['--mech-chip-size', 'px'],
+    mechChipRadiusPx: ['--mech-chip-radius', 'px'],
+    maskBoxRadiusPx: ['--mask-radius', 'px'],
+    maskBadgeSizePx: ['--mask-badge-size', 'px'],
+    maskBlurStrengthPx: ['--mask-blur', 'px'],
+    relabelChipRadiusPx: ['--relabel-chip-radius', 'px'],
+    bucketColumns: ['--bucket-columns', ''],
+    bucketGapPx: ['--bucket-gap', 'px'],
+    bucketMinHeightPx: ['--bucket-min-h', 'px'],
+    bucketRadiusPx: ['--bucket-radius', 'px'],
+    classifyChipRadiusPx: ['--classify-chip-radius', 'px'],
+    matchGapPx: ['--match-gap', 'px'],
+    matchCellRadiusPx: ['--match-cell-radius', 'px'],
+    matchSlotBorderStyle: ['--match-slot-border-style', ''],
+    matchChipRadiusPx: ['--match-chip-radius', 'px'],
+    numericInputWidthPx: ['--numeric-input-width', 'px'],
+    numericInputFontSizePx: ['--numeric-font-size', 'px'],
+    numericInputRadiusPx: ['--numeric-radius', 'px'],
+    numericInputAlign: ['--numeric-align', ''],
+    caseStemMaxHeightPx: ['--case-stem-max-height', 'px'],
+    caseSplitGapPx: ['--case-split-gap', 'px'],
+    caseStemPaddingPx: ['--case-stem-padding', 'px'],
+    caseStemRadiusPx: ['--case-stem-radius', 'px'],
+    caseTabRadiusPx: ['--case-tab-radius', 'px']
+  };
+  Object.entries(map).forEach(([k, [cssVar, unit]]) => { if (l[k] !== undefined && l[k] !== '') el.style.setProperty(cssVar, l[k] + unit); });
+
+  const colorMap = {
+    cardBgColor: '--card-bg',
+    cardBorderColor: '--card-border-color',
+    typeTabTextColor: '--type-tab-color',
+    typeTabBgColor: '--type-tab-bg',
+    promptTextColor: '--prompt-color',
+    bodyTextColor: '--body-color',
+    figureBgColor: '--figure-bg',
+    figcaptionColor: '--figcaption-color',
+    checkBtnBgColor: '--check-btn-bg',
+    explanationAccentColor: '--explanation-accent',
+    inlineCodeTextColor: '--inline-code-color',
+    inlineCodeBgColor: '--inline-code-bg',
+    codeBlockAccentColor: '--code-block-accent',
+    blockquoteAccentColor: '--blockquote-accent',
+    blockquoteBgColor: '--blockquote-bg',
+    calloutPearlColor: '--callout-pearl-custom',
+    calloutClinicalColor: '--callout-clinical-custom',
+    calloutWarningColor: '--callout-warning-custom',
+    tableTitleColor: '--table-title-color',
+    tableHeaderBgColor: '--table-header-bg',
+    tableHeaderTextColor: '--table-header-color',
+    tableHideableBgColor: '--table-hideable-bg-custom',
+    tableHideableTextColor: '--table-hideable-color-custom',
+    tableBorderColor: '--table-border-color',
+    tableCaptionColor: '--table-caption-color',
+    diagramTitleColor: '--diagram-title-color',
+    hotspotColor: '--hotspot-color',
+    diagramCardBorderColor: '--diagram-card-border',
+    diagramCardTitleColor: '--diagram-card-title-color',
+    revealTitleColor: '--reveal-title-color',
+    revealNextAccentColor: '--reveal-next-accent',
+    revealUnlockBtnColor: '--reveal-unlock-color',
+    linkTextColor: '--link-color',
+    linkCardBgColor: '--link-card-bg',
+    linkBadgeColor: '--link-badge-color',
+    optionSelectedColor: '--option-selected-color',
+    arLabelColor: '--ar-label-color',
+    sideLabelColor: '--side-label-color',
+    blankInputBgColor: '--blank-input-bg',
+    blankInputBorderColor: '--blank-input-border',
+    errorChipBorderColor: '--error-chip-border',
+    errorChipSelectedColor: '--error-chip-selected',
+    diffHeaderBgColor: '--diff-header-bg',
+    diffHeaderTextColor: '--diff-header-color',
+    mechBadgeBgColor: '--mech-badge-bg',
+    mechBadgeTextColor: '--mech-badge-color',
+    maskSolidColor: '--mask-solid-color',
+    bucketTitleColor: '--bucket-title-color',
+    bucketBgColor: '--bucket-bg',
+    classifyChipBgColor: '--classify-chip-bg',
+    matchLeftBgColor: '--match-left-bg',
+    numericUnitBgColor: '--numeric-unit-bg',
+    numericUnitTextColor: '--numeric-unit-color',
+    caseStemBgColor: '--case-stem-bg',
+    caseBadgeColor: '--case-badge-color',
+    caseTabActiveColor: '--case-tab-active-color'
+  };
+  Object.entries(colorMap).forEach(([k, cssVar]) => { if (k in l) setColorCssVar(el, cssVar, l[k]); });
+
+  if ('promptFontFamily' in l) {
+    const stack = MBY_FONT_STACKS[l.promptFontFamily] || '';
+    if (stack) el.style.setProperty('--prompt-font-family', stack); else el.style.removeProperty('--prompt-font-family');
+  }
+  if ('bodyFontFamily' in l) {
+    const stack = MBY_FONT_STACKS[l.bodyFontFamily] || '';
+    if (stack) el.style.setProperty('--body-font-family', stack); else el.style.removeProperty('--body-font-family');
+  }
+  if (l.cardShadow) el.style.setProperty('--card-shadow', MBY_SHADOW_PRESETS[l.cardShadow] || 'none');
+  if (l.matchColumnRatio) el.style.setProperty('--match-cols', MBY_MATCH_RATIOS[l.matchColumnRatio] || MBY_MATCH_RATIOS['1:1.2']);
+  if (l.revealLockedOpacityPct) el.style.setProperty('--reveal-locked-opacity', String(Math.max(0.1, Math.min(1, Number(l.revealLockedOpacityPct) / 100))));
+  if (l.showTypeTab !== undefined) el.dataset.showTypeTab = String(l.showTypeTab);
+  if (l.showSideLabel !== undefined) el.dataset.showSideLabel = String(l.showSideLabel);
+  if (l.tableZebraStriping !== undefined) el.dataset.zebra = String(l.tableZebraStriping);
+  if (l.caseLayoutMode) el.dataset.caseLayout = String(l.caseLayoutMode);
+  if (l.linkUnderlineStyle) el.dataset.linkUnderline = String(l.linkUnderlineStyle);
+  if (l.tableHeaderPaddingPx) el.style.setProperty('--table-header-padding', l.tableHeaderPaddingPx + 'px');
+  if ('calloutHeaderColor' in l) setColorCssVar(el, '--callout-header-color', l.calloutHeaderColor);
+  const effectiveMediaAlign = l.mediaAlign || l.contentAlign;
+  if (effectiveMediaAlign) {
+    const alignMap = { left: 'flex-start', center: 'center', right: 'flex-end' };
+    el.style.setProperty('--media-align', alignMap[effectiveMediaAlign] || 'center');
+  }
+}
+function applyLinkRootLayoutVars(l, targetEl) {
+  if (!l) return;
+  const root = targetEl || document.documentElement;
+  if (l.linkCardMaxWidthPx) root.style.setProperty('--link-card-max-width', l.linkCardMaxWidthPx + 'px');
+  if (l.linkCardPaddingPx) root.style.setProperty('--link-card-padding', l.linkCardPaddingPx + 'px');
+  if (l.linkCardRadiusPx) root.style.setProperty('--link-card-radius', l.linkCardRadiusPx + 'px');
+  if (l.linkTitleFontSizePx) root.style.setProperty('--link-title-size', l.linkTitleFontSizePx + 'px');
+  if (l.linkExcerptMaxHeightPx) root.style.setProperty('--link-excerpt-max-h', l.linkExcerptMaxHeightPx + 'px');
+  if (l.linkUnderlineStyle) { root.style.setProperty('--link-underline', l.linkUnderlineStyle); root.dataset.linkUnderline = String(l.linkUnderlineStyle); }
+  if ('linkTextColor' in l) setColorCssVar(root, '--link-color', l.linkTextColor);
+  if ('linkCardBgColor' in l) setColorCssVar(root, '--link-card-bg', l.linkCardBgColor);
+  if ('linkBadgeColor' in l) setColorCssVar(root, '--link-badge-color', l.linkBadgeColor);
+}
+function resolveSlideLayout(slide, baseProfileKey, specKey) {
+  const key = baseProfileKey || (slide.kind === 'article' ? 'article' : (slide.kind === 'flashcard' ? 'flashcard' : 'mcq'));
+  const sk = specKey || slide.kind;
+  const profiles = typeof DATA !== 'undefined' && DATA.profiles ? DATA.profiles : {};
+  return { ...(profiles[key] || {}), ...(sk && sk !== key ? (profiles[sk] || {}) : {}), ...(slide.layoutOverrides || {}) };
+}
+function createUpperTab(label) { return mk('div', 'mby-type-tab', label); }

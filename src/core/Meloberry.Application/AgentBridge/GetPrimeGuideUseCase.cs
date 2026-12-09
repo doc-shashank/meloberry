@@ -3,8 +3,8 @@ using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.Orchestration;
 using Meloberry.Domain.AgentBridge;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
 
@@ -153,7 +153,7 @@ public sealed class GetPrimeGuideHandler(
             var preserved = TryExtractTrailingExtraSections(agentsPath);
             extraSections = preserved is { Count: > 0 }
                 ? preserved
-                : [ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(cliPrefix, query.Container ?? "session", query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
+                : [AgentsMdRenderer.BuildLiveCliWorkflowSection(cliPrefix, query.Container ?? "session", query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
         }
 
         var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput(

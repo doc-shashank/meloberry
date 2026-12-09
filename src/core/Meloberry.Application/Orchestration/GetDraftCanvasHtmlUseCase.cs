@@ -1,11 +1,12 @@
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
-using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Application.WebApp;
+using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Application.WebApp;
+namespace Meloberry.Application.Orchestration;
 
 public sealed record GetDraftCanvasHtmlQuery(
     string? WorkspacePath = null,
@@ -59,8 +60,9 @@ public sealed class GetDraftCanvasHtmlHandler(
             activeQuestionSpecId ??= activeComp.OrderedItems[0].Id;
         }
 
+        var canvasModel = ToCanvasDraftModel(draft, activeComponents);
         var html = await canvasPageBuilder.BuildHtmlAsync(
-            draft,
+            canvasModel,
             workspaceDir,
             layouts,
             activeCompId,
@@ -71,4 +73,33 @@ public sealed class GetDraftCanvasHtmlHandler(
         return Result<GetDraftCanvasHtmlResult>.Success(
             new GetDraftCanvasHtmlResult(html, activeCompId, activeQuestionSpecId));
     }
+
+    private static CanvasDraftModel ToCanvasDraftModel(
+        WorkspaceDraft draft,
+        IReadOnlyList<BlueprintComponent> activeComponents) =>
+        new(
+            draft.WorkingDirectory,
+            activeComponents.Select(c => new CanvasComponentModel(
+                c.Id,
+                c.Kind == BlueprintComponentKind.Quiz,
+                c.Title,
+                (c.OrderedItems ?? []).Select(s => new CanvasSpecModel(
+                    s.Id,
+                    s.Topic,
+                    s.Subtype,
+                    s.Content is null
+                        ? null
+                        : new CanvasSpecContentModel(
+                            Mode: s.Content.Mode switch
+                            {
+                                BlueprintContentMode.RawText => CanvasContentMode.RawText,
+                                BlueprintContentMode.MarkdownFile => CanvasContentMode.MarkdownFile,
+                                BlueprintContentMode.ImageFile => CanvasContentMode.ImageFile,
+                                _ => CanvasContentMode.None
+                            },
+                            RawText: s.Content.RawText,
+                            MarkdownFilePath: s.Content.MarkdownFilePath,
+                            ImagePath: s.Content.ImagePath,
+                            Caption: s.Content.Caption,
+                            AltText: s.Content.AltText))).ToList())).ToList());
 }

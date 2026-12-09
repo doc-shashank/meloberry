@@ -87,6 +87,25 @@ public static class RefKeyValidator
         return $"{prefix}-{hash4}";
     }
 
+    public static string Slugify(string raw, string fallback)
+    {
+        var chars = raw.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray();
+        var collapsed = new string(chars);
+        while (collapsed.Contains("__", StringComparison.Ordinal))
+            collapsed = collapsed.Replace("__", "_", StringComparison.Ordinal);
+        collapsed = collapsed.Trim('_');
+        if (string.IsNullOrWhiteSpace(collapsed))
+            return fallback;
+
+        const int maxLen = 48;
+        if (collapsed.Length <= maxLen)
+            return collapsed;
+
+        var cut = collapsed.LastIndexOf('_', maxLen);
+        var truncated = (cut >= 16 ? collapsed[..cut] : collapsed[..maxLen]).TrimEnd('_');
+        return string.IsNullOrWhiteSpace(truncated) ? fallback : truncated;
+    }
+
     private static string NormalizeToSlugChars(string? input)
     {
         if (string.IsNullOrWhiteSpace(input))

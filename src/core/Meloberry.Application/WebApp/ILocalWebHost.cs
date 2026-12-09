@@ -1,4 +1,3 @@
-using Meloberry.Application.Analytics;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.WebApp;
@@ -9,7 +8,7 @@ public interface ILocalWebServerHandle : IAsyncDisposable
     Task Completion { get; }
 }
 
-public sealed record LiveAnalysisCapturedEvent(SavedAnalysisFiles Files);
+public sealed record LiveAnalysisCapturedEvent(CapturedAnalysisResult Files);
 
 public sealed record LayoutTargetResolution(string InitialComponent, string DefaultProfile);
 

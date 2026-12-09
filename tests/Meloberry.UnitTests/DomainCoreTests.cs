@@ -381,7 +381,7 @@ public sealed class ReorganizationTests : IDisposable
         Assert.Equal("DiagramExplore.UnmatchedHotspot", matchRes.Error!.Code);
 
         // 4. MarkdownSmartWrapper: {{blank}} template is not treated as raw JSON
-        var wrapped = Meloberry.Domain.Drafting.Scaffolding.MarkdownSmartWrapper.SmartWrapSingleFragment(
+        var wrapped = Meloberry.Domain.ContentSpecs.MarkdownSmartWrapper.SmartWrapSingleFragment(
             "fill-blank", null, "{{Mitral}} valve separates LA and LV.", null, null, null, out _);
         Assert.StartsWith(":::fill-blank", wrapped, StringComparison.Ordinal);
 

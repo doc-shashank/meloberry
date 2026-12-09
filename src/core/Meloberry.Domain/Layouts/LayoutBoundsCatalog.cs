@@ -393,4 +393,56 @@ public static class LayoutBoundsCatalog
         AllSpecs.FirstOrDefault(s =>
             string.Equals(s.Name, propertyName.Trim(), StringComparison.OrdinalIgnoreCase) &&
             s.ApplicableTargets.Contains(normalizedTarget, StringComparer.OrdinalIgnoreCase));
+
+    private sealed class CatalogEntityLayoutOverrideValidator : IEntityLayoutOverrideValidator
+    {
+        public Result<(string CanonicalName, string Value)> ValidateAndResolveForEntityOverride(
+            string targetType,
+            string propertyName,
+            string rawValue) =>
+            LayoutBoundsCatalog.ValidateAndResolveForEntityOverride(targetType, propertyName, rawValue);
+
+        public Result<(string CanonicalName, string Value)> ValidateAndResolveForEntityOverride(
+            IReadOnlyList<string> targetTypes,
+            string propertyName,
+            string rawValue) =>
+            LayoutBoundsCatalog.ValidateAndResolveForEntityOverride(targetTypes, propertyName, rawValue);
+
+        public IReadOnlyList<LayoutPropertyDescriptor> GetAllLayoutPropertyDescriptors()
+        {
+            var seen = new Dictionary<string, (LayoutPropertySpec Spec, HashSet<string> Targets)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var target in AllValidTargets)
+            {
+                foreach (var spec in GetSpecsForTarget(target))
+                {
+                    if (!seen.TryGetValue(spec.Name, out var entry))
+                    {
+                        entry = (spec, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                        seen[spec.Name] = entry;
+                    }
+                    entry.Targets.Add(target);
+                }
+            }
+
+            return seen.Values
+                .Select(v => new LayoutPropertyDescriptor(
+                    v.Spec.Name,
+                    v.Spec.ValueType switch
+                    {
+                        LayoutPropertyType.Integer => "integer",
+                        LayoutPropertyType.Boolean => "boolean",
+                        LayoutPropertyType.Color => "color",
+                        _ => "enum"
+                    },
+                    v.Spec.DefaultValue,
+                    v.Spec.MinValue,
+                    v.Spec.MaxValue,
+                    v.Spec.ValueType == LayoutPropertyType.Boolean
+                        ? ["true", "false"]
+                        : (v.Spec.AllowedValues.Count > 0 ? v.Spec.AllowedValues : null),
+                    v.Targets.ToList(),
+                    v.Spec.Description))
+                .ToList();
+        }
+    }
 }

@@ -1,0 +1,12 @@
+.mby-flashcard-scene { width: 100%; max-width: var(--card-max-width, 840px); text-align: var(--content-align, left); font-size: var(--body-font-size, 16px); cursor: pointer; }
+.mby-flashcard-scene.is-flipping { perspective: 1200px; }
+.mby-flashcard-inner { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+.mby-flashcard-scene.is-flipping .mby-flashcard-inner { height: 100%; transform-style: preserve-3d; }
+.mby-flashcard-face { grid-area: 1 / 1; display: none; flex-direction: column; min-height: var(--flashcard-min-height, 270px); }
+.mby-flashcard-face.is-active { display: flex; }
+.mby-flashcard-scene.is-flipping .mby-flashcard-face { display: flex; height: 100%; backface-visibility: hidden; }
+.mby-flashcard-scene.is-flipping .mby-flashcard-body { min-height: 0; overflow: hidden; }
+.mby-flashcard-scene.is-flipping .mby-flashcard-back { transform: rotateY(180deg); }
+.mby-flashcard-body { flex: 1; padding: 16px var(--card-padding, 32px) 16px; display: flex; flex-direction: column; gap: 14px; }
+.mby-flashcard-side-label { text-align: center; padding: 6px 16px 16px; font-size: 12px; font-weight: 600; color: var(--side-label-color, var(--gray-label)); }
+[data-show-side-label="false"] .mby-flashcard-side-label { display: none; }

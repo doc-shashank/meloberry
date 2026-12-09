@@ -105,3 +105,11 @@ public interface IChainTransactionManager
     void NotifyDirectoryMutating(string directory) { }
     void BackupFileForRollback(string filePath) { }
 }
+
+public interface IStoredAssetVerifier
+{
+    Task<Result> VerifyStoredAssetAsync(
+        string workspaceStorageDirectory,
+        string relativeAssetPath,
+        CancellationToken cancellationToken = default);
+}

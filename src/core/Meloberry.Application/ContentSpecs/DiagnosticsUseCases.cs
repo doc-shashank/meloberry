@@ -1,10 +1,7 @@
 using Meloberry.Application.Kernel;
-using Meloberry.Application.Media;
-using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs;
@@ -12,18 +9,18 @@ namespace Meloberry.Application.ContentSpecs;
 public sealed record LintCommand(string Address, bool Quiet = false, bool Verbose = false);
 public sealed record LintIssue(string Severity, string Code, string TargetId, string Message);
 public sealed record LintReportResponse(string TargetId, bool IsClean, int ErrorCount, int WarningCount, IReadOnlyList<LintIssue> Issues);
+public sealed record ApplyLintSummary(bool IsClean, int Errors, int Warnings);
 
 internal sealed record ResolvedWorkspaceLint(StudySession? Session, Quiz? Quiz, string StorageDirectory, LintReportResponse Report);
 
 public sealed class LintHandler(
-    EntityAddressResolver addressResolver,
+    IWorkspaceEntityLintResolver entityResolver,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IContentInspector contentInspector,
-    IWorkspaceRepository? workspaceRepository = null)
+    IStoredAssetVerifier assetVerifier)
 {
     public async Task<Result<LintReportResponse>> HandleAsync(LintCommand command, CancellationToken cancellationToken = default)
     {
-        var resolved = await addressResolver.ResolveAsync(command.Address, cancellationToken);
+        var resolved = await entityResolver.ResolveEntityAsync(command.Address, cancellationToken);
         if (!resolved.IsSuccess)
             return new Error("Lint.TargetNotFound", $"Target '{command.Address}' was not found.", ErrorType.NotFound);
 
@@ -63,7 +60,7 @@ public sealed class LintHandler(
     internal async Task<Result<ResolvedWorkspaceLint>> LintAndResolveWorkspaceAsync(
         string address, string notFoundCode, string notFoundMessage, CancellationToken cancellationToken)
     {
-        var resolved = await addressResolver.ResolveAsync(address, cancellationToken);
+        var resolved = await entityResolver.ResolveEntityAsync(address, cancellationToken);
         if (!resolved.IsSuccess)
             return new Error(notFoundCode, notFoundMessage, ErrorType.NotFound);
 
@@ -219,12 +216,11 @@ public sealed class LintHandler(
                                 $"Native link 'mby://article/{link.TargetId}' in '{comp.Id}' does not match any article component in session '{session.Id}'."));
                         }
                     }
-                    else if (link.Kind == "session" && workspaceRepository is not null)
+                    else if (link.Kind == "session")
                     {
                         if (!externalSessionCache.TryGetValue(link.TargetId, out var extSession))
                         {
-                            var lookup = await workspaceRepository.FindSessionAsync(link.TargetId, ct);
-                            extSession = lookup?.Session;
+                            extSession = await entityResolver.FindSessionAsync(link.TargetId, ct);
                             externalSessionCache[link.TargetId] = extSession;
                         }
 
@@ -917,12 +913,12 @@ public sealed class LintHandler(
             issues.Add(new LintIssue("Error", "Lint.BrokenImageFile", targetId, "Image path is empty."));
             return;
         }
-        if (allowPlaceholderImages && Meloberry.Domain.Drafting.Scaffolding.MarkdownSmartWrapper.IsPlaceholderAssetPath(relativeAssetPath))
+        if (allowPlaceholderImages && MarkdownSmartWrapper.IsPlaceholderAssetPath(relativeAssetPath))
             return;
         var cacheKey = $"{storageDirectory}\0{relativeAssetPath.Trim()}";
         if (!verifiedAssets.TryGetValue(cacheKey, out var verifyRes))
         {
-            verifyRes = await contentInspector.VerifyStoredAssetAsync(storageDirectory, relativeAssetPath, ct);
+            verifyRes = await assetVerifier.VerifyStoredAssetAsync(storageDirectory, relativeAssetPath, ct);
             verifiedAssets[cacheKey] = verifyRes;
         }
         if (!verifyRes.IsSuccess)

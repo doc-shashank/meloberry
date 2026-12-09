@@ -1,0 +1,6 @@
+.mby-ar-stack { display: flex; flex-direction: column; gap: var(--ar-stack-gap, 10px); margin-bottom: 18px; }
+.mby-ar-box { padding: var(--ar-box-padding, 14px); border-radius: var(--ar-box-radius, 12px); border: 1px solid var(--border); background: var(--bg); }
+.mby-ar-label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ar-label-color, var(--accent)); margin-bottom: 4px; }
+.mby-ar-text { font-size: 1.02em; line-height: 1.5; }
+.mby-ar-text p:first-child { margin-top: 0; }
+.mby-ar-text p:last-child { margin-bottom: 0; }

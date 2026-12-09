@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Meloberry.Application.Analytics;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
@@ -91,7 +92,7 @@ public sealed class AssetMarkdownTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
+        var discover = scope.ServiceProvider.GetRequiredService<DiscoverWebAppsHandler>();
 
         var singleBundle = _fx.SubDir("single_webapp_bundle");
         await File.WriteAllTextAsync(Path.Combine(singleBundle, "index.html"), "<html></html>");
@@ -115,7 +116,7 @@ public sealed class AssetMarkdownTests : IDisposable
         }
         """);
 
-        var discovered = await list.DiscoverWebAppsAsync(singleBundle);
+        var discovered = await discover.DiscoverWebAppsAsync(singleBundle);
         Assert.True(discovered.IsSuccess, discovered.Error?.Description);
         var item = Assert.Single(discovered.Value);
         Assert.Equal(Path.GetFullPath(singleBundle), Path.GetFullPath(item.Path));
@@ -128,7 +129,7 @@ public sealed class AssetMarkdownTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
+        var discover = scope.ServiceProvider.GetRequiredService<DiscoverWebAppsHandler>();
 
         var bundleDir = _fx.SubDir("root_and_reports_bundle");
         await File.WriteAllTextAsync(Path.Combine(bundleDir, "index.html"), "<html></html>");
@@ -168,7 +169,7 @@ public sealed class AssetMarkdownTests : IDisposable
         }
         """);
 
-        var discovered = await list.DiscoverWebAppsAsync(bundleDir);
+        var discovered = await discover.DiscoverWebAppsAsync(bundleDir);
         Assert.True(discovered.IsSuccess, discovered.Error?.Description);
         var item = Assert.Single(discovered.Value);
         Assert.Equal(2, item.ReportCount);

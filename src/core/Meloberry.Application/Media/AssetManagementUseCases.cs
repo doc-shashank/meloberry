@@ -1,7 +1,4 @@
 using Meloberry.Application.Kernel;
-using Meloberry.Application.Workspaces;
-using Meloberry.Domain.ContentSpecs;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -40,7 +37,7 @@ public sealed record PruneAssetsResponse(
     bool DryRun);
 
 public sealed class AddAssetHandler(
-    EntityAddressResolver addressResolver,
+    IWorkspaceDirectoryResolver workspaceResolver,
     IContentInspector contentInspector,
     IWorkingDirectoryProvider workingDirectoryProvider)
 {
@@ -62,10 +59,8 @@ public sealed class AddAssetHandler(
         }
         else if (!string.IsNullOrWhiteSpace(command.WorkspaceAddress))
         {
-            var resolved = await addressResolver.ResolveAsync(command.WorkspaceAddress, cancellationToken);
+            var resolved = await workspaceResolver.ResolveWorkspaceAsync(command.WorkspaceAddress, cancellationToken);
             if (!resolved.IsSuccess) return resolved.Error!;
-            if (resolved.Value.EntityKind is not ("session" or "quiz"))
-                return new Error("Asset.InvalidWorkspace", $"Address '{command.WorkspaceAddress}' must target a Session_* or Set_* workspace.", ErrorType.Validation);
             storageDir = resolved.Value.StorageDirectory;
             workspaceId = resolved.Value.WorkspaceId;
         }
@@ -103,17 +98,14 @@ public sealed class AddAssetHandler(
     }
 }
 
-public sealed class ListAssetsHandler(EntityAddressResolver addressResolver)
+public sealed class ListAssetsHandler(IWorkspaceAssetReferenceQuery assetReferenceQuery)
 {
     public async Task<Result<ListAssetsResponse>> HandleAsync(ListAssetsQuery query, CancellationToken cancellationToken = default)
     {
-        var resolved = await addressResolver.ResolveAsync(query.WorkspaceAddress, cancellationToken);
+        var resolved = await assetReferenceQuery.ResolveReferencedAssetsAsync(query.WorkspaceAddress, cancellationToken);
         if (!resolved.IsSuccess) return resolved.Error!;
         var entity = resolved.Value;
-        if (entity.EntityKind is not ("session" or "quiz"))
-            return new Error("Asset.InvalidWorkspace", $"Address '{query.WorkspaceAddress}' must target a Session_* or Set_* workspace.", ErrorType.Validation);
 
-        var referenced = CollectNormalizedReferencedSet(entity);
         var assetsDir = Path.Combine(entity.StorageDirectory, "assets");
         var items = new List<WorkspaceAssetItem>();
         if (Directory.Exists(assetsDir))
@@ -122,36 +114,25 @@ public sealed class ListAssetsHandler(EntityAddressResolver addressResolver)
             {
                 var rel = $"assets/{Path.GetFileName(file)}";
                 var info = new FileInfo(file);
-                bool isRef = referenced.Contains(rel);
+                bool isRef = entity.ReferencedAssets.Contains(rel);
                 items.Add(new WorkspaceAssetItem(rel, info.FullName, info.Length, isRef, !isRef));
             }
         }
 
         return new ListAssetsResponse(entity.WorkspaceId, items);
     }
-
-    internal static HashSet<string> CollectNormalizedReferencedSet(ResolvedEntity entity)
-    {
-        var raw = entity.Session is not null
-            ? WorkspaceAssetCollector.CollectSessionAssets(entity.Session)
-            : WorkspaceAssetCollector.CollectQuizAssets(entity.Quiz!);
-        return raw.Select(p => p.Replace('\\', '/').Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
 }
 
 public sealed class PruneAssetsHandler(
-    EntityAddressResolver addressResolver,
+    IWorkspaceAssetReferenceQuery assetReferenceQuery,
     IChainTransactionManager? transactionManager = null)
 {
     public async Task<Result<PruneAssetsResponse>> HandleAsync(PruneAssetsCommand command, CancellationToken cancellationToken = default)
     {
-        var resolved = await addressResolver.ResolveAsync(command.WorkspaceAddress, cancellationToken);
+        var resolved = await assetReferenceQuery.ResolveReferencedAssetsAsync(command.WorkspaceAddress, cancellationToken);
         if (!resolved.IsSuccess) return resolved.Error!;
         var entity = resolved.Value;
-        if (entity.EntityKind is not ("session" or "quiz"))
-            return new Error("Asset.InvalidWorkspace", $"Address '{command.WorkspaceAddress}' must target a Session_* or Set_* workspace.", ErrorType.Validation);
 
-        var referenced = ListAssetsHandler.CollectNormalizedReferencedSet(entity);
         var assetsDir = Path.Combine(entity.StorageDirectory, "assets");
         var removed = new List<string>();
         long bytesFreed = 0;
@@ -165,7 +146,7 @@ public sealed class PruneAssetsHandler(
         foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             var rel = $"assets/{Path.GetFileName(file)}";
-            if (referenced.Contains(rel))
+            if (entity.ReferencedAssets.Contains(rel))
                 continue;
 
             var size = new FileInfo(file).Length;

@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
-using Meloberry.Domain.ContentSpecs;
 
-namespace Meloberry.Domain.Drafting.Scaffolding;
+namespace Meloberry.Domain.ContentSpecs;
 
 /// <summary>
 /// Pure data-driven smart-wrapping and relative asset path helpers shared by scaffold generation

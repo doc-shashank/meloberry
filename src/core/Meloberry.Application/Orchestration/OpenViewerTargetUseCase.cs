@@ -179,7 +179,7 @@ public sealed class OpenViewerTargetHandler(
             }
 
             // Immediately unregister the temporary imported workspace; static HTML in webDir is self-contained.
-            await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+            await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                 workspaceRepository,
                 string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
                 string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
@@ -211,7 +211,7 @@ public sealed class OpenViewerTargetHandler(
         {
             if (!string.IsNullOrWhiteSpace(importedId) && !string.IsNullOrWhiteSpace(importedKind))
             {
-                await TemporaryWorkspaceCleanup.CleanupImportedWorkspaceAsync(
+                await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                     workspaceRepository,
                     string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
                     string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,

@@ -1,9 +1,7 @@
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Kernel;
 using Meloberry.Infrastructure.Kernel;
-using Meloberry.Infrastructure.Packaging;
 
 namespace Meloberry.Infrastructure.AgentBridge;
 
@@ -28,7 +26,7 @@ public sealed class FileBuildSignalWriter(
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
             ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
             : !string.IsNullOrWhiteSpace(request.StorageDirectory)
-                ? MbypkgExporter.ResolveDefaultOutputBaseDirectory(request.StorageDirectory, workingDirectoryProvider)
+                ? WorkspaceOutputPaths.ResolveDefaultOutputBaseDirectory(request.StorageDirectory, workingDirectoryProvider)
                 : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
 
         var meta = metadataProvider.GetMetadata();

@@ -17,7 +17,9 @@ public sealed class ProcessMelomgAdapter(
     MeloberryStorageOptions storageOptions,
     IWorkingDirectoryProvider workingDirectoryProvider) : IPdfFigureExtractionPort
 {
-    private static readonly string[] MelomgPathNames = ["melomg.exe"];
+    private static readonly string[] MelomgPathNames = OperatingSystem.IsWindows()
+        ? ["melomg.exe"]
+        : ["melomg", "melomg.exe"];
     private static readonly object RuntimeCacheLock = new();
     private static readonly TimeSpan RuntimeCacheTtl = TimeSpan.FromSeconds(5);
     private static string? _cachedRuntimeKey;
@@ -625,16 +627,35 @@ public sealed class ProcessMelomgAdapter(
         string? configuredPath,
         string? baseDirectory = null,
         string? envExecutable = null,
-        string? pathVariable = null) =>
-        ExecutableResolver.Resolve(
+        string? pathVariable = null)
+    {
+        var directName = OperatingSystem.IsWindows() ? "melomg.exe" : "melomg";
+        var versionedPattern = OperatingSystem.IsWindows() ? "meloberry-melomg-*.exe" : "meloberry-melomg-*";
+        var found = ExecutableResolver.Resolve(
             configuredPath,
             "MELOMG",
-            "melomg.exe",
-            "meloberry-melomg-*.exe",
+            directName,
+            versionedPattern,
             MelomgPathNames,
             baseDirectory,
             envExecutable,
             pathVariable);
+
+        if (found is null && !OperatingSystem.IsWindows())
+        {
+            found = ExecutableResolver.Resolve(
+                configuredPath,
+                "MELOMG",
+                "melomg.exe",
+                "meloberry-melomg-*.exe",
+                MelomgPathNames,
+                baseDirectory,
+                envExecutable,
+                pathVariable);
+        }
+
+        return found;
+    }
 
     private string? ResolveExecutablePath() =>
         ResolveExecutablePath(

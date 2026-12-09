@@ -401,83 +401,6 @@ public sealed class CleanCliDependencyRuleTests
         ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "AgentBridge"]
     };
 
-    /// <summary>
-    /// Explicit ceiling of legacy cross-domain edges scheduled for removal in Phase 3+.
-    /// Format: "&lt;SourceTypeFullName&gt; -&gt; &lt;TargetDomain&gt;".
-    /// Agents may ONLY shrink this set—never add new entries without architectural review.
-    /// </summary>
-    private static readonly HashSet<string> TemporaryAllowedCrossDomainRefs = new(StringComparer.Ordinal)
-    {
-        // Phase 3A: Analytics / Workspaces (ls --web & CDP verifier helpers)
-        "Meloberry.Application.Workspaces.ListWorkspacesHandler -> Analytics",
-        "Meloberry.Infrastructure.Analytics.CdpHeadlessWebAppVerifier -> WebApp",
-
-        // Phase 3B: Media -> Workspaces (EntityAddressResolver) & ContentSpecs (asset collection)
-        "Meloberry.Application.Media.AddAssetHandler -> Workspaces",
-        "Meloberry.Application.Media.ExtractPdfFiguresHandler -> ContentSpecs",
-        "Meloberry.Application.Media.ListAssetsHandler -> ContentSpecs",
-        "Meloberry.Application.Media.ListAssetsHandler -> Workspaces",
-        "Meloberry.Application.Media.PruneAssetsHandler -> Workspaces",
-
-        // Phase 3C: Signal-bus decoupling (direct IBuildSignalWriter & AgentBridge couplings)
-        "Meloberry.Application.Drafting.ApplyPresetHandler -> AgentBridge",
-        "Meloberry.Application.Drafting.BatchDraftMutationsHandler -> AgentBridge",
-        "Meloberry.Application.Drafting.DraftSignalPublisher -> AgentBridge",
-        "Meloberry.Application.Drafting.MutateDraftHandler -> AgentBridge",
-        "Meloberry.Application.Drafting.ReplaceDraftHandler -> AgentBridge",
-        "Meloberry.Application.Media.ExtractPdfFiguresHandler -> AgentBridge",
-        "Meloberry.Application.WebApp.BuildWebAppHandler -> AgentBridge",
-        "Meloberry.Infrastructure.AgentBridge.FileBuildSignalWriter -> Packaging",
-
-        // Phase 3D: Layouts -> WebApp (shared theme tokens extracted from WebAppSharedStyles)
-        "Meloberry.Infrastructure.Layouts.LayoutEditorPageBuilder -> WebApp",
-
-        // Phase 3E: Orchestration decomposition (ApplySpecHandler, ScaffoldHandler, BuildWebAppHandler)
-        "Meloberry.Application.Drafting.ScaffoldHandler -> Workspaces",
-        "Meloberry.Application.Drafting.ScaffoldResponse -> Workspaces",
-        "Meloberry.Application.WebApp.BuildWebAppHandler -> Analytics",
-        "Meloberry.Application.WebApp.BuildWebAppHandler -> Workspaces",
-        "Meloberry.Application.WebApp.BuildWebAppResponse -> Analytics",
-        "Meloberry.Application.WebApp.BuildWebAppResponse -> Workspaces",
-        "Meloberry.Application.Workspaces.ApplySpecHandler -> Analytics",
-        "Meloberry.Application.Workspaces.ApplySpecHandler -> Drafting",
-        "Meloberry.Application.Workspaces.ApplySpecHandler -> Orchestration",
-        "Meloberry.Application.Workspaces.ApplySpecHandler -> Packaging",
-        "Meloberry.Application.Workspaces.ApplySpecHandler -> WebApp",
-        "Meloberry.Application.Workspaces.ApplySpecResponse -> Analytics",
-
-        // Remaining cross-domain edges tracked for Phase 3–6 untangling
-        "Meloberry.Application.AgentBridge.GetPrimeGuideHandler -> Orchestration",
-        "Meloberry.Application.AgentBridge.ReadWorkspaceAgentsContractHandler -> Orchestration",
-        "Meloberry.Application.ContentSpecs.GetSchemaHandler -> AgentBridge",
-        "Meloberry.Application.ContentSpecs.GetSchemaHandler -> Layouts",
-        "Meloberry.Application.ContentSpecs.GetSchemaResponse -> AgentBridge",
-        "Meloberry.Application.ContentSpecs.JsonQuestionMaterializer -> Media",
-        "Meloberry.Application.ContentSpecs.LintHandler -> Drafting",
-        "Meloberry.Application.ContentSpecs.LintHandler -> Media",
-        "Meloberry.Application.ContentSpecs.LintHandler -> Workspaces",
-        "Meloberry.Application.ContentSpecs.SchemaTopicDefinition -> AgentBridge",
-        "Meloberry.Application.ContentSpecs.WorkspaceMarkdownProjector -> Drafting",
-        "Meloberry.Application.Kernel.MeloberryJsonOptions -> Drafting",
-        "Meloberry.Application.Kernel.TemporaryWorkspaceCleanup -> Workspaces",
-        "Meloberry.Application.Packaging.ImportPackageHandler -> Workspaces",
-        "Meloberry.Application.Packaging.PackageImportResult -> Workspaces",
-        "Meloberry.Application.WebApp.GetDraftCanvasHtmlHandler -> Drafting",
-        "Meloberry.Application.WebApp.IDraftCanvasPageBuilder -> Drafting",
-        "Meloberry.Application.WebApp.LiveAnalysisCapturedEvent -> Analytics",
-        "Meloberry.Domain.ContentSpecs.ContentTopicCatalog -> Drafting",
-        "Meloberry.Domain.ContentSpecs.Ir.Question -> Layouts",
-        "Meloberry.Domain.ContentSpecs.Ir.SessionComponent -> Layouts",
-        "Meloberry.Infrastructure.ContentSpecs.DraftSpecMaterializer -> Drafting",
-        "Meloberry.Infrastructure.ContentSpecs.MarkdownSpecParser -> Drafting",
-        "Meloberry.Infrastructure.Packaging.MbypkgExporter -> Workspaces",
-        "Meloberry.Infrastructure.WebApp.DraftCanvasPageBuilder -> Drafting",
-        "Meloberry.Infrastructure.WebApp.HttpLocalWebHost -> Analytics",
-        "Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator -> Packaging",
-        "Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator -> Workspaces",
-        "Meloberry.Infrastructure.Workspaces.SqliteWorkspaceRepository -> Layouts"
-    };
-
     [Fact]
     public void VerticalDomainIsolation_CoreLayersRespectAllowedDomainDependencies()
     {
@@ -515,22 +438,9 @@ public sealed class CleanCliDependencyRuleTests
             }
         }
 
-        var unexpectedViolations = observedDisallowedEdges
-            .Where(edge => !TemporaryAllowedCrossDomainRefs.Contains(edge))
-            .ToList();
-
-        Assert.True(unexpectedViolations.Count == 0,
-            "Vertical domain isolation violation(s) outside TemporaryAllowedCrossDomainRefs:\n" +
-            string.Join('\n', unexpectedViolations));
-
-        var staleAllowlistEntries = TemporaryAllowedCrossDomainRefs
-            .Where(edge => !observedDisallowedEdges.Contains(edge))
-            .OrderBy(edge => edge, StringComparer.Ordinal)
-            .ToList();
-
-        Assert.True(staleAllowlistEntries.Count == 0,
-            "Remove resolved entries from TemporaryAllowedCrossDomainRefs (allowlist must strictly shrink):\n" +
-            string.Join('\n', staleAllowlistEntries));
+        Assert.True(observedDisallowedEdges.Count == 0,
+            "Vertical domain isolation violation(s) detected:\n" +
+            string.Join('\n', observedDisallowedEdges));
     }
 
     private static Type GetRootDeclaringType(Type type)

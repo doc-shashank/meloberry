@@ -1,0 +1,7 @@
+.mby-numeric-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mby-numeric-input { width: var(--numeric-input-width, 170px); max-width: 100%; padding: 9px 12px; border-radius: var(--numeric-radius, 10px); border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: var(--numeric-font-size, 15px); font-weight: 650; text-align: var(--numeric-align, left); }
+.mby-numeric-input:focus { outline: none; border-color: var(--select); }
+.mby-numeric-input.correct { border-color: var(--ok); background: rgba(25, 135, 84, 0.12); }
+.mby-numeric-input.wrong { border-color: var(--bad); background: rgba(220, 53, 69, 0.12); }
+.mby-numeric-unit { padding: 4px 10px; border-radius: 999px; background: var(--numeric-unit-bg, var(--bg)); border: 1px solid var(--border); font-size: 13px; font-weight: 700; color: var(--numeric-unit-color, var(--muted)); }
+.mby-numeric-range { font-size: 13px; color: var(--muted); font-weight: 600; }

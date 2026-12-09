@@ -1,0 +1,290 @@
+(function (MBY) {
+  function buildMechanismCard(slide, ctx, onAnswered) {
+    const m = ctx.metricById.get(slide.id), mech = slide.mechanism;
+    const card = mk('div', 'mby-card', null, [createUpperTab('MECHANISM ARRANGEMENT')]);
+    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'mechanism'));
+
+    if (!ctx.gradedStateMap.has(slide.id)) {
+      const shuffled = MBY.helpers.deterministicShuffle(mech.steps || [], `${slide.id}:mech`, s => String(s.stepId));
+      ctx.gradedStateMap.set(slide.id, { bankIds: shuffled.map(s => s.stepId), placedIds: [], checked: false, isCorrect: null });
+    }
+    const st = ctx.gradedStateMap.get(slide.id);
+    const stepById = new Map((mech.steps || []).map(s => [s.stepId, s]));
+
+    const layout = mk('div', 'mby-mech-layout');
+    if (mech.titleHtml) {
+      const titleEl = mk('div', 'mby-mech-title');
+      titleEl.innerHTML = mech.titleHtml; ctx.renderMathIn(titleEl);
+      layout.appendChild(titleEl);
+    }
+
+    const bankEl = mk('div', 'mby-mech-bank');
+    const seqEl = mk('div', 'mby-mech-seq');
+    const canonicalBox = mk('div', 'mby-mech-canonical hidden');
+    const checkBtn = mk('button', 'mby-check-btn', 'Check Sequence'); checkBtn.type = 'button';
+    const feedback = mk('span');
+    const explanationBox = MBY.helpers.createExplanationBox(mech.explanationHtml, st.checked, ctx);
+
+    const animateSeqUpdate = mutateFn => {
+      const firstRects = new Map();
+      seqEl.querySelectorAll('.mby-mech-slot[data-step-id]').forEach(el => {
+        firstRects.set(el.dataset.stepId, el.getBoundingClientRect());
+      });
+      mutateFn();
+      renderZones();
+      requestAnimationFrame(() => {
+        seqEl.querySelectorAll('.mby-mech-slot[data-step-id]').forEach(el => {
+          const first = firstRects.get(el.dataset.stepId);
+          if (!first) return;
+          const last = el.getBoundingClientRect();
+          const dy = first.top - last.top;
+          if (Math.abs(dy) < 1) return;
+          el.style.transition = 'none';
+          el.style.transform = `translateY(${dy}px)`;
+          el.classList.add('is-moving');
+          el.getBoundingClientRect();
+          el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+          el.style.transform = 'translateY(0)';
+          setTimeout(() => {
+            el.style.transition = '';
+            el.style.transform = '';
+            el.classList.remove('is-moving');
+          }, 240);
+        });
+        ctx.updateScrollDownHint();
+      });
+    };
+
+    MBY.helpers.bindDropTarget(bankEl, 'application/x-mby-mech-step', e => {
+      try {
+        const payload = JSON.parse(e.dataTransfer?.getData('application/x-mby-mech-step') || 'null');
+        if (payload && payload.source === 'seq' && st.placedIds.includes(payload.sid)) {
+          animateSeqUpdate(() => {
+            st.placedIds = st.placedIds.filter(x => x !== payload.sid);
+            if (!st.bankIds.includes(payload.sid)) st.bankIds.push(payload.sid);
+          });
+        }
+      } catch {}
+    }, true);
+
+    seqEl.addEventListener('dragover', e => {
+      if (e.dataTransfer?.types.includes('application/x-mby-mech-step')) {
+        e.preventDefault();
+        seqEl.classList.add('mby-drop-over');
+      }
+    });
+    seqEl.addEventListener('dragleave', e => { if (!seqEl.contains(e.relatedTarget)) seqEl.classList.remove('mby-drop-over'); });
+    seqEl.addEventListener('drop', e => {
+      if (e.target.closest('.mby-mech-slot')) return;
+      e.preventDefault();
+      seqEl.classList.remove('mby-drop-over');
+      try {
+        const payload = JSON.parse(e.dataTransfer?.getData('application/x-mby-mech-step') || 'null');
+        if (!payload) return;
+        animateSeqUpdate(() => {
+          if (payload.source === 'bank') {
+            st.bankIds = st.bankIds.filter(x => x !== payload.sid);
+            if (!st.placedIds.includes(payload.sid)) st.placedIds.push(payload.sid);
+          } else if (payload.source === 'seq') {
+            st.placedIds = st.placedIds.filter(x => x !== payload.sid);
+            st.placedIds.push(payload.sid);
+          }
+        });
+      } catch {}
+    });
+
+    const bankEmptyEl = mk('div', 'mby-mech-empty', 'All steps placed in sequence.');
+    const seqEmptyEl = mk('div', 'mby-mech-empty', 'Click or drag steps above in causal order (exclude distractors).');
+    const bankChipMap = new Map();
+    const slotEntryMap = new Map();
+
+    (mech.steps || []).forEach(s => {
+      const sid = s.stepId;
+      const chip = mk('button', 'mby-mech-chip mby-draggable'); chip.type = 'button';
+      chip.draggable = true;
+      chip.innerHTML = s.html; ctx.renderMathIn(chip);
+      chip.addEventListener('dragstart', e => {
+        if (e.dataTransfer) {
+          e.dataTransfer.setData('application/x-mby-mech-step', JSON.stringify({ source: 'bank', sid }));
+          e.dataTransfer.effectAllowed = 'move';
+        }
+        chip.classList.add('is-dragging');
+      });
+      chip.addEventListener('dragend', () => chip.classList.remove('is-dragging'));
+      chip.addEventListener('click', () => {
+        animateSeqUpdate(() => {
+          st.bankIds = st.bankIds.filter(x => x !== sid);
+          st.placedIds.push(sid);
+        });
+      });
+      bankChipMap.set(sid, chip);
+
+      const slot = mk('div', 'mby-mech-slot mby-draggable');
+      slot.draggable = true;
+      slot.dataset.stepId = String(sid);
+      slot.addEventListener('dragstart', e => {
+        if (e.dataTransfer) {
+          e.dataTransfer.setData('application/x-mby-mech-step', JSON.stringify({ source: 'seq', sid }));
+          e.dataTransfer.effectAllowed = 'move';
+        }
+        slot.classList.add('is-dragging');
+      });
+      slot.addEventListener('dragend', () => slot.classList.remove('is-dragging'));
+      slot.addEventListener('dragover', e => {
+        if (e.dataTransfer?.types.includes('application/x-mby-mech-step')) {
+          e.preventDefault();
+          e.stopPropagation();
+          slot.classList.add('mby-drop-over');
+        }
+      });
+      slot.addEventListener('dragleave', () => slot.classList.remove('mby-drop-over'));
+      slot.addEventListener('drop', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        slot.classList.remove('mby-drop-over');
+        seqEl.classList.remove('mby-drop-over');
+        try {
+          const payload = JSON.parse(e.dataTransfer?.getData('application/x-mby-mech-step') || 'null');
+          if (!payload || payload.sid === sid) return;
+          const rect = slot.getBoundingClientRect();
+          const insertAfter = e.clientY > rect.top + (rect.height / 2);
+          animateSeqUpdate(() => {
+            st.bankIds = st.bankIds.filter(x => x !== payload.sid);
+            st.placedIds = st.placedIds.filter(x => x !== payload.sid);
+            const targetIdx = st.placedIds.indexOf(sid);
+            const destIdx = targetIdx < 0 ? st.placedIds.length : (insertAfter ? targetIdx + 1 : targetIdx);
+            st.placedIds.splice(destIdx, 0, payload.sid);
+          });
+        } catch {}
+      });
+      const badge = mk('span', 'mby-mech-badge', '1');
+      const txt = mk('div', 'mby-mech-slot-text'); txt.innerHTML = s.html; ctx.renderMathIn(txt);
+      const upBtn = mk('button', 'mby-mech-ctrl-btn', '↑'); upBtn.type = 'button'; upBtn.title = 'Move step up';
+      upBtn.addEventListener('click', () => {
+        const idx = st.placedIds.indexOf(sid);
+        if (idx <= 0) return;
+        animateSeqUpdate(() => {
+          const tmp = st.placedIds[idx - 1]; st.placedIds[idx - 1] = st.placedIds[idx]; st.placedIds[idx] = tmp;
+        });
+      });
+      const dnBtn = mk('button', 'mby-mech-ctrl-btn', '↓'); dnBtn.type = 'button'; dnBtn.title = 'Move step down';
+      dnBtn.addEventListener('click', () => {
+        const idx = st.placedIds.indexOf(sid);
+        if (idx < 0 || idx >= st.placedIds.length - 1) return;
+        animateSeqUpdate(() => {
+          const tmp = st.placedIds[idx + 1]; st.placedIds[idx + 1] = st.placedIds[idx]; st.placedIds[idx] = tmp;
+        });
+      });
+      const rmBtn = mk('button', 'mby-mech-ctrl-btn', '✕'); rmBtn.type = 'button'; rmBtn.title = 'Return step to bank';
+      rmBtn.addEventListener('click', () => {
+        animateSeqUpdate(() => {
+          st.placedIds = st.placedIds.filter(x => x !== sid);
+          st.bankIds.push(sid);
+        });
+      });
+      slot.appendChild(badge); slot.appendChild(txt);
+      slot.appendChild(mk('div', 'mby-mech-slot-actions', null, [upBtn, dnBtn, rmBtn]));
+      slotEntryMap.set(sid, { slot, badge, upBtn, dnBtn });
+    });
+
+    const renderZones = () => {
+      if (st.bankIds.length === 0) {
+        bankEl.replaceChildren(bankEmptyEl);
+      } else {
+        bankEl.replaceChildren(...st.bankIds.map(sid => bankChipMap.get(sid)).filter(Boolean));
+      }
+
+      if (st.placedIds.length === 0) {
+        seqEl.replaceChildren(seqEmptyEl);
+      } else {
+        const nodes = [];
+        st.placedIds.forEach((sid, idx) => {
+          const entry = slotEntryMap.get(sid); if (!entry) return;
+          entry.badge.textContent = String(idx + 1);
+          entry.upBtn.disabled = idx === 0;
+          entry.dnBtn.disabled = idx === st.placedIds.length - 1;
+          nodes.push(entry.slot);
+        });
+        seqEl.replaceChildren(...nodes);
+      }
+    };
+
+    renderZones();
+    layout.appendChild(mk('div', 'mby-mech-section-label', 'Available Steps'));
+    layout.appendChild(bankEl);
+    layout.appendChild(mk('div', 'mby-mech-section-label', 'Your Sequence'));
+    layout.appendChild(seqEl);
+    layout.appendChild(canonicalBox);
+
+    const retryBtn = MBY.helpers.createRetryBtn(() => {
+      const reshuffled = MBY.helpers.deterministicShuffle(mech.steps || [], `${slide.id}:mech`, s => String(s.stepId));
+      st.bankIds = reshuffled.map(s => s.stepId);
+      st.placedIds = [];
+      st.checked = false;
+      st.isCorrect = null;
+      canonicalBox.innerHTML = '';
+      canonicalBox.classList.add('hidden');
+      slotEntryMap.forEach(({ slot }) => slot.classList.remove('correct', 'wrong', 'distractor-wrong'));
+      feedback.textContent = '';
+      if (explanationBox) explanationBox.classList.add('hidden');
+      retryBtn.classList.add('hidden');
+      renderZones();
+      if (m) m.isCorrect = null;
+      if (onAnswered) onAnswered();
+      requestAnimationFrame(ctx.updateScrollDownHint);
+    }, st.checked);
+
+    checkBtn.addEventListener('click', () => {
+      const canonicalSteps = (mech.steps || []).filter(s => !s.isDistractor).slice().sort((a, b) => a.orderGroup - b.orderGroup);
+      const expectedGroups = canonicalSteps.map(s => s.orderGroup);
+      const placedSteps = st.placedIds.map(id => stepById.get(id)).filter(Boolean);
+      const slotEls = Array.from(seqEl.querySelectorAll('.mby-mech-slot'));
+      let allOk = placedSteps.length === expectedGroups.length;
+
+      placedSteps.forEach((s, idx) => {
+        const slot = slotEls[idx];
+        slot?.classList.remove('correct', 'wrong', 'distractor-wrong');
+        if (s.isDistractor) {
+          slot?.classList.add('distractor-wrong');
+          allOk = false;
+        } else if (idx < expectedGroups.length && s.orderGroup === expectedGroups[idx]) {
+          slot?.classList.add('correct');
+        } else {
+          slot?.classList.add('wrong');
+          allOk = false;
+        }
+      });
+
+      if (!allOk) {
+        canonicalBox.innerHTML = '<strong>Canonical Order:</strong>';
+        const ol = mk('ol');
+        canonicalSteps.forEach(cs => { const li = mk('li'); li.innerHTML = cs.html; ctx.renderMathIn(li); ol.appendChild(li); });
+        canonicalBox.appendChild(ol);
+        canonicalBox.classList.remove('hidden');
+      } else {
+        canonicalBox.classList.add('hidden');
+      }
+
+      st.checked = true; st.isCorrect = allOk;
+      MBY.helpers.recordGradeAttempt(m, allOk);
+      MBY.helpers.setFeedbackMessage(feedback, allOk ? 'Sequence correct!' : 'Review highlighted steps.', allOk);
+      retryBtn.classList.remove('hidden');
+      if (explanationBox) explanationBox.classList.remove('hidden');
+      if (onAnswered) onAnswered();
+      requestAnimationFrame(ctx.updateScrollDownHint);
+    });
+
+    card.appendChild(mk('div', 'mby-card-body', null, [layout, mk('div', 'mby-action-row', null, [checkBtn, retryBtn, feedback]), explanationBox]));
+    return card;
+  }
+
+  MBY.gradedKinds['mechanism'] = true;
+  MBY.kindLabels['mechanism'] = 'Mechanism';
+  MBY.questions['mechanism'] = buildMechanismCard;
+  MBY.search['mechanism'] = (q, parts, ctx) => {
+    if (!q.mechanism) return;
+    if (q.mechanism.titleHtml) parts.push(ctx.htmlToPlainText(q.mechanism.titleHtml));
+    (q.mechanism.steps || []).forEach(s => parts.push(ctx.htmlToPlainText(s.html)));
+    if (q.mechanism.explanationHtml) parts.push(ctx.htmlToPlainText(q.mechanism.explanationHtml));
+  };
+})(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

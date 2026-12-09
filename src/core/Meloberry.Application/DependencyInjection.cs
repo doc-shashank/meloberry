@@ -47,10 +47,14 @@ public static class DependencyInjection
     public static IServiceCollection AddWorkspacesDomain(this IServiceCollection services)
     {
         services.AddScoped<EntityAddressResolver>();
+        services.AddScoped<WorkspaceMediaAdapter>();
+        services.AddScoped<IWorkspaceDirectoryResolver>(sp => sp.GetRequiredService<WorkspaceMediaAdapter>());
+        services.AddScoped<IWorkspaceAssetReferenceQuery>(sp => sp.GetRequiredService<WorkspaceMediaAdapter>());
+        services.AddScoped<IWorkspaceEntityLintResolver, WorkspaceEntityLintResolver>();
         services.AddScoped<DeleteEntityHandler>();
         services.AddScoped<CloneEntityHandler>();
         services.AddScoped<ListWorkspacesHandler>();
-        services.AddScoped<ApplySpecHandler>();
+        services.AddScoped<WorkspaceApplyHandler>();
         services.AddScoped<PatchEntityHandler>();
         services.AddScoped<InspectEntityHandler>();
         return services;
@@ -58,7 +62,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddDraftingDomain(this IServiceCollection services)
     {
-        services.AddScoped<ScaffoldHandler>();
+        services.AddScoped<GenerateScaffoldHandler>();
         services.AddScoped<GetDraftHandler>();
         services.AddScoped<ReplaceDraftHandler>();
         services.AddScoped<MutateDraftHandler>();
@@ -85,9 +89,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddWebAppDomain(this IServiceCollection services)
     {
-        services.AddScoped<BuildWebAppHandler>();
+        services.AddScoped<CompileWebAppHandler>();
         services.AddScoped<CloseViewerTargetHandler>();
-        services.AddScoped<GetDraftCanvasHtmlHandler>();
         return services;
     }
 
@@ -113,6 +116,7 @@ public static class DependencyInjection
     public static IServiceCollection AddAnalyticsDomain(this IServiceCollection services)
     {
         services.AddScoped<AnalyzeWebAppHandler>();
+        services.AddScoped<DiscoverWebAppsHandler>();
         services.AddScoped<VerifyWebAppHandler>();
         return services;
     }
@@ -127,7 +131,14 @@ public static class DependencyInjection
 
     public static IServiceCollection AddOrchestration(this IServiceCollection services)
     {
+        services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
+        services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();
+        services.AddScoped<IWebAppAnalysisIngestor, WebAppAnalysisIngestor>();
+        services.AddScoped<ApplySpecHandler>();
+        services.AddScoped<BuildWebAppHandler>();
+        services.AddScoped<ScaffoldHandler>();
         services.AddScoped<BatchOperationsHandler>();
+        services.AddScoped<GetDraftCanvasHtmlHandler>();
         services.AddScoped<OpenViewerTargetHandler>();
         services.AddScoped<SyncDraftFromSourceHandler>();
         services.AddScoped<FinalizeDraftHandler>();
