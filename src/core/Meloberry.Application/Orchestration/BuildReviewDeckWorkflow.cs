@@ -1,0 +1,575 @@
+using System.Globalization;
+using Meloberry.Application.Analytics;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Media;
+using Meloberry.Application.Packaging;
+using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.Kernel;
+
+namespace Meloberry.Application.Orchestration;
+
+public sealed record BuildReviewDeckCommand(
+    int Limit = 30,
+    string? WorkspaceId = null,
+    string? QuestionKind = null,
+    string? OutputDirectory = null,
+    bool IncludeAllThemes = false,
+    string? ThemeOverride = null,
+    bool PruneOrphans = false,
+    DateTimeOffset? AsOfUtc = null);
+
+public sealed record BuildReviewDeckResponse(
+    string ReviewSessionId,
+    string Title,
+    string OutputDirectory,
+    string IndexHtmlPath,
+    int IncludedCount,
+    int SourceWorkspaceCount,
+    int OrphanedCount,
+    int PrunedOrphanCount);
+
+public sealed record ExportReviewDeckCommand(
+    string TargetPlatform = "desktop",
+    string? OutputPath = null,
+    int Limit = 30,
+    string? WorkspaceId = null,
+    string? QuestionKind = null,
+    bool IncludeLayout = false,
+    bool PruneOrphans = false,
+    DateTimeOffset? AsOfUtc = null);
+
+public sealed record ExportReviewDeckResponse(
+    string ReviewSessionId,
+    string Title,
+    string PackagePath,
+    string TargetPlatform,
+    bool IncludedLayout,
+    int IncludedCount,
+    int SourceWorkspaceCount,
+    int OrphanedCount,
+    int PrunedOrphanCount,
+    IReadOnlyList<string>? Warnings = null);
+
+public sealed class BuildReviewDeckWorkflow(
+    GetDueReviewQueueHandler dueQueueHandler,
+    IReviewScheduleStore reviewScheduleStore,
+    IWorkspaceRepository workspaceRepository,
+    IContentInspector contentInspector,
+    CompileWebAppHandler compileWebAppHandler,
+    ExportPackageHandler exportPackageHandler,
+    IIdGenerator idGenerator,
+    IWorkingDirectoryProvider workingDirectoryProvider)
+{
+    private sealed record ResolvedReviewQuestion(
+        string SourceWorkspaceId,
+        string SourceQuestionId,
+        string SourceStorageDirectory,
+        Question Question);
+
+    private sealed record SynthesizedReviewDeck(
+        StudySession Session,
+        string StagingDirectory,
+        Dictionary<string, SlideOriginMetadata> SlideOrigins,
+        int IncludedCount,
+        int SourceWorkspaceCount,
+        int OrphanedCount,
+        int PrunedOrphanCount);
+
+    public async Task<Result<BuildReviewDeckResponse>> BuildWebAppAsync(
+        BuildReviewDeckCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var asOf = (command.AsOfUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var synthesizedRes = await SynthesizeDeckAsync(
+            command.Limit,
+            command.WorkspaceId,
+            command.QuestionKind,
+            command.PruneOrphans,
+            asOf,
+            cancellationToken);
+        if (!synthesizedRes.IsSuccess) return synthesizedRes.Error!;
+
+        var deck = synthesizedRes.Value;
+        try
+        {
+            var resolvedOutDir = string.IsNullOrWhiteSpace(command.OutputDirectory)
+                ? Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), "mby_review_web")
+                : workingDirectoryProvider.NormalizeDirectoryPath(command.OutputDirectory);
+
+            var compileRes = await compileWebAppHandler.CompileResolvedWorkspaceAsync(
+                deck.Session,
+                quiz: null,
+                storageDirectory: deck.StagingDirectory,
+                command: new CompileWebAppCommand(
+                    Address: deck.Session.Id,
+                    OutputDirectory: resolvedOutDir,
+                    IncludeAllThemes: command.IncludeAllThemes,
+                    SuppressSignal: true,
+                    ThemeOverride: command.ThemeOverride,
+                    PublishEventBus: false,
+                    SlideOrigins: deck.SlideOrigins),
+                includeLintReport: false,
+                cancellationToken: cancellationToken);
+
+            if (!compileRes.IsSuccess) return compileRes.Error!;
+
+            return new BuildReviewDeckResponse(
+                deck.Session.Id,
+                deck.Session.Name,
+                compileRes.Value.OutputDirectory,
+                compileRes.Value.IndexHtmlPath,
+                deck.IncludedCount,
+                deck.SourceWorkspaceCount,
+                deck.OrphanedCount,
+                deck.PrunedOrphanCount);
+        }
+        finally
+        {
+            TemporaryWorkspaceCleanup.TryDeleteDirectory(deck.StagingDirectory);
+        }
+    }
+
+    public async Task<Result<ExportReviewDeckResponse>> ExportPackageAsync(
+        ExportReviewDeckCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var platform = (command.TargetPlatform ?? string.Empty).Trim().ToLowerInvariant();
+        if (platform is not ("desktop" or "android"))
+            return new Error("Export.InvalidPlatform", $"Invalid export target platform '{command.TargetPlatform}'. Use 'desktop' or 'android'.", ErrorType.Validation);
+
+        var asOf = (command.AsOfUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var synthesizedRes = await SynthesizeDeckAsync(
+            command.Limit,
+            command.WorkspaceId,
+            command.QuestionKind,
+            command.PruneOrphans,
+            asOf,
+            cancellationToken);
+        if (!synthesizedRes.IsSuccess) return synthesizedRes.Error!;
+
+        var deck = synthesizedRes.Value;
+        try
+        {
+            var resolvedOutPath = ResolveExportOutputPath(command.OutputPath, asOf);
+            var exportRes = await exportPackageHandler.ExportResolvedWorkspaceAsync(
+                deck.Session,
+                quiz: null,
+                storageDirectory: deck.StagingDirectory,
+                command: new ExportPackageCommand(
+                    Address: deck.Session.Id,
+                    OutputPath: resolvedOutPath,
+                    TargetPlatform: platform,
+                    IncludeLayout: command.IncludeLayout),
+                precomputedLintReport: null,
+                cancellationToken: cancellationToken);
+
+            if (!exportRes.IsSuccess) return exportRes.Error!;
+
+            return new ExportReviewDeckResponse(
+                deck.Session.Id,
+                deck.Session.Name,
+                exportRes.Value.PackagePath,
+                exportRes.Value.TargetPlatform,
+                exportRes.Value.IncludedLayout,
+                deck.IncludedCount,
+                deck.SourceWorkspaceCount,
+                deck.OrphanedCount,
+                deck.PrunedOrphanCount,
+                exportRes.Value.Warnings);
+        }
+        finally
+        {
+            TemporaryWorkspaceCleanup.TryDeleteDirectory(deck.StagingDirectory);
+        }
+    }
+
+    private string ResolveExportOutputPath(string? outputPath, DateTimeOffset asOfUtc)
+    {
+        var defaultFileName = $"review_{asOfUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}.mbypkg";
+        if (string.IsNullOrWhiteSpace(outputPath))
+            return Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), defaultFileName);
+
+        var trimmed = outputPath.Trim();
+        bool endsWithDirSep = trimmed.EndsWith(Path.DirectorySeparatorChar) || trimmed.EndsWith(Path.AltDirectorySeparatorChar);
+        var full = workingDirectoryProvider.NormalizeDirectoryPath(trimmed);
+        if (endsWithDirSep || workingDirectoryProvider.DirectoryExists(full))
+            return Path.Combine(full, defaultFileName);
+
+        return full.EndsWith(".mbypkg", StringComparison.OrdinalIgnoreCase) ? full : $"{full}.mbypkg";
+    }
+
+    private async Task<Result<SynthesizedReviewDeck>> SynthesizeDeckAsync(
+        int limit,
+        string? workspaceFilter,
+        string? kindFilter,
+        bool pruneOrphans,
+        DateTimeOffset asOfUtc,
+        CancellationToken cancellationToken)
+    {
+        if (limit < 1 || limit > 500)
+            return new Error("Review.InvalidLimit", $"Review limit must be between 1 and 500 (received {limit}).", ErrorType.Validation);
+
+        // Query a wider pool internally so orphaned cards don't starve the requested limit.
+        var queueQuery = new GetDueReviewQueueQuery(
+            Limit: 500,
+            WorkspaceId: workspaceFilter,
+            QuestionKind: kindFilter,
+            AsOfUtc: asOfUtc);
+        var queueRes = await dueQueueHandler.HandleAsync(queueQuery, cancellationToken);
+        if (!queueRes.IsSuccess) return queueRes.Error!;
+
+        if (queueRes.Value.DueCards.Count == 0)
+            return new Error("Review.NoDueCards", "No spaced-repetition cards are currently due for review.", ErrorType.NotFound);
+
+        var sessionCache = new Dictionary<string, SessionLookupContext?>(StringComparer.Ordinal);
+        var quizCache = new Dictionary<string, QuizOwnerContext?>(StringComparer.Ordinal);
+        var resolvedItems = new List<ResolvedReviewQuestion>(Math.Min(limit, queueRes.Value.DueCards.Count));
+        var orphans = new List<(string WorkspaceId, string QuestionId)>();
+
+        foreach (var card in queueRes.Value.DueCards)
+        {
+            if (resolvedItems.Count >= limit)
+                break;
+
+            var lookup = await ResolveSourceQuestionAsync(card.WorkspaceId, card.QuestionId, sessionCache, quizCache, cancellationToken);
+            if (lookup is null)
+            {
+                orphans.Add((card.WorkspaceId, card.QuestionId));
+                continue;
+            }
+
+            resolvedItems.Add(lookup);
+        }
+
+        int prunedCount = 0;
+        if (pruneOrphans && orphans.Count > 0)
+        {
+            prunedCount = await reviewScheduleStore.PruneCardsAsync(orphans, cancellationToken);
+        }
+
+        if (resolvedItems.Count == 0)
+        {
+            return new Error(
+                "Review.NoDueCards",
+                orphans.Count > 0
+                    ? $"All {orphans.Count} due card(s) referenced deleted workspaces or questions."
+                    : "No spaced-repetition cards are currently due for review.",
+                ErrorType.NotFound);
+        }
+
+        var stagingDir = Path.Combine(Path.GetTempPath(), $"mby_review_stage_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(stagingDir, "assets"));
+
+        try
+        {
+            var sessionId = idGenerator.NewSessionId();
+            var sessionRes = StudySession.Create(sessionId, stagingDir);
+            if (!sessionRes.IsSuccess)
+            {
+                TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
+                return sessionRes.Error!;
+            }
+
+            var session = sessionRes.Value;
+            var title = $"Daily Review — {asOfUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+            session.SetName(title);
+
+            var distinctWorkspaces = resolvedItems
+                .Select(i => i.SourceWorkspaceId)
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+            session.SetDescription($"Spaced-repetition review deck ({resolvedItems.Count} due item(s) across {distinctWorkspaces} workspace(s)).");
+
+            var compId = idGenerator.NewComponentId();
+            var compRes = session.AddComponent(compId, "mixed");
+            if (!compRes.IsSuccess)
+            {
+                TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
+                return compRes.Error!;
+            }
+
+            var quizComponent = compRes.Value;
+            quizComponent.SetTitle("Due Review Queue");
+            var reviewQuiz = quizComponent.Quiz!;
+
+            var slideOrigins = new Dictionary<string, SlideOriginMetadata>(StringComparer.Ordinal);
+            var stagedAssetCache = new Dictionary<(string SourceStorageDir, string NormalizedRelPath), string>();
+
+            for (int i = 0; i < resolvedItems.Count; i++)
+            {
+                var item = resolvedItems[i];
+                var referencedAssets = new List<string>();
+                WorkspaceAssetCollector.CollectQuestionAssets(item.Question, referencedAssets);
+
+                var pathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var rawAsset in referencedAssets)
+                {
+                    if (string.IsNullOrWhiteSpace(rawAsset)) continue;
+                    var normalizedRel = NormalizeRelativePath(rawAsset);
+                    if (pathMap.ContainsKey(normalizedRel)) continue;
+
+                    var normalizedSourceDir = Path.GetFullPath(item.SourceStorageDirectory);
+                    var cacheKey = (OperatingSystem.IsWindows() ? normalizedSourceDir.ToLowerInvariant() : normalizedSourceDir, normalizedRel.ToLowerInvariant());
+                    if (!stagedAssetCache.TryGetValue(cacheKey, out var stagedRel))
+                    {
+                        if (!PathConfinement.TryResolveInside(item.SourceStorageDirectory, normalizedRel, out var srcFullPath))
+                        {
+                            TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
+                            return new Error("Asset.InvalidPath", $"Referenced asset path '{rawAsset}' escapes workspace '{item.SourceWorkspaceId}'.", ErrorType.Validation);
+                        }
+
+                        var copyRes = await contentInspector.CopyAndVerifyImageAsync(srcFullPath, stagingDir, cancellationToken);
+                        if (!copyRes.IsSuccess)
+                        {
+                            TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
+                            return copyRes.Error!;
+                        }
+
+                        stagedRel = NormalizeRelativePath(copyRes.Value);
+                        stagedAssetCache[cacheKey] = stagedRel;
+                    }
+
+                    pathMap[normalizedRel] = stagedRel;
+                }
+
+                var newQuestionId = idGenerator.NewQuestionId();
+                var cloned = CloneAndRewriteQuestion(item.Question, newQuestionId, reviewQuiz.Id, i + 1, pathMap);
+                var insRes = reviewQuiz.InsertQuestion(cloned);
+                if (!insRes.IsSuccess)
+                {
+                    TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
+                    return insRes.Error!;
+                }
+
+                slideOrigins[newQuestionId] = new SlideOriginMetadata(item.SourceWorkspaceId, item.SourceQuestionId);
+            }
+
+            return new SynthesizedReviewDeck(
+                session,
+                stagingDir,
+                slideOrigins,
+                resolvedItems.Count,
+                distinctWorkspaces,
+                orphans.Count,
+                prunedCount);
+        }
+        catch
+        {
+            TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
+            throw;
+        }
+    }
+
+    private async Task<ResolvedReviewQuestion?> ResolveSourceQuestionAsync(
+        string workspaceId,
+        string questionId,
+        Dictionary<string, SessionLookupContext?> sessionCache,
+        Dictionary<string, QuizOwnerContext?> quizCache,
+        CancellationToken cancellationToken)
+    {
+        if (!sessionCache.TryGetValue(workspaceId, out var sessionCtx))
+        {
+            sessionCtx = await workspaceRepository.FindSessionAsync(workspaceId, cancellationToken);
+            sessionCache[workspaceId] = sessionCtx;
+        }
+
+        if (sessionCtx is not null)
+        {
+            foreach (var comp in sessionCtx.Session.Components)
+            {
+                if (comp.Kind == ComponentKind.Quiz && comp.Quiz is not null)
+                {
+                    var match = comp.Quiz.FindQuestion(questionId);
+                    if (match is not null)
+                        return new ResolvedReviewQuestion(workspaceId, questionId, sessionCtx.StorageDirectory, match);
+                }
+            }
+            return null;
+        }
+
+        if (!quizCache.TryGetValue(workspaceId, out var quizCtx))
+        {
+            quizCtx = await workspaceRepository.FindQuizContainerAsync(workspaceId, cancellationToken);
+            quizCache[workspaceId] = quizCtx;
+        }
+
+        if (quizCtx is not null)
+        {
+            var match = quizCtx.Quiz.FindQuestion(questionId);
+            if (match is not null)
+                return new ResolvedReviewQuestion(workspaceId, questionId, quizCtx.StorageDirectory, match);
+        }
+
+        return null;
+    }
+
+    private static Question CloneAndRewriteQuestion(
+        Question source,
+        string newQuestionId,
+        string targetContainerId,
+        int index,
+        IReadOnlyDictionary<string, string> pathMap)
+    {
+        var layoutOverrides = source.LayoutOverrides.Count > 0
+            ? new Dictionary<string, string>(source.LayoutOverrides, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        switch (source)
+        {
+            case McqQuestion mcq:
+                var rewrittenOptions = mcq.Options
+                    .Select(o => McqOption.Create(o.Index, o.Text, RewritePath(o.ImagePath, pathMap), o.IsCorrect))
+                    .ToList();
+                return McqQuestion.Rehydrate(
+                    newQuestionId,
+                    targetContainerId,
+                    index,
+                    mcq.Text,
+                    mcq.MaxOptions,
+                    mcq.IsMultiCorrect,
+                    rewrittenOptions,
+                    layoutOverrides,
+                    RewritePath(mcq.ImagePath, pathMap),
+                    mcq.Explanation,
+                    refKey: null);
+
+            case FlashcardQuestion fc:
+                var front = FlashcardSide.Rehydrate(
+                    fc.Front.Text,
+                    RewritePath(fc.Front.ImagePath, pathMap),
+                    fc.Front.Position,
+                    fc.Front.IsPositionExplicit);
+                var back = FlashcardSide.Rehydrate(
+                    fc.Back.Text,
+                    RewritePath(fc.Back.ImagePath, pathMap),
+                    fc.Back.Position,
+                    fc.Back.IsPositionExplicit);
+                return FlashcardQuestion.Rehydrate(
+                    newQuestionId,
+                    targetContainerId,
+                    index,
+                    front,
+                    back,
+                    layoutOverrides,
+                    refKey: null);
+
+            case PayloadQuestion pq:
+                var rewrittenJson = pathMap.Count > 0
+                    ? RewritePayloadJson(pq.Type, pq.PayloadJson, pathMap)
+                    : pq.PayloadJson;
+                return PayloadQuestion.Rehydrate(
+                    newQuestionId,
+                    targetContainerId,
+                    index,
+                    pq.Type,
+                    rewrittenJson ?? "{}",
+                    layoutOverrides,
+                    refKey: null);
+
+            default:
+                return source.CloneWithNewId(newQuestionId, targetContainerId, newRefKey: null);
+        }
+    }
+
+    private static string? RewritePayloadJson(
+        QuestionType type,
+        string? payloadJson,
+        IReadOnlyDictionary<string, string> pathMap)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson) || pathMap.Count == 0)
+            return payloadJson;
+
+        switch (type)
+        {
+            case QuestionType.Numeric:
+                if (Phase1PayloadCodec.TryDeserialize<NumericPayload>(payloadJson, out var numP) && numP is not null)
+                    return Phase1PayloadCodec.Serialize(numP with { ImagePath = RewritePath(numP.ImagePath, pathMap) });
+                return payloadJson;
+
+            case QuestionType.RelabelImage:
+                if (Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var relP) && relP is not null)
+                    return Phase1PayloadCodec.Serialize(relP with { ImagePath = RewritePath(relP.ImagePath, pathMap) ?? relP.ImagePath });
+                return payloadJson;
+
+            case QuestionType.SpotError:
+                if (Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(payloadJson, out var spotP) && spotP is not null)
+                    return Phase1PayloadCodec.Serialize(spotP with { ImagePath = RewritePath(spotP.ImagePath, pathMap) });
+                return payloadJson;
+
+            case QuestionType.CaseGroup:
+                if (Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var caseP) && caseP is not null)
+                {
+                    var rewrittenSubs = new List<CaseSubQuestion>(caseP.Questions.Count);
+                    foreach (var sub in caseP.Questions)
+                    {
+                        if (sub is null || !Quiz.TryParseQuestionType(sub.Type, out var subType) || subType == QuestionType.CaseGroup)
+                        {
+                            rewrittenSubs.Add(sub!);
+                            continue;
+                        }
+
+                        if (subType == QuestionType.Mcq && sub.Mcq is not null)
+                        {
+                            var opts = sub.Mcq.Options
+                                .Select(o => o with { ImagePath = RewritePath(o.ImagePath, pathMap) })
+                                .ToList();
+                            rewrittenSubs.Add(sub with
+                            {
+                                Mcq = sub.Mcq with
+                                {
+                                    ImagePath = RewritePath(sub.Mcq.ImagePath, pathMap),
+                                    Options = opts
+                                }
+                            });
+                        }
+                        else if (subType == QuestionType.Flashcard && sub.Flashcard is not null)
+                        {
+                            rewrittenSubs.Add(sub with
+                            {
+                                Flashcard = new CaseSubFlashcardData(
+                                    sub.Flashcard.Front with { ImagePath = RewritePath(sub.Flashcard.Front.ImagePath, pathMap) },
+                                    sub.Flashcard.Back with { ImagePath = RewritePath(sub.Flashcard.Back.ImagePath, pathMap) })
+                            });
+                        }
+                        else
+                        {
+                            rewrittenSubs.Add(sub with
+                            {
+                                PayloadJson = RewritePayloadJson(subType, sub.PayloadJson, pathMap)
+                            });
+                        }
+                    }
+
+                    return Phase1PayloadCodec.Serialize(caseP with
+                    {
+                        ImagePath = RewritePath(caseP.ImagePath, pathMap),
+                        Questions = rewrittenSubs
+                    });
+                }
+                return payloadJson;
+
+            default:
+                return payloadJson;
+        }
+    }
+
+    private static string? RewritePath(string? originalPath, IReadOnlyDictionary<string, string> pathMap)
+    {
+        if (string.IsNullOrWhiteSpace(originalPath) || pathMap.Count == 0)
+            return originalPath;
+
+        var normalized = NormalizeRelativePath(originalPath);
+        return pathMap.TryGetValue(normalized, out var mapped) ? mapped : originalPath;
+    }
+
+    private static string NormalizeRelativePath(string path) =>
+        path.Trim().Replace('\\', '/');
+}

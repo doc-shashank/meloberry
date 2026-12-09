@@ -406,7 +406,7 @@ public sealed class GetSchemaHandler(
         new(
             Topic: "pkg",
             CompactSignature: """
-                // Export/Import portable .mbypkg archive (2.0 schema; imports v1.0 & v2.0; desktop or android target)
+                // Export/Import portable .mbypkg archive (v0 schema, packageVersion 0.0; desktop or android target)
                 // Export: mby pkg export <wsId> <desktop|android> [outPath.mbypkg] [--include-layout]
                 // Import: mby pkg import <file.mbypkg> [destDir]
                 """,

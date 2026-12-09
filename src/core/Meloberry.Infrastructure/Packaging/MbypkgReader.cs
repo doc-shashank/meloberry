@@ -16,7 +16,7 @@ internal static class MbypkgReader
 {
     private const long MaxEntryBytes = 50L * 1024 * 1024;
     private const long MaxTotalBytes = 250L * 1024 * 1024;
-    private static readonly HashSet<string> SupportedImportPackageVersions = new(StringComparer.Ordinal) { "1.0", "2.0" };
+    private static readonly HashSet<string> SupportedImportPackageVersions = new(StringComparer.Ordinal) { "0.0" };
 
     public static async Task<Result<PackageImportResult>> ImportPackageAsync(
         string packagePath,
@@ -48,9 +48,7 @@ internal static class MbypkgReader
                 "Package.UnsupportedVersion",
                 $"Unsupported .mbypkg packageVersion '{manifest.PackageVersion ?? "<missing>"}'. Supported versions: {string.Join(", ", SupportedImportPackageVersions)}.",
                 ErrorType.Validation,
-                Hint: "Import a v1.0 or v2.0 .mbypkg archive, or update mby.");
-
-        bool isLegacyV1 = string.Equals(manifest.PackageVersion.Trim(), "1.0", StringComparison.Ordinal);
+                Hint: "Import a v0 (.mbypkg packageVersion 0.0) archive, or update mby.");
 
         if (string.IsNullOrWhiteSpace(manifest.Id) || string.IsNullOrWhiteSpace(manifest.Kind))
             return new Error("Package.InvalidManifest", "Package manifest.json is corrupted.", ErrorType.Validation);
@@ -105,7 +103,7 @@ internal static class MbypkgReader
             if (!IsSafeSingleSegmentId(sDto.Id) || !string.Equals(sDto.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
                 return new Error("Package.InvalidWorkspace", "Failed to deserialize session workspace.json or workspace ID is invalid.", ErrorType.Validation);
 
-            var sessionRes = RehydrateSessionSafe(sDto, targetStorageDir, isLegacyV1);
+            var sessionRes = RehydrateSessionSafe(sDto, targetStorageDir);
             if (!sessionRes.IsSuccess) return sessionRes.Error!;
             importedSession = sessionRes.Value;
         }
@@ -118,7 +116,7 @@ internal static class MbypkgReader
             if (!IsSafeSingleSegmentId(qDto.Id) || !string.Equals(qDto.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
                 return new Error("Package.InvalidWorkspace", "Failed to deserialize quiz workspace.json or workspace ID is invalid.", ErrorType.Validation);
 
-            var quizRes = RehydrateQuizSafe(qDto, targetStorageDir, isLegacyV1);
+            var quizRes = RehydrateQuizSafe(qDto, targetStorageDir);
             if (!quizRes.IsSuccess) return quizRes.Error!;
             importedQuiz = quizRes.Value;
         }
@@ -295,18 +293,12 @@ internal static class MbypkgReader
          PathConfinement.TryResolveInside(storageDir, path, out _));
 
     private static Result<Dictionary<string, string>?> ValidateOverrides(
-        IReadOnlyList<string> targets, Dictionary<string, string>? raw, bool allowStripLegacyGlobals)
+        IReadOnlyList<string> targets, Dictionary<string, string>? raw)
     {
         if (raw is null || raw.Count == 0) return (Dictionary<string, string>?)null;
         var clean = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in raw)
         {
-            if (allowStripLegacyGlobals && LayoutBoundsCatalog.IsGlobalOnlyProperty(k))
-            {
-                var legacyCheck = LayoutBoundsCatalog.ValidateAndResolve(targets, k, v);
-                if (!legacyCheck.IsSuccess) return legacyCheck.Error!;
-                continue;
-            }
             var res = LayoutBoundsCatalog.ValidateAndResolveForEntityOverride(targets, k, v);
             if (!res.IsSuccess) return res.Error!;
             clean[res.Value.CanonicalName] = res.Value.Value;
@@ -323,7 +315,7 @@ internal static class MbypkgReader
         return normRes.Value;
     }
 
-    private static Result<StudySession> RehydrateSessionSafe(SessionPackageDto dto, string storageDir, bool isLegacyV1)
+    private static Result<StudySession> RehydrateSessionSafe(SessionPackageDto dto, string storageDir)
     {
         if (dto.Components is null)
             return new Error("Package.InvalidWorkspace", "Session workspace.json is missing components.", ErrorType.Validation);
@@ -347,7 +339,7 @@ internal static class MbypkgReader
                     return new Error("Package.InvalidWorkspace", $"Quiz component '{c.Id}' is missing its quiz payload.", ErrorType.Validation);
                 if (!IsSafeSingleSegmentId(c.Quiz.Id) || !string.Equals(c.Quiz.Id, c.Id, StringComparison.Ordinal))
                     return new Error("Package.InvalidWorkspace", $"Component quiz ID '{c.Quiz.Id}' must match component ID '{c.Id}'.", ErrorType.Validation);
-                var qRes = RehydrateQuizSafe(c.Quiz, storageDir, isLegacyV1, usedRefs);
+                var qRes = RehydrateQuizSafe(c.Quiz, storageDir, usedRefs);
                 if (!qRes.IsSuccess) return qRes.Error!;
                 quiz = qRes.Value;
             }
@@ -431,7 +423,7 @@ internal static class MbypkgReader
             IReadOnlyList<string> compTargets = kind == ComponentKind.Article
                 ? ["article"]
                 : quiz?.Type switch { QuizType.Flashcard => ["flashcard"], QuizType.Mixed => ["mcq", "flashcard"], _ => ["mcq"] };
-            var ovRes = ValidateOverrides(compTargets, c.LayoutOverrides, isLegacyV1);
+            var ovRes = ValidateOverrides(compTargets, c.LayoutOverrides);
             if (!ovRes.IsSuccess) return ovRes.Error!;
 
             List<ArticleLinkCard>? linkCards = null;
@@ -459,7 +451,7 @@ internal static class MbypkgReader
         return StudySession.Rehydrate(dto.Id, storageDir, dto.ActiveComponentId, comps, dto.Name, dto.Description);
     }
 
-    private static Result<Quiz> RehydrateQuizSafe(QuizPackageDto dto, string storageDir, bool isLegacyV1, HashSet<string>? sharedUsedRefs = null)
+    private static Result<Quiz> RehydrateQuizSafe(QuizPackageDto dto, string storageDir, HashSet<string>? sharedUsedRefs = null)
     {
         if (!Enum.TryParse<QuizType>(dto.QuizType, true, out var qType) || !Enum.IsDefined(qType))
             return new Error("Package.InvalidWorkspace", $"Unsupported quiz type '{dto.QuizType}'.", ErrorType.Validation);
@@ -476,7 +468,7 @@ internal static class MbypkgReader
 
             if (string.Equals(q.QuestionType, "Mcq", StringComparison.OrdinalIgnoreCase))
             {
-                var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides, isLegacyV1);
+                var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
                 if (!IsSafeRelativeAssetPath(q.PromptImagePath, storageDir))
                     return new Error("Package.InvalidWorkspace", $"Unsafe MCQ prompt imagePath '{q.PromptImagePath}'.", ErrorType.Validation);
@@ -497,7 +489,7 @@ internal static class MbypkgReader
             }
             else if (string.Equals(q.QuestionType, "Flashcard", StringComparison.OrdinalIgnoreCase))
             {
-                var ovRes = ValidateOverrides(["flashcard"], q.LayoutOverrides, isLegacyV1);
+                var ovRes = ValidateOverrides(["flashcard"], q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
 
                 var frontRes = RehydrateSideSafe(q.Front, storageDir);
@@ -511,7 +503,7 @@ internal static class MbypkgReader
                      parsedQType is not (QuestionType.Mcq or QuestionType.Flashcard) &&
                      DomainContentSpecRegistry.TryGetByQuestionType(parsedQType, out _))
             {
-                var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides, isLegacyV1);
+                var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
                 bool validPayload = IsValidPackagePayloadQuestion(parsedQType, q.PayloadJson, storageDir, allowCaseGroup: true);
                 if (!validPayload)

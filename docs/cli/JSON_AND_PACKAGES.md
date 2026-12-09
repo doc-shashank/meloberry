@@ -87,15 +87,15 @@ Each line is a self-contained JSON object appended atomically:
 
 ---
 
-## `.mbypkg` v2.0 Package Format (and v1.0 Migration)
+## `.mbypkg` v0 Package Format
 
-A `.mbypkg` file is a ZIP archive containing:
+A `.mbypkg` v0 archive (`packageVersion: "0.0"`) is a ZIP archive containing:
 - `manifest.json` (`packageVersion`, `kind`, `id`, `exportedAtUtc`, `assets`, `targetPlatform`)
 - `workspace.json` (canonical session/quiz/components/blocks/questions/links)
 - `layouts.json` (optional; present when `--include-layout` is passed)
 - `assets/*` (content-hashed media referenced by relative paths)
 
-**v1.0 Migration:** `mby pkg import` and `OpenPackageForEditingHandler` automatically upgrade v1.0 `.mbypkg` manifests and payloads into v2.0 SQLite workspaces.
+Legacy `1.0` / `2.0` package versions are rejected (`Package.UnsupportedVersion`).
 
 ---
 

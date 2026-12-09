@@ -64,3 +64,35 @@ Use the generated `assets/*.png` and `.masks.json` sidecars directly in `q.relab
 ```bash
 mby build ./articles/ -o ./dist_web --ephemeral --all-themes --verify --json
 ```
+
+---
+
+## 5. Spaced-Repetition Telemetry & Review Decks
+
+Live `/api/analysis` runs and `mby analyze <webDir> --ingest <report.json>` automatically feed `<app-data>/review_schedule.db`:
+
+```bash
+# Inspect due review queue (all workspaces or scoped to one)
+mby review status --json
+
+# Compile a cross-workspace WebApp or portable .mbypkg v0 review deck
+mby review build --limit 30 -o ./review_web --all-themes --json
+mby review export android ./daily_review.mbypkg --limit 30 --json
+```
+
+---
+
+## 5. Spaced-Repetition Telemetry & Review Decks (`mby review`)
+
+Study runs saved via `mby analyze <webDir> --ingest <report.json>` or live `/api/analysis` automatically update `<app-data>/review_schedule.db`.
+
+```bash
+# Check due cards across all workspaces (or filter by --workspace / --kind)
+mby review status --json
+
+# Build a cross-workspace review WebApp (supports --prune-orphans and --all-themes)
+mby review build --limit 30 -o ./review_web --all-themes --json
+
+# Export a portable v0 review package for Android or Desktop
+mby review export android ./daily_review.mbypkg --limit 30 --json
+```

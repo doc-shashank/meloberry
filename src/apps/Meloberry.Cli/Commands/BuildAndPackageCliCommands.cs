@@ -192,7 +192,7 @@ public sealed class PkgCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "pkg",
             Usage: "pkg <export <wsId> <desktop|android> [outPath] [--include-layout] | import <file.mbypkg> [destDir]>",
-            Description: "Exports (content-only default, non-interactive) or imports .mbypkg v2.0 archives (backward-compatible with v1.0).",
+            Description: "Exports (content-only default, non-interactive) or imports .mbypkg v0 archives.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             Prerequisites: "Runs mandatory lint before export; default export writes <wsId>.mbypkg into the workspace's project root (for .meloberry/workspaces) or parent directory unless [outPath] is given. [outPath] resolves as a directory if it exists or ends with '/' or '\\', otherwise as a .mbypkg file path. Import defaults to CWD unless [destDir] is given.",

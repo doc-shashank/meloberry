@@ -94,7 +94,7 @@ function positionGlossaryPopover(popEl, anchorEl) {
   popEl.style.top = `${top}px`;
 }
 
-export function createLandingController(containerEl, { onSelectWorkflow }) {
+export function createLandingController(containerEl, { onSelectWorkflow, onOpenReviewDeck }) {
   let activeGlossaryKey = null;
 
   const closeGlossary = () => {
@@ -135,7 +135,7 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
   });
 
   subscribe((_state, reason) => {
-    if ((reason === "toolchain" || reason === "melomg-installed" || reason === "boot") && appState.activeView === "landing") {
+    if ((reason === "toolchain" || reason === "melomg-installed" || reason === "boot" || reason === "review-status") && appState.activeView === "landing") {
       render();
     }
   });
@@ -144,12 +144,31 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
     closeGlossary();
     const greeting = getTimeGreeting();
     const showMelomgSettings = Boolean(appState.toolchain?.melomgInstalled || appState.melomgAvailable);
+    const reviewStatus = appState.reviewStatus || { loaded: false, dueCount: 0, totalTrackedCards: 0 };
+    const dueCount = Number(reviewStatus.dueCount || 0);
+    const trackedCount = Number(reviewStatus.totalTrackedCards || 0);
+    const reviewBadgeHtml = dueCount > 0
+      ? `
+          <button type="button" id="landingDueBadge" class="landing-due-badge" title="Build and open your cross-workspace spaced-repetition review deck">
+            <span class="landing-due-dot" aria-hidden="true"></span>
+            <span>Due Today (${dueCount})</span>
+            <span class="icon-slot" data-icon="ui/chevron-right"></span>
+          </button>
+        `
+      : trackedCount > 0
+        ? `
+          <span class="landing-due-badge landing-due-caught-up" title="${trackedCount} tracked spaced-repetition card(s)">
+            <span>Due Today (0) &middot; All caught up</span>
+          </span>
+        `
+        : "";
 
     containerEl.innerHTML = `
       <div class="landing-shell">
         <header class="landing-hero">
           <h1 class="landing-title">${esc(greeting)} ${esc(SESSION_FOLLOWUP)}</h1>
           <p class="landing-sub">Choose what you want to do from the 4 workflows here.</p>
+          ${reviewBadgeHtml}
         </header>
 
         <div class="landing-layout">
@@ -213,6 +232,11 @@ export function createLandingController(containerEl, { onSelectWorkflow }) {
     `;
 
     hydrateIcons(containerEl);
+
+    containerEl.querySelector("#landingDueBadge")?.addEventListener("click", () => {
+      closeGlossary();
+      onOpenReviewDeck?.();
+    });
 
     for (const term of containerEl.querySelectorAll("[data-glossary]")) {
       term.addEventListener("click", (e) => {

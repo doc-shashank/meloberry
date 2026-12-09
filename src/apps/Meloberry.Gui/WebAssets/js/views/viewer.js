@@ -95,6 +95,40 @@ export function createViewerController(containerEl) {
     }
   };
 
+  const openReviewDeck = async (options = {}) => {
+    const hadSession = Boolean(session);
+    const reqId = ++openReqId;
+    busy = true;
+    menuOpen = false;
+    helpOpen = false;
+    renderFabPopovers();
+    if (containerEl.querySelector("#vw-loading-overlay")) {
+      syncBusyOverlay();
+    } else {
+      render();
+    }
+    let sessionChanged = false;
+    try {
+      const nextSession = await rpc.call("review.openDeck", options);
+      if (reqId !== openReqId) return;
+      session = nextSession;
+      sessionChanged = true;
+      toast(`Opened '${session.title}' (${nextSession.includedCount ?? 0} due item(s)).`, "ok");
+    } catch (err) {
+      if (reqId !== openReqId) return;
+      toast(err.message, "error");
+    } finally {
+      if (reqId === openReqId) {
+        busy = false;
+        if (sessionChanged || !containerEl.querySelector("#vw-loading-overlay")) {
+          render(sessionChanged, sessionChanged && !hadSession ? "forward" : "none");
+        } else {
+          syncBusyOverlay();
+        }
+      }
+    }
+  };
+
   const closeTarget = async () => {
     openReqId++;
     busy = false;
@@ -352,6 +386,7 @@ export function createViewerController(containerEl) {
       void loadDiscovered();
     },
     openTarget,
+    openReviewDeck,
     goBack: () => {
       if (!session) return false;
       void closeTarget();

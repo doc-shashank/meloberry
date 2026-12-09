@@ -9,6 +9,9 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Meloberry CLI</Product>
     <Company>Meloberry</Company>
+    <Authors>Shashank Agrahari</Authors>
+    <Copyright>Copyright (C) 2025-2026 Shashank Agrahari</Copyright>
+    <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/doc-shashank/meloberry-cli/</RepositoryUrl>
     <Description>Portable .NET 10 Clean CLI for authoring, linting, packaging, and rendering interactive Meloberry Study Sessions and Quizzes.</Description>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

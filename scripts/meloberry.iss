@@ -90,6 +90,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=..\LICENSE.txt
 SetupIconFile={#MySetupIcon}
 OutputDir={#OutputDir}
 OutputBaseFilename={#MyOutputBase}
@@ -146,6 +147,7 @@ Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"; Components: not gui
 #endif
 
 [Files]
+Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 #if Variant == "cli"
 Source: "..\app\mby-cli-{#CliVersion}.exe"; DestDir: "{app}"; DestName: "mby.exe"; Flags: ignoreversion
 Source: "..\docs\cli\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion

@@ -116,6 +116,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureAnalyticsDomain(this IServiceCollection services)
     {
+        services.AddSingleton<IReviewScheduleStore, SqliteReviewScheduleStore>();
         services.AddScoped<IAnalysisReportStore, AnalysisReportStore>();
         services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
         return services;

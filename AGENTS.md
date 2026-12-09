@@ -12,13 +12,16 @@
    - **`Meloberry.Domain`** (`net10.0`): Zero project or third-party NuGet dependencies; zero `System.Console` usage; domain entities (`Sessions`, `Quizzes`, `Questions`, `WorkspaceDraft`) keep non-public constructors and non-public property setters.
    - **`Meloberry.Application`** (`net10.0`): Depends **only** on `Meloberry.Domain` and `Microsoft.Extensions.DependencyInjection.Abstractions`. Never references Infrastructure, CLI, GUI, Melomg, SQLite, Markdig, `System.Console`, `Environment.GetEnvironmentVariable`, or `Directory.GetCurrentDirectory`. Defines core workflow handlers and ports (`IMutableWorkingDirectoryProvider`, `IWorkspaceSignalWatcher`, `IWorkspacePdfDiscoveryService`, `IDraftContentValidator`, `ActivateWorkspaceHandler`, `BatchDraftMutationsHandler`, `SyncDraftFromSourceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `DiscoverWorkspacePdfsHandler`, `GetToolchainStatusHandler`, `ReadWorkspaceAgentsContractHandler`).
    - **`Meloberry.Infrastructure`** (`net10.0`): Implements Application ports (`SQLite`, `Markdig`, `.mbypkg` packaging, sliding WebApp generator, CDP verifier, `HttpLocalWebHost`, `ProcessMelomgAdapter`, `DraftContentValidator`, `MutableWorkingDirectoryProvider`, `FileSystemWorkspaceSignalWatcher`, `WorkspaceAgentBridgeWriter`, `WorkspacePdfDiscoveryService`). Uses targeted SQLite pool clearing (`SqliteConnection.ClearPool`) rather than global `ClearAllPools`.
-   - **`Meloberry.Cli`** (`net10.0`): Thin cross-platform 11-verb CLI composition root (`mby`: `prime`, `spec`, `preset`, `pdf`, `draft`, `check`, `build`, `pkg`, `layout`, `analyze`, `version`). Only `Meloberry.Cli.Hosting` may reference `Meloberry.Infrastructure`. Never link `Meloberry.Integrations.Melomg`, `Melomg.*`, WinRT, or ONNX Runtime into `Meloberry.Cli` (`mby pdf` uses the WinRT-free subprocess `ProcessMelomgAdapter` over `melomg.exe --json` with `--emit-relabel-yaml`, `mby prime` exports `<workspace>/docs/` + `mby_builder.py` + lean `AGENTS.md`, and `mby draft sync ./session.yaml --dry-run` validates declarative YAML manifests with multi-error reporting).
+   - **`Meloberry.Cli`** (`net10.0`): Thin cross-platform 12-verb CLI composition root (`mby`: `prime`, `spec`, `preset`, `pdf`, `draft`, `check`, `build`, `pkg`, `layout`, `analyze`, `review`, `version`). Only `Meloberry.Cli.Hosting` may reference `Meloberry.Infrastructure`. Never link `Meloberry.Integrations.Melomg`, `Melomg.*`, WinRT, or ONNX Runtime into `Meloberry.Cli` (`mby pdf` uses the WinRT-free subprocess `ProcessMelomgAdapter` over `melomg.exe --json` with `--emit-relabel-yaml`, `mby prime` exports `<workspace>/docs/` + `mby_builder.py` + lean `AGENTS.md`, `mby draft sync ./session.yaml --dry-run` validates declarative YAML manifests with multi-error reporting, and `mby review` manages cross-workspace spaced-repetition decks).
    - **`Meloberry.Gui`** (`net10.0-windows`): Single-instance pure Win32 HWND + WebView2 human editing & visual studio (no WinForms/WPF, decoupled from WinRT projections and in-process `Melomg.*`, using named `Mutex` + `WM_COPYDATA` workspace handoff on duplicate launch). Only `Meloberry.Gui.Hosting` may reference `Meloberry.Infrastructure` and bridges PDF extraction via `ProcessMelomgAdapter` over standalone `melomg.exe --json`. `Meloberry.Gui.Bridge.Controllers` and `Meloberry.Gui.Windowing` consume only `Meloberry.Application` handlers/ports and `IPdfFigureExtractionPort`. The embedded 19-spec Layout Editor renders directly from core via `GetLayoutEditorHtmlHandler` (`HostBridge` `<iframe srcdoc>` + `postMessage` -> `layout.get`/`layout.save`/`layout.reset` RPCs, without `HttpLocalWebHost`). Skips `AGENTS.md` in Manual Studio mode, exports `AGENTS.md` + `<workspace>/docs/` + `mby_builder.py` on workspace activation, includes a Setup-page Starter Preset picker (`workflow.activate` `presetId`), gates Agentic Pipeline workflows on installed `mby` / `melomg` capabilities, tails `.meloberry/events.jsonl` from EOF + watches `assets/` live, and owns staggered card cascade animations. Features a 4-Workflow Landing Page (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*) with a dedicated right-aligned *Layout Editor* page card, Android Navigation-style sliding transitions inside workflows, 50px extended titlebar chrome enabled by default (`--native-frame` opt-out), 4 themes (`Berry`, `Light`, `Dark`, `Paper`), and modular `WebAssets/` (`styles/`, `icons/ui/`, `js/`).
 4. **No SharedKernel Across Bounded Contexts:** Keep `Result`/`Error`, `IndexedListReorderer`, and `MonotonicTimestampIdGenerator` duplicated between `Meloberry` and `Melomg` to preserve independent trimming and build graphs.
-5. **CLI Wire Compatibility & Build Hygiene:**
-   - Preserve existing `mby` CLI verbs, `--json` envelopes, exit codes, and `Meloberry.CliTests` assertions.
-   - Keep `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` on all `src/` projects.
-   - Always run `scripts/verify-all.ps1` before finishing a task.
+5. **Permanent Architecture & Contract Invariants** *(consolidated from retired `REFACTOR_RULES.md`)*:
+   - **Zero-exception vertical domain isolation**: `CleanCliDependencyRuleTests.VerticalDomainIsolation_CoreLayersRespectAllowedDomainDependencies` enforces 0 temporary allowlist exceptions. Only `Application/Orchestration/` may coordinate 2+ sibling domains (`Analytics` stays strictly isolated to `Kernel` + `Analytics`).
+   - **Wire contracts & `.mbypkg` v0**: Preserve existing `mby` CLI verbs/flags, `--json` envelopes, exit codes, WebView2 RPC signatures, SQLite table/column names, `.meloberry/draft.json`, and `.meloberry/events.jsonl` unless explicitly changed. `.mbypkg` uses pre-1.0 **v0 (`packageVersion: "0.0"`)** with no v1/v2 backward compatibility.
+   - **Frozen tests & warnings**: Keep `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` on all `src/` projects, never add `#pragma warning disable` / `<NoWarn>`, and never weaken existing test or `Meloberry.ArchitectureTests` assertions.
+   - **Security invariants**: Preserve `PathConfinement`, UTF-8 BOM stripping, magic-byte image verification, SVG sanitization, ZIP byte limits, CSRF checks, and `AtomicFileWriter`.
+   - **Zero Node in Debug & `<LogicalName>` stability**: `tools/frontend/` (`Biome` / `esbuild`) remains strictly opt-in / Release-only (`-p:MinifyWebAssets=true`) so Debug and default Release builds never require Node; embedded `<LogicalName>` values in `Meloberry.Infrastructure.csproj` remain stable.
+   - **Scoped changes & verification**: Separate structural moves from behavioral rewrites, keep `docs/ARCHITECTURE.md` synchronized when architecture changes, and run `scripts/verify-all.ps1` (or `dotnet test Meloberry.sln`) with 0 warnings before finishing.
 
 ---
 
@@ -28,9 +31,10 @@
 Meloberry/
 ├── .gitmodules                              # Submodule registration for modules/melomg
 ├── .gitignore
-├── AGENTS.md                                # Monorepo architecture & agent directives (this file)
+├── AGENTS.md                                # Monorepo architecture, permanent invariants & agent directives (this file)
+├── ANALYSIS_EXTENSION.md                    # Post-Phase 11 spaced-repetition & AI-agent telemetry extension roadmap
+├── LICENSE.txt                              # GNU AGPL v3 license
 ├── README.md                                # Project overview, quick start, installers & documentation index
-├── REFACTOR_RULES.md                        # Mandatory refactoring contract & Phases 7–11 guardrails
 ├── Directory.Build.props                    # Root MSBuild defaults (UseArtifactsOutput=true, NuGetAudit=false)
 ├── Meloberry.sln                            # Master solution (Core + CLI + GUI + Melomg src + Meloberry tests)
 ├── Meloberry.Cli.slnf                       # Cross-platform CLI solution filter (Core + CLI + UnitTests + CliTests)
@@ -53,7 +57,8 @@ Meloberry/
 │   ├── build-installers.ps1                 # Publishes all 3 apps and compiles Complete Suite, Standalone GUI, Standalone CLI, and Standalone MELOMG installers into app/installers/
 │   └── closing.ps1                          # End-of-day cleanup: removes build/test artifacts while preserving published exes and installers in app/
 ├── docs/
-│   ├── ARCHITECTURE.md                      # Clean Architecture layers, DI, SQLite schemas, rollback & WebApp tree-shaking
+│   ├── README.md                            # Documentation hub linking all guides
+│   ├── ARCHITECTURE.md                      # 2D Matrix Modular Monolith, DI, SQLite WAL + review_schedule.db & WebApp tree-shaking
 │   ├── BUILD_AND_RELEASE.md                 # Scripts, Inno Setup 6 variants & release version-bump checklist
 │   ├── GUI.md                               # Desktop Studio guide, CLI flags, themes, JSON-RPC bridge & live sync
 │   └── cli/                                 # mby CLI documentation (README, COMMANDS, AI_AGENT_PLAYBOOK, JSON_AND_PACKAGES, LAYOUTS_LINT_AND_WEBAPP)
@@ -74,6 +79,8 @@ Meloberry/
 │       ├── src/                             # Melomg.Domain, Melomg.Application, Melomg.Infrastructure, Melomg.Cli
 │       └── tests/                           # Melomg.UnitTests, Melomg.CliTests, Melomg.ArchitectureTests
 ├── tools/
+│   ├── README.md                            # Index of developer tools & opt-in frontend harness
+│   ├── frontend/                            # Node.js | Opt-in Biome linter & Release-only esbuild minifier for embedded WebApp/LayoutEditor assets
 │   └── Meloberry.CodeProbe/                 # net10.0 | Standalone Roslyn syntax-probe CLI backing probe-codebase-var & probe-codebase-relationship (excluded from Meloberry.sln & installers)
 └── tests/
     ├── Directory.Build.props                # Imports root Directory.Build.props

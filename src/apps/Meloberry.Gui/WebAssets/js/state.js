@@ -64,7 +64,13 @@ export const appState = {
   },
   isDragging: false,
   pendingExternalDraft: null,
-  lastPulseIds: new Map()
+  lastPulseIds: new Map(),
+  reviewStatus: {
+    loaded: false,
+    dueCount: 0,
+    totalTrackedCards: 0,
+    nextDueAtUtc: null
+  }
 };
 
 const listeners = new Set();

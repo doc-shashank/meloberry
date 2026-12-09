@@ -64,9 +64,9 @@ Requires Inno Setup 6 (`iscc.exe`).
 
 | Variant | Command | Output | Bundled Docs |
 | :--- | :--- | :--- | :--- |
-| **Complete Suite** | `iscc /DVariant=suite /DGuiVersion=0.3.0 /DCliVersion=0.3.0 /DMelomgVersion=2.4.2 scripts\meloberry.iss` | `app/installers/meloberry-complete-Setup.exe` | `GUI\docs\GUI.md` (with `gui`), `CLI\docs\*.md` (with `cli`) |
-| **Standalone GUI** | `iscc /DVariant=gui /DGuiVersion=0.3.0 scripts\meloberry.iss` | `app/installers/meloberry-GUI-<ver>-Setup.exe` | `{app}\docs\GUI.md` |
-| **Standalone CLI** | `iscc /DVariant=cli /DCliVersion=0.3.0 scripts\meloberry.iss` | `app/installers/Meloberry-CLI-<ver>-Setup.exe` | `{app}\docs\*.md` (`docs/cli/*.md`) |
+| **Complete Suite** | `iscc /DVariant=suite /DGuiVersion=<ver> /DCliVersion=<ver> /DMelomgVersion=<ver> scripts\meloberry.iss` | `app/installers/meloberry-complete-Setup.exe` | `GUI\docs\GUI.md` (with `gui`), `CLI\docs\*.md` (with `cli`) |
+| **Standalone GUI** | `iscc /DVariant=gui /DGuiVersion=<ver> scripts\meloberry.iss` | `app/installers/meloberry-GUI-<ver>-Setup.exe` | `{app}\docs\GUI.md` |
+| **Standalone CLI** | `iscc /DVariant=cli /DCliVersion=<ver> scripts\meloberry.iss` | `app/installers/Meloberry-CLI-<ver>-Setup.exe` | `{app}\docs\*.md` (`docs/cli/*.md`) |
 | **Standalone MELOMG** | Built via `modules/melomg` installer script invoked by `build-installers.ps1` | `app/installers/Meloberry-MELOMG-<ver>-Setup.exe` | `{app}\docs\*.md` |
 
 All 4 installers enforce scope consistency (Current User vs All Users), include a **Program Maintenance** page when re-running the same version (Modify/Repair/Uninstall/Exit for Complete Suite; Repair/Uninstall/Exit for standalone installers), support independent toggling of GUI Studio, CLI, and MELOMG in Complete Suite with `[Installed]` / `[Not installed]` annotations and component version labels, detect cross-installer conflicts (Complete Suite <-> standalone), check `.NET 10` (and `WebView2` when GUI is selected), and use component-specific `.ico` icons (`icons/` and `modules/melomg/scripts/icons/`).

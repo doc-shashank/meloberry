@@ -215,6 +215,9 @@ function switchViewImmediate(viewName) {
   if (prevView !== viewName) {
     controllers[viewName]?.onActivate?.();
   }
+  if (viewName === "landing") {
+    void refreshReviewStatus();
+  }
   if (
     viewName === "landing" ||
     viewName === "viewer" ||
@@ -242,6 +245,29 @@ function openTargetInViewer(targetPath) {
   switchView("viewer", () => {
     controllers.viewer?.openTarget?.(targetPath);
   });
+}
+
+function openReviewDeckInViewer(options = {}) {
+  switchView("viewer", () => {
+    controllers.viewer?.openReviewDeck?.(options);
+  });
+}
+
+async function refreshReviewStatus() {
+  if (!rpc.isAvailable) return;
+  try {
+    const res = await rpc.call("review.status", { limit: 30 });
+    setState({
+      reviewStatus: {
+        loaded: true,
+        dueCount: Number(res?.dueCount || 0),
+        totalTrackedCards: Number(res?.totalTrackedCards || 0),
+        nextDueAtUtc: res?.nextDueAtUtc || null
+      }
+    }, "review-status");
+  } catch {
+    // Non-fatal: keep existing badge state
+  }
 }
 
 function formatWorkspaceLabel(dirPath, emptyLabel = "No Active Workspace") {
@@ -1152,7 +1178,8 @@ async function boot() {
   document.documentElement.dataset.theme = appState.theme;
 
   controllers.landing = createLandingController($("view-landing"), {
-    onSelectWorkflow: (wfId) => switchView(wfId)
+    onSelectWorkflow: (wfId) => switchView(wfId),
+    onOpenReviewDeck: () => openReviewDeckInViewer({ limit: 30 })
   });
   controllers.create = createCreateFlowController($("view-create"), {
     onOpenInViewer: openTargetInViewer,
@@ -1200,6 +1227,7 @@ async function boot() {
   const workspaceListPromise = rpc.call("workspace.list", { includeAll: true });
   const runtimePromise = rpc.call("melomg.runtime.status");
   const toolchainPromise = rpc.call("shell.toolchain.status");
+  void refreshReviewStatus();
   void ensureSchemaCatalog().catch(() => {});
 
   // 1. Fast path: host metadata, window maximize state, and active workspace/draft hydration.
