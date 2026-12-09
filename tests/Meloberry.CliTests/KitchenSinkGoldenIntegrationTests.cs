@@ -1,0 +1,577 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Meloberry.Application.Abstractions;
+using Meloberry.Application.UseCases.Diagnostics;
+using Meloberry.Application.UseCases.Drafts;
+using Meloberry.Application.UseCases.Json;
+using Meloberry.Application.UseCases.Layouts;
+using Meloberry.Cli.Abstractions;
+using Meloberry.Cli.Hosting;
+using Meloberry.Domain.Common;
+using Meloberry.Domain.Layouts;
+using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Meloberry.CliTests;
+
+[Collection("CwdTests")]
+public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
+{
+    [GeneratedRegex(@"""generatedAtUtc"":""[^""]+""", RegexOptions.Compiled)]
+    private static partial Regex GeneratedAtUtcRegex();
+
+    private readonly WorkspaceTestFixture _fx = new("mby_kitchen_sink_golden");
+
+    public void Dispose() => _fx.Dispose();
+
+    [Fact]
+    public async Task KitchenSink_All19Specs_BuildVerifyPackageRoundTrip_And_UiBuilders_HoldGoldenInvariants()
+    {
+        var ws = _fx.SubDir("kitchen_ws");
+        await SeedKitchenSinkWorkspaceAsync(ws);
+
+        // 1. Sync declarative session.yaml covering all 19 content specs (7 article + 12 quiz) + KaTeX + hover links + images
+        var manifestPath = Path.Combine(ws, "session.yaml");
+        var syncC = new TestConsole();
+        var syncExit = await CliApplicationRunner.ExecuteAsync(
+            ["draft", "sync", manifestPath, "--workspace", ws, "--json"],
+            syncC, _fx.AppDataDir);
+        Assert.True(syncExit == ExitCodes.Success, $"draft sync failed ({syncExit}): {syncC.StandardOutput}\n{syncC.StandardError}");
+
+        var readyC = new TestConsole();
+        var readyExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", "--readiness", "--workspace", ws, "--json"],
+            readyC, _fx.AppDataDir);
+        Assert.True(readyExit == ExitCodes.Success, $"check --readiness failed: {readyC.StandardOutput}\n{readyC.StandardError}");
+        using (var readyDoc = JsonDocument.Parse(readyC.StandardOutput))
+        {
+            var data = readyDoc.RootElement.GetProperty("data");
+            Assert.True(data.GetProperty("isReady").GetBoolean());
+            Assert.Equal(19, data.GetProperty("totalSpecs").GetInt32());
+            Assert.Equal(19, data.GetProperty("filledSpecs").GetInt32());
+            Assert.Equal(0, data.GetProperty("invalidSpecs").GetInt32());
+        }
+
+        var lintC = new TestConsole();
+        var lintExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", "--lint", "--workspace", ws, "--json"],
+            lintC, _fx.AppDataDir);
+        Assert.True(lintExit == ExitCodes.Success, $"check --lint failed: {lintC.StandardOutput}\n{lintC.StandardError}");
+
+        // 2. Finalize into workspace + build WebApp with --all-themes --verify --static-only
+        var webOut1 = Path.Combine(_fx.TempRoot, "dist_web_1");
+        var finC = new TestConsole();
+        var finExit = await CliApplicationRunner.ExecuteAsync(
+            ["draft", "finalize", "--workspace", ws, "-o", webOut1, "--all-themes", "--verify", "--static-only", "--json"],
+            finC, _fx.AppDataDir);
+        Assert.True(finExit == ExitCodes.Success, $"draft finalize failed ({finExit}): {finC.StandardOutput}\n{finC.StandardError}");
+
+        string sessionId;
+        using (var finDoc = JsonDocument.Parse(finC.StandardOutput))
+        {
+            var data = finDoc.RootElement.GetProperty("data");
+            sessionId = data.GetProperty("targetId").GetString()!;
+            Assert.StartsWith("Session_", sessionId, StringComparison.Ordinal);
+            Assert.True(data.GetProperty("verify").GetProperty("passed").GetBoolean());
+        }
+
+        var workspaceStorageDir = Path.Combine(ws, ".meloberry", "workspaces", sessionId);
+        Assert.True(Directory.Exists(workspaceStorageDir));
+
+        // 3. Verify mby build directly against persisted workspace produces deterministic golden output
+        var webOut2 = Path.Combine(_fx.TempRoot, "dist_web_2");
+        var buildC = new TestConsole();
+        var buildExit = await CliApplicationRunner.ExecuteAsync(
+            ["build", workspaceStorageDir, "-o", webOut2, "--all-themes", "--verify", "--static-only", "--json"],
+            buildC, _fx.AppDataDir);
+        Assert.True(buildExit == ExitCodes.Success, $"mby build failed ({buildExit}): {buildC.StandardOutput}\n{buildC.StandardError}");
+
+        await AssertWebAppGoldenStructureAndDeterminismAsync(webOut1, webOut2);
+
+        // 4. Optional headless CDP browser oracle (runs whenever Edge/Chrome is installed; gracefully skips ONLY if browser binary is absent)
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
+        {
+            var verifier = scope.ServiceProvider.GetRequiredService<IHeadlessWebAppVerifier>();
+            var cdpRes = await verifier.VerifyAsync(webOut1, staticOnly: false, timeoutSeconds: 45);
+            if (!cdpRes.IsSuccess)
+            {
+                Assert.Equal("Verify.BrowserNotFound", cdpRes.Error!.Code);
+            }
+            else
+            {
+                var rep = cdpRes.Value;
+                Assert.True(rep.Passed,
+                    $"Headless CDP verification failed. ConsoleErrors=[{string.Join("; ", rep.ConsoleErrors)}], " +
+                    $"BrokenAssets=[{string.Join("; ", rep.BrokenAssets)}], " +
+                    $"OverflowIssues=[{string.Join("; ", rep.OverflowIssues)}], " +
+                    $"KatexErrors=[{string.Join("; ", rep.KatexErrors)}]");
+                Assert.Empty(rep.ConsoleErrors);
+                Assert.Empty(rep.BrokenAssets);
+                Assert.Empty(rep.KatexErrors);
+                Assert.True(rep.SlidesChecked >= 2);
+                Assert.True(rep.ImagesChecked >= 1);
+            }
+        }
+
+        // 5. .mbypkg export -> import -> InspectEntity (Spec & Markdown views) round-trip
+        var pkgPath = Path.Combine(_fx.TempRoot, "kitchen_sink.mbypkg");
+        var importDest = _fx.SubDir("imported_pkg");
+
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
+        {
+            var setLayout = scope.ServiceProvider.GetRequiredService<SetLayoutPropertyHandler>();
+            Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "2"))).IsSuccess);
+        }
+
+        using (_fx.PushCwd(ws))
+        {
+            var expC = new TestConsole();
+            var expExit = await CliApplicationRunner.ExecuteAsync(
+                ["pkg", "export", sessionId, "desktop", pkgPath, "--include-layout", "--json"],
+                expC, _fx.AppDataDir);
+            Assert.True(expExit == ExitCodes.Success, $"pkg export failed ({expExit}): {expC.StandardOutput}\n{expC.StandardError}");
+            Assert.True(File.Exists(pkgPath));
+
+            var impC = new TestConsole();
+            var impExit = await CliApplicationRunner.ExecuteAsync(
+                ["pkg", "import", pkgPath, importDest, "--json"],
+                impC, _fx.AppDataDir);
+            Assert.True(impExit == ExitCodes.Success, $"pkg import failed ({impExit}): {impC.StandardOutput}\n{impC.StandardError}");
+
+            string importedId;
+            using (var impDoc = JsonDocument.Parse(impC.StandardOutput))
+            {
+                var data = impDoc.RootElement.GetProperty("data");
+                importedId = data.GetProperty("importedId").GetString()!;
+                Assert.True(data.GetProperty("includedLayout").GetBoolean());
+            }
+
+            // Inspect imported workspace in both Spec and Markdown views and verify round-trip parseability
+            using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+            using var scope = sp.CreateScope();
+            var inspect = scope.ServiceProvider.GetRequiredService<InspectEntityHandler>();
+            var specLoader = scope.ServiceProvider.GetRequiredService<IDeclarativeSpecLoader>();
+
+            var importedStorageDir = Path.Combine(importDest, importedId);
+            var specViewRes = await inspect.HandleAsync(new InspectEntityQuery(importedStorageDir, InspectViewMode.Spec));
+            Assert.True(specViewRes.IsSuccess, specViewRes.Error?.Description);
+            Assert.NotNull(specViewRes.Value.Spec);
+
+            var specJson = specViewRes.Value.Spec!.ToJsonString();
+            foreach (var expectedTopic in new[]
+            {
+                "text", "image", "callout", "table", "diagram-explore", "reveal",
+                "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
+                "diff", "mechanism", "relabel", "case", "classify", "match", "numeric"
+            })
+            {
+                Assert.Contains($"\"{expectedTopic}\"", specJson, StringComparison.OrdinalIgnoreCase);
+            }
+            Assert.Contains("vwf_card", specJson, StringComparison.Ordinal);
+
+            var mdRoundTripDir = _fx.SubDir("md_roundtrip");
+            var mdViewRes = await inspect.HandleAsync(new InspectEntityQuery(importedStorageDir, InspectViewMode.Markdown, mdRoundTripDir));
+            Assert.True(mdViewRes.IsSuccess, mdViewRes.Error?.Description);
+            Assert.NotNull(mdViewRes.Value.MarkdownFiles);
+            Assert.True(mdViewRes.Value.MarkdownFiles!.Count >= 3);
+
+            var reloadedRes = await specLoader.LoadAsync(mdRoundTripDir);
+            Assert.True(reloadedRes.IsSuccess, $"Markdown round-trip reload failed: {reloadedRes.Error?.Description}");
+            Assert.NotNull(reloadedRes.Value.Components);
+            Assert.Equal(2, reloadedRes.Value.Components!.Count);
+            Assert.Equal(6, reloadedRes.Value.Components[0].Blocks!.Count);
+            Assert.Single(reloadedRes.Value.Components[0].Links!);
+            Assert.Equal(12, reloadedRes.Value.Components[1].Questions!.Count);
+        }
+
+        // 6. Smoke-check LayoutEditorPageBuilder (HTTP + HostBridge) and DraftCanvasPageBuilder (all 7 blocks + all 12 quiz specs)
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
+        {
+            var meta = scope.ServiceProvider.GetRequiredService<IHostMetadataProvider>().GetMetadata();
+            var layoutEditor = scope.ServiceProvider.GetRequiredService<ILayoutEditorPageBuilder>();
+
+            var httpHtml = layoutEditor.BuildHtml("relabel", meta, "golden-csrf", LayoutEditorTransportMode.Http, "berry");
+            Assert.Contains("Meloberry Layout Editor", httpHtml);
+            Assert.Contains("golden-csrf", httpHtml);
+            foreach (var target in LayoutBoundsCatalog.AllSpecTargets)
+                Assert.Contains($"id: '{target}'", httpHtml);
+
+            var bridgeHtml = layoutEditor.BuildHtml("mcq", meta, null, LayoutEditorTransportMode.HostBridge, "dark");
+            Assert.Contains("mby-layout-dirty", bridgeHtml);
+            Assert.Contains("data-app-theme=\"dark\"", bridgeHtml);
+
+            var canvasHandler = scope.ServiceProvider.GetRequiredService<GetDraftCanvasHtmlHandler>();
+            var artCanvas = await canvasHandler.HandleAsync(new GetDraftCanvasHtmlQuery(ws, ComponentId: "art_ks", AppTheme: "paper"));
+            Assert.True(artCanvas.IsSuccess, artCanvas.Error?.Description);
+            Assert.Contains("data-app-theme=\"paper\"", artCanvas.Value.Html);
+            Assert.Contains("vwf_card", artCanvas.Value.Html);
+            Assert.Contains("data-canvas-spec-id", artCanvas.Value.Html);
+
+            var getDraft = await scope.ServiceProvider.GetRequiredService<GetDraftHandler>().HandleAsync(new GetDraftQuery(ws));
+            Assert.True(getDraft.IsSuccess);
+            var quizComp = getDraft.Value.Draft.Components!.Single(c => c.Id == "quiz_ks");
+            Assert.Equal(12, quizComp.OrderedItems!.Count);
+
+            foreach (var qSpec in quizComp.OrderedItems)
+            {
+                var qCanvas = await canvasHandler.HandleAsync(new GetDraftCanvasHtmlQuery(ws, ComponentId: "quiz_ks", QuestionSpecId: qSpec.Id, AppTheme: "berry"));
+                Assert.True(qCanvas.IsSuccess, $"Canvas build failed for quiz spec '{qSpec.Id}' ({qSpec.Topic}): {qCanvas.Error?.Description}");
+                Assert.Contains($"\"specId\":\"{qSpec.Id}\"", qCanvas.Value.Html);
+            }
+        }
+    }
+
+    private static async Task AssertWebAppGoldenStructureAndDeterminismAsync(string webOut1, string webOut2)
+    {
+        var files1 = Directory.EnumerateFiles(webOut1, "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(webOut1, p).Replace('\\', '/'))
+            .Where(p => !p.StartsWith("reports/", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+
+        var files2 = Directory.EnumerateFiles(webOut2, "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(webOut2, p).Replace('\\', '/'))
+            .Where(p => !p.StartsWith("reports/", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(files1, files2);
+
+        // Core emitted files
+        Assert.Contains("index.html", files1);
+        Assert.Contains("styles.css", files1);
+        Assert.Contains("app.js", files1);
+        Assert.Contains("katex/katex.min.js", files1);
+        Assert.Contains("katex/katex.min.css", files1);
+
+        // Every content spec & auxiliary runtime component should be emitted for the kitchen-sink deck
+        var expectedComponentAssets = new[]
+        {
+            "components/aux/media-zoom.css",
+            "components/aux/media-zoom.js",
+            "components/aux/links.css",
+            "components/aux/links.js",
+            "components/aux/quiz-bundle.css",
+            "components/aux/quiz-bundle.js",
+            "components/aux/graded-core.css",
+            "components/aux/graded-core.js",
+            "components/aux/rating-row.css",
+            "components/aux/dnd-shuffle.css",
+            "components/aux/dnd-shuffle.js",
+            "components/blocks/article.css",
+            "components/blocks/callout.css",
+            "components/blocks/callout.js",
+            "components/blocks/table.css",
+            "components/blocks/table.js",
+            "components/blocks/diagram-explore.css",
+            "components/blocks/diagram-explore.js",
+            "components/blocks/reveal.css",
+            "components/blocks/reveal.js",
+            "components/questions/choice-grid.css",
+            "components/questions/mcq.js",
+            "components/questions/assertion-reason.css",
+            "components/questions/assertion-reason.js",
+            "components/questions/flashcard.css",
+            "components/questions/flashcard.js",
+            "components/questions/numeric.css",
+            "components/questions/numeric.js",
+            "components/questions/recall-utils.js",
+            "components/questions/blank-input.css",
+            "components/questions/no-error.css",
+            "components/questions/fill-blank.css",
+            "components/questions/fill-blank.js",
+            "components/questions/spot-error.css",
+            "components/questions/spot-error.js",
+            "components/questions/diff.css",
+            "components/questions/diff.js",
+            "components/questions/relabel.css",
+            "components/questions/relabel.js",
+            "components/questions/mechanism.css",
+            "components/questions/mechanism.js",
+            "components/questions/classify.css",
+            "components/questions/classify.js",
+            "components/questions/match.css",
+            "components/questions/match.js",
+            "components/questions/case.css",
+            "components/questions/case.js"
+        };
+
+        foreach (var compAsset in expectedComponentAssets)
+        {
+            Assert.Contains(compAsset, files1);
+            var full1 = Path.Combine(webOut1, compAsset.Replace('/', Path.DirectorySeparatorChar));
+            var full2 = Path.Combine(webOut2, compAsset.Replace('/', Path.DirectorySeparatorChar));
+            var text1 = await File.ReadAllTextAsync(full1);
+            var text2 = await File.ReadAllTextAsync(full2);
+            Assert.False(string.IsNullOrWhiteSpace(text1), $"Component asset '{compAsset}' was empty.");
+            Assert.Equal(text1, text2);
+        }
+
+        // All 4 themes must be present in styles.css and identical across deterministic rebuilds
+        var styles1 = await File.ReadAllTextAsync(Path.Combine(webOut1, "styles.css"));
+        var styles2 = await File.ReadAllTextAsync(Path.Combine(webOut2, "styles.css"));
+        Assert.Equal(styles1, styles2);
+        Assert.Contains(":root", styles1);
+        Assert.Contains("html[data-theme=\"light\"]", styles1);
+        Assert.Contains("html[data-theme=\"dark\"]", styles1);
+        Assert.Contains("html[data-theme=\"paper\"]", styles1);
+
+        var index1 = await File.ReadAllTextAsync(Path.Combine(webOut1, "index.html"));
+        var index2 = await File.ReadAllTextAsync(Path.Combine(webOut2, "index.html"));
+        Assert.Equal(index1, index2);
+        Assert.Contains("katex/katex.min.css", index1);
+        Assert.Contains("app.js", index1);
+
+        var appJs1 = await File.ReadAllTextAsync(Path.Combine(webOut1, "app.js"));
+        var appJs2 = await File.ReadAllTextAsync(Path.Combine(webOut2, "app.js"));
+        Assert.Equal(
+            GeneratedAtUtcRegex().Replace(appJs1, "\"generatedAtUtc\":\"<ts>\""),
+            GeneratedAtUtcRegex().Replace(appJs2, "\"generatedAtUtc\":\"<ts>\""));
+        Assert.Contains("vwf_card", appJs1);
+        Assert.Contains("mby-theme-override", appJs1);
+    }
+
+    private static async Task SeedKitchenSinkWorkspaceAsync(string ws)
+    {
+        var assetsDir = Path.Combine(ws, "assets");
+        var contentDir = Path.Combine(ws, "content");
+        Directory.CreateDirectory(assetsDir);
+        Directory.CreateDirectory(contentDir);
+
+        await TestAssets.WritePngAsync(Path.Combine(assetsDir, "fig_hemo.png"));
+
+        // 7 Article specs
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_text.md"),
+            """
+            ## Primary Hemostasis
+
+            Platelet adhesion depends on [vWF](mby://card/vwf_card) and shear force $\tau = \mu \frac{du}{dy}$.
+
+            $$
+            CO = HR \times SV
+            $$
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_callout.md"),
+            """
+            :::callout{tone="clinical" title="Clinical Pearl"}
+            Bernard-Soulier syndrome lacks **GpIb**, impairing adhesion to vWF.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_table.md"),
+            """
+            :::table{title="Platelet Receptors" stickyFirstCol=true hideableCols="2"}
+            | Receptor | Ligand |
+            | --- | --- |
+            | GpIb | vWF |
+            | GpIIb/IIIa | Fibrinogen |
+            :::footnote
+            Key receptors in primary hemostasis.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_diagram.md"),
+            """
+            :::diagram-explore{image="assets/fig_hemo.png" title="Platelet Diagram" caption="Endothelial interface" alt="Hemostasis diagram"}
+            boxes:
+              - label: GpIb
+                rect: [0.1, 0.1, 0.25, 0.25]
+                note: Binds von Willebrand factor on exposed collagen.
+              - label: GpIIb/IIIa
+                rect: [0.55, 0.45, 0.3, 0.25]
+                note: Cross-links adjacent platelets via fibrinogen.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_reveal.md"),
+            """
+            :::reveal{title="Activation Cascade" showFirst=true}
+            > Step 1: Adhesion
+            GpIb binds vWF on subendothelial collagen.
+            > Step 2: Aggregation
+            GpIIb/IIIa links platelets via fibrinogen.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_link.md"),
+            """
+            :::link{id="vwf_card" title="von Willebrand Factor"}
+            Multimeric glycoprotein bridging subendothelial collagen and platelet **GpIb**.
+            :::
+            """);
+
+        // 12 Quiz specs
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_mcq.md"),
+            """
+            :::mcq{multi=true}
+            Select true statements about primary hemostasis:
+            - [x] GpIb binds vWF
+            - [x] GpIIb/IIIa binds fibrinogen
+            - [ ] Factor VIII cleaves fibrin
+            :::explanation
+            Both GpIb and GpIIb/IIIa mediate primary plug formation.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_flashcard.md"),
+            """
+            :::flashcard{frontPosition="belowImage"}
+            :::front
+            Primary hemostasis defect with giant platelets?
+            :::back
+            **Bernard-Soulier syndrome** (GpIb deficiency).
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_fill_blank.md"),
+            """
+            :::fill-blank{fuzzy=true}
+            Adhesion requires {{vWF | von Willebrand factor}} and energy $\Delta G < 0$.
+            :::explanation
+            vWF links collagen to GpIb.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_ar.md"),
+            """
+            :::assertion-reason{answer="both-explain" scheme="4opt"}
+            A: Aspirin prolongs bleeding time.
+            R: Aspirin irreversibly acetylates platelet COX-1, blocking TXA2 synthesis.
+            :::explanation
+            Loss of TXA2 impairs platelet aggregation.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_spot_error.md"),
+            """
+            :::spot-error{requireFix=true allowNoError=true}
+            In [primary hemostasis], [GpIb] binds [~~fibrinogen~~ -> vWF] on exposed collagen.
+            :::explanation
+            GpIb binds vWF; GpIIb/IIIa binds fibrinogen.
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_diff.md"),
+            """
+            :::diff{mode="fill" title="Primary vs Secondary Hemostasis"}
+            | Feature | Primary | Secondary |
+            | --- | --- | --- |
+            | Key Cell/Protein | {{Platelets}} | {{Fibrin}} |
+            | Main Test | {{Bleeding time}} | {{PT/aPTT}} |
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_mechanism.md"),
+            """
+            :::mechanism{title="Coagulation Sequence"}
+            1. Endothelial injury exposes tissue factor
+            2a. Factor VIIa activates Factor X
+            2b. Platelet surface provides phospholipid
+            3. Thrombin converts fibrinogen to fibrin
+            ! Plasmin dissolves the clot immediately
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_relabel.md"),
+            """
+            :::relabel{image="assets/fig_hemo.png" mode="bank" style="blur"}
+            prompt: Label the highlighted hemostasis structures:
+            distractors:
+              - Factor XII
+            boxes:
+              - label: GpIb
+                rect: [0.1, 0.1, 0.25, 0.25]
+              - label: Fibrinogen
+                rect: [0.55, 0.45, 0.3, 0.25]
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_case.md"),
+            """
+            :::case{title="Mucocutaneous Bleeding Vignette"}
+            A 16-year-old presents with epistaxis, prolonged bleeding time, and abnormal ristocetin cofactor assay.
+
+            ::::mcq
+            Most likely diagnosis?
+            - [x] von Willebrand disease
+            - [ ] Hemophilia A
+            ::::
+
+            ::::numeric{answer=150 tolerance="5%" unit="x10^9/L"}
+            Lower limit of normal platelet count?
+            ::::
+
+            ::::fill-blank
+            The deficient bridge glycoprotein is {{vWF | von Willebrand factor}}.
+            ::::
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_classify.md"),
+            """
+            :::classify{title="Coagulation Pathways"}
+            [Intrinsic]
+            - Factor XII
+            - Factor XI
+            [Extrinsic]
+            - Factor VII
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_match.md"),
+            """
+            :::match{title="Receptors and Roles"}
+            - GpIb :: Platelet adhesion
+            - GpIIb/IIIa :: Platelet aggregation
+            ! Plasminogen activation
+            :::
+            """);
+
+        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_numeric.md"),
+            """
+            :::numeric{answer=9 tolerance="10%" unit="min"}
+            Upper limit of normal bleeding time in minutes?
+            :::
+            """);
+
+        var manifest = """
+            title: "Kitchen Sink All 19 Specs"
+            description: "Golden verification fixture covering all 7 article blocks and all 12 quiz question types."
+            components:
+              - kind: article
+                id: art_ks
+                title: "All 7 Article Specs"
+                specs:
+                  - { id: ks_text, topic: text, file: content/art_text.md }
+                  - { id: ks_image, topic: image, image: assets/fig_hemo.png, caption: "Hemostasis Fig", alt: "Hemostasis diagram" }
+                  - { id: ks_callout, topic: callout, file: content/art_callout.md }
+                  - { id: ks_table, topic: table, file: content/art_table.md }
+                  - { id: ks_diag, topic: diagram-explore, file: content/art_diagram.md }
+                  - { id: ks_reveal, topic: reveal, file: content/art_reveal.md }
+                  - { id: ks_link, topic: link, file: content/art_link.md }
+              - kind: quiz
+                id: quiz_ks
+                title: "All 12 Quiz Specs"
+                specs:
+                  - { id: ks_mcq, topic: mcq, file: content/q_mcq.md }
+                  - { id: ks_fc, topic: flashcard, file: content/q_flashcard.md }
+                  - { id: ks_fb, topic: fill-blank, file: content/q_fill_blank.md }
+                  - { id: ks_ar, topic: assertion-reason, file: content/q_ar.md }
+                  - { id: ks_se, topic: spot-error, file: content/q_spot_error.md }
+                  - { id: ks_diff, topic: diff, file: content/q_diff.md }
+                  - { id: ks_mech, topic: mechanism, file: content/q_mechanism.md }
+                  - { id: ks_rel, topic: relabel, file: content/q_relabel.md }
+                  - { id: ks_case, topic: case, file: content/q_case.md }
+                  - { id: ks_cls, topic: classify, file: content/q_classify.md }
+                  - { id: ks_match, topic: match, file: content/q_match.md }
+                  - { id: ks_num, topic: numeric, file: content/q_numeric.md }
+            """;
+
+        await File.WriteAllTextAsync(Path.Combine(ws, "session.yaml"), manifest);
+    }
+}

@@ -454,7 +454,7 @@ public sealed class HttpLocalWebHost(
                 {
                     if (tEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(tEl.GetString()))
                     {
-                        await TryWriteJsonAsync(ctx.Response, 400, new { reset = false, errors = new[] { "Field 'targetType' must be a non-empty valid target string ('article', 'mcq', or 'flashcard')." } }, cancellationToken);
+                        await TryWriteJsonAsync(ctx.Response, 400, new { reset = false, errors = new[] { $"Field 'targetType' must be a non-empty valid target string ({string.Join(", ", LayoutBoundsCatalog.AllValidTargets)})." } }, cancellationToken);
                         return;
                     }
 
