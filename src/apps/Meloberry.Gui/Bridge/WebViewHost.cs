@@ -3,7 +3,9 @@ using System.Drawing;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.WebApp;
+using Meloberry.Domain.Kernel;
 using Microsoft.Web.WebView2.Core;
 
 namespace Meloberry.Gui.Bridge;

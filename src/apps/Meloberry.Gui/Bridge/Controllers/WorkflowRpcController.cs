@@ -1,9 +1,10 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Application.UseCases.Packaging;
-using Meloberry.Domain.Common;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Orchestration;
+using Meloberry.Application.WebApp;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 

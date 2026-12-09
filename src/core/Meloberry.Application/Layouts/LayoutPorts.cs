@@ -1,0 +1,22 @@
+using Meloberry.Application.Kernel;
+using Meloberry.Domain.Layouts;
+
+namespace Meloberry.Application.Layouts;
+
+public interface ILayoutRepository
+{
+    Task<IReadOnlyDictionary<string, LayoutProfile>> GetAllProfilesAsync(CancellationToken cancellationToken = default);
+    Task SaveProfilesAsync(IReadOnlyCollection<LayoutProfile> profiles, CancellationToken cancellationToken = default);
+}
+
+public enum LayoutEditorTransportMode { Http, HostBridge }
+
+public interface ILayoutEditorPageBuilder
+{
+    string BuildHtml(
+        string initialComponent,
+        HostMetadata toolMetadata,
+        string? csrfToken = null,
+        LayoutEditorTransportMode transportMode = LayoutEditorTransportMode.Http,
+        string? appTheme = null);
+}

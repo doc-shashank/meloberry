@@ -1,7 +1,7 @@
 using System.Threading.Channels;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Domain.Drafts;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Domain.Drafting.Drafts;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meloberry.Gui.Bridge;

@@ -1,8 +1,8 @@
 using System.IO.Compression;
 using System.Text;
 using Meloberry.Application;
-using Meloberry.Application.Abstractions;
-using Meloberry.Domain.Common;
+using Meloberry.Application.ContentSpecs;
+using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;

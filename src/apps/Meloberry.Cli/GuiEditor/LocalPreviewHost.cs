@@ -1,6 +1,9 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.Analytics;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.WebApp;
 using Meloberry.Cli.Abstractions;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Cli.GuiEditor;
 
@@ -112,10 +115,10 @@ public sealed class LocalPreviewHost(
         await handle.Completion;
         if (exitAfterFirstAnalysis && !captured)
         {
-            return Meloberry.Domain.Common.Result.Failure(new Meloberry.Domain.Common.Error(
+            return Meloberry.Domain.Kernel.Result.Failure(new Meloberry.Domain.Kernel.Error(
                 "Analysis.Cancelled",
                 "Live analysis was cancelled before results were captured.",
-                Meloberry.Domain.Common.ErrorType.Failure))
+                Meloberry.Domain.Kernel.ErrorType.Failure))
                 .ToExitCode(console, jsonOutput);
         }
 

@@ -1,7 +1,10 @@
 using System.Text.Json;
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Application.UseCases.Presets;
-using Meloberry.Domain.Common;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Orchestration;
+using Meloberry.Application.WebApp;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -128,7 +131,7 @@ public sealed class DraftRpcController(
                     VerifyWeb: RpcParams.GetBool(parameters, "verifyWeb"),
                     StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
-                    ExportTarget: exportTargetRes.Value ?? Domain.Drafts.DraftExportTarget.WebApp,
+                    ExportTarget: exportTargetRes.Value ?? Domain.Drafting.Drafts.DraftExportTarget.WebApp,
                     PackageOutputPath: RpcParams.GetString(parameters, "packageOutputPath"),
                     TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
                     IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),

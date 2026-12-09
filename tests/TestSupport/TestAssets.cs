@@ -1,3 +1,5 @@
+using Meloberry.Infrastructure.Media;
+
 namespace Meloberry.TestSupport;
 
 public static class TestAssets

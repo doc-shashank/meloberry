@@ -1,6 +1,5 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Domain.Common;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 

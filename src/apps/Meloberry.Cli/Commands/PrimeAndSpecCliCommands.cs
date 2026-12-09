@@ -1,6 +1,9 @@
 using System.Text;
-using Meloberry.Application.UseCases.Diagnostics;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Cli.Abstractions;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Cli.Commands;
 

@@ -1,16 +1,17 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Meloberry.Application.Abstractions;
-using Meloberry.Domain.Common;
-using Meloberry.Domain.Errors;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Layouts;
+using Meloberry.Application.Packaging;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
-using Meloberry.Domain.Payloads;
-using Meloberry.Domain.Questions;
-using Meloberry.Domain.Quizzes;
-using Meloberry.Domain.Sessions;
-using Meloberry.Infrastructure.Persistence;
-using Meloberry.Infrastructure.Services;
+using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.Media;
 
 namespace Meloberry.Infrastructure.Packaging;
 

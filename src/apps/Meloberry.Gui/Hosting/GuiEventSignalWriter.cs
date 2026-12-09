@@ -1,5 +1,5 @@
-using Meloberry.Application.Abstractions;
-using Meloberry.Infrastructure.Services;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Infrastructure.AgentBridge;
 
 namespace Meloberry.Gui.Hosting;
 

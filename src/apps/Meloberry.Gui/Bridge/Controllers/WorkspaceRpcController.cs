@@ -1,10 +1,10 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Common;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Application.UseCases.Quizzes;
-using Meloberry.Domain.Common;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Media;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 

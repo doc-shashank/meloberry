@@ -1,6 +1,7 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Domain.Common;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Cli.Abstractions;
 

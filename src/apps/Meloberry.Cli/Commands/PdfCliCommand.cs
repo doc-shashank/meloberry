@@ -1,7 +1,7 @@
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Common;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Media;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Domain.Common;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Cli.Commands;
 
