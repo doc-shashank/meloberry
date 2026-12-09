@@ -56,6 +56,7 @@ public static class GuiServiceRegistration
         RegisterController<DraftRpcController>(services, DraftRpcController.SupportedMethods);
         RegisterController<LayoutRpcController>(services, LayoutRpcController.SupportedMethods);
         RegisterController<MelomgRpcController>(services, MelomgRpcController.SupportedMethods);
+        RegisterController<ReviewRpcController>(services, ReviewRpcController.SupportedMethods);
         RegisterController<ShellRpcController>(services, ShellRpcController.SupportedMethods);
 
         return services;

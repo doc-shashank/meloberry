@@ -1717,7 +1717,8 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Contains("prime", cardResult.Value.Commands);
         Assert.Contains("draft", cardResult.Value.Commands);
         Assert.Contains("build", cardResult.Value.Commands);
-        Assert.Equal(11, cardResult.Value.Commands.Count);
+        Assert.Contains("review", cardResult.Value.Commands);
+        Assert.Equal(12, cardResult.Value.Commands.Count);
         Assert.True(cardResult.Value.ApproximateTokens > 0);
 
         var outFile = Path.Combine(_fx.WorkDir, "AGENTS.generated.md");

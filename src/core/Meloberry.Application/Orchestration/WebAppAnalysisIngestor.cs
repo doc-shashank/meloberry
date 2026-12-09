@@ -4,7 +4,9 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Orchestration;
 
-public sealed class WebAppAnalysisIngestor(IAnalysisReportStore reportStore) : IWebAppAnalysisIngestor
+public sealed class WebAppAnalysisIngestor(
+    IAnalysisReportStore reportStore,
+    RecordAnalysisToScheduleHandler? reviewRecorder = null) : IWebAppAnalysisIngestor
 {
     public async Task<Result<CapturedAnalysisResult>> SaveReportToWebAppDirectoryAsync(
         string webAppDirectory,
@@ -15,6 +17,10 @@ public sealed class WebAppAnalysisIngestor(IAnalysisReportStore reportStore) : I
         var res = await reportStore.SaveReportToWebAppDirectoryAsync(webAppDirectory, rawReportJson, rawMarkdown, cancellationToken);
         if (!res.IsSuccess) return res.Error!;
         var saved = res.Value;
+        if (reviewRecorder is not null)
+        {
+            await reviewRecorder.HandleAsync(new RecordAnalysisToScheduleCommand(saved.Report), cancellationToken);
+        }
         return new CapturedAnalysisResult(
             saved.JsonPath,
             saved.MarkdownPath,

@@ -52,7 +52,10 @@ try {
     )) {
         if (-not (Test-Path $scanRoot)) { continue }
         Get-ChildItem -Path $scanRoot -Recurse -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -in @('bin', 'obj', 'TestResults') } |
+            Where-Object {
+                $_.Name -in @('bin', 'obj', 'TestResults') -and
+                $_.FullName -notmatch '[\\/]node_modules([\\/]|$)'
+            } |
             ForEach-Object { $targetsToRemove.Add($_.FullName) }
     }
 

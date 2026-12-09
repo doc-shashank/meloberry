@@ -21,7 +21,9 @@ public sealed record AnalyzeWebAppResponse(
     IReadOnlyList<SessionAnalysisReport> ReportsAnalyzed,
     string MarkdownSummary);
 
-public sealed class AnalyzeWebAppHandler(IAnalysisReportStore reportStore)
+public sealed class AnalyzeWebAppHandler(
+    IAnalysisReportStore reportStore,
+    RecordAnalysisToScheduleHandler? reviewRecorder = null)
 {
     public async Task<Result<SavedAnalysisFiles>> IngestAsync(
         IngestAnalysisCommand command,
@@ -89,7 +91,15 @@ public sealed class AnalyzeWebAppHandler(IAnalysisReportStore reportStore)
             return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", $"Invalid analysis JSON: {ex.Message}");
         }
 
-        return await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, rawReportJson, rawMarkdown, cancellationToken);
+        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, rawReportJson, rawMarkdown, cancellationToken);
+        if (!savedRes.IsSuccess) return savedRes.Error!;
+
+        if (reviewRecorder is not null)
+        {
+            await reviewRecorder.HandleAsync(new RecordAnalysisToScheduleCommand(savedRes.Value.Report), cancellationToken);
+        }
+
+        return savedRes;
     }
 
     public async Task<Result<AnalyzeWebAppResponse>> HandleAsync(

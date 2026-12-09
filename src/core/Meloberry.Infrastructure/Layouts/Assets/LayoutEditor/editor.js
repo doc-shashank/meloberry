@@ -994,7 +994,7 @@
         const buildFace = isBack => {
           const body = tagZone(mk('div', 'mby-flashcard-body'), 'flashcard-face');
           const txt = mk('div');
-          const h3 = tagZone(mk('h3', null, isBack ? 'Portable .mbypkg v2.0 Export' : 'Front Prompt — Click Card to Flip'), 'heading');
+          const h3 = tagZone(mk('h3', null, isBack ? 'Portable .mbypkg v0 Export' : 'Front Prompt — Click Card to Flip'), 'heading');
           const p = tagZone(mk('p'), 'body-text');
           p.innerHTML = isBack
             ? 'Exports are content-only by default; pass <code>--include-layout</code> to bundle global profiles.'

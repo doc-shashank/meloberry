@@ -71,7 +71,7 @@ public static class AgentsMdRenderer
             sb.AppendLine($"- **Workspace Root**: `{input.WorkspacePath}`");
         }
 
-        sb.AppendLine($"- **CLI Command**: `{cmd}` (11-verb streamlined CLI; always pass `--json` or set `MBY_AGENT=1`)");
+        sb.AppendLine($"- **CLI Command**: `{cmd}` (12-verb streamlined CLI; always pass `--json` or set `MBY_AGENT=1`)");
         sb.AppendLine($"- **Python Builder SDK**: `./{WorkspaceDocsRenderer.BuilderSdkFileName}` (zero-dependency Python 3.10+ SDK)");
         sb.AppendLine($"- **Reference Docs**: `./{WorkspaceDocsRenderer.IndexDocPath}`, `./{WorkspaceDocsRenderer.PythonSdkDocPath}`, `./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`, `./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`");
         sb.AppendLine();

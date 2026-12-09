@@ -47,7 +47,7 @@ public sealed class WorkspaceTestFixture : IDisposable
         string kind,
         string id,
         string workspaceJson,
-        string packageVersion = "2.0",
+        string packageVersion = "0.0",
         string? layoutsJson = null,
         IEnumerable<(string EntryName, string Content)>? extraEntries = null)
     {

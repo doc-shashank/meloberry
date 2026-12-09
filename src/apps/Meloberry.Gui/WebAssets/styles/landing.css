@@ -39,6 +39,56 @@
   line-height: 1.5;
 }
 
+.landing-due-badge {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.landing-due-badge:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.landing-due-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.landing-due-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.landing-due-caught-up {
+  cursor: default;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.landing-due-caught-up:hover {
+  transform: none;
+  border-color: var(--border);
+  box-shadow: none;
+}
+
 .landing-layout {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(240px, 0.92fr);

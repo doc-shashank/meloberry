@@ -11,7 +11,7 @@
   - **Meloberry CLI (`mby`)** — Cross-platform `.NET 10` CLI designed for AI agents and scripts (`--json`, `stdin` via `-`, atomic `batch` / `draft batch` transactions, `AGENTS.md` contract generation, and headless Edge/Chrome CDP verification).
   - **Meloberry GUI Studio (`Meloberry.exe`)** — Single-instance Win32 + WebView2 desktop studio for Windows with 4 workflows (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*), an embedded **19-Spec Layout Editor**, 4 themes (*Berry*, *Light*, *Dark*, *Paper*), and live cross-process sync over `.meloberry/events.jsonl`.
 - **Optional PDF Figure Extraction (`melomg`):** Subprocess integration with standalone `melomg.exe` for ONNX-powered figure detection, extraction, and label masking from PDFs.
-- **Deterministic Offline WebApps:** Tree-shaken standalone HTML/CSS/JS bundles with KaTeX math subsetting, full-text search index, 4-theme `postMessage` bridge (`--all-themes`), and portable `.mbypkg` v2.0 archives.
+- **Deterministic Offline WebApps:** Tree-shaken standalone HTML/CSS/JS bundles with KaTeX math subsetting, full-text search index, 4-theme `postMessage` bridge (`--all-themes`), spaced-repetition review decks (`mby review`), and portable `.mbypkg` v0 archives.
 
 ---
 
@@ -69,12 +69,25 @@ Pre-configured Inno Setup 6 installers are built via `scripts/build-installers.p
 
 | Guide | Audience | Contents |
 | :--- | :--- | :--- |
+| [docs/README.md](docs/README.md) | Everyone | Documentation hub linking all CLI, GUI, architecture, and release guides |
 | [docs/cli/README.md](docs/cli/README.md) | CLI Users & AI Agents | Addressing, global flags, environment variables, JSON envelopes, exit codes |
-| [docs/cli/COMMANDS.md](docs/cli/COMMANDS.md) | CLI Users & AI Agents | Complete reference for all 20 `mby` commands, `draft batch`, `batch`, and `preset` |
-| [docs/cli/JSON_AND_PACKAGES.md](docs/cli/JSON_AND_PACKAGES.md) | CLI Users & AI Agents | Strict JSON/Markdown schemas, surgical `patch`, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v2.0, error codes |
+| [docs/cli/COMMANDS.md](docs/cli/COMMANDS.md) | CLI Users & AI Agents | Complete reference for all 12 `mby` commands (`prime` through `version`, including `review`) |
+| [docs/cli/JSON_AND_PACKAGES.md](docs/cli/JSON_AND_PACKAGES.md) | CLI Users & AI Agents | Strict JSON/Markdown schemas, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v0, error codes |
 | [docs/cli/LAYOUTS_LINT_AND_WEBAPP.md](docs/cli/LAYOUTS_LINT_AND_WEBAPP.md) | CLI Users & AI Agents | Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output, CDP verifier & telemetry |
 | [docs/cli/AI_AGENT_PLAYBOOK.md](docs/cli/AI_AGENT_PLAYBOOK.md) | AI Agents | Minimal-token Live Agent & one-shot workflows, `draft batch`, `draft sync`, `mby pdf` |
 | [docs/GUI.md](docs/GUI.md) | Studio Users & Contributors | Win32 + WebView2 Studio guide, CLI flags, 4 workflows, direct-core Layout Editor, JSON-RPC & live sync |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, DI roots, ports/adapters, SQLite v2 schemas, rollback, test suites |
 | [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, Inno Setup 6 variants, and release version-bump checklist |
 | [AGENTS.md](AGENTS.md) | Coding Agents | Monorepo directives, submodule rules, and verification commands |
+| [ANALYSIS_EXTENSION.md](ANALYSIS_EXTENSION.md) | Contributors | Post-Phase 11 spaced-repetition & AI-agent telemetry extension roadmap |
+
+---
+
+## License
+
+**Meloberry** (`doc-shashank/meloberry-cli`) — <https://github.com/doc-shashank/meloberry-cli>
+Copyright (C) 2025-2026 Shashank Agrahari
+
+This program is free software: you can redistribute it and/or modify it under the terms of the **GNU Affero General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE.txt](LICENSE.txt) for the full license text.

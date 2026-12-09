@@ -23,6 +23,7 @@ public static class CliServiceRegistration
         new PkgCliCommand(),
         new LayoutCliCommand(),
         new AnalyzeCliCommand(),
+        new ReviewCliCommand(),
         new VersionCliCommand()
     ];
 

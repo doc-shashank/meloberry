@@ -29,11 +29,11 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 | `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media` | Workspace drafts, presets, scaffolding, `session.yaml` manifest parsing, readiness validation |
 | `Layouts` | `Kernel`, `ContentSpecs`, `Layouts` | 20 layout profiles (Tier-1 + Tier-2), bounds catalog, `LayoutEditorPageBuilder`, SQLite layout store |
 | `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
-| `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v1/v2 reader, writer, export/import handlers |
+| `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v0 (`packageVersion: "0.0"`) reader, writer, export/import handlers |
 | `Media` | `Kernel`, `Media` | Image verification (`FileContentInspector`), PDF discovery, subprocess `ProcessMelomgAdapter` |
-| `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier` |
+| `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier`, Spaced-Repetition scheduler (`DynamicMultiplierReviewScheduler`, `SlideOutcomeMapper`, `SqliteReviewScheduleStore`, `RecordAnalysisToScheduleHandler`, `GetDueReviewQueueHandler`) |
 | `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `mby prime`, `AGENTS.md`/docs/Python SDK renderers, signal writer/watcher, CLI resolver |
-| `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `ScaffoldHandler`, `BatchOperationsHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`) |
+| `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `ScaffoldHandler`, `BatchOperationsHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`, `BuildReviewDeckWorkflow`, `WebAppAnalysisIngestor`) |
 
 ---
 
@@ -67,6 +67,7 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 ### SQLite Schemas & WAL Mode
 * **Workspace DB (`<id>.db`, `PRAGMA user_version = 2`):** Runs in `PRAGMA journal_mode = WAL;` with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `WorkspaceMeta`, `Components`, `ArticleBlocks`, `Questions`, `McqOptions`.
 * **App Settings DB (`<app-data>/app_settings.db`):** Runs with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `LayoutProfiles` (20 targets), `WorkspaceRegistry`, and `EntityIndex` (composite PK `(EntityId, WorkspaceId)`).
+* **Review Schedule DB (`<app-data>/review_schedule.db`, `PRAGMA user_version = 1`):** Dedicated WAL-mode SQLite database (`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`, `Pooling=False`) isolated from `app_settings.db` so study telemetry never bloats `ChainTransactionManager` snapshots. Tables: `IngestedReports` (idempotent `(WorkspaceId, CompletedAtUtc)` deduplication), `ReviewCards`, and `ReviewLog`. Fed automatically by `AnalyzeWebAppHandler` (`--ingest`) and `WebAppAnalysisIngestor` (`/api/analysis`), with `sourceWorkspaceId`/`sourceQuestionId` origin writeback for cross-workspace review decks built via `BuildReviewDeckWorkflow`.
 
 ### Atomic Transactions & Rollback (`ChainTransactionManager`)
 * Multi-step operations (`batch`, `finalize`, `apply`, `sync`) run inside `IChainTransactionManager.Begin()`.

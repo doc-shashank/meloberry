@@ -9,6 +9,7 @@ using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Analytics.SpacedRepetition;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -116,6 +117,9 @@ public static class DependencyInjection
 
     public static IServiceCollection AddAnalyticsDomain(this IServiceCollection services)
     {
+        services.TryAddSingleton<IReviewScheduler, DynamicMultiplierReviewScheduler>();
+        services.AddScoped<RecordAnalysisToScheduleHandler>();
+        services.AddScoped<GetDueReviewQueueHandler>();
         services.AddScoped<AnalyzeWebAppHandler>();
         services.AddScoped<DiscoverWebAppsHandler>();
         services.AddScoped<VerifyWebAppHandler>();
@@ -145,6 +149,7 @@ public static class DependencyInjection
         services.AddScoped<FinalizeDraftHandler>();
         services.AddScoped<ActivateWorkspaceHandler>();
         services.AddScoped<OpenPackageForEditingHandler>();
+        services.AddScoped<BuildReviewDeckWorkflow>();
         return services;
     }
 }

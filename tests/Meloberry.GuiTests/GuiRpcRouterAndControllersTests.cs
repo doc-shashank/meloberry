@@ -2,9 +2,13 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
+using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Analytics;
 using Meloberry.Domain.Kernel;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
@@ -1660,6 +1664,57 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Contains("heart.png", html);
             Assert.Matches(@"\w+\.blocks(?:\[['""]callout['""]\]|\.callout)\s*=", html);
             Assert.Contains("#canvasStage[data-theme=\"dark\"]", html);
+        }
+    }
+
+    [Fact]
+    public async Task ReviewRpc_StatusAndOpenDeck_BuildAndServeCrossWorkspaceDeck()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_review_rpc");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+
+        await using (provider)
+        {
+            var initialStatus = await CallRpcAsync(router, "review.status", new { limit = 30 });
+            Assert.True(initialStatus.GetProperty("ok").GetBoolean(), initialStatus.GetRawText());
+            Assert.Equal(0, initialStatus.GetProperty("data").GetProperty("dueCount").GetInt32());
+
+            using var scope = provider.CreateScope();
+            var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+            var recorder = scope.ServiceProvider.GetRequiredService<RecordAnalysisToScheduleHandler>();
+            var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+            var applied = await apply.HandleAsync(new ApplySpecCommand(
+                null, null,
+                """{"kind":"quiz","quizType":"mcq","name":"GUI Review Quiz","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5"}]}]}""",
+                WorkingDirectory: fixture.SubDir("ws_gui_rev")));
+            Assert.True(applied.IsSuccess, applied.Error?.Description);
+
+            var quiz = (await repo.FindQuizContainerAsync(applied.Value.TargetId))!.Quiz;
+            var qId = quiz.Questions[0].Id;
+
+            var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
+            var report = new SessionAnalysisReport(
+                "1.0", quiz.Id, "GUI Review Quiz",
+                completedAt.AddMinutes(-1).ToString("O"), completedAt.ToString("O"), 60_000,
+                new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
+                [new SlideAnalysisEntry(1, qId, "mcq", 10_000, 1, 1, [2], [1], false, false, null, null)],
+                [qId]);
+            var recRes = await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(report));
+            Assert.True(recRes.IsSuccess, recRes.Error?.Description);
+
+            var dueStatus = await CallRpcAsync(router, "review.status", new { limit = 30 });
+            Assert.True(dueStatus.GetProperty("ok").GetBoolean(), dueStatus.GetRawText());
+            Assert.Equal(1, dueStatus.GetProperty("data").GetProperty("dueCount").GetInt32());
+
+            var openRes = await CallRpcAsync(router, "review.openDeck", new { limit = 30 });
+            Assert.True(openRes.GetProperty("ok").GetBoolean(), openRes.GetRawText());
+            var openData = openRes.GetProperty("data");
+            Assert.Equal(1, openData.GetProperty("includedCount").GetInt32());
+            Assert.StartsWith("http://", openData.GetProperty("url").GetString(), StringComparison.OrdinalIgnoreCase);
+
+            var closeRes = await CallRpcAsync(router, "viewer.close");
+            Assert.True(closeRes.GetProperty("ok").GetBoolean(), closeRes.GetRawText());
         }
     }
 

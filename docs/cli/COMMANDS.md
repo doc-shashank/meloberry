@@ -1,8 +1,8 @@
-# `mby` CLI Command Reference (11 Core Verbs)
+# `mby` CLI Command Reference (12 Core Verbs)
 
-`mby` is Meloberry's streamlined 11-verb CLI (`v0.4.0`). Pass `--json` (or set `MBY_AGENT=1`) for machine-readable envelopes (`{"success":true,"data":...}`).
+`mby` is Meloberry's streamlined 12-verb CLI (`v0.4.0`). Pass `--json` (or set `MBY_AGENT=1`) for machine-readable envelopes (`{"success":true,"data":...}`).
 
-## All 11 Commands
+## All 12 Commands
 
 | Verb | Usage | Notes |
 | :--- | :--- | :--- |
@@ -13,9 +13,10 @@
 | `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft sync ./session.yaml --dry-run` runs full content lint and reports all errors at once |
 | `check` | `check <addr> \| check --readiness\|--lint [--workspace d]` | Mandatory lint validation, draft readiness, or full draft lint gate (`--lint` exits `2` on issues) |
 | `build` | `build <target\|-> [-o webDir] [--verify\|--static-only] [--all-themes]` | Compiles standalone offline HTML/CSS/JS Study WebApp |
-| `pkg` | `pkg <export\|import> [args...]` | Portable `.mbypkg` archive export/import (`desktop` / `android`) |
+| `pkg` | `pkg <export\|import> [args...]` | Portable `.mbypkg` v0 archive export/import (`desktop` / `android`) |
 | `layout` | `layout <get\|set\|reset\|edit> [args...]` | Global and entity layout profile configuration |
-| `analyze` | `analyze <webDir\|report.json> [--headless\|--static-only] [--ingest f\|-]` | Headless Edge/Chrome CDP verification & telemetry analysis |
+| `analyze` | `analyze <webDir\|report.json> [--headless\|--static-only] [--ingest f\|-]` | Headless Edge/Chrome CDP verification & telemetry analysis (feeds spaced-repetition store) |
+| `review` | `review <status\|build\|export> [--limit 30] [--workspace id] [--kind type]` | Spaced-repetition due queue inspection & cross-workspace review deck compilation (WebApp / `.mbypkg` v0) |
 | `version` | `version [--json]` | Component versions & toolchain diagnostics |
 
 ## `mby draft` Subcommands

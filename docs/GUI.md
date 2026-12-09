@@ -29,7 +29,7 @@ WebView2 maps two local virtual origins (never exposing arbitrary host filesyste
 
 ## Workflows & UI Features
 
-1. **Landing Page:** 4 workflow cards (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*) plus a right-aligned rail with *Layout Editor* and a conditional *Melomg Settings* card (shown only when `melomg` is installed), recent workspaces switcher, and live sync status pill.
+1. **Landing Page:** 4 workflow cards (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*) plus a right-aligned rail with *Layout Editor* and a conditional *Melomg Settings* card (shown only when `melomg` is installed), a **Due Today (N)** spaced-repetition pill that opens a cross-workspace review deck directly in *Viewer*, recent workspaces switcher, and live sync status pill.
 2. **Create New (`create-flow.js`):**
    - **Agentic Pipeline** (requires `mby` CLI; optionally writes `AGENTS.md` and generates AI handoff prompts).
    - **Manual Studio** (skips `AGENTS.md`; full visual component/spec organizer with Board & 1:1 19-spec WYSIWYG Canvas modes, drag-and-drop FLIP reordering, subtype/mode picker with 31 subtype `SpecIcons`, authoring notes, inline Markdown/image/starter editor, and integrated `melomg` quick-extractor).
@@ -103,6 +103,12 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | `melomg.config.get` | — | Read persisted `melomg` defaults (`melomg config get --json`). |
 | `melomg.settings.open` | — | Start (or reuse) the local `melomg config ui` loopback server and return `{ url, running }`. |
 | `melomg.settings.close` | — | Stop the managed `melomg config ui` subprocess and invalidate cached runtime status. |
+
+### `ReviewRpcController`
+| Method | Key Parameters | Purpose |
+| :--- | :--- | :--- |
+| `review.status` | `limit?`, `workspaceId?`, `questionKind?` | Query spaced-repetition queue status and due cards from `<app-data>/review_schedule.db`. |
+| `review.openDeck` | `limit?`, `workspaceId?`, `questionKind?`, `pruneOrphans?` | Compile due cross-workspace items via `BuildReviewDeckWorkflow` and serve them in the embedded Viewer. |
 
 ### `ShellRpcController`
 | Method | Key Parameters | Purpose |

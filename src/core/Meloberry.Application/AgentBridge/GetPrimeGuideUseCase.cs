@@ -55,7 +55,7 @@ public sealed class GetPrimeGuideHandler(
     ];
 
     private static readonly string[] V2Commands =
-        ["prime", "spec", "preset", "pdf", "draft", "check", "build", "pkg", "layout", "analyze", "version"];
+        ["prime", "spec", "preset", "pdf", "draft", "check", "build", "pkg", "layout", "analyze", "review", "version"];
 
     public async Task<Result<GetPrimeGuideResponse>> HandleAsync(
         GetPrimeGuideQuery query,
@@ -82,7 +82,7 @@ public sealed class GetPrimeGuideHandler(
             var guide = $$"""
                 {{meta.ExecutableName}} v{{meta.Version}} - Study WebApp Compiler (agent:content; mby:layout)
                 Flags:--json|--app-data <d>|--quiet|--verbose | Env:MBY_AGENT=1,MBY_APP_DATA,MBY_SIGNAL,MELOMG_EXE
-                Cmds (11):
+                Cmds (12):
                  prime [--workspace d] [--format docs|card|agents-md|prompt]
                  spec [t|@grp..] [--templates] [--nested] [--icons]
                  preset <list|apply|export|import|save|rm> [-o f]
@@ -90,7 +90,8 @@ public sealed class GetPrimeGuideHandler(
                  draft <get|replace|patch|comp|spec|sync|finalize> [--workspace d] [--dry-run] [--no-signal]
                  check <addr|--readiness> [--workspace d]
                  build <t|-> [-o d] [--verify|--static-only] [--all-themes] [--no-signal] [--sync-draft]
-                 pkg <export|import> | layout <get|set|reset|edit> | analyze <d|f> [--headless] | version
+                 pkg <export|import> | layout <get|set|reset|edit> | analyze <d|f> [--headless]
+                 review <status|build|export> [--limit 30] [--workspace id] | version
                 Workflow: python build_study.py (mby_builder.py) -> session.yaml -> mby draft sync ./session.yaml --dry-run -> mby draft sync -> mby draft finalize
                 Exit:0=ok 1=err 2=lint/val 3=notFound 4=conflict 5=unauth
                 """;
