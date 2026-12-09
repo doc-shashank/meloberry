@@ -14,14 +14,15 @@ public sealed class DraftCliCommand : CliCommand
     private const string UsageText = "draft <get|replace|patch|comp|spec|sync|finalize> [args...] [--workspace dir] [--signal|--no-signal]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "dry-run"
+        "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "dry-run", "include-layout"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "workspace", "title", "desc", "container", "format", "authoring-format", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
-        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir"
+        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir",
+        "export-target", "package-out", "target-platform", "theme"
     };
 
     public DraftCliCommand()
@@ -54,7 +55,12 @@ public sealed class DraftCliCommand : CliCommand
                 "--clear                       Clear content back to None on 'draft spec set-content'.",
                 "--placeholders                Allow placeholders during 'draft finalize'.",
                 "-o, --out <webDir>            Explicit WebApp output directory on 'draft finalize'.",
-                "--out-parent <dir>            Parent directory for '<slug>_web' output on 'draft finalize'.",
+                "--out-parent <dir>            Parent directory for '<slug>_web' / '<slug>.mbypkg' output on 'draft finalize'.",
+                "--export-target <target>      Output target on 'draft finalize': 'webApp' (default), 'mbypkg', or 'both'.",
+                "--package-out <path>          Explicit .mbypkg output path on 'draft finalize' (for 'mbypkg' or 'both').",
+                "--target-platform <platform>  Package platform on 'draft finalize': 'desktop' (default) or 'android'.",
+                "--include-layout              Bundle non-default layouts inside exported .mbypkg on 'draft finalize'.",
+                "--theme <theme>               Override default WebApp theme ('berry', 'light', 'dark', or 'paper') on 'draft finalize'.",
                 "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
                 "--signal / --no-signal        Emit (default) or suppress .meloberry/events.jsonl signal.",
@@ -168,6 +174,15 @@ public sealed class DraftCliCommand : CliCommand
                     if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                         return timeoutErr!.Value;
 
+                    var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(context.GetOptionValue("export-target"));
+                    if (!exportTargetRes.IsSuccess)
+                        return exportTargetRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var exportTarget = exportTargetRes.Value ?? DraftExportTarget.WebApp;
+                    var targetPlatform = context.GetOptionValue("target-platform");
+                    if (string.IsNullOrWhiteSpace(targetPlatform))
+                        targetPlatform = "desktop";
+
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         finalizeHandler.HandleAsync(
@@ -182,10 +197,20 @@ public sealed class DraftCliCommand : CliCommand
                                 VerifyTimeoutSeconds: timeout,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
+                                ExportTarget: exportTarget,
+                                PackageOutputPath: context.GetOptionValue("package-out"),
+                                TargetPlatform: targetPlatform,
+                                IncludeLayout: context.HasFlag("include-layout"),
                                 Source: source,
-                                SuppressSignal: suppressSignal),
+                                SuppressSignal: suppressSignal,
+                                ThemeOverride: context.GetOptionValue("theme")),
                             context.CancellationToken),
-                        r => $"Finalized {r.TargetId} -> {r.WebAppDirectory}");
+                        r => r.ExportTarget switch
+                        {
+                            DraftExportTarget.Mbypkg => $"Finalized {r.TargetId} -> {r.PackagePath}",
+                            DraftExportTarget.Both => $"Finalized {r.TargetId} -> {r.WebAppDirectory} & {r.PackagePath}",
+                            _ => $"Finalized {r.TargetId} -> {r.WebAppDirectory}"
+                        });
                 }
 
                 default:
