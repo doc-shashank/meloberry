@@ -85,7 +85,7 @@ Pre-configured Inno Setup 6 installers are built via `scripts/build-installers.p
 
 ## License
 
-**Meloberry** (`doc-shashank/meloberry-cli`) — <https://github.com/doc-shashank/meloberry-cli>
+**Meloberry** (`doc-shashank/meloberry`) — <https://github.com/doc-shashank/meloberry>
 Copyright (C) 2025-2026 Shashank Agrahari
 
 This program is free software: you can redistribute it and/or modify it under the terms of the **GNU Affero General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
