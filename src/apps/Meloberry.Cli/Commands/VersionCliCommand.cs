@@ -1,4 +1,4 @@
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 
 namespace Meloberry.Cli.Commands;

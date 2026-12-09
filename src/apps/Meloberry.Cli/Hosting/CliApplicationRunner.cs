@@ -1,5 +1,5 @@
 using Meloberry.Application;
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Commands;
 using Meloberry.Cli.GuiEditor;

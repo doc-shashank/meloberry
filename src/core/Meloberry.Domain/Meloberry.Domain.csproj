@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Diagnostics\Resources\mby_builder.py" />
+    <EmbeddedResource Include="AgentBridge\Resources\mby_builder.py" LogicalName="Meloberry.Domain.AgentBridge.Resources.mby_builder.py" />
   </ItemGroup>
 
 </Project>

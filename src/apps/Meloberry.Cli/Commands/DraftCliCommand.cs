@@ -1,11 +1,12 @@
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Drafts;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Domain.Common;
-using Meloberry.Domain.Drafts;
-using Meloberry.Domain.Scaffolding;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Cli.Commands;
 

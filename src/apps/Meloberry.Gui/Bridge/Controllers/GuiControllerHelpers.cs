@@ -1,6 +1,6 @@
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Domain.Common;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Kernel;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 

@@ -1,22 +1,27 @@
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Application.UseCases.Json;
-using Meloberry.Application.UseCases.Packaging;
-using Meloberry.Application.UseCases.Presets;
-using Meloberry.Application.UseCases.Quizzes;
-using Meloberry.Domain.Common;
-using Meloberry.Domain.Drafts;
-using Meloberry.Domain.Presets;
-using Meloberry.Domain.Scaffolding;
-using Meloberry.Infrastructure.Services;
-using Meloberry.Infrastructure;
-using Meloberry.TestSupport;
-using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text.Json.Serialization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Analytics;
+using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Orchestration;
+using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.AgentBridge;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Presets;
+using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
+using Meloberry.Infrastructure;
+using Meloberry.Infrastructure.AgentBridge;
+using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.Media;
+using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.UnitTests;
@@ -2110,7 +2115,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             ````
             """;
 
-        var plain = Meloberry.Domain.Diagnostics.PromptRenderer.ToPlainText(md);
+        var plain = Meloberry.Domain.AgentBridge.PromptRenderer.ToPlainText(md);
         Assert.DoesNotContain("````", plain);
         Assert.DoesNotContain("markdown", plain);
         Assert.Contains("Title", plain);

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Meloberry.Domain.Common;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge;
 

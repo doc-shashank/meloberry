@@ -1,6 +1,7 @@
 using System.Text;
-using Meloberry.Application.UseCases.Presets;
+using Meloberry.Application.Drafting;
 using Meloberry.Cli.Abstractions;
+using Meloberry.Domain.Drafting.Presets;
 
 namespace Meloberry.Cli.Commands;
 

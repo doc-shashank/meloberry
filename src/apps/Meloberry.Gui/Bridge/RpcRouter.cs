@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Meloberry.Domain.Common;
+using Meloberry.Domain.Kernel;
 using Meloberry.Gui.Bridge.Controllers;
 using Microsoft.Extensions.DependencyInjection;
 

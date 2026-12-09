@@ -1,12 +1,14 @@
 using System.Text.RegularExpressions;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Application.UseCases.Json;
-using Meloberry.Application.UseCases.Layouts;
-using Meloberry.Application.UseCases.Packaging;
+using Meloberry.Application.Analytics;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Layouts;
+using Meloberry.Application.Orchestration;
+using Meloberry.Application.Packaging;
+using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Domain.Common;
+using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Cli.Commands;
 

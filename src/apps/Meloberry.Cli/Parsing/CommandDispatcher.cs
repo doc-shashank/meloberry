@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Microsoft.Extensions.DependencyInjection;

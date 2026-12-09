@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.TestSupport;
 using Xunit;
 

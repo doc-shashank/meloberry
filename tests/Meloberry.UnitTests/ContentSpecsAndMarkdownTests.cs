@@ -1,16 +1,15 @@
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Common;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Application.UseCases.Json;
-using Meloberry.Domain.Common;
-using Meloberry.Domain.Payloads;
-using Meloberry.Domain.Questions;
-using Meloberry.Domain.Scaffolding;
-using Meloberry.Domain.Sessions;
-using Meloberry.Infrastructure.Services;
+using System.Text.Json;
+using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Media;
+using Meloberry.Application.Orchestration;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
-using System.Text.Json;
 using Xunit;
 
 namespace Meloberry.UnitTests;

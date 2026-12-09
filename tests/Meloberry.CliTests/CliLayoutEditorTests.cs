@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
+using Meloberry.Domain.Kernel;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 

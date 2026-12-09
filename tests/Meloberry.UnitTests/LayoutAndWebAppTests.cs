@@ -1,13 +1,17 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Application.UseCases.Json;
-using Meloberry.Application.UseCases.Layouts;
-using Meloberry.Application.UseCases.Packaging;
-using Meloberry.Domain.Analysis;
+using Meloberry.Application.Analytics;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Layouts;
+using Meloberry.Application.Packaging;
+using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Analytics;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
-using Meloberry.Domain.Questions;
-using Meloberry.Domain.Quizzes;
+using Meloberry.Infrastructure.Layouts;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -67,7 +71,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Equal("Layout.OutOfBounds", LayoutBoundsCatalog.ValidateAndResolve(["mcq", "flashcard"], "flipDurationMs", "9999").Error!.Code);
 
         // Tool metadata & LayoutEditorPageBuilder HTML checks
-        var domainMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Domain.Common.Result).Assembly, "mby").GetMetadata();
+        var domainMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Domain.Kernel.Result).Assembly, "mby").GetMetadata();
         var appMeta = new AssemblyHostMetadataProvider(typeof(Meloberry.Application.DependencyInjection).Assembly, "mby").GetMetadata();
         var infraMeta = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata();
         Assert.Matches(@"^\d+\.\d+\.\d+", domainMeta.Version);
@@ -920,18 +924,18 @@ public sealed class LayoutAndWebAppTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var mutate = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Drafts.MutateDraftHandler>();
-        var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Drafts.GetDraftCanvasHtmlHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Drafting.MutateDraftHandler>();
+        var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.WebApp.GetDraftCanvasHtmlHandler>();
 
-        var addComp = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+        var addComp = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
             Op: "add-comp",
             WorkspacePath: _fx.WorkDir,
-            ComponentKind: Meloberry.Domain.Scaffolding.BlueprintComponentKind.Article,
+            ComponentKind: Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentKind.Article,
             Title: "Renal Physiology"));
         Assert.True(addComp.IsSuccess);
         var compId = addComp.Value.TargetComponentId!;
 
-        var addFilled = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+        var addFilled = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
             Op: "add-spec",
             WorkspacePath: _fx.WorkDir,
             ComponentId: compId,
@@ -939,23 +943,23 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(addFilled.IsSuccess);
         var filledSpecId = addFilled.Value.TargetSpecId!;
 
-        var setFilled = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+        var setFilled = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
             Op: "set-content",
             WorkspacePath: _fx.WorkDir,
             ComponentId: compId,
             SpecId: filledSpecId,
-            ContentMode: Meloberry.Domain.Scaffolding.BlueprintContentMode.RawText,
+            ContentMode: Meloberry.Domain.Drafting.Scaffolding.BlueprintContentMode.RawText,
             RawText: "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall."));
         Assert.True(setFilled.IsSuccess);
 
-        var addEmpty = await mutate.HandleAsync(new Meloberry.Application.UseCases.Drafts.MutateDraftCommand(
+        var addEmpty = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
             Op: "add-spec",
             WorkspacePath: _fx.WorkDir,
             ComponentId: compId,
             Topic: "callout"));
         Assert.True(addEmpty.IsSuccess);
 
-        var res = await canvasHandler.HandleAsync(new Meloberry.Application.UseCases.Drafts.GetDraftCanvasHtmlQuery(
+        var res = await canvasHandler.HandleAsync(new Meloberry.Application.WebApp.GetDraftCanvasHtmlQuery(
             WorkspacePath: _fx.WorkDir,
             ComponentId: compId,
             AppTheme: "dark"));

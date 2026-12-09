@@ -1,8 +1,12 @@
-using Meloberry.Application.UseCases.Drafts;
-using Meloberry.Domain.Diagnostics;
-using Meloberry.Domain.Drafts;
-using Meloberry.Domain.Scaffolding;
-using Meloberry.Infrastructure.Services;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Orchestration;
+using Meloberry.Domain.AgentBridge;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
+using Meloberry.Infrastructure.Drafting;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -208,7 +212,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var activate = scope.ServiceProvider.GetRequiredService<ActivateWorkspaceHandler>();
-        var prime = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Diagnostics.GetPrimeGuideHandler>();
+        var prime = scope.ServiceProvider.GetRequiredService<Meloberry.Application.AgentBridge.GetPrimeGuideHandler>();
 
         var ws = Path.Combine(_fx.WorkDir, "prime_preserve_ws");
         var actRes = await activate.HandleAsync(new ActivateWorkspaceCommand(
@@ -217,7 +221,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
             SourcePackagePath: Path.Combine(ws, "orig.mbypkg")));
         Assert.True(actRes.IsSuccess, actRes.Error?.Description);
 
-        var primeRes = await prime.HandleAsync(new Meloberry.Application.UseCases.Diagnostics.GetPrimeGuideQuery(
+        var primeRes = await prime.HandleAsync(new Meloberry.Application.AgentBridge.GetPrimeGuideQuery(
             Format: "docs",
             WorkspacePath: ws));
         Assert.True(primeRes.IsSuccess, primeRes.Error?.Description);
@@ -232,7 +236,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var validator = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Abstractions.IDraftContentValidator>();
+        var validator = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Drafting.IDraftContentValidator>();
         var ws = _fx.SubDir("full_lint_ws");
         Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "fig1.png"));

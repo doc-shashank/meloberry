@@ -1,5 +1,5 @@
-using Meloberry.Domain.Common;
-using Meloberry.Domain.Errors;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.Layouts;
 

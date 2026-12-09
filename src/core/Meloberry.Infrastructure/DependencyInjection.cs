@@ -1,8 +1,23 @@
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Analytics;
+using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Layouts;
+using Meloberry.Application.Media;
+using Meloberry.Application.Packaging;
+using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
+using Meloberry.Infrastructure.AgentBridge;
+using Meloberry.Infrastructure.Analytics;
+using Meloberry.Infrastructure.ContentSpecs;
+using Meloberry.Infrastructure.Drafting;
+using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.Layouts;
+using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.Packaging;
-using Meloberry.Infrastructure.Persistence;
-using Meloberry.Infrastructure.Services;
-using Meloberry.Infrastructure.Web;
+using Meloberry.Infrastructure.WebApp;
+using Meloberry.Infrastructure.Workspaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -11,6 +26,22 @@ namespace Meloberry.Infrastructure;
 public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        Action<MeloberryStorageOptions>? configure = null) =>
+        services
+            .AddInfrastructureKernel(configure)
+            .AddInfrastructureContentSpecsDomain()
+            .AddInfrastructureWorkspacesDomain()
+            .AddInfrastructureDraftingDomain()
+            .AddInfrastructureLayoutsDomain()
+            .AddInfrastructureWebAppDomain()
+            .AddInfrastructurePackagingDomain()
+            .AddInfrastructureMediaDomain()
+            .AddInfrastructureAnalyticsDomain()
+            .AddInfrastructureAgentBridgeDomain()
+            .AddInfrastructureOrchestration();
+
+    public static IServiceCollection AddInfrastructureKernel(
         this IServiceCollection services,
         Action<MeloberryStorageOptions>? configure = null)
     {
@@ -25,32 +56,79 @@ public static class DependencyInjection
         services.AddSingleton<IChainTransactionManager>(sp => sp.GetRequiredService<ChainTransactionManager>());
         services.AddSingleton<IWorkingDirectoryProvider, WorkingDirectoryProvider>();
         services.AddSingleton<IIdGenerator, MonotonicTimestampIdGenerator>();
-        services.AddSingleton<IContentInspector, FileContentInspector>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureContentSpecsDomain(this IServiceCollection services)
+    {
         services.AddSingleton<IDeclarativeSpecLoader, DeclarativeSpecLoader>();
+        services.AddSingleton<ISpecIconProvider, EmbeddedSpecIconProvider>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureWorkspacesDomain(this IServiceCollection services)
+    {
+        services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureDraftingDomain(this IServiceCollection services)
+    {
         services.AddSingleton<ISessionManifestParser, SessionManifestParser>();
-        services.AddSingleton<SqliteLayoutRepository>();
-        services.AddSingleton<ILayoutRepository>(sp => sp.GetRequiredService<SqliteLayoutRepository>());
         services.AddSingleton<IDraftRepository, JsonDraftRepository>();
         services.AddSingleton<IPresetRepository, JsonPresetRepository>();
+        services.AddScoped<IDraftContentValidator, DraftContentValidator>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureLayoutsDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<SqliteLayoutRepository>();
+        services.AddSingleton<ILayoutRepository>(sp => sp.GetRequiredService<SqliteLayoutRepository>());
         services.AddSingleton<ILayoutEditorPageBuilder, LayoutEditorPageBuilder>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureWebAppDomain(this IServiceCollection services)
+    {
         services.AddSingleton<IDraftCanvasPageBuilder, DraftCanvasPageBuilder>();
         services.AddSingleton<ILocalWebHost, HttpLocalWebHost>();
         services.AddSingleton<IViewerSessionManager, ViewerSessionManager>();
-        services.AddSingleton<ISpecIconProvider, EmbeddedSpecIconProvider>();
-        services.AddSingleton<IWorkspaceAgentBridgeWriter, WorkspaceAgentBridgeWriter>();
-        services.AddSingleton<IWorkspaceSignalWatcher, FileSystemWorkspaceSignalWatcher>();
-        services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
-        services.AddScoped<IPackageExporter, MbypkgExporter>();
         services.AddScoped<IWebAppGenerator, SlidingWebAppGenerator>();
-        services.AddScoped<FileBuildSignalWriter>();
-        services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
-        services.AddScoped<IAnalysisReportStore, AnalysisReportStore>();
-        services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
-        services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
-        services.AddScoped<IDraftContentValidator, DraftContentValidator>();
-
         return services;
     }
+
+    public static IServiceCollection AddInfrastructurePackagingDomain(this IServiceCollection services)
+    {
+        services.AddScoped<IPackageExporter, MbypkgExporter>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureMediaDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<IContentInspector, FileContentInspector>();
+        services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureAnalyticsDomain(this IServiceCollection services)
+    {
+        services.AddScoped<IAnalysisReportStore, AnalysisReportStore>();
+        services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureAgentBridgeDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<IWorkspaceAgentBridgeWriter, WorkspaceAgentBridgeWriter>();
+        services.AddSingleton<IWorkspaceSignalWatcher, FileSystemWorkspaceSignalWatcher>();
+        services.AddScoped<FileBuildSignalWriter>();
+        services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureOrchestration(this IServiceCollection services) =>
+        services;
 
     public static IServiceCollection AddProcessMelomgExtraction(this IServiceCollection services)
     {

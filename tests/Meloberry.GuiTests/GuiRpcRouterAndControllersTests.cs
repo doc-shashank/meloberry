@@ -1,13 +1,19 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Domain.Common;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.Media;
+using Meloberry.Application.WebApp;
+using Meloberry.Domain.Kernel;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.Gui.Hosting;
 using Meloberry.Gui.Windowing;
-using Meloberry.Infrastructure.Services;
+using Meloberry.Infrastructure.AgentBridge;
+using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.Media;
+using Meloberry.Infrastructure.WebApp;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -523,7 +529,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
         using var fixture = new WorkspaceTestFixture("mby_gui_phase4_e2e");
         var (provider, router, transport, _) = CreateGuiHost(fixture);
-        provider.GetRequiredService<Meloberry.Infrastructure.MeloberryStorageOptions>().CliExecutablePath = cliExe;
+        provider.GetRequiredService<Meloberry.Infrastructure.Kernel.MeloberryStorageOptions>().CliExecutablePath = cliExe;
 
         await using (provider)
         {
@@ -1357,12 +1363,12 @@ public sealed class GuiRpcRouterAndControllersTests
     [Fact]
     public void ProcessMelomgAdapter_BuildIngestArguments_OmitsWorkspaceOutputFlag()
     {
-        var argsDefault = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf");
+        var argsDefault = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf");
         Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db"], argsDefault);
         Assert.DoesNotContain("-o", argsDefault);
         Assert.DoesNotContain("--output", argsDefault);
 
-        var argsConf = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.42);
+        var argsConf = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.42);
         Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db", "--confidence", "0.42"], argsConf);
         Assert.DoesNotContain("-o", argsConf);
     }
@@ -1374,7 +1380,7 @@ public sealed class GuiRpcRouterAndControllersTests
             "{\"type\":\"progress\",\"stage\":\"parse\",\"current\":null,\"total\":null,\"percent\":5,\"message\":\"Analyzing...\"}\n" +
             "{\"success\":false,\"error\":{\"code\":\"File.NotFound\",\"description\":\"Input PDF was not found.\",\"type\":\"NotFound\"}}";
 
-        var res = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
+        var res = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
         Assert.False(res.IsSuccess);
         Assert.Equal("File.NotFound", res.Error!.Code);
         Assert.Equal(ErrorType.NotFound, res.Error.Type);
@@ -1389,7 +1395,7 @@ public sealed class GuiRpcRouterAndControllersTests
             {"success":false,"error":{"code":"Figure.NotFound","description":"No figure matched number '9.9'.","type":"NotFound","hint":"Available: 1.1"}}
             """;
 
-        var parsed = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
+        var parsed = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
         Assert.False(parsed.IsSuccess);
         Assert.Equal("Figure.NotFound", parsed.Error!.Code);
         Assert.Equal(ErrorType.NotFound, parsed.Error.Type);
@@ -1555,7 +1561,7 @@ public sealed class GuiRpcRouterAndControllersTests
     [Fact]
     public void ProcessMelomgAdapter_BuildIngestArguments_SupportsRefreshFlag()
     {
-        var argsRefresh = Meloberry.Infrastructure.Services.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.4, refresh: true);
+        var argsRefresh = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.4, refresh: true);
         Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db", "--refresh", "--confidence", "0.4"], argsRefresh);
         Assert.DoesNotContain("-o", argsRefresh);
     }
@@ -1578,8 +1584,8 @@ public sealed class GuiRpcRouterAndControllersTests
         {
             using var scope = provider.CreateScope();
             var missingWs = Path.Combine(fixture.WorkDir, "no_such_ws");
-            var extractHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.UseCases.Common.ExtractPdfFiguresHandler>();
-            var res = await extractHandler.HandleAsync(new Meloberry.Application.UseCases.Common.ExtractPdfFiguresCommand(
+            var extractHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Media.ExtractPdfFiguresHandler>();
+            var res = await extractHandler.HandleAsync(new Meloberry.Application.Media.ExtractPdfFiguresCommand(
                 WorkspaceDirectory: missingWs,
                 PdfPath: "Doc_2026_cached",
                 Selectors: ["all"],

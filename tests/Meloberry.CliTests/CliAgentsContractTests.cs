@@ -1,12 +1,13 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Meloberry.Application.UseCases.Drafts;
+using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
-using Meloberry.Domain.Diagnostics;
-using Meloberry.Domain.Drafts;
-using Meloberry.Domain.Scaffolding;
+using Meloberry.Domain.AgentBridge;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;

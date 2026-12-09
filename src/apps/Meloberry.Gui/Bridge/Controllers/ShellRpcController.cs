@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Meloberry.Application.Abstractions;
-using Meloberry.Application.UseCases.Diagnostics;
-using Meloberry.Domain.Common;
+using Meloberry.Application.AgentBridge;
+using Meloberry.Application.Kernel;
+using Meloberry.Domain.Kernel;
 using Meloberry.Gui.Hosting;
 
 namespace Meloberry.Gui.Bridge.Controllers;

@@ -1,4 +1,4 @@
-using Meloberry.Application.Abstractions;
+using Meloberry.Application.Kernel;
 
 namespace Meloberry.Cli.Hosting;
 
