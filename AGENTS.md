@@ -26,8 +26,6 @@
 
 ```text
 Meloberry/
-├── .github/
-│   └── workflows/                           # GitHub Actions cross-platform CI (ci.yml) & CLI release matrix (release-cli.yml)
 ├── .gitmodules                              # Submodule registration for modules/melomg
 ├── .gitignore
 ├── AGENTS.md                                # Monorepo architecture & agent directives (this file)
@@ -42,9 +40,9 @@ Meloberry/
 ├── icons/                                   # Component & installer .ico assets (complete, gui, cli, melomg)
 ├── scripts/
 │   ├── run.bat                              # Interactive cmd REPL (and one-shot runner) for scripts in this folder using simple names (e.g. verify, build debug, change-version)
-│   ├── build.ps1                            # Builds Meloberry.sln + modules/melomg/Melomg.sln in Debug (default) or Release profile
-│   ├── verify-all.ps1                       # Runs Meloberry.sln + modules/melomg/Melomg.sln tests + submodule cleanliness check
-│   ├── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and app/meloberry-melomg-*.exe
+│   ├── build.ps1                            # Builds Meloberry.sln + modules/melomg/Melomg.sln in Debug (default) or Release profile (-CrossPlatform adds linux-x64/osx-arm64 CLI builds)
+│   ├── verify-all.ps1                       # Runs Meloberry.sln + modules/melomg/Melomg.sln tests + submodule cleanliness check (-CrossPlatform adds linux-x64/osx-arm64 CLI compile check)
+│   ├── publish-all.ps1                      # Publishes mby-cli-*.exe, app/gui/Meloberry.exe, and app/meloberry-melomg-*.exe (-CrossPlatform adds app/mby-cli-<ver>-linux-x64 / -osx-arm64)
 │   ├── change-version.ps1                   # SemVer version-bump script: change-version <core|gui|cli|melomg> <X.Y.Z> [--force] (alias: chgver)
 │   ├── test-version.ps1                     # Prints all 4 component versions & validates cross-file sync ([--json], alias: chkver)
 │   ├── release-notes.ps1                    # Generates GitHub Release .md notes from release-notes/templates/ -> release-notes/<component>/v<ver>/ (alias: relnotes)
@@ -122,6 +120,9 @@ dotnet test Meloberry.sln --nologo
 
 # Build & test cross-platform CLI subset (Unit, CLI — Windows / Linux / macOS)
 dotnet test Meloberry.Cli.slnf --nologo
+
+# Full gate + compile-only linux-x64 / osx-arm64 CLI publish (no hosted CI; binaries are not executed)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1 -CrossPlatform
 
 # Build & test MELOMG submodule standalone (Unit, CLI, Architecture)
 dotnet test modules/melomg/Melomg.sln --nologo

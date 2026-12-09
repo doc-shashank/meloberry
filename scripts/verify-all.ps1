@@ -5,7 +5,11 @@ param(
 
     [switch]$NoBuild,
 
-    [switch]$SkipSubmoduleCheck
+    [switch]$SkipSubmoduleCheck,
+
+    # Also publishes the mby CLI for linux-x64 and osx-arm64 to catch cross-platform
+    # build/packaging breaks. The binaries are compiled, not executed (Windows cannot run them).
+    [switch]$CrossPlatform
 )
 
 Set-StrictMode -Version Latest
@@ -78,6 +82,26 @@ try {
 
     Invoke-Step -Title "Running modules/melomg/Melomg.sln tests ($Configuration)" -Action {
         & dotnet test (Join-Path $repoRoot 'modules\melomg\Melomg.sln') @testArgs
+    }
+
+    if ($CrossPlatform) {
+        $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
+        foreach ($rid in @('linux-x64', 'osx-arm64')) {
+            $outDir = Join-Path $repoRoot "artifacts\cross-platform\verify\$rid"
+            if (Test-Path $outDir) {
+                Remove-Item -Path $outDir -Recurse -Force
+            }
+
+            Invoke-Step -Title "Publishing mby CLI for $rid ($Configuration, compile-only)" -Action {
+                & dotnet publish $cliProj -c $Configuration -r $rid --self-contained false -o $outDir --nologo
+            }
+
+            $bin = Join-Path $outDir 'mby'
+            if (-not (Test-Path $bin)) {
+                throw "Cross-platform publish for $rid did not produce '$bin'."
+            }
+            Write-Host "  OK: $bin ($([Math]::Round((Get-Item $bin).Length / 1MB, 2)) MB)"
+        }
     }
 
     Write-Host ""

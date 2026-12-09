@@ -7,9 +7,9 @@
 | Script | Purpose |
 | :--- | :--- |
 | `scripts/run.bat` | Interactive cmd REPL (and one-shot runner) for scripts in `scripts/` using short names (e.g. `verify`, `build debug`, `publish`). |
-| `scripts/build.ps1` | Builds `Meloberry.sln` and `modules/melomg/Melomg.sln` in `Debug` (default) or `Release` configuration. |
-| `scripts/verify-all.ps1` | Runs all tests in `Meloberry.sln` and `modules/melomg/Melomg.sln` and verifies `git -C modules/melomg status` is clean. |
-| `scripts/publish-all.ps1` | Publishes framework-dependent/self-contained binaries into `app/`: `mby-cli-<ver>.exe`, `app/gui/Meloberry.exe`, and `app/meloberry-melomg-<ver>.exe`. Supports `-CleanGuiOutput` and `-PruneOldCli`. |
+| `scripts/build.ps1` | Builds `Meloberry.sln` and `modules/melomg/Melomg.sln` in `Debug` (default) or `Release` configuration. `-CrossPlatform` also builds the `mby` CLI for `linux-x64` and `osx-arm64`. |
+| `scripts/verify-all.ps1` | Runs all tests in `Meloberry.sln` and `modules/melomg/Melomg.sln` and verifies `git -C modules/melomg status` is clean. `-CrossPlatform` also publishes the `mby` CLI for `linux-x64` and `osx-arm64` into `artifacts/cross-platform/verify/<rid>/` (compile-only). |
+| `scripts/publish-all.ps1` | Publishes framework-dependent/self-contained binaries into `app/`: `mby-cli-<ver>.exe`, `app/gui/Meloberry.exe`, and `app/meloberry-melomg-<ver>.exe`. Supports `-CleanGuiOutput`, `-PruneOldCli`, and `-CrossPlatform` (adds `app/mby-cli-<ver>-linux-x64` and `app/mby-cli-<ver>-osx-arm64`). |
 | `scripts/change-version.ps1` | Bumps SemVer for `core`, `gui`, `cli`, or `melomg` (`change-version <subproject> <X.Y.Z> [--force]`; alias `chgver`). Halts on SemVer downgrade unless `--force` is passed. |
 | `scripts/test-version.ps1` | Prints all 4 component versions (`core`, `gui`, `cli`, `melomg`) and verifies cross-file sync (`meloberry.iss`, `melomg.iss`, `index.html`, `main.js`). Supports `--json` (alias `chkver`). |
 | `scripts/release-notes.ps1` | Generates GitHub Release `.md` notes in `release-notes/<component>/v<ver>/` from `release-notes/templates/UNRELEASED.md`, component versions, system requirements, and SHA-256 checksums (alias `relnotes`). |
@@ -34,24 +34,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
 # GUI headless smoke test
 dotnet run --project src/apps/Meloberry.Gui/Meloberry.Gui.csproj -- --smoke-report artifacts/smoke-report.json --app-data artifacts/smoke-appdata
 
-# Cross-platform CLI test suite (Windows / Linux / macOS)
+# Cross-platform CLI test suite (run natively on Windows / Linux / macOS)
 dotnet test Meloberry.Cli.slnf -c Release --nologo
 
-# Cross-platform CLI publishes (framework-dependent single-file)
-dotnet publish src/apps/Meloberry.Cli/Meloberry.Cli.csproj -c Release -r win-x64 --self-contained false
-dotnet publish src/apps/Meloberry.Cli/Meloberry.Cli.csproj -c Release -r linux-x64 --self-contained false
-dotnet publish src/apps/Meloberry.Cli/Meloberry.Cli.csproj -c Release -r osx-arm64 --self-contained false
+# Full gate + linux-x64 / osx-arm64 CLI compile check
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1 -CrossPlatform
+
+# Publish all 3 apps + linux-x64 / osx-arm64 CLI binaries
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -CleanGuiOutput -PruneOldCli -CrossPlatform
 ```
 
 ---
 
-## GitHub Actions CI & Cross-Platform CLI Releases
+## Cross-Platform CLI Coverage
 
-- **`.github/workflows/ci.yml`:** Runs on `push` (`master`/`main`) and `pull_request` across:
-  - `windows-latest`: full `dotnet test Meloberry.sln -c Release` (`UnitTests`, `CliTests`, `GuiTests`, `ArchitectureTests`, plus headless Edge CDP in `KitchenSinkGoldenIntegrationTests`) and `win-x64` CLI smoke check.
-  - `ubuntu-latest`: `dotnet test Meloberry.Cli.slnf -c Release` (ensuring Chromium/Chrome is installed for Linux CDP verification) + `linux-x64` `mby` publish & smoke check.
-  - `macos-latest`: `dotnet test Meloberry.Cli.slnf -c Release` + `osx-arm64` `mby` publish & smoke check.
-- **`.github/workflows/release-cli.yml`:** Runs on `v*` and `cli-v*` tags (or manual dispatch), building and smoke-testing `win-x64` (`mby-cli-<ver>-win-x64.zip` containing `mby.exe`), `linux-x64` (`mby-cli-<ver>-linux-x64.tar.gz` containing `mby`), and `osx-arm64` (`mby-cli-<ver>-osx-arm64.tar.gz` containing `mby`), and attaching the archives plus `SHA256SUMS.txt` to the GitHub Release.
+There is currently no hosted CI; all verification runs locally on Windows. `-CrossPlatform` on `build.ps1`, `verify-all.ps1`, and `publish-all.ps1` compiles/publishes the `mby` CLI for `linux-x64` and `osx-arm64` from Windows, which catches build and packaging breaks but does **not** execute those binaries or run tests on Linux/macOS. To exercise runtime behaviour (path casing, file permissions, Chrome/Chromium discovery for CDP), run `dotnet test Meloberry.Cli.slnf` on a real Linux/macOS machine (or WSL for Linux).
 
 ---
 

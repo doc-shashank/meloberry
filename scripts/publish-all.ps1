@@ -13,7 +13,11 @@ param(
 
     [switch]$CleanGuiOutput,
 
-    [switch]$PruneOldCli
+    [switch]$PruneOldCli,
+
+    # Also publishes the mby CLI for linux-x64 and osx-arm64 as app\mby-cli-<ver>-<rid>
+    # (framework-dependent single-file; ignored when -SkipCli is set).
+    [switch]$CrossPlatform
 )
 
 Set-StrictMode -Version Latest
@@ -54,6 +58,44 @@ try {
             '-r', 'win-x64',
             '--nologo'
         )
+
+        if ($CrossPlatform) {
+            $cliCsprojRaw = Get-Content -Path $cliProj -Raw
+            $cliVersionMatch = [regex]::Match($cliCsprojRaw, '<Version>([^<]+)</Version>')
+            if (-not $cliVersionMatch.Success) {
+                throw "Could not find <Version> in '$cliProj'."
+            }
+            $cliVersion = $cliVersionMatch.Groups[1].Value.Trim()
+
+            foreach ($rid in @('linux-x64', 'osx-arm64')) {
+                if ($PruneOldCli) {
+                    Get-ChildItem -Path $appDir -Filter "mby-cli-*-$rid" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+                }
+
+                $ridOutDir = Join-Path $repoRoot "artifacts\cross-platform\publish\$rid"
+                if (Test-Path $ridOutDir) {
+                    Remove-Item -Path $ridOutDir -Recurse -Force
+                }
+
+                Invoke-DotnetPublish -Title "Publishing Meloberry.Cli for $rid ($Configuration) -> app\mby-cli-$cliVersion-$rid" -Arguments @(
+                    $cliProj,
+                    '-c', $Configuration,
+                    '-r', $rid,
+                    '--self-contained', 'false',
+                    '-o', $ridOutDir,
+                    '--nologo'
+                )
+
+                $ridBin = Join-Path $ridOutDir 'mby'
+                if (-not (Test-Path $ridBin)) {
+                    throw "Expected '$ridBin' after publishing for $rid, but it was not found."
+                }
+
+                $ridDest = Join-Path $appDir "mby-cli-$cliVersion-$rid"
+                Copy-Item -Path $ridBin -Destination $ridDest -Force
+                Write-Host "  Copied mby ($rid) -> $ridDest"
+            }
+        }
     }
 
     if (-not $SkipGui) {
