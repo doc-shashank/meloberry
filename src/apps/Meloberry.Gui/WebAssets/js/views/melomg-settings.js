@@ -109,6 +109,7 @@ export function createMelomgSettingsController(containerEl, { onSettingsClosed }
         try {
           const u = new URL(baseUrl);
           u.searchParams.set("theme", appState.theme || "berry");
+          u.searchParams.set("gui", "1");
           targetUrl = u.toString();
         } catch {
           // Keep raw baseUrl if URL parsing fails

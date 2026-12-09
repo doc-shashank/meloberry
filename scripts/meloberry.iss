@@ -1,10 +1,10 @@
 ; Meloberry Installer Script (Inno Setup 6)
-; Builds Complete Suite (GUI + CLI + MELOMG), Standalone GUI, or Standalone CLI
+; Builds Meloberry Complete (GUI + CLI + MELOMG), Standalone GUI, or Standalone CLI
 ;
 ; Examples:
-;   iscc /DVariant=suite /DGuiVersion=0.3.0 /DCliVersion=0.3.0 /DMelomgVersion=2.4.2 scripts\meloberry.iss
-;   iscc /DVariant=gui /DGuiVersion=0.3.0 scripts\meloberry.iss
-;   iscc /DVariant=cli /DCliVersion=0.3.0 scripts\meloberry.iss
+;   iscc /DVariant=suite /DGuiVersion=0.4.0 /DCliVersion=0.4.0 /DMelomgVersion=2.6.0 scripts\meloberry.iss
+;   iscc /DVariant=gui /DGuiVersion=0.4.0 scripts\meloberry.iss
+;   iscc /DVariant=cli /DCliVersion=0.4.0 scripts\meloberry.iss
 
 #ifndef Variant
   #define Variant "suite"
@@ -42,6 +42,8 @@
   #define OutputDir "..\app\installers"
 #endif
 
+#include "prereq-manifest.iss"
+
 #if Variant != "cli" && Variant != "gui" && Variant != "suite"
   #error Variant must be "cli", "gui", or "suite" (pass /DVariant=cli, /DVariant=gui, or /DVariant=suite).
 #endif
@@ -54,6 +56,8 @@
   #define MyDefaultDir "{autopf}\Meloberry\CLI"
   #define MyOutputBase "Meloberry-CLI-" + CliVersion + "-Setup"
   #define MySetupIcon "..\icons\meloberry-cli.ico"
+  #define MyWizardImage "..\icons\wizard-banner-cli.bmp"
+  #define MyWizardSmallImage "..\icons\wizard-small-cli.bmp"
 #elif Variant == "gui"
   #define MyAppId "{{5E2A9B1C-6D44-4F82-A31C-9B7E41D0C404}"
   #define MyAppName "Meloberry GUI Studio"
@@ -62,20 +66,26 @@
   #define MyDefaultDir "{autopf}\Meloberry\GUI"
   #define MyOutputBase "meloberry-GUI-" + GuiVersion + "-Setup"
   #define MySetupIcon "..\icons\meloberry-gui.ico"
+  #define MyWizardImage "..\icons\wizard-banner-gui.bmp"
+  #define MyWizardSmallImage "..\icons\wizard-small-gui.bmp"
 #else
   #define MyAppId "{{3A91C7F4-7B22-4C61-B19E-5F04D829B202}"
-  #define MyAppName "Meloberry"
-  #define MyAppVerName "Meloberry Complete Suite (GUI " + GuiVersion + ", CLI " + CliVersion + ", MELOMG " + MelomgVersion + ")"
+  #define MyAppName "Meloberry Complete"
+  #define MyAppVerName "Meloberry Complete (GUI " + GuiVersion + ", CLI " + CliVersion + ", MELOMG " + MelomgVersion + ")"
   #define MyAppExeName "GUI\Meloberry.exe"
   #define MyDefaultDir "{autopf}\Meloberry"
   #define MyOutputBase "meloberry-complete-Setup"
   #define MySetupIcon "..\icons\meloberry-complete.ico"
+  #define MyWizardImage "..\icons\wizard-banner-complete.bmp"
+  #define MyWizardSmallImage "..\icons\wizard-small-complete.bmp"
 #endif
 
 [Setup]
 AppId={#MyAppId}
 AppName={#MyAppName}
+#if Variant != "suite"
 AppVersion={#AppVersion}
+#endif
 AppVerName={#MyAppVerName}
 AppPublisher=Meloberry
 AppPublisherURL=https://github.com/doc-shashank/meloberry-cli/
@@ -90,6 +100,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+WizardImageFile={#MyWizardImage}
+WizardSmallImageFile={#MyWizardSmallImage}
 LicenseFile=..\LICENSE.txt
 SetupIconFile={#MySetupIcon}
 OutputDir={#OutputDir}
@@ -139,6 +151,7 @@ Type: filesandordirs; Name: "{app}\docs"
 Type: filesandordirs; Name: "{app}\GUI\WebAssets"; Components: gui
 Type: filesandordirs; Name: "{app}\GUI\docs"; Components: gui
 Type: filesandordirs; Name: "{app}\CLI\docs"; Components: cli
+Type: filesandordirs; Name: "{app}\MELOMG\docs"; Components: melomg
 Type: filesandordirs; Name: "{app}\GUI"; Components: not gui
 Type: filesandordirs; Name: "{app}\CLI"; Components: not cli
 Type: filesandordirs; Name: "{app}\MELOMG"; Components: not melomg
@@ -161,6 +174,8 @@ Source: "..\docs\GUI.md"; DestDir: "{app}\GUI\docs"; Flags: ignoreversion; Compo
 Source: "..\app\mby-cli-{#CliVersion}.exe"; DestDir: "{app}\CLI"; DestName: "mby.exe"; Flags: ignoreversion; Components: cli
 Source: "..\docs\cli\*.md"; DestDir: "{app}\CLI\docs"; Flags: ignoreversion; Components: cli
 Source: "..\app\meloberry-melomg-{#MelomgVersion}.exe"; DestDir: "{app}\MELOMG"; DestName: "melomg.exe"; Flags: ignoreversion; Components: melomg
+Source: "..\modules\melomg\README.md"; DestDir: "{app}\MELOMG"; Flags: ignoreversion; Components: melomg
+Source: "..\modules\melomg\docs\*.md"; DestDir: "{app}\MELOMG\docs"; Flags: ignoreversion; Components: melomg
 #endif
 
 [Icons]
@@ -188,6 +203,10 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\MeloberryOpen\command"; Val
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\MeloberryOpen"; ValueType: string; ValueName: ""; ValueData: "Open folder in Meloberry"; Tasks: contextmenu; Components: gui; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\MeloberryOpen"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\GUI\Meloberry.exe"",0"; Tasks: contextmenu; Components: gui
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\MeloberryOpen\command"; ValueType: string; ValueName: ""; ValueData: """{app}\GUI\Meloberry.exe"" --workspace ""%V\."""; Tasks: contextmenu; Components: gui
+Root: HKA; Subkey: "Software\Meloberry\Complete"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Meloberry\Complete"; ValueType: string; ValueName: "GuiVersion"; ValueData: "{#GuiVersion}"; Components: gui
+Root: HKA; Subkey: "Software\Meloberry\Complete"; ValueType: string; ValueName: "CliVersion"; ValueData: "{#CliVersion}"; Components: cli
+Root: HKA; Subkey: "Software\Meloberry\Complete"; ValueType: string; ValueName: "MelomgVersion"; ValueData: "{#MelomgVersion}"; Components: melomg
 #endif
 
 [Run]
@@ -203,9 +222,18 @@ const
   GUI_UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5E2A9B1C-6D44-4F82-A31C-9B7E41D0C404}_is1';
   CLI_UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C4E5D2B-4E1F-4A9E-9A77-2C8B6E01A101}_is1';
   MELOMG_UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D71F4A92-9E30-4B18-8E55-6A12C489E303}_is1';
+  COMPLETE_STATE_KEY = 'Software\Meloberry\Complete';
   WEBVIEW2_CLIENT_KEY = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
-  DOTNET_DOWNLOAD_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0';
-  WEBVIEW2_DOWNLOAD_URL = 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/';
+  DOTNET_RUNTIME_URL = '{#DotNet10RuntimeUrl}';
+  DOTNET_RUNTIME_FILE = '{#DotNet10RuntimeFile}';
+  DOTNET_RUNTIME_SHA256 = '{#DotNet10RuntimeSha256}';
+  DOTNET_RUNTIME_ARGS = '{#DotNet10RuntimeArgs}';
+  DOTNET_DOWNLOAD_URL = '{#DotNet10ManualUrl}';
+  WEBVIEW2_RUNTIME_URL = '{#WebView2RuntimeUrl}';
+  WEBVIEW2_RUNTIME_FILE = '{#WebView2RuntimeFile}';
+  WEBVIEW2_RUNTIME_SHA256 = '{#WebView2RuntimeSha256}';
+  WEBVIEW2_RUNTIME_ARGS = '{#WebView2RuntimeArgs}';
+  WEBVIEW2_DOWNLOAD_URL = '{#WebView2ManualUrl}';
   WM_SETTINGCHANGE = $001A;
   SMTO_ABORTIFHUNG = 2;
 
@@ -222,17 +250,22 @@ var
   MaintenanceAction: TMaintenanceAction;
   SilentExit: Boolean;
   PrereqPage: TWizardPage;
+  DownloadPage: TDownloadWizardPage;
   DotNetStatusLabel: TNewStaticText;
-  DotNetDownloadBtn: TNewButton;
+  AutoInstallBtn: TNewButton;
+  ManualDownloadBtn: TNewButton;
   RecheckBtn: TNewButton;
 #if Variant == "suite" || Variant == "gui"
   WebViewStatusLabel: TNewStaticText;
-  WebViewDownloadBtn: TNewButton;
 #endif
 #if Variant == "suite"
   SuiteHasGui: Boolean;
   SuiteHasCli: Boolean;
   SuiteHasMelomg: Boolean;
+  InstalledGuiVer: string;
+  InstalledCliVer: string;
+  InstalledMelomgVer: string;
+  ComponentDiffSummary: string;
   ComponentsSynced: Boolean;
   PendingRemoveGuiUninstall: string;
   PendingRemoveGuiRoot: Integer;
@@ -478,81 +511,188 @@ begin
 end;
 #endif
 
+function NeedsWebView2: Boolean;
+begin
+#if Variant == "gui"
+  Result := True;
+#elif Variant == "suite"
+  Result := WizardIsComponentSelected('gui');
+#else
+  Result := False;
+#endif
+end;
+
 function AllPrereqsSatisfied: Boolean;
 begin
   Result := HasDotNet10Runtime;
-#if Variant == "gui"
-  Result := Result and HasWebView2Runtime;
-#elif Variant == "suite"
-  if WizardIsComponentSelected('gui') then
+#if Variant == "suite" || Variant == "gui"
+  if NeedsWebView2 then
     Result := Result and HasWebView2Runtime;
 #endif
+end;
+
+function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  Result := True;
 end;
 
 procedure LayoutPrereqPage;
 var
   TopPos: Integer;
 begin
-  if DotNetDownloadBtn = nil then
+  if AutoInstallBtn = nil then
     Exit;
 
-  DotNetDownloadBtn.Top := DotNetStatusLabel.Top + DotNetStatusLabel.Height + ScaleY(8);
-  TopPos := DotNetDownloadBtn.Top + DotNetDownloadBtn.Height + ScaleY(18);
+  TopPos := DotNetStatusLabel.Top + DotNetStatusLabel.Height + ScaleY(12);
 
 #if Variant == "suite" || Variant == "gui"
   if WebViewStatusLabel <> nil then
   begin
     WebViewStatusLabel.Top := TopPos;
-    WebViewDownloadBtn.Top := WebViewStatusLabel.Top + WebViewStatusLabel.Height + ScaleY(8);
-    TopPos := WebViewDownloadBtn.Top + WebViewDownloadBtn.Height + ScaleY(18);
+    TopPos := WebViewStatusLabel.Top + WebViewStatusLabel.Height + ScaleY(16);
   end;
 #endif
 
-  if RecheckBtn <> nil then
-    RecheckBtn.Top := TopPos;
+  AutoInstallBtn.Top := TopPos;
+  TopPos := AutoInstallBtn.Top + AutoInstallBtn.Height + ScaleY(10);
+  ManualDownloadBtn.Top := TopPos;
+  RecheckBtn.Top := TopPos;
 end;
 
 procedure RefreshPrereqPage;
 var
-  HasDotNet: Boolean;
+  HasDotNet, AnyMissing: Boolean;
 #if Variant == "suite" || Variant == "gui"
-  HasWebView: Boolean;
+  HasWebView, NeedWebView: Boolean;
 #endif
 begin
   HasDotNet := HasDotNet10Runtime;
   if HasDotNet then
-    DotNetStatusLabel.Caption := '[OK] .NET 10 Desktop/Core Runtime (x64) is installed.'
+    DotNetStatusLabel.Caption := '[OK] .NET 10 Runtime (x64) is installed.'
   else
     DotNetStatusLabel.Caption := '[MISSING] .NET 10 Runtime (x64) was not detected. Required to run {#MyAppName}.';
-  DotNetDownloadBtn.Enabled := not HasDotNet;
+
+  AnyMissing := not HasDotNet;
 
 #if Variant == "suite" || Variant == "gui"
+  NeedWebView := NeedsWebView2;
   HasWebView := HasWebView2Runtime;
-  if HasWebView then
+  if not NeedWebView then
+    WebViewStatusLabel.Caption := '[OPTIONAL] Microsoft Edge WebView2 Runtime (not required for selected components).'
+  else if HasWebView then
     WebViewStatusLabel.Caption := '[OK] Microsoft Edge WebView2 Runtime is installed.'
   else
-    WebViewStatusLabel.Caption := '[MISSING] Microsoft Edge WebView2 Runtime was not detected. Required for Meloberry GUI.';
-  WebViewDownloadBtn.Enabled := not HasWebView;
+  begin
+    WebViewStatusLabel.Caption := '[MISSING] Microsoft Edge WebView2 Runtime was not detected. Required for Meloberry GUI Studio.';
+    AnyMissing := True;
+  end;
 #endif
 
+  AutoInstallBtn.Enabled := AnyMissing;
+  ManualDownloadBtn.Enabled := AnyMissing;
   LayoutPrereqPage;
 end;
 
-procedure DotNetDownloadClick(Sender: TObject);
+procedure AutoInstallPrereqsClick(Sender: TObject);
 var
-  ErrCode: Integer;
+  NeedDotNet, NeedWebView, Ok: Boolean;
+  ConfirmMsg, InstallerPath: string;
+  ResultCode: Integer;
 begin
-  ShellExec('open', DOTNET_DOWNLOAD_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
+  NeedDotNet := not HasDotNet10Runtime;
+  NeedWebView := False;
+#if Variant == "suite" || Variant == "gui"
+  NeedWebView := NeedsWebView2 and (not HasWebView2Runtime);
+#endif
+
+  if (not NeedDotNet) and (not NeedWebView) then
+  begin
+    RefreshPrereqPage;
+    Exit;
+  end;
+
+  ConfirmMsg := 'Setup will download and install the following missing runtime(s) from Microsoft:' + #13#10 + #13#10;
+  if NeedDotNet then
+    ConfirmMsg := ConfirmMsg + '  - .NET {#DotNet10RuntimeVersion} Runtime (x64) (' + DOTNET_RUNTIME_FILE + ')' + #13#10;
+  if NeedWebView then
+    ConfirmMsg := ConfirmMsg + '  - Microsoft Edge WebView2 Runtime (' + WEBVIEW2_RUNTIME_FILE + ')' + #13#10;
+  ConfirmMsg := ConfirmMsg + #13#10 + 'SHA-256 integrity will be verified before execution. Do you want to proceed?';
+
+  if SuppressibleMsgBox(ConfirmMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) <> IDYES then
+    Exit;
+
+  DownloadPage.Clear;
+  if NeedDotNet then
+    DownloadPage.Add(DOTNET_RUNTIME_URL, DOTNET_RUNTIME_FILE, DOTNET_RUNTIME_SHA256);
+  if NeedWebView then
+    DownloadPage.Add(WEBVIEW2_RUNTIME_URL, WEBVIEW2_RUNTIME_FILE, WEBVIEW2_RUNTIME_SHA256);
+
+  DownloadPage.Show;
+  Ok := False;
+  try
+    try
+      DownloadPage.Download;
+      Ok := True;
+    except
+      SuppressibleMsgBox(
+        'Failed to download or verify required runtime(s):' + #13#10 + #13#10 +
+        GetExceptionMessage + #13#10 + #13#10 +
+        'You can retry or click "Manual Download..." to install them from Microsoft directly.',
+        mbError, MB_OK, IDOK);
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+
+  if Ok then
+  begin
+    if NeedDotNet then
+    begin
+      InstallerPath := ExpandConstant('{tmp}\') + DOTNET_RUNTIME_FILE;
+      if Exec(InstallerPath, DOTNET_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      begin
+        if (ResultCode <> 0) and (ResultCode <> 3010) then
+          SuppressibleMsgBox(
+            '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
+            mbError, MB_OK, IDOK);
+      end
+      else
+        SuppressibleMsgBox(
+          'Failed to launch .NET 10 Runtime installer (error ' + IntToStr(ResultCode) + ').',
+          mbError, MB_OK, IDOK);
+    end;
+
+    if NeedWebView then
+    begin
+      InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
+      if Exec(InstallerPath, WEBVIEW2_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      begin
+        if (ResultCode <> 0) and (ResultCode <> 3010) then
+          SuppressibleMsgBox(
+            'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
+            mbError, MB_OK, IDOK);
+      end
+      else
+        SuppressibleMsgBox(
+          'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + ').',
+          mbError, MB_OK, IDOK);
+    end;
+  end;
+
+  RefreshPrereqPage;
 end;
 
-#if Variant == "suite" || Variant == "gui"
-procedure WebViewDownloadClick(Sender: TObject);
+procedure ManualDownloadClick(Sender: TObject);
 var
   ErrCode: Integer;
 begin
-  ShellExec('open', WEBVIEW2_DOWNLOAD_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
-end;
+  if not HasDotNet10Runtime then
+    ShellExec('open', DOTNET_DOWNLOAD_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
+#if Variant == "suite" || Variant == "gui"
+  if NeedsWebView2 and (not HasWebView2Runtime) then
+    ShellExec('open', WEBVIEW2_DOWNLOAD_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
 #endif
+end;
 
 procedure RecheckPrereqClick(Sender: TObject);
 begin
@@ -613,8 +753,71 @@ begin
 end;
 
 #if Variant == "suite"
+function StripBuildSegment(Ver: string): string;
+var
+  S: string;
+  Dot1, Dot2, Dot3: Integer;
+begin
+  S := Trim(Ver);
+  Dot1 := Pos('.', S);
+  if Dot1 > 0 then
+  begin
+    Dot2 := Pos('.', Copy(S, Dot1 + 1, Length(S)));
+    if Dot2 > 0 then
+    begin
+      Dot2 := Dot1 + Dot2;
+      Dot3 := Pos('.', Copy(S, Dot2 + 1, Length(S)));
+      if Dot3 > 0 then
+      begin
+        Dot3 := Dot2 + Dot3;
+        Result := Copy(S, 1, Dot3 - 1);
+        Exit;
+      end;
+    end;
+  end;
+  Result := S;
+end;
+
+function QueryCompleteComponentVer(RootKey: Integer; ValueName, FallbackVer, ExeRelPath: string): string;
+var
+  Val, FileVer, FullExePath: string;
+begin
+  Result := '';
+  if RegQueryStringValue(RootKey, COMPLETE_STATE_KEY, ValueName, Val) and (Trim(Val) <> '') then
+  begin
+    Result := StripBuildSegment(Val);
+    Exit;
+  end;
+  if (ExeRelPath <> '') and (ExistingLocation <> '') then
+  begin
+    FullExePath := AddBackslash(ExistingLocation) + ExeRelPath;
+    if FileExists(FullExePath) and GetVersionNumbersString(FullExePath, FileVer) and (Trim(FileVer) <> '') then
+    begin
+      Result := StripBuildSegment(FileVer);
+      Exit;
+    end;
+  end;
+  if FallbackVer <> '' then
+    Result := StripBuildSegment(FallbackVer)
+  else
+    Result := '0.0.0';
+end;
+
+function FormatComponentDiffLine(DisplayName, InstalledVer, IncomingVer: string; Cmp: Integer): string;
+begin
+  if Cmp = 0 then
+    Result := '  - ' + DisplayName + ': v' + InstalledVer + ' (unchanged)' + #13#10
+  else
+    Result := '  - ' + DisplayName + ': v' + InstalledVer + ' -> v' + IncomingVer + #13#10;
+end;
+
 function InstalledSuiteSummary: string;
 begin
+  if ComponentDiffSummary <> '' then
+  begin
+    Result := ComponentDiffSummary;
+    Exit;
+  end;
   Result := '';
   if SuiteHasGui then
     Result := Result + '  - Meloberry GUI Studio (v{#GuiVersion})' + #13#10;
@@ -684,7 +887,9 @@ var
   FoundVer, FoundLoc, FoundUnins: string;
   ScopeExisting, ScopeCurrent: string;
   ExpectedRoot, OppositeRoot, Cmp: Integer;
-#if Variant == "cli" || Variant == "gui"
+#if Variant == "suite"
+  HasUpgrade, HasDowngrade: Boolean;
+#elif Variant == "cli" || Variant == "gui"
   SuiteRoot: Integer;
   SuiteVer, SuiteLoc, SuiteUnins: string;
 #endif
@@ -700,6 +905,10 @@ begin
   SuiteHasGui := False;
   SuiteHasCli := False;
   SuiteHasMelomg := False;
+  InstalledGuiVer := '';
+  InstalledCliVer := '';
+  InstalledMelomgVer := '';
+  ComponentDiffSummary := '';
   ComponentsSynced := False;
 #endif
 
@@ -721,7 +930,7 @@ begin
   if QueryUninstallRoot(OppositeRoot, CurrentVariantUninstallKey, FoundVer, FoundLoc, FoundUnins) then
   begin
     SuppressibleMsgBox(
-      '{#MyAppName} (v' + FoundVer + ') is already installed for ' + ScopeExisting + '.' + #13#10 + #13#10 +
+      '{#MyAppName} is already installed for ' + ScopeExisting + '.' + #13#10 + #13#10 +
       'You are currently running setup for ' + ScopeCurrent + '. Please re-run this installer using the same installation scope (or uninstall the existing copy first) to avoid duplicate installations.',
       mbError, MB_OK, IDOK);
     Result := False;
@@ -734,6 +943,64 @@ begin
     ExistingLocation := FoundLoc;
     ExistingUninstallCmd := FoundUnins;
 
+#if Variant == "suite"
+    if ExistingLocation <> '' then
+    begin
+      SuiteHasGui := FileExists(AddBackslash(ExistingLocation) + 'GUI\Meloberry.exe');
+      SuiteHasCli := FileExists(AddBackslash(ExistingLocation) + 'CLI\mby.exe');
+      SuiteHasMelomg := FileExists(AddBackslash(ExistingLocation) + 'MELOMG\melomg.exe');
+    end;
+
+    HasUpgrade := False;
+    HasDowngrade := False;
+    ComponentDiffSummary := '';
+
+    if SuiteHasGui then
+    begin
+      InstalledGuiVer := QueryCompleteComponentVer(ExpectedRoot, 'GuiVersion', FoundVer, 'GUI\Meloberry.exe');
+      if CompareSemVer(InstalledGuiVer, '{#GuiVersion}', Cmp) then
+      begin
+        if Cmp < 0 then HasUpgrade := True
+        else if Cmp > 0 then HasDowngrade := True;
+        ComponentDiffSummary := ComponentDiffSummary + FormatComponentDiffLine('Meloberry GUI Studio', InstalledGuiVer, '{#GuiVersion}', Cmp);
+      end
+      else
+        ComponentDiffSummary := ComponentDiffSummary + '  - Meloberry GUI Studio: v' + InstalledGuiVer + ' -> v{#GuiVersion}' + #13#10;
+    end;
+
+    if SuiteHasCli then
+    begin
+      InstalledCliVer := QueryCompleteComponentVer(ExpectedRoot, 'CliVersion', FoundVer, 'CLI\mby.exe');
+      if CompareSemVer(InstalledCliVer, '{#CliVersion}', Cmp) then
+      begin
+        if Cmp < 0 then HasUpgrade := True
+        else if Cmp > 0 then HasDowngrade := True;
+        ComponentDiffSummary := ComponentDiffSummary + FormatComponentDiffLine('Meloberry CLI (mby)', InstalledCliVer, '{#CliVersion}', Cmp);
+      end
+      else
+        ComponentDiffSummary := ComponentDiffSummary + '  - Meloberry CLI (mby): v' + InstalledCliVer + ' -> v{#CliVersion}' + #13#10;
+    end;
+
+    if SuiteHasMelomg then
+    begin
+      InstalledMelomgVer := QueryCompleteComponentVer(ExpectedRoot, 'MelomgVersion', '', 'MELOMG\melomg.exe');
+      if CompareSemVer(InstalledMelomgVer, '{#MelomgVersion}', Cmp) then
+      begin
+        if Cmp < 0 then HasUpgrade := True
+        else if Cmp > 0 then HasDowngrade := True;
+        ComponentDiffSummary := ComponentDiffSummary + FormatComponentDiffLine('Meloberry MELOMG', InstalledMelomgVer, '{#MelomgVersion}', Cmp);
+      end
+      else
+        ComponentDiffSummary := ComponentDiffSummary + '  - Meloberry MELOMG: v' + InstalledMelomgVer + ' -> v{#MelomgVersion}' + #13#10;
+    end;
+
+    if HasUpgrade then
+      InstallMode := imUpdate
+    else if HasDowngrade then
+      InstallMode := imDowngrade
+    else
+      InstallMode := imRepair;
+#else
     if (FoundVer <> '') and CompareSemVer(FoundVer, '{#AppVersion}', Cmp) then
     begin
       if Cmp < 0 then
@@ -745,14 +1012,6 @@ begin
     end
     else
       InstallMode := imRepair;
-
-#if Variant == "suite"
-    if ExistingLocation <> '' then
-    begin
-      SuiteHasGui := FileExists(AddBackslash(ExistingLocation) + 'GUI\Meloberry.exe');
-      SuiteHasCli := FileExists(AddBackslash(ExistingLocation) + 'CLI\mby.exe');
-      SuiteHasMelomg := FileExists(AddBackslash(ExistingLocation) + 'MELOMG\melomg.exe');
-    end;
 #endif
   end;
 
@@ -762,9 +1021,9 @@ begin
     if (SuiteLoc <> '') and FileExists(AddBackslash(SuiteLoc) + 'CLI\mby.exe') then
     begin
       if SuppressibleMsgBox(
-        'Meloberry Complete Suite (v' + SuiteVer + ') is already installed at:' + #13#10 +
+        'Meloberry Complete is already installed at:' + #13#10 +
         SuiteLoc + #13#10 + #13#10 +
-        'Complete Suite already includes mby.exe. Installing Standalone CLI separately may cause PATH conflicts.' + #13#10 + #13#10 +
+        'Meloberry Complete already includes mby.exe. Installing Standalone CLI separately may cause PATH conflicts.' + #13#10 + #13#10 +
         'Do you still want to continue with Standalone CLI installation?',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO then
       begin
@@ -779,9 +1038,9 @@ begin
     if (SuiteLoc <> '') and FileExists(AddBackslash(SuiteLoc) + 'GUI\Meloberry.exe') then
     begin
       if SuppressibleMsgBox(
-        'Meloberry Complete Suite (v' + SuiteVer + ') is already installed at:' + #13#10 +
+        'Meloberry Complete is already installed at:' + #13#10 +
         SuiteLoc + #13#10 + #13#10 +
-        'Complete Suite already includes Meloberry GUI Studio. Installing Standalone GUI separately may create duplicate shortcuts and context menu entries.' + #13#10 + #13#10 +
+        'Meloberry Complete already includes Meloberry GUI Studio. Installing Standalone GUI separately may create duplicate shortcuts and context menu entries.' + #13#10 + #13#10 +
         'Do you still want to continue with Standalone GUI installation?',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO then
       begin
@@ -805,40 +1064,37 @@ begin
       begin
         WizardForm.WelcomeLabel1.Caption := 'Welcome to Meloberry Complete Setup';
         WizardForm.WelcomeLabel2.Caption :=
-          'This wizard installs Meloberry Complete Suite components:' + #13#10 +
-          '  - Meloberry GUI Studio v{#AppVersion}' + #13#10 +
-          '  - Meloberry CLI (mby) v{#AppVersion}' + #13#10 +
+          'This wizard installs Meloberry Complete components:' + #13#10 +
+          '  - Meloberry GUI Studio v{#GuiVersion}' + #13#10 +
+          '  - Meloberry CLI (mby) v{#CliVersion}' + #13#10 +
           '  - Meloberry MELOMG v{#MelomgVersion}' + #13#10 + #13#10 +
           'You can select any combination of components on the next steps.';
       end;
     imUpdate:
       begin
-        WizardForm.WelcomeLabel1.Caption := 'Update Meloberry Complete Suite to {#AppVersion}';
+        WizardForm.WelcomeLabel1.Caption := 'Update Meloberry Complete';
         WizardForm.WelcomeLabel2.Caption :=
-          'Setup will update your installed Meloberry suite from v' + ExistingVersion + ' to:' + #13#10 +
-          '  - GUI Studio v{#AppVersion} | CLI v{#AppVersion} | MELOMG v{#MelomgVersion}' + #13#10 + #13#10 +
-          'Currently installed components:' + #13#10 +
+          'Setup detected component updates for your Meloberry Complete installation:' + #13#10 +
           InstalledSuiteSummary + #13#10 +
           'Your existing settings, study workspaces, and AppData will be preserved.';
       end;
     imRepair:
       begin
-        WizardForm.WelcomeLabel1.Caption := 'Meloberry Complete Suite is Already Installed';
+        WizardForm.WelcomeLabel1.Caption := 'Meloberry Complete is Already Installed';
         WizardForm.WelcomeLabel2.Caption :=
-          'Meloberry v{#AppVersion} is already installed at:' + #13#10 +
+          'Meloberry Complete is already installed at:' + #13#10 +
           ExistingLocation + #13#10 + #13#10 +
-          'Currently installed components:' + #13#10 +
+          'Installed component status:' + #13#10 +
           InstalledSuiteSummary + #13#10 +
           'Click Next to modify components, repair files, uninstall, or exit.';
       end;
     imDowngrade:
       begin
-        WizardForm.WelcomeLabel1.Caption := 'Downgrade Meloberry Complete Suite to {#AppVersion}';
+        WizardForm.WelcomeLabel1.Caption := 'Downgrade Meloberry Complete';
         WizardForm.WelcomeLabel2.Caption :=
-          'Warning: A newer version (Meloberry v' + ExistingVersion + ') is currently installed.' + #13#10 + #13#10 +
-          'Currently installed components:' + #13#10 +
+          'Warning: Newer component version(s) are currently installed:' + #13#10 +
           InstalledSuiteSummary + #13#10 +
-          'Continuing will replace them with GUI/CLI v{#AppVersion} and MELOMG v{#MelomgVersion}.';
+          'Continuing will replace them with GUI v{#GuiVersion}, CLI v{#CliVersion}, and MELOMG v{#MelomgVersion}.';
       end;
   end;
 #else
@@ -867,6 +1123,21 @@ begin
   end;
 #endif
 
+#if Variant == "suite"
+  MaintenancePage := CreateInputOptionPage(
+    wpWelcome,
+    'Program Maintenance',
+    'Modify, repair, or remove Meloberry Complete.',
+    'Meloberry Complete is already installed on this computer. Choose how you want to proceed:',
+    True,
+    False);
+  MaintenancePage.Add('Modify components (add or remove GUI Studio, CLI, and MELOMG)');
+  MaintenancePage.Add('Repair or reinstall currently installed components');
+  MaintenancePage.Add('Uninstall Meloberry Complete');
+  MaintenancePage.Add('Exit Setup');
+  MaintenancePage.SelectedValueIndex := 0;
+  PrereqAfterPageId := wpSelectComponents;
+#else
   MaintenancePage := CreateInputOptionPage(
     wpWelcome,
     'Program Maintenance',
@@ -874,21 +1145,14 @@ begin
     '{#MyAppName} v{#AppVersion} is already installed on this computer. Choose how you want to proceed:',
     True,
     False);
-
-#if Variant == "suite"
-  MaintenancePage.Add('Modify components (add or remove GUI Studio, CLI, and MELOMG)');
-  MaintenancePage.Add('Repair or reinstall currently installed components');
-  MaintenancePage.Add('Uninstall Meloberry Complete Suite');
-  MaintenancePage.Add('Exit Setup');
-  MaintenancePage.SelectedValueIndex := 0;
-  PrereqAfterPageId := wpSelectComponents;
-#else
   MaintenancePage.Add('Repair or reinstall {#MyAppName} v{#AppVersion}');
   MaintenancePage.Add('Uninstall {#MyAppName}');
   MaintenancePage.Add('Exit Setup');
   MaintenancePage.SelectedValueIndex := 0;
   PrereqAfterPageId := MaintenancePage.ID;
 #endif
+
+  DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc), @OnDownloadProgress);
 
   PrereqPage := CreateCustomPage(
     PrereqAfterPageId,
@@ -902,7 +1166,7 @@ begin
   InfoLabel.Width := PrereqPage.SurfaceWidth;
   InfoLabel.WordWrap := True;
   InfoLabel.Caption :=
-    'One or more recommended runtimes were not detected. You can install them using the links below and click Re-check, or click Next to continue anyway.';
+    'One or more required runtimes were not detected. You can download and install them automatically below (with SHA-256 verification), install them manually, or click Next to continue anyway.';
 
   TopPos := InfoLabel.Top + InfoLabel.Height + ScaleY(16);
 
@@ -913,16 +1177,7 @@ begin
   DotNetStatusLabel.Width := PrereqPage.SurfaceWidth;
   DotNetStatusLabel.WordWrap := True;
 
-  DotNetDownloadBtn := TNewButton.Create(PrereqPage);
-  DotNetDownloadBtn.Parent := PrereqPage.Surface;
-  DotNetDownloadBtn.Left := 0;
-  DotNetDownloadBtn.Top := DotNetStatusLabel.Top + ScaleY(24);
-  DotNetDownloadBtn.Width := ScaleX(210);
-  DotNetDownloadBtn.Height := ScaleY(26);
-  DotNetDownloadBtn.Caption := 'Download .NET 10 Runtime...';
-  DotNetDownloadBtn.OnClick := @DotNetDownloadClick;
-
-  TopPos := DotNetDownloadBtn.Top + DotNetDownloadBtn.Height + ScaleY(18);
+  TopPos := DotNetStatusLabel.Top + ScaleY(24);
 
 #if Variant == "suite" || Variant == "gui"
   WebViewStatusLabel := TNewStaticText.Create(PrereqPage);
@@ -932,23 +1187,32 @@ begin
   WebViewStatusLabel.Width := PrereqPage.SurfaceWidth;
   WebViewStatusLabel.WordWrap := True;
 
-  WebViewDownloadBtn := TNewButton.Create(PrereqPage);
-  WebViewDownloadBtn.Parent := PrereqPage.Surface;
-  WebViewDownloadBtn.Left := 0;
-  WebViewDownloadBtn.Top := WebViewStatusLabel.Top + ScaleY(24);
-  WebViewDownloadBtn.Width := ScaleX(210);
-  WebViewDownloadBtn.Height := ScaleY(26);
-  WebViewDownloadBtn.Caption := 'Download WebView2 Runtime...';
-  WebViewDownloadBtn.OnClick := @WebViewDownloadClick;
-
-  TopPos := WebViewDownloadBtn.Top + WebViewDownloadBtn.Height + ScaleY(20);
+  TopPos := WebViewStatusLabel.Top + ScaleY(28);
 #endif
+
+  AutoInstallBtn := TNewButton.Create(PrereqPage);
+  AutoInstallBtn.Parent := PrereqPage.Surface;
+  AutoInstallBtn.Left := 0;
+  AutoInstallBtn.Top := TopPos;
+  AutoInstallBtn.Width := ScaleX(240);
+  AutoInstallBtn.Height := ScaleY(28);
+  AutoInstallBtn.Caption := 'Download && Install Missing Runtimes...';
+  AutoInstallBtn.OnClick := @AutoInstallPrereqsClick;
+
+  ManualDownloadBtn := TNewButton.Create(PrereqPage);
+  ManualDownloadBtn.Parent := PrereqPage.Surface;
+  ManualDownloadBtn.Left := 0;
+  ManualDownloadBtn.Top := AutoInstallBtn.Top + ScaleY(36);
+  ManualDownloadBtn.Width := ScaleX(170);
+  ManualDownloadBtn.Height := ScaleY(26);
+  ManualDownloadBtn.Caption := 'Manual Download...';
+  ManualDownloadBtn.OnClick := @ManualDownloadClick;
 
   RecheckBtn := TNewButton.Create(PrereqPage);
   RecheckBtn.Parent := PrereqPage.Surface;
-  RecheckBtn.Left := 0;
-  RecheckBtn.Top := TopPos;
-  RecheckBtn.Width := ScaleX(120);
+  RecheckBtn.Left := ManualDownloadBtn.Left + ManualDownloadBtn.Width + ScaleX(10);
+  RecheckBtn.Top := ManualDownloadBtn.Top;
+  RecheckBtn.Width := ScaleX(110);
   RecheckBtn.Height := ScaleY(26);
   RecheckBtn.Caption := 'Re-check';
   RecheckBtn.OnClick := @RecheckPrereqClick;
@@ -968,6 +1232,11 @@ begin
   if (MaintenancePage <> nil) and (PageID = MaintenancePage.ID) then
   begin
     Result := InstallMode <> imRepair;
+    Exit;
+  end;
+  if (InstallMode <> imFresh) and ((PageID = wpLicense) or (PageID = wpSelectDir)) then
+  begin
+    Result := True;
     Exit;
   end;
 #if Variant == "suite"
@@ -1141,7 +1410,7 @@ begin
     begin
       SuppressibleMsgBox(
         'Please select at least one component to install or keep.' + #13#10 + #13#10 +
-        'To remove all Meloberry components, click Back and choose "Uninstall Meloberry Complete Suite".',
+        'To remove all Meloberry components, click Back and choose "Uninstall Meloberry Complete".',
         mbInformation, MB_OK, IDOK);
       Result := False;
       Exit;
@@ -1150,9 +1419,9 @@ begin
     if DetectStandaloneConflicts(ConflictMsg) then
     begin
       if SuppressibleMsgBox(
-        'The following standalone Meloberry installations conflict with your selected Complete Suite components:' + #13#10 + #13#10 +
+        'The following standalone Meloberry installations conflict with your selected Meloberry Complete components:' + #13#10 + #13#10 +
         ConflictMsg + #13#10 +
-        'Complete Suite can silently uninstall these standalone entries before installing (your AppData settings will be preserved).' + #13#10 + #13#10 +
+        'Meloberry Complete can silently uninstall these standalone entries before installing (your AppData settings will be preserved).' + #13#10 + #13#10 +
         'Proceed and remove conflicting standalone installations?',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) = IDNO then
       begin
@@ -1189,7 +1458,7 @@ begin
     begin
       ErrMsg :=
         DisplayName + ' is installed for All Users (machine-wide) and cannot be silently uninstalled from a non-elevated installer. ' +
-        'Please re-run Complete Suite setup as Administrator or uninstall ' + DisplayName + ' first.';
+        'Please re-run Meloberry Complete setup as Administrator or uninstall ' + DisplayName + ' first.';
       Result := False;
       Exit;
     end;
@@ -1203,7 +1472,7 @@ begin
 
     if RegKeyExists(UninsRoot, UninstallKey) then
     begin
-      ErrMsg := DisplayName + ' could not be uninstalled. Please uninstall it manually before installing Complete Suite.';
+      ErrMsg := DisplayName + ' could not be uninstalled. Please uninstall it manually before installing Meloberry Complete.';
       Result := False;
       Exit;
     end;
@@ -1283,6 +1552,13 @@ begin
       RegDeleteKeyIncludingSubkeys(HKA, 'Software\Classes\Directory\shell\MeloberryOpen');
       RegDeleteKeyIncludingSubkeys(HKA, 'Software\Classes\Directory\Background\shell\MeloberryOpen');
     end;
+
+    if not WizardIsComponentSelected('gui') then
+      RegDeleteValue(HKA, COMPLETE_STATE_KEY, 'GuiVersion');
+    if not WizardIsComponentSelected('cli') then
+      RegDeleteValue(HKA, COMPLETE_STATE_KEY, 'CliVersion');
+    if not WizardIsComponentSelected('melomg') then
+      RegDeleteValue(HKA, COMPLETE_STATE_KEY, 'MelomgVersion');
 #endif
     if PathChanged then
       BroadcastEnvironmentChange;

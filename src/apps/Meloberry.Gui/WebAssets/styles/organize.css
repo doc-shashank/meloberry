@@ -521,14 +521,43 @@
 }
 
 /* Organization Canvas Mode (Board | Canvas) */
-.org-mode-switcher {
-  margin-right: 4px;
+.organize-stage .step-hero-row {
+  overflow: hidden;
+  max-height: 92px;
+  opacity: 1;
+  transition: max-height 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, margin 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.organize-stage .step-hero-title {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+.organize-stage.is-canvas-mode {
+  gap: 0;
+}
+.organize-stage.is-canvas-mode .step-hero-row {
+  max-height: 0;
+  opacity: 0;
+  margin: 0;
+  pointer-events: none;
+}
+.organize-stage.is-canvas-mode .step-hero-title {
+  transform: translateX(-48px);
+  opacity: 0;
+}
+.organize-stage.is-canvas-mode .step-hero-sub {
+  display: none;
+}
+.org-mode-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .org-canvas-host {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  padding-bottom: 10px;
 }
 .org-canvas-shell {
   position: relative;
@@ -548,60 +577,265 @@
   border: none;
   background: var(--bg);
 }
-.org-filmstrip {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-}
-.org-filmstrip-row,
-.org-filmstrip-subrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.org-filmstrip-subrow {
-  overflow-x: auto;
-  padding-bottom: 2px;
-}
-.org-filmstrip-pills {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-}
-.org-filmstrip-pill,
-.org-filmstrip-subpill {
+
+/* Floating Edit / Interact Toggle Pill (Top-Left of Canvas) */
+.cv-mode-pill {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 30;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(15, 10, 20, 0.14);
+}
+.cv-mode-pill button {
+  height: 24px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
   cursor: pointer;
-  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+.cv-mode-pill button:hover:not(.active) {
+  color: var(--text);
+}
+.cv-mode-pill button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Floating Right-Side Vertical Component Rail (max 6 visible items, then scroll) */
+.cv-floating-rail {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.cv-floating-rail > * {
+  pointer-events: auto;
+}
+.cv-rail-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 28px rgba(15, 10, 20, 0.16);
+  max-height: 270px; /* 6 * 38px + 5 * 6px + 12px padding */
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.cv-rail-comp-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
-.org-filmstrip-pill.active,
-.org-filmstrip-subpill.active {
+.cv-rail-comp-wrap.dragging {
+  opacity: 0.3;
+}
+.cv-rail-drag-ghost {
+  position: fixed;
+  z-index: 125;
+  pointer-events: none;
+  opacity: 0.92;
+  transform: scale(1.06);
+  box-shadow: 0 12px 28px rgba(15, 10, 20, 0.28);
+}
+.cv-rail-comp-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+.cv-rail-comp-btn svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+.cv-rail-comp-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface);
+}
+.cv-rail-comp-btn.kind-quiz:hover {
+  border-color: var(--select);
+  color: var(--select);
+}
+.cv-rail-comp-btn.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.cv-rail-comp-btn.kind-quiz.active {
+  border-color: var(--select);
+  background: var(--select);
+  color: #fff;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--select) 34%, transparent);
+}
+.cv-rail-index {
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+/* Active Component Hover Actions (Portaled outside scroll container so never clipped) */
+.cv-rail-hover-actions {
+  position: fixed;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 8px 22px rgba(15, 10, 20, 0.22);
+  z-index: 90;
+  animation: cvHoverSlideIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes cvHoverSlideIn {
+  from { opacity: 0; transform: translateX(6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.cv-rail-action-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: var(--bg);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.cv-rail-action-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.cv-rail-action-icon:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
 }
+.cv-rail-action-icon.danger:hover {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+}
+
+/* Rail Utility Icon Buttons Below Card (+ Add Slide, + Add Block/Question) */
+.cv-rail-util-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.cv-rail-util-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(15, 10, 20, 0.14);
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 130ms ease;
+}
+.cv-rail-util-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.cv-rail-util-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.cv-rail-util-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.cv-rail-util-btn.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+  filter: brightness(1.07);
+}
+.cv-rail-util-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cv-rail-add-menu {
+  top: auto;
+  bottom: 0;
+  right: calc(100% + 8px);
+  min-width: 185px;
+}
+
+/* Inline Rename Popover Next to Active Component Button */
+.cv-rename-popover {
+  position: fixed;
+  z-index: 96;
+  width: 240px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgba(15, 10, 20, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
 .org-canvas-popover {
   position: fixed;
   z-index: 95;
-  width: min(380px, calc(100vw - 24px));
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100vh - 72px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -612,6 +846,7 @@
 }
 .org-canvas-pop-head,
 .org-canvas-pop-foot {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -627,4 +862,9 @@
 }
 .org-canvas-pop-body {
   padding: 10px 12px;
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }

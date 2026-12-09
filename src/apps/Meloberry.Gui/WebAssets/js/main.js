@@ -5,6 +5,8 @@ import {
   subscribe,
   setState,
   setTheme,
+  setDownloadDirectory,
+  getEffectiveDownloadDirectory,
   ensureSchemaCatalog,
   loadLastWorkspace,
   recordRecentWorkspace,
@@ -93,8 +95,8 @@ function updateTitlebarCenter(stepperCfg) {
 
 const HEADER_POPOVER_IDS = [
   "notificationsPopover",
-  "wsRecentMenu",
-  "agentsPillMenu",
+  "wsUnifiedMenu",
+  "wsRecentSubmenu",
   "agentActivityPopover"
 ];
 
@@ -108,7 +110,48 @@ function closeHeaderPopovers(exceptId = null) {
       closedAny = true;
     }
   }
+  const wsMenu = $("wsUnifiedMenu");
+  const wsBtn = $("btnWorkspaceMenu");
+  if (wsBtn && wsMenu) {
+    wsBtn.setAttribute("aria-expanded", String(!wsMenu.classList.contains("hidden")));
+  }
+  const recentSub = $("wsRecentSubmenu");
+  const recentBtn = $("btnMenuRecentWorkspaces");
+  if (recentBtn && recentSub) {
+    recentBtn.setAttribute("aria-expanded", String(!recentSub.classList.contains("hidden")));
+  }
   return closedAny;
+}
+
+async function activateWorkspaceDirectory(targetDir, { originView = null, reason = "ws-switched", notifyToast = false } = {}) {
+  const dirRes = await rpc.call("workspace.directory.set", { directory: targetDir });
+  const nextDir = dirRes?.directory || targetDir;
+  recordRecentWorkspace(nextDir);
+
+  let nextDraft = null;
+  try {
+    const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
+    nextDraft = draftRes?.draft || null;
+  } catch {
+    nextDraft = null;
+  }
+
+  setState({
+    activeWorkspaceDir: nextDir,
+    watchedDirectory: dirRes?.watchedDirectory || "",
+    liveSyncActive: Boolean(dirRes?.liveSyncActive),
+    draft: nextDraft,
+    activation: null,
+    lastEditPackagePath: "",
+    pendingExternalDraft: null,
+    lastPulseIds: new Map()
+  }, reason);
+
+  notifyWorkspaceSwitched(originView);
+  if (notifyToast) {
+    toast("Switched active workspace.", "ok");
+  }
+  return { directory: nextDir, watchedDirectory: dirRes?.watchedDirectory || "", liveSyncActive: Boolean(dirRes?.liveSyncActive), draft: nextDraft };
 }
 
 function notifyWorkspaceSwitched(originView = null) {
@@ -207,6 +250,11 @@ function switchViewImmediate(viewName) {
   const viewport = $("viewsViewport");
   const prevPanel = prevView ? $(`view-${prevView}`) : null;
   const nextPanel = $(`view-${viewName}`);
+  // Freeze the exiting panel's --chrome-offset so hiding the workspace strip does not cause a vertical jump (diagonal exit).
+  if (prevPanel && prevPanel !== nextPanel && viewport) {
+    const prevOffset = viewport.style.getPropertyValue("--chrome-offset") || getComputedStyle(viewport).getPropertyValue("--chrome-offset") || "0px";
+    prevPanel.style.setProperty("--chrome-offset", prevOffset.trim() || "0px");
+  }
   transitionViewPanels(viewport, prevPanel, nextPanel, direction);
 
   syncChromeOffset();
@@ -278,28 +326,73 @@ function formatWorkspaceLabel(dirPath, emptyLabel = "No Active Workspace") {
 }
 
 function updateChrome() {
+  const wsDir = appState.activeWorkspaceDir || "";
   const pathEl = $("workspace-path-label");
-  const wsBtn = $("activeWsBtn");
+  const pathSubEl = $("wsMenuCurrentPath");
+  const wsStatusBadge = $("wsMenuStatusBadge");
+  const wsBtn = $("btnWorkspaceMenu");
   const wsDot = $("wsStatusDot");
+  const hasWorkspace = Boolean(wsDir);
   if (pathEl) {
-    pathEl.textContent = formatWorkspaceLabel(appState.activeWorkspaceDir);
+    pathEl.textContent = formatWorkspaceLabel(wsDir);
+  }
+  if (pathSubEl) {
+    pathSubEl.textContent = wsDir;
+    pathSubEl.classList.toggle("hidden", !hasWorkspace);
+  }
+  if (wsStatusBadge) {
+    wsStatusBadge.textContent = hasWorkspace ? "Active" : "None";
+    wsStatusBadge.className = `pill ${hasWorkspace ? "pill-ok" : ""}`;
   }
   if (wsBtn) {
-    wsBtn.title = appState.activeWorkspaceDir || "Active project workspace";
+    wsBtn.title = wsDir ? `Workspace: ${wsDir}` : "Workspace, AGENTS.md & Live Sync";
   }
   if (wsDot) {
-    wsDot.classList.toggle("ready", Boolean(appState.activeWorkspaceDir));
+    wsDot.classList.toggle("ready", hasWorkspace);
   }
 
-  const agentsWrap = $("agentsPillWrap");
-  if (agentsWrap) {
-    const hasAgents = Boolean(appState.activation?.agentsMdPath || appState.draft?.agentsMdExists);
-    agentsWrap.classList.toggle("hidden", !hasAgents);
-    const metricsEl = $("agentsMenuMetrics");
-    if (metricsEl) {
-      metricsEl.textContent = appState.activation?.agentsMdPath
-        || (appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\AGENTS.md` : "Ready in workspace");
-    }
+  const hasAgents = Boolean(appState.activation?.agentsMdPath || appState.draft?.agentsMdExists);
+  const agentsBadge = $("wsAgentsBadge");
+  const inspectAgentsBtn = $("btnMenuInspectAgents");
+  const openAgentsFolderBtn = $("btnMenuOpenAgentsFolder");
+  const metricsEl = $("agentsMenuMetrics");
+  if (agentsBadge) {
+    agentsBadge.textContent = hasAgents ? "Ready" : "Unavailable";
+    agentsBadge.className = `pill ${hasAgents ? "pill-ok" : ""}`;
+  }
+  if (inspectAgentsBtn) inspectAgentsBtn.disabled = !hasAgents;
+  if (openAgentsFolderBtn) openAgentsFolderBtn.disabled = !hasAgents || !hasWorkspace;
+  if (metricsEl) {
+    metricsEl.textContent = hasAgents
+      ? (appState.activation?.agentsMdPath || (wsDir ? `${wsDir}\\AGENTS.md` : "Preview exported workspace contract"))
+      : "Activate an agentic workspace first";
+  }
+
+  // Option A: Live Sync is enabled only when AGENTS.md is active AND the watcher is running.
+  const liveSyncReady = hasAgents && Boolean(appState.liveSyncActive);
+  const liveSyncBadge = $("wsLiveSyncBadge");
+  const liveSyncBtn = $("btnMenuLiveSync");
+  const syncDot = $("live-sync-dot");
+  const syncText = $("live-sync-text");
+  const syncCount = $("wsLiveSyncCount");
+  if (liveSyncBadge) {
+    liveSyncBadge.textContent = liveSyncReady ? "On" : "Off";
+    liveSyncBadge.className = `pill ${liveSyncReady ? "pill-ok" : ""}`;
+  }
+  if (liveSyncBtn) liveSyncBtn.disabled = !liveSyncReady;
+  if (syncDot) {
+    syncDot.classList.toggle("is-active", liveSyncReady);
+  }
+  if (syncText) {
+    syncText.textContent = liveSyncReady ? "View Live Sync Activity" : "Live Sync Inactive";
+  }
+  if (syncCount) {
+    const count = appState.activityLog.length;
+    syncCount.textContent = String(count);
+    syncCount.classList.toggle("hidden", !liveSyncReady || count === 0);
+  }
+  if (!liveSyncReady) {
+    $("agentActivityPopover")?.classList.add("hidden");
   }
 
   const versionEl = $("host-version");
@@ -309,17 +402,6 @@ function updateChrome() {
   const winControls = $("win-controls");
   if (winControls) {
     winControls.classList.toggle("hidden", !appState.borderlessChrome);
-  }
-
-  const activityWrap = $("agentActivityWrap");
-  if (activityWrap) {
-    activityWrap.classList.toggle("hidden", !appState.liveSyncActive);
-  }
-  const syncPill = $("liveAgentActivityPill");
-  const syncText = $("live-sync-text");
-  if (syncPill && syncText) {
-    syncPill.classList.toggle("idle", !appState.liveSyncActive);
-    syncText.textContent = appState.liveSyncActive ? "Live Sync On" : "Live Sync Off";
   }
 
   renderNotifications();
@@ -495,6 +577,17 @@ function openSettingsModal() {
           </div>
           ${activeWs ? `<div class="settings-path-text" title="${esc(activeWs)}">${esc(activeWs)}</div>` : ""}
         </div>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Image Extractor Download Folder</span>
+            <div class="row gap-6 wrap">
+              <button id="btnSettingsPickDownloadDir" class="btn btn-xs btn-ghost" type="button">Change...</button>
+              ${appState.downloadDirectory ? `<button id="btnSettingsResetDownloadDir" class="btn btn-xs btn-ghost" type="button">Reset Default</button>` : ""}
+            </div>
+          </div>
+          <div class="settings-path-text" title="${esc(getEffectiveDownloadDirectory() || "System Downloads")}">${esc(getEffectiveDownloadDirectory() || "System Downloads")}</div>
+        </div>
       </div>
     </section>
   `;
@@ -523,6 +616,25 @@ function openSettingsModal() {
     }
   });
 
+  body.querySelector("#btnSettingsPickDownloadDir")?.addEventListener("click", async () => {
+    try {
+      const res = await rpc.call("shell.dialog.openFolder", { title: "Select Download Folder" });
+      if (res?.path) {
+        setDownloadDirectory(res.path);
+        toast("Download folder updated.", "ok");
+        openSettingsModal();
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  body.querySelector("#btnSettingsResetDownloadDir")?.addEventListener("click", () => {
+    setDownloadDirectory("");
+    toast("Reset download folder to system Downloads.", "ok");
+    openSettingsModal();
+  });
+
   for (const btn of body.querySelectorAll("[data-pick-theme]")) {
     btn.addEventListener("click", () => {
       const picked = btn.dataset.pickTheme;
@@ -534,10 +646,26 @@ function openSettingsModal() {
   }
 
   body.querySelector("#btnRecheckToolchain")?.addEventListener("click", async () => {
-    await refreshToolchainStatus();
-    if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
-    openSettingsModal();
-    toast("Toolchain status refreshed.", "ok");
+    const btn = body.querySelector("#btnRecheckToolchain");
+    if (btn?.disabled) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking...";
+    }
+    const prevScrollTop = body.scrollTop;
+    try {
+      await refreshToolchainStatus();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      openSettingsModal();
+      body.scrollTop = prevScrollTop;
+      toast("Toolchain status refreshed.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+      if (btn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        btn.disabled = false;
+        btn.textContent = "Re-check Toolchain";
+      }
+    }
   });
 
   body.querySelector("#btnSettingsDownloadRuntime")?.addEventListener("click", async () => {
@@ -783,19 +911,23 @@ function bindShellControls() {
   });
 
   const renderRecentWsMenu = (menu) => {
-    menu.innerHTML = appState.recentWorkspaces.length
-      ? appState.recentWorkspaces
-          .map((p) => `
-            <div class="dropdown-item dropdown-item-row" role="button" tabindex="0" data-recent-ws="${esc(p)}">
+    const recents = appState.recentWorkspaces;
+    menu.innerHTML = recents.length
+      ? `<div class="dropdown-heading">Recent Workspaces</div>` + recents
+          .map((p) => {
+            const isCurrent = normalizePath(p) === normalizePath(appState.activeWorkspaceDir);
+            return `
+            <div class="dropdown-item dropdown-item-row ${isCurrent ? "active" : ""}" role="button" tabindex="0" data-recent-ws="${esc(p)}">
               <div style="display:flex;flex-direction:column;min-width:0;flex:1 1 auto;">
                 <span>${esc(p.split(/[\\/]/).pop() || p)}</span>
                 <small style="overflow:hidden;text-overflow:ellipsis;">${esc(p)}</small>
               </div>
               <button type="button" class="preset-del-btn" data-remove-recent-ws="${esc(p)}" title="Remove from recent">&times;</button>
             </div>
-          `)
+          `;
+          })
           .join("")
-      : `<div class="muted" style="padding:8px 10px;">No recent workspaces</div>`;
+      : `<div class="muted" style="padding:8px 10px;font-size:12px;">No recent workspaces yet.</div>`;
     for (const delBtn of menu.querySelectorAll("[data-remove-recent-ws]")) {
       delBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -805,33 +937,13 @@ function bindShellControls() {
     }
     for (const item of menu.querySelectorAll("[data-recent-ws]")) {
       const selectRecentWs = async () => {
-        menu.classList.add("hidden");
+        $("wsUnifiedMenu")?.classList.add("hidden");
+        $("wsRecentSubmenu")?.classList.add("hidden");
+        $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
+        $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", "false");
         const targetDir = item.dataset.recentWs;
         try {
-          const dirRes = await rpc.call("workspace.directory.set", { directory: targetDir });
-          const nextDir = dirRes?.directory || targetDir;
-          recordRecentWorkspace(nextDir);
-          let nextDraft = null;
-          try {
-            const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
-            nextDraft = draftRes?.draft || null;
-          } catch {
-            nextDraft = null;
-          }
-
-          setState({
-            activeWorkspaceDir: nextDir,
-            watchedDirectory: dirRes?.watchedDirectory || "",
-            liveSyncActive: Boolean(dirRes?.liveSyncActive),
-            draft: nextDraft,
-            activation: null,
-            lastEditPackagePath: "",
-            pendingExternalDraft: null,
-            lastPulseIds: new Map()
-          }, "ws-switched");
-
-          notifyWorkspaceSwitched();
-          toast("Switched active workspace.", "ok");
+          await activateWorkspaceDirectory(targetDir, { notifyToast: true });
         } catch (err) {
           toast(err.message, "error");
         }
@@ -846,27 +958,47 @@ function bindShellControls() {
     }
   };
 
-  $("activeWsBtn")?.addEventListener("click", (e) => {
+  $("btnWorkspaceMenu")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    closeHeaderPopovers("wsRecentMenu");
-    const menu = $("wsRecentMenu");
+    closeHeaderPopovers("wsUnifiedMenu");
+    const menu = $("wsUnifiedMenu");
     if (!menu) return;
-    const isHidden = menu.classList.contains("hidden");
-    renderRecentWsMenu(menu);
-    menu.classList.toggle("hidden", !isHidden);
+    const willOpen = menu.classList.contains("hidden");
+    menu.classList.toggle("hidden", !willOpen);
+    $("wsRecentSubmenu")?.classList.add("hidden");
+    $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", "false");
+    $("btnWorkspaceMenu")?.setAttribute("aria-expanded", String(willOpen));
   });
 
-  $("agentsReadyPill")?.addEventListener("click", (e) => {
+  $("btnMenuRecentWorkspaces")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    closeHeaderPopovers("agentsPillMenu");
-    $("agentsPillMenu")?.classList.toggle("hidden");
+    const sub = $("wsRecentSubmenu");
+    const mainMenu = $("wsUnifiedMenu");
+    if (!sub || !mainMenu) return;
+    const willOpen = sub.classList.contains("hidden");
+    if (willOpen) {
+      renderRecentWsMenu(sub);
+      const mainRect = mainMenu.getBoundingClientRect();
+      const wrapRect = $("wsMenuWrap")?.getBoundingClientRect();
+      if (wrapRect) {
+        sub.style.left = `${Math.round(mainRect.width + 6)}px`;
+        sub.style.top = `${Math.round(e.currentTarget.offsetTop)}px`;
+      }
+    }
+    sub.classList.toggle("hidden", !willOpen);
+    $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", String(willOpen));
   });
+
   $("btnMenuInspectAgents")?.addEventListener("click", () => {
-    $("agentsPillMenu")?.classList.add("hidden");
+    if ($("btnMenuInspectAgents")?.disabled) return;
+    $("wsUnifiedMenu")?.classList.add("hidden");
+    $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
     openInspectAgentsModal();
   });
   $("btnMenuOpenAgentsFolder")?.addEventListener("click", async () => {
-    $("agentsPillMenu")?.classList.add("hidden");
+    if ($("btnMenuOpenAgentsFolder")?.disabled) return;
+    $("wsUnifiedMenu")?.classList.add("hidden");
+    $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
     if (appState.activeWorkspaceDir) {
       try {
         await rpc.call("shell.openPath", { path: appState.activeWorkspaceDir });
@@ -876,14 +1008,20 @@ function bindShellControls() {
     }
   });
 
-  $("liveAgentActivityPill")?.addEventListener("click", (e) => {
+  $("btnMenuLiveSync")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    closeHeaderPopovers("agentActivityPopover");
-    $("agentActivityPopover")?.classList.toggle("hidden");
+    if ($("btnMenuLiveSync")?.disabled) return;
+    $("wsUnifiedMenu")?.classList.add("hidden");
+    $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
+    $("agentActivityPopover")?.classList.remove("hidden");
+  });
+  $("btnAgentActivityClose")?.addEventListener("click", () => {
+    $("agentActivityPopover")?.classList.add("hidden");
   });
   $("btnAgentActivityClear")?.addEventListener("click", () => {
     appState.activityLog = [];
     renderActivityList();
+    updateChrome();
   });
 
   $("btnCloseInspectModal")?.addEventListener("click", () => $("inspectAgentsModal")?.classList.add("hidden"));
@@ -973,9 +1111,13 @@ function bindShellControls() {
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".notif-wrap")) $("notificationsPopover")?.classList.add("hidden");
-    if (!e.target.closest("#wsMenuWrap")) $("wsRecentMenu")?.classList.add("hidden");
-    if (!e.target.closest("#agentsPillWrap")) $("agentsPillMenu")?.classList.add("hidden");
-    if (!e.target.closest("#agentActivityWrap")) $("agentActivityPopover")?.classList.add("hidden");
+    if (!e.target.closest("#wsMenuWrap")) {
+      $("wsUnifiedMenu")?.classList.add("hidden");
+      $("wsRecentSubmenu")?.classList.add("hidden");
+      $("agentActivityPopover")?.classList.add("hidden");
+      $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
+      $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", "false");
+    }
   });
 
   // Clicking inside embedded iframes shifts focus out of the host document without bubbling click.
@@ -1185,6 +1327,7 @@ async function boot() {
     onOpenInViewer: openTargetInViewer,
     onStepperUpdate: updateTitlebarCenter,
     onWorkspaceChanged: () => notifyWorkspaceSwitched("create"),
+    onSwitchWorkspaceDirectory: (dir) => activateWorkspaceDirectory(dir, { originView: "create", reason: "dir-picked" }),
     onRefreshToolchain: refreshToolchainStatus
   });
   controllers.edit = createEditFlowController($("view-edit"), {
@@ -1195,7 +1338,8 @@ async function boot() {
   });
   controllers.viewer = createViewerController($("view-viewer"));
   controllers.extractor = createExtractorController($("view-extractor"), {
-    onRefreshToolchain: refreshToolchainStatus
+    onRefreshToolchain: refreshToolchainStatus,
+    onOpenMelomgSettings: () => switchView("melomg-settings")
   });
   controllers["layout-editor"] = createLayoutEditorController($("view-layout-editor"));
   controllers["melomg-settings"] = createMelomgSettingsController($("view-melomg-settings"), {
@@ -1237,7 +1381,8 @@ async function boot() {
       setState({
         hostInfo,
         hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "v0.4.0",
-        borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome
+        borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
+        defaultDownloadsDirectory: hostInfo?.defaultDownloadsDirectory || ""
       }, "host-info");
 
       let initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";

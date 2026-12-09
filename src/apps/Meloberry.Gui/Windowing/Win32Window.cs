@@ -35,8 +35,8 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
     {
         var effectiveClassName = string.IsNullOrWhiteSpace(windowClassName) ? WindowClassName : windowClassName.Trim();
         _borderlessChrome = borderlessChrome;
-        // Neutral dark surface color (BGR 0x241B18 -> RGB #181B24) to cleanly paint the 4px borderless inset strip.
-        _backgroundBrush = NativeMethods.CreateSolidBrush(0x00241B18);
+        // Default Berry surface color (BGR 0xF9F6FD -> RGB #FDF6F9) to avoid a dark flash on light themes before WebView2 boots.
+        _backgroundBrush = NativeMethods.CreateSolidBrush(0x00F9F6FD);
         NativeMethods.TryEnablePerMonitorDpiAwareness();
 
         nint hInstance = NativeMethods.GetModuleHandleW(null);

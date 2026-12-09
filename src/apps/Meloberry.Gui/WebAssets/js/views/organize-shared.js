@@ -8,12 +8,15 @@ import {
   getTopicDefinition,
   getTopicIconSvg,
   resolveSpecIconSvg,
-  addNotification
+  addNotification,
+  isSpecFilled,
+  isDraftReadyForFinalize
 } from "../state.js";
 import { hydrateIcons } from "../icons.js";
 import { attachDragBoard } from "../drag-board.js";
 import { positionPopover, copyToClipboard } from "../utils.js";
 import { createOrganizeCanvasController } from "./organize-canvas.js";
+import { supportsGuidedForm, parseSpecToForm, renderSpecGuidedForm } from "./spec-form-editor.js";
 
 const STORAGE_ORG_MODE_KEY = "meloberry.gui.organizeMode";
 function loadOrganizeMode() {
@@ -37,14 +40,6 @@ function getSpecModeBadges(comp, spec) {
     if (m && !badges.includes(m)) badges.push(m);
   }
   return badges;
-}
-
-function isSpecFilled(spec) {
-  const mode = String(spec?.content?.mode || "none").toLowerCase();
-  if (mode === "rawtext") return Boolean(spec?.content?.rawText?.trim());
-  if (mode === "markdownfile") return Boolean(spec?.content?.markdownFilePath?.trim());
-  if (mode === "imagefile") return Boolean(spec?.content?.imagePath?.trim() || spec?.content?.rawText?.trim());
-  return false;
 }
 
 function getSpecSnippet(spec) {
@@ -147,6 +142,9 @@ export function renderOrganizeView(hostEl, options = {}) {
   let lastAddedSpecIds = new Set();
   let pendingFlipRects = null;
 
+  const stripRightEl = document.getElementById("wsStripRight");
+  const stripCanvasTitleEl = document.getElementById("wsStripCanvasTitle");
+
   const closePopovers = () => {
     let closedAny = false;
     const addPop = document.getElementById("addSpecPopover");
@@ -163,8 +161,10 @@ export function renderOrganizeView(hostEl, options = {}) {
     presetMenuOpen = false;
     addNewMenuOpen = false;
     addSlotMenuOpen = false;
-    hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
-    hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+    stripRightEl?.querySelector("#presetDropdownMenu")?.classList.add("hidden");
+    stripRightEl?.querySelector("#btnPresetDropdown")?.setAttribute("aria-expanded", "false");
+    stripRightEl?.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+    stripRightEl?.querySelector("#btnOrgAddNew")?.setAttribute("aria-expanded", "false");
     hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
     return closedAny;
   };
@@ -183,6 +183,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     }
   };
   document.addEventListener("click", onDocClick);
+  window.addEventListener("blur", closePopovers);
 
   const loadPresets = async () => {
     try {
@@ -231,7 +232,7 @@ export function renderOrganizeView(hostEl, options = {}) {
   };
 
   const renderPresetDropdown = () => {
-    const menu = hostEl.querySelector("#presetDropdownMenu");
+    const menu = stripRightEl?.querySelector("#presetDropdownMenu");
     if (!menu) return;
     const presetRows = presets.length
       ? presets
@@ -343,9 +344,12 @@ export function renderOrganizeView(hostEl, options = {}) {
         setState({ draft: res.draft, lastPulseIds: new Map() }, "draft-mutated");
       }
       if (!disposed) {
+        const isSession = String(appState.draft?.container || "session").toLowerCase() === "session";
+        const canFinalize = isDraftReadyForFinalize(appState.draft);
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
         } else if (organizeMode === "canvas" && canvasController?.refresh) {
+          renderStripToolbar(isSession, canFinalize);
           void canvasController.refresh();
         } else {
           paint();
@@ -356,9 +360,12 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingFlipRects = null;
       toast(err.message, "error");
       if (!disposed) {
+        const isSession = String(appState.draft?.container || "session").toLowerCase() === "session";
+        const canFinalize = isDraftReadyForFinalize(appState.draft);
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
         } else if (organizeMode === "canvas" && canvasController?.refresh) {
+          renderStripToolbar(isSession, canFinalize);
           void canvasController.refresh();
         } else {
           paint();
@@ -762,11 +769,122 @@ export function renderOrganizeView(hostEl, options = {}) {
     }
   };
 
+  const addArticle = () => {
+    const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === "article").length;
+    mutate({ op: "add-comp", componentKind: "article", title: `Article ${count + 1}` });
+  };
+  const addQuiz = () => {
+    const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === "quiz").length;
+    mutate({ op: "add-comp", componentKind: "quiz", title: `Quiz ${count + 1}` });
+  };
+
+  const renderStripToolbar = (isSession, canFinalize) => {
+    if (!stripRightEl) return;
+    stripRightEl.innerHTML = `
+      <div class="org-mode-seg" role="group" aria-label="Organization view mode">
+        <button class="strip-expand-btn ${organizeMode === "board" ? "active" : ""}" type="button" data-org-mode="board" aria-label="Board View">
+          <span class="icon-slot" data-icon="ui/board"></span>
+          <span class="strip-expand-label"><span>Board</span></span>
+        </button>
+        <button class="strip-expand-btn ${organizeMode === "canvas" ? "active" : ""}" type="button" data-org-mode="canvas" aria-label="Canvas View">
+          <span class="icon-slot" data-icon="ui/canvas"></span>
+          <span class="strip-expand-label"><span>Canvas</span></span>
+        </button>
+      </div>
+
+      <div class="menu-wrap" id="presetMenuWrap">
+        <button class="strip-expand-btn" type="button" id="btnPresetDropdown" aria-label="Presets" aria-expanded="${presetMenuOpen ? "true" : "false"}">
+          <span class="icon-slot" data-icon="ui/preset"></span>
+          <span class="strip-expand-label"><span>Preset</span></span>
+        </button>
+        <div id="presetDropdownMenu" class="dropdown-menu ${presetMenuOpen ? "" : "hidden"}"></div>
+      </div>
+
+      ${isSession && organizeMode === "board" ? `
+        <div class="menu-wrap" id="orgAddNewWrap">
+          <button class="strip-expand-btn btn-primary" type="button" id="btnOrgAddNew" aria-label="Add New Component" aria-expanded="${addNewMenuOpen ? "true" : "false"}">
+            <span class="icon-slot" data-icon="ui/plus"></span>
+            <span class="strip-expand-label"><span>Add New</span></span>
+          </button>
+          <div id="orgAddNewMenu" class="dropdown-menu ${addNewMenuOpen ? "" : "hidden"}">
+            <button id="optOrgAddArticle" class="dropdown-item dropdown-item-row" type="button">
+              <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
+              <small>Teaching blocks</small>
+            </button>
+            <button id="optOrgAddQuiz" class="dropdown-item dropdown-item-row" type="button">
+              <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
+              <small>Practice questions</small>
+            </button>
+          </div>
+        </div>
+      ` : ""}
+
+      <button class="strip-expand-btn btn-primary" type="button" id="org-next-finalize" ${canFinalize ? "" : "disabled"} title="${canFinalize ? "Proceed to Finalize" : "Fill all elements (with at least one Article or Quiz) before finalizing"}" aria-label="Finalize">
+        <span class="icon-slot" data-icon="ui/arrow-right"></span>
+        <span class="strip-expand-label"><span>Finalize</span></span>
+      </button>
+    `;
+
+    hydrateIcons(stripRightEl);
+    renderPresetDropdown();
+
+    for (const modeBtn of stripRightEl.querySelectorAll("[data-org-mode]")) {
+      modeBtn.addEventListener("click", () => {
+        const next = modeBtn.dataset.orgMode === "canvas" ? "canvas" : "board";
+        if (next === organizeMode) return;
+        organizeMode = next;
+        try { localStorage.setItem(STORAGE_ORG_MODE_KEY, next); } catch { /* ignore */ }
+        closePopovers();
+        paint();
+      });
+    }
+
+    stripRightEl.querySelector("#org-next-finalize")?.addEventListener("click", () => {
+      if (!isDraftReadyForFinalize(appState.draft)) return;
+      onContinueToFinalize?.();
+    });
+
+    stripRightEl.querySelector("#btnPresetDropdown")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      presetMenuOpen = !presetMenuOpen;
+      addNewMenuOpen = false;
+      addSlotMenuOpen = false;
+      stripRightEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+      stripRightEl.querySelector("#btnOrgAddNew")?.setAttribute("aria-expanded", "false");
+      hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
+      stripRightEl.querySelector("#presetDropdownMenu")?.classList.toggle("hidden", !presetMenuOpen);
+      stripRightEl.querySelector("#btnPresetDropdown")?.setAttribute("aria-expanded", String(presetMenuOpen));
+      if (presetMenuOpen) await loadPresets();
+    });
+
+    stripRightEl.querySelector("#btnOrgAddNew")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      addNewMenuOpen = !addNewMenuOpen;
+      presetMenuOpen = false;
+      addSlotMenuOpen = false;
+      stripRightEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
+      stripRightEl.querySelector("#btnPresetDropdown")?.setAttribute("aria-expanded", "false");
+      hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
+      stripRightEl.querySelector("#orgAddNewMenu")?.classList.toggle("hidden", !addNewMenuOpen);
+      stripRightEl.querySelector("#btnOrgAddNew")?.setAttribute("aria-expanded", String(addNewMenuOpen));
+    });
+
+    stripRightEl.querySelector("#optOrgAddArticle")?.addEventListener("click", () => {
+      closePopovers();
+      addArticle();
+    });
+    stripRightEl.querySelector("#optOrgAddQuiz")?.addEventListener("click", () => {
+      closePopovers();
+      addQuiz();
+    });
+  };
+
   const paint = () => {
     if (disposed) return;
     const currentDraft = appState.draft;
     const isSession = String(currentDraft?.container || "session").toLowerCase() === "session";
     const comps = Array.isArray(currentDraft?.components) ? currentDraft.components : [];
+    const canFinalize = isDraftReadyForFinalize(currentDraft);
     const pulseIds = appState.lastPulseIds || new Map();
     const flipBefore = pendingFlipRects;
     pendingFlipRects = null;
@@ -778,82 +896,65 @@ export function renderOrganizeView(hostEl, options = {}) {
       savedSpecScrolls.set(listEl.dataset.specList, listEl.scrollTop);
     }
 
-    hostEl.innerHTML = `
-      <div class="organize-stage">
-        <div class="step-hero-row">
-          <header class="step-hero">
-            <h1 class="step-hero-title">Decide the organization</h1>
-            <p class="step-hero-sub">Arrange Articles and Quizzes however you want, or just use a preset.</p>
-          </header>
-
-          <div class="org-toolbar">
-            <div class="segmented segmented-inline org-mode-switcher" role="group" aria-label="Organization view mode">
-              <button class="seg-btn ${organizeMode === "board" ? "active" : ""}" type="button" data-org-mode="board">Board</button>
-              <button class="seg-btn ${organizeMode === "canvas" ? "active" : ""}" type="button" data-org-mode="canvas">Canvas</button>
-            </div>
-
-            <div class="menu-wrap" id="presetMenuWrap">
-              <button class="btn btn-h30 btn-ghost" type="button" id="btnPresetDropdown">
-                <span>Preset</span>
-                <span>&#9662;</span>
-              </button>
-              <div id="presetDropdownMenu" class="dropdown-menu ${presetMenuOpen ? "" : "hidden"}"></div>
-            </div>
-
-            ${isSession ? `
-              <div class="menu-wrap" id="orgAddNewWrap">
-                <button class="btn btn-h30 btn-primary" type="button" id="btnOrgAddNew">Add New &#9662;</button>
-                <div id="orgAddNewMenu" class="dropdown-menu ${addNewMenuOpen ? "" : "hidden"}">
-                  <button id="optOrgAddArticle" class="dropdown-item dropdown-item-row" type="button">
-                    <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
-                    <small>Teaching blocks</small>
-                  </button>
-                  <button id="optOrgAddQuiz" class="dropdown-item dropdown-item-row" type="button">
-                    <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
-                    <small>Practice questions</small>
-                  </button>
-                </div>
-              </div>
-            ` : ""}
-
-            <button class="btn btn-h30 btn-primary" type="button" id="org-next-finalize">Finalize &rarr;</button>
+    // Keep .organize-stage & .step-hero-row mounted across Board <-> Canvas switches for smooth slide transitions.
+    let stageEl = hostEl.querySelector(".organize-stage");
+    if (!stageEl) {
+      hostEl.innerHTML = `
+        <div class="organize-stage ${organizeMode === "canvas" ? "is-canvas-mode" : ""}">
+          <div class="step-hero-row">
+            <header class="step-hero">
+              <h1 class="step-hero-title">Decide the organization</h1>
+              <p class="step-hero-sub">Arrange Articles and Quizzes however you want, or just use a preset.</p>
+            </header>
           </div>
+          <div class="org-mode-body" id="org-mode-body"></div>
         </div>
+      `;
+      stageEl = hostEl.querySelector(".organize-stage");
+    } else {
+      stageEl.classList.toggle("is-canvas-mode", organizeMode === "canvas");
+    }
 
-        ${organizeMode === "canvas" ? `
-          <div class="org-canvas-host" id="org-canvas-host"></div>
-        ` : `
-          <div class="org-canvas-track ${comps.length <= 2 ? "org-track-centered" : ""}" id="org-board">
-            ${comps.map((comp) => renderComponentCard(comp, isSession, pulseIds)).join("")}
-            ${isSession ? `
-              <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
-                <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
-                  <span class="spec-icon-wrap" data-icon="ui/article"></span>
-                  <strong>+ Add Article or Quiz</strong>
-                  <span class="org-add-comp-hint">Click to choose Article or Quiz.</span>
-                </div>
-                <div id="orgAddSlotMenu" class="dropdown-menu org-add-slot-menu ${addSlotMenuOpen ? "" : "hidden"}">
-                  <button id="optSlotAddArticle" class="dropdown-item dropdown-item-row" type="button">
-                    <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
-                    <small>Teaching blocks</small>
-                  </button>
-                  <button id="optSlotAddQuiz" class="dropdown-item dropdown-item-row" type="button">
-                    <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
-                    <small>Practice questions</small>
-                  </button>
-                </div>
-              </div>
-            ` : ""}
-          </div>
-        `}
-      </div>
-    `;
+    if (stripCanvasTitleEl) {
+      stripCanvasTitleEl.classList.toggle("visible", organizeMode === "canvas");
+      stripCanvasTitleEl.setAttribute("aria-hidden", organizeMode === "canvas" ? "false" : "true");
+    }
+    renderStripToolbar(isSession, canFinalize);
+
+    const modeBody = hostEl.querySelector("#org-mode-body");
+    if (!modeBody) return;
 
     canvasController?.dispose?.();
     canvasController = null;
 
-    hydrateIcons(hostEl);
-    renderPresetDropdown();
+    modeBody.innerHTML = organizeMode === "canvas" ? `
+      <div class="org-canvas-host" id="org-canvas-host"></div>
+    ` : `
+      <div class="org-canvas-track ${comps.length <= 2 ? "org-track-centered" : ""}" id="org-board">
+        ${comps.map((comp) => renderComponentCard(comp, isSession, pulseIds)).join("")}
+        ${isSession && comps.length === 0 ? `
+          <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
+            <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
+              <span class="spec-icon-wrap" data-icon="ui/article"></span>
+              <strong>+ Add Article or Quiz</strong>
+              <span class="org-add-comp-hint">Click to choose Article or Quiz.</span>
+            </div>
+            <div id="orgAddSlotMenu" class="dropdown-menu org-add-slot-menu ${addSlotMenuOpen ? "" : "hidden"}">
+              <button id="optSlotAddArticle" class="dropdown-item dropdown-item-row" type="button">
+                <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
+                <small>Teaching blocks</small>
+              </button>
+              <button id="optSlotAddQuiz" class="dropdown-item dropdown-item-row" type="button">
+                <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
+                <small>Practice questions</small>
+              </button>
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    hydrateIcons(modeBody);
     bindEvents();
 
     if (organizeMode === "canvas") {
@@ -924,17 +1025,6 @@ export function renderOrganizeView(hostEl, options = {}) {
   };
 
   const bindEvents = () => {
-    for (const modeBtn of hostEl.querySelectorAll("[data-org-mode]")) {
-      modeBtn.addEventListener("click", () => {
-        const next = modeBtn.dataset.orgMode === "canvas" ? "canvas" : "board";
-        if (next === organizeMode) return;
-        organizeMode = next;
-        try { localStorage.setItem(STORAGE_ORG_MODE_KEY, next); } catch { /* ignore */ }
-        closePopovers();
-        paint();
-      });
-    }
-
     detachDrag?.();
     const board = hostEl.querySelector("#org-board");
     detachDrag = board ? attachDragBoard(board, {
@@ -968,53 +1058,13 @@ export function renderOrganizeView(hostEl, options = {}) {
       }
     }) : null;
 
-    const addArticle = () => {
-      const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === "article").length;
-      mutate({ op: "add-comp", componentKind: "article", title: `Article ${count + 1}` });
-    };
-    const addQuiz = () => {
-      const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === "quiz").length;
-      mutate({ op: "add-comp", componentKind: "quiz", title: `Quiz ${count + 1}` });
-    };
-
-    hostEl.querySelector("#org-next-finalize")?.addEventListener("click", () => onContinueToFinalize?.());
-
-    hostEl.querySelector("#btnPresetDropdown")?.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      presetMenuOpen = !presetMenuOpen;
-      addNewMenuOpen = false;
-      addSlotMenuOpen = false;
-      hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
-      hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
-      hostEl.querySelector("#presetDropdownMenu")?.classList.toggle("hidden", !presetMenuOpen);
-      if (presetMenuOpen) await loadPresets();
-    });
-
-    hostEl.querySelector("#btnOrgAddNew")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      addNewMenuOpen = !addNewMenuOpen;
-      presetMenuOpen = false;
-      addSlotMenuOpen = false;
-      hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
-      hostEl.querySelector("#orgAddSlotMenu")?.classList.add("hidden");
-      hostEl.querySelector("#orgAddNewMenu")?.classList.toggle("hidden", !addNewMenuOpen);
-    });
-
-    hostEl.querySelector("#optOrgAddArticle")?.addEventListener("click", () => {
-      addNewMenuOpen = false;
-      addArticle();
-    });
-    hostEl.querySelector("#optOrgAddQuiz")?.addEventListener("click", () => {
-      addNewMenuOpen = false;
-      addQuiz();
-    });
     const toggleSlotMenu = (e) => {
       e.stopPropagation();
       addSlotMenuOpen = !addSlotMenuOpen;
       presetMenuOpen = false;
       addNewMenuOpen = false;
-      hostEl.querySelector("#presetDropdownMenu")?.classList.add("hidden");
-      hostEl.querySelector("#orgAddNewMenu")?.classList.add("hidden");
+      stripRightEl?.querySelector("#presetDropdownMenu")?.classList.add("hidden");
+      stripRightEl?.querySelector("#orgAddNewMenu")?.classList.add("hidden");
       hostEl.querySelector("#orgAddSlotMenu")?.classList.toggle("hidden", !addSlotMenuOpen);
     };
     hostEl.querySelector("#org-add-slot")?.addEventListener("click", toggleSlotMenu);
@@ -1092,9 +1142,15 @@ export function renderOrganizeView(hostEl, options = {}) {
     canvasController?.dispose?.();
     canvasController = null;
     document.removeEventListener("click", onDocClick);
+    window.removeEventListener("blur", closePopovers);
     closePopovers();
     closeActiveModal?.();
     closeActiveModal = null;
+    if (stripRightEl) stripRightEl.innerHTML = "";
+    if (stripCanvasTitleEl) {
+      stripCanvasTitleEl.classList.remove("visible");
+      stripCanvasTitleEl.setAttribute("aria-hidden", "true");
+    }
   };
   cleanup.onExternalDraftUpdate = () => {
     if (disposed) return;
@@ -1103,7 +1159,10 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingPaintAfterModal = true;
       return;
     }
+    const isSession = String(appState.draft?.container || "session").toLowerCase() === "session";
+    const canFinalize = isDraftReadyForFinalize(appState.draft);
     if (organizeMode === "canvas" && canvasController?.refresh) {
+      renderStripToolbar(isSession, canFinalize);
       void canvasController.refresh();
       return;
     }
@@ -1134,12 +1193,16 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   let activeCompId = compId;
   let activeSpecId = specId;
   let currentMode = "rawText";
+  let editorView = "source"; // "form" | "source"
+  let formAvailable = false;
   let syntaxOpen = false;
   let selectedModes = new Set();
   let initialModesKey = "";
   let initialNotes = "";
   let imagePreviewReqId = 0;
   let melomgReqId = 0;
+  let validateReqId = 0;
+  let validateTimer = null;
   let activeProgressHandler = null;
   let saving = false;
   let closed = false;
@@ -1242,14 +1305,153 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     return { comp, specs, idx, spec };
   };
 
+  const clearValidationBanner = () => {
+    const banner = modal.querySelector("#specContentValidationBanner");
+    if (!banner) return;
+    banner.classList.add("hidden");
+    banner.classList.remove("is-error", "is-ok");
+    banner.textContent = "";
+  };
+
+  const setValidationBanner = (valid, message, hint) => {
+    const banner = modal.querySelector("#specContentValidationBanner");
+    if (!banner) return;
+    if (valid) {
+      banner.classList.add("hidden");
+      banner.classList.remove("is-error", "is-ok");
+      banner.textContent = "";
+      return;
+    }
+    banner.classList.remove("hidden", "is-ok");
+    banner.classList.add("is-error");
+    banner.innerHTML = `<strong>Syntax issue:</strong> ${esc(message || "Invalid spec syntax.")}${hint ? ` <span class="muted">${esc(hint)}</span>` : ""}`;
+  };
+
+  const runLiveValidation = async () => {
+    if (closed) return { valid: true };
+    const { spec } = getContext();
+    if (!spec) return { valid: true };
+    if (currentMode === "markdownFile") {
+      clearValidationBanner();
+      return { valid: true };
+    }
+    const rawText = modal.querySelector("#specContentRawInput")?.value || "";
+    const imagePath = modal.querySelector("#specContentImagePath")?.value.trim() || "";
+    const caption = modal.querySelector("#specContentImageCaption")?.value.trim() || "";
+    const altText = modal.querySelector("#specContentImageAlt")?.value.trim() || "";
+    if (!rawText.trim() && !imagePath) {
+      clearValidationBanner();
+      return { valid: true };
+    }
+
+    const reqId = ++validateReqId;
+    const nextModesArr = Array.from(selectedModes);
+    const subtype = nextModesArr.length === 1 ? nextModesArr[0] : (spec.subtype || undefined);
+    try {
+      const res = await rpc.call("draft.spec.validate", {
+        topic: spec.topic,
+        rawText,
+        subtype,
+        imagePath: currentMode === "imageFile" ? (imagePath || undefined) : undefined,
+        caption: currentMode === "imageFile" ? (caption || undefined) : undefined,
+        altText: currentMode === "imageFile" ? (altText || undefined) : undefined
+      });
+      if (closed || reqId !== validateReqId) return { valid: true };
+      if (res && res.valid === false) {
+        setValidationBanner(false, res.error, res.hint);
+        return { valid: false, error: res.error };
+      }
+      clearValidationBanner();
+      return { valid: true };
+    } catch {
+      return { valid: true };
+    }
+  };
+
+  const scheduleValidation = () => {
+    clearTimeout(validateTimer);
+    validateTimer = setTimeout(() => {
+      void runLiveValidation();
+    }, 420);
+  };
+
+  const mountGuidedFormIfAvailable = () => {
+    const { spec } = getContext();
+    const formPane = modal.querySelector("#specContentFormPane");
+    const viewTabs = modal.querySelector("#specEditorViewTabs");
+    if (!spec || !formPane || !viewTabs) return;
+
+    const topicLower = String(spec.topic || "").toLowerCase();
+    const rawVal = modal.querySelector("#specContentRawInput")?.value || "";
+    if (supportsGuidedForm(topicLower) && currentMode === "rawText") {
+      const parsed = parseSpecToForm(topicLower, rawVal, spec.subtype || "");
+      formAvailable = parsed.ok;
+      viewTabs.classList.toggle("hidden", !formAvailable);
+      if (formAvailable && editorView === "form") {
+        renderSpecGuidedForm(formPane, topicLower, parsed.data, (serialized) => {
+          const ta = modal.querySelector("#specContentRawInput");
+          if (ta) ta.value = serialized;
+          // Keep top subtype chips in sync when Callout variant changes in the form.
+          if (topicLower === "callout") {
+            const vSel = formPane.querySelector("#sf-callout-variant");
+            if (vSel?.value) {
+              const bar = modal.querySelector("#specModalSubtypeBar");
+              if (bar) {
+                for (const chip of bar.querySelectorAll("[data-modal-mode-key]")) {
+                  const k = chip.dataset.modalModeKey;
+                  if (["pearl", "clinical", "warning"].includes(String(k || "").toLowerCase())) {
+                    selectedModes.delete(k);
+                  }
+                }
+                selectedModes.add(vSel.value);
+                for (const chip of bar.querySelectorAll("[data-modal-mode-key]")) {
+                  chip.classList.toggle("active", selectedModes.has(chip.dataset.modalModeKey));
+                }
+              }
+            }
+          }
+          scheduleValidation();
+        });
+      }
+    } else {
+      formAvailable = false;
+      viewTabs.classList.add("hidden");
+    }
+  };
+
   const syncModePanes = () => {
     const { spec } = getContext();
     const def = getTopicDefinition(spec?.topic);
-    const keepRawWithImage = Boolean(currentMode === "imageFile" && spec?.topic !== "image" && def?.supportsImage);
+    const isImageTopic = String(spec?.topic || "").toLowerCase() === "image";
+    const supportsImg = isImageTopic || Boolean(def?.supportsImage);
+
     for (const btn of modal.querySelectorAll("#specContentModeTabs .seg-btn")) {
-      btn.classList.toggle("active", btn.dataset.specContentMode === currentMode);
+      const m = btn.dataset.specContentMode;
+      if (m === "imageFile") {
+        btn.classList.toggle("hidden", !supportsImg);
+      } else if (m === "rawText") {
+        btn.classList.toggle("hidden", isImageTopic);
+      }
+      btn.classList.toggle("active", m === currentMode);
     }
-    modal.querySelector("#specContentRawPane").classList.toggle("hidden", currentMode !== "rawText" && !keepRawWithImage);
+
+    if (isImageTopic && currentMode === "rawText") {
+      currentMode = "imageFile";
+    } else if (!supportsImg && currentMode === "imageFile") {
+      currentMode = "rawText";
+    }
+
+    mountGuidedFormIfAvailable();
+
+    const showForm = formAvailable && currentMode === "rawText" && editorView === "form";
+    const keepRawWithImage = Boolean(currentMode === "imageFile" && !isImageTopic && def?.supportsImage);
+
+    for (const btn of modal.querySelectorAll("#specEditorViewTabs .seg-btn")) {
+      btn.classList.toggle("active", btn.dataset.specEditorView === editorView);
+    }
+
+    modal.querySelector("#specContentFormPane")?.classList.toggle("hidden", !showForm);
+    modal.querySelector("#specContentRawPane").classList.toggle("hidden", showForm || (currentMode !== "rawText" && !keepRawWithImage));
     modal.querySelector("#specContentFilePane").classList.toggle("hidden", currentMode !== "markdownFile");
     modal.querySelector("#specContentImagePane").classList.toggle("hidden", currentMode !== "imageFile");
     modal.querySelector("#specMelomgDetails").classList.toggle("hidden", currentMode !== "imageFile");
@@ -1293,6 +1495,14 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         for (const sib of bar.querySelectorAll(`[data-modal-group-idx="${gIdx}"]`)) {
           sib.classList.toggle("active", selectedModes.has(sib.dataset.modalModeKey));
         }
+        // Keep Callout guided form variant dropdown in sync with subtype chips.
+        if (String(def?.topic || "").toLowerCase() === "callout") {
+          const vSel = modal.querySelector("#sf-callout-variant");
+          if (vSel && ["pearl", "clinical", "warning"].includes(String(key || "").toLowerCase())) {
+            vSel.value = key.toLowerCase();
+            vSel.dispatchEvent(new Event("change"));
+          }
+        }
       });
     }
   };
@@ -1305,11 +1515,22 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       return;
     }
     const def = getTopicDefinition(spec.topic);
+    const isImageTopic = String(spec.topic || "").toLowerCase() === "image";
+    const supportsImg = isImageTopic || Boolean(def?.supportsImage);
     const rawMode = String(spec?.content?.mode || "");
     currentMode = !rawMode || rawMode === "none"
-      ? (spec.topic === "image" ? "imageFile" : "rawText")
+      ? (isImageTopic ? "imageFile" : "rawText")
       : rawMode;
-    if (!["rawText", "markdownFile", "imageFile", "none"].includes(currentMode)) currentMode = "rawText";
+    if (!["rawText", "markdownFile", "imageFile"].includes(currentMode)) {
+      currentMode = isImageTopic ? "imageFile" : "rawText";
+    }
+    if (!supportsImg && currentMode === "imageFile") currentMode = "rawText";
+
+    const rawTextInit = spec?.content?.rawText || "";
+    editorView = (currentMode === "rawText" && supportsGuidedForm(spec.topic) && parseSpecToForm(spec.topic, rawTextInit, spec.subtype || "").ok)
+      ? "form"
+      : "source";
+    clearValidationBanner();
 
     modal.querySelector("#specModalCounter").textContent = `${idx + 1}/${specs.length}`;
     modal.querySelector("#btnSpecModalPrev").disabled = idx <= 0;
@@ -1421,6 +1642,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     clearMelomgPreview();
     syncModePanes();
     void syncImagePreview();
+    void runLiveValidation();
   };
 
   const setSavingState = (isSaving) => {
@@ -1494,6 +1716,13 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       }
 
       const includeRawText = effectiveMode === "rawText" || (effectiveMode === "imageFile" && rawText.trim().length > 0);
+      if (effectiveMode !== "none" && effectiveMode !== "markdownFile") {
+        const check = await runLiveValidation();
+        if (!check.valid) {
+          toast("Fix the syntax issue highlighted above before saving.", "warn");
+          return false;
+        }
+      }
 
       return await mutate({
         op: "set-content",
@@ -1534,6 +1763,8 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   const close = () => {
     if (closed) return;
     closed = true;
+    clearTimeout(validateTimer);
+    validateReqId++;
     window.removeEventListener("keydown", onKeyDown);
     imagePreviewReqId++;
     melomgReqId++;
@@ -1552,8 +1783,30 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     tab.onclick = () => {
       currentMode = tab.dataset.specContentMode;
       syncModePanes();
+      void runLiveValidation();
     };
   }
+
+  for (const vtab of modal.querySelectorAll("#specEditorViewTabs .seg-btn")) {
+    vtab.onclick = () => {
+      const nextView = vtab.dataset.specEditorView === "form" ? "form" : "source";
+      if (nextView === editorView) return;
+      if (nextView === "form") {
+        const { spec } = getContext();
+        const rawVal = modal.querySelector("#specContentRawInput")?.value || "";
+        if (!spec || !parseSpecToForm(spec.topic, rawVal, spec.subtype || "").ok) {
+          toast("Current syntax cannot be represented in Form view. Stay in Source view to edit.", "info");
+          return;
+        }
+      }
+      editorView = nextView;
+      syncModePanes();
+    };
+  }
+
+  modal.querySelector("#specContentRawInput").oninput = () => {
+    scheduleValidation();
+  };
 
   modal.querySelector("#btnToggleSpecSyntax").onclick = () => {
     syntaxOpen = !syntaxOpen;
@@ -1566,8 +1819,14 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     const def = getTopicDefinition(spec?.topic);
     if (def?.markdownStarter) {
       currentMode = "rawText";
-      syncModePanes();
       modal.querySelector("#specContentRawInput").value = def.markdownStarter;
+      if (supportsGuidedForm(spec?.topic) && parseSpecToForm(spec.topic, def.markdownStarter, spec.subtype || "").ok) {
+        editorView = "form";
+      } else {
+        editorView = "source";
+      }
+      syncModePanes();
+      void runLiveValidation();
     } else {
       toast("No starter template available for this topic.", "info");
     }
@@ -1656,6 +1915,10 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       toast("Choose a PDF file first.", "warn");
       return;
     }
+    if (!query) {
+      toast("Enter a figure query (e.g. Figure 1.1 or f1) first.", "warn");
+      return;
+    }
     const reqId = ++melomgReqId;
     const targetSpecId = activeSpecId;
     const btn = modal.querySelector("#btnSpecMelomgExtract");
@@ -1670,14 +1933,11 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     activeProgressHandler = progressHandler;
     appState.inlineMelomgProgressHandler = progressHandler;
     try {
-      const ingest = await rpc.call("melomg.pdf.ingest", { pdfPath });
-      if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
-      const outDir = appState.activeWorkspaceDir ? `${appState.activeWorkspaceDir}\\assets` : undefined;
       const extracted = await rpc.call("melomg.pdf.extract", {
-        target: ingest?.documentId || pdfPath,
+        target: pdfPath,
         sourcePdfPath: pdfPath,
-        selectors: query ? [query] : undefined,
-        outputDirectory: outDir,
+        selectors: [query],
+        useTempOutput: true,
         format: "png",
         dpi,
         obfuscateAllLabels: maskAll,
@@ -1686,10 +1946,11 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
       const first = Array.isArray(extracted) ? extracted[0] : null;
       if (first?.imagePath) {
-        const attachedPath = toWorkspaceRelativeIfInside(first.imagePath) || first.imagePath;
+        const attachedPath = await importOrRelativizeWorkspaceFile(first.imagePath, "image");
+        if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
         modal.querySelector("#specContentImagePath").value = attachedPath;
         void syncImagePreview();
-        const mapped = await rpc.call("shell.assets.map", { filePath: first.imagePath });
+        const mapped = await rpc.call("shell.assets.map", { filePath: resolvePreviewFilePath(attachedPath) });
         if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
         if (mapped?.url) {
           modal.querySelector("#specMelomgPreviewWrap").classList.remove("hidden");
@@ -1826,10 +2087,8 @@ export function renderFinalizeView(hostEl, options = {}) {
   const { defaultTarget = "webApp", originalPackagePath = "", onOpenInViewer } = options;
   let disposed = false;
   let exportTarget = defaultTarget;
-  let readiness = null;
   let lastResult = null;
   let busy = false;
-  let allowPlaceholders = null;
   let outDir = "";
   let defaultTheme = appState.theme || "berry";
   let includeAllThemes = true;
@@ -1837,12 +2096,8 @@ export function renderFinalizeView(hostEl, options = {}) {
   let pkgPath = "";
   let targetPlatform = "desktop";
   let includeLayout = true;
-  let readinessLoading = false;
-  let readinessReqId = 0;
 
   const captureFormValues = () => {
-    const phEl = hostEl.querySelector("#fin-allow-placeholders");
-    if (phEl) allowPlaceholders = phEl.checked;
     const outEl = hostEl.querySelector("#fin-out-dir");
     if (outEl) outDir = outEl.value;
     const themeEl = hostEl.querySelector("#fin-theme");
@@ -1857,71 +2112,6 @@ export function renderFinalizeView(hostEl, options = {}) {
     if (platEl) targetPlatform = platEl.value;
     const layEl = hostEl.querySelector("#fin-layout");
     if (layEl) includeLayout = layEl.checked;
-  };
-
-  const loadReadiness = async ({ manual = false } = {}) => {
-    const reqId = ++readinessReqId;
-    readinessLoading = true;
-    if (manual) {
-      captureFormValues();
-      paint();
-    }
-    let autoEnabledPlaceholders = false;
-    try {
-      const nextReadiness = await rpc.call("draft.readiness", {
-        workspacePath: appState.activeWorkspaceDir || undefined
-      });
-      if (disposed || reqId !== readinessReqId) return;
-      readiness = nextReadiness;
-      if (allowPlaceholders === null) {
-        allowPlaceholders = (readiness?.missingSpecs ?? 0) > 0;
-        autoEnabledPlaceholders = allowPlaceholders;
-      }
-      if (manual && readiness) {
-        const summary = readiness.isReady
-          ? `Ready (${readiness.filledSpecs}/${readiness.totalSpecs} specs filled).`
-          : readiness.totalSpecs === 0
-            ? "No specs defined yet."
-            : `${readiness.missingSpecs} spec(s) missing (${readiness.filledSpecs}/${readiness.totalSpecs} filled).`;
-        toast(summary, readiness.isReady ? "ok" : "info");
-      }
-    } catch (err) {
-      if (disposed || reqId !== readinessReqId) return;
-      toast(err.message, "error");
-    } finally {
-      if (!disposed && reqId === readinessReqId) {
-        readinessLoading = false;
-        const preservedAllowPlaceholders = allowPlaceholders;
-        captureFormValues();
-        if (autoEnabledPlaceholders) {
-          allowPlaceholders = preservedAllowPlaceholders;
-        }
-        paint();
-      }
-    }
-  };
-
-  const renderReadinessSummaryPill = () => {
-    if (readinessLoading && !readiness) {
-      return `<span class="pill">Checking readiness...</span>`;
-    }
-    if (!readiness) {
-      return `<span class="pill">Readiness unavailable</span>`;
-    }
-    const total = readiness.totalSpecs ?? 0;
-    const filled = readiness.filledSpecs ?? 0;
-    const missing = readiness.missingSpecs ?? 0;
-    const invalid = readiness.invalidSpecs ?? 0;
-    if (total === 0) {
-      return `<span class="pill pill-warn">No specs defined</span>`;
-    }
-    if (readiness.isReady && missing === 0 && invalid === 0) {
-      return `<span class="pill pill-ok">Ready &middot; ${filled}/${total} filled</span>`;
-    }
-    if (invalid > 0) {
-      return `<span class="pill pill-err">${invalid} invalid &middot; ${missing} missing &middot; ${filled}/${total} filled</span>`;
-    }
-    return `<span class="pill pill-warn">${missing} missing &middot; ${filled}/${total} filled</span>`;
   };
 
   const renderResultBadges = (res) => {
@@ -1955,10 +2145,6 @@ export function renderFinalizeView(hostEl, options = {}) {
       if (warn) {
         warn.classList.toggle("hidden", !isSamePath(pkgPath, originalPackagePath));
       }
-    });
-
-    hostEl.querySelector("#fin-refresh")?.addEventListener("click", () => {
-      void loadReadiness({ manual: true });
     });
 
     hostEl.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
@@ -2000,7 +2186,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       try {
         const result = await rpc.call("draft.finalize", {
           workspacePath: appState.activeWorkspaceDir || undefined,
-          allowPlaceholders: Boolean(allowPlaceholders),
+          allowPlaceholders: false,
           exportTarget,
           outputDirectory: exportTarget !== "mbypkg" ? (outDir.trim() || undefined) : undefined,
           themeOverride: exportTarget !== "mbypkg" ? (defaultTheme || undefined) : undefined,
@@ -2041,8 +2227,6 @@ export function renderFinalizeView(hostEl, options = {}) {
 
   const paint = () => {
     if (disposed) return;
-    const missing = readiness?.missingSpecs ?? 0;
-    const placeholdersChecked = allowPlaceholders ?? (missing > 0);
     // Prefer already-built WebApp directory when opening in Viewer (avoids temp unpack+rebuild for 'both').
     const viewerTarget = lastResult?.webAppDirectory || lastResult?.packagePath || lastResult?.workspacePath || "";
     const folderTarget = lastResult?.packagePath || lastResult?.webAppDirectory || lastResult?.workspacePath || "";
@@ -2062,10 +2246,6 @@ export function renderFinalizeView(hostEl, options = {}) {
               <button class="seg-btn ${exportTarget === "webApp" ? "active" : ""}" type="button" data-fin-target="webApp">WebApp</button>
               <button class="seg-btn ${exportTarget === "mbypkg" ? "active" : ""}" type="button" data-fin-target="mbypkg">.mbypkg</button>
               <button class="seg-btn ${exportTarget === "both" ? "active" : ""}" type="button" data-fin-target="both">Both</button>
-            </div>
-            <div class="row gap-8 wrap">
-              ${renderReadinessSummaryPill()}
-              <button class="btn btn-h30 btn-ghost" type="button" id="fin-refresh" ${readinessLoading ? "disabled" : ""}>${readinessLoading ? "Checking..." : "Re-check"}</button>
             </div>
           </div>
 
@@ -2096,7 +2276,6 @@ export function renderFinalizeView(hostEl, options = {}) {
             ` : ""}
 
             <div class="row gap-12 wrap">
-              <label class="check-label"><input type="checkbox" id="fin-allow-placeholders" ${placeholdersChecked ? "checked" : ""} /> Allow Placeholders</label>
               ${exportTarget !== "mbypkg" ? `
                 <label class="row gap-6 muted">
                   <span>Default Theme</span>
@@ -2149,18 +2328,11 @@ export function renderFinalizeView(hostEl, options = {}) {
     bindEvents(viewerTarget, folderTarget);
   };
 
-  readinessLoading = true;
   paint();
-  void loadReadiness();
   const cleanup = () => {
     disposed = true;
-    readinessReqId++;
   };
-  cleanup.onExternalDraftUpdate = () => {
-    if (!disposed) void loadReadiness();
-  };
-  cleanup.onAssetsExternalUpdate = () => {
-    if (!disposed) void loadReadiness();
-  };
+  cleanup.onExternalDraftUpdate = () => {};
+  cleanup.onAssetsExternalUpdate = () => {};
   return cleanup;
 }

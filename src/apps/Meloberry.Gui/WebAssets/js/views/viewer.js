@@ -4,6 +4,7 @@ import { hydrateIcons } from "../icons.js";
 import { createSlidingPager } from "../nav-transition.js";
 
 export function createViewerController(containerEl) {
+  let active = false;
   let session = null;
   let discovered = [];
   let busy = false;
@@ -321,9 +322,9 @@ export function createViewerController(containerEl) {
       renderFabPopovers();
       try {
         const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Folder" });
-        if (res?.path) await openTarget(res.path);
+        if (active && res?.path) await openTarget(res.path);
       } catch (err) {
-        toast(err.message, "error");
+        if (active) toast(err.message, "error");
       }
     };
 
@@ -335,9 +336,9 @@ export function createViewerController(containerEl) {
           title: "Open Meloberry Package (.mbypkg)",
           filter: "Meloberry Package (*.mbypkg)|*.mbypkg"
         });
-        if (res?.path) await openTarget(res.path);
+        if (active && res?.path) await openTarget(res.path);
       } catch (err) {
-        toast(err.message, "error");
+        if (active) toast(err.message, "error");
       }
     };
 
@@ -399,9 +400,14 @@ export function createViewerController(containerEl) {
       void loadDiscovered();
       if (isActive && !containerEl.querySelector(".viewer-full")) render();
     },
+    onActivate: () => {
+      active = true;
+    },
     onDeactivate: () => {
+      active = false;
       menuOpen = false;
       helpOpen = false;
+      renderFabPopovers();
     },
     onEscape: () => {
       if (menuOpen || helpOpen) {

@@ -71,7 +71,8 @@ public sealed record HostMetadata(
     string Runtime,
     string AppName = "Meloberry",
     string RepositoryUrl = "https://github.com/doc-shashank/meloberry-cli/",
-    IReadOnlyList<string>? Capabilities = null);
+    IReadOnlyList<string>? Capabilities = null,
+    string? InformationalVersion = null);
 
 public interface IHostMetadataProvider { HostMetadata GetMetadata(); }
 

@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
+import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification, isDraftReadyForFinalize } from "../state.js";
 import { renderOrganizeView, renderFinalizeView, openAgentPromptModal } from "./organize-shared.js";
+import { renderToolchainBannerHtml, bindToolchainBannerEvents } from "./toolchain-banner.js";
 import { createSlidingPager } from "../nav-transition.js";
 
 const STAGE_ORDER = ["pick", "organize", "finalize"];
@@ -19,28 +20,45 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
   let slideDir = null;
   const pager = createSlidingPager(containerEl);
 
+  const canAccessFinalize = () => isDraftReadyForFinalize(appState.draft);
+
   subscribe((_state, reason) => {
     if (reason === "toolchain" && active && stage === "pick") {
       const page = pager.getActivePage();
       if (page) renderPicker(page);
     }
+    if (
+      active &&
+      (reason === "draft-mutated" || reason === "draft-external" || reason === "preset-applied" || reason === "edit-package-opened")
+    ) {
+      if (stage === "finalize" && !canAccessFinalize()) {
+        setStage("organize");
+      } else {
+        onStepperUpdate?.(getStepper());
+      }
+    }
   });
 
   const getStepper = () => {
     const loaded = Boolean(appState.draft && (appState.lastEditPackagePath || stage !== "pick"));
+    const canFinalize = loaded && canAccessFinalize();
     return {
       visible: true,
       activeStepId: stage,
       steps: [
         { id: "pick", label: "Load .mbypkg", enabled: true },
         { id: "organize", label: "Organize", enabled: loaded },
-        { id: "finalize", label: "Finalize", enabled: loaded }
+        { id: "finalize", label: "Finalize", enabled: canFinalize }
       ]
     };
   };
 
   const setStage = (nextStage) => {
     if (nextStage === stage) return;
+    if (nextStage === "finalize" && !canAccessFinalize()) {
+      toast("Fill all elements (with at least one Article or Quiz) before finalizing.", "warn");
+      return;
+    }
     const prevIdx = STAGE_ORDER.indexOf(stage);
     const nextIdx = STAGE_ORDER.indexOf(nextStage);
     slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
@@ -93,25 +111,11 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
     const cliReady = !tc.checked || tc.cliInstalled;
     const effectiveManual = !cliReady || editManually;
 
-    let toolchainBanner = "";
-    if (tc.checked && !tc.cliInstalled) {
-      toolchainBanner = `
-        <div class="outdated-bar incompatible-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
-          <span><strong>Meloberry CLI (mby) not detected.</strong> Exporting <code>AGENTS.md</code> is disabled until <code>mby</code> is installed.</span>
-          <button class="btn btn-xs btn-ghost" type="button" id="edit-recheck-tc">Re-check</button>
-        </div>`;
-    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !effectiveManual) {
-      toolchainBanner = `
-        <div class="outdated-bar mt-8" style="border-radius:8px;">
-          <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
-        </div>`;
-    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !effectiveManual) {
-      toolchainBanner = `
-        <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
-          <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
-          <button class="btn btn-xs btn-primary" type="button" id="edit-download-runtime">Download Runtime</button>
-        </div>`;
-    }
+    const toolchainBanner = renderToolchainBannerHtml(tc, {
+      effectiveManual,
+      idPrefix: "edit",
+      cliMissingMessage: "<strong>Meloberry CLI (mby) not detected.</strong> Exporting <code>AGENTS.md</code> is disabled until <code>mby</code> is installed."
+    });
 
     host.innerHTML = `
       <div class="setup-grid">
@@ -149,13 +153,6 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
               ${busy ? "Opening..." : "Open for Editing"}
             </button>
           </div>
-
-          ${editSession ? `
-            <div class="row gap-6 wrap mt-8">
-              ${editSession.agentsMdPath ? `<span class="pill pill-ok">AGENTS.md ready</span>` : ""}
-              ${appState.liveSyncActive ? `<span class="pill pill-ok">Live Sync On</span>` : ""}
-            </div>
-          ` : ""}
         </section>
       </div>
     `;
@@ -174,28 +171,12 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       editManually = e.target.checked;
       renderPicker(host);
     });
-    host.querySelector("#edit-recheck-tc")?.addEventListener("click", async () => {
-      const token = renderToken;
-      await onRefreshToolchain?.();
-      if (!active || token !== renderToken || stage !== "pick") return;
-      renderPicker(host);
-    });
-    host.querySelector("#edit-download-runtime")?.addEventListener("click", async (e) => {
-      const token = renderToken;
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Downloading...";
-      try {
-        await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
-        await onRefreshToolchain?.();
-        toast("MELOMG ONNX runtime downloaded.", "ok");
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        if (active && token === renderToken && stage === "pick") {
-          renderPicker(host);
-        }
-      }
+    const currentToken = renderToken;
+    bindToolchainBannerEvents(host, {
+      idPrefix: "edit",
+      onRefreshToolchain,
+      isStillCurrent: () => active && currentToken === renderToken && stage === "pick",
+      onRerender: () => renderPicker(host)
     });
 
     const dropZone = host.querySelector("#edit-drop-zone");

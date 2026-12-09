@@ -2,7 +2,7 @@
 .viewer-full { position: relative; width: 100%; height: 100%; background: var(--bg); display: flex; align-items: center; justify-content: center; }
 .viewer-empty { max-width: 440px; text-align: center; padding: 24px; display: flex; flex-direction: column; align-items: center; }
 .stylized-q-svg { color: var(--accent); margin-bottom: 8px; opacity: 0.9; pointer-events: none; }
-.webapp-frame { width: 100%; height: 100%; border: none; background: #fff; }
+.webapp-frame { width: 100%; height: 100%; border: none; background: var(--bg); }
 
 .viewer-fab-wrap { position: absolute; left: 16px; bottom: 16px; z-index: 50; }
 .fab-btn {

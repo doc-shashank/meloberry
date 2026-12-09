@@ -49,6 +49,7 @@ public sealed class AssemblyHostMetadataProvider(
             Runtime: RuntimeInformation.FrameworkDescription,
             AppName: appName.Trim(),
             RepositoryUrl: repoUrl.Trim(),
-            Capabilities: EngineCapabilities.All);
+            Capabilities: EngineCapabilities.All,
+            InformationalVersion: string.IsNullOrWhiteSpace(rawInfoVer) ? cleanVer : rawInfoVer.Trim());
     }
 }

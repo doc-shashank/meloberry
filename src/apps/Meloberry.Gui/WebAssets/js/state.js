@@ -3,7 +3,16 @@ import { rpc } from "./rpc.js";
 const STORAGE_THEME_KEY = "meloberry.gui.theme";
 const STORAGE_RECENTS_KEY = "meloberry.gui.recentWorkspaces";
 const STORAGE_LAST_WS_KEY = "meloberry.gui.lastWorkspace";
+const STORAGE_DOWNLOAD_DIR_KEY = "meloberry.gui.downloadDirectory";
 const VALID_THEMES = new Set(["berry", "light", "dark", "paper"]);
+
+function loadSavedDownloadDirectory() {
+  try {
+    return (localStorage.getItem(STORAGE_DOWNLOAD_DIR_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
 
 function loadSavedTheme() {
   try {
@@ -32,6 +41,8 @@ export const appState = {
   activeWorkspaceDir: "",
   watchedDirectory: "",
   liveSyncActive: false,
+  downloadDirectory: loadSavedDownloadDirectory(),
+  defaultDownloadsDirectory: "",
   melomgAvailable: false,
   melomgChecked: false,
   melomgStatus: null,
@@ -110,6 +121,40 @@ export function setTheme(theme) {
     rpc.call("shell.window.setTheme", { theme: next }).catch(() => {});
   }
   setState({ theme: next }, "theme");
+}
+
+export function setDownloadDirectory(dirPath) {
+  const clean = String(dirPath || "").trim();
+  try {
+    if (clean) localStorage.setItem(STORAGE_DOWNLOAD_DIR_KEY, clean);
+    else localStorage.removeItem(STORAGE_DOWNLOAD_DIR_KEY);
+  } catch { /* ignore */ }
+  setState({ downloadDirectory: clean }, "download-dir");
+}
+
+export function getEffectiveDownloadDirectory() {
+  return appState.downloadDirectory || appState.defaultDownloadsDirectory || "";
+}
+
+export function isSpecFilled(spec) {
+  const mode = String(spec?.content?.mode || "none").toLowerCase();
+  if (mode === "rawtext") return Boolean(spec?.content?.rawText?.trim());
+  if (mode === "markdownfile") return Boolean(spec?.content?.markdownFilePath?.trim());
+  if (mode === "imagefile") return Boolean(spec?.content?.imagePath?.trim() || spec?.content?.rawText?.trim());
+  return false;
+}
+
+export function isDraftReadyForFinalize(draft) {
+  const comps = Array.isArray(draft?.components) ? draft.components : [];
+  if (comps.length === 0) return false;
+  for (const comp of comps) {
+    const items = Array.isArray(comp?.orderedItems) ? comp.orderedItems : [];
+    if (items.length === 0) return false;
+    for (const spec of items) {
+      if (!isSpecFilled(spec)) return false;
+    }
+  }
+  return true;
 }
 
 export function loadLastWorkspace() {
