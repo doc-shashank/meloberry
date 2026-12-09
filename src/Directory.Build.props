@@ -3,9 +3,6 @@
   <PropertyGroup>
     <Version>0.4.0</Version>
     <VersionPrefix>0.4.0</VersionPrefix>
-    <AssemblyVersion>0.4.0.0</AssemblyVersion>
-    <FileVersion>0.4.0.0</FileVersion>
-    <InformationalVersion>0.4.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Meloberry CLI</Product>
     <Company>Meloberry</Company>
@@ -23,4 +20,38 @@
     <AssemblyMetadata Include="AppName" Value="$(Company)" />
     <AssemblyMetadata Include="RepositoryUrl" Value="$(RepositoryUrl)" />
   </ItemGroup>
+
+  <Target Name="ComputeGitBuildMetadata"
+          BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo;CoreCompile"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="git -C &quot;$(MSBuildThisFileDirectory)..&quot; rev-list --count HEAD"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="Low"
+          StandardErrorImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitCommitCountRaw" />
+      <Output TaskParameter="ExitCode" PropertyName="_GitCommitCountExit" />
+    </Exec>
+    <Exec Command="git -C &quot;$(MSBuildThisFileDirectory)..&quot; rev-parse --short=7 HEAD"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="Low"
+          StandardErrorImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitCommitHashRaw" />
+      <Output TaskParameter="ExitCode" PropertyName="_GitCommitHashExit" />
+    </Exec>
+
+    <PropertyGroup>
+      <_GitCommitCount Condition="'$(_GitCommitCountExit)' == '0' and '$(_GitCommitCountRaw)' != ''">$([System.String]::Copy('$(_GitCommitCountRaw)').Trim())</_GitCommitCount>
+      <_GitCommitCount Condition="'$(_GitCommitCount)' == ''">0</_GitCommitCount>
+      <_GitCommitCount>$([System.Math]::Min(65535, $([System.Convert]::ToInt32('$(_GitCommitCount)'))))</_GitCommitCount>
+
+      <_GitCommitHash Condition="'$(_GitCommitHashExit)' == '0' and '$(_GitCommitHashRaw)' != ''">$([System.String]::Copy('$(_GitCommitHashRaw)').Trim())</_GitCommitHash>
+      <_GitCommitHash Condition="'$(_GitCommitHash)' == ''">nogit</_GitCommitHash>
+
+      <AssemblyVersion>$(VersionPrefix).0</AssemblyVersion>
+      <FileVersion>$(VersionPrefix).$(_GitCommitCount)</FileVersion>
+      <InformationalVersion>$(VersionPrefix)+build.$(_GitCommitCount).$(_GitCommitHash)</InformationalVersion>
+    </PropertyGroup>
+  </Target>
 </Project>

@@ -39,7 +39,9 @@ export async function preloadCommonIcons() {
     "chevron-right", "chevron-up", "close",
     "file", "folder-open", "pencil",
     "refresh", "save", "wand", "back",
-    "nav-viewer", "nav-setup"
+    "nav-viewer", "nav-setup",
+    "board", "canvas", "preset", "plus",
+    "arrow-right", "trash", "workspace-menu", "add-block"
   ];
   await Promise.all(names.map(loadUiIcon));
 }

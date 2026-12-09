@@ -60,6 +60,7 @@ export function transitionViewPanels(viewportEl, prevPanel, nextPanel, direction
       prevPanel._navCleanupTimer = null;
     }
     prevPanel.classList.remove(...NAV_ANIM_CLASSES);
+    prevPanel.style.removeProperty("--chrome-offset");
     nextPanel.classList.remove(...NAV_ANIM_CLASSES);
   };
 

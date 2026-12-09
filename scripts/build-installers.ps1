@@ -77,9 +77,9 @@ $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
 
 if ($buildSuite) {
     Write-Host ""
-    Write-Host "==> Building Meloberry Complete Suite Installer (GUI v$guiVersion, CLI v$cliVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
+    Write-Host "==> Building Meloberry Complete Installer (GUI v$guiVersion, CLI v$cliVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
     & $iscc "/DVariant=suite" "/DGuiVersion=$guiVersion" "/DCliVersion=$cliVersion" "/DMelomgVersion=$melomgVersion" "/DOutputDir=$installersDir" $meloberryIss
-    if ($LASTEXITCODE -ne 0) { throw "Complete Suite installer build failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "Meloberry Complete installer build failed with exit code $LASTEXITCODE." }
 }
 
 if ($buildGui) {

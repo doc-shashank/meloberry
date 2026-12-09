@@ -86,6 +86,12 @@ public sealed class MelomgRpcController(
                 var target = RpcParams.GetString(parameters, "target");
                 if (string.IsNullOrWhiteSpace(target)) return RpcParams.MissingParam("target");
 
+                var explicitOutDir = RpcParams.GetString(parameters, "outputDirectory");
+                if (string.IsNullOrWhiteSpace(explicitOutDir) && RpcParams.GetBool(parameters, "useTempOutput"))
+                {
+                    explicitOutDir = Path.Combine(Path.GetTempPath(), "meloberry-extractor", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff"));
+                }
+
                 var res = await extractFiguresHandler.HandleAsync(
                     new ExtractPdfFiguresCommand(
                         WorkspaceDirectory: workingDirectoryProvider.GetCurrentDirectory(),
@@ -100,7 +106,7 @@ public sealed class MelomgRpcController(
                         EmitSignal: true,
                         SuppressSignal: false,
                         SignalDirectory: workingDirectoryProvider.GetCurrentDirectory(),
-                        ExplicitOutputDirectory: RpcParams.GetString(parameters, "outputDirectory"),
+                        ExplicitOutputDirectory: explicitOutDir,
                         Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
                         PaddingPx: RpcParams.GetNullableInt(parameters, "paddingPx"),
                         ObfuscateLabelPatterns: RpcParams.GetString(parameters, "obfuscateLabelPatterns"),

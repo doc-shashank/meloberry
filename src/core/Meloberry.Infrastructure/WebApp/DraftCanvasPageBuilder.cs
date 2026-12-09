@@ -91,16 +91,25 @@ public sealed class DraftCanvasPageBuilder(
         var linkCardsDict = new Dictionary<string, LinkCardRenderModel>(StringComparer.OrdinalIgnoreCase);
         bool hasMath = false;
 
+        var quizQuestionPills = new List<CanvasQuizQuestionPill>();
+        string? resolvedActiveQuestionSpecId = null;
+
         if (activeComp is not null)
         {
             var items = activeComp.OrderedItems ?? [];
             IEnumerable<CanvasSpecModel> targetSpecs;
             if (activeComp.IsQuiz && items.Count > 0)
             {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    quizQuestionPills.Add(new CanvasQuizQuestionPill(items[i].Id, i + 1, items[i].Topic));
+                }
+
                 var qSpec = !string.IsNullOrWhiteSpace(activeQuestionSpecId)
                     ? items.FirstOrDefault(s => string.Equals(s.Id, activeQuestionSpecId, StringComparison.OrdinalIgnoreCase))
                     : null;
                 qSpec ??= items[0];
+                resolvedActiveQuestionSpecId = qSpec.Id;
                 targetSpecs = [qSpec];
             }
             else
@@ -135,7 +144,9 @@ public sealed class DraftCanvasPageBuilder(
             CompTitle: activeComp?.Title ?? (activeComp?.IsQuiz == true ? "Untitled Quiz" : "Untitled Article"),
             Profiles: profilesMap,
             LinkCards: linkCardsDict,
-            Specs: specPayloads);
+            Specs: specPayloads,
+            QuizQuestions: quizQuestionPills.Count > 0 ? quizQuestionPills : null,
+            ActiveQuestionSpecId: resolvedActiveQuestionSpecId);
 
         var encodedDataJson = JsonSerializer.Serialize(canvasData, JsonOptions)
             .Replace("</script>", "<\\/script>", StringComparison.OrdinalIgnoreCase);
@@ -167,19 +178,39 @@ public sealed class DraftCanvasPageBuilder(
   <style>
 {{WebAppSharedStyles.BuildEditorCss()}}
 html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); color: var(--text); }
-.cv-scroll { height: 100%; overflow: auto; padding: 24px 28px 36px; display: flex; justify-content: center; align-items: flex-start; box-sizing: border-box; }
-.cv-stage { width: 100%; max-width: 960px; display: flex; justify-content: center; }
-.cv-spec-block { position: relative; border-radius: 12px; transition: outline-color 120ms ease, background 120ms ease; outline: 2px solid transparent; outline-offset: 4px; }
-.cv-spec-block:hover { outline-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-.cv-spec-block.cv-selected { outline-color: var(--accent); }
+.cv-scroll { height: 100%; overflow: auto; padding: 24px 68px 48px 28px; display: flex; justify-content: center; align-items: flex-start; box-sizing: border-box; }
+.cv-stage { width: 100%; max-width: none; display: flex; flex-direction: column; align-items: center; }
+.cv-card-shell { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; }
+.cv-spec-block { position: relative; border-radius: 12px; transition: outline-color 120ms ease, background 120ms ease, opacity 120ms ease; outline: 2px solid transparent; outline-offset: 4px; }
+body[data-canvas-mode="edit"] .cv-spec-block { cursor: grab; }
+body[data-canvas-mode="edit"] .cv-spec-block:active { cursor: grabbing; }
+body[data-canvas-mode="edit"] .cv-spec-block:hover { outline-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+body[data-canvas-mode="edit"] .cv-spec-block.cv-selected { outline-color: var(--accent); }
+.cv-spec-block.cv-dragging { opacity: 0.32; outline-style: dashed; outline-color: var(--accent); }
 .cv-spec-chrome { position: absolute; top: -12px; right: 8px; z-index: 25; display: inline-flex; align-items: center; gap: 5px; opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
-.cv-spec-block:hover > .cv-spec-chrome,
-.cv-spec-block.cv-selected > .cv-spec-chrome { opacity: 1; pointer-events: auto; }
+body[data-canvas-mode="edit"] .cv-spec-block:hover > .cv-spec-chrome,
+body[data-canvas-mode="edit"] .cv-spec-block.cv-selected > .cv-spec-chrome { opacity: 1; pointer-events: auto; }
+body[data-canvas-mode="interact"] .cv-spec-chrome,
+body[data-canvas-mode="interact"] .cv-bottom-add-wrap { display: none !important; }
+body[data-canvas-mode="edit"] .mby-q-pill { cursor: grab; }
+body[data-canvas-mode="edit"] .mby-q-pill.cv-dragging { opacity: 0.35; }
+.cv-bottom-add-wrap { position: relative; width: 100%; display: flex; justify-content: center; margin-top: -12px; z-index: 20; pointer-events: none; }
+.cv-bottom-add-btn { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; padding: 4px 13px; border-radius: 999px; border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--surface); color: var(--accent); font-size: 11.5px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(15, 10, 20, 0.14); transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease, border-color 140ms ease; }
+.cv-bottom-add-btn:hover { transform: translateY(2px); background: var(--accent-soft); border-color: var(--accent); }
+.cv-bottom-add-btn.kind-quiz { border-color: color-mix(in srgb, var(--select) 55%, var(--border)); color: var(--select); }
+.cv-bottom-add-btn.kind-quiz:hover { background: var(--select-soft); border-color: var(--select); }
+.cv-drag-ghost { position: fixed; z-index: 200; pointer-events: none; opacity: 0.92; box-shadow: 0 16px 38px rgba(15, 10, 20, 0.25); border-radius: 12px; background: var(--surface); }
 .cv-spec-pill { padding: 2px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-size: 10.5px; font-weight: 700; box-shadow: 0 3px 10px rgba(15, 10, 20, 0.14); white-space: nowrap; }
 .cv-spec-edit-btn { padding: 2px 9px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #ffffff; font-size: 10.5px; font-weight: 750; cursor: pointer; box-shadow: 0 3px 10px rgba(15, 10, 20, 0.18); white-space: nowrap; }
 .cv-spec-edit-btn:hover { filter: brightness(1.08); }
-.cv-empty-placeholder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1.5px dashed var(--border); border-radius: 12px; background: color-mix(in srgb, var(--bg) 65%, var(--surface)); color: var(--muted); cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
-.cv-empty-placeholder:hover, .cv-empty-placeholder.cv-selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface)); color: var(--text); }
+.cv-empty-placeholder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1.5px dashed var(--border); border-radius: 12px; background: color-mix(in srgb, var(--bg) 65%, var(--surface)); color: var(--muted); transition: border-color 140ms ease, background 140ms ease, opacity 120ms ease; }
+body[data-canvas-mode="edit"] .cv-empty-placeholder { cursor: grab; }
+body[data-canvas-mode="edit"] .cv-empty-placeholder:active { cursor: grabbing; }
+body[data-canvas-mode="edit"] .cv-empty-placeholder:hover,
+body[data-canvas-mode="edit"] .cv-empty-placeholder.cv-selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface)); color: var(--text); }
+body[data-canvas-mode="interact"] .cv-empty-placeholder { cursor: default; opacity: 0.72; }
+body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { display: none; }
+.cv-empty-placeholder.cv-dragging { opacity: 0.32; border-color: var(--accent); }
 .cv-empty-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cv-empty-icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
 .cv-empty-icon svg { width: 18px; height: 18px; display: block; }
@@ -195,11 +226,11 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
 .cv-link-card-badge { padding: 2px 8px; border-radius: 999px; background: var(--select-soft); color: var(--select); font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
 .cv-linked-badge { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: var(--muted); padding: 2px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); margin-bottom: 6px; }
 .cv-empty-state { text-align: center; padding: 48px 24px; color: var(--muted); }
-.cv-quiz-wrap { width: 100%; max-width: var(--card-max-width, 840px); }
+.cv-quiz-wrap { width: 100%; display: flex; flex-direction: column; align-items: center; }
 .cv-quiz-wrap > .mby-card, .cv-quiz-wrap > .mby-flashcard-scene { margin: 0 auto; }
   </style>
 </head>
-<body>
+<body data-canvas-mode="edit">
   <svg class="hidden" aria-hidden="true">
     <defs>
       <symbol id="mby-ico-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
@@ -344,6 +375,7 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         const d = mk('div');
         d.dataset.blockId = b.id;
         d.innerHTML = b.textHtml;
+        applySlideLayoutVars(d, resolveSlideLayout(slideStub, 'article', 'text'));
         renderMathIn(d);
         return d;
       }
@@ -386,16 +418,28 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
       return box;
     }
 
+    let canvasMode = 'edit';
+    let suppressClickAfterDrag = false;
+
+    function createBottomAddTrigger(kind) {
+      const wrap = mk('div', 'cv-bottom-add-wrap');
+      const btn = mk('button', `cv-bottom-add-btn ${kind === 'quiz' ? 'kind-quiz' : ''}`, kind === 'quiz' ? '+ Add Question' : '+ Add Block');
+      btn.type = 'button';
+      btn.dataset.cvBottomAdd = kind;
+      wrap.appendChild(btn);
+      return wrap;
+    }
+
     function renderCanvas() {
       stageEl.innerHTML = '';
       if (!CANVAS_DATA.hasComponent) {
         const card = mk('div', 'mby-card', null, [
           mk('div', 'mby-card-body cv-empty-state', null, [
             mk('h3', null, 'No slides yet'),
-            mk('p', null, 'Use the filmstrip below to add an Article or Quiz.')
+            mk('p', null, 'Use the + button on the right rail to add an Article or Quiz.')
           ])
         ]);
-        applySlideLayoutVars(card, DATA.profiles.article || {});
+        applySlideLayoutVars(card, resolveSlideLayout({ id: '', kind: 'article' }, 'article', 'text'));
         stageEl.appendChild(card);
         return;
       }
@@ -404,24 +448,52 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
       if (CANVAS_DATA.compKind === 'quiz') {
         const qSpec = specs[0];
         if (!qSpec) {
+          const shell = mk('div', 'cv-card-shell');
           const card = mk('div', 'mby-card', null, [
             createUpperTab(`QUIZ · ${CANVAS_DATA.compTitle}`),
             mk('div', 'mby-card-body cv-empty-state', null, [
-              mk('p', null, 'This quiz has no questions yet. Click + Question in the filmstrip below.')
+              mk('p', null, 'This quiz has no questions yet. Click + Add Question below or hover the active slide.')
             ])
           ]);
-          applySlideLayoutVars(card, DATA.profiles.mcq || {});
-          stageEl.appendChild(card);
+          applySlideLayoutVars(card, resolveSlideLayout({ id: CANVAS_DATA.compId, kind: 'mcq' }, 'mcq', 'mcq'));
+          shell.appendChild(card);
+          shell.appendChild(createBottomAddTrigger('quiz'));
+          stageEl.appendChild(shell);
           return;
         }
+
+        const bundleWrap = mk('div', 'mby-quiz-bundle');
+        const qList = Array.isArray(CANVAS_DATA.quizQuestions) ? CANVAS_DATA.quizQuestions : [];
+        if (qList.length > 0) {
+          const pillsRow = mk('div', 'mby-quiz-pills');
+          pillsRow.id = 'cvQuizPillsRow';
+          for (const qp of qList) {
+            const pill = mk('button', 'mby-q-pill', 'Q' + qp.index);
+            pill.type = 'button';
+            pill.title = `Q${qp.index} · ${qp.topic || 'question'} (drag to reorder)`;
+            if (qp.specId === CANVAS_DATA.activeQuestionSpecId) {
+              pill.classList.add('active');
+            }
+            pill.dataset.cvSelectQuestion = qp.specId;
+            pillsRow.appendChild(pill);
+          }
+          bundleWrap.appendChild(pillsRow);
+        }
+
+        const qBaseKey = qSpec.topic === 'flashcard' ? 'flashcard' : 'mcq';
+        const qLayout = resolveSlideLayout({ id: CANVAS_DATA.compId, kind: qSpec.topic || 'mcq' }, qBaseKey, qSpec.topic || 'mcq');
+        const shell = mk('div', 'cv-card-shell');
 
         if (qSpec.isEmpty) {
           const card = mk('div', 'mby-card', null, [
             createUpperTab(`QUIZ · ${CANVAS_DATA.compTitle}`),
             mk('div', 'mby-card-body', null, [renderEmptyPlaceholder(qSpec)])
           ]);
-          applySlideLayoutVars(card, DATA.profiles.mcq || {});
-          stageEl.appendChild(card);
+          applySlideLayoutVars(card, qLayout);
+          shell.appendChild(card);
+          shell.appendChild(createBottomAddTrigger('quiz'));
+          bundleWrap.appendChild(shell);
+          stageEl.appendChild(bundleWrap);
           return;
         }
 
@@ -438,28 +510,33 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
             createUpperTab(`QUIZ · ${CANVAS_DATA.compTitle}`),
             mk('div', 'mby-card-body', null, [renderErrorBlock(qSpec)])
           ]);
-          applySlideLayoutVars(card, DATA.profiles.mcq || {});
+          applySlideLayoutVars(card, qLayout);
           wrap.appendChild(card);
         } else {
           const widget = ctx.renderSingleQuestionWidget(qSpec.question, null, null, null);
           wrap.appendChild(widget);
         }
-        stageEl.appendChild(wrap);
+        shell.appendChild(wrap);
+        shell.appendChild(createBottomAddTrigger('quiz'));
+        bundleWrap.appendChild(shell);
+        stageEl.appendChild(bundleWrap);
         return;
       }
 
       const slideStub = { id: CANVAS_DATA.compId, kind: 'article' };
+      const shell = mk('div', 'cv-card-shell');
       const card = mk('div', 'mby-card');
-      applySlideLayoutVars(card, resolveSlideLayout(slideStub, 'article', 'article'));
+      applySlideLayoutVars(card, resolveSlideLayout(slideStub, 'article', 'text'));
       card.appendChild(createUpperTab(`ARTICLE · ${CANVAS_DATA.compTitle}`));
       const cardBody = mk('div', 'mby-card-body');
 
       if (specs.length === 0) {
         cardBody.appendChild(mk('div', 'cv-empty-state', null, [
-          mk('p', null, 'This article has no blocks yet. Click + Block in the filmstrip below.')
+          mk('p', null, 'This article has no blocks yet. Click + Add Block below or hover the active slide.')
         ]));
       } else {
         const stack = mk('div', 'mby-article-blocks');
+        stack.id = 'cvArticleBlocksStack';
         for (const spec of specs) {
           if (spec.isEmpty) {
             stack.appendChild(renderEmptyPlaceholder(spec));
@@ -497,7 +574,9 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
       }
 
       card.appendChild(cardBody);
-      stageEl.appendChild(card);
+      shell.appendChild(card);
+      shell.appendChild(createBottomAddTrigger('article'));
+      stageEl.appendChild(shell);
 
       if (MBY.helpers.initLinks && Object.keys(DATA.linkCards || {}).length > 0) {
         MBY.helpers.initLinks(DATA, ctx);
@@ -513,6 +592,9 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         const valid = ['berry', 'light', 'dark', 'paper'].includes(msg.theme) ? msg.theme : 'berry';
         document.documentElement.setAttribute('data-app-theme', valid);
         stageEl.setAttribute('data-theme', valid);
+      } else if (msg.type === 'mby-canvas-mode') {
+        canvasMode = msg.mode === 'interact' ? 'interact' : 'edit';
+        document.body.setAttribute('data-canvas-mode', canvasMode);
       } else if (msg.type === 'mby-canvas-highlight') {
         for (const el of stageEl.querySelectorAll('[data-canvas-spec-id]')) {
           el.classList.toggle('cv-selected', Boolean(msg.specId) && el.dataset.canvasSpecId === msg.specId);
@@ -529,17 +611,160 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
       '.mby-relabel-box', '.mby-media-wrap:not(.is-static)'
     ].join(',');
 
-    function selectSpecBlock(specEl) {
+    function selectSpecBlock(specEl, ev) {
       const r = specEl.getBoundingClientRect();
       window.parent.postMessage({
         type: 'mby-canvas-select',
         compId: specEl.dataset.canvasCompId || '',
         specId: specEl.dataset.canvasSpecId || '',
+        clientX: typeof ev?.clientX === 'number' ? ev.clientX : r.left + r.width / 2,
+        clientY: typeof ev?.clientY === 'number' ? ev.clientY : r.top + 24,
         rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
       }, '*');
     }
 
+    function flipChildren(container, beforeRects) {
+      for (const el of Array.from(container.children)) {
+        const first = beforeRects.get(el);
+        if (!first) continue;
+        const last = el.getBoundingClientRect();
+        const dx = first.left - last.left;
+        const dy = first.top - last.top;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+        el.style.transition = 'none';
+        el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        void el.offsetHeight;
+        el.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+        el.style.transform = 'translate3d(0, 0, 0)';
+        setTimeout(() => { el.style.transition = ''; el.style.transform = ''; }, 200);
+      }
+    }
+
+    // Intra-component pointer drag-and-drop (Article blocks vertically; Quiz question pills horizontally)
+    document.addEventListener('pointerdown', (ev) => {
+      if (canvasMode !== 'edit' || ev.button !== 0) return;
+      if (ev.target.closest('button:not(.mby-q-pill), input, textarea, select, a, #imageZoomModal, #linkPreviewPopover')) return;
+
+      const qPill = ev.target.closest('#cvQuizPillsRow .mby-q-pill[data-cv-select-question]');
+      const artBlock = !qPill ? ev.target.closest('#cvArticleBlocksStack > [data-canvas-spec-id]') : null;
+      const dragEl = qPill || artBlock;
+      if (!dragEl) return;
+
+      const container = dragEl.parentElement;
+      if (!container || container.children.length < 2) return;
+      const isHorizontal = Boolean(qPill);
+      const specId = isHorizontal ? dragEl.dataset.cvSelectQuestion : dragEl.dataset.canvasSpecId;
+      const startIndex = Array.from(container.children).indexOf(dragEl);
+      if (startIndex < 0 || !specId) return;
+
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      let dragging = false;
+      let ghost = null;
+      let grabOffX = 0;
+      let grabOffY = 0;
+
+      const onMove = (mv) => {
+        if (!dragging) {
+          if (Math.hypot(mv.clientX - startX, mv.clientY - startY) < 6) return;
+          dragging = true;
+          const r = dragEl.getBoundingClientRect();
+          grabOffX = mv.clientX - r.left;
+          grabOffY = mv.clientY - r.top;
+          ghost = dragEl.cloneNode(true);
+          ghost.className = dragEl.className + ' cv-drag-ghost';
+          ghost.style.width = r.width + 'px';
+          ghost.style.height = r.height + 'px';
+          ghost.style.left = r.left + 'px';
+          ghost.style.top = r.top + 'px';
+          document.body.appendChild(ghost);
+          dragEl.classList.add('cv-dragging');
+        }
+        if (ghost) {
+          ghost.style.left = (mv.clientX - grabOffX) + 'px';
+          ghost.style.top = (mv.clientY - grabOffY) + 'px';
+        }
+
+        const siblings = Array.from(container.children).filter(el => el !== dragEl);
+        let insertBeforeEl = null;
+        for (const sib of siblings) {
+          const sr = sib.getBoundingClientRect();
+          const mid = isHorizontal ? (sr.left + sr.width / 2) : (sr.top + sr.height / 2);
+          const pos = isHorizontal ? mv.clientX : mv.clientY;
+          if (pos < mid) {
+            insertBeforeEl = sib;
+            break;
+          }
+        }
+        const curNext = dragEl.nextElementSibling;
+        if (insertBeforeEl !== curNext) {
+          const before = new Map(Array.from(container.children).map(el => [el, el.getBoundingClientRect()]));
+          container.insertBefore(dragEl, insertBeforeEl);
+          flipChildren(container, before);
+        }
+      };
+
+      const finish = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        if (!dragging) return;
+        suppressClickAfterDrag = true;
+        setTimeout(() => { suppressClickAfterDrag = false; }, 60);
+        ghost?.remove();
+        dragEl.classList.remove('cv-dragging');
+        const finalIndex = Array.from(container.children).indexOf(dragEl);
+        if (finalIndex >= 0 && finalIndex !== startIndex) {
+          window.parent.postMessage({
+            type: 'mby-canvas-move-spec',
+            compId: CANVAS_DATA.compId,
+            specId,
+            targetIndex: finalIndex
+          }, '*');
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    });
+
     document.addEventListener('click', (ev) => {
+      if (suppressClickAfterDrag) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+
+      const bottomAddBtn = ev.target.closest('[data-cv-bottom-add]');
+      if (bottomAddBtn && canvasMode === 'edit') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const r = bottomAddBtn.getBoundingClientRect();
+        window.parent.postMessage({
+          type: 'mby-canvas-add-spec',
+          compId: CANVAS_DATA.compId,
+          compKind: CANVAS_DATA.compKind,
+          rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+        }, '*');
+        return;
+      }
+
+      const qPillBtn = ev.target.closest('[data-cv-select-question]');
+      if (qPillBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        window.parent.postMessage({
+          type: 'mby-canvas-select-question',
+          specId: qPillBtn.dataset.cvSelectQuestion || ''
+        }, '*');
+        return;
+      }
+
+      if (canvasMode === 'interact') {
+        return;
+      }
+
       const starterBtn = ev.target.closest('[data-cv-starter-spec]');
       if (starterBtn) {
         ev.preventDefault();
@@ -557,7 +782,7 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         ev.preventDefault();
         ev.stopPropagation();
         const specEl = editBtn.closest('[data-canvas-spec-id]');
-        if (specEl) selectSpecBlock(specEl);
+        if (specEl) selectSpecBlock(specEl, ev);
         return;
       }
 
@@ -572,7 +797,7 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         }
         ev.preventDefault();
         ev.stopPropagation();
-        selectSpecBlock(specEl);
+        selectSpecBlock(specEl, ev);
         return;
       }
 
@@ -729,6 +954,11 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         });
     }
 
+    private sealed record CanvasQuizQuestionPill(
+        string SpecId,
+        int Index,
+        string Topic);
+
     private sealed record CanvasPagePayload(
         bool HasComponent,
         string CompId,
@@ -736,7 +966,9 @@ html, body { height: 100%; overflow: hidden; margin: 0; background: var(--bg); c
         string CompTitle,
         Dictionary<string, Dictionary<string, string>> Profiles,
         Dictionary<string, LinkCardRenderModel> LinkCards,
-        List<CanvasSpecPayload> Specs);
+        List<CanvasSpecPayload> Specs,
+        List<CanvasQuizQuestionPill>? QuizQuestions = null,
+        string? ActiveQuestionSpecId = null);
 
     private sealed record CanvasSpecPayload(
         string SpecId,

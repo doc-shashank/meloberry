@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
@@ -17,13 +18,15 @@ public sealed class DraftRpcController(
     ListPresetsHandler listPresetsHandler,
     SavePresetHandler savePresetHandler,
     DeletePresetHandler deletePresetHandler,
-    ApplyPresetHandler applyPresetHandler) : IRpcController
+    ApplyPresetHandler applyPresetHandler,
+    IDeclarativeSpecLoader? specLoader = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
         "draft.get",
         "draft.canvas.html",
         "draft.mutate",
+        "draft.spec.validate",
         "draft.readiness",
         "draft.finalize",
         "preset.list",
@@ -106,6 +109,43 @@ public sealed class DraftRpcController(
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     Source: "gui");
                 return RpcParams.Box(await mutateDraftHandler.HandleAsync(command, cancellationToken));
+            }
+
+            case "draft.spec.validate":
+            {
+                if (specLoader is null)
+                    return Result<object?>.Success(new { valid = true });
+
+                var topic = RpcParams.GetString(parameters, "topic");
+                if (string.IsNullOrWhiteSpace(topic))
+                    return RpcParams.MissingParam("topic");
+
+                var rawText = RpcParams.GetString(parameters, "rawText") ?? string.Empty;
+                var subtype = RpcParams.GetString(parameters, "subtype");
+                var imagePath = RpcParams.GetString(parameters, "imagePath");
+                var caption = RpcParams.GetString(parameters, "caption");
+                var altText = RpcParams.GetString(parameters, "altText");
+
+                if (string.IsNullOrWhiteSpace(rawText) && string.IsNullOrWhiteSpace(imagePath))
+                    return Result<object?>.Success(new { valid = true, isEmpty = true });
+
+                var parseRes = await specLoader.ParseFragmentAsync(
+                    topic,
+                    rawText,
+                    subtype,
+                    imagePath,
+                    caption,
+                    altText,
+                    cancellationToken);
+
+                return parseRes.IsSuccess
+                    ? Result<object?>.Success(new { valid = true })
+                    : Result<object?>.Success(new
+                    {
+                        valid = false,
+                        error = parseRes.Error!.Description,
+                        hint = parseRes.Error.Hint
+                    });
             }
 
             case "draft.readiness":

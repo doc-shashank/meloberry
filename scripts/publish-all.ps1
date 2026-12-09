@@ -128,28 +128,38 @@ try {
     }
 
     if ($publishMelomg) {
+        $melomgPropsPath = Join-Path $repoRoot 'modules\melomg\Directory.Build.props'
+        $melomgPropsRaw = Get-Content -Path $melomgPropsPath -Raw
+        $melomgVerMatch = [regex]::Match($melomgPropsRaw, '<VersionPrefix>([^<]+)</VersionPrefix>')
+        if (-not $melomgVerMatch.Success) {
+            throw "Could not find <VersionPrefix> in '$melomgPropsPath'."
+        }
+        $melomgVersion = $melomgVerMatch.Groups[1].Value.Trim()
+        $melomgAppDir = Join-Path $repoRoot 'modules\melomg\app'
+
         if ($PruneOldCli) {
             Get-ChildItem -Path $appDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+            if (Test-Path $melomgAppDir) {
+                Get-ChildItem -Path $melomgAppDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+            }
         }
 
         $melomgProj = Join-Path $repoRoot 'modules\melomg\src\Melomg.Cli\Melomg.Cli.csproj'
-        Invoke-DotnetPublish -Title "Publishing modules/melomg ($Configuration) -> app\meloberry-melomg-*.exe" -Arguments @(
+        Invoke-DotnetPublish -Title "Publishing modules/melomg v$melomgVersion ($Configuration) -> app\meloberry-melomg-$melomgVersion.exe" -Arguments @(
             $melomgProj,
             '-c', $Configuration,
             '-r', 'win-x64',
             '--nologo'
         )
 
-        $melomgAppDir = Join-Path $repoRoot 'modules\melomg\app'
-        $melomgBinaries = @(Get-ChildItem -Path $melomgAppDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
-        if ($melomgBinaries.Count -eq 0) {
-            throw "Expected meloberry-melomg-*.exe in '$melomgAppDir' after publish, but none was found."
+        $expectedMelomgExe = Join-Path $melomgAppDir "meloberry-melomg-$melomgVersion.exe"
+        if (-not (Test-Path $expectedMelomgExe)) {
+            throw "Expected '$expectedMelomgExe' after publishing modules/melomg (VersionPrefix=$melomgVersion), but it was not found."
         }
 
-        $latestMelomg = $melomgBinaries[0]
-        $destPath = Join-Path $appDir $latestMelomg.Name
-        Copy-Item -Path $latestMelomg.FullName -Destination $destPath -Force
-        Write-Host "  Copied $($latestMelomg.Name) -> $destPath"
+        $destPath = Join-Path $appDir "meloberry-melomg-$melomgVersion.exe"
+        Copy-Item -Path $expectedMelomgExe -Destination $destPath -Force
+        Write-Host "  Copied meloberry-melomg-$melomgVersion.exe -> $destPath"
     }
 
     Write-Host ""

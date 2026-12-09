@@ -1,5 +1,6 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState, setState, subscribe } from "../state.js";
+import { appState, setState, subscribe, getEffectiveDownloadDirectory } from "../state.js";
+import { hydrateIcons } from "../icons.js";
 import { formatBytes, copyToClipboard } from "../utils.js";
 
 function formatEngineLabel(status, available) {
@@ -22,14 +23,10 @@ function computeRelativeAssetPath(filePath, workspaceDir, knownRelPath) {
   return `assets/${baseName}`;
 }
 
-export function createExtractorController(containerEl, { onRefreshToolchain } = {}) {
+export function createExtractorController(containerEl, { onRefreshToolchain, onOpenMelomgSettings } = {}) {
   let active = false;
-  let showRuntimeSetup = false;
-  let runtimeSetupTouched = false;
   let scanOptsOpen = false;
   let exportOptsOpen = false;
-  let selectedProvider = "directml";
-  let includeModel = true;
   let pdfPath = "";
   let scannedPdfPath = "";
   let scannedConfidence = null;
@@ -82,8 +79,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   let progressPercent = null;
   let selectFiguresOpen = false;
   let busy = false;
-  let cacheStatus = null;
-  let cacheStatusLoading = false;
 
   subscribe((_state, reason) => {
     if (reason === "toolchain" || reason === "melomg-installed") {
@@ -111,34 +106,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     } catch {
       // Non-fatal: keep local defaults
     }
-  };
-
-  const refreshCacheStatus = async () => {
-    if (!appState.melomgAvailable) {
-      cacheStatus = null;
-      return;
-    }
-    cacheStatusLoading = true;
-    try {
-      cacheStatus = await rpc.call("melomg.cache.status");
-    } catch {
-      cacheStatus = null;
-    } finally {
-      cacheStatusLoading = false;
-      const infoEl = containerEl.querySelector("#ext-cache-summary");
-      if (infoEl) {
-        infoEl.textContent = formatCacheSummary();
-      }
-    }
-  };
-
-  const formatCacheSummary = () => {
-    if (cacheStatusLoading) return "Checking cache...";
-    if (!cacheStatus) return "Cache: unknown";
-    const docs = Number(cacheStatus.cachedDocumentCount || 0);
-    const temps = Number(cacheStatus.orphanTempCount || 0);
-    const bytes = formatBytes(cacheStatus.totalBytes) || "0 B";
-    return `${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} · ${bytes}`;
   };
 
   const browseForPdf = async () => {
@@ -203,10 +170,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   };
 
   const captureFormValues = () => {
-    const provEl = containerEl.querySelector("#ext-provider");
-    if (provEl) selectedProvider = provEl.value;
-    const incEl = containerEl.querySelector("#ext-include-model");
-    if (incEl) includeModel = incEl.checked;
     const pdfEl = containerEl.querySelector("#ext-pdf-path");
     if (pdfEl) pdfPath = pdfEl.value.trim();
     const confEl = containerEl.querySelector("#ext-conf");
@@ -238,15 +201,8 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   const syncActionButtons = () => {
     const melomgReady = Boolean(appState.melomgAvailable);
     const hasPdf = Boolean(pdfPath.trim());
-    const scanBtn = containerEl.querySelector("#ext-scan");
-    if (scanBtn) {
-      scanBtn.disabled = busy || !melomgReady || !hasPdf;
-      const alreadyScannedSame = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
-      const confChanged = alreadyScannedSame && scannedConfidence !== null && Math.abs(confidence - scannedConfidence) > 0.001;
-      scanBtn.textContent = busy ? "Scanning..." : (confChanged ? "Re-scan" : (alreadyScannedSame ? "Re-scan PDF" : "Scan PDF"));
-    }
     const runBtn = containerEl.querySelector("#ext-run");
-    if (runBtn) runBtn.disabled = busy || !melomgReady || (!ingestSummary && !hasPdf);
+    if (runBtn) runBtn.disabled = busy || !melomgReady || !hasPdf;
   };
 
   const runIngest = async ({ forceRefresh = false } = {}) => {
@@ -344,10 +300,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     return `${format.toUpperCase()} · ${dpi} DPI · ${maskText}`;
   };
 
-  const getScanOptionsSummary = () => {
-    const hasCustom = Boolean(customSelectors.trim());
-    return hasCustom ? `Conf ${confidence} · Selectors` : `Conf ${confidence}`;
-  };
+  const getScanOptionsSummary = () => `Conf ${confidence}`;
 
   const syncOptionBadges = () => {
     const scanLabel = containerEl.querySelector("#ext-scan-opts-label");
@@ -422,10 +375,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         <button class="btn btn-xs btn-ghost" type="button" data-automask="${esc(focusedItem.figureId || "")}" ${busy ? "disabled" : ""}>Auto-Mask</button>
         ${figBoxes.length > 0 ? `<button class="btn btn-xs btn-ghost" type="button" id="ext-toggle-mask-overlay">${showMaskOverlay ? "Hide Masks" : "Show Masks"}</button>` : ""}
         ${maskCount > 0 ? `<button class="btn btn-xs btn-accent-soft" type="button" data-reextract-fig="${esc(focusedItem.figureId || "")}" ${busy ? "disabled" : ""}>Apply Masks</button>` : ""}
-        <button class="btn btn-xs btn-ghost" type="button" data-copy-rel="${esc(filePath)}">Copy Rel</button>
+        <button class="btn btn-xs btn-primary" type="button" data-download-img="${esc(filePath)}" data-download-name="${esc(focusedItem.figureNumber || focusedItem.figureId || "")}" ${filePath ? "" : "disabled"}>Download</button>
         <button class="btn btn-xs btn-ghost" type="button" data-add-asset="${esc(filePath)}" ${canAddToWorkspace ? "" : "disabled title=\"Activate or open a project workspace first\""}>
           ${addedRel ? "Added" : "Add Asset"}
         </button>
+        <button class="btn btn-xs btn-ghost" type="button" data-copy-rel="${esc(filePath)}">Copy Rel</button>
         <button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(filePath)}">Show</button>
       </div>
 
@@ -624,10 +578,10 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         btn.textContent = "Applying...";
         try {
           const res = await rpc.call("melomg.pdf.extract", {
-            target: ingestSummary?.documentId || pdfPath,
+            target: pdfPath,
             sourcePdfPath: pdfPath || undefined,
             selectors: [figId],
-            outputDirectory: outputDir || undefined,
+            useTempOutput: true,
             format,
             dpi,
             includeCaption,
@@ -695,6 +649,26 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       });
     }
 
+    for (const btn of panel.querySelectorAll("[data-download-img]")) {
+      btn.addEventListener("click", async () => {
+        const p = btn.dataset.downloadImg;
+        if (!p || btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const targetDir = getEffectiveDownloadDirectory();
+          const res = await rpc.call("shell.file.download", {
+            sourceFilePath: p,
+            targetDirectory: targetDir || undefined
+          });
+          toast(`Saved to ${res?.path || res?.fileName || "Downloads"}.`, "ok");
+        } catch (err) {
+          toast(err.message, "error");
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
+      });
+    }
+
     for (const btn of panel.querySelectorAll("[data-open-img]")) {
       btn.addEventListener("click", async () => {
         const p = btn.dataset.openImg;
@@ -736,9 +710,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     activePanCleanup = null;
     active = true;
     const status = appState.melomgStatus;
-    if (!runtimeSetupTouched) {
-      showRuntimeSetup = false;
-    }
     const melomgReady = Boolean(appState.melomgAvailable);
     const engineLabel = formatEngineLabel(status, melomgReady);
     const statusPillClass = melomgReady ? "pill-ok" : "pill-warn";
@@ -773,128 +744,75 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
               <div class="progress-bar ${busy && progressPercent === null ? "is-indeterminate" : ""}" style="width:${progressPercent !== null ? `${Math.max(0, Math.min(100, progressPercent))}%` : (busy ? "35%" : "100%")};"></div>
             </div>
           </div>
-          <div class="menu-wrap" id="extRuntimeMenuWrap">
-            <button class="btn btn-h30 btn-ghost" type="button" id="ext-toggle-setup">Runtime &#9662;</button>
-            <div id="ext-runtime-menu" class="dropdown-menu ${showRuntimeSetup ? "" : "hidden"}" style="min-width:270px;padding:10px;gap:8px;">
-              <label class="field">
-                <span>Inference Provider</span>
-                <select id="ext-provider" class="select select-h30 full-width">
-                  <option value="directml" ${selectedProvider === "directml" ? "selected" : ""}>DirectML (GPU)</option>
-                  <option value="cpu" ${selectedProvider === "cpu" ? "selected" : ""}>CPU</option>
-                </select>
-              </label>
-              <label class="check-label"><input type="checkbox" id="ext-include-model" ${includeModel ? "checked" : ""} /> Include Detection Model</label>
-              <button class="btn btn-h30 btn-primary full-width" type="button" id="ext-install-runtime" ${busy || !melomgReady ? "disabled" : ""}>Install / Update Runtime</button>
-              ${appState.melomgAvailable ? `
-                <div class="menu-divider"></div>
-                <div class="row-between gap-6">
-                  <span id="ext-cache-summary" class="muted" style="font-size:11.5px;">${esc(formatCacheSummary())}</span>
-                  <button class="btn btn-xs btn-ghost" type="button" id="ext-clear-cache" ${busy ? "disabled" : ""}>Clear Cache</button>
-                </div>
-              ` : ""}
-            </div>
-          </div>
+          ${melomgReady && onOpenMelomgSettings ? `
+            <button class="btn btn-h30 btn-ghost" type="button" id="ext-open-settings" title="Configure ONNX models, runtime, DPI, masking, and cache">
+              <span class="icon-slot" data-icon="ui/nav-settings"></span>
+              <span>Melomg Settings</span>
+            </button>
+          ` : ""}
         </section>
 
-        <div class="form-grid" style="align-items:start;">
-          <section class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="card-head" style="margin-bottom:0;">
-              <h3>1. Source PDF &amp; Figures (${figures.length})</h3>
-              ${figures.length > 0 ? `
-                <div class="row gap-6">
-                  <button class="btn btn-xs btn-ghost" type="button" id="ext-select-all">Select All</button>
-                  <button class="btn btn-xs btn-ghost" type="button" id="ext-clear-sel">Clear</button>
-                </div>
-              ` : ""}
-            </div>
+        <section class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="card-head" style="margin-bottom:0;">
+            <h3>PDF Figure Pipeline</h3>
+          </div>
 
-            <div class="row gap-6">
-              <input class="input" style="flex:1 1 auto" type="text" id="ext-pdf-path" value="${esc(pdfPath)}" placeholder="Choose a PDF file..." />
-              <button class="btn btn-h30 btn-ghost" type="button" id="ext-browse-pdf">Browse</button>
-            </div>
-
-            ${scanningWorkspacePdfs ? `
-              <div class="muted" style="font-size:12px;">Scanning active workspace for PDFs...</div>
-            ` : discoveredPdfs.length > 0 ? `
+          <div class="form-grid" style="align-items:end;">
+            <label class="field">
+              <span>Source PDF</span>
               <div class="row gap-6">
-                <select id="ext-pdf-dropdown" class="select select-h30" style="flex:1 1 auto;min-width:0;" aria-label="Workspace PDFs">
-                  <option value="">Workspace PDFs (${discoveredPdfs.length} found)...</option>
-                  ${discoveredPdfs.map((item) => {
-                    const full = item.fullPath || "";
-                    const rel = item.relativePath || item.fileName || full;
-                    const size = formatBytes(item.sizeBytes);
-                    const isSelected = Boolean(pdfPath) && normPath(full) === normPath(pdfPath);
-                    return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(rel)}${size ? ` (${esc(size)})` : ""}</option>`;
-                  }).join("")}
-                </select>
-                <button class="btn btn-h30 btn-ghost" type="button" id="ext-rescan-pdfs" title="Rescan workspace for PDFs">Rescan</button>
+                <input class="input" style="flex:1 1 auto" type="text" id="ext-pdf-path" value="${esc(pdfPath)}" placeholder="Choose a PDF file..." />
+                <button class="btn btn-h30 btn-ghost" type="button" id="ext-browse-pdf">
+                  <span class="icon-slot" data-icon="ui/folder-open"></span>
+                  <span>Browse</span>
+                </button>
               </div>
-            ` : workspaceScanEmpty ? `
-              <div class="row-between gap-8" style="font-size:12px;">
-                <span class="muted">${appState.activeWorkspaceDir ? "No PDFs found in the active workspace." : "No active workspace selected."} Browse to choose a PDF.</span>
-                ${appState.activeWorkspaceDir ? `<button class="btn btn-xs btn-ghost" type="button" id="ext-rescan-pdfs">Rescan</button>` : ""}
-              </div>
-            ` : ""}
+            </label>
 
-            <div class="row-between gap-8 wrap">
+            <label class="field">
+              <span>Figure Number / Query (optional)</span>
+              <input class="input" type="text" id="ext-selectors" value="${esc(customSelectors)}" placeholder="e.g. Figure 1.1, Fig. 2.3, p3 (blank = all)" />
+            </label>
+          </div>
+
+          ${scanningWorkspacePdfs ? `
+            <div class="muted" style="font-size:12px;">Scanning active workspace for PDFs...</div>
+          ` : discoveredPdfs.length > 0 ? `
+            <div class="row gap-6">
+              <select id="ext-pdf-dropdown" class="select select-h30" style="flex:1 1 auto;min-width:0;" aria-label="Workspace PDFs">
+                <option value="">Workspace PDFs (${discoveredPdfs.length} found)...</option>
+                ${discoveredPdfs.map((item) => {
+                  const full = item.fullPath || "";
+                  const rel = item.relativePath || item.fileName || full;
+                  const size = formatBytes(item.sizeBytes);
+                  const isSelected = Boolean(pdfPath) && normPath(full) === normPath(pdfPath);
+                  return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(rel)}${size ? ` (${esc(size)})` : ""}</option>`;
+                }).join("")}
+              </select>
+              <button class="btn btn-h30 btn-ghost" type="button" id="ext-rescan-pdfs" title="Rescan workspace for PDFs">Rescan</button>
+            </div>
+          ` : workspaceScanEmpty ? `
+            <div class="row-between gap-8" style="font-size:12px;">
+              <span class="muted">${appState.activeWorkspaceDir ? "No PDFs found in the active workspace." : "No active workspace selected."} Browse to choose a PDF.</span>
+              ${appState.activeWorkspaceDir ? `<button class="btn btn-xs btn-ghost" type="button" id="ext-rescan-pdfs">Rescan</button>` : ""}
+            </div>
+          ` : ""}
+
+          <div class="row-between gap-8 wrap" style="padding-top:8px;border-top:1px solid var(--border);">
+            <div class="row gap-8 wrap">
               <div class="menu-wrap" id="extScanOptsWrap">
                 <button class="btn btn-h30 btn-ghost" type="button" id="ext-scan-opts-btn">
                   <span id="ext-scan-opts-label">${esc(getScanOptionsSummary())}</span>
                   <span>&#9662;</span>
                 </button>
-                <div id="ext-scan-opts-menu" class="dropdown-menu dropdown-menu-left ${scanOptsOpen ? "" : "hidden"}" style="min-width:280px;padding:10px;gap:8px;">
+                <div id="ext-scan-opts-menu" class="dropdown-menu dropdown-menu-left ${scanOptsOpen ? "" : "hidden"}" style="min-width:240px;padding:10px;gap:8px;">
                   <label class="field">
                     <span>Confidence Threshold</span>
                     <input class="input input-sm" type="number" id="ext-conf" value="${confidence}" min="0.05" max="0.95" step="0.05" />
                   </label>
-                  <label class="field">
-                    <span>Selectors (comma-separated, e.g. Figure 12.4, p.3, all)</span>
-                    <input class="input input-sm" type="text" id="ext-selectors" value="${esc(customSelectors)}" placeholder="Leave empty for checked figures or all" />
-                  </label>
                 </div>
               </div>
-              <button class="btn btn-h30 btn-ghost" type="button" id="ext-scan" ${busy || !melomgReady || !pdfPath ? "disabled" : ""}>
-                ${busy ? "Scanning..." : (confChanged ? "Re-scan" : (alreadyScannedSame ? "Re-scan PDF" : "Scan PDF"))}
-              </button>
-            </div>
 
-            <details id="ext-select-figures-details" class="notes-disclosure" ${selectFiguresOpen ? "open" : ""}>
-              <summary class="notes-disclosure-summary">Select specific figures${figures.length > 0 ? ` (${figures.length} detected)` : ""}</summary>
-              <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
-                ${figures.length > 0 ? `
-                  <input class="input input-sm" type="text" id="ext-fig-filter" value="${esc(figureFilter)}" placeholder="Filter figures by number, page, or caption..." />
-                ` : ""}
-                <div id="ext-figure-checklist" style="max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:2px;">
-                  ${figures.length === 0 ? `<div class="muted">${busy ? "Analyzing PDF for figures..." : (pdfPath ? "Expand to detect and pick specific figures, or click Extract Figures directly." : "Choose a PDF first.")}</div>` : ""}
-                  ${figures.length > 0 && filteredFigures.length === 0 ? `<div class="muted">No figures match "${esc(figureFilter)}".</div>` : ""}
-                  ${filteredFigures.map(({ fig, key }) => {
-                    const checked = selectedFigureIds.has(key);
-                    return `
-                      <label class="check-label" style="padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);align-items:center;">
-                        <input type="checkbox" data-fig-id="${esc(key)}" ${checked ? "checked" : ""} />
-                        <div><strong>${esc(fig.figureNumber || fig.figureId)}</strong> <span class="muted">p.${fig.pageNumber ?? "?"} · ${esc(fig.category || "figure")}</span></div>
-                      </label>
-                    `;
-                  }).join("")}
-                </div>
-              </div>
-            </details>
-          </section>
-
-          <section class="card" style="display:flex;flex-direction:column;gap:10px;">
-            <div class="card-head" style="margin-bottom:0;">
-              <h3>2. Extraction &amp; Masking</h3>
-            </div>
-
-            <label class="field">
-              <span>Output Folder</span>
-              <div class="row gap-6">
-                <input class="input" style="flex:1 1 auto" type="text" id="ext-out-dir" value="${esc(defaultOut)}" placeholder="Output folder..." />
-                <button class="btn btn-h30 btn-ghost" type="button" id="ext-browse-out">Browse</button>
-              </div>
-            </label>
-
-            <div class="row-between gap-8 wrap">
               <div class="menu-wrap" id="extExportOptsWrap">
                 <button class="btn btn-h30 btn-ghost" type="button" id="ext-export-opts-btn">
                   <span id="ext-export-opts-label">${esc(getExportOptionsSummary())}</span>
@@ -927,7 +845,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                     </label>
                     <label class="field">
                       <span>Mask Style</span>
-                      <select id="ext-mask-style" class="select select-h30 full-width">
+                      <select id="ext-mask-style" class="select select-h30 full-width" ${maskMode === "off" ? "disabled" : ""}>
                         <option value="solid" ${maskStyle === "solid" ? "selected" : ""}>Solid</option>
                         <option value="blur" ${maskStyle === "blur" ? "selected" : ""}>Blur</option>
                         <option value="pixelate" ${maskStyle === "pixelate" ? "selected" : ""}>Pixelate</option>
@@ -941,13 +859,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
                   </label>
                 </div>
               </div>
-
-              <button class="btn btn-h32 btn-primary" type="button" id="ext-run" ${busy || !melomgReady || (!ingestSummary && !pdfPath) ? "disabled" : ""}>
-                ${busy ? "Extracting..." : "Extract Figures"}
-              </button>
             </div>
-          </section>
-        </div>
+
+            <button class="btn btn-h32 btn-primary" type="button" id="ext-run" ${busy || !melomgReady || !pdfPath ? "disabled" : ""}>
+              ${busy ? "Extracting..." : "Extract Figures"}
+            </button>
+          </div>
+        </section>
 
         <section class="card ext-strip-card">
           <div class="card-head" style="margin-bottom:0;">
@@ -987,39 +905,29 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       <div id="ext-caption-modal-host">${renderCaptionModalHtml()}</div>
     `;
 
-    containerEl.querySelector("#ext-toggle-setup")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      runtimeSetupTouched = true;
-      showRuntimeSetup = !showRuntimeSetup;
-      scanOptsOpen = false;
-      exportOptsOpen = false;
-      containerEl.querySelector("#ext-runtime-menu")?.classList.toggle("hidden", !showRuntimeSetup);
-      containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
-      containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
-      if (showRuntimeSetup) void refreshCacheStatus();
+    hydrateIcons(containerEl);
+
+    containerEl.querySelector("#ext-open-settings")?.addEventListener("click", () => {
+      onOpenMelomgSettings?.();
     });
 
     containerEl.querySelector("#ext-scan-opts-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       scanOptsOpen = !scanOptsOpen;
-      showRuntimeSetup = false;
       exportOptsOpen = false;
       containerEl.querySelector("#ext-scan-opts-menu")?.classList.toggle("hidden", !scanOptsOpen);
-      containerEl.querySelector("#ext-runtime-menu")?.classList.add("hidden");
       containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
     });
 
     containerEl.querySelector("#ext-export-opts-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       exportOptsOpen = !exportOptsOpen;
-      showRuntimeSetup = false;
       scanOptsOpen = false;
       containerEl.querySelector("#ext-export-opts-menu")?.classList.toggle("hidden", !exportOptsOpen);
-      containerEl.querySelector("#ext-runtime-menu")?.classList.add("hidden");
       containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
     });
 
-    for (const menuId of ["#ext-runtime-menu", "#ext-scan-opts-menu", "#ext-export-opts-menu"]) {
+    for (const menuId of ["#ext-scan-opts-menu", "#ext-export-opts-menu"]) {
       containerEl.querySelector(menuId)?.addEventListener("click", (e) => e.stopPropagation());
     }
 
@@ -1036,22 +944,14 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         }
         const listEl = containerEl.querySelector("#ext-figure-checklist");
         if (listEl) {
-          listEl.innerHTML = `<div class="muted">Click Scan PDF to detect figures, or click Extract Figures directly.</div>`;
+          listEl.innerHTML = `<div class="muted">No figures scanned yet — click Scan PDF or Extract Figures directly.</div>`;
         }
         const filterEl = containerEl.querySelector("#ext-fig-filter");
         if (filterEl) filterEl.remove();
         const selectAllBtn = containerEl.querySelector("#ext-select-all")?.parentElement;
         if (selectAllBtn) selectAllBtn.remove();
-        const headTitle = containerEl.querySelector(".form-grid section.card .card-head h3");
-        if (headTitle) headTitle.textContent = "1. Source PDF & Figures (0)";
       }
       syncActionButtons();
-    });
-    containerEl.querySelector("#ext-provider")?.addEventListener("change", (e) => {
-      selectedProvider = e.target.value;
-    });
-    containerEl.querySelector("#ext-include-model")?.addEventListener("change", (e) => {
-      includeModel = e.target.checked;
     });
     containerEl.querySelector("#ext-pdf-dropdown")?.addEventListener("change", (e) => {
       const next = e.target.value;
@@ -1142,54 +1042,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       render();
     });
 
-    containerEl.querySelector("#ext-install-runtime")?.addEventListener("click", async () => {
-      captureFormValues();
-      const provider = selectedProvider;
-      const withModel = includeModel;
-      busy = true;
-      render();
-      try {
-        const nextStatus = await rpc.call("melomg.runtime.install", { provider, includeModel: withModel });
-        const cliAvailable = Boolean(
-          nextStatus &&
-          String(nextStatus.activeInferenceEngine || "").toLowerCase() !== "melomg-cli-missing"
-        );
-        setState({
-          melomgStatus: nextStatus || null,
-          melomgAvailable: cliAvailable,
-          melomgChecked: true
-        }, "melomg-installed");
-        await onRefreshToolchain?.();
-        toast(nextStatus?.isInstalled ? "MELOMG runtime updated." : "MELOMG runtime check finished.", nextStatus?.isInstalled ? "ok" : "warn");
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        busy = false;
-        setProgress("");
-        if (active) render();
-      }
-    });
-
-    containerEl.querySelector("#ext-clear-cache")?.addEventListener("click", async () => {
-      busy = true;
-      render();
-      try {
-        const res = await rpc.call("melomg.cache.clear");
-        clearIngestState();
-        const freed = formatBytes(res?.freedBytes) || "0 B";
-        const docs = Number(res?.removedDocuments || 0);
-        const temps = Number(res?.removedTempDirs || 0);
-        await refreshCacheStatus();
-        toast(`Cleared ${docs} doc(s), ${temps} temp folder(s) (${freed} freed).`, "ok");
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        busy = false;
-        setProgress("");
-        if (active) render();
-      }
-    });
-
     containerEl.querySelector("#ext-browse-pdf")?.addEventListener("click", () => {
       void browseForPdf();
     });
@@ -1211,34 +1063,19 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
       captureFormValues();
       maskMode = e.target.value;
       containerEl.querySelector("#ext-mask-pattern-wrap")?.classList.toggle("hidden", maskMode !== "pattern");
+      const maskStyleEl = containerEl.querySelector("#ext-mask-style");
+      if (maskStyleEl) maskStyleEl.disabled = maskMode === "off";
       syncOptionBadges();
-    });
-
-    for (const cb of containerEl.querySelectorAll("[data-fig-id]")) {
-      cb.addEventListener("change", () => {
-        if (cb.checked) selectedFigureIds.add(cb.dataset.figId);
-        else selectedFigureIds.delete(cb.dataset.figId);
-      });
-    }
-
-    const selectDetailsEl = containerEl.querySelector("#ext-select-figures-details");
-    let ignoreInitialOpenToggle = Boolean(selectDetailsEl?.open);
-    selectDetailsEl?.addEventListener("toggle", async (e) => {
-      if (ignoreInitialOpenToggle && e.currentTarget.open) {
-        ignoreInitialOpenToggle = false;
-        return;
-      }
-      ignoreInitialOpenToggle = false;
-      selectFiguresOpen = Boolean(e.currentTarget.open);
-      if (!selectFiguresOpen || busy) return;
-      await runIngest({ forceRefresh: false });
     });
 
     containerEl.querySelector("#ext-run")?.addEventListener("click", async () => {
       pdfPath = containerEl.querySelector("#ext-pdf-path")?.value.trim() || pdfPath;
+      if (!pdfPath) {
+        toast("Choose a PDF file first.", "warn");
+        return;
+      }
       const confVal = parseFloat(containerEl.querySelector("#ext-conf")?.value);
       if (Number.isFinite(confVal)) confidence = confVal;
-      outputDir = containerEl.querySelector("#ext-out-dir").value.trim();
       format = containerEl.querySelector("#ext-format").value;
       dpi = parseInt(containerEl.querySelector("#ext-dpi").value, 10) || 220;
       includeCaption = containerEl.querySelector("#ext-caption").checked;
@@ -1252,36 +1089,19 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         }
       }
 
-      const ingestMatchesPdf = Boolean(
-        ingestSummary &&
-        normPath(pdfPath) === normPath(scannedPdfPath) &&
-        (scannedConfidence === null || Math.abs(confidence - scannedConfidence) <= 0.001)
-      );
-      if (ingestSummary && !ingestMatchesPdf) {
-        clearIngestState();
-      }
-
-      let selectors = [];
-      if (customSelectors) {
-        selectors = customSelectors.split(",").map((s) => s.trim()).filter(Boolean);
-      } else if (ingestMatchesPdf && selectedFigureIds.size > 0) {
-        const allFigs = Array.isArray(ingestSummary?.figures) ? ingestSummary.figures : [];
-        selectors = allFigs
-          .map((fig, idx) => ({ fig, key: getFigureKey(fig, idx) }))
-          .filter(({ key }) => selectedFigureIds.has(key))
-          .map(({ fig }) => fig.figureId || fig.figureNumber)
-          .filter(Boolean);
-      }
+      const selectors = customSelectors
+        ? customSelectors.split(",").map((s) => s.trim()).filter(Boolean)
+        : ["all"];
 
       const reqId = ++extractReqId;
       busy = true;
       render();
       try {
         const res = await rpc.call("melomg.pdf.extract", {
-          target: ingestMatchesPdf ? (ingestSummary.documentId || pdfPath) : pdfPath,
-          sourcePdfPath: pdfPath || undefined,
-          selectors: selectors.length ? selectors : ["all"],
-          outputDirectory: outputDir || undefined,
+          target: pdfPath,
+          sourcePdfPath: pdfPath,
+          selectors,
+          useTempOutput: true,
           format,
           dpi,
           confidenceThreshold: Number.isFinite(confidence) ? confidence : undefined,
@@ -1317,7 +1137,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
           if (reqId !== extractReqId) return;
           previewUrls = mapped?.files || {};
         }
-        toast(`Extracted ${extracted.length} figure(s).`, "ok");
+        if (extracted.length > 0) {
+          toast(`Extracted ${extracted.length} figure(s).`, "ok");
+        } else {
+          toast("No figures matched the query.", "warn");
+        }
       } catch (err) {
         if (reqId !== extractReqId) return;
         toast(err.message, "error");
@@ -1353,17 +1177,14 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
   };
 
   const closeExtractorDropdowns = () => {
-    showRuntimeSetup = false;
     scanOptsOpen = false;
     exportOptsOpen = false;
-    containerEl.querySelector("#ext-runtime-menu")?.classList.add("hidden");
     containerEl.querySelector("#ext-scan-opts-menu")?.classList.add("hidden");
     containerEl.querySelector("#ext-export-opts-menu")?.classList.add("hidden");
   };
 
   document.addEventListener("click", (e) => {
     if (
-      !e.target.closest("#extRuntimeMenuWrap") &&
       !e.target.closest("#extScanOptsWrap") &&
       !e.target.closest("#extExportOptsWrap")
     ) {
@@ -1377,7 +1198,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
     refreshDefaults: () => void refreshDefaults({ force: true }),
     clearIngestState: () => {
       clearIngestState();
-      cacheStatus = null;
       if (active) render();
     },
     onActivate: () => {
@@ -1402,7 +1222,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain } = 
         syncFocusPanelInPlace();
         return true;
       }
-      const anyOpen = showRuntimeSetup || scanOptsOpen || exportOptsOpen;
+      const anyOpen = scanOptsOpen || exportOptsOpen;
       closeExtractorDropdowns();
       return anyOpen;
     },

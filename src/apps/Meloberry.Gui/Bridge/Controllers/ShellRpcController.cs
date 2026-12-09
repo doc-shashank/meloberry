@@ -26,6 +26,7 @@ public sealed class ShellRpcController(
         "shell.dialog.saveFile",
         "shell.dialog.openFolder",
         "shell.openPath",
+        "shell.file.download",
         "shell.assets.map",
         "shell.host.info",
         "shell.toolchain.status"
@@ -63,6 +64,7 @@ public sealed class ShellRpcController(
                 path = windowBridge.ShowFolderDialog(RpcParams.GetString(parameters, "title"))
             }),
             "shell.openpath" => HandleOpenPath(parameters),
+            "shell.file.download" => HandleDownloadFile(parameters),
             "shell.assets.map" => HandleMapAssets(parameters),
             "shell.host.info" => Result<object?>.Success(new
             {
@@ -71,7 +73,8 @@ public sealed class ShellRpcController(
                 workspaceSpecifiedByCli = !string.IsNullOrWhiteSpace(hostOptions?.InitialWorkspaceDirectory),
                 watchedDirectory = signalWatcher?.WatchedDirectory,
                 borderlessChrome = hostOptions?.BorderlessChrome ?? false,
-                isMaximized = windowBridge.IsMaximized
+                isMaximized = windowBridge.IsMaximized,
+                defaultDownloadsDirectory = ResolveDefaultDownloadsDirectory()
             }),
             _ => new Error("Rpc.MethodNotFound", $"Unsupported shell method '{method}'.", ErrorType.NotFound)
         };
@@ -108,6 +111,61 @@ public sealed class ShellRpcController(
             return new Error("Shell.PathNotFound", $"Path '{path}' does not exist and could not be opened.", ErrorType.NotFound);
 
         return Result<object?>.Success(new { opened = true, path });
+    }
+
+    private static string ResolveDefaultDownloadsDirectory()
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(userProfile))
+            return Path.Combine(userProfile, "Downloads");
+        return Path.Combine(Path.GetTempPath(), "MeloberryDownloads");
+    }
+
+    private static Result<object?> HandleDownloadFile(JsonElement? parameters)
+    {
+        var sourceFilePath = RpcParams.GetString(parameters, "sourceFilePath");
+        if (string.IsNullOrWhiteSpace(sourceFilePath))
+            return RpcParams.MissingParam("sourceFilePath");
+
+        if (!File.Exists(sourceFilePath))
+            return new Error("Shell.FileNotFound", $"Source file '{sourceFilePath}' does not exist.", ErrorType.NotFound);
+
+        var targetDirRaw = RpcParams.GetString(parameters, "targetDirectory");
+        var targetDir = string.IsNullOrWhiteSpace(targetDirRaw)
+            ? ResolveDefaultDownloadsDirectory()
+            : Path.GetFullPath(targetDirRaw.Trim());
+
+        try
+        {
+            Directory.CreateDirectory(targetDir);
+            var desiredName = RpcParams.GetString(parameters, "fileName");
+            if (string.IsNullOrWhiteSpace(desiredName))
+                desiredName = Path.GetFileName(sourceFilePath);
+            desiredName = Path.GetFileName(desiredName.Trim());
+            if (string.IsNullOrWhiteSpace(desiredName))
+                desiredName = "figure.png";
+
+            var stem = Path.GetFileNameWithoutExtension(desiredName);
+            var ext = Path.GetExtension(desiredName);
+            var destPath = Path.Combine(targetDir, desiredName);
+            int suffix = 1;
+            while (File.Exists(destPath))
+            {
+                destPath = Path.Combine(targetDir, $"{stem} ({suffix++}){ext}");
+            }
+
+            File.Copy(sourceFilePath, destPath, overwrite: false);
+            return Result<object?>.Success(new
+            {
+                path = destPath,
+                directory = targetDir,
+                fileName = Path.GetFileName(destPath)
+            });
+        }
+        catch (Exception ex)
+        {
+            return new Error("Shell.DownloadFailed", $"Failed to save file to '{targetDir}': {ex.Message}", ErrorType.Failure);
+        }
     }
 
     private Result<object?> HandleMapAssets(JsonElement? parameters)

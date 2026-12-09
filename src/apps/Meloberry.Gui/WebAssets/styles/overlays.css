@@ -262,6 +262,36 @@
   line-height: 1.45;
   resize: vertical;
 }
+.spec-form-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.spec-form-opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.spec-validation-banner {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+}
+.spec-validation-banner.is-error {
+  border-color: color-mix(in srgb, var(--bad) 50%, var(--border));
+  background: color-mix(in srgb, var(--bad) 10%, var(--surface));
+  color: var(--bad);
+}
+.spec-validation-banner.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  color: var(--ok);
+}
 .melomg-extractor-box {
   display: block;
   border: 1px solid var(--border);

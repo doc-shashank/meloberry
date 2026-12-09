@@ -84,9 +84,6 @@ function Update-MsBuildVersionTags {
     $updated = $raw
     $updated = [regex]::Replace($updated, '<Version>[^<]+</Version>', "<Version>$Version</Version>")
     $updated = [regex]::Replace($updated, '<VersionPrefix>[^<]+</VersionPrefix>', "<VersionPrefix>$Version</VersionPrefix>")
-    $updated = [regex]::Replace($updated, '<AssemblyVersion>[^<]+</AssemblyVersion>', "<AssemblyVersion>$Version.0</AssemblyVersion>")
-    $updated = [regex]::Replace($updated, '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$Version.0</FileVersion>")
-    $updated = [regex]::Replace($updated, '<InformationalVersion>[^<]+</InformationalVersion>', "<InformationalVersion>$Version</InformationalVersion>")
     if ($updated -ne $raw) {
         Set-Content -Path $Path -Value $updated -NoNewline
         return $true

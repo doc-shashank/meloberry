@@ -1,11 +1,13 @@
 import { rpc, toast, esc } from "../rpc.js";
-import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification } from "../state.js";
+import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification, isDraftReadyForFinalize } from "../state.js";
+import { hydrateIcons } from "../icons.js";
 import { renderOrganizeView, renderFinalizeView, openAgentPromptModal } from "./organize-shared.js";
+import { renderToolchainBannerHtml, bindToolchainBannerEvents } from "./toolchain-banner.js";
 import { createSlidingPager } from "../nav-transition.js";
 
 const STAGE_ORDER = ["setup", "organize", "finalize"];
 
-export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged, onRefreshToolchain }) {
+export function createCreateFlowController(containerEl, { onOpenInViewer, onStepperUpdate, onWorkspaceChanged, onSwitchWorkspaceDirectory, onRefreshToolchain }) {
   let stage = "setup";
   let dirInput = "";
   let titleInput = "";
@@ -15,6 +17,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   let presetsLoading = false;
   let buildManually = false;
   let inputsSynced = false;
+  let userEditedSetup = false;
   let busy = false;
   let active = false;
   let renderToken = 0;
@@ -22,12 +25,18 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   let slideDir = null;
   const pager = createSlidingPager(containerEl);
 
+  const normDir = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
+
   const syncInputsFromState = () => {
+    if (appState.lastEditPackagePath) return;
     dirInput = appState.activeWorkspaceDir || "";
     titleInput = appState.draft?.title || "";
     descInput = appState.draft?.description || "";
     inputsSynced = true;
+    userEditedSetup = false;
   };
+
+  const canAccessFinalize = () => isDraftReadyForFinalize(appState.draft);
 
   subscribe((_state, reason) => {
     if (reason === "preset-applied" || reason === "draft-external") {
@@ -42,23 +51,39 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       const page = pager.getActivePage();
       if (page) renderSetup(page);
     }
+
+    if (
+      active &&
+      (reason === "draft-mutated" || reason === "draft-external" || reason === "preset-applied" || reason === "workflow-activated")
+    ) {
+      if (stage === "finalize" && !canAccessFinalize()) {
+        setStage("organize");
+      } else {
+        onStepperUpdate?.(getStepper());
+      }
+    }
   });
 
   const getStepper = () => {
     const activated = Boolean(appState.draft && appState.activeWorkspaceDir);
+    const canFinalize = activated && canAccessFinalize();
     return {
       visible: true,
       activeStepId: stage,
       steps: [
         { id: "setup", label: "Setup", enabled: true },
         { id: "organize", label: "Organize", enabled: activated },
-        { id: "finalize", label: "Finalize", enabled: activated }
+        { id: "finalize", label: "Finalize", enabled: canFinalize }
       ]
     };
   };
 
   const setStage = (nextStage) => {
     if (nextStage === stage) return;
+    if (nextStage === "finalize" && !canAccessFinalize()) {
+      toast("Fill all elements (with at least one Article or Quiz) before finalizing.", "warn");
+      return;
+    }
     const prevIdx = STAGE_ORDER.indexOf(stage);
     const nextIdx = STAGE_ORDER.indexOf(nextStage);
     slideDir = prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx
@@ -104,8 +129,8 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   };
 
   const buildPresetOptionsHtml = () => `
-    <option value="" ${!selectedPresetId ? "selected" : ""}>Blank / Custom (let agent design structure)</option>
-    ${(presetsCache || []).map((p) => `<option value="${esc(p.id)}" ${selectedPresetId === p.id ? "selected" : ""}>${esc(p.name)}${p.isBuiltIn ? "" : " (Custom)"} — ${esc(p.description || "")}</option>`).join("")}
+    <option value="" ${!selectedPresetId ? "selected" : ""}>Blank / Custom</option>
+    ${(presetsCache || []).map((p) => `<option value="${esc(p.id)}" ${selectedPresetId === p.id ? "selected" : ""} title="${esc(p.description || "")}">${esc(p.name)}${p.isBuiltIn ? "" : " (Custom)"}</option>`).join("")}
   `;
 
   const ensurePresetsLoaded = (host) => {
@@ -138,25 +163,10 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
     const cliReady = !tc.checked || tc.cliInstalled;
     const effectiveManual = !cliReady || buildManually;
 
-    let toolchainBanner = "";
-    if (tc.checked && !tc.cliInstalled) {
-      toolchainBanner = `
-        <div class="outdated-bar incompatible-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
-          <span><strong>Meloberry CLI (mby) not detected.</strong> Agentic Pipeline is disabled and Manual Studio mode is locked (no <code>AGENTS.md</code> will be written).</span>
-          <button class="btn btn-xs btn-ghost" type="button" id="setup-recheck-tc">Re-check</button>
-        </div>`;
-    } else if (tc.checked && tc.cliInstalled && !tc.melomgInstalled && !effectiveManual) {
-      toolchainBanner = `
-        <div class="outdated-bar mt-8" style="border-radius:8px;">
-          <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
-        </div>`;
-    } else if (tc.checked && tc.cliInstalled && tc.melomgInstalled && !tc.melomgRuntimeReady && !effectiveManual) {
-      toolchainBanner = `
-        <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
-          <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
-          <button class="btn btn-xs btn-primary" type="button" id="setup-download-runtime">Download Runtime</button>
-        </div>`;
-    }
+    const toolchainBanner = renderToolchainBannerHtml(tc, {
+      effectiveManual,
+      idPrefix: "setup"
+    });
 
     host.innerHTML = `
       <div class="setup-grid">
@@ -171,24 +181,27 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
           </div>
           <div class="row gap-8">
             <input class="input" style="flex:1 1 auto" type="text" id="setup-dir" value="${esc(dirInput)}" placeholder="Choose a project directory..." />
-            <button class="btn btn-h30 btn-ghost" type="button" id="setup-browse">Browse Folder</button>
+            <button class="btn btn-h30 btn-ghost" type="button" id="setup-browse">
+              <span class="icon-slot" data-icon="ui/folder-open"></span>
+              <span>Browse</span>
+            </button>
           </div>
           <div class="form-grid mt-8">
             <label class="field">
-              <span>Project Title (optional)</span>
+              <span>Session Name (optional)</span>
               <input class="input" type="text" id="setup-title" value="${esc(titleInput)}" placeholder="e.g. Cardiac Physiology" />
             </label>
-            <label class="field">
-              <span>Description (optional)</span>
-              <input class="input" type="text" id="setup-desc" value="${esc(descInput)}" placeholder="Short study overview" />
-            </label>
-          </div>
-          <div class="mt-8">
             <label class="field">
               <span>Starter Preset (optional)</span>
               <select class="input" id="setup-preset">
                 ${buildPresetOptionsHtml()}
               </select>
+            </label>
+          </div>
+          <div class="mt-8">
+            <label class="field">
+              <span>Description (optional)</span>
+              <textarea class="textarea" id="setup-desc" rows="3" placeholder="Short study overview">${esc(descInput)}</textarea>
             </label>
           </div>
 
@@ -199,52 +212,52 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               <input type="checkbox" id="setup-build-manually" ${effectiveManual ? "checked" : ""} ${!cliReady ? "disabled" : ""} />
               Build manually (skip AGENTS.md)
             </label>
-            <button class="btn btn-h32 btn-primary" type="button" id="setup-activate" ${busy ? "disabled" : ""}>
-              ${busy ? "Activating..." : "Activate Project"}
-            </button>
+            <div class="row gap-8">
+              ${appState.draft && !appState.lastEditPackagePath && dirInput && normDir(dirInput) === normDir(appState.activeWorkspaceDir) ? `
+                <button class="btn btn-h32 btn-ghost" type="button" id="setup-continue-org" ${busy ? "disabled" : ""}>
+                  Continue to Organize &rarr;
+                </button>
+              ` : ""}
+              <button class="btn btn-h32 btn-primary" type="button" id="setup-activate" ${busy ? "disabled" : ""}>
+                ${busy ? "Activating..." : "Activate Project"}
+              </button>
+            </div>
           </div>
         </section>
       </div>
     `;
 
+    hydrateIcons(host);
+
+    host.querySelector("#setup-continue-org")?.addEventListener("click", () => {
+      setStage("organize");
+    });
     host.querySelector("#setup-dir")?.addEventListener("input", (e) => {
       dirInput = e.target.value;
+      userEditedSetup = true;
     });
     host.querySelector("#setup-title")?.addEventListener("input", (e) => {
       titleInput = e.target.value;
+      userEditedSetup = true;
     });
     host.querySelector("#setup-desc")?.addEventListener("input", (e) => {
       descInput = e.target.value;
+      userEditedSetup = true;
     });
     host.querySelector("#setup-preset")?.addEventListener("change", (e) => {
       selectedPresetId = e.target.value;
+      userEditedSetup = true;
     });
     host.querySelector("#setup-build-manually")?.addEventListener("change", (e) => {
       buildManually = e.target.checked;
       renderSetup(host);
     });
-    host.querySelector("#setup-recheck-tc")?.addEventListener("click", async () => {
-      const token = renderToken;
-      await onRefreshToolchain?.();
-      if (!active || token !== renderToken || stage !== "setup") return;
-      renderSetup(host);
-    });
-    host.querySelector("#setup-download-runtime")?.addEventListener("click", async (e) => {
-      const token = renderToken;
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Downloading...";
-      try {
-        await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
-        await onRefreshToolchain?.();
-        toast("MELOMG ONNX runtime downloaded.", "ok");
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        if (active && token === renderToken && stage === "setup") {
-          renderSetup(host);
-        }
-      }
+    const currentToken = renderToken;
+    bindToolchainBannerEvents(host, {
+      idPrefix: "setup",
+      onRefreshToolchain,
+      isStillCurrent: () => active && currentToken === renderToken && stage === "setup",
+      onRerender: () => renderSetup(host)
     });
 
     host.querySelector("#setup-browse")?.addEventListener("click", async () => {
@@ -255,37 +268,15 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         if (res?.path) {
           const norm = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
           const changed = norm(res.path) !== norm(appState.activeWorkspaceDir);
-          if (changed) {
-            const dirRes = await rpc.call("workspace.directory.set", { directory: res.path });
+          if (changed && onSwitchWorkspaceDirectory) {
+            const switched = await onSwitchWorkspaceDirectory(res.path);
             if (!active || token !== renderToken || stage !== "setup") return;
-            const nextDir = dirRes?.directory || res.path;
-            dirInput = nextDir;
-            recordRecentWorkspace(nextDir);
-
-            let nextDraft = null;
-            try {
-              const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
-              nextDraft = draftRes?.draft || null;
-            } catch {
-              nextDraft = null;
-            }
-            if (!active || token !== renderToken || stage !== "setup") return;
-
-            titleInput = nextDraft?.title || "";
-            descInput = nextDraft?.description || "";
+            dirInput = switched?.directory || res.path;
+            titleInput = switched?.draft?.title || "";
+            descInput = switched?.draft?.description || "";
             selectedPresetId = "";
             inputsSynced = true;
-            setState({
-              activeWorkspaceDir: nextDir,
-              watchedDirectory: dirRes?.watchedDirectory || "",
-              liveSyncActive: Boolean(dirRes?.liveSyncActive),
-              draft: nextDraft,
-              activation: null,
-              lastEditPackagePath: "",
-              pendingExternalDraft: null,
-              lastPulseIds: new Map()
-            }, "dir-picked");
-            onWorkspaceChanged?.();
+            userEditedSetup = false;
             if (active && token === renderToken) render();
           } else {
             dirInput = res.path;
@@ -329,6 +320,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         descInput = res.draft?.description || "";
         selectedPresetId = "";
         inputsSynced = true;
+        userEditedSetup = false;
         recordRecentWorkspace(res.workspacePath);
         setState({
           activeWorkspaceDir: res.workspacePath,
@@ -378,6 +370,9 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
       cleanupStage = null;
     },
     onWorkspaceSwitched: (isActive = true) => {
+      // Avoid clobbering Create New setup inputs when Edit Existing opens a .mbypkg or when user already started typing before boot completes.
+      if (appState.lastEditPackagePath) return;
+      if (isActive && stage === "setup" && userEditedSetup) return;
       syncInputsFromState();
       if (!appState.draft && stage !== "setup") {
         stage = "setup";

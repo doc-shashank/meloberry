@@ -69,43 +69,64 @@
       <div id="topChromeOverlay" class="top-chrome-overlay pulled-up">
         <div id="workspaceStrip" class="workspace-strip">
           <div class="ws-strip-left">
-            <span class="ws-dot" id="wsStatusDot"></span>
             <div class="menu-wrap" id="wsMenuWrap">
-              <button type="button" id="activeWsBtn" class="ws-strip-label-btn" title="Active project workspace">
-                <span id="workspace-path-label" class="ws-strip-label">No Active Workspace</span>
-                <span class="ws-tree-caret" aria-hidden="true">&#9662;</span>
+              <button type="button" id="btnWorkspaceMenu" class="tb-btn icon-only-btn ws-menu-btn" title="Workspace, AGENTS.md &amp; Live Sync" aria-label="Workspace Menu" aria-expanded="false">
+                <span class="icon-slot" data-icon="ui/workspace-menu"></span>
+                <span class="ws-dot" id="wsStatusDot" aria-hidden="true"></span>
               </button>
-              <div id="wsRecentMenu" class="dropdown-menu dropdown-menu-left hidden"></div>
-            </div>
 
-            <div class="menu-wrap hidden" id="agentsPillWrap">
-              <button id="agentsReadyPill" class="pill pill-ok agents-pill-btn" type="button" title="AGENTS.md status &amp; quick actions">
-                <span>AGENTS.md Ready</span>
-                <span>&#9662;</span>
-              </button>
-              <div id="agentsPillMenu" class="dropdown-menu dropdown-menu-left hidden">
-                <div id="agentsMenuMetrics" class="agents-menu-metrics">Ready in workspace</div>
-                <button id="btnMenuInspectAgents" class="dropdown-item" type="button">
-                  <span>Inspect AGENTS.md</span>
-                  <small>Preview exported workspace contract</small>
+              <div id="wsUnifiedMenu" class="dropdown-menu dropdown-menu-left ws-unified-menu hidden">
+                <div class="ws-menu-section-head">
+                  <span class="dropdown-heading">Active Workspace</span>
+                  <span id="wsMenuStatusBadge" class="pill">None</span>
+                </div>
+                <div class="ws-menu-current">
+                  <strong id="workspace-path-label" class="ws-menu-current-name">No Active Workspace</strong>
+                  <small id="wsMenuCurrentPath" class="ws-menu-current-path hidden"></small>
+                </div>
+                <button id="btnMenuRecentWorkspaces" class="dropdown-item dropdown-item-row" type="button" aria-expanded="false">
+                  <span>Recent...</span>
+                  <span class="icon-slot" data-icon="ui/chevron-right" aria-hidden="true"></span>
                 </button>
-                <button id="btnMenuOpenAgentsFolder" class="dropdown-item" type="button">
+
+                <div class="menu-divider"></div>
+
+                <div class="ws-menu-section-head">
+                  <span class="dropdown-heading">AGENTS.md</span>
+                  <span id="wsAgentsBadge" class="pill">Unavailable</span>
+                </div>
+                <button id="btnMenuInspectAgents" class="dropdown-item" type="button" disabled>
+                  <span>Inspect AGENTS.md</span>
+                  <small id="agentsMenuMetrics">Activate an agentic workspace first</small>
+                </button>
+                <button id="btnMenuOpenAgentsFolder" class="dropdown-item" type="button" disabled>
                   <span>Open Folder</span>
                   <small>Open directory containing AGENTS.md</small>
                 </button>
-              </div>
-            </div>
 
-            <div class="menu-wrap" id="agentActivityWrap">
-              <button id="liveAgentActivityPill" class="live-agent-pill idle" type="button" title="Live cross-process sync &amp; activity">
-                <span class="live-agent-dot" id="live-sync-dot" aria-hidden="true"></span>
-                <span id="live-sync-text">Live Sync Off</span>
-              </button>
+                <div class="menu-divider"></div>
+
+                <div class="ws-menu-section-head">
+                  <span class="dropdown-heading">Live Sync</span>
+                  <span id="wsLiveSyncBadge" class="pill">Off</span>
+                </div>
+                <button id="btnMenuLiveSync" class="dropdown-item dropdown-item-row" type="button" disabled>
+                  <span class="ws-live-sync-item-left">
+                    <span class="live-agent-dot" id="live-sync-dot" aria-hidden="true"></span>
+                    <span id="live-sync-text">Live Sync Activity</span>
+                  </span>
+                  <span id="wsLiveSyncCount" class="pill hidden">0</span>
+                </button>
+              </div>
+
+              <div id="wsRecentSubmenu" class="dropdown-menu ws-recent-submenu hidden" role="menu" aria-label="Recent workspaces"></div>
+
               <div id="agentActivityPopover" class="agent-activity-popover hidden">
                 <div class="notif-head">
                   <strong>Live Sync &amp; Activity</strong>
                   <div class="row gap-6">
                     <button id="btnAgentActivityClear" class="btn btn-xs btn-ghost" type="button">Clear</button>
+                    <button id="btnAgentActivityClose" class="btn btn-xs btn-ghost" type="button" aria-label="Close">&times;</button>
                   </div>
                 </div>
                 <div id="agentActivityList" class="agent-activity-list">
@@ -115,7 +136,11 @@
             </div>
           </div>
 
-          <div class="row gap-8"></div>
+          <div id="wsStripCenter" class="ws-strip-center">
+            <span id="wsStripCanvasTitle" class="ws-strip-canvas-title" aria-hidden="true">Decide the organization</span>
+          </div>
+
+          <div id="wsStripRight" class="ws-strip-right"></div>
         </div>
       </div>
 
@@ -167,10 +192,14 @@
             <button class="seg-btn active" type="button" data-spec-content-mode="rawText">Write Content</button>
             <button class="seg-btn" type="button" data-spec-content-mode="markdownFile">Link .md File</button>
             <button class="seg-btn" type="button" data-spec-content-mode="imageFile">Image Attach</button>
-            <button class="seg-btn" type="button" data-spec-content-mode="none">Empty</button>
           </div>
-          <span id="specContentModeStatus" class="muted"></span>
+          <div class="segmented segmented-inline hidden" id="specEditorViewTabs" role="group" aria-label="Editor view">
+            <button class="seg-btn active" type="button" data-spec-editor-view="form">Form</button>
+            <button class="seg-btn" type="button" data-spec-editor-view="source">Source</button>
+          </div>
         </div>
+
+        <div id="specContentValidationBanner" class="spec-validation-banner hidden"></div>
 
         <pre id="specContentSyntaxHint" class="spec-content-syntax-hint hidden"></pre>
 
@@ -189,6 +218,8 @@
             <div class="muted" id="specImageDirectPreviewPath" style="font-family:var(--font-mono);font-size:11.5px;word-break:break-all;"></div>
           </div>
         </div>
+
+        <div id="specContentFormPane" class="spec-form-pane hidden"></div>
 
         <div id="specContentRawPane">
           <textarea id="specContentRawInput" class="textarea spec-content-raw-input" rows="8" placeholder="Write content here or click + Starter for a ready-to-edit template..."></textarea>
