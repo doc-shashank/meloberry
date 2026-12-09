@@ -32,4 +32,40 @@
     <EmbeddedResource Include="WebApp\RuntimeAssets\questions\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.questions.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <Target Name="MinifyWebAssets"
+          BeforeTargets="AssignTargetPaths"
+          Condition="'$(Configuration)' == 'Release' and '$(MinifyWebAssets)' == 'true'">
+    <PropertyGroup>
+      <_FrontendToolsDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\tools\frontend'))</_FrontendToolsDir>
+      <_WebMinOutDir>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)web-min'))</_WebMinOutDir>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_FrontendToolsDir)\node_modules\esbuild\package.json')"
+           Text="MinifyWebAssets=true requires frontend tooling dependencies. Run 'npm ci' inside tools/frontend/ first." />
+
+    <Exec Command="node &quot;$(_FrontendToolsDir)\build-assets.mjs&quot; --out &quot;$(_WebMinOutDir)&quot;"
+          WorkingDirectory="$(_FrontendToolsDir)" />
+
+    <ItemGroup>
+      <EmbeddedResource Remove="Layouts\Assets\LayoutEditor\editor.css" />
+      <EmbeddedResource Remove="Layouts\Assets\LayoutEditor\editor.js" />
+      <EmbeddedResource Remove="WebApp\RuntimeAssets\core\*" />
+      <EmbeddedResource Remove="WebApp\RuntimeAssets\auxiliary\*" />
+      <EmbeddedResource Remove="WebApp\RuntimeAssets\blocks\*" />
+      <EmbeddedResource Remove="WebApp\RuntimeAssets\questions\*" />
+
+      <_MinCoreAssets Include="$(_WebMinOutDir)\RuntimeAssets\core\*" />
+      <_MinAuxAssets Include="$(_WebMinOutDir)\RuntimeAssets\auxiliary\*" />
+      <_MinBlockAssets Include="$(_WebMinOutDir)\RuntimeAssets\blocks\*" />
+      <_MinQuestionAssets Include="$(_WebMinOutDir)\RuntimeAssets\questions\*" />
+
+      <EmbeddedResource Include="$(_WebMinOutDir)\LayoutEditor\editor.css" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.css" />
+      <EmbeddedResource Include="$(_WebMinOutDir)\LayoutEditor\editor.js" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.js" />
+      <EmbeddedResource Include="@(_MinCoreAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.core.%(_MinCoreAssets.Filename)%(_MinCoreAssets.Extension)" />
+      <EmbeddedResource Include="@(_MinAuxAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.auxiliary.%(_MinAuxAssets.Filename)%(_MinAuxAssets.Extension)" />
+      <EmbeddedResource Include="@(_MinBlockAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.blocks.%(_MinBlockAssets.Filename)%(_MinBlockAssets.Extension)" />
+      <EmbeddedResource Include="@(_MinQuestionAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.questions.%(_MinQuestionAssets.Filename)%(_MinQuestionAssets.Extension)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

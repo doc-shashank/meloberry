@@ -4,6 +4,7 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Match;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Match;
 
@@ -127,5 +128,68 @@ public sealed class MatchSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, mt?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "pairs", "distractors", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<MatchPayload>(pq.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Existing match question has corrupted payload JSON.", ErrorType.Validation));
+
+        var title = current.Title;
+        var pairs = current.Pairs ?? [];
+        var distractors = current.Distractors ?? [];
+        var explanation = current.Explanation;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) title = tVal;
+        else if (tErr is not null) return Task.FromResult<Result>(tErr);
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return Task.FromResult<Result>(expErr);
+        if (SpecPatchHelpers.TryGetProp(patch, "pairs", out var pairsN))
+        {
+            if (pairsN is not JsonArray pArr || pArr.Count < 2)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'pairs' must be an array of at least 2 {left, right} items.", ErrorType.Validation, Path: "pairs"));
+            var parsedPairs = new List<MatchPair>(pArr.Count);
+            var seenLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenRight = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < pArr.Count; i++)
+            {
+                if (pArr[i] is not JsonObject po ||
+                    !SpecPatchHelpers.TryReadRequiredString(po, "left", out var leftStr, out _, trim: true) ||
+                    !SpecPatchHelpers.TryReadRequiredString(po, "right", out var rightStr, out _, trim: true))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Match pair at index {i} must specify non-empty 'left' and 'right' strings.", ErrorType.Validation, Path: "pairs"));
+                if (!seenLeft.Add(leftStr))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Duplicate match left term '{leftStr}' at index {i}.", ErrorType.Validation, Path: "pairs"));
+                if (!seenRight.Add(rightStr))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Duplicate match right term '{rightStr}' at index {i}.", ErrorType.Validation, Path: "pairs"));
+                parsedPairs.Add(new MatchPair(i, leftStr, rightStr));
+            }
+            pairs = parsedPairs;
+        }
+        if (SpecPatchHelpers.TryReadStringArray(patch, "distractors", allowNull: true, allowEmpty: true, out var parsedDist, out var distErr))
+        {
+            var rightSet = pairs.Select(p => p.Right).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var seenDist = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var cleaned = new List<string>();
+            foreach (var d in (parsedDist ?? []).Where(s => !string.IsNullOrEmpty(s)))
+            {
+                if (rightSet.Contains(d))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Match distractor '{d}' collides with an existing right term.", ErrorType.Validation, Path: "distractors"));
+                if (!seenDist.Add(d))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Duplicate match distractor '{d}'.", ErrorType.Validation, Path: "distractors"));
+                cleaned.Add(d);
+            }
+            distractors = cleaned;
+        }
+        else if (distErr is not null) return Task.FromResult<Result>(distErr);
+
+        return Task.FromResult(pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new MatchPayload(title, pairs, distractors, explanation))));
     }
 }

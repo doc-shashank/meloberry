@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Numeric;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Numeric;
 
@@ -111,5 +113,88 @@ public sealed class NumericSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, nm?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "text", "prompt", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "imagePath", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
+    {
+        var trimmed = rawValue.Trim();
+        if (topKeyLower == "answer" && !string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase))
+        {
+            parsedValue = double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double dVal)
+                ? JsonValue.Create(dVal)
+                : JsonValue.Create(rawValue);
+            return true;
+        }
+        parsedValue = null;
+        return false;
+    }
+
+    public async Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<NumericPayload>(pq.PayloadJson, out var current) || current is null)
+            return new Error("Patch.InvalidValue", "Existing numeric question has corrupted payload JSON.", ErrorType.Validation);
+
+        var prompt = current.Prompt;
+        var answer = current.Answer;
+        var tolerance = current.Tolerance;
+        var tolMode = current.ToleranceMode;
+        var unit = current.Unit;
+        var placeholder = current.Placeholder;
+        var explanation = current.Explanation;
+        var imagePath = current.ImagePath;
+
+        if (SpecPatchHelpers.TryGetProp(patch, "prompt", out var prN) || SpecPatchHelpers.TryGetProp(patch, "text", out prN))
+        {
+            if (prN is null || prN.GetValueKind() != System.Text.Json.JsonValueKind.String || string.IsNullOrWhiteSpace(prN.GetValue<string>()))
+                return new Error("Patch.InvalidValue", "'prompt'/'text' must be a non-empty string.", ErrorType.Validation, Path: "prompt");
+            prompt = prN.GetValue<string>().Trim();
+        }
+        if (SpecPatchHelpers.TryReadDouble(patch, "answer", out var ansVal, out var ansErr)) answer = ansVal;
+        else if (ansErr is not null) return ansErr;
+        if (SpecPatchHelpers.TryGetProp(patch, "tolerance", out var tolN))
+        {
+            if (tolN is JsonValue tv && tv.GetValueKind() == System.Text.Json.JsonValueKind.Number && tv.TryGetValue<double>(out double dblTol) && double.IsFinite(dblTol) && dblTol >= 0)
+            {
+                tolerance = dblTol;
+            }
+            else if (tolN is JsonValue sv && sv.GetValueKind() == System.Text.Json.JsonValueKind.String &&
+                     Phase3PayloadRules.TryParseToleranceSpec(sv.GetValue<string>(), tolMode, out double parsedTol, out string parsedMode))
+            {
+                tolerance = parsedTol;
+                tolMode = parsedMode;
+            }
+            else
+            {
+                return new Error("Patch.InvalidValue", "'tolerance' must be a non-negative number or percentage like '5%'.", ErrorType.Validation, Path: "tolerance");
+            }
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "toleranceMode", out var tmN))
+        {
+            if (tmN is null || tmN.GetValueKind() != System.Text.Json.JsonValueKind.String || !Phase3PayloadRules.IsValidToleranceMode(tmN.GetValue<string>()))
+                return new Error("Patch.InvalidValue", "'toleranceMode' must be 'absolute' or 'percent'.", ErrorType.Validation, Path: "toleranceMode");
+            tolMode = Phase3PayloadRules.NormalizeToleranceMode(tmN.GetValue<string>());
+        }
+        if (SpecPatchHelpers.TryReadNullableString(patch, "unit", out var uVal, out var uErr)) unit = uVal;
+        else if (uErr is not null) return uErr;
+        if (SpecPatchHelpers.TryReadNullableString(patch, "placeholder", out var phVal, out var phErr)) placeholder = phVal;
+        else if (phErr is not null) return phErr;
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return expErr;
+        if (SpecPatchHelpers.TryGetProp(patch, "imagePath", out var imgN))
+        {
+            var imgRes = await context.CopyPatchedImageAsync(imgN, "imagePath", allowNull: true, "'imagePath' must be a string or null.", ct, treatWhitespaceAsNull: false);
+            if (!imgRes.IsSuccess) return imgRes.Error!;
+            imagePath = imgRes.Value;
+        }
+
+        return pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new NumericPayload(prompt, answer, tolerance, tolMode, unit, placeholder, explanation, imagePath)));
     }
 }

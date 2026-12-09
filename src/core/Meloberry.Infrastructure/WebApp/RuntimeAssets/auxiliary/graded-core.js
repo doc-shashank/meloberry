@@ -1,5 +1,5 @@
 (function (MBY) {
-/*__EDITOR_GRADED_FEEDBACK_JS__*/
+/*!__EDITOR_GRADED_FEEDBACK_JS__*/
   function createRetryBtn(onRetry, visible, label = 'Retry', compact = false) {
     const btn = mk('button', 'mby-retry-btn' + (compact ? ' is-compact' : '') + (visible ? '' : ' hidden'), label);
     btn.type = 'button';

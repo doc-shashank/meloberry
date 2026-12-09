@@ -1,9 +1,11 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Mechanism;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Mechanism;
 
@@ -140,5 +142,71 @@ public sealed class MechanismSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, mech?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "title", "steps", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Existing mechanism question has corrupted payload JSON.", ErrorType.Validation));
+
+        var title = current.Title;
+        var steps = current.Steps ?? [];
+        var explanation = current.Explanation;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) title = tVal;
+        else if (tErr is not null) return Task.FromResult<Result>(tErr);
+        if (SpecPatchHelpers.TryGetProp(patch, "steps", out var stepsNode))
+        {
+            if (stepsNode is not JsonArray stepsArr || stepsArr.Count < 2)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'steps' must be an array with at least 2 step objects.", ErrorType.Validation, Path: "steps"));
+
+            var allowedStepKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "stepId", "orderGroup", "text", "isDistractor" };
+            var parsedSteps = new List<MechanismStep>(stepsArr.Count);
+            for (int sIdx = 0; sIdx < stepsArr.Count; sIdx++)
+            {
+                if (stepsArr[sIdx] is not JsonObject sObj)
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Step at index {sIdx} must be a JSON object.", ErrorType.Validation, Path: "steps"));
+                foreach (var kv in sObj)
+                {
+                    if (!allowedStepKeys.Contains(kv.Key))
+                        return Task.FromResult<Result>(new Error("Patch.UnknownField", $"Unknown field '{kv.Key}' on mechanism step.", ErrorType.Validation, Path: "steps"));
+                }
+
+                var rawText = SpecPatchHelpers.TryGetProp(sObj, "text", out var tNode) && tNode?.GetValueKind() == JsonValueKind.String
+                    ? tNode.GetValue<string>().Trim()
+                    : string.Empty;
+                if (string.IsNullOrEmpty(rawText))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Mechanism step at index {sIdx} requires non-empty 'text'.", ErrorType.Validation, Path: "steps"));
+
+                bool isDistractor = false;
+                if (SpecPatchHelpers.TryReadBool(sObj, "isDistractor", out var dVal, out var dErr)) isDistractor = dVal;
+                else if (dErr is not null) return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'isDistractor' must be a boolean.", ErrorType.Validation, Path: "steps"));
+
+                int orderGroup = 0;
+                if (!isDistractor)
+                {
+                    if (!SpecPatchHelpers.TryGetProp(sObj, "orderGroup", out var ogNode) || ogNode is not JsonValue ov || !ov.TryGetValue<int>(out orderGroup) || orderGroup < 1)
+                        return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Ordered mechanism step at index {sIdx} requires integer 'orderGroup' >= 1.", ErrorType.Validation, Path: "steps"));
+                }
+
+                parsedSteps.Add(new MechanismStep(sIdx + 1, isDistractor ? 0 : orderGroup, rawText, isDistractor));
+            }
+
+            if (parsedSteps.Count(s => !s.IsDistractor) < 2)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Mechanism question requires at least 2 non-distractor ordered steps.", ErrorType.Validation, Path: "steps"));
+            steps = parsedSteps;
+        }
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return Task.FromResult<Result>(expErr);
+
+        return Task.FromResult(pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new MechanismPayload(title, steps, explanation))));
     }
 }

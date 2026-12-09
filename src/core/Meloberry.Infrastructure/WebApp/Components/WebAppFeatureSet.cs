@@ -1,4 +1,5 @@
 using Meloberry.Infrastructure.WebApp;
+using Meloberry.Infrastructure.WebApp.Specs;
 
 namespace Meloberry.Infrastructure.WebApp.Components;
 
@@ -85,11 +86,7 @@ internal sealed record WebAppFeatureSet(
         IReadOnlyDictionary<string, SlidingWebAppGenerator.LinkCardRenderModel>? linkCards,
         IReadOnlyDictionary<string, SlidingWebAppGenerator.SessionPreviewSidecarModel>? externalPreviews)
     {
-        bool hasArticle = false, hasCallout = false, hasTable = false, hasDiag = false, hasReveal = false;
-        bool hasQuizBundle = false, hasMcq = false, hasFlashcard = false, hasFillBlank = false;
-        bool hasAr = false, hasSpot = false, hasDiff = false, hasMech = false, hasRelabel = false;
-        bool hasClassify = false, hasMatch = false, hasNumeric = false, hasCase = false;
-        bool hasImages = false, hasMath = false;
+        bool hasArticle = false, hasQuizBundle = false, hasMath = false;
         bool hasLinks = (linkCards is { Count: > 0 }) || (externalPreviews is { Count: > 0 });
         var katexFonts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -117,192 +114,54 @@ internal sealed record WebAppFeatureSet(
             }
         }
 
+        WebAppFeatureAccumulator acc = null!;
+
+        void VisitSlide(SlidingWebAppGenerator.SlideRenderModel s)
+        {
+            if (string.Equals(s.Kind, "article", StringComparison.OrdinalIgnoreCase))
+            {
+                hasArticle = true;
+                foreach (var b in s.ArticleBlocks ?? [])
+                {
+                    InspectHtml(b.TextHtml);
+                    InspectHtml(b.CaptionHtml);
+                    InspectHtml(b.TitleHtml);
+                    if (!string.IsNullOrWhiteSpace(b.ImagePath)) acc.HasImages = true;
+
+                    if (WebSpecRendererRegistry.Default.TryGetByKind(b.Kind, out var blockRenderer))
+                        blockRenderer.ContributeBlockFeatures(b, acc);
+                }
+                return;
+            }
+
+            if (string.Equals(s.Kind, "quiz", StringComparison.OrdinalIgnoreCase))
+            {
+                hasQuizBundle = true;
+                foreach (var q in s.Questions ?? []) VisitSlide(q);
+                return;
+            }
+
+            if (WebSpecRendererRegistry.Default.TryGetByKind(s.Kind, out var qRenderer))
+                qRenderer.ContributeQuestionFeatures(s, acc);
+        }
+
+        acc = new WebAppFeatureAccumulator(InspectHtml, VisitSlide);
+
         if (linkCards is not null)
         {
             foreach (var lc in linkCards.Values)
             {
-                if (!string.IsNullOrWhiteSpace(lc.ImagePath)) hasImages = true;
+                if (!string.IsNullOrWhiteSpace(lc.ImagePath)) acc.HasImages = true;
                 InspectHtml(lc.TextHtml);
-            }
-        }
-
-        void VisitSlide(SlidingWebAppGenerator.SlideRenderModel s)
-        {
-            switch (s.Kind)
-            {
-                case "article":
-                    hasArticle = true;
-                    foreach (var b in s.ArticleBlocks ?? [])
-                    {
-                        InspectHtml(b.TextHtml);
-                        InspectHtml(b.CaptionHtml);
-                        InspectHtml(b.TitleHtml);
-                        if (!string.IsNullOrWhiteSpace(b.ImagePath)) hasImages = true;
-
-                        switch (b.Kind)
-                        {
-                            case "callout": hasCallout = true; break;
-                            case "table":
-                                hasTable = true;
-                                if (b.Table is not null)
-                                {
-                                    InspectHtml(b.Table.TitleHtml);
-                                    InspectHtml(b.Table.CaptionHtml);
-                                    InspectHtml(b.Table.FootnoteHtml);
-                                    foreach (var h in b.Table.HeadersHtml) InspectHtml(h);
-                                    foreach (var r in b.Table.RowsHtml) foreach (var c in r) InspectHtml(c);
-                                }
-                                break;
-                            case "diagram-explore":
-                                hasDiag = true;
-                                hasImages = true;
-                                if (b.DiagramExplore is not null)
-                                {
-                                    InspectHtml(b.DiagramExplore.TitleHtml);
-                                    InspectHtml(b.DiagramExplore.CaptionHtml);
-                                    foreach (var hs in b.DiagramExplore.Hotspots) InspectHtml(hs.NoteHtml);
-                                }
-                                break;
-                            case "reveal":
-                                hasReveal = true;
-                                if (b.Reveal is not null)
-                                {
-                                    InspectHtml(b.Reveal.TitleHtml);
-                                    foreach (var st in b.Reveal.Steps) { InspectHtml(st.HeadingHtml); InspectHtml(st.BodyHtml); }
-                                }
-                                break;
-                        }
-                    }
-                    break;
-                case "quiz":
-                    hasQuizBundle = true;
-                    foreach (var q in s.Questions ?? []) VisitSlide(q);
-                    break;
-                case "mcq":
-                    hasMcq = true;
-                    if (s.Mcq is not null)
-                    {
-                        if (!string.IsNullOrWhiteSpace(s.Mcq.ImagePath) || s.Mcq.Options.Any(o => !string.IsNullOrWhiteSpace(o.ImagePath)))
-                            hasImages = true;
-                        InspectHtml(s.Mcq.PromptHtml);
-                        InspectHtml(s.Mcq.ExplanationHtml);
-                        foreach (var o in s.Mcq.Options) InspectHtml(o.TextHtml);
-                    }
-                    break;
-                case "flashcard":
-                    hasFlashcard = true;
-                    if (s.Flashcard is not null)
-                    {
-                        if (!string.IsNullOrWhiteSpace(s.Flashcard.Front.ImagePath) || !string.IsNullOrWhiteSpace(s.Flashcard.Back.ImagePath))
-                            hasImages = true;
-                        InspectHtml(s.Flashcard.Front.TextHtml);
-                        InspectHtml(s.Flashcard.Back.TextHtml);
-                    }
-                    break;
-                case "fill-blank":
-                    hasFillBlank = true;
-                    if (s.FillBlank is not null)
-                    {
-                        InspectHtml(s.FillBlank.PromptHtml);
-                        InspectHtml(s.FillBlank.ExplanationHtml);
-                        foreach (var b in s.FillBlank.Blanks) InspectHtml(b.PrimaryAnswerHtml);
-                    }
-                    break;
-                case "assertion-reason":
-                    hasAr = true;
-                    InspectHtml(s.AssertionReason?.AssertionHtml);
-                    InspectHtml(s.AssertionReason?.ReasonHtml);
-                    InspectHtml(s.AssertionReason?.ExplanationHtml);
-                    break;
-                case "spot-error":
-                    hasSpot = true;
-                    if (s.SpotError is not null)
-                    {
-                        if (!string.IsNullOrWhiteSpace(s.SpotError.ImagePath)) hasImages = true;
-                        InspectHtml(s.SpotError.ExplanationHtml);
-                        foreach (var seg in s.SpotError.Segments)
-                        {
-                            InspectHtml(seg.Html);
-                            InspectHtml(seg.PrimaryCorrectionHtml);
-                        }
-                    }
-                    break;
-                case "diff":
-                    hasDiff = true;
-                    if (s.Differentiation is not null)
-                    {
-                        InspectHtml(s.Differentiation.TitleHtml);
-                        InspectHtml(s.Differentiation.ExplanationHtml);
-                        foreach (var h in s.Differentiation.HeadersHtml) InspectHtml(h);
-                        foreach (var r in s.Differentiation.RowsHtml) foreach (var c in r) InspectHtml(c);
-                        foreach (var sc in s.Differentiation.SpecialCells)
-                        {
-                            InspectHtml(sc.PrimaryAnswerHtml);
-                            InspectHtml(sc.PrimaryCorrectionHtml);
-                        }
-                    }
-                    break;
-                case "mechanism":
-                    hasMech = true;
-                    if (s.Mechanism is not null)
-                    {
-                        InspectHtml(s.Mechanism.TitleHtml);
-                        InspectHtml(s.Mechanism.ExplanationHtml);
-                        foreach (var st in s.Mechanism.Steps) InspectHtml(st.Html);
-                    }
-                    break;
-                case "relabel":
-                    hasRelabel = true;
-                    hasImages = true;
-                    InspectHtml(s.Relabel?.PromptHtml);
-                    InspectHtml(s.Relabel?.ExplanationHtml);
-                    break;
-                case "classify":
-                    hasClassify = true;
-                    if (s.Classify is not null)
-                    {
-                        InspectHtml(s.Classify.TitleHtml);
-                        InspectHtml(s.Classify.ExplanationHtml);
-                        foreach (var b in s.Classify.Buckets) InspectHtml(b.NameHtml);
-                        foreach (var it in s.Classify.Items) InspectHtml(it.Html);
-                    }
-                    break;
-                case "match":
-                    hasMatch = true;
-                    if (s.Match is not null)
-                    {
-                        InspectHtml(s.Match.TitleHtml);
-                        InspectHtml(s.Match.ExplanationHtml);
-                        foreach (var p in s.Match.Pairs) { InspectHtml(p.LeftHtml); InspectHtml(p.RightHtml); }
-                        foreach (var r in s.Match.RightPool) InspectHtml(r.Html);
-                    }
-                    break;
-                case "numeric":
-                    hasNumeric = true;
-                    if (!string.IsNullOrWhiteSpace(s.Numeric?.ImagePath)) hasImages = true;
-                    InspectHtml(s.Numeric?.PromptHtml);
-                    InspectHtml(s.Numeric?.ExplanationHtml);
-                    break;
-                case "case":
-                    hasCase = true;
-                    if (s.CaseGroup is not null)
-                    {
-                        if (!string.IsNullOrWhiteSpace(s.CaseGroup.ImagePath)) hasImages = true;
-                        InspectHtml(s.CaseGroup.TitleHtml);
-                        InspectHtml(s.CaseGroup.StemHtml);
-                        InspectHtml(s.CaseGroup.CaptionHtml);
-                        InspectHtml(s.CaseGroup.ExplanationHtml);
-                        foreach (var sub in s.CaseGroup.Questions) VisitSlide(sub);
-                    }
-                    break;
             }
         }
 
         foreach (var slide in slides) VisitSlide(slide);
 
         return new WebAppFeatureSet(
-            hasMath, hasArticle, hasCallout, hasTable, hasDiag, hasReveal,
-            hasQuizBundle, hasMcq, hasFlashcard, hasFillBlank, hasAr, hasSpot, hasDiff,
-            hasMech, hasRelabel, hasClassify, hasMatch, hasNumeric, hasCase, hasImages, hasLinks, katexFonts);
+            hasMath, hasArticle, acc.HasCallout, acc.HasTable, acc.HasDiagramExplore, acc.HasReveal,
+            hasQuizBundle, acc.HasMcq, acc.HasFlashcard, acc.HasFillBlank, acc.HasAssertionReason,
+            acc.HasSpotError, acc.HasDiff, acc.HasMechanism, acc.HasRelabel, acc.HasClassify,
+            acc.HasMatch, acc.HasNumeric, acc.HasCase, acc.HasImages, hasLinks, katexFonts);
     }
 }

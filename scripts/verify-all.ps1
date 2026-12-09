@@ -9,7 +9,10 @@ param(
 
     # Also publishes the mby CLI for linux-x64 and osx-arm64 to catch cross-platform
     # build/packaging breaks. The binaries are compiled, not executed (Windows cannot run them).
-    [switch]$CrossPlatform
+    [switch]$CrossPlatform,
+
+    # Opt-in build-time esbuild minification of embedded WebApp/LayoutEditor assets (Release only; requires tools/frontend).
+    [switch]$MinifyWebAssets
 )
 
 Set-StrictMode -Version Latest
@@ -76,8 +79,16 @@ try {
         $testArgs += '--no-build'
     }
 
+    $meloberryTestArgs = @($testArgs)
+    if ($MinifyWebAssets) {
+        if ($Configuration -ine 'Release') {
+            Write-Host "Note: -MinifyWebAssets only activates in Release configuration (current: $Configuration)." -ForegroundColor Yellow
+        }
+        $meloberryTestArgs += '-p:MinifyWebAssets=true'
+    }
+
     Invoke-Step -Title "Running Meloberry.sln tests ($Configuration)" -Action {
-        & dotnet test (Join-Path $repoRoot 'Meloberry.sln') @testArgs
+        & dotnet test (Join-Path $repoRoot 'Meloberry.sln') @meloberryTestArgs
     }
 
     Invoke-Step -Title "Running modules/melomg/Melomg.sln tests ($Configuration)" -Action {
@@ -93,7 +104,9 @@ try {
             }
 
             Invoke-Step -Title "Publishing mby CLI for $rid ($Configuration, compile-only)" -Action {
-                & dotnet publish $cliProj -c $Configuration -r $rid --self-contained false -o $outDir --nologo
+                $crossArgs = @($cliProj, '-c', $Configuration, '-r', $rid, '--self-contained', 'false', '-o', $outDir, '--nologo')
+                if ($MinifyWebAssets) { $crossArgs += '-p:MinifyWebAssets=true' }
+                & dotnet publish @crossArgs
             }
 
             $bin = Join-Path $outDir 'mby'

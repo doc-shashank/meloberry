@@ -3,7 +3,7 @@ const MBY = window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {},
 const track = document.getElementById('slidesTrack');
 const $ = id => document.getElementById(id);
 const scrollDownBtn = $('scrollDownBtn'), greetingScreen = $('greetingScreen'), greetingMeta = $('greetingMeta'), greetingGeneratorFooter = $('greetingGeneratorFooter');
-/*__BASE_CORE_JS__*/
+/*!__BASE_CORE_JS__*/
 const startSessionBtn = $('startSessionBtn'), playerTopbar = $('playerTopbar'), playerViewport = $('playerViewport'), playerControls = $('playerControls'), finishScreen = $('finishScreen');
 const backToSlidesBtn = $('backToSlidesBtn'), topbarModeHint = $('topbarModeHint'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
 const nextBtn = $('nextBtn'), finishBtn = $('finishBtn'), continueSessionBtn = $('continueSessionBtn'), earlyFinishModal = $('earlyFinishModal'), dotsNav = $('dotsNav');
@@ -20,7 +20,9 @@ const slideTelemetry = leafSlides.map((s, idx) => ({
   checkAttempts: isGradedKind(s.kind) ? 0 : null,
   selectedOptionIndices: s.kind === 'mcq' ? [] : null,
   correctOptionIndices: s.kind === 'mcq' ? s.mcq.options.filter(o => o.isCorrect).map(o => o.index) : null,
-  firstTryCorrect: null, isCorrect: null, flipCount: s.kind === 'flashcard' ? 0 : null, flashcardRating: null
+  firstTryCorrect: null, isCorrect: null, flipCount: s.kind === 'flashcard' ? 0 : null, flashcardRating: null,
+  ...(s.sourceWorkspaceId ? { sourceWorkspaceId: s.sourceWorkspaceId } : {}),
+  ...(s.sourceQuestionId ? { sourceQuestionId: s.sourceQuestionId } : {})
 }));
 const metricById = new Map(slideTelemetry.map(m => [m.id, m]));
 
@@ -69,7 +71,7 @@ function htmlToPlainText(html) {
   _plainDiv.innerHTML = html;
   return (_plainDiv.textContent || _plainDiv.innerText || '').replace(/\s+/g, ' ').trim();
 }
-/*__RENDER_MATH_BLOCK__*/MBY.helpers.renderMathIn = renderMathIn;
+/*!__RENDER_MATH_BLOCK__*/MBY.helpers.renderMathIn = renderMathIn;
 
 const ctx = {
   DATA,
@@ -770,4 +772,4 @@ document.addEventListener('keydown', e => {
   if (!isTyping && greetingScreen.classList.contains('hidden') && !isFinished) { if (e.key === 'ArrowLeft') navigatePrevious(); if (e.key === 'ArrowRight') navigateNext(); }
 });
 renderSlides();
-/*__THEME_BRIDGE_JS__*/
+/*!__THEME_BRIDGE_JS__*/

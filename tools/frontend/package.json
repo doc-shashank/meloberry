@@ -1,0 +1,16 @@
+{
+  "name": "meloberry-frontend-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Opt-in Biome linting and esbuild minification harness for Meloberry WebApp & LayoutEditor embedded assets.",
+  "type": "module",
+  "scripts": {
+    "lint": "biome check --config-path=biome.json ../../src/core/Meloberry.Infrastructure/WebApp/RuntimeAssets ../../src/core/Meloberry.Infrastructure/Layouts/Assets/LayoutEditor",
+    "lint:fix": "biome check --write --config-path=biome.json ../../src/core/Meloberry.Infrastructure/WebApp/RuntimeAssets ../../src/core/Meloberry.Infrastructure/Layouts/Assets/LayoutEditor",
+    "build": "node build-assets.mjs --out ../../artifacts/web-min-check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "esbuild": "0.28.2"
+  }
+}

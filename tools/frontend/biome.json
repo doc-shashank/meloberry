@@ -1,0 +1,109 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "files": {
+    "includes": [
+      "**/*.js",
+      "**/*.css"
+    ]
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "complexity": {
+        "noExcessiveCognitiveComplexity": "off",
+        "useOptionalChain": "off",
+        "noForEach": "off",
+        "useArrowFunction": "off",
+        "useLiteralKeys": "off",
+        "noImportantStyles": "off"
+      },
+      "style": {
+        "useTemplate": "off",
+        "noParameterAssign": "off",
+        "useConst": "off",
+        "useSingleVarDeclarator": "off",
+        "noNonNullAssertion": "off",
+        "noDescendingSpecificity": "off",
+        "useExponentiationOperator": "off"
+      },
+      "suspicious": {
+        "noAssignInExpressions": "off",
+        "noDoubleEquals": "off",
+        "noArrayIndexKey": "off",
+        "noImplicitAnyLet": "off",
+        "useIterableCallbackReturn": "off"
+      },
+      "a11y": {
+        "recommended": false
+      },
+      "correctness": {
+        "noUnusedVariables": "warn",
+        "noUnusedFunctionParameters": "off",
+        "noUndeclaredVariables": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "**/shared-vars.js",
+        "**/render-math.js",
+        "**/create-zoomable-image-node.js",
+        "**/editor-graded-feedback.js",
+        "**/flashcard-flip.js"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedVariables": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "**/player.js"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "useDomNodeTextContent": "off"
+          }
+        }
+      }
+    }
+  ],
+  "javascript": {
+    "globals": [
+      "MBY",
+      "DATA",
+      "katex",
+      "mk",
+      "escapeHtml",
+      "MBY_FONT_STACKS",
+      "MBY_SHADOW_PRESETS",
+      "MBY_MATCH_RATIOS",
+      "setColorCssVar",
+      "createUpperTab",
+      "applySlideLayoutVars",
+      "resolveSlideLayout",
+      "applyLinkRootLayoutVars",
+      "renderMathIn",
+      "createZoomableImageNode",
+      "renderMcqFeedback",
+      "attachFlashcardFlip",
+      "INITIAL_COMPONENT",
+      "EDITOR_CSRF_TOKEN",
+      "TRANSPORT_MODE",
+      "SPEC_ICONS",
+      "__PAYLOAD_JSON__",
+      "__MAGNIFIER_ICON_SVG_JSON__"
+    ]
+  }
+}

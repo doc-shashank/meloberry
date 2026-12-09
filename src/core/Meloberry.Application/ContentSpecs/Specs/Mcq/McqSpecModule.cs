@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Mcq;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Mcq;
 
@@ -142,5 +145,199 @@ public sealed class McqSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, mcq.Explanation, fence == ":::" ? mcq.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "text", "imagePath", "explanation", "isMultiCorrect", "maxOptions", "options", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
+    {
+        var trimmed = rawValue.Trim();
+        if (string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase))
+        {
+            parsedValue = null;
+            return false;
+        }
+        if (topKeyLower == "ismulticorrect")
+            return SpecPatchHelpers.TryParseBoolSetValue(rawValue, out parsedValue);
+        if (topKeyLower == "maxoptions")
+        {
+            parsedValue = int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int intVal)
+                ? JsonValue.Create(intVal)
+                : JsonValue.Create(rawValue);
+            return true;
+        }
+        parsedValue = null;
+        return false;
+    }
+
+    public async Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not McqQuestion mcq)
+            return new Error("Patch.UnsupportedTarget", $"Unsupported question type '{question.Type}'.", ErrorType.Validation);
+
+        if (SpecPatchHelpers.TryGetProp(patch, "text", out var textNode))
+        {
+            if (textNode is null || textNode.GetValueKind() != JsonValueKind.String)
+                return new Error("Patch.InvalidValue", "'text' must be a non-empty string.", ErrorType.Validation, Path: "text");
+            var res = mcq.SetText(textNode.GetValue<string>());
+            if (!res.IsSuccess) return res.Error!;
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "imagePath", out var imgNode))
+        {
+            var copyRes = await context.CopyPatchedImageAsync(imgNode, "imagePath", allowNull: true, "'imagePath' must be a string or null.", ct, treatWhitespaceAsNull: false);
+            if (!copyRes.IsSuccess) return copyRes.Error!;
+            mcq.SetImage(copyRes.Value);
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "explanation", out var expNode))
+        {
+            if (expNode is not null && expNode.GetValueKind() != JsonValueKind.String)
+                return new Error("Patch.InvalidValue", "'explanation' must be a string or null.", ErrorType.Validation, Path: "explanation");
+            mcq.SetExplanation(expNode?.GetValue<string>());
+        }
+        bool hasMaxOptions = SpecPatchHelpers.TryGetProp(patch, "maxOptions", out var maxNode);
+        int maxVal = 0;
+        if (hasMaxOptions)
+        {
+            if (maxNode is not JsonValue maxJsonVal || !maxJsonVal.TryGetValue<int>(out maxVal))
+                return new Error("Patch.InvalidValue", "'maxOptions' must be an integer.", ErrorType.Validation, Path: "maxOptions");
+        }
+
+        bool hasMulti = SpecPatchHelpers.TryGetProp(patch, "isMultiCorrect", out var multiNode);
+        bool multiVal = false;
+        if (hasMulti)
+        {
+            if (multiNode is not JsonValue multiJsonVal || !multiJsonVal.TryGetValue<bool>(out multiVal))
+                return new Error("Patch.InvalidValue", "'isMultiCorrect' must be a boolean.", ErrorType.Validation, Path: "isMultiCorrect");
+        }
+
+        if (SpecPatchHelpers.TryGetProp(patch, "options", out var optsNode))
+        {
+            if (optsNode is not JsonArray optsArr)
+                return new Error("Patch.InvalidValue", "'options' must be an array.", ErrorType.Validation, Path: "options");
+            if (optsArr.Count < 2)
+                return new Error("Patch.InvalidValue", "'options' must contain at least 2 options.", ErrorType.Validation, Path: "options");
+            if (optsArr.Count > 26)
+                return QuestionErrors.InvalidMaxOptions(optsArr.Count);
+
+            var parsedOpts = new List<PatchOptionDto>(optsArr.Count);
+            for (int i = 0; i < optsArr.Count; i++)
+            {
+                if (optsArr[i] is null)
+                    return new Error("Json.InvalidQuestion", "MCQ 'options' cannot contain null entries.", ErrorType.Validation, Path: $"options[{i}]");
+                try
+                {
+                    var optDto = optsArr[i]!.Deserialize<PatchOptionDto>(SpecPatchHelpers.OptionReadOptions);
+                    if (optDto is null)
+                        return new Error("Json.InvalidQuestion", $"Invalid option at index {i}.", ErrorType.Validation, Path: $"options[{i}]");
+                    parsedOpts.Add(optDto);
+                }
+                catch (JsonException ex)
+                {
+                    return new Error("Json.ParseError", ex.Message, ErrorType.Validation, Path: $"options[{i}]");
+                }
+            }
+
+            bool effectiveMulti = hasMulti ? multiVal : mcq.IsMultiCorrect;
+            var seenIndices = new HashSet<int>();
+            int correctCount = 0;
+            for (int i = 0; i < parsedOpts.Count; i++)
+            {
+                var o = parsedOpts[i];
+                int idx = o.Index > 0 ? o.Index : i + 1;
+                if (o.Index < 0)
+                    return new Error("Patch.InvalidValue", $"Option index {o.Index} must be >= 1.", ErrorType.Validation, Path: $"options[{i}]");
+                if (!seenIndices.Add(idx))
+                    return new Error("Json.DuplicateOptionIndex", $"MCQ contains duplicate option index {idx}.", ErrorType.Validation, Path: $"options[{i}]");
+                if (o.IsCorrect) correctCount++;
+            }
+            if (!effectiveMulti && correctCount > 1)
+                return new Error("Question.MultipleCorrectInSingle", $"Single-select MCQ specifies {correctCount} correct options. Set 'isMultiCorrect': true or mark only one option correct.", ErrorType.Validation, Path: "options");
+
+            int highestIndex = seenIndices.Max();
+            if (hasMaxOptions)
+            {
+                if (maxVal is < 2 or > 26)
+                    return QuestionErrors.InvalidMaxOptions(maxVal);
+                if (highestIndex > maxVal)
+                    return new Error("Question.OptionIndexExceedsMaxOptions", $"Option index {highestIndex} exceeds maxOptions ({maxVal}).", ErrorType.Validation, Path: "options");
+            }
+            else if (highestIndex > 26)
+            {
+                return QuestionErrors.InvalidMaxOptions(highestIndex);
+            }
+
+            var materialized = new List<(int Index, string? Text, string? Img, bool IsCorrect)>(parsedOpts.Count);
+            for (int i = 0; i < parsedOpts.Count; i++)
+            {
+                var o = parsedOpts[i];
+                int idx = o.Index > 0 ? o.Index : i + 1;
+                var imgRes = await context.CopyRawImagePathAsync(o.ImagePath, ct);
+                if (!imgRes.IsSuccess) return imgRes.Error!;
+                materialized.Add((idx, o.Text, imgRes.Value, o.IsCorrect));
+            }
+
+            mcq.ClearOptions();
+            if (hasMaxOptions)
+            {
+                var maxRes = mcq.SetMaxOptions(maxVal);
+                if (!maxRes.IsSuccess) return maxRes.Error!;
+            }
+            else if (highestIndex > mcq.MaxOptions)
+            {
+                var maxRes = mcq.SetMaxOptions(highestIndex);
+                if (!maxRes.IsSuccess) return maxRes.Error!;
+            }
+            if (hasMulti)
+            {
+                if (multiVal) mcq.ConvertToMultiple();
+                else
+                {
+                    var singleRes = mcq.ConvertToSingle();
+                    if (!singleRes.IsSuccess) return singleRes.Error!;
+                }
+            }
+
+            foreach (var (idx, txt, img, isCorrect) in materialized)
+            {
+                var optRes = mcq.SetOption(idx, txt, img);
+                if (!optRes.IsSuccess) return optRes.Error!;
+                if (isCorrect)
+                {
+                    var markRes = mcq.MarkCorrect(idx);
+                    if (!markRes.IsSuccess) return markRes.Error!;
+                }
+            }
+        }
+        else
+        {
+            if (hasMaxOptions)
+            {
+                var res = mcq.SetMaxOptions(maxVal);
+                if (!res.IsSuccess) return res.Error!;
+            }
+            if (hasMulti)
+            {
+                if (multiVal) mcq.ConvertToMultiple();
+                else
+                {
+                    var res = mcq.ConvertToSingle();
+                    if (!res.IsSuccess) return res.Error!;
+                }
+            }
+        }
+        return Result.Success();
+    }
+
+    private sealed class PatchOptionDto
+    {
+        public int Index { get; set; }
+        public string? Text { get; set; }
+        public string? ImagePath { get; set; }
+        public bool IsCorrect { get; set; }
     }
 }

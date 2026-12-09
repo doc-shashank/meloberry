@@ -1,7 +1,10 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Callout;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Callout;
 
@@ -72,5 +75,37 @@ public sealed class CalloutSpecModule : IContentSpecModule
         attrs.Add($"tone=\"{tone}\"");
         if (!string.IsNullOrWhiteSpace(block.CalloutTitle)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(block.CalloutTitle)}\"");
         return $":::callout{{{string.Join(' ', attrs)}}}\n{block.TextContent ?? string.Empty}\n:::";
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase) { "tone", "title", "text", "ref" };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (SpecPatchHelpers.TryGetProp(patch, "text", out var textNode))
+        {
+            if (textNode is null || textNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'text' must be a non-empty string.", ErrorType.Validation, Path: "text"));
+            var res = block.UpdateCallout(null, textNode.GetValue<string>(), null);
+            if (!res.IsSuccess) return Task.FromResult<Result>(res.Error!);
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "tone", out var toneNode))
+        {
+            if (toneNode is null || toneNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'tone' must be 'pearl', 'clinical', or 'warning'.", ErrorType.Validation, Path: "tone"));
+            if (!ArticleBlock.TryParseCalloutTone(toneNode.GetValue<string>(), out var tone))
+                return Task.FromResult<Result>(ArticleErrors.InvalidCalloutTone(toneNode.GetValue<string>()));
+            var res = block.UpdateCallout(tone, null, null);
+            if (!res.IsSuccess) return Task.FromResult<Result>(res.Error!);
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "title", out var titleNode))
+        {
+            if (titleNode is not null && titleNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'title' must be a string or null.", ErrorType.Validation, Path: "title"));
+            var res = block.UpdateCallout(null, null, titleNode?.GetValue<string>(), updateTitle: true);
+            if (!res.IsSuccess) return Task.FromResult<Result>(res.Error!);
+        }
+        return Task.FromResult(Result.Success());
     }
 }

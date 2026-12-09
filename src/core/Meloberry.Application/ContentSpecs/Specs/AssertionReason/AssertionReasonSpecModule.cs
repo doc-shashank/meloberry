@@ -1,9 +1,11 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.AssertionReason;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.AssertionReason;
 
@@ -108,5 +110,60 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, ar?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "assertion", "reason", "answer", "scheme", "explanation", "ref", "layoutOverrides"
+    };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (question is not PayloadQuestion pq ||
+            !Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(pq.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Existing assertion-reason question has corrupted payload JSON.", ErrorType.Validation));
+
+        var assertion = current.Assertion;
+        var reason = current.Reason;
+        var answer = current.Answer;
+        var scheme = current.Scheme;
+        var explanation = current.Explanation;
+        bool schemeExplicit = false;
+
+        if (SpecPatchHelpers.TryReadRequiredString(patch, "assertion", out var aVal, out var aErr)) assertion = aVal;
+        else if (aErr is not null) return Task.FromResult<Result>(aErr);
+        if (SpecPatchHelpers.TryReadRequiredString(patch, "reason", out var rVal, out var rErr)) reason = rVal;
+        else if (rErr is not null) return Task.FromResult<Result>(rErr);
+        if (SpecPatchHelpers.TryGetProp(patch, "answer", out var ansNode))
+        {
+            if (ansNode is null || ansNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'answer' must be a valid assertion-reason enum string.", ErrorType.Validation, Path: "answer"));
+            var rawAns = Phase1PayloadRules.NormalizeAssertionReasonAnswer(ansNode.GetValue<string>());
+            if (!Phase1PayloadRules.IsValidAssertionReasonAnswer(rawAns))
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Invalid answer '{rawAns}'. Allowed: {string.Join(", ", Phase1PayloadRules.AssertionReasonAnswers)}.", ErrorType.Validation, Path: "answer"));
+            answer = rawAns;
+        }
+        if (SpecPatchHelpers.TryGetProp(patch, "scheme", out var schNode))
+        {
+            if (schNode is null || schNode.GetValueKind() != JsonValueKind.String)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'scheme' must be '4opt' or '5opt'.", ErrorType.Validation, Path: "scheme"));
+            var rawSch = schNode.GetValue<string>().Trim().ToLowerInvariant();
+            if (!Phase1PayloadRules.IsValidAssertionReasonScheme(rawSch))
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Invalid scheme '{rawSch}'. Use '4opt' or '5opt'.", ErrorType.Validation, Path: "scheme"));
+            scheme = rawSch;
+            schemeExplicit = true;
+        }
+        if (answer == "both-false" && scheme == "4opt")
+        {
+            if (schemeExplicit)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Answer 'both-false' requires scheme '5opt'.", ErrorType.Validation, Path: "scheme"));
+            scheme = "5opt";
+        }
+        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
+        else if (expErr is not null) return Task.FromResult<Result>(expErr);
+
+        return Task.FromResult(pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new AssertionReasonPayload(assertion, reason, answer, scheme, explanation))));
     }
 }

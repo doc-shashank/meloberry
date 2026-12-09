@@ -17,7 +17,8 @@ public sealed record CompileWebAppCommand(
     string? Source = null,
     bool SuppressSignal = false,
     string? ThemeOverride = null,
-    bool PublishEventBus = true);
+    bool PublishEventBus = true,
+    IReadOnlyDictionary<string, SlideOriginMetadata>? SlideOrigins = null);
 
 public sealed record CompileWebAppResponse(
     string TargetId,
@@ -80,8 +81,8 @@ public sealed class CompileWebAppHandler(
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
         var wsId = ws.Session?.Id ?? ws.Quiz!.Id;
         var webRes = ws.Session is not null
-            ? await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken)
-            : await webAppGenerator.GenerateForQuizAsync(ws.Quiz!, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken);
+            ? await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken, command.SlideOrigins)
+            : await webAppGenerator.GenerateForQuizAsync(ws.Quiz!, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken, command.SlideOrigins);
 
         if (!webRes.IsSuccess) return webRes.Error!;
         var webDir = Path.GetDirectoryName(webRes.Value) ?? webRes.Value;

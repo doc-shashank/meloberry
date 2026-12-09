@@ -1,5 +1,5 @@
 (function (MBY) {
-/*__CREATE_ZOOMABLE_IMAGE_NODE_JS__*/
+/*!__CREATE_ZOOMABLE_IMAGE_NODE_JS__*/
   let zoomScale = 1, zoomTx = 0, zoomTy = 0, isDraggingZoom = false, dragStartX = 0, dragStartY = 0;
 
   function updateZoomTransform() {

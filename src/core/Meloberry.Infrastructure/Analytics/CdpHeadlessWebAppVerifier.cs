@@ -239,15 +239,14 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         }
 
         var appJs = await File.ReadAllTextAsync(appJsPath, ct);
-        const string marker = "const DATA = ";
-        int start = appJs.IndexOf(marker, StringComparison.Ordinal);
-        if (start < 0)
+        var dataMatch = System.Text.RegularExpressions.Regex.Match(appJs, @"\bconst\s+DATA\s*=\s*");
+        if (!dataMatch.Success)
         {
             consoleErrors.Add("app.js does not declare 'const DATA = ...'");
             return (0, 0);
         }
 
-        start += marker.Length;
+        int start = dataMatch.Index + dataMatch.Length;
         int endObj = FindJsonObjectEnd(appJs, start);
         if (endObj < 0)
         {

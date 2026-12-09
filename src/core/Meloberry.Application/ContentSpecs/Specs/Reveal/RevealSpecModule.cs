@@ -1,9 +1,11 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Reveal;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Reveal;
 
@@ -123,5 +125,50 @@ public sealed class RevealSpecModule : IContentSpecModule
         }
         sb.Append(":::");
         return sb.ToString();
+    }
+
+    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase) { "title", "showFirst", "steps", "ref" };
+
+    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
+
+    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
+    {
+        if (topKeyLower == "showfirst" && !string.Equals(rawValue.Trim(), "null", StringComparison.OrdinalIgnoreCase))
+            return SpecPatchHelpers.TryParseBoolSetValue(rawValue, out parsedValue);
+        parsedValue = null;
+        return false;
+    }
+
+    public Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct)
+    {
+        if (!Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var current) || current is null)
+            return Task.FromResult<Result>(ArticleErrors.InvalidRevealPayload("Existing reveal block has corrupted payload JSON."));
+
+        var title = current.Title ?? block.CalloutTitle;
+        var showFirst = current.ShowFirst;
+        var steps = current.Steps ?? [];
+        bool updateTitle = false;
+
+        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) { title = tVal; updateTitle = true; }
+        else if (tErr is not null) return Task.FromResult<Result>(tErr);
+        if (SpecPatchHelpers.TryReadBool(patch, "showFirst", out var sfVal, out var sfErr)) showFirst = sfVal;
+        else if (sfErr is not null) return Task.FromResult<Result>(sfErr);
+        if (SpecPatchHelpers.TryGetProp(patch, "steps", out var stN))
+        {
+            if (stN is not JsonArray stArr || stArr.Count == 0)
+                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'steps' must be a non-empty array of {heading, body}.", ErrorType.Validation, Path: "steps"));
+            var parsed = new List<RevealStep>(stArr.Count);
+            for (int i = 0; i < stArr.Count; i++)
+            {
+                if (stArr[i] is not JsonObject so ||
+                    !SpecPatchHelpers.TryReadRequiredString(so, "heading", out var headingStr, out _, trim: true) ||
+                    !SpecPatchHelpers.TryReadRequiredString(so, "body", out var bodyStr, out _, trim: true))
+                    return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Reveal step at index {i} must specify non-empty 'heading' and 'body' strings.", ErrorType.Validation, Path: "steps"));
+                parsed.Add(new RevealStep(i, headingStr, bodyStr));
+            }
+            steps = parsed;
+        }
+
+        return Task.FromResult(block.UpdateRevealPayload(Phase1PayloadCodec.Serialize(new RevealBlockPayload(title, showFirst, steps)), title, updateTitle));
     }
 }

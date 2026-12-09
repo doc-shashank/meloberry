@@ -7,6 +7,7 @@ public sealed class MeloberryStorageOptions : IStoragePathProvider
 {
     public string AppDataDirectory { get; set; } = ResolveDefaultAppDataDirectory();
     public string AppSettingsDbPath => Path.Combine(AppDataDirectory, "app_settings.db");
+    public string ReviewScheduleDbPath => Path.Combine(AppDataDirectory, "review_schedule.db");
     public string? MelomgExecutablePath { get; set; }
     public string? CliExecutablePath { get; set; }
 

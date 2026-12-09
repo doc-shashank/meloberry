@@ -10,7 +10,7 @@ internal static class QuestionSpecsSet1
 
     private static string BuildFlashcardJs() =>
         WebAppRuntimeAssetLoader.Load("questions", "flashcard.js")
-            .Replace("/*__FLASHCARD_FLIP_JS__*/", FlashcardFlipJs, StringComparison.Ordinal);
+            .Replace("/*!__FLASHCARD_FLIP_JS__*/", FlashcardFlipJs + "\n", StringComparison.Ordinal);
 
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [
