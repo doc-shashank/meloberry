@@ -90,9 +90,9 @@ VersionInfoProductVersion={#AppVersion}
 #endif
 AppVerName={#MyAppVerName}
 AppPublisher=Quartz Technologies
-AppPublisherURL=https://github.com/doc-shashank/meloberry-cli/
-AppSupportURL=https://github.com/doc-shashank/meloberry-cli/issues
-AppUpdatesURL=https://github.com/doc-shashank/meloberry-cli/releases
+AppPublisherURL=https://github.com/doc-shashank/meloberry
+AppSupportURL=https://github.com/doc-shashank/meloberry/issues
+AppUpdatesURL=https://github.com/doc-shashank/meloberry/releases
 VersionInfoCompany=Quartz Technologies
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} Setup
@@ -687,6 +687,11 @@ begin
         if IsAdminInstallMode and (ResultCode <> 0) and (ResultCode <> 3010) then
           SuppressibleMsgBox(
             '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
+            mbError, MB_OK, IDOK)
+        else if (not IsAdminInstallMode) and (not HasDotNet10Runtime) then
+          SuppressibleMsgBox(
+            '.NET 10 Runtime was still not detected after running the installer.' + #13#10 + #13#10 +
+            'The runtime installer may have failed or been cancelled. You can retry or click "Manual Download..." to install it directly from Microsoft.',
             mbError, MB_OK, IDOK);
       end
       else
@@ -695,6 +700,7 @@ begin
           mbError, MB_OK, IDOK);
     end;
 
+#if Variant == "suite" || Variant == "gui"
     if NeedWebView then
     begin
       InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
@@ -703,6 +709,11 @@ begin
         if IsAdminInstallMode and (ResultCode <> 0) and (ResultCode <> 3010) then
           SuppressibleMsgBox(
             'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
+            mbError, MB_OK, IDOK)
+        else if (not IsAdminInstallMode) and (not HasWebView2Runtime) then
+          SuppressibleMsgBox(
+            'Microsoft Edge WebView2 Runtime was still not detected after running the installer.' + #13#10 + #13#10 +
+            'The runtime installer may have failed or been cancelled. You can retry or click "Manual Download..." to install it directly from Microsoft.',
             mbError, MB_OK, IDOK);
       end
       else
@@ -710,6 +721,7 @@ begin
           'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + '). If UAC was cancelled, retry or use "Manual Download...".',
           mbError, MB_OK, IDOK);
     end;
+#endif
   end;
 
   RefreshPrereqPage;
@@ -1609,8 +1621,36 @@ begin
   DeleteFileIfExists(AppDataDir + '\app_settings.db');
   DeleteFileIfExists(AppDataDir + '\app_settings.db-wal');
   DeleteFileIfExists(AppDataDir + '\app_settings.db-shm');
+  DeleteFileIfExists(AppDataDir + '\review_schedule.db');
+  DeleteFileIfExists(AppDataDir + '\review_schedule.db-wal');
+  DeleteFileIfExists(AppDataDir + '\review_schedule.db-shm');
   DeleteFileIfExists(AppDataDir + '\.mby_id_clock');
   DeleteFileIfExists(AppDataDir + '\.mby_id_clock.lock');
+end;
+
+function DeleteWebView2Cache(AppDataDir: string): Boolean;
+var
+  CacheDir: string;
+  Attempt: Integer;
+begin
+  CacheDir := AppDataDir + '\webview2';
+  if not DirExists(CacheDir) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  for Attempt := 1 to 5 do
+  begin
+    if DelTree(CacheDir, True, True, True) or (not DirExists(CacheDir)) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(400);
+  end;
+
+  Result := not DirExists(CacheDir);
 end;
 
 procedure CleanupMelomgAppData(AppDataDir: string);
@@ -1627,8 +1667,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  AppDataDir, PromptMsg: string;
-  SuiteInstalled, GuiInstalled, CliInstalled, MelomgInstalled, PathChanged: Boolean;
+  AppDataDir, PromptMsg, DeleteList: string;
+  SuiteInstalled, GuiInstalled, CliInstalled, MelomgInstalled, PathChanged, WebViewRemoved: Boolean;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
@@ -1656,6 +1696,8 @@ begin
     GuiInstalled := IsAppInstalled(GUI_UNINSTALL_KEY);
     CliInstalled := IsAppInstalled(CLI_UNINSTALL_KEY);
     MelomgInstalled := IsAppInstalled(MELOMG_UNINSTALL_KEY);
+    DeleteList := '';
+    WebViewRemoved := True;
 
 #if Variant == "cli"
     if SuiteInstalled or GuiInstalled then
@@ -1665,7 +1707,7 @@ begin
       'Do you also want to remove Meloberry CLI user data from:' + #13#10 +
       AppDataDir + #13#10 + #13#10 +
       'This will delete:' + #13#10 +
-      '  - app_settings.db (global layout profiles)' + #13#10 +
+      '  - app_settings.db & review_schedule.db (layout profiles & review schedule)' + #13#10 +
       '  - .mby_id_clock*' + #13#10 + #13#10 +
       'Choose No to keep your settings for future installations.';
 
@@ -1684,38 +1726,53 @@ begin
       'This will delete:' + #13#10 +
       '  - webview2\ (browser profile cache)' + #13#10;
     if not CliInstalled then
-      PromptMsg := PromptMsg + '  - app_settings.db & .mby_id_clock* (CLI/Studio settings)' + #13#10;
+      PromptMsg := PromptMsg + '  - app_settings.db, review_schedule.db & .mby_id_clock* (CLI/Studio settings & review schedule)' + #13#10;
     PromptMsg := PromptMsg + #13#10 + 'Choose No to keep your settings for future installations.';
 
     if MsgBox(PromptMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
-      DelTree(AppDataDir + '\webview2', True, True, True);
+      WebViewRemoved := DeleteWebView2Cache(AppDataDir);
       if not CliInstalled then
         CleanupSharedCliAppData(AppDataDir);
       RemoveDir(AppDataDir);
+      if not WebViewRemoved then
+        MsgBox(
+          'Some WebView2 cache files in "' + AppDataDir + '\webview2" could not be removed because they are still in use.' + #13#10 + #13#10 +
+          'You can safely delete that folder manually after closing any remaining Meloberry or WebView2 processes.',
+          mbInformation, MB_OK);
     end;
 #else
+    if not GuiInstalled then
+      DeleteList := DeleteList + '  - webview2\ (browser profile cache)' + #13#10;
+    if (not GuiInstalled) and (not CliInstalled) then
+      DeleteList := DeleteList + '  - app_settings.db, review_schedule.db & .mby_id_clock* (CLI/Studio settings & review schedule)' + #13#10;
+    if not MelomgInstalled then
+      DeleteList := DeleteList + '  - melomg\, models\, runtime\, melomg_settings.db & .melomg_id_clock* (ONNX runtime & models)' + #13#10;
+
+    if DeleteList = '' then
+      Exit;
+
     PromptMsg :=
       'Do you also want to remove Meloberry user data from:' + #13#10 +
       AppDataDir + #13#10 + #13#10 +
-      'This will delete:' + #13#10;
-    if not GuiInstalled then
-      PromptMsg := PromptMsg + '  - webview2\ (browser profile cache)' + #13#10;
-    if (not GuiInstalled) and (not CliInstalled) then
-      PromptMsg := PromptMsg + '  - app_settings.db & .mby_id_clock* (CLI/Studio settings)' + #13#10;
-    if not MelomgInstalled then
-      PromptMsg := PromptMsg + '  - melomg\, models\, runtime\, melomg_settings.db & .melomg_id_clock* (ONNX runtime & models)' + #13#10;
-    PromptMsg := PromptMsg + #13#10 + 'Choose No to keep your settings and cached runtimes for future installations.';
+      'This will delete:' + #13#10 +
+      DeleteList + #13#10 +
+      'Choose No to keep your settings and cached runtimes for future installations.';
 
     if MsgBox(PromptMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       if not GuiInstalled then
-        DelTree(AppDataDir + '\webview2', True, True, True);
+        WebViewRemoved := DeleteWebView2Cache(AppDataDir);
       if (not GuiInstalled) and (not CliInstalled) then
         CleanupSharedCliAppData(AppDataDir);
       if not MelomgInstalled then
         CleanupMelomgAppData(AppDataDir);
       RemoveDir(AppDataDir);
+      if not WebViewRemoved then
+        MsgBox(
+          'Some WebView2 cache files in "' + AppDataDir + '\webview2" could not be removed because they are still in use.' + #13#10 + #13#10 +
+          'You can safely delete that folder manually after closing any remaining Meloberry or WebView2 processes.',
+          mbInformation, MB_OK);
     end;
 #endif
   end;
