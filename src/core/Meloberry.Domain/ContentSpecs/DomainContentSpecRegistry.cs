@@ -1,0 +1,77 @@
+using Meloberry.Domain.ContentSpecs.Contracts;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Specs.AssertionReason;
+using Meloberry.Domain.ContentSpecs.Specs.Callout;
+using Meloberry.Domain.ContentSpecs.Specs.Case;
+using Meloberry.Domain.ContentSpecs.Specs.Classify;
+using Meloberry.Domain.ContentSpecs.Specs.DiagramExplore;
+using Meloberry.Domain.ContentSpecs.Specs.Diff;
+using Meloberry.Domain.ContentSpecs.Specs.FillBlank;
+using Meloberry.Domain.ContentSpecs.Specs.Flashcard;
+using Meloberry.Domain.ContentSpecs.Specs.Image;
+using Meloberry.Domain.ContentSpecs.Specs.Link;
+using Meloberry.Domain.ContentSpecs.Specs.Match;
+using Meloberry.Domain.ContentSpecs.Specs.Mcq;
+using Meloberry.Domain.ContentSpecs.Specs.Mechanism;
+using Meloberry.Domain.ContentSpecs.Specs.Numeric;
+using Meloberry.Domain.ContentSpecs.Specs.Relabel;
+using Meloberry.Domain.ContentSpecs.Specs.Reveal;
+using Meloberry.Domain.ContentSpecs.Specs.SpotError;
+using Meloberry.Domain.ContentSpecs.Specs.Table;
+using Meloberry.Domain.ContentSpecs.Specs.Text;
+
+namespace Meloberry.Domain.ContentSpecs;
+
+/// <summary>
+/// Canonical Domain registry of all 19 content spec descriptors.
+/// </summary>
+public static class DomainContentSpecRegistry
+{
+    public static IReadOnlyList<IContentSpecDescriptor> All { get; } =
+    [
+        TextSpecDescriptor.Instance,
+        ImageSpecDescriptor.Instance,
+        CalloutSpecDescriptor.Instance,
+        TableSpecDescriptor.Instance,
+        DiagramExploreSpecDescriptor.Instance,
+        RevealSpecDescriptor.Instance,
+        LinkSpecDescriptor.Instance,
+        McqSpecDescriptor.Instance,
+        FlashcardSpecDescriptor.Instance,
+        FillBlankSpecDescriptor.Instance,
+        AssertionReasonSpecDescriptor.Instance,
+        SpotErrorSpecDescriptor.Instance,
+        DiffSpecDescriptor.Instance,
+        MechanismSpecDescriptor.Instance,
+        RelabelSpecDescriptor.Instance,
+        ClassifySpecDescriptor.Instance,
+        MatchSpecDescriptor.Instance,
+        NumericSpecDescriptor.Instance,
+        CaseSpecDescriptor.Instance
+    ];
+
+    private static readonly Dictionary<string, IContentSpecDescriptor> ByTopic =
+        All.ToDictionary(d => d.Topic, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Dictionary<ArticleBlockKind, IContentSpecDescriptor> ByBlockKind =
+        All.Where(d => d.BlockKind.HasValue).ToDictionary(d => d.BlockKind!.Value);
+
+    private static readonly Dictionary<QuestionType, IContentSpecDescriptor> ByQuestionType =
+        All.Where(d => d.QuestionType.HasValue).ToDictionary(d => d.QuestionType!.Value);
+
+    public static bool TryGetByTopic(string? topic, out IContentSpecDescriptor descriptor)
+    {
+        if (string.IsNullOrWhiteSpace(topic))
+        {
+            descriptor = null!;
+            return false;
+        }
+        return ByTopic.TryGetValue(topic.Trim(), out descriptor!);
+    }
+
+    public static bool TryGetByBlockKind(ArticleBlockKind kind, out IContentSpecDescriptor descriptor) =>
+        ByBlockKind.TryGetValue(kind, out descriptor!);
+
+    public static bool TryGetByQuestionType(QuestionType type, out IContentSpecDescriptor descriptor) =>
+        ByQuestionType.TryGetValue(type, out descriptor!);
+}

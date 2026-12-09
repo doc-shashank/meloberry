@@ -1,0 +1,144 @@
+using Meloberry.Domain.ContentSpecs.Contracts;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.Kernel;
+
+namespace Meloberry.Domain.ContentSpecs.Payloads
+{
+    public sealed record FillBlankSlot(
+        int Index,
+        IReadOnlyList<string> Answers);
+
+    public sealed record FillBlankPayload(
+        string Template,
+        IReadOnlyList<FillBlankSlot> Blanks,
+        bool Fuzzy,
+        bool CaseSensitive,
+        string? Explanation,
+        string? Placeholder = null);
+
+    public readonly record struct FillBlankSpan(int OpenIndex, int CloseIndex);
+
+    public static partial class Phase1PayloadRules
+    {
+        public static Result<IReadOnlyList<FillBlankSpan>> FindFillBlankSpans(string template)
+        {
+            var spans = new List<FillBlankSpan>();
+            int i = 0;
+            while (i < template.Length)
+            {
+                if (TrySkipInlineCodeSpan(template, i, out int afterCode))
+                {
+                    i = afterCode;
+                    continue;
+                }
+                if (TrySkipMathSpan(template, i, out int afterMath))
+                {
+                    i = afterMath;
+                    continue;
+                }
+
+                if (i + 1 < template.Length && template[i] == '}' && template[i + 1] == '}')
+                    return new Error("FillBlank.UnbalancedDelimiters", "Found unmatched '}}' delimiter in fill-in-the-blank template.", ErrorType.Validation);
+
+                if (i + 1 < template.Length && template[i] == '{' && template[i + 1] == '{')
+                {
+                    int openIdx = i;
+                    int j = i + 2;
+                    int closeIdx = -1;
+                    while (j < template.Length)
+                    {
+                        if (TrySkipInlineCodeSpan(template, j, out int afterInnerCode))
+                        {
+                            j = afterInnerCode;
+                            continue;
+                        }
+                        if (TrySkipMathSpan(template, j, out int afterInnerMath))
+                        {
+                            j = afterInnerMath;
+                            continue;
+                        }
+                        if (j + 1 < template.Length && template[j] == '{' && template[j + 1] == '{')
+                            return new Error("FillBlank.UnbalancedDelimiters", "Nested '{{' delimiter inside blank in fill-in-the-blank template.", ErrorType.Validation);
+                        if (j + 1 < template.Length && template[j] == '}' && template[j + 1] == '}')
+                        {
+                            closeIdx = j;
+                            break;
+                        }
+                        j++;
+                    }
+
+                    if (closeIdx < 0)
+                        return new Error("FillBlank.UnbalancedDelimiters", "Unclosed '{{' delimiter in fill-in-the-blank template.", ErrorType.Validation);
+
+                    spans.Add(new FillBlankSpan(openIdx, closeIdx));
+                    i = closeIdx + 2;
+                    continue;
+                }
+
+                i++;
+            }
+
+            return spans;
+        }
+
+        public static Result<IReadOnlyList<FillBlankSlot>> ParseFillBlankTemplate(string? template)
+        {
+            if (string.IsNullOrWhiteSpace(template))
+                return new Error("FillBlank.EmptyTemplate", "Fill-in-the-blank prompt text cannot be empty.", ErrorType.Validation);
+
+            var spansRes = FindFillBlankSpans(template);
+            if (!spansRes.IsSuccess)
+                return spansRes.Error!;
+
+            var slots = new List<FillBlankSlot>(spansRes.Value.Count);
+            foreach (var span in spansRes.Value)
+            {
+                var inner = template[(span.OpenIndex + 2)..span.CloseIndex];
+                var parts = SplitPipeAliases(inner);
+                var answers = new List<string>(parts.Count);
+                foreach (var part in parts)
+                {
+                    var trimmed = part.Trim();
+                    if (string.IsNullOrEmpty(trimmed))
+                        return new Error("FillBlank.EmptyAnswer", $"Blank #{slots.Count + 1} contains an empty answer or alias.", ErrorType.Validation);
+                    answers.Add(trimmed);
+                }
+
+                if (answers.Count == 0)
+                    return new Error("FillBlank.EmptyAnswer", $"Blank #{slots.Count + 1} has no accepted answers.", ErrorType.Validation);
+
+                slots.Add(new FillBlankSlot(slots.Count + 1, answers));
+            }
+
+            if (slots.Count == 0)
+                return new Error("FillBlank.NoBlanks", "Fill-in-the-blank template must contain at least one '{{answer}}' blank.", ErrorType.Validation);
+
+            return slots;
+        }
+    }
+}
+
+namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
+{
+    public sealed class FillBlankSpecDescriptor : IContentSpecDescriptor
+    {
+        public static FillBlankSpecDescriptor Instance { get; } = new();
+
+        public string Topic => "fill-blank";
+        public string Category => "question";
+        public string DisplayName => "Fill in the Blank";
+        public QuestionType? QuestionType => Ir.QuestionType.FillBlank;
+
+        public bool IsValidPackagePayload(
+            string? payloadJson,
+            Func<string?, bool> isSafeRelativeAssetPath,
+            bool allowCaseGroup,
+            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(payloadJson, out var fb) &&
+            fb is not null &&
+            !string.IsNullOrWhiteSpace(fb.Template) &&
+            fb.Blanks is { Count: > 0 } &&
+            fb.Blanks.All(b => b is not null && b.Answers is { Count: > 0 });
+    }
+}

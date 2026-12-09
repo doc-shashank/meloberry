@@ -66,6 +66,86 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         return Task.FromResult(ParseSpec(rawText, "<stdin>"));
     }
 
+    public Task<Result<DeclarativeApplySpec>> LoadFromMarkdownFilesAsync(
+        IReadOnlyDictionary<string, string> markdownFiles,
+        string? assetBaseDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        if (markdownFiles is null || markdownFiles.Count == 0)
+            return Task.FromResult(Result<DeclarativeApplySpec>.Failure(
+                new Error("Json.InvalidSpec", "In-memory Markdown bundle contains no files.", ErrorType.Validation)));
+
+        var baseDir = string.IsNullOrWhiteSpace(assetBaseDirectory)
+            ? Directory.GetCurrentDirectory()
+            : Path.GetFullPath(assetBaseDirectory);
+
+        string? sessionName = null;
+        string? sessionDescription = null;
+        IReadOnlyList<string>? explicitOrder = null;
+
+        var sessionEntry = markdownFiles.FirstOrDefault(kv =>
+            string.Equals(Path.GetFileName(kv.Key), "_session.md", StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrWhiteSpace(sessionEntry.Key))
+        {
+            var parsed = MarkdownSpecParser.ParseDocument(sessionEntry.Value, Path.Combine(baseDir, "_session.md"), isSessionManifest: true);
+            if (!parsed.IsSuccess) return Task.FromResult(Result<DeclarativeApplySpec>.Failure(parsed.Error!));
+            if (!string.IsNullOrWhiteSpace(parsed.Value.Kind) &&
+                !string.Equals(parsed.Value.Kind.Trim(), "session", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(Result<DeclarativeApplySpec>.Failure(new Error(
+                    "Markdown.InvalidFrontmatter",
+                    $"Directory '_session.md' must omit 'kind' or set 'kind' to 'session', found '{parsed.Value.Kind}'.",
+                    ErrorType.Validation)));
+            }
+            if (!string.IsNullOrWhiteSpace(parsed.Value.QuizType))
+                return Task.FromResult(Result<DeclarativeApplySpec>.Failure(new Error("Json.InvalidFieldForType", "Top-level 'quizType' is not valid on '_session.md' session manifests.", ErrorType.Validation)));
+            if (parsed.Value.LayoutOverrides is { Count: > 0 })
+                return Task.FromResult(Result<DeclarativeApplySpec>.Failure(new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not '_session.md' session manifests.", ErrorType.Validation)));
+            if (!string.IsNullOrWhiteSpace(parsed.Value.Ref))
+                return Task.FromResult(Result<DeclarativeApplySpec>.Failure(new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not '_session.md' session manifests.", ErrorType.Validation)));
+
+            sessionName = parsed.Value.Name ?? parsed.Value.Title;
+            sessionDescription = parsed.Value.Description;
+            explicitOrder = parsed.Value.Order;
+        }
+
+        var componentFiles = markdownFiles
+            .Where(kv =>
+            {
+                var name = Path.GetFileName(kv.Key);
+                return !name.StartsWith('_') && IsMarkdownFile(name);
+            })
+            .ToList();
+
+        componentFiles.Sort((a, b) => CompareComponentFiles(Path.GetFileName(a.Key), Path.GetFileName(b.Key), explicitOrder));
+
+        if (componentFiles.Count == 0)
+            return Task.FromResult(Result<DeclarativeApplySpec>.Failure(
+                new Error("Json.InvalidSpec", "In-memory Markdown bundle contains no component '.md' files.", ErrorType.Validation)));
+
+        var components = new List<DeclarativeComponentSpec>(componentFiles.Count);
+        foreach (var (fileName, content) in componentFiles)
+        {
+            var virtualPath = Path.Combine(baseDir, Path.GetFileName(fileName));
+            var mdRes = MarkdownSpecParser.ParseComponent(content, virtualPath);
+            if (!mdRes.IsSuccess) return Task.FromResult(Result<DeclarativeApplySpec>.Failure(mdRes.Error!));
+            components.Add(mdRes.Value with { SourceDirectory = baseDir });
+        }
+
+        return Task.FromResult(Result<DeclarativeApplySpec>.Success(new DeclarativeApplySpec(
+            Kind: "session",
+            Name: sessionName ?? MarkdownSpecParser.HumanizeFileStem(baseDir) ?? "Study Session",
+            Description: sessionDescription,
+            Title: null,
+            QuizType: null,
+            Components: components,
+            Blocks: null,
+            Questions: null,
+            LayoutOverrides: null,
+            AssetBaseDirectory: baseDir)));
+    }
+
     public Task<Result<DeclarativeApplySpec>> ParseFragmentAsync(
         string topic,
         string rawFragment,

@@ -1,0 +1,28 @@
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs.Payloads;
+
+namespace Meloberry.Domain.ContentSpecs.Contracts;
+
+/// <summary>
+/// Canonical Domain-layer descriptor for one of Meloberry's 19 content specs.
+/// Owns identity, asset extraction, markdown text enumeration, and package payload validation.
+/// </summary>
+public interface IContentSpecDescriptor
+{
+    string Topic { get; }
+    string Category { get; }
+    string DisplayName { get; }
+    ArticleBlockKind? BlockKind => null;
+    QuestionType? QuestionType => null;
+
+    void CollectBlockAssets(ArticleBlock block, List<string> assets) { }
+    void CollectQuestionAssets(Question question, List<string> assets) { }
+
+    IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block) => [];
+
+    bool IsValidPackagePayload(
+        string? payloadJson,
+        Func<string?, bool> isSafeRelativeAssetPath,
+        bool allowCaseGroup,
+        Func<CaseSubQuestion?, bool> validateCaseSubQuestion) => true;
+}

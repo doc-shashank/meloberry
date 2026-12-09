@@ -69,6 +69,13 @@ public interface IDeclarativeSpecLoader
     Task<Result<DeclarativeApplySpec>> LoadAsync(string specPath, CancellationToken cancellationToken = default);
     Task<Result<DeclarativeApplySpec>> LoadFromTextAsync(string rawText, CancellationToken cancellationToken = default);
 
+    Task<Result<DeclarativeApplySpec>> LoadFromMarkdownFilesAsync(
+        IReadOnlyDictionary<string, string> markdownFiles,
+        string? assetBaseDirectory,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result<DeclarativeApplySpec>.Failure(
+            new Error("SpecLoader.NotSupported", "In-memory multi-file Markdown loading is not supported by this loader.", ErrorType.Failure)));
+
     Task<Result<DeclarativeApplySpec>> ParseFragmentAsync(
         string topic,
         string rawFragment,

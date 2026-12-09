@@ -19,7 +19,8 @@ public sealed record ApplyWorkspaceSpecCommand(
     bool Quiet = false,
     bool Verbose = false,
     string? AssetBaseDirectoryOverride = null,
-    int? InsertAtIndex = null);
+    int? InsertAtIndex = null,
+    DeclarativeApplySpec? PreParsedSpec = null);
 
 public sealed record AppliedComponentSummary(
     string P,
@@ -58,12 +59,19 @@ public sealed class WorkspaceApplyHandler(
         if (command.InsertAtIndex is int requestedAt && requestedAt < 1)
             return IndexErrors.OutOfIndexBounds(requestedAt, 1, 1);
 
-        var loadRes = command.InlineJson is not null
-            ? await specLoader.LoadFromTextAsync(command.InlineJson, cancellationToken)
-            : await specLoader.LoadAsync(command.JsonFilePath ?? string.Empty, cancellationToken);
-        if (!loadRes.IsSuccess) return loadRes.Error!;
-
-        var spec = loadRes.Value;
+        DeclarativeApplySpec spec;
+        if (command.PreParsedSpec is not null)
+        {
+            spec = command.PreParsedSpec;
+        }
+        else
+        {
+            var loadRes = command.InlineJson is not null
+                ? await specLoader.LoadFromTextAsync(command.InlineJson, cancellationToken)
+                : await specLoader.LoadAsync(command.JsonFilePath ?? string.Empty, cancellationToken);
+            if (!loadRes.IsSuccess) return loadRes.Error!;
+            spec = loadRes.Value;
+        }
         var cwd = workingDirectoryProvider.GetCurrentDirectory();
         string jsonDir;
         if (!string.IsNullOrWhiteSpace(command.AssetBaseDirectoryOverride))

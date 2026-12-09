@@ -49,7 +49,9 @@ public sealed record FinalizeDraftResponse(
 public sealed class FinalizeDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
-    ScaffoldHandler scaffoldHandler,
+    GenerateScaffoldHandler generateScaffoldHandler,
+    IDeclarativeSpecLoader specLoader,
+    ApplySpecHandler applySpecHandler,
     BuildWebAppHandler buildWebAppHandler,
     IChainTransactionManager transactionManager,
     ISignalPolicy? signalPolicy = null,
@@ -144,35 +146,71 @@ public sealed class FinalizeDraftHandler(
         }
 
         bool succeeded = false;
-        string? preservedStageBackup = null;
+        GeneratedScaffoldResult? generatedScaffold = null;
+        string? tempAssetOverlayDir = null;
         try
         {
             using var tx = transactionManager.Begin();
 
-            var scaffoldRes = await scaffoldHandler.HandleAsync(
-                new ScaffoldCommand(
+            // 1. Compile draft into in-memory Markdown files without writing a temp stage_* folder on disk
+            var scaffoldRes = await generateScaffoldHandler.HandleAsync(
+                new GenerateScaffoldCommand(
                     InputFilePath: null,
                     InlineJson: blueprintJson,
                     Format: "md",
-                    OutputPath: stageDir,
-                    Apply: true,
+                    OutputPath: null,
+                    StageForApply: false,
                     AllowPlaceholders: effectiveAllowPlaceholders,
-                    ApplyWorkingDirectory: applyWorkDir,
                     BaseDirectoryOverride: fullWs),
                 cancellationToken);
 
             if (!scaffoldRes.IsSuccess)
+                return scaffoldRes.Error!;
+
+            generatedScaffold = scaffoldRes.Value;
+            if (generatedScaffold.MarkdownFiles is not { Count: > 0 })
+                return new Error("Draft.FinalizeFailed", "In-memory scaffold produced no Markdown files.", ErrorType.Failure);
+
+            // Only create a lightweight temp asset overlay when placeholder.png is needed and missing in workspace
+            string assetBaseDir = fullWs;
+            if (generatedScaffold.RequiresPlaceholderImage &&
+                !File.Exists(Path.Combine(fullWs, "assets", "placeholder.png")))
             {
-                preservedStageBackup = BackupStageBeforeRollback(stageDir);
-                return AttachStageHint(scaffoldRes.Error!, stageDir);
+                tempAssetOverlayDir = Path.Combine(Path.GetTempPath(), $"mby_finalize_assets_{Guid.NewGuid():N}");
+                await MaterializeAssetsOverlayAsync(
+                    tempAssetOverlayDir,
+                    fullWs,
+                    generatedScaffold.ReferencedAssetPaths,
+                    requiresPlaceholderImage: true,
+                    cancellationToken);
+                assetBaseDir = tempAssetOverlayDir;
             }
 
-            var applied = scaffoldRes.Value.Applied;
-            if (applied is null || string.IsNullOrWhiteSpace(applied.TargetId))
-            {
-                preservedStageBackup = BackupStageBeforeRollback(stageDir);
+            // 2. Parse Markdown bundle directly in-memory into DeclarativeApplySpec
+            var parsedSpecRes = await specLoader.LoadFromMarkdownFilesAsync(
+                generatedScaffold.MarkdownFiles,
+                assetBaseDir,
+                cancellationToken);
+
+            if (!parsedSpecRes.IsSuccess)
+                return AttachStageHint(parsedSpecRes.Error!, stageDir);
+
+            // 3. Apply in-memory spec directly to workspace store
+            var applyRes = await applySpecHandler.HandleAsync(
+                new ApplySpecCommand(
+                    TargetAddress: null,
+                    JsonFilePath: null,
+                    WorkingDirectory: applyWorkDir,
+                    AssetBaseDirectoryOverride: assetBaseDir,
+                    PreParsedSpec: parsedSpecRes.Value),
+                cancellationToken);
+
+            if (!applyRes.IsSuccess)
+                return AttachStageHint(applyRes.Error!, stageDir);
+
+            var applied = applyRes.Value;
+            if (string.IsNullOrWhiteSpace(applied.TargetId))
                 return AttachStageHint(new Error("Draft.FinalizeFailed", "Scaffold did not produce a target workspace ID.", ErrorType.Failure), stageDir);
-            }
 
             bool deferWebBuiltEvent = buildWebApp && exportPkg;
             BuildWebAppResponse? webBuilt = null;
@@ -196,10 +234,7 @@ public sealed class FinalizeDraftHandler(
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)
-                {
-                    preservedStageBackup = BackupStageBeforeRollback(stageDir);
                     return AttachStageHint(buildRes.Error!, stageDir);
-                }
                 webBuilt = buildRes.Value;
             }
 
@@ -215,10 +250,7 @@ public sealed class FinalizeDraftHandler(
                     cancellationToken);
 
                 if (!pkgRes.IsSuccess)
-                {
-                    preservedStageBackup = BackupStageBeforeRollback(stageDir);
                     return AttachStageHint(pkgRes.Error!, stageDir);
-                }
                 pkgExported = pkgRes.Value;
             }
 
@@ -248,8 +280,8 @@ public sealed class FinalizeDraftHandler(
                 IndexHtmlPath: webBuilt?.IndexHtmlPath ?? string.Empty,
                 Lint: lintSummary,
                 Verify: webBuilt?.Verify,
-                PlaceholderSpecsUsed: scaffoldRes.Value.PlaceholderSpecsUsed,
-                Warnings: scaffoldRes.Value.Warnings,
+                PlaceholderSpecsUsed: generatedScaffold.PlaceholderSpecsUsed,
+                Warnings: generatedScaffold.Warnings,
                 SignalPath: webBuilt?.SignalPath,
                 PackagePath: pkgExported?.PackagePath,
                 PackageWarnings: pkgExported?.Warnings,
@@ -258,71 +290,84 @@ public sealed class FinalizeDraftHandler(
         }
         finally
         {
-            if (succeeded)
+            TemporaryWorkspaceCleanup.TryDeleteDirectory(tempAssetOverlayDir);
+
+            // Preserve failed staging files on disk ONLY when finalization fails after scaffold generation
+            if (!succeeded && generatedScaffold?.MarkdownFiles is { Count: > 0 })
             {
-                TemporaryWorkspaceCleanup.TryDeleteDirectory(stageDir);
-            }
-            else
-            {
-                RestoreStageAfterRollback(preservedStageBackup, stageDir);
+                TryWriteFailedStage(stageDir, fullWs, generatedScaffold);
                 PruneOldFailedStages(Path.GetDirectoryName(stageDir), maxKeep: 3);
             }
         }
     }
 
-    private static string? BackupStageBeforeRollback(string stageDir)
+    private static async Task MaterializeAssetsOverlayAsync(
+        string destDir,
+        string sourceBaseDir,
+        IReadOnlyList<string>? relativeAssets,
+        bool requiresPlaceholderImage,
+        CancellationToken ct)
     {
-        if (!Directory.Exists(stageDir))
-            return null;
+        Directory.CreateDirectory(destDir);
+        if (requiresPlaceholderImage)
+        {
+            var phPath = Path.Combine(destDir, "assets", "placeholder.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(phPath)!);
+            if (!File.Exists(phPath))
+                await File.WriteAllBytesAsync(phPath, ScaffoldGenerator.PlaceholderPngBytes, ct);
+        }
 
+        if (relativeAssets is null) return;
+        foreach (var rel in relativeAssets)
+        {
+            if (PathConfinement.TryResolveInside(sourceBaseDir, rel, out var srcFull) && File.Exists(srcFull) &&
+                PathConfinement.TryResolveInside(destDir, rel, out var dstFull))
+            {
+                if (string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
+                File.Copy(srcFull, dstFull, overwrite: true);
+            }
+        }
+    }
+
+    private static void TryWriteFailedStage(string stageDir, string fullWs, GeneratedScaffoldResult scaffold)
+    {
         try
         {
-            var tempBackup = Path.Combine(Path.GetTempPath(), $"mby_failed_stage_{Guid.NewGuid():N}");
-            CopyDirectoryRecursive(stageDir, tempBackup);
-            return tempBackup;
+            Directory.CreateDirectory(stageDir);
+            foreach (var (fileName, content) in scaffold.MarkdownFiles!)
+                File.WriteAllText(Path.Combine(stageDir, fileName), content);
+
+            if (scaffold.RequiresPlaceholderImage)
+            {
+                var phPath = Path.Combine(stageDir, "assets", "placeholder.png");
+                Directory.CreateDirectory(Path.GetDirectoryName(phPath)!);
+                if (!File.Exists(phPath))
+                    File.WriteAllBytes(phPath, ScaffoldGenerator.PlaceholderPngBytes);
+            }
+
+            if (scaffold.ReferencedAssetPaths is { Count: > 0 })
+            {
+                foreach (var rel in scaffold.ReferencedAssetPaths)
+                {
+                    if (PathConfinement.TryResolveInside(fullWs, rel, out var srcFull) && File.Exists(srcFull) &&
+                        PathConfinement.TryResolveInside(stageDir, rel, out var dstFull))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
+                        File.Copy(srcFull, dstFull, overwrite: true);
+                    }
+                }
+            }
         }
         catch
         {
-            return null;
-        }
-    }
-
-    private static void RestoreStageAfterRollback(string? backupDir, string stageDir)
-    {
-        if (string.IsNullOrWhiteSpace(backupDir) || !Directory.Exists(backupDir))
-            return;
-
-        try
-        {
-            if (!Directory.Exists(stageDir))
-                CopyDirectoryRecursive(backupDir, stageDir);
-        }
-        catch { }
-        finally
-        {
-            try { Directory.Delete(backupDir, recursive: true); } catch { }
-        }
-    }
-
-    private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
-    {
-        Directory.CreateDirectory(targetDir);
-        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(sourceDir, file);
-            var dst = Path.Combine(targetDir, rel);
-            var parent = Path.GetDirectoryName(dst);
-            if (!string.IsNullOrWhiteSpace(parent))
-                Directory.CreateDirectory(parent);
-            File.Copy(file, dst, overwrite: true);
+            // Best-effort failure-stage preservation for user/agent inspection.
         }
     }
 
     private static Error AttachStageHint(Error err, string stageDir)
     {
-        if (!Directory.Exists(stageDir))
-            return err;
-
         var stageNote = $"Preserved staging files for inspection at: {stageDir}";
         var combinedHint = string.IsNullOrWhiteSpace(err.Hint)
             ? stageNote

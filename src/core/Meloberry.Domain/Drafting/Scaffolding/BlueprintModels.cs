@@ -104,12 +104,10 @@ public sealed record GeneratedScaffoldOutput(
 public static class BlueprintComponentHelpers
 {
     public static IReadOnlyList<BlueprintComponent> ResolveActiveComponents(
-        BlueprintContainerKind container,
         IReadOnlyList<BlueprintComponent>? components) =>
         (components ?? []).ToList();
 
     public static IReadOnlyList<BlueprintComponent> BuildFromLegacySelections(
-        BlueprintContainerKind container,
         string fallbackTitle,
         IReadOnlyList<BlueprintSelection>? selections)
     {
@@ -126,4 +124,10 @@ public static class BlueprintComponentHelpers
             result.Add(new BlueprintComponent("q1", BlueprintComponentKind.Quiz, articleSelections.Count > 0 ? $"{fallbackTitle} Quiz" : fallbackTitle, quizSelections));
         return result;
     }
+
+    public static IReadOnlyList<BlueprintComponent> BuildFromLegacySelections(
+        BlueprintContainerKind _,
+        string fallbackTitle,
+        IReadOnlyList<BlueprintSelection>? selections) =>
+        BuildFromLegacySelections(fallbackTitle, selections);
 }

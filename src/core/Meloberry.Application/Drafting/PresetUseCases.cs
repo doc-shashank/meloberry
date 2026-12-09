@@ -64,7 +64,7 @@ internal static class PresetNormalizationHelpers
         }
         else if (preset.Selections is { Count: > 0 })
         {
-            comps = BlueprintComponentHelpers.BuildFromLegacySelections(preset.Container, name, preset.Selections)
+            comps = BlueprintComponentHelpers.BuildFromLegacySelections(name, preset.Selections)
                 .Select(NormalizeComponent)
                 .ToList();
         }

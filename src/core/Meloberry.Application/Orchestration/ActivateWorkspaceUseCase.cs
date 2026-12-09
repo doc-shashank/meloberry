@@ -105,7 +105,6 @@ public sealed class ActivateWorkspaceHandler(
                 else if (preset.Selections is { Count: > 0 })
                 {
                     presetComponents = BlueprintComponentHelpers.BuildFromLegacySelections(
-                        preset.Container,
                         string.IsNullOrWhiteSpace(preset.Name) ? draft.Title : preset.Name,
                         preset.Selections);
                 }

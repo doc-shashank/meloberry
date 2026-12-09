@@ -666,9 +666,18 @@ public sealed class SqliteWorkspaceRepository(
     private static async Task<SqliteConnection> OpenConfiguredWorkspaceConnectionAsync(string dbPath, CancellationToken ct)
     {
         var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
-        await conn.OpenAsync(ct);
-        await ExecAsync(conn, null, "PRAGMA busy_timeout = 5000;", ct);
-        return conn;
+        try
+        {
+            await conn.OpenAsync(ct);
+            await ExecAsync(conn, null, "PRAGMA busy_timeout = 5000;", ct);
+            await ExecAsync(conn, null, "PRAGMA journal_mode = WAL;", ct);
+            return conn;
+        }
+        catch
+        {
+            await conn.DisposeAsync();
+            throw;
+        }
     }
 
     private static async Task<int> ReadUserVersionAsync(SqliteConnection conn, CancellationToken ct)

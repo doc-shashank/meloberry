@@ -40,7 +40,7 @@ public static class ScaffoldGenerator
         IReadOnlyDictionary<string, string> loadedMarkdownFiles,
         bool allowPlaceholders)
     {
-        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Container, blueprint.Components);
+        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Components);
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
@@ -116,7 +116,7 @@ public static class ScaffoldGenerator
         bool allowPlaceholders = true,
         IReadOnlyDictionary<string, JsonNode>? preParsedJsonSpecs = null)
     {
-        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Container, blueprint.Components);
+        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Components);
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
@@ -969,8 +969,6 @@ public static class ScaffoldGenerator
 
         return string.IsNullOrWhiteSpace(raw) ? null : raw.TrimStart('\uFEFF').Trim();
     }
-
-    // Use BlueprintComponentHelpers.ResolveActiveComponents directly.
 
     private static void CollectReferencedAssetsForPreParsedSpec(
         BlueprintSpecInstance inst,

@@ -1,9 +1,9 @@
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.ContentSpecs.Specs.DiagramExplore;
 
 namespace Meloberry.Domain.ContentSpecs;
 
-/// <summary>Collects all referenced relative asset paths across a session or standalone quiz.</summary>
+/// <summary>Collects all referenced relative asset paths across a session or standalone quiz via <see cref="DomainContentSpecRegistry"/>.</summary>
 public static class WorkspaceAssetCollector
 {
     public static List<string> CollectSessionAssets(StudySession session)
@@ -16,13 +16,13 @@ public static class WorkspaceAssetCollector
                 List<string>? diagPayloadPaths = null;
                 foreach (var b in comp.ArticleBlocks)
                 {
-                    if (b.Kind is ArticleBlockKind.Image or ArticleBlockKind.DiagramExplore && !string.IsNullOrWhiteSpace(b.ImagePath))
-                        assets.Add(b.ImagePath);
+                    if (DomainContentSpecRegistry.TryGetByBlockKind(b.Kind, out var descriptor))
+                        descriptor.CollectBlockAssets(b, assets);
+
                     if (b.Kind == ArticleBlockKind.DiagramExplore &&
-                        Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var dp) &&
-                        !string.IsNullOrWhiteSpace(dp?.ImagePath))
+                        DiagramExploreSpecDescriptor.TryGetPayloadImagePath(b) is { } diagImg)
                     {
-                        (diagPayloadPaths ??= []).Add(dp.ImagePath);
+                        (diagPayloadPaths ??= []).Add(diagImg);
                     }
                 }
                 if (diagPayloadPaths is not null)
@@ -49,46 +49,9 @@ public static class WorkspaceAssetCollector
         return assets;
     }
 
-    private static void CollectQuestionAssets(Question q, List<string> assets)
+    public static void CollectQuestionAssets(Question q, List<string> assets)
     {
-        if (q is McqQuestion mcq)
-        {
-            if (!string.IsNullOrWhiteSpace(mcq.ImagePath)) assets.Add(mcq.ImagePath);
-            assets.AddRange(mcq.Options.Where(o => !string.IsNullOrWhiteSpace(o.ImagePath)).Select(o => o.ImagePath!));
-            return;
-        }
-        if (q is FlashcardQuestion card)
-        {
-            if (!string.IsNullOrWhiteSpace(card.Front.ImagePath)) assets.Add(card.Front.ImagePath);
-            if (!string.IsNullOrWhiteSpace(card.Back.ImagePath)) assets.Add(card.Back.ImagePath);
-            return;
-        }
-        if (q is not PayloadQuestion pq)
-            return;
-
-        switch (pq.Type)
-        {
-            case QuestionType.RelabelImage when Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(pq.PayloadJson, out var rel) && !string.IsNullOrWhiteSpace(rel?.ImagePath):
-                assets.Add(rel.ImagePath);
-                break;
-            case QuestionType.SpotError when Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var se) && !string.IsNullOrWhiteSpace(se?.ImagePath):
-                assets.Add(se.ImagePath);
-                break;
-            case QuestionType.Numeric when Phase1PayloadCodec.TryDeserialize<NumericPayload>(pq.PayloadJson, out var numP) && !string.IsNullOrWhiteSpace(numP?.ImagePath):
-                assets.Add(numP.ImagePath);
-                break;
-            case QuestionType.CaseGroup when Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var caseP) && caseP is not null:
-                if (!string.IsNullOrWhiteSpace(caseP.ImagePath))
-                    assets.Add(caseP.ImagePath);
-                if (caseP.Questions is not null)
-                {
-                    foreach (var sub in caseP.Questions)
-                    {
-                        if (sub is not null && Quiz.TryParseQuestionType(sub.Type, out var subType) && subType != QuestionType.CaseGroup)
-                            CollectQuestionAssets(sub.RehydrateToDomainQuestion(subType, $"{q.Id}:sub-{sub.Index}", q.ContainerId), assets);
-                    }
-                }
-                break;
-        }
+        if (DomainContentSpecRegistry.TryGetByQuestionType(q.Type, out var descriptor))
+            descriptor.CollectQuestionAssets(q, assets);
     }
 }
