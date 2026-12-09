@@ -73,6 +73,10 @@ if (-not $SkipPublish) {
 }
 
 New-Item -ItemType Directory -Path $installersDir -Force | Out-Null
+# Clean up legacy lowercase-prefixed installer filenames if present
+Get-ChildItem -Path $installersDir -Filter 'meloberry-*.exe' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -cmatch '^meloberry-' } |
+    Remove-Item -Force
 $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
 
 if ($buildSuite) {
@@ -98,9 +102,10 @@ if ($buildCli) {
 
 if ($buildMelomg) {
     $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
+    $melomgPublishDir = Join-Path $repoRoot 'app\melomg'
     Write-Host ""
     Write-Host "==> Building Meloberry Standalone MELOMG Installer (v$melomgVersion)" -ForegroundColor Cyan
-    & $iscc "/DAppVersion=$melomgVersion" "/DOutputDir=$installersDir" $melomgIss
+    & $iscc "/DAppVersion=$melomgVersion" "/DMelomgPublishDir=$melomgPublishDir" "/DOutputDir=$installersDir" $melomgIss
     if ($LASTEXITCODE -ne 0) { throw "MELOMG installer build failed with exit code $LASTEXITCODE." }
 }
 

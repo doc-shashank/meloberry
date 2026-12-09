@@ -15,8 +15,8 @@ param(
 
     [switch]$PruneOldCli,
 
-    # Also publishes the mby CLI for linux-x64 and osx-arm64 as app\mby-cli-<ver>-<rid>
-    # (framework-dependent single-file; ignored when -SkipCli is set).
+    # Also publishes mby CLI and melomg for linux-x64 and osx-arm64 as framework-dependent
+    # single-file binaries under app\ (ignored when the corresponding -Skip* switch is set).
     [switch]$CrossPlatform
 )
 
@@ -25,7 +25,9 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $appDir = Join-Path $repoRoot 'app'
+$cliOutDir = Join-Path $appDir 'cli'
 $guiOutDir = Join-Path $appDir 'gui'
+$melomgOutDir = Join-Path $appDir 'melomg'
 $publishMelomg = -not $SkipMelomg
 
 function Invoke-DotnetPublish {
@@ -42,6 +44,11 @@ function Invoke-DotnetPublish {
     }
 }
 
+function Strip-PublishSymbols {
+    param([Parameter(Mandatory = $true)][string]$Directory)
+    Get-ChildItem -Path $Directory -Include '*.pdb', '*.xml' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+}
+
 Push-Location $repoRoot
 try {
     New-Item -ItemType Directory -Path $appDir -Force | Out-Null
@@ -50,15 +57,23 @@ try {
         if ($PruneOldCli) {
             Get-ChildItem -Path $appDir -Filter 'mby-cli-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
         }
+        if (Test-Path $cliOutDir) {
+            Remove-Item -Path $cliOutDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $cliOutDir -Force | Out-Null
 
         $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
         $webAssetArgs = if ($Configuration -ieq 'Release') { @('-p:MinifyWebAssets=true') } else { @() }
-        Invoke-DotnetPublish -Title "Publishing Meloberry.Cli ($Configuration) -> app\" -Arguments (@(
+        Invoke-DotnetPublish -Title "Publishing Meloberry.Cli ($Configuration) -> app\cli\" -Arguments (@(
             $cliProj,
             '-c', $Configuration,
             '-r', 'win-x64',
+            '--self-contained', 'false',
+            '-o', $cliOutDir,
             '--nologo'
         ) + $webAssetArgs)
+
+        Strip-PublishSymbols -Directory $cliOutDir
 
         if ($CrossPlatform) {
             $cliCsprojRaw = Get-Content -Path $cliProj -Raw
@@ -73,7 +88,7 @@ try {
                     Get-ChildItem -Path $appDir -Filter "mby-cli-*-$rid" -File -ErrorAction SilentlyContinue | Remove-Item -Force
                 }
 
-                $ridOutDir = Join-Path $repoRoot "artifacts\cross-platform\publish\$rid"
+                $ridOutDir = Join-Path $repoRoot "artifacts\cross-platform\publish\cli\$rid"
                 if (Test-Path $ridOutDir) {
                     Remove-Item -Path $ridOutDir -Recurse -Force
                 }
@@ -83,6 +98,8 @@ try {
                     '-c', $Configuration,
                     '-r', $rid,
                     '--self-contained', 'false',
+                    '-p:PublishSingleFile=true',
+                    '-p:EnableCompressionInSingleFile=false',
                     '-o', $ridOutDir,
                     '--nologo'
                 ) + $webAssetArgs)
@@ -111,12 +128,13 @@ try {
             $guiProj,
             '-c', $Configuration,
             '-r', 'win-x64',
+            '--self-contained', 'false',
             '-o', $guiOutDir,
             '--nologo'
         ) + $guiWebAssetArgs)
 
         # Strip debug symbols, XML docs, and duplicate native loader already copied to app\gui\
-        Get-ChildItem -Path $guiOutDir -Include '*.pdb', '*.xml' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+        Strip-PublishSymbols -Directory $guiOutDir
         $dupWebViewLoader = Join-Path $guiOutDir 'runtimes\win-x64\native\WebView2Loader.dll'
         if ((Test-Path (Join-Path $guiOutDir 'WebView2Loader.dll')) -and (Test-Path $dupWebViewLoader)) {
             Remove-Item -Path $dupWebViewLoader -Force
@@ -143,23 +161,60 @@ try {
                 Get-ChildItem -Path $melomgAppDir -Filter 'meloberry-melomg-*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
             }
         }
+        if (Test-Path $melomgOutDir) {
+            Remove-Item -Path $melomgOutDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $melomgOutDir -Force | Out-Null
 
         $melomgProj = Join-Path $repoRoot 'modules\melomg\src\Melomg.Cli\Melomg.Cli.csproj'
-        Invoke-DotnetPublish -Title "Publishing modules/melomg v$melomgVersion ($Configuration) -> app\meloberry-melomg-$melomgVersion.exe" -Arguments @(
+        Invoke-DotnetPublish -Title "Publishing modules/melomg v$melomgVersion ($Configuration) -> app\melomg\" -Arguments @(
             $melomgProj,
             '-c', $Configuration,
             '-r', 'win-x64',
+            '--self-contained', 'false',
+            '-o', $melomgOutDir,
             '--nologo'
         )
 
-        $expectedMelomgExe = Join-Path $melomgAppDir "meloberry-melomg-$melomgVersion.exe"
+        Strip-PublishSymbols -Directory $melomgOutDir
+
+        $expectedMelomgExe = Join-Path $melomgOutDir 'melomg.exe'
         if (-not (Test-Path $expectedMelomgExe)) {
             throw "Expected '$expectedMelomgExe' after publishing modules/melomg (VersionPrefix=$melomgVersion), but it was not found."
         }
 
-        $destPath = Join-Path $appDir "meloberry-melomg-$melomgVersion.exe"
-        Copy-Item -Path $expectedMelomgExe -Destination $destPath -Force
-        Write-Host "  Copied meloberry-melomg-$melomgVersion.exe -> $destPath"
+        if ($CrossPlatform) {
+            foreach ($rid in @('linux-x64', 'osx-arm64')) {
+                if ($PruneOldCli) {
+                    Get-ChildItem -Path $appDir -Filter "meloberry-melomg-*-$rid" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+                }
+
+                $ridOutDir = Join-Path $repoRoot "artifacts\cross-platform\publish\melomg\$rid"
+                if (Test-Path $ridOutDir) {
+                    Remove-Item -Path $ridOutDir -Recurse -Force
+                }
+
+                Invoke-DotnetPublish -Title "Publishing modules/melomg for $rid ($Configuration) -> app\meloberry-melomg-$melomgVersion-$rid" -Arguments @(
+                    $melomgProj,
+                    '-c', $Configuration,
+                    '-r', $rid,
+                    '--self-contained', 'false',
+                    '-p:PublishSingleFile=true',
+                    '-p:EnableCompressionInSingleFile=false',
+                    '-o', $ridOutDir,
+                    '--nologo'
+                )
+
+                $ridBin = Join-Path $ridOutDir 'melomg'
+                if (-not (Test-Path $ridBin)) {
+                    throw "Expected '$ridBin' after publishing melomg for $rid, but it was not found."
+                }
+
+                $ridDest = Join-Path $appDir "meloberry-melomg-$melomgVersion-$rid"
+                Copy-Item -Path $ridBin -Destination $ridDest -Force
+                Write-Host "  Copied melomg ($rid) -> $ridDest"
+            }
+        }
     }
 
     Write-Host ""

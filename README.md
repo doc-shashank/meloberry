@@ -58,8 +58,8 @@ dotnet run --project src/apps/Meloberry.Gui/Meloberry.Gui.csproj -- --workspace 
 ### Windows Installers
 
 Pre-configured Inno Setup 6 installers are built via `scripts/build-installers.ps1` into `app/installers/`:
-- **Complete Suite** (`meloberry-complete-Setup.exe`): Independently toggleable GUI Studio + CLI (`mby.exe`) + `melomg.exe` with component version display and Modify/Repair/Uninstall maintenance mode
-- **Standalone GUI** (`meloberry-GUI-<ver>-Setup.exe`): `Meloberry.exe` + `docs/GUI.md`
+- **Complete Suite** (`Meloberry-Complete-Setup.exe`): Independently toggleable GUI Studio + CLI (`mby.exe`) + `melomg.exe` with component version display and Modify/Repair/Uninstall maintenance mode
+- **Standalone GUI** (`Meloberry-GUI-<ver>-Setup.exe`): `Meloberry.exe` + `docs/GUI.md`
 - **Standalone CLI** (`Meloberry-CLI-<ver>-Setup.exe`): `mby.exe` + `docs/cli/*.md`
 - **Standalone MELOMG** (`Meloberry-MELOMG-<ver>-Setup.exe`): `melomg.exe` + `docs/*.md`
 

@@ -5,7 +5,7 @@
     <VersionPrefix>0.4.0</VersionPrefix>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Meloberry CLI</Product>
-    <Company>Meloberry</Company>
+    <Company>Quartz Technologies</Company>
     <Authors>Shashank Agrahari</Authors>
     <Copyright>Copyright (C) 2025-2026 Shashank Agrahari</Copyright>
     <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
@@ -17,7 +17,7 @@
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
-    <AssemblyMetadata Include="AppName" Value="$(Company)" />
+    <AssemblyMetadata Include="AppName" Value="Meloberry" />
     <AssemblyMetadata Include="RepositoryUrl" Value="$(RepositoryUrl)" />
   </ItemGroup>
 

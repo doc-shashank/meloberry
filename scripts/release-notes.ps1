@@ -145,7 +145,7 @@ $requirements = switch ($targetNorm) {
 
 $installerPatterns = switch ($targetNorm) {
     'suite'  { @('*.exe') }
-    'gui'    { @('meloberry-GUI-*-Setup.exe') }
+    'gui'    { @('Meloberry-GUI-*-Setup.exe') }
     'cli'    { @('Meloberry-CLI-*-Setup.exe') }
     'melomg' { @('Meloberry-MELOMG-*-Setup.exe') }
 }
