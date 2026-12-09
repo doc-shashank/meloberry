@@ -25,7 +25,6 @@ public static class BuiltInPresetsCatalog
                 "session-standard-study",
                 "Standard Study Session",
                 "Balanced concept article with clinical callouts and tables followed by a mixed MCQ and flashcard practice quiz.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Core Concepts",
                     [
@@ -44,7 +43,6 @@ public static class BuiltInPresetsCatalog
                 "session-visual-clinical",
                 "Visual & Clinical Deep-Dive",
                 "Diagram-rich clinical module pairing interactive visual landmarks and hover notes with case vignettes and relabeling.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Anatomy & Mechanism",
                     [
@@ -67,7 +65,6 @@ public static class BuiltInPresetsCatalog
                 "session-rapid-revision",
                 "Rapid High-Yield Revision",
                 "Fast-paced summary with step-by-step reveals and comparison tables followed by high-yield recall drills.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "High-Yield Summary",
                     [
@@ -89,7 +86,6 @@ public static class BuiltInPresetsCatalog
                 "article-concept-guide",
                 "Structured Concept Guide",
                 "Focused study article combining narrative explanations, clinical callouts, comparison tables, and progressive reveals.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Concept Guide",
                     [
@@ -104,7 +100,6 @@ public static class BuiltInPresetsCatalog
                 "article-visual-atlas",
                 "Visual Atlas & Diagram Walkthrough",
                 "Image-centric study article featuring figures, interactive diagram exploration, and hover definition cards.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Visual Atlas",
                     [
@@ -120,7 +115,6 @@ public static class BuiltInPresetsCatalog
                 "article-clinical-notes",
                 "High-Yield Clinical Notes",
                 "Concise bedside reference article with structured text, pearl/warning callouts, tables, and hover links.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Clinical Notes",
                     [
@@ -136,7 +130,6 @@ public static class BuiltInPresetsCatalog
                 "quiz-exam-drill",
                 "Exam Practice Drill",
                 "Board-style practice quiz mixing single/multi MCQs, assertion-reason, clinical case vignette, and numeric calculation.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Exam Practice Drill",
                     [
@@ -151,7 +144,6 @@ public static class BuiltInPresetsCatalog
                 "quiz-active-recall",
                 "Active Recall & Flashcard Deck",
                 "Memory-focused recall quiz combining flashcards, fill-in-the-blank prompts, matching, and classification.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Active Recall Deck",
                     [
@@ -166,7 +158,6 @@ public static class BuiltInPresetsCatalog
                 "quiz-mechanism-lab",
                 "Mechanisms & Visual Lab Quiz",
                 "Applied reasoning quiz featuring pathway ordering, differentiation tables, diagram relabeling, and error spotting.",
-                BlueprintContainerKind.Session,
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Mechanisms & Lab",
                     [
@@ -183,14 +174,13 @@ public static class BuiltInPresetsCatalog
         string id,
         string name,
         string description,
-        BlueprintContainerKind container,
         IReadOnlyList<BlueprintComponent> components)
     {
         return new WorkflowPreset(
             Id: id,
             Name: name,
             Description: description,
-            Container: container,
+            Container: BlueprintContainerKind.Session,
             Selections: null,
             Components: components,
             IsBuiltIn: true);

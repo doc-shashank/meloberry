@@ -177,6 +177,7 @@ public sealed partial class FileContentInspector(ChainTransactionManager? transa
         bool existed = File.Exists(destinationPath);
         if (!existed)
         {
+            transactionManager?.BackupFileForRollback(destinationPath);
             sourceStream.Position = 0;
             await using var dst = new FileStream(
                 destinationPath, FileMode.Create, FileAccess.Write, FileShare.None,
@@ -199,7 +200,10 @@ public sealed partial class FileContentInspector(ChainTransactionManager? transa
         var destinationPath = Path.Combine(assetsDir, fileName);
         bool existed = File.Exists(destinationPath);
         if (!existed)
+        {
+            transactionManager?.BackupFileForRollback(destinationPath);
             await File.WriteAllBytesAsync(destinationPath, bytes, cancellationToken);
+        }
 
         return (Path.Combine("assets", fileName).Replace('\\', '/'), existed);
     }

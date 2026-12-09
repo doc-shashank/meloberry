@@ -86,7 +86,7 @@ public sealed class WorkspaceDraft
         var description = string.IsNullOrWhiteSpace(snapshot.Description) ? null : snapshot.Description.Trim();
         var rawComponents = snapshot.Components is { Count: > 0 }
             ? snapshot.Components
-            : BuildComponentsFromLegacySelections(snapshot.Container, title, snapshot.Selections);
+            : BlueprintComponentHelpers.BuildFromLegacySelections(title, snapshot.Selections);
 
         var normalizedComponents = rawComponents
             .Select((c, idx) => NormalizeComponent(c, idx + 1))
@@ -129,7 +129,7 @@ public sealed class WorkspaceDraft
             AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists);
 
     public IReadOnlyList<BlueprintComponent> ResolveActiveComponents() =>
-        BlueprintComponentHelpers.ResolveActiveComponents(Container, _components);
+        BlueprintComponentHelpers.ResolveActiveComponents(_components);
 
     public DraftReadinessReport EvaluateReadiness()
     {
@@ -881,12 +881,6 @@ public sealed class WorkspaceDraft
             OrderedItems = renumbered
         };
     }
-
-    private static IReadOnlyList<BlueprintComponent> BuildComponentsFromLegacySelections(
-        BlueprintContainerKind container,
-        string fallbackTitle,
-        IReadOnlyList<BlueprintSelection>? selections) =>
-        BlueprintComponentHelpers.BuildFromLegacySelections(container, fallbackTitle, selections);
 
     private static string FormatContainerLabel(BlueprintContainerKind kind) => DraftDisplayLabels.FormatContainerLabel(kind);
 

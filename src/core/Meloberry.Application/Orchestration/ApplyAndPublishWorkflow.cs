@@ -29,7 +29,8 @@ public sealed record ApplySpecCommand(
     bool EmitSignal = false,
     string? SignalDirectory = null,
     bool SyncDraft = false,
-    bool SuppressSignal = false);
+    bool SuppressSignal = false,
+    DeclarativeApplySpec? PreParsedSpec = null);
 
 public sealed record ApplySpecResponse(
     string TargetId,
@@ -96,7 +97,8 @@ public sealed class ApplySpecHandler(
                 Quiet: command.Quiet,
                 Verbose: command.Verbose,
                 AssetBaseDirectoryOverride: command.AssetBaseDirectoryOverride,
-                InsertAtIndex: command.InsertAtIndex),
+                InsertAtIndex: command.InsertAtIndex,
+                PreParsedSpec: command.PreParsedSpec),
             cancellationToken);
 
         if (!applyRes.IsSuccess || command.DryRun)

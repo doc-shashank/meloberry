@@ -39,6 +39,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddContentSpecsDomain(this IServiceCollection services)
     {
+        services.TryAddSingleton<IContentSpecRegistry>(ContentSpecRegistry.Default);
         services.AddScoped<LintHandler>();
         services.AddScoped<GetSchemaHandler>();
         return services;

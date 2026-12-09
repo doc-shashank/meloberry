@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -60,45 +61,51 @@ public sealed class HttpLocalWebHost(
             using (listener)
             using (linkedCts)
             {
-                await RunHttpServerLoopAsync(listener, linkedCts.Token, async ctx =>
-                {
-                    var path = ctx.Request.Url?.AbsolutePath ?? "/";
-                    if (ctx.Request.HttpMethod == "POST" && string.Equals(path, "/api/analysis", StringComparison.OrdinalIgnoreCase))
+                await RunHttpServerLoopAsync(
+                    listener,
+                    linkedCts.Token,
+                    async ctx =>
                     {
-                        return await HandleAnalysisPostAsync(ctx, fullDir, exitAfterFirstAnalysis, onAnalysisCaptured, linkedCts.Token);
-                    }
+                        var path = ctx.Request.Url?.AbsolutePath ?? "/";
+                        if (ctx.Request.HttpMethod == "POST" && string.Equals(path, "/api/analysis", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return await HandleAnalysisPostAsync(ctx, fullDir, exitAfterFirstAnalysis, onAnalysisCaptured, linkedCts.Token);
+                        }
 
-                    if (!Uri.TryCreate("http://localhost" + path, UriKind.Absolute, out _))
-                    {
-                        await TryWriteStatusAsync(ctx.Response, 400, linkedCts.Token);
+                        if (!Uri.TryCreate("http://localhost" + path, UriKind.Absolute, out _))
+                        {
+                            await TryWriteStatusAsync(ctx.Response, 400, linkedCts.Token);
+                            return false;
+                        }
+
+                        string rel;
+                        try
+                        {
+                            rel = Uri.UnescapeDataString(path.TrimStart('/'));
+                        }
+                        catch (UriFormatException)
+                        {
+                            await TryWriteStatusAsync(ctx.Response, 400, linkedCts.Token);
+                            return false;
+                        }
+
+                        if (string.IsNullOrWhiteSpace(rel))
+                            rel = "index.html";
+
+                        try
+                        {
+                            if (!await WebHostUtilities.TryServeStaticFileAsync(ctx.Response, fullDir, rel, addSvgSandboxHeader: true, linkedCts.Token))
+                                await TryWriteStatusAsync(ctx.Response, 404, linkedCts.Token);
+                        }
+                        catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
+                        {
+                            // Client disconnected or listener closed; avoid crashing the server loop.
+                        }
                         return false;
-                    }
-
-                    string rel;
-                    try
-                    {
-                        rel = Uri.UnescapeDataString(path.TrimStart('/'));
-                    }
-                    catch (UriFormatException)
-                    {
-                        await TryWriteStatusAsync(ctx.Response, 400, linkedCts.Token);
-                        return false;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(rel))
-                        rel = "index.html";
-
-                    try
-                    {
-                        if (!await WebHostUtilities.TryServeStaticFileAsync(ctx.Response, fullDir, rel, addSvgSandboxHeader: true, linkedCts.Token))
-                            await TryWriteStatusAsync(ctx.Response, 404, linkedCts.Token);
-                    }
-                    catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
-                    {
-                        // Client disconnected or listener closed; avoid crashing the server loop.
-                    }
-                    return false;
-                });
+                    },
+                    canRunConcurrently: static ctx =>
+                        string.Equals(ctx.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ctx.Request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase));
             }
         }, CancellationToken.None);
 
@@ -545,37 +552,106 @@ public sealed class HttpLocalWebHost(
     private static async Task RunHttpServerLoopAsync(
         HttpListener listener,
         CancellationToken cancellationToken,
-        Func<HttpListenerContext, Task<bool>> handleRequestAsync)
+        Func<HttpListenerContext, Task<bool>> handleRequestAsync,
+        Func<HttpListenerContext, bool>? canRunConcurrently = null,
+        int maxConcurrentStaticRequests = 16)
     {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            HttpListenerContext ctx;
-            try
-            {
-                ctx = await listener.GetContextAsync().WaitAsync(cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
-            {
-                break;
-            }
+        using var concurrencyGate = canRunConcurrently is not null
+            ? new SemaphoreSlim(Math.Max(1, maxConcurrentStaticRequests), Math.Max(1, maxConcurrentStaticRequests))
+            : null;
+        var inFlight = canRunConcurrently is not null
+            ? new ConcurrentDictionary<Task, byte>()
+            : null;
 
-            try
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
             {
-                if (await handleRequestAsync(ctx))
+                HttpListenerContext ctx;
+                try
+                {
+                    ctx = await listener.GetContextAsync().WaitAsync(cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
+                {
+                    break;
+                }
+
+                if (canRunConcurrently is not null && concurrencyGate is not null && inFlight is not null && canRunConcurrently(ctx))
+                {
+                    try
+                    {
+                        await concurrencyGate.WaitAsync(cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { ctx.Response.Close(); } catch { }
+                        break;
+                    }
+
+                    Task? worker = null;
+                    worker = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await ExecuteRequestSafelyAsync(ctx, handleRequestAsync, cancellationToken);
+                        }
+                        finally
+                        {
+                            concurrencyGate.Release();
+                            if (worker is not null)
+                                inFlight.TryRemove(worker, out _);
+                        }
+                    }, CancellationToken.None);
+
+                    inFlight.TryAdd(worker, 0);
+                    if (worker.IsCompleted)
+                        inFlight.TryRemove(worker, out _);
+                    continue;
+                }
+
+                if (await ExecuteRequestSafelyAsync(ctx, handleRequestAsync, cancellationToken))
                     break;
             }
-            catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
+        }
+        finally
+        {
+            if (inFlight is { IsEmpty: false })
             {
-                // Ignore client disconnect or cancellation while handling request.
+                try
+                {
+                    await Task.WhenAll(inFlight.Keys);
+                }
+                catch
+                {
+                    // Individual request exceptions are already handled inside ExecuteRequestSafelyAsync.
+                }
             }
-            catch (Exception ex)
-            {
-                await TryWriteJsonAsync(ctx.Response, 500, new { error = ex.Message }, cancellationToken);
-            }
+        }
+    }
+
+    private static async Task<bool> ExecuteRequestSafelyAsync(
+        HttpListenerContext ctx,
+        Func<HttpListenerContext, Task<bool>> handleRequestAsync,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await handleRequestAsync(ctx);
+        }
+        catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // Ignore client disconnect or cancellation while handling request.
+            return false;
+        }
+        catch (Exception ex)
+        {
+            await TryWriteJsonAsync(ctx.Response, 500, new { error = ex.Message }, cancellationToken);
+            return false;
         }
     }
 
