@@ -75,8 +75,6 @@ public sealed class WorkspaceRpcController(
             case "spec.get":
             {
                 var topics = RpcParams.GetStringList(parameters, "topics");
-                if (topics is null && RpcParams.GetString(parameters, "topic") is { } singleTopic && !string.IsNullOrWhiteSpace(singleTopic))
-                    topics = [singleTopic];
 
                 var query = new GetSchemaQuery(
                     Topics: topics,

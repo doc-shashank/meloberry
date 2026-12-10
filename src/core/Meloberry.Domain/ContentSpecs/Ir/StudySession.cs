@@ -67,6 +67,8 @@ public sealed class StudySession
         SessionComponent component;
         if (normalized == "article")
             component = SessionComponent.CreateArticle(componentId, Id, 1);
+        else if (normalized == "quiz")
+            component = SessionComponent.CreateQuiz(componentId, Id, 1, QuizType.Mixed, WorkingDirectory);
         else if (Quiz.TryParseQuizType(normalized, out var quizType))
             component = SessionComponent.CreateQuiz(componentId, Id, 1, quizType, WorkingDirectory);
         else

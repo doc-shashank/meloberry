@@ -76,7 +76,7 @@ internal static class DraftSpecMaterializer
                 {
                     articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Reveal, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
                 }
-                else if (bKind is "diagram-explore" or "diagramexplore")
+                else if (bKind == "diagram-explore")
                 {
                     string? payloadJson = b.PayloadJson;
                     string? imgPath = b.ImagePath;

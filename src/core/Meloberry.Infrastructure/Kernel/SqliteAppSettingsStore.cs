@@ -28,8 +28,6 @@ public sealed class SqliteAppSettingsStore(MeloberryStorageOptions options)
                     """;
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
             }
-            await EnsureWorkspaceRegistryColumnsAsync(conn, cancellationToken);
-            await EnsureEntityIndexCompositePrimaryKeyAsync(conn, cancellationToken);
             _initialized = true;
         }
         finally
@@ -47,53 +45,6 @@ public sealed class SqliteAppSettingsStore(MeloberryStorageOptions options)
     }
 
     public SqliteConnection OpenAppConnection() => new($"Data Source={options.AppSettingsDbPath};Pooling=False");
-
-    private static async Task EnsureEntityIndexCompositePrimaryKeyAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        bool workspaceIdInPk = false;
-        await using (var infoCmd = conn.CreateCommand())
-        {
-            infoCmd.CommandText = "PRAGMA table_info(EntityIndex);";
-            await using var reader = await infoCmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-            {
-                var colName = reader.GetString(1);
-                var pkOrdinal = reader.GetInt32(5);
-                if (string.Equals(colName, "WorkspaceId", StringComparison.OrdinalIgnoreCase) && pkOrdinal > 0)
-                {
-                    workspaceIdInPk = true;
-                    break;
-                }
-            }
-        }
-
-        if (workspaceIdInPk)
-            return;
-
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        await using (var migrate = conn.CreateCommand())
-        {
-            migrate.Transaction = (SqliteTransaction)tx;
-            migrate.CommandText = """
-                CREATE TABLE EntityIndex_v2 (EntityId TEXT NOT NULL, WorkspaceId TEXT NOT NULL, PRIMARY KEY (EntityId, WorkspaceId));
-                INSERT OR IGNORE INTO EntityIndex_v2 (EntityId, WorkspaceId) SELECT EntityId, WorkspaceId FROM EntityIndex;
-                DROP TABLE EntityIndex;
-                ALTER TABLE EntityIndex_v2 RENAME TO EntityIndex;
-                CREATE INDEX IF NOT EXISTS IX_EntityIndex_EntityId ON EntityIndex(EntityId);
-                CREATE INDEX IF NOT EXISTS IX_EntityIndex_WorkspaceId ON EntityIndex(WorkspaceId);
-                """;
-            await migrate.ExecuteNonQueryAsync(ct);
-        }
-        await tx.CommitAsync(ct);
-    }
-
-    private static Task EnsureWorkspaceRegistryColumnsAsync(SqliteConnection conn, CancellationToken ct) =>
-        SqliteSchemaHelper.EnsureColumnsAsync(
-            conn,
-            ct,
-            "WorkspaceRegistry",
-            ("ItemCount", "INTEGER NULL"),
-            ("DbLastWriteUtc", "TEXT NULL"));
 
     private static async Task ConfigureBusyTimeoutAsync(SqliteConnection conn, CancellationToken ct)
     {

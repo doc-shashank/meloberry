@@ -10,7 +10,6 @@ public sealed record WorkflowPreset(
     string Name,
     string Description,
     BlueprintContainerKind Container,
-    IReadOnlyList<BlueprintSelection>? Selections = null,
     IReadOnlyList<BlueprintComponent>? Components = null,
     bool IsBuiltIn = false);
 

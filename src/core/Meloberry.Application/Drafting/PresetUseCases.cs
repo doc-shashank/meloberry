@@ -57,28 +57,15 @@ internal static class PresetNormalizationHelpers
         var name = string.IsNullOrWhiteSpace(preset.Name) ? "Untitled Preset" : preset.Name.Trim();
         var desc = (preset.Description ?? string.Empty).Trim();
 
-        IReadOnlyList<BlueprintComponent> comps;
-        if (preset.Components is { Count: > 0 })
-        {
-            comps = preset.Components.Select(NormalizeComponent).ToList();
-        }
-        else if (preset.Selections is { Count: > 0 })
-        {
-            comps = BlueprintComponentHelpers.BuildFromLegacySelections(name, preset.Selections)
-                .Select(NormalizeComponent)
-                .ToList();
-        }
-        else
-        {
-            comps = [];
-        }
+        IReadOnlyList<BlueprintComponent> comps = preset.Components is { Count: > 0 }
+            ? preset.Components.Select(NormalizeComponent).ToList()
+            : [];
 
         return new WorkflowPreset(
             Id: id,
             Name: name,
             Description: desc,
             Container: preset.Container,
-            Selections: null,
             Components: comps,
             IsBuiltIn: isBuiltIn);
     }
@@ -322,7 +309,7 @@ public sealed class ExportPresetHandler(
                     .ToList();
 
                 var wfPreset = PresetNormalizationHelpers.NormalizeWorkflowPreset(
-                    new WorkflowPreset(string.Empty, wfName, wfDesc, snapshot.Container, null, strippedComps, false),
+                    new WorkflowPreset(string.Empty, wfName, wfDesc, snapshot.Container, strippedComps, false),
                     isBuiltIn: false);
 
                 presetFile = new MbyPresetFile(
@@ -493,8 +480,7 @@ public sealed class ApplyPresetHandler(
                 Title = string.IsNullOrWhiteSpace(currentSnap.Title) || string.Equals(currentSnap.Title, BuiltInPresetsCatalog.All[0].Name, StringComparison.Ordinal)
                     ? wf.Name
                     : currentSnap.Title,
-                Components = wf.Components,
-                Selections = null
+                Components = wf.Components
             };
             draft = WorkspaceDraft.Rehydrate(replacedSnapshot, workingDirectoryOverride: fullWs);
             summary = $"Applied workflow preset '{wf.Name}'.";

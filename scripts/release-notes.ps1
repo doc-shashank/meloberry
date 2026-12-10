@@ -9,8 +9,6 @@ param(
 
     [string]$OutputPath,
 
-    [switch]$Archive,
-
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$RemainingArgs
 )
@@ -20,13 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 if ($RemainingArgs) {
     foreach ($arg in $RemainingArgs) {
-        if ($arg -eq '--archive' -or $arg -ieq '-archive') {
-            $Archive = $true
-        } else {
-            Write-Host "[error] Unknown argument: '$arg'" -ForegroundColor Red
-            Write-Host "Usage: release-notes [-Target <meloberry|melomg>] [-ReleaseVersion <X.Y.Z>] [-NotesFile <path>] [-OutputPath <path>] [-Archive]" -ForegroundColor Cyan
-            exit 1
-        }
+        Write-Host "[error] Unknown argument: '$arg'" -ForegroundColor Red
+        Write-Host "Usage: release-notes [-Target <meloberry|melomg>] [-ReleaseVersion <X.Y.Z>] [-NotesFile <path>] [-OutputPath <path>]" -ForegroundColor Cyan
+        exit 1
     }
 }
 
@@ -168,7 +162,3 @@ if (-not [string]::IsNullOrWhiteSpace($outParent)) {
 }
 Set-Content -Path $OutputPath -Value $sb.ToString() -NoNewline -Encoding UTF8
 Write-Host "[ok] Generated release notes: $OutputPath" -ForegroundColor Green
-
-if ($Archive) {
-    Write-Host "[info] -Archive is enabled by default via release-notes/<component>/<version>/." -ForegroundColor Cyan
-}

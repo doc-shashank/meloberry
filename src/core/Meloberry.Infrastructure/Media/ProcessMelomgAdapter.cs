@@ -663,14 +663,12 @@ public sealed class ProcessMelomgAdapter(
         IReadOnlyList<string>? registryInstallDirectories)
     {
         var directName = OperatingSystem.IsWindows() ? "melomg.exe" : "melomg";
-        var versionedPattern = OperatingSystem.IsWindows() ? "meloberry-melomg-*.exe" : "meloberry-melomg-*";
 
         // 1. Explicit configured path, MELOMG_EXE, and local/sibling MELOMG directories (before registry & PATH).
         var found = ExecutableResolver.Resolve(
             configuredPath,
             "MELOMG",
             directName,
-            versionedPattern,
             MelomgPathNames,
             baseDirectory,
             envExecutable,
@@ -682,7 +680,6 @@ public sealed class ProcessMelomgAdapter(
                 configuredPath,
                 "MELOMG",
                 "melomg.exe",
-                "meloberry-melomg-*.exe",
                 MelomgPathNames,
                 baseDirectory,
                 envExecutable,
@@ -715,7 +712,6 @@ public sealed class ProcessMelomgAdapter(
                 configuredPath: null,
                 "MELOMG",
                 directName,
-                versionedPattern,
                 MelomgPathNames,
                 baseDirectory: baseDirectory,
                 envExecutable: null,

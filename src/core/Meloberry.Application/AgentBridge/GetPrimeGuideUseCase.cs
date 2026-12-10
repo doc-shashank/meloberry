@@ -54,7 +54,7 @@ public sealed class GetPrimeGuideHandler(
         "markdown", "patch", "batch", "pkg", "build", "analyze"
     ];
 
-    private static readonly string[] V2Commands =
+    private static readonly string[] Commands =
         ["prime", "spec", "preset", "pdf", "draft", "check", "build", "pkg", "layout", "analyze", "review", "version"];
 
     public async Task<Result<GetPrimeGuideResponse>> HandleAsync(
@@ -86,7 +86,7 @@ public sealed class GetPrimeGuideHandler(
                  prime [--workspace d] [--format docs|card|agents-md|prompt]
                  spec [t|@grp..] [--templates] [--nested] [--icons]
                  preset <list|apply|export|import|save|rm> [-o f]
-                 pdf <status|install|index|extract|masks> [--obfuscate-labels] [--emit-relabel-yaml]
+                 pdf <status|install|index|extract|masks> [--obfuscate-labels] [--emit-boxes-yaml]
                  draft <get|replace|patch|comp|spec|sync|finalize> [--workspace d] [--dry-run] [--no-signal]
                  check <addr|--readiness> [--workspace d]
                  build <t|-> [-o d] [--verify|--static-only] [--all-themes] [--no-signal] [--sync-draft]
@@ -102,13 +102,13 @@ public sealed class GetPrimeGuideHandler(
                 meta.Version,
                 guide,
                 ImplementedSpecTopics,
-                V2Commands,
+                Commands,
                 TokenEstimator.EstimateTokens(guide),
                 guide.Length,
                 WrittenPath: writtenPath));
         }
 
-        if (normalizedFormat is "agents-md" or "agentsmd" or "agents_md")
+        if (normalizedFormat is "agents-md")
         {
             return await HandleAgentsMdAsync(query, meta, cancellationToken);
         }
@@ -177,7 +177,7 @@ public sealed class GetPrimeGuideHandler(
             Version: meta.Version,
             Guide: message,
             SpecTopics: ImplementedSpecTopics,
-            Commands: V2Commands,
+            Commands: Commands,
             ApproximateTokens: TokenEstimator.EstimateTokens(message),
             CharacterCount: message.Length,
             WrittenPath: agentsPath,
@@ -305,7 +305,7 @@ public sealed class GetPrimeGuideHandler(
             meta.Version,
             markdown,
             ImplementedSpecTopics,
-            V2Commands,
+            Commands,
             TokenEstimator.EstimateTokens(markdown),
             markdown.Length,
             includedTopics,
@@ -418,7 +418,7 @@ public sealed class GetPrimeGuideHandler(
             Version: meta.Version,
             Guide: rendered.Markdown,
             SpecTopics: ImplementedSpecTopics,
-            Commands: V2Commands,
+            Commands: Commands,
             ApproximateTokens: rendered.ApproximateTokens,
             CharacterCount: rendered.CharacterCount,
             IncludedTopics: null,

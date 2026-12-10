@@ -46,10 +46,10 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
         public static bool IsValidToleranceMode(string? mode) =>
             string.IsNullOrWhiteSpace(mode)
-            || mode.Trim().ToLowerInvariant() is "absolute" or "abs" or "percent" or "pct" or "relative" or "%";
+            || mode.Trim().ToLowerInvariant() is "absolute" or "percent";
 
         public static string NormalizeToleranceMode(string? mode) =>
-            mode?.Trim().ToLowerInvariant() is "percent" or "pct" or "relative" or "%"
+            string.Equals(mode?.Trim(), "percent", StringComparison.OrdinalIgnoreCase)
                 ? "percent"
                 : "absolute";
     }

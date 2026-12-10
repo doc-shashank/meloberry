@@ -39,7 +39,6 @@ public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOp
             configuredPath,
             "CLI",
             isWindows ? WindowsDirectNames : UnixDirectNames,
-            isWindows ? "mby-cli-*.exe" : "mby-cli-*",
             isWindows ? WindowsPathNames : UnixPathNames,
             baseDirectory,
             envExecutable,

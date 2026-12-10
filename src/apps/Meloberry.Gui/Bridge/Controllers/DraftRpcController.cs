@@ -187,7 +187,7 @@ public sealed class DraftRpcController(
             {
                 var command = new SavePresetCommand(
                     InputFilePath: RpcParams.GetString(parameters, "inputFilePath"),
-                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "preset") ?? RpcParams.GetRawJsonOrString(parameters, "inlineJson"));
+                    InlineJson: RpcParams.GetRawJsonOrString(parameters, "preset"));
                 return RpcParams.Box(await savePresetHandler.HandleAsync(command, cancellationToken));
             }
 

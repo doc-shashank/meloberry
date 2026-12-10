@@ -138,11 +138,11 @@ public sealed class DraftAndPresetTests : IDisposable
         await File.WriteAllTextAsync(notePath, "# Intro\nBody.");
         await TestAssets.WritePngAsync(imgPath);
 
-        // Legacy pc-draft.json migration on read (including legacy standaloneArticle container)
-        var legacyJson = """
+        // Standard .meloberry/draft.json load on read
+        var draftJson = """
         {
-          "container": "standaloneArticle",
-          "title": "Legacy Study",
+          "container": "session",
+          "title": "Study Session",
           "workflowMode": "classicPrompt",
           "sourceText": "Raw source notes",
           "copiedFolders": ["refs"],
@@ -151,19 +151,19 @@ public sealed class DraftAndPresetTests : IDisposable
             {
               "id": "a1",
               "kind": "article",
-              "title": "Legacy Article",
+              "title": "Study Article",
               "selections": [{ "topic": "text", "enabled": true, "desiredCount": 1 }]
             }
           ]
         }
         """;
-        await File.WriteAllTextAsync(Path.Combine(metaDir, "pc-draft.json"), legacyJson);
+        await File.WriteAllTextAsync(Path.Combine(metaDir, "draft.json"), draftJson);
 
         var loaded = await getDraft.HandleAsync(new GetDraftQuery(ws));
         Assert.True(loaded.IsSuccess, loaded.Error?.Description);
         Assert.Equal(BlueprintContainerKind.Session, loaded.Value.Draft.Container);
         Assert.Single(loaded.Value.Draft.Components!);
-        Assert.Equal("Legacy Study", loaded.Value.Draft.Title);
+        Assert.Equal("Study Session", loaded.Value.Draft.Title);
         Assert.Equal("Raw source notes", loaded.Value.Draft.SourceText);
         Assert.Equal(["refs"], loaded.Value.Draft.CopiedFolders);
         Assert.Single(loaded.Value.Draft.Attachments!);
@@ -795,9 +795,10 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var appDir = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
-        var versionedCli = Path.Combine(appDir, "mby-cli-0.3.0.exe");
-        File.WriteAllText(versionedCli, "versioned");
-        Assert.Equal(versionedCli, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
+        var appMby = Path.Combine(appDir, "mby.exe");
+        File.WriteAllText(appMby, "app");
+        // ../app takes precedence over sibling ../CLI in ExecutableResolver
+        Assert.Equal(appMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var envMby = Path.Combine(_fx.SubDir("env_bin"), "mby.exe");
         File.WriteAllText(envMby, "env");
@@ -823,11 +824,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         var siblingCliMby = Path.Combine(cliDir, "mby");
         File.WriteAllText(siblingCliMby, "cli");
         Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
-
-        var appDir = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
-        var versionedCli = Path.Combine(appDir, "mby-cli-0.4.0");
-        File.WriteAllText(versionedCli, "versioned");
-        Assert.Equal(versionedCli, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
     }
 
     [Fact]

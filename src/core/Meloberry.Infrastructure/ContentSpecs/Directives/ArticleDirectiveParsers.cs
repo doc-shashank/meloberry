@@ -167,7 +167,6 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
     };
 
     public override string CanonicalName => "diagram-explore";
-    public override IReadOnlyList<string> Aliases => ["diagram-explore", "diagramexplore"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.ArticleBlock;
     protected override HashSet<string> AllowedAttrs => Attrs;
     protected override HashSet<string> AllowedSubSections => EmptySubSections;
@@ -382,7 +381,7 @@ internal sealed class LinkDirectiveParser : IMarkdownDirectiveParser
     };
 
     public string CanonicalName => "link";
-    public IReadOnlyList<string> Aliases => ["link", "link-card"];
+    public IReadOnlyList<string> Aliases => ["link"];
     public MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.LinkCard;
 
     public Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext ctx)

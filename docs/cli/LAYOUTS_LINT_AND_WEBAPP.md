@@ -11,7 +11,7 @@ Layout profiles persist in `<app-data>/app_settings.db` (`LayoutProfiles` table)
   - Question specs (`mcq` base): `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric`
   - (`flashcard` has no separate Tier-2 children; it is both a base profile and a spec.)
 - **Deck-Global Properties:** `themeMode` and `slideTransitionMs` synchronize across all profiles.
-- **`mby layout edit [target]`:** Launches the 19-spec editor (`text`..`case`; legacy aliases `article` -> `text`, `mcq` -> `mcq`, `flashcard` -> `flashcard`).
+- **`mby layout edit [target]`:** Launches the 19-spec editor (`text`..`case`; defaults to `text`).
 
 ### All 21 Layout Properties
 

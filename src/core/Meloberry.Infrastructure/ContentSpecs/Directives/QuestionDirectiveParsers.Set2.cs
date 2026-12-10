@@ -15,7 +15,6 @@ internal sealed class DiffDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "diff";
-    public override IReadOnlyList<string> Aliases => ["diff", "differentiation"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override string PositionalArgHint => " Use ':::diff{mode=\"fill\" title=\"...\"}'.";
     protected override HashSet<string> AllowedAttrs => Attrs;
@@ -173,7 +172,6 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "relabel";
-    public override IReadOnlyList<string> Aliases => ["relabel", "relabel-image"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override string PositionalArgHint => " Use ':::relabel{image=\"...\" mode=\"bank\" style=\"blur\"}'.";
     protected override HashSet<string> AllowedAttrs => Attrs;

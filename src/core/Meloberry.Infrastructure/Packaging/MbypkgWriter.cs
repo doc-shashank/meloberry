@@ -32,16 +32,16 @@ internal static class MbypkgWriter
     public static QuizPackageDto MapQuizToDto(Quiz quiz, bool includeLayouts) =>
         new(quiz.Id, quiz.Type.ToString(), quiz.Questions.Select(q => q switch
         {
-            McqQuestion m => new QuestionPackageDto(m.Id, m.Index, "Mcq", m.Text, m.MaxOptions, m.IsMultiCorrect,
+            McqQuestion m => new QuestionPackageDto(m.Id, m.Index, Question.ToWireString(m.Type), m.Text, m.MaxOptions, m.IsMultiCorrect,
                 m.Options.Select(o => new OptionPackageDto(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
                 null, null, includeLayouts ? m.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                 m.ImagePath, m.Explanation, m.RefKey, m.PayloadJson),
-            FlashcardQuestion f => new QuestionPackageDto(f.Id, f.Index, "Flashcard", null, 0, false, [],
+            FlashcardQuestion f => new QuestionPackageDto(f.Id, f.Index, Question.ToWireString(f.Type), null, 0, false, [],
                 new SidePackageDto(f.Front.Text, f.Front.ImagePath, f.Front.Position.ToString(), f.Front.IsPositionExplicit),
                 new SidePackageDto(f.Back.Text, f.Back.ImagePath, f.Back.Position.ToString(), f.Back.IsPositionExplicit),
                 includeLayouts ? f.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                 null, null, f.RefKey, f.PayloadJson),
-            PayloadQuestion p => new QuestionPackageDto(p.Id, p.Index, p.Type.ToString(), null, 0, false, [],
+            PayloadQuestion p => new QuestionPackageDto(p.Id, p.Index, Question.ToWireString(p.Type), null, 0, false, [],
                 null, null, includeLayouts ? p.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                 null, null, p.RefKey, p.PayloadJson),
             _ => throw new InvalidOperationException("Unsupported question type.")

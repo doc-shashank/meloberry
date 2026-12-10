@@ -10,7 +10,6 @@ namespace Meloberry.Infrastructure.Drafting;
 public sealed class JsonDraftRepository : IDraftRepository
 {
     public const string DraftRelativePath = ".meloberry/draft.json";
-    public const string LegacyDraftRelativePath = ".meloberry/pc-draft.json";
 
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
 
@@ -29,20 +28,15 @@ public sealed class JsonDraftRepository : IDraftRepository
         try
         {
             var draftPath = Path.Combine(normWs, DraftRelativePath.Replace('/', Path.DirectorySeparatorChar));
-            var legacyPath = Path.Combine(normWs, LegacyDraftRelativePath.Replace('/', Path.DirectorySeparatorChar));
 
-            string? pathToRead = File.Exists(draftPath)
-                ? draftPath
-                : (File.Exists(legacyPath) ? legacyPath : null);
-
-            if (pathToRead is null)
+            if (!File.Exists(draftPath))
                 return WorkspaceDraft.CreateDefault(normWs);
 
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 try
                 {
-                    var raw = (await File.ReadAllTextAsync(pathToRead, cancellationToken)).TrimStart('\uFEFF');
+                    var raw = (await File.ReadAllTextAsync(draftPath, cancellationToken)).TrimStart('\uFEFF');
                     if (string.IsNullOrWhiteSpace(raw))
                         return WorkspaceDraft.CreateDefault(normWs);
 

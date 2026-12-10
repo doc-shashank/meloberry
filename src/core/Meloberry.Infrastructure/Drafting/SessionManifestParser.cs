@@ -110,10 +110,10 @@ public sealed class SessionManifestParser : ISessionManifestParser
 
                 switch (key.ToLowerInvariant())
                 {
-                    case "title" or "name":
+                    case "title":
                         title = Unquote(val);
                         break;
-                    case "description" or "desc":
+                    case "description":
                         description = Unquote(val);
                         break;
                     case "components":
@@ -557,11 +557,11 @@ public sealed class SessionManifestParser : ISessionManifestParser
             case "topic": spec.Topic = value; break;
             case "subtype": spec.Subtype = value; break;
             case "notes": spec.Notes = value; break;
-            case "file" or "filepath": spec.File = value; break;
-            case "image" or "imagepath": spec.Image = value; break;
+            case "file": spec.File = value; break;
+            case "image": spec.Image = value; break;
             case "caption": spec.Caption = value; break;
             case "alt": spec.Alt = value; break;
-            case "raw" or "rawmarkdown": spec.Raw = value; break;
+            case "raw": spec.Raw = value; break;
             case "modes":
                 var cleaned = value.Trim();
                 if (cleaned.StartsWith('[') && cleaned.EndsWith(']'))

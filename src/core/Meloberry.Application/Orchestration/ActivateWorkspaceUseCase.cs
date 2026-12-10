@@ -97,21 +97,9 @@ public sealed class ActivateWorkspaceHandler(
 
             if (draft.ResolveActiveComponents().Count == 0)
             {
-                IReadOnlyList<BlueprintComponent> presetComponents;
-                if (preset.Components is { Count: > 0 })
-                {
-                    presetComponents = preset.Components.ToList();
-                }
-                else if (preset.Selections is { Count: > 0 })
-                {
-                    presetComponents = BlueprintComponentHelpers.BuildFromLegacySelections(
-                        string.IsNullOrWhiteSpace(preset.Name) ? draft.Title : preset.Name,
-                        preset.Selections);
-                }
-                else
-                {
-                    presetComponents = [];
-                }
+                IReadOnlyList<BlueprintComponent> presetComponents = preset.Components is { Count: > 0 }
+                    ? preset.Components.ToList()
+                    : [];
 
                 var updatedSnap = draft.ToSnapshot() with
                 {

@@ -294,9 +294,9 @@ public sealed class PersistenceAndPackagingTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task Sqlite_MigratesLegacyV13Db_And_ListWorkspacesIgnoresCorruptSubdirDb()
+    public async Task Sqlite_LoadsSchema_And_ListWorkspacesIgnoresCorruptSubdirDb()
     {
-        var wsRoot = _fx.SubDir("legacy_ws");
+        var wsRoot = _fx.SubDir("ws_root");
         var sessionId = "Session_20261120_100000_001";
         var sessionDir = Path.Combine(wsRoot, sessionId);
         Directory.CreateDirectory(Path.Combine(sessionDir, "assets"));
@@ -308,13 +308,13 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 CREATE TABLE WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
-                CREATE TABLE Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL);
-                CREATE TABLE ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, CalloutTitle TEXT NULL);
-                CREATE TABLE Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, PromptText TEXT NULL, MaxOptions INTEGER NOT NULL, IsMultiCorrect INTEGER NOT NULL, FrontText TEXT NULL, FrontImagePath TEXT NULL, FrontPosition TEXT NULL, BackText TEXT NULL, BackImagePath TEXT NULL, BackPosition TEXT NULL, LayoutOverridesJson TEXT NULL, PromptImagePath TEXT NULL, Explanation TEXT NULL, RefKey TEXT NULL);
+                CREATE TABLE Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
+                CREATE TABLE ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, CalloutTitle TEXT NULL, PayloadJson TEXT NULL);
+                CREATE TABLE Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, PromptText TEXT NULL, MaxOptions INTEGER NOT NULL, IsMultiCorrect INTEGER NOT NULL, FrontText TEXT NULL, FrontImagePath TEXT NULL, FrontPosition TEXT NULL, BackText TEXT NULL, BackImagePath TEXT NULL, BackPosition TEXT NULL, LayoutOverridesJson TEXT NULL, PromptImagePath TEXT NULL, Explanation TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NULL);
                 CREATE TABLE McqOptions (QuestionId TEXT NOT NULL, OptionIndex INTEGER NOT NULL, OptionText TEXT NULL, ImagePath TEXT NULL, IsCorrect INTEGER NOT NULL, PRIMARY KEY (QuestionId, OptionIndex));
-                INSERT INTO WorkspaceMeta VALUES ('Session_20261120_100000_001', 'session', 'session', 'Component_20261120_100000_002', 'Legacy Session', 'Pre-v2 DB');
-                INSERT INTO Components VALUES ('Component_20261120_100000_002', 1, 'Article', NULL, '{}', 'Legacy Notes', 'legacy-notes');
-                INSERT INTO ArticleBlocks VALUES ('ArtComp_20261120_100000_003', 'Component_20261120_100000_002', 1, 'Text', 'Legacy text content', NULL, 'legacy-blk', NULL, NULL, NULL, NULL);
+                INSERT INTO WorkspaceMeta VALUES ('Session_20261120_100000_001', 'session', 'session', 'Component_20261120_100000_002', 'Test Session', 'Full schema DB');
+                INSERT INTO Components VALUES ('Component_20261120_100000_002', 1, 'Article', NULL, '{}', 'Notes', 'notes', NULL);
+                INSERT INTO ArticleBlocks VALUES ('ArtComp_20261120_100000_003', 'Component_20261120_100000_002', 1, 'Text', 'Initial text content', NULL, 'blk', NULL, NULL, NULL, NULL, NULL);
                 """;
             await cmd.ExecuteNonQueryAsync();
         }
@@ -337,7 +337,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         var found = await repo.FindSessionAsync(sessionId);
         Assert.NotNull(found);
         var block = found!.Session.Components[0].ArticleBlocks[0];
-        Assert.Equal("Legacy text content", block.TextContent);
+        Assert.Equal("Initial text content", block.TextContent);
         Assert.Null(block.PayloadJson);
 
         const string samplePayload = """{"version":2,"headers":["A"],"rows":[["1"]],"stickyFirstCol":true}""";
@@ -348,15 +348,6 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         Assert.Equal(samplePayload, reloaded!.Session.Components[0].ArticleBlocks.Single(b => b.Id == tableBlock.Id).PayloadJson);
         var inspected = await inspect.HandleAsync(new InspectEntityQuery($"{sessionId}#c1.b2", InspectViewMode.Full));
         Assert.Equal(samplePayload, inspected.Value.ArticleBlock?.PayloadJson);
-
-        // Verify PRAGMA user_version was upgraded to 2 and ls refreshes when external .db mtime changes
-        await using (var verConn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
-        {
-            await verConn.OpenAsync();
-            await using var verCmd = verConn.CreateCommand();
-            verCmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(2, Convert.ToInt32(await verCmd.ExecuteScalarAsync()));
-        }
 
         var listedBefore = await repo.ListWorkspacesAsync(wsRoot);
         Assert.Equal(1, Assert.Single(listedBefore, w => w.Id == sessionId).ItemCount);
@@ -638,9 +629,9 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         yield return ["mismatch_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_003", """{"id":"Session_20261124_010000_003","components":[{"id":"Component_20261124_010000_003","index":1,"kind":"Quiz","quiz":{"id":"Component_OTHER","quizType":"Mcq","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["art_with_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_004", """{"id":"Session_20261124_010000_004","components":[{"id":"Component_20261124_010000_004","index":1,"kind":"Article","quiz":{"id":"Component_20261124_010000_004","quizType":"Mcq","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["bad_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_005", """{"id":"Set_20261124_010000_005","quizType":"999","questions":[]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["bad_side_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_006", """{"id":"Set_20261124_010000_006","quizType":"Flashcard","questions":[{"id":"Q_20261124_010000_006","index":1,"questionType":"Flashcard","front":{"text":"F","position":"999"},"back":{"text":"B","position":"TextBelowImage"}}]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["bad_diff.mbypkg", "0.0", "quiz", "Set_20261124_200000_001", """{"id":"Set_20261124_200000_001","quizType":"Mixed","questions":[{"id":"Q_20261124_200000_001","index":1,"questionType":"Differentiation","payloadJson":"{\"mode\":\"fill\",\"headers\":[\"A\",\"B\"],\"rows\":null}"}]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["null_blanks.mbypkg", "0.0", "quiz", "Set_20261124_120000_992", """{"id":"Set_20261124_120000_992","quizType":"Mixed","questions":[{"id":"Q_20261124_120000_992","index":1,"questionType":"FillBlank","payloadJson":"{\"template\":\"Enzyme is {{PFK-1}}.\"}"}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["bad_side_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_006", """{"id":"Set_20261124_010000_006","quizType":"Flashcard","questions":[{"id":"Q_20261124_010000_006","index":1,"questionType":"flashcard","front":{"text":"F","position":"999"},"back":{"text":"B","position":"TextBelowImage"}}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["bad_diff.mbypkg", "0.0", "quiz", "Set_20261124_200000_001", """{"id":"Set_20261124_200000_001","quizType":"Mixed","questions":[{"id":"Q_20261124_200000_001","index":1,"questionType":"diff","payloadJson":"{\"mode\":\"fill\",\"headers\":[\"A\",\"B\"],\"rows\":null}"}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["null_blanks.mbypkg", "0.0", "quiz", "Set_20261124_120000_992", """{"id":"Set_20261124_120000_992","quizType":"Mixed","questions":[{"id":"Q_20261124_120000_992","index":1,"questionType":"fill-blank","payloadJson":"{\"template\":\"Enzyme is {{PFK-1}}.\"}"}]}""", null, null, "Package.InvalidWorkspace"];
     }
 
     [Fact]

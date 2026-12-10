@@ -6,7 +6,6 @@ internal static class ExecutableResolver
         string? configuredPath,
         string appSubdirectory,
         string directExeName,
-        string versionedPattern,
         IReadOnlyList<string> pathCandidateNames,
         string? baseDirectory = null,
         string? envExecutable = null,
@@ -15,7 +14,6 @@ internal static class ExecutableResolver
             configuredPath,
             appSubdirectory,
             [directExeName],
-            versionedPattern,
             pathCandidateNames,
             baseDirectory,
             envExecutable,
@@ -25,7 +23,6 @@ internal static class ExecutableResolver
         string? configuredPath,
         string appSubdirectory,
         IReadOnlyList<string> directExeNames,
-        string versionedPattern,
         IReadOnlyList<string> pathCandidateNames,
         string? baseDirectory = null,
         string? envExecutable = null,
@@ -51,7 +48,7 @@ internal static class ExecutableResolver
 
         foreach (var dir in candidateDirs)
         {
-            var found = FindBinaryInDirectory(dir, directExeNames, versionedPattern);
+            var found = FindBinaryInDirectory(dir, directExeNames);
             if (!string.IsNullOrWhiteSpace(found))
                 return found;
         }
@@ -78,7 +75,7 @@ internal static class ExecutableResolver
         return null;
     }
 
-    private static string? FindBinaryInDirectory(string dir, IReadOnlyList<string> directExeNames, string versionedPattern)
+    private static string? FindBinaryInDirectory(string dir, IReadOnlyList<string> directExeNames)
     {
         if (!Directory.Exists(dir))
             return null;
@@ -90,9 +87,6 @@ internal static class ExecutableResolver
                 return Path.GetFullPath(direct);
         }
 
-        var versioned = Directory.GetFiles(dir, versionedPattern, SearchOption.TopDirectoryOnly)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .FirstOrDefault();
-        return !string.IsNullOrWhiteSpace(versioned) ? Path.GetFullPath(versioned) : null;
+        return null;
     }
 }
