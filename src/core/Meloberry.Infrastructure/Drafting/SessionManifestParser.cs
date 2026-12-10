@@ -335,7 +335,6 @@ public sealed class SessionManifestParser : ISessionManifestParser
         }
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: string.IsNullOrWhiteSpace(title) ? "Study Module" : title.Trim(),
             Description: string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             WorkingDirectory: fullWs,

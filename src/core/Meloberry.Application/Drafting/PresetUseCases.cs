@@ -65,7 +65,6 @@ internal static class PresetNormalizationHelpers
             Id: id,
             Name: name,
             Description: desc,
-            Container: preset.Container,
             Components: comps,
             IsBuiltIn: isBuiltIn);
     }
@@ -141,29 +140,14 @@ public sealed class SavePresetHandler(
         WorkflowPreset? parsed;
         try
         {
-            var node = JsonNode.Parse(rawJson, documentOptions: new JsonDocumentOptions
+            var wrapper = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
+            if (wrapper?.Scope != PresetFileScope.Workflow || wrapper.WorkflowPreset is null)
+                return PresetErrors.InvalidFile("Expected an '.mbypreset' workflow preset envelope with 'scope: \"workflow\"' and 'workflowPreset'.");
+            parsed = wrapper.WorkflowPreset with
             {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
-            });
-            if (node is not JsonObject obj)
-                return PresetErrors.InvalidInput("Preset JSON must be an object.");
-
-            if (obj.ContainsKey("workflowPreset") || obj.ContainsKey("formatVersion"))
-            {
-                var wrapper = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
-                if (wrapper?.Scope != PresetFileScope.Workflow || wrapper.WorkflowPreset is null)
-                    return PresetErrors.InvalidFile("Only workflow presets can be saved into the preset library.");
-                parsed = wrapper.WorkflowPreset with
-                {
-                    Name = string.IsNullOrWhiteSpace(wrapper.WorkflowPreset.Name) ? wrapper.Name : wrapper.WorkflowPreset.Name,
-                    Description = string.IsNullOrWhiteSpace(wrapper.WorkflowPreset.Description) ? (wrapper.Description ?? string.Empty) : wrapper.WorkflowPreset.Description
-                };
-            }
-            else
-            {
-                parsed = JsonSerializer.Deserialize<WorkflowPreset>(rawJson, DraftValidationHelpers.JsonOptions);
-            }
+                Name = string.IsNullOrWhiteSpace(wrapper.WorkflowPreset.Name) ? wrapper.Name : wrapper.WorkflowPreset.Name,
+                Description = string.IsNullOrWhiteSpace(wrapper.WorkflowPreset.Description) ? (wrapper.Description ?? string.Empty) : wrapper.WorkflowPreset.Description
+            };
         }
         catch (JsonException ex)
         {
@@ -309,7 +293,7 @@ public sealed class ExportPresetHandler(
                     .ToList();
 
                 var wfPreset = PresetNormalizationHelpers.NormalizeWorkflowPreset(
-                    new WorkflowPreset(string.Empty, wfName, wfDesc, snapshot.Container, strippedComps, false),
+                    new WorkflowPreset(string.Empty, wfName, wfDesc, strippedComps, false),
                     isBuiltIn: false);
 
                 presetFile = new MbyPresetFile(
@@ -355,55 +339,29 @@ public sealed class ExportPresetHandler(
     {
         try
         {
-            var node = JsonNode.Parse(rawJson, documentOptions: new JsonDocumentOptions
+            var file = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
+            if (file is null) return PresetErrors.InvalidFile("Input '.mbypreset' JSON cannot be null.");
+
+            var name = !string.IsNullOrWhiteSpace(nameOverride) ? nameOverride.Trim() : file.Name;
+            if (string.IsNullOrWhiteSpace(name))
+                return PresetErrors.InvalidFile("Preset requires a non-empty 'name'.");
+
+            var desc = !string.IsNullOrWhiteSpace(descOverride) ? descOverride.Trim() : file.Description;
+
+            if (file.Scope == PresetFileScope.Component)
             {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
-            });
-            if (node is not JsonObject obj)
-                return PresetErrors.InvalidInput("Input preset JSON must be an object.");
-
-            if (obj.ContainsKey("formatVersion") || obj.ContainsKey("scope") || obj.ContainsKey("workflowPreset") || obj.ContainsKey("componentPreset"))
-            {
-                var file = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
-                if (file is null) return PresetErrors.InvalidFile("Input '.mbypreset' JSON cannot be null.");
-
-                var name = !string.IsNullOrWhiteSpace(nameOverride) ? nameOverride.Trim() : file.Name;
-                if (string.IsNullOrWhiteSpace(name))
-                    return PresetErrors.InvalidFile("Preset requires a non-empty 'name'.");
-
-                var desc = !string.IsNullOrWhiteSpace(descOverride) ? descOverride.Trim() : file.Description;
-
-                if (file.Scope == PresetFileScope.Component)
-                {
-                    if (file.ComponentPreset is null)
-                        return PresetErrors.InvalidFile("Component preset requires 'componentPreset'.");
-                    return new MbyPresetFile(1, PresetFileScope.Component, name, desc, null, PresetNormalizationHelpers.NormalizeComponent(file.ComponentPreset));
-                }
-
-                if (file.WorkflowPreset is null)
-                    return PresetErrors.InvalidFile("Workflow preset requires 'workflowPreset'.");
-
-                var wf = PresetNormalizationHelpers.NormalizeWorkflowPreset(
-                    file.WorkflowPreset with { Name = name, Description = desc ?? file.WorkflowPreset.Description },
-                    isBuiltIn: false);
-                return new MbyPresetFile(1, PresetFileScope.Workflow, wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? null : wf.Description, wf, null);
+                if (file.ComponentPreset is null)
+                    return PresetErrors.InvalidFile("Component preset requires 'componentPreset'.");
+                return new MbyPresetFile(1, PresetFileScope.Component, name, desc, null, PresetNormalizationHelpers.NormalizeComponent(file.ComponentPreset));
             }
 
-            var directWf = JsonSerializer.Deserialize<WorkflowPreset>(rawJson, DraftValidationHelpers.JsonOptions);
-            if (directWf is null)
-                return PresetErrors.InvalidInput("WorkflowPreset JSON cannot be null.");
+            if (file.WorkflowPreset is null)
+                return PresetErrors.InvalidFile("Workflow preset requires 'workflowPreset'.");
 
-            var finalName = !string.IsNullOrWhiteSpace(nameOverride) ? nameOverride.Trim() : directWf.Name;
-            if (string.IsNullOrWhiteSpace(finalName))
-                return PresetErrors.InvalidInput("WorkflowPreset requires a non-empty 'name'.");
-
-            var finalDesc = !string.IsNullOrWhiteSpace(descOverride) ? descOverride.Trim() : directWf.Description;
-            var normalized = PresetNormalizationHelpers.NormalizeWorkflowPreset(
-                directWf with { Name = finalName, Description = finalDesc },
+            var wf = PresetNormalizationHelpers.NormalizeWorkflowPreset(
+                file.WorkflowPreset with { Name = name, Description = desc ?? file.WorkflowPreset.Description },
                 isBuiltIn: false);
-
-            return new MbyPresetFile(1, PresetFileScope.Workflow, normalized.Name, string.IsNullOrWhiteSpace(normalized.Description) ? null : normalized.Description, normalized, null);
+            return new MbyPresetFile(1, PresetFileScope.Workflow, wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? null : wf.Description, wf, null);
         }
         catch (JsonException ex)
         {
@@ -476,7 +434,6 @@ public sealed class ApplyPresetHandler(
             var wf = PresetNormalizationHelpers.NormalizeWorkflowPreset(resolvedFile.WorkflowPreset, resolvedFile.WorkflowPreset.IsBuiltIn);
             var replacedSnapshot = currentSnap with
             {
-                Container = wf.Container,
                 Title = string.IsNullOrWhiteSpace(currentSnap.Title) || string.Equals(currentSnap.Title, BuiltInPresetsCatalog.All[0].Name, StringComparison.Ordinal)
                     ? wf.Name
                     : currentSnap.Title,

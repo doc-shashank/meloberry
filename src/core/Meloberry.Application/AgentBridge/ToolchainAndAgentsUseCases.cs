@@ -59,9 +59,7 @@ public sealed class GetToolchainStatusHandler(
 }
 
 public sealed record ReadWorkspaceAgentsContractQuery(
-    string? WorkspacePath = null,
-    string? Container = null,
-    string CliPrefix = "mby");
+    string? WorkspacePath = null);
 
 public sealed record ReadWorkspaceAgentsContractResponse(
     bool Exists,
@@ -100,20 +98,15 @@ public sealed class ReadWorkspaceAgentsContractHandler(
             }
         }
 
-        var containerWire = "session";
-        var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? "mby" : query.CliPrefix;
-
         var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
         bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
         bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
 
         var fallback = await getPrimeGuideHandler.HandleAsync(
             new GetPrimeGuideQuery(
-                Container: containerWire,
                 Format: "agents-md",
-                CliPrefix: cliPrefix,
                 WorkspacePath: wsDir,
-                ExtraSections: [AgentsMdRenderer.BuildLiveCliWorkflowSection(cliPrefix, containerWire, melomgInstalled, melomgRuntimeReady)],
+                ExtraSections: [AgentsMdRenderer.BuildLiveCliWorkflowSection(melomgInstalled, melomgRuntimeReady)],
                 IncludeMelomgGuidance: melomgInstalled,
                 MelomgRuntimeReady: melomgRuntimeReady),
             cancellationToken);

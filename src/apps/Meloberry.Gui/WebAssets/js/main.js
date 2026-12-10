@@ -616,7 +616,7 @@ function openSettingsModal() {
     try {
       await rpc.call("shell.openPath", { path: activeWs });
     } catch (err) {
-      toast(`Could not open folder: ${err.message}`, "err");
+      toast(`Could not open folder: ${err.message}`, "error");
     }
   });
 
@@ -751,9 +751,7 @@ async function openInspectAgentsModal() {
 
   try {
     const res = await rpc.call("workspace.agents.read", {
-      workspacePath: appState.activeWorkspaceDir || undefined,
-      container: appState.draft?.container || "session",
-      cliPrefix: "mby"
+      workspacePath: appState.activeWorkspaceDir || undefined
     });
     if (myReqId !== inspectAgentsReqId || modal.classList.contains("hidden")) return;
     code.textContent = res?.content || "No AGENTS.md content returned.";

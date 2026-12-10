@@ -3,7 +3,6 @@ using Meloberry.Domain.ContentSpecs.Ir;
 
 namespace Meloberry.Domain.Drafting.Scaffolding;
 
-public enum BlueprintContainerKind { Session }
 public enum BlueprintComponentKind { Article, Quiz }
 
 public enum BlueprintContentMode { None, RawText, MarkdownFile, ImageFile }
@@ -39,14 +38,12 @@ public sealed record BlueprintComponent(
     IReadOnlyList<BlueprintSpecInstance>? OrderedItems = null);
 
 public sealed record PromptDraftBlueprint(
-    BlueprintContainerKind Container,
     string? Title,
     string? Description = null,
     IReadOnlyList<BlueprintComponent>? Components = null,
     bool AllowPlaceholdersOnFinalize = false);
 
 public sealed record NormalizedBlueprint(
-    BlueprintContainerKind Container,
     string Title,
     string? Description,
     IReadOnlyList<BlueprintComponent> Components,

@@ -14,18 +14,18 @@ public static partial class MarkdownSmartWrapper
     [GeneratedRegex(@"!\[[^\]]*\]\((?:<([^>\r\n]+)>|([^)\s""]+))(?:\s+""[^""]*"")?\)", RegexOptions.CultureInvariant)]
     private static partial Regex MarkdownImageRegex();
 
-    [GeneratedRegex(@"(?:image|imagePath|masks|masksPath)\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:image|masks)\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DirectiveAssetAttrRegex();
 
-    [GeneratedRegex(@"^\s*(?:image|imagePath|masks|masksPath)\s*:\s*""?([^""\r\n]+)""?\s*$",
+    [GeneratedRegex(@"^\s*(?:image|masks)\s*:\s*""?([^""\r\n]+)""?\s*$",
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex YamlAssetLineRegex();
 
-    [GeneratedRegex(@"^\s*(?:image|imagePath)\s*:\s*""?([^""\r\n]+)""?\s*$",
+    [GeneratedRegex(@"^\s*image\s*:\s*""?([^""\r\n]+)""?\s*$",
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex YamlImageLineRegex();
 
-    [GeneratedRegex(@"(?<prefix>\b(?:image|imagePath)\s*=\s*)(?:""(?<dq>[^""]*)""|'(?<sq>[^']*)'|(?<uq>[^\s}]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<prefix>\bimage\s*=\s*)(?:""(?<dq>[^""]*)""|'(?<sq>[^']*)'|(?<uq>[^\s}]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExistingImageAttrRegex();
 
     [GeneratedRegex(@"\b([A-Za-z_][A-Za-z0-9_-]*)\s*=", RegexOptions.CultureInvariant)]

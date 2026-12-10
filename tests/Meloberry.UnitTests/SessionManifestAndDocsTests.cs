@@ -33,7 +33,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
     [Fact]
     public void WorkspaceDocsRenderer_EmitsAllFiveFilesIncludingPythonSdk()
     {
-        var files = WorkspaceDocsRenderer.RenderAll("mby");
+        var files = WorkspaceDocsRenderer.RenderAll();
         Assert.Equal(5, files.Count);
         Assert.True(files.ContainsKey("mby_builder.py"));
         Assert.True(files.ContainsKey("docs/INDEX.md"));

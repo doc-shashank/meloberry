@@ -23,7 +23,7 @@ public sealed class NumericSpecModule : IContentSpecModule
             Topic: "numeric",
             CompactSignature: """
                 // Question: numeric (quantitative free-recall with absolute or percentage tolerance)
-                { type:"numeric", ref?:string, text?:string, prompt?:string, answer:number, tolerance?:number|string /* e.g. 5 or "5%" */, toleranceMode?:"absolute"|"percent", unit?:string, placeholder?:string, imagePath?:string, explanation?:string, layoutOverrides?:Record<string,string> }
+                { type:"numeric", ref?:string, prompt:string, answer:number, tolerance?:number|string /* e.g. 5 or "5%" */, toleranceMode?:"absolute"|"percent", unit?:string, placeholder?:string, imagePath?:string, explanation?:string, layoutOverrides?:Record<string,string> }
                 // Markdown: :::numeric{answer=125 tolerance="5%" unit="mL/min" placeholder?="..." image?="..."}\nPrompt...\n:::explanation\n...\n:::
                 """,
             Command: "Inside quiz.questions[] or :::numeric{...} in Markdown",
@@ -33,8 +33,7 @@ public sealed class NumericSpecModule : IContentSpecModule
             [
                 SpecModuleHelpers.TypeField("numeric"),
                 SpecModuleHelpers.RefField,
-                new("text", "string", false, "Question prompt (alias for 'prompt'; provide either 'text' or 'prompt')."),
-                new("prompt", "string", false, "Question prompt (alias for 'text'; provide either 'prompt' or 'text')."),
+                new("prompt", "string", true, "Question prompt."),
                 new("answer", "number", true, "Exact finite numeric answer."),
                 new("tolerance", "number|string", false, "Non-negative tolerance (number or 'X%' percentage; default 0)."),
                 new("toleranceMode", "string", false, "Tolerance interpretation (default 'absolute').", ["absolute", "percent"]),
@@ -47,7 +46,7 @@ public sealed class NumericSpecModule : IContentSpecModule
             Example: new
             {
                 type = "numeric",
-                text = "Calculate MAP for BP 120/80 mmHg.",
+                prompt = "Calculate MAP for BP 120/80 mmHg.",
                 answer = 93.3,
                 tolerance = "5%",
                 unit = "mmHg"
@@ -117,7 +116,7 @@ public sealed class NumericSpecModule : IContentSpecModule
 
     private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
     {
-        "text", "prompt", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "imagePath", "explanation", "ref", "layoutOverrides"
+        "prompt", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "imagePath", "explanation", "ref", "layoutOverrides"
     };
 
     public IReadOnlySet<string> AllowedPatchFields => PatchFields;
@@ -151,10 +150,10 @@ public sealed class NumericSpecModule : IContentSpecModule
         var explanation = current.Explanation;
         var imagePath = current.ImagePath;
 
-        if (SpecPatchHelpers.TryGetProp(patch, "prompt", out var prN) || SpecPatchHelpers.TryGetProp(patch, "text", out prN))
+        if (SpecPatchHelpers.TryGetProp(patch, "prompt", out var prN))
         {
             if (prN is null || prN.GetValueKind() != System.Text.Json.JsonValueKind.String || string.IsNullOrWhiteSpace(prN.GetValue<string>()))
-                return new Error("Patch.InvalidValue", "'prompt'/'text' must be a non-empty string.", ErrorType.Validation, Path: "prompt");
+                return new Error("Patch.InvalidValue", "'prompt' must be a non-empty string.", ErrorType.Validation, Path: "prompt");
             prompt = prN.GetValue<string>().Trim();
         }
         if (SpecPatchHelpers.TryReadDouble(patch, "answer", out var ansVal, out var ansErr)) answer = ansVal;

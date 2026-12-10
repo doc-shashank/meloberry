@@ -4,13 +4,13 @@
     <Version>0.4.0</Version>
     <VersionPrefix>0.4.0</VersionPrefix>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Product>Meloberry CLI</Product>
+    <Product>Meloberry</Product>
     <Company>Quartz Technologies</Company>
     <Authors>Shashank Agrahari</Authors>
     <Copyright>Copyright (C) 2025-2026 Shashank Agrahari</Copyright>
     <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/doc-shashank/meloberry-cli/</RepositoryUrl>
-    <Description>Portable .NET 10 Clean CLI for authoring, linting, packaging, and rendering interactive Meloberry Study Sessions and Quizzes.</Description>
+    <RepositoryUrl>https://github.com/doc-shashank/meloberry/</RepositoryUrl>
+    <Description>Local-first .NET 10 desktop studio and CLI for authoring, linting, packaging, and rendering interactive Meloberry study sessions and quizzes.</Description>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType Condition="'$(Configuration)' != 'Release'">embedded</DebugType>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>

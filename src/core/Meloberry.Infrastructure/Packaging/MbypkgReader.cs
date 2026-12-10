@@ -16,7 +16,7 @@ internal static class MbypkgReader
 {
     private const long MaxEntryBytes = 50L * 1024 * 1024;
     private const long MaxTotalBytes = 250L * 1024 * 1024;
-    private static readonly HashSet<string> SupportedImportPackageVersions = new(StringComparer.Ordinal) { "0.0" };
+    private const string SupportedImportPackageVersion = "0.0";
 
     public static async Task<Result<PackageImportResult>> ImportPackageAsync(
         string packagePath,
@@ -43,12 +43,18 @@ internal static class MbypkgReader
         totalBytesRead += manifestRes.Value.BytesRead;
         var manifest = manifestRes.Value.Data;
 
-        if (string.IsNullOrWhiteSpace(manifest.PackageVersion) || !SupportedImportPackageVersions.Contains(manifest.PackageVersion.Trim()))
+        if (string.IsNullOrWhiteSpace(manifest.PackageVersion) || !string.Equals(manifest.PackageVersion.Trim(), SupportedImportPackageVersion, StringComparison.Ordinal))
             return new Error(
                 "Package.UnsupportedVersion",
-                $"Unsupported .mbypkg packageVersion '{manifest.PackageVersion ?? "<missing>"}'. Supported versions: {string.Join(", ", SupportedImportPackageVersions)}.",
+                $"Unsupported .mbypkg packageVersion '{manifest.PackageVersion ?? "<missing>"}'. Supported version: {SupportedImportPackageVersion}.",
                 ErrorType.Validation,
                 Hint: "Import a v0 (.mbypkg packageVersion 0.0) archive, or update mby.");
+
+        if (string.IsNullOrWhiteSpace(manifest.TargetPlatform))
+            return new Error("Package.InvalidManifest", "Package manifest.json is missing required 'targetPlatform'.", ErrorType.Validation);
+        var targetPlatform = manifest.TargetPlatform.Trim().ToLowerInvariant();
+        if (targetPlatform is not ("desktop" or "android"))
+            return new Error("Package.InvalidManifest", $"Unsupported targetPlatform '{manifest.TargetPlatform}' in manifest.json. Use 'desktop' or 'android'.", ErrorType.Validation);
 
         if (string.IsNullOrWhiteSpace(manifest.Id) || string.IsNullOrWhiteSpace(manifest.Kind))
             return new Error("Package.InvalidManifest", "Package manifest.json is corrupted.", ErrorType.Validation);
@@ -201,9 +207,6 @@ internal static class MbypkgReader
                 await layoutRepository.SaveProfilesAsync(existingProfiles.Values.ToList(), cancellationToken);
             }
 
-            var targetPlatform = string.IsNullOrWhiteSpace(manifest.TargetPlatform)
-                ? "desktop"
-                : manifest.TargetPlatform.Trim().ToLowerInvariant();
             bool includedLayout = layoutsEntry is not null;
 
             if (importedSession is not null)

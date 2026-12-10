@@ -577,27 +577,19 @@ public sealed class GetSchemaHandler(
         [
             new("text", "string", false, "Face Markdown/KaTeX text (provide text and/or imagePath)."),
             new("imagePath", "string", false, "Optional face image path (provide text and/or imagePath)."),
-            new("position", "string", false, "Text placement relative to image (alias: textPosition; default 'belowImage').", ["belowImage", "aboveImage"])
+            new("position", "string", false, "Text placement relative to image (default 'belowImage').", ["belowImage", "aboveImage"])
         ],
         ["relabelBox"] =
         [
             new("label", "string", true, "Primary canonical label text."),
             new("aliases", "array<string>", false, "Optional additional accepted answers in recall mode."),
-            new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (alternative to x/y/w/h)."),
-            new("x", "number", false, "Normalized left coordinate in [0..1)."),
-            new("y", "number", false, "Normalized top coordinate in [0..1)."),
-            new("w", "number", false, "Normalized width in (0..1]."),
-            new("h", "number", false, "Normalized height in (0..1].")
+            new("rect", "array<number>", true, "Normalized [x, y, w, h] coordinates in 0..1.")
         ],
         ["diagramHotspot"] =
         [
             new("label", "string", true, "Hotspot label (matched against sidecar when masksPath is set, or displayed directly)."),
             new("note", "string", true, "Markdown/KaTeX annotation revealed when clicked."),
-            new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (alternative to x/y/w/h when no masksPath)."),
-            new("x", "number", false, "Normalized left coordinate in [0..1)."),
-            new("y", "number", false, "Normalized top coordinate in [0..1)."),
-            new("w", "number", false, "Normalized width in (0..1]."),
-            new("h", "number", false, "Normalized height in (0..1].")
+            new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (required when no masksPath).")
         ],
         ["revealStep"] =
         [

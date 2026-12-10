@@ -12,7 +12,6 @@ namespace Meloberry.Application.Orchestration;
 
 public sealed record ActivateWorkspaceCommand(
     string? WorkspacePath = null,
-    BlueprintContainerKind? Container = null,
     string? Title = null,
     bool HasTitle = false,
     string? Description = null,
@@ -43,8 +42,6 @@ public sealed class ActivateWorkspaceHandler(
     IWorkspaceEventBus? eventBus = null,
     IPresetRepository? presetRepository = null)
 {
-    public const string ControlShimInvocation = "mby";
-
     public async Task<Result<ActivateWorkspaceResponse>> HandleAsync(
         ActivateWorkspaceCommand command,
         CancellationToken cancellationToken = default)
@@ -68,14 +65,13 @@ public sealed class ActivateWorkspaceHandler(
 
         bool updateTitle = command.HasTitle || command.Title is not null;
         bool updateDescription = command.HasDescription || command.Description is not null;
-        if (command.Container.HasValue || updateTitle || updateDescription)
+        if (updateTitle || updateDescription)
         {
             var patchRes = draft.PatchMetadata(
                 title: command.Title,
                 hasTitle: updateTitle,
                 description: command.Description,
                 hasDescription: updateDescription,
-                container: command.Container,
                 authoringFormat: null,
                 workflowMode: null,
                 useMelomgForPdfs: null,
@@ -103,7 +99,6 @@ public sealed class ActivateWorkspaceHandler(
 
                 var updatedSnap = draft.ToSnapshot() with
                 {
-                    Container = preset.Container,
                     Components = presetComponents,
                     WorkingDirectory = fullWs
                 };
@@ -119,7 +114,6 @@ public sealed class ActivateWorkspaceHandler(
 
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
-        const string containerWire = "session";
         var agentsMdPath = Path.Combine(fullWs, "AGENTS.md");
         string? writtenAgentsPath = null;
         IReadOnlyList<string>? exportedDocPaths = null;
@@ -128,7 +122,7 @@ public sealed class ActivateWorkspaceHandler(
         if (command.WriteAgentsMd)
         {
             // Export full specification docs + mby_builder.py into the active workspace
-            var docFiles = WorkspaceDocsRenderer.RenderAll(ControlShimInvocation);
+            var docFiles = WorkspaceDocsRenderer.RenderAll();
             var exportedList = new List<string>(docFiles.Count);
             foreach (var (relPath, content) in docFiles)
             {
@@ -143,19 +137,17 @@ public sealed class ActivateWorkspaceHandler(
 
             var extraSections = new List<string>
             {
-                BuildLiveCliWorkflowSection(ControlShimInvocation, containerWire, command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
+                BuildLiveCliWorkflowSection(command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
             };
             if (!string.IsNullOrWhiteSpace(command.SourcePackagePath))
             {
-                extraSections.Add(BuildEditingExistingPackageSection(ControlShimInvocation, command.SourcePackagePath.Trim()));
+                extraSections.Add(BuildEditingExistingPackageSection(command.SourcePackagePath.Trim()));
             }
 
             var primeRes = await primeGuideHandler.HandleAsync(
                 new GetPrimeGuideQuery(
                     Topics: null,
-                    Container: containerWire,
                     Format: "agents-md",
-                    CliPrefix: ControlShimInvocation,
                     AuthoringFormat: MapAuthoringFormatToWire(draft.AuthoringFormat),
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
@@ -185,7 +177,7 @@ public sealed class ActivateWorkspaceHandler(
                 eventBus,
                 fullWs,
                 op: "activate",
-                summary: $"Activated workspace ({containerWire}).",
+                summary: "Activated workspace (session).",
                 source: command.Source,
                 emitSignal: true,
                 suppressSignal: false,
@@ -211,12 +203,10 @@ public sealed class ActivateWorkspaceHandler(
     };
 
     public static string BuildLiveCliWorkflowSection(
-        string cliPrefix,
-        string containerWire,
         bool includeMelomg = true,
         bool melomgRuntimeReady = true) =>
-        AgentsMdRenderer.BuildLiveCliWorkflowSection(cliPrefix, containerWire, includeMelomg, melomgRuntimeReady);
+        AgentsMdRenderer.BuildLiveCliWorkflowSection(includeMelomg, melomgRuntimeReady);
 
-    public static string BuildEditingExistingPackageSection(string cliPrefix, string sourcePackagePath) =>
-        AgentsMdRenderer.BuildEditingExistingPackageSection(cliPrefix, sourcePackagePath);
+    public static string BuildEditingExistingPackageSection(string sourcePackagePath) =>
+        AgentsMdRenderer.BuildEditingExistingPackageSection(sourcePackagePath);
 }

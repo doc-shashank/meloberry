@@ -23,19 +23,14 @@ export function createOrganizeCanvasController(hostEl, {
   let hoverActionsTimer = null;
   let loadSeq = 0;
 
-  const getActiveComponents = () => {
-    const draft = getDraft();
-    const comps = draft?.components || [];
-    if (draft?.container === "session") return comps;
-    return comps.slice(0, 1);
-  };
+  const getActiveComponents = () => getDraft()?.components || [];
 
   const resolveActive = () => {
     const comps = getActiveComponents();
     let comp = comps.find((c) => c.id === activeComponentId) || comps[0] || null;
     activeComponentId = comp?.id || "";
     if (comp?.kind === "quiz") {
-      const specs = comp.orderedItems || comp.specs || [];
+      const specs = comp.orderedItems || [];
       const q = specs.find((s) => s.id === activeQuestionSpecId) || specs[0] || null;
       activeQuestionSpecId = q?.id || "";
     } else {
@@ -71,7 +66,7 @@ export function createOrganizeCanvasController(hostEl, {
     }, 140);
   };
 
-  const showHoverActionsForActive = (btnEl, comp, isSession) => {
+  const showHoverActionsForActive = (btnEl, comp) => {
     const bar = hostEl.querySelector("#orgCanvasRailActions");
     if (!bar || !btnEl || !comp) return;
     clearTimeout(hoverActionsTimer);
@@ -85,11 +80,9 @@ export function createOrganizeCanvasController(hostEl, {
       <button type="button" class="cv-rail-action-icon" data-cv-rename="${esc(comp.id)}" title="Rename" aria-label="Rename ${esc(comp.title || "")}">
         <span class="icon-slot" data-icon="ui/pencil"></span>
       </button>
-      ${isSession ? `
-        <button type="button" class="cv-rail-action-icon danger" data-cv-delete="${esc(comp.id)}" title="Delete" aria-label="Delete ${esc(comp.title || "")}">
-          <span class="icon-slot" data-icon="ui/trash"></span>
-        </button>
-      ` : ""}
+      <button type="button" class="cv-rail-action-icon danger" data-cv-delete="${esc(comp.id)}" title="Delete" aria-label="Delete ${esc(comp.title || "")}">
+        <span class="icon-slot" data-icon="ui/trash"></span>
+      </button>
     `;
     hydrateIcons(bar);
     bar.classList.remove("hidden");
@@ -179,7 +172,7 @@ export function createOrganizeCanvasController(hostEl, {
   const openPopover = (compId, specId, iframeRect, clientX, clientY) => {
     const draft = getDraft();
     const comp = (draft?.components || []).find((c) => c.id === compId);
-    const items = comp?.orderedItems || comp?.specs || [];
+    const items = comp?.orderedItems || [];
     const spec = items.find((s) => s.id === specId);
     if (!comp || !spec) return;
 
@@ -612,8 +605,6 @@ export function createOrganizeCanvasController(hostEl, {
     const rail = hostEl.querySelector("#orgCanvasRail");
     if (!rail) return;
     hideHoverActions();
-    const draft = getDraft();
-    const isSession = draft?.container === "session";
     const { comps, comp } = resolveActive();
 
     rail.innerHTML = `
@@ -641,30 +632,28 @@ export function createOrganizeCanvasController(hostEl, {
         </div>
       ` : ""}
 
-      ${isSession ? `
-        <div class="cv-rail-util-stack">
-          <div class="menu-wrap" id="cvAddSlideWrap">
-            <button type="button" class="cv-rail-util-btn primary" id="cvAddCompBtn" title="Add Article or Quiz" aria-label="Add Article or Quiz">
-              <span class="icon-slot" data-icon="ui/plus"></span>
+      <div class="cv-rail-util-stack">
+        <div class="menu-wrap" id="cvAddSlideWrap">
+          <button type="button" class="cv-rail-util-btn primary" id="cvAddCompBtn" title="Add Article or Quiz" aria-label="Add Article or Quiz">
+            <span class="icon-slot" data-icon="ui/plus"></span>
+          </button>
+          <div id="cvAddSlideMenu" class="dropdown-menu cv-rail-add-menu ${addSlideMenuOpen ? "" : "hidden"}">
+            <button type="button" class="dropdown-item dropdown-item-row" id="cvOptAddArticle">
+              <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
+              <small>Teaching blocks</small>
             </button>
-            <div id="cvAddSlideMenu" class="dropdown-menu cv-rail-add-menu ${addSlideMenuOpen ? "" : "hidden"}">
-              <button type="button" class="dropdown-item dropdown-item-row" id="cvOptAddArticle">
-                <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/article"></span><span>Article</span></span>
-                <small>Teaching blocks</small>
-              </button>
-              <button type="button" class="dropdown-item dropdown-item-row" id="cvOptAddQuiz">
-                <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
-                <small>Practice questions</small>
-              </button>
-            </div>
+            <button type="button" class="dropdown-item dropdown-item-row" id="cvOptAddQuiz">
+              <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
+              <small>Practice questions</small>
+            </button>
           </div>
         </div>
-      ` : ""}
+      </div>
     `;
 
     hydrateIcons(rail);
     const cardEl = rail.querySelector("#cvRailCard");
-    if (isSession && cardEl) attachRailDrag(cardEl);
+    if (cardEl) attachRailDrag(cardEl);
     cardEl?.addEventListener("scroll", hideHoverActions, { passive: true });
 
     for (const btn of rail.querySelectorAll("[data-cv-comp]")) {
@@ -679,9 +668,9 @@ export function createOrganizeCanvasController(hostEl, {
         void loadCanvasHtml();
       });
       if (compId === activeComponentId && comp) {
-        btn.addEventListener("mouseenter", () => showHoverActionsForActive(btn, comp, isSession));
+        btn.addEventListener("mouseenter", () => showHoverActionsForActive(btn, comp));
         btn.addEventListener("mouseleave", scheduleHideHoverActions);
-        btn.addEventListener("focus", () => showHoverActionsForActive(btn, comp, isSession));
+        btn.addEventListener("focus", () => showHoverActionsForActive(btn, comp));
       }
     }
 
@@ -722,7 +711,7 @@ export function createOrganizeCanvasController(hostEl, {
       }
       renderRail();
     } catch (err) {
-      if (!disposed) toast(`Canvas preview failed: ${err.message}`, "err");
+      if (!disposed) toast(`Canvas preview failed: ${err.message}`, "error");
     }
   };
 
@@ -772,7 +761,7 @@ export function createOrganizeCanvasController(hostEl, {
     } else if (msg.type === "mby-canvas-starter") {
       const draft = getDraft();
       const comp = (draft?.components || []).find((c) => c.id === msg.compId);
-      const spec = (comp?.orderedItems || comp?.specs || []).find((s) => s.id === msg.specId);
+      const spec = (comp?.orderedItems || []).find((s) => s.id === msg.specId);
       if (comp && spec) {
         await onInsertStarter?.(comp, spec);
       }

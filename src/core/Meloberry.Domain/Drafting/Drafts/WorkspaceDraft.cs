@@ -17,7 +17,6 @@ public sealed class WorkspaceDraft
     private readonly List<string> _copiedFolders;
 
     private WorkspaceDraft(
-        BlueprintContainerKind container,
         string title,
         string? description,
         DraftWorkflowMode workflowMode,
@@ -31,7 +30,6 @@ public sealed class WorkspaceDraft
         bool allowPlaceholdersOnFinalize,
         bool agentsMdExists)
     {
-        Container = container;
         Title = title;
         Description = description;
         WorkflowMode = workflowMode;
@@ -46,7 +44,6 @@ public sealed class WorkspaceDraft
         AgentsMdExists = agentsMdExists;
     }
 
-    public BlueprintContainerKind Container { get; private set; }
     public string Title { get; private set; }
     public string? Description { get; private set; }
     public DraftWorkflowMode WorkflowMode { get; private set; }
@@ -63,7 +60,6 @@ public sealed class WorkspaceDraft
     public static WorkspaceDraft CreateDefault(string? workingDirectory = null)
     {
         return new WorkspaceDraft(
-            container: BlueprintContainerKind.Session,
             title: "Untitled Study Session",
             description: null,
             workflowMode: DraftWorkflowMode.Direct,
@@ -95,7 +91,6 @@ public sealed class WorkspaceDraft
             : (string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? null : snapshot.WorkingDirectory.Trim());
 
         return new WorkspaceDraft(
-            container: snapshot.Container,
             title: title,
             description: description,
             workflowMode: snapshot.WorkflowMode,
@@ -112,7 +107,6 @@ public sealed class WorkspaceDraft
 
     public WorkspaceDraftSnapshot ToSnapshot(bool? agentsMdExistsOverride = null) =>
         new(
-            Container: Container,
             Title: Title,
             Description: Description,
             WorkflowMode: WorkflowMode,
@@ -216,7 +210,6 @@ public sealed class WorkspaceDraft
         bool hasTitle,
         string? description,
         bool hasDescription,
-        BlueprintContainerKind? container,
         DraftAuthoringFormat? authoringFormat,
         DraftWorkflowMode? workflowMode,
         bool? useMelomgForPdfs,
@@ -236,12 +229,6 @@ public sealed class WorkspaceDraft
         {
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
             changed.Add("description");
-        }
-
-        if (container.HasValue)
-        {
-            Container = container.Value;
-            changed.Add($"container ({FormatContainerLabel(container.Value)})");
         }
 
         if (authoringFormat.HasValue)
@@ -285,7 +272,6 @@ public sealed class WorkspaceDraft
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        Container = source.Container;
         Title = source.Title;
         Description = source.Description;
         WorkflowMode = source.WorkflowMode;
@@ -879,8 +865,6 @@ public sealed class WorkspaceDraft
             OrderedItems = renumbered
         };
     }
-
-    private static string FormatContainerLabel(BlueprintContainerKind kind) => DraftDisplayLabels.FormatContainerLabel(kind);
 
     private static string FormatAuthoringLabel(DraftAuthoringFormat fmt) => DraftDisplayLabels.FormatAuthoringLabel(fmt);
 

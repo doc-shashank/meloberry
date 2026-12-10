@@ -216,7 +216,6 @@ public sealed class SyncDraftFromSourceHandler(
     {
         var isQuiz = IsQuizKind(spec.Kind) ||
                      (string.IsNullOrWhiteSpace(spec.Kind) && spec.Questions is { Count: > 0 } && spec.Components is not { Count: > 0 });
-        var container = BlueprintContainerKind.Session;
 
         var components = new List<BlueprintComponent>();
         if (isQuiz)
@@ -246,7 +245,6 @@ public sealed class SyncDraftFromSourceHandler(
         }
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Container: container,
             Title: spec.Title ?? spec.Name ?? "Study Module",
             Description: spec.Description,
             WorkingDirectory: fullWs,

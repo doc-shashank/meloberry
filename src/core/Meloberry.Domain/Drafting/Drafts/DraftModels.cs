@@ -48,7 +48,6 @@ public sealed record DraftReadinessReport(
     int InvalidSpecs = 0);
 
 public sealed record WorkspaceDraftSnapshot(
-    BlueprintContainerKind Container = BlueprintContainerKind.Session,
     string? Title = null,
     string? Description = null,
     DraftWorkflowMode WorkflowMode = DraftWorkflowMode.Direct,
@@ -144,7 +143,7 @@ public static class DraftErrors
 
 public static class DraftDisplayLabels
 {
-    public static string FormatContainerLabel(BlueprintContainerKind kind, bool includeStudySubtitle = false) =>
+    public static string FormatSessionLabel(bool includeStudySubtitle = false) =>
         includeStudySubtitle ? "Study Session (Articles + Quizzes)" : "Study Session";
 
     public static string FormatAuthoringLabel(DraftAuthoringFormat fmt, bool includePaths = false) => fmt switch

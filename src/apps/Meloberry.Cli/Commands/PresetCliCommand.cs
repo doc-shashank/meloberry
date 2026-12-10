@@ -68,7 +68,6 @@ public sealed class PresetCliCommand : CliCommand
             switch (sub)
             {
                 case "list":
-                case "ls":
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         listHandler.HandleAsync(context.CancellationToken),
@@ -89,7 +88,6 @@ public sealed class PresetCliCommand : CliCommand
                 }
 
                 case "rm":
-                case "delete":
                 {
                     if (context.PositionalArgs.Count != 2)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset rm <presetId>", context.GlobalOptions.Json);
@@ -180,7 +178,7 @@ public sealed class PresetCliCommand : CliCommand
         {
             var sb = new StringBuilder();
             foreach (var p in res.Presets)
-                sb.AppendLine($"{p.Id} | {(p.IsBuiltIn ? "built-in" : "custom")} | {p.Container} | {p.Name}");
+                sb.AppendLine($"{p.Id} | {(p.IsBuiltIn ? "built-in" : "custom")} | {p.Name}");
             return sb.ToString().TrimEnd();
         }
     }

@@ -65,13 +65,11 @@ public sealed class DraftAndPresetTests : IDisposable
     public void WorkspaceDraft_Mutations_KindMismatch_And_ReadinessRules_Work()
     {
         var draft = WorkspaceDraft.CreateDefault(_fx.WorkDir);
-        Assert.Equal(BlueprintContainerKind.Session, draft.Container);
         Assert.Empty(draft.Components);
 
         // Seed an article and quiz component for mutation tests
         var preset = BuiltInPresetsCatalog.All[0];
         draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
-            Container: preset.Container,
             Title: preset.Name,
             Description: preset.Description,
             Components: preset.Components), _fx.WorkDir);
@@ -120,7 +118,7 @@ public sealed class DraftAndPresetTests : IDisposable
     }
 
     [Fact]
-    public async Task DraftRepository_LegacyMigration_SnapshotRoundTrip_And_PathNormalization_Work()
+    public async Task DraftRepository_SnapshotRoundTrip_And_PathNormalization_Work()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -128,7 +126,7 @@ public sealed class DraftAndPresetTests : IDisposable
         var replaceDraft = scope.ServiceProvider.GetRequiredService<ReplaceDraftHandler>();
         var mutateDraft = scope.ServiceProvider.GetRequiredService<MutateDraftHandler>();
 
-        var ws = _fx.SubDir("legacy_ws");
+        var ws = _fx.SubDir("draft_roundtrip_ws");
         var metaDir = Path.Combine(ws, ".meloberry");
         Directory.CreateDirectory(metaDir);
         Directory.CreateDirectory(Path.Combine(ws, "notes"));
@@ -161,7 +159,6 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var loaded = await getDraft.HandleAsync(new GetDraftQuery(ws));
         Assert.True(loaded.IsSuccess, loaded.Error?.Description);
-        Assert.Equal(BlueprintContainerKind.Session, loaded.Value.Draft.Container);
         Assert.Single(loaded.Value.Draft.Components!);
         Assert.Equal("Study Session", loaded.Value.Draft.Title);
         Assert.Equal("Raw source notes", loaded.Value.Draft.SourceText);
@@ -176,7 +173,6 @@ public sealed class DraftAndPresetTests : IDisposable
 
         // Replace draft with rooted-inside-workspace paths -> normalized to relative forward-slash
         var replacePayload = JsonSerializer.Serialize(new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: "Normalized Draft",
             WorkflowMode: DraftWorkflowMode.Direct,
             SourceText: "Keep me",
@@ -203,7 +199,6 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var draftJsonOnDisk = await File.ReadAllTextAsync(Path.Combine(metaDir, "draft.json"));
-        Assert.Contains("\"session\"", draftJsonOnDisk);
         Assert.Contains("\"direct\"", draftJsonOnDisk);
         Assert.Contains("\"markdownFile\"", draftJsonOnDisk);
         Assert.Contains("\"imageFile\"", draftJsonOnDisk);
@@ -341,7 +336,6 @@ public sealed class DraftAndPresetTests : IDisposable
         var initial = await listPresets.HandleAsync();
         Assert.True(initial.IsSuccess);
         Assert.Equal(9, initial.Value.Presets.Count);
-        Assert.Equal(9, initial.Value.Presets.Count(p => p.Container == BlueprintContainerKind.Session));
         Assert.All(initial.Value.Presets, p =>
         {
             Assert.True(p.IsBuiltIn);
@@ -357,18 +351,23 @@ public sealed class DraftAndPresetTests : IDisposable
         // 3. Save custom preset lacking OrderedItems -> List normalizes OrderedItems
         var customJson = """
         {
-          "id": "custom-biochem",
+          "formatVersion": 1,
+          "scope": "workflow",
           "name": "Biochem Pathway",
           "description": "Custom preset",
-          "container": "session",
-          "components": [
-            {
-              "id": "q1",
-              "kind": "quiz",
-              "title": "Biochem Quiz",
-              "selections": [{ "topic": "mcq", "enabled": true, "desiredCount": 2 }]
-            }
-          ]
+          "workflowPreset": {
+            "id": "custom-biochem",
+            "name": "Biochem Pathway",
+            "description": "Custom preset",
+            "components": [
+              {
+                "id": "q1",
+                "kind": "quiz",
+                "title": "Biochem Quiz",
+                "selections": [{ "topic": "mcq", "enabled": true, "desiredCount": 2 }]
+              }
+            ]
+          }
         }
         """;
         var saved = await savePreset.HandleAsync(new SavePresetCommand(InlineJson: customJson));
@@ -417,7 +416,7 @@ public sealed class DraftAndPresetTests : IDisposable
         // Apply built-in workflow preset
         var okWf = await applyPreset.HandleAsync(new ApplyPresetCommand("quiz-exam-drill", WorkspacePath: ws));
         Assert.True(okWf.IsSuccess, okWf.Error?.Description);
-        Assert.Equal(BlueprintContainerKind.Session, okWf.Value.Draft.Container);
+        Assert.NotEmpty(okWf.Value.Draft.Components!);
 
         // Delete custom preset succeeds
         var delCustom = await deletePreset.HandleAsync(new DeletePresetCommand("custom-biochem"));
@@ -435,18 +434,30 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var p1Json = """
         {
+          "formatVersion": 1,
+          "scope": "workflow",
           "name": "Cardiology Board Review Part 1",
           "description": "First part",
-          "container": "Session",
-          "selections": [{ "topic": "text", "enabled": true, "desiredCount": 1 }]
+          "workflowPreset": {
+            "id": "",
+            "name": "Cardiology Board Review Part 1",
+            "description": "First part",
+            "components": []
+          }
         }
         """;
         var p2Json = """
         {
+          "formatVersion": 1,
+          "scope": "workflow",
           "name": "Cardiology Board Review Part 2",
           "description": "Second part",
-          "container": "Session",
-          "selections": [{ "topic": "mcq", "enabled": true, "desiredCount": 2 }]
+          "workflowPreset": {
+            "id": "",
+            "name": "Cardiology Board Review Part 2",
+            "description": "Second part",
+            "components": []
+          }
         }
         """;
 
@@ -474,30 +485,36 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var leakyPresetJson = """
         {
+          "formatVersion": 1,
+          "scope": "workflow",
           "name": "Clinical Template With Content",
           "description": "Should strip rawText/file/image content",
-          "container": "session",
-          "components": [
-            {
-              "id": "a1",
-              "kind": "article",
-              "title": "Article 1",
-              "orderedItems": [
-                {
-                  "id": "s1",
-                  "topic": "text",
-                  "instanceNumber": 1,
-                  "content": { "mode": "rawText", "rawText": "Secret workspace notes" }
-                },
-                {
-                  "id": "s2",
-                  "topic": "image",
-                  "instanceNumber": 1,
-                  "content": { "mode": "imageFile", "imagePath": "assets/private.png", "caption": "Fig 1" }
-                }
-              ]
-            }
-          ]
+          "workflowPreset": {
+            "id": "",
+            "name": "Clinical Template With Content",
+            "description": "Should strip rawText/file/image content",
+            "components": [
+              {
+                "id": "a1",
+                "kind": "article",
+                "title": "Article 1",
+                "orderedItems": [
+                  {
+                    "id": "s1",
+                    "topic": "text",
+                    "instanceNumber": 1,
+                    "content": { "mode": "rawText", "rawText": "Secret workspace notes" }
+                  },
+                  {
+                    "id": "s2",
+                    "topic": "image",
+                    "instanceNumber": 1,
+                    "content": { "mode": "imageFile", "imagePath": "assets/private.png", "caption": "Fig 1" }
+                  }
+                ]
+              }
+            ]
+          }
         }
         """;
 
@@ -566,18 +583,6 @@ public sealed class DraftAndPresetTests : IDisposable
     [Fact]
     public void DraftEnumParser_ValidatesAllDraftEnumsStrictly()
     {
-        Assert.True(DraftEnumParser.ParseOptionalContainer(null).IsSuccess);
-        Assert.Null(DraftEnumParser.ParseOptionalContainer(" ").Value);
-
-        var cOk = DraftEnumParser.ParseOptionalContainer("session");
-        Assert.True(cOk.IsSuccess);
-        Assert.Equal(BlueprintContainerKind.Session, cOk.Value);
-
-        var cBad = DraftEnumParser.ParseOptionalContainer("folder");
-        Assert.False(cBad.IsSuccess);
-        Assert.Equal(ErrorType.Validation, cBad.Error!.Type);
-        Assert.Equal("Draft.InvalidEnumValue", cBad.Error.Code);
-
         var kOk = DraftEnumParser.ParseOptionalComponentKind("quiz");
         Assert.True(kOk.IsSuccess);
         Assert.Equal(BlueprintComponentKind.Quiz, kOk.Value);
@@ -730,7 +735,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         var res1 = await activate.HandleAsync(new ActivateWorkspaceCommand(
             WorkspacePath: ws,
-            Container: BlueprintContainerKind.Session,
             Title: "Renal Physiology",
             Description: "Nephron transport and diuretics"));
 
@@ -740,7 +744,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.True(res1.Value.CliResolved || res1.Value.CliPath is null);
         Assert.True(res1.Value.CliResolved);
         Assert.Equal(Path.GetFullPath(fakeCliExe), res1.Value.CliPath);
-        Assert.Equal(BlueprintContainerKind.Session, res1.Value.Draft.Container);
         Assert.Equal("Renal Physiology", res1.Value.Draft.Title);
         Assert.True(res1.Value.Draft.AgentsMdExists);
 
@@ -771,10 +774,8 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         var emptyWs = Path.Combine(_fx.WorkDir, "empty_session_ws");
         var resEmpty = await activate.HandleAsync(new ActivateWorkspaceCommand(
             WorkspacePath: emptyWs,
-            Container: BlueprintContainerKind.Session,
             Title: "Pharmacology Rapid Quiz"));
         Assert.True(resEmpty.IsSuccess, resEmpty.Error?.Description);
-        Assert.Equal(BlueprintContainerKind.Session, resEmpty.Value.Draft.Container);
         Assert.Empty(resEmpty.Value.Draft.Components!);
     }
 
@@ -807,23 +808,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         var explicitMby = Path.Combine(_fx.SubDir("explicit_bin"), "mby.exe");
         File.WriteAllText(explicitMby, "explicit");
         Assert.Equal(explicitMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(explicitMby, guiDir, envMby, pathDir));
-    }
-
-    [Fact]
-    public void CliExecutableResolver_ResolvesExtensionlessUnixMbyAcrossPathSiblingAndVersionedAppDir()
-    {
-        var root = _fx.SubDir("unix_install_root");
-        var guiDir = Directory.CreateDirectory(Path.Combine(root, "GUI")).FullName;
-        var cliDir = Directory.CreateDirectory(Path.Combine(root, "CLI")).FullName;
-        var pathDir = Directory.CreateDirectory(Path.Combine(root, "path_bin")).FullName;
-
-        var pathMby = Path.Combine(pathDir, "mby");
-        File.WriteAllText(pathMby, "path");
-        Assert.Equal(pathMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
-
-        var siblingCliMby = Path.Combine(cliDir, "mby");
-        File.WriteAllText(siblingCliMby, "cli");
-        Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir, isWindows: false));
     }
 
     [Fact]
@@ -998,7 +982,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             ActivateAgentBridge: true));
 
         Assert.True(openRes.IsSuccess, openRes.Error?.Description);
-        Assert.Equal(BlueprintContainerKind.Session, openRes.Value.Draft.Container);
         Assert.Equal("Cardiovascular Physiology", openRes.Value.Draft.Title);
         Assert.True(openRes.Value.CopiedAssetCount >= 1);
         Assert.True(File.Exists(openRes.Value.AgentsMdPath));
@@ -1145,8 +1128,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             Title: "Cardiovascular Physiology",
             HasTitle: true,
             Description: "Core hemodynamics module",
-            HasDescription: true,
-            Container: BlueprintContainerKind.Session));
+            HasDescription: true));
         Assert.True(patch.IsSuccess, patch.Error?.Description);
 
         // Remove default preset components to build deterministic components
@@ -1326,7 +1308,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
 
         var ws = _fx.SubDir("readiness_syntax_ws");
-        var act = await activate.HandleAsync(new ActivateWorkspaceCommand(ws, BlueprintContainerKind.Session, "Quiz"));
+        var act = await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "Quiz"));
         Assert.True(act.IsSuccess, act.Error?.Description);
         var addComp = await mutate.HandleAsync(new MutateDraftCommand(Op: "add-comp", WorkspacePath: ws, ComponentKind: BlueprintComponentKind.Quiz, Title: "Quiz"));
         Assert.True(addComp.IsSuccess, addComp.Error?.Description);
@@ -1366,7 +1348,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         var res = await prime.HandleAsync(new GetPrimeGuideQuery(
             Topics: ["@content"],
-            Container: "session",
             Format: "agents-md",
             AuthoringFormat: "markdownDirectory"));
 
@@ -1388,7 +1369,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var sync = scope.ServiceProvider.GetRequiredService<SyncDraftFromSourceHandler>();
 
         var ws = _fx.SubDir("batch_sync_ws");
-        await activate.HandleAsync(new ActivateWorkspaceCommand(ws, BlueprintContainerKind.Session, "Initial"));
+        await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "Initial"));
 
         // 1. Failing batch rolls back atomically (draft remains untouched)
         var badBatch = await batch.HandleAsync(new BatchDraftMutationsCommand(
@@ -1493,7 +1474,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
                 RawText: ":::spot-error\nOnly [~~one~~ -> fix] candidate.\n:::"));
 
         var draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: "Validator Test",
             AllowPlaceholdersOnFinalize: false,
             WorkingDirectory: ws,
@@ -1603,7 +1583,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var sync = scope.ServiceProvider.GetRequiredService<SyncDraftFromSourceHandler>();
 
         var ws = _fx.SubDir("sync_rich_ws");
-        await activate.HandleAsync(new ActivateWorkspaceCommand(ws, BlueprintContainerKind.Session, "Initial"));
+        await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "Initial"));
         await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "fig.png"));
 
         var studySrc = Path.Combine(ws, "study_src");
@@ -1653,7 +1633,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var getDraft = scope.ServiceProvider.GetRequiredService<GetDraftHandler>();
 
         var ws = _fx.SubDir("batch_regressions_ws");
-        await activate.HandleAsync(new ActivateWorkspaceCommand(ws, BlueprintContainerKind.Session, "BeforeBatch"));
+        await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "BeforeBatch"));
 
         // 1. Unrecognized add-comp kind fails validation
         var badKind = await batch.HandleAsync(new BatchDraftMutationsCommand(
@@ -1664,7 +1644,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         // 2. replace preserves Attachments, CopiedFolders, and expands Selections when OrderedItems is []
         var replacement = new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: "Replaced Title",
             Attachments: [new DraftSourceAttachment("notes.md", "notes.md", "notes.md")],
             CopiedFolders: ["assets"],
@@ -1766,9 +1745,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var outFile = Path.Combine(_fx.WorkDir, "AGENTS.generated.md");
         var agentsResult = await handler.HandleAsync(new GetPrimeGuideQuery(
             Topics: ["mcq", "link", "markdown"],
-            Container: "session",
             Format: "agents-md",
-            CliPrefix: "mby",
             AuthoringFormat: "markdownDirectory",
             WorkspacePath: _fx.WorkDir,
             OutputFilePath: outFile));
@@ -2039,20 +2016,12 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         // Session includes both question topics (mcq), blocks (link), and formats (markdown)
         var sessionRes = await prime.HandleAsync(new GetPrimeGuideQuery(
             Topics: ["mcq", "link", "markdown"],
-            Container: "session",
             Format: "agents-md"));
         Assert.True(sessionRes.IsSuccess, sessionRes.Error?.Description);
         Assert.NotNull(sessionRes.Value.IncludedTopics);
         Assert.Contains("mcq", sessionRes.Value.IncludedTopics);
         Assert.Contains("link", sessionRes.Value.IncludedTopics);
         Assert.Contains("markdown", sessionRes.Value.IncludedTopics);
-
-        // Legacy standaloneQuiz container is rejected
-        var quizRes = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Topics: null,
-            Container: "standaloneQuiz",
-            Format: "agents-md"));
-        Assert.False(quizRes.IsSuccess);
     }
 
     [Fact]
@@ -2072,7 +2041,6 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         };
 
         var blueprint = new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: "Renal Physiology",
             Description: "GFR and tubular transport",
             WorkflowMode: DraftWorkflowMode.ClassicPrompt,
@@ -2120,7 +2088,6 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             Format: "prompt",
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
-            CliPrefix: "mby",
             IncludeMelomgGuidance: true,
             MelomgRuntimeReady: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
@@ -2136,7 +2103,6 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             Format: "prompt",
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
-            CliPrefix: "mby",
             IncludeMelomgGuidance: false));
         Assert.True(liveNoMelomg.IsSuccess);
         Assert.DoesNotContain("mby pdf", liveNoMelomg.Value.Guide);
@@ -2201,10 +2167,12 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Directory.CreateDirectory(assetsSrc);
         await TestAssets.WritePngAsync(Path.Combine(assetsSrc, "heart.png"));
         await File.WriteAllTextAsync(Path.Combine(assetsSrc, "heart.masks.json"), """
-            [
-              { "label": "Aorta", "rect": [0.1, 0.1, 0.2, 0.2] },
-              { "label": "Mitral", "rect": [0.4, 0.4, 0.2, 0.2] }
-            ]
+            {
+              "boxes": [
+                { "label": "Aorta", "rect": [0.1, 0.1, 0.2, 0.2] },
+                { "label": "Mitral", "rect": [0.4, 0.4, 0.2, 0.2] }
+              ]
+            }
             """);
 
         var blueprint = """

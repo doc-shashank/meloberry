@@ -147,7 +147,7 @@ public sealed class FlashcardSpecModule : IContentSpecModule
         if (sideNode is not JsonObject sideObj)
             return new Error("Patch.InvalidValue", $"Flashcard '{face.ToString().ToLowerInvariant()}' must be a JSON object.", ErrorType.Validation);
 
-        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "text", "imagePath", "position", "textPosition" };
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "text", "imagePath", "position" };
         foreach (var kv in sideObj)
         {
             if (!allowed.Contains(kv.Key))
@@ -180,7 +180,7 @@ public sealed class FlashcardSpecModule : IContentSpecModule
             }
         }
 
-        if (SpecPatchHelpers.TryGetProp(sideObj, "position", out var posNode) || SpecPatchHelpers.TryGetProp(sideObj, "textPosition", out posNode))
+        if (SpecPatchHelpers.TryGetProp(sideObj, "position", out var posNode))
         {
             if (posNode is null || posNode.GetValueKind() != JsonValueKind.String)
                 return new Error("Patch.InvalidValue", "Flashcard side 'position' must be 'belowImage' or 'aboveImage'.", ErrorType.Validation, Path: $"{face.ToString().ToLowerInvariant()}.position");

@@ -253,13 +253,13 @@ internal static class JsonQuestionMaterializer
             else if (qType == QuestionType.RelabelImage)
             {
                 if (!Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                    return new Error("Json.InvalidQuestion", "Relabel question requires 'imagePath' and either 'masks'/'masksPath' or 'boxes'.", ErrorType.Validation);
+                    return new Error("Json.InvalidQuestion", "Relabel question requires 'imagePath' and either 'masksPath' or 'boxes'.", ErrorType.Validation);
 
                 var rawImagePath = !string.IsNullOrWhiteSpace(parsed.ImagePath) ? parsed.ImagePath : (spec.ImagePath ?? string.Empty);
                 var rawBoxes = parsed.Boxes ?? [];
 
                 if (!string.IsNullOrWhiteSpace(parsed.SourceMasksPath) && rawBoxes.Count > 0)
-                    return new Error("Json.InvalidQuestion", "Specify either 'masks'/'masksPath' sidecar or inline 'boxes', not both.", ErrorType.Validation);
+                    return new Error("Json.InvalidQuestion", "Specify either 'masksPath' sidecar or inline 'boxes', not both.", ErrorType.Validation);
 
                 string storedImagePath = string.Empty;
                 if (!string.IsNullOrWhiteSpace(rawImagePath))

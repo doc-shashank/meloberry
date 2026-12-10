@@ -23,7 +23,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
             Topic: "diagram-explore",
             CompactSignature: """
                 // Article block: diagram-explore (interactive hotspot explorer over one unmasked image + .masks.json / melomg .meta.json or inline boxes)
-                { kind:"diagram-explore", ref?:string, imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h],x?:number,y?:number,w?:number,h?:number}] }
+                { kind:"diagram-explore", ref?:string, imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h]}] }
                 // Markdown: :::diagram-explore{image="assets/fig.png" masks?="assets/fig.masks.json" title?="..."}\n- Label: Annotation Markdown\n:::
                 """,
             Command: "Inside article.blocks[] or :::diagram-explore{...} in Markdown",
@@ -38,7 +38,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
                 new("caption", "string", false, "Optional caption."),
                 new("alt", "string", false, "Optional alt text."),
                 new("masksPath", "string", false, "Optional .masks.json or melomg .meta.json sidecar (hotspots specify {label, note} matched case-insensitively)."),
-                new("hotspots", "array<diagramHotspot>", true, "Non-empty list of hotspot annotations ({label, note, rect:[x,y,w,h] or x/y/w/h if no masksPath}). Coordinates must be normalized 0..1 image fractions (0<=x,y<1, w,h>0, x+w<=1, y+h<=1 — not pixels). Note: in mby_builder.py / Markdown YAML this field is named 'boxes'."),
+                new("hotspots", "array<diagramHotspot>", true, "Non-empty list of hotspot annotations ({label, note, rect:[x,y,w,h]} if no masksPath). Coordinates must be normalized 0..1 image fractions (0<=x,y<1, w,h>0, x+w<=1, y+h<=1 — not pixels). Note: in mby_builder.py / Markdown YAML this field is named 'boxes'."),
             ],
             Example: new
             {

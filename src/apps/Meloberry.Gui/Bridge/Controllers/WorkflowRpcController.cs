@@ -32,9 +32,6 @@ public sealed class WorkflowRpcController(
         {
             case "workflow.activate":
             {
-                var containerRes = DraftEnumParser.ParseOptionalContainer(RpcParams.GetString(parameters, "container"));
-                if (!containerRes.IsSuccess) return containerRes.Error!;
-
                 bool agenticMode = RpcParams.GetBool(parameters, "agenticMode", defaultValue: true);
 
                 if (agenticMode && string.IsNullOrWhiteSpace(agentBridgeWriter?.ResolveCliExecutablePath()))
@@ -49,7 +46,6 @@ public sealed class WorkflowRpcController(
 
                 var command = new ActivateWorkspaceCommand(
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    Container: containerRes.Value,
                     Title: RpcParams.GetString(parameters, "title"),
                     HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
                     Description: RpcParams.GetString(parameters, "description"),

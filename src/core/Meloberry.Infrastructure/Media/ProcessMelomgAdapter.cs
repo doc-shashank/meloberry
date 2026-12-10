@@ -18,9 +18,8 @@ public sealed class ProcessMelomgAdapter(
     MeloberryStorageOptions storageOptions,
     IWorkingDirectoryProvider workingDirectoryProvider) : IPdfFigureExtractionPort
 {
-    private static readonly string[] MelomgPathNames = OperatingSystem.IsWindows()
-        ? ["melomg.exe"]
-        : ["melomg", "melomg.exe"];
+    private const string MelomgExeName = "melomg.exe";
+    private static readonly string[] MelomgPathNames = [MelomgExeName];
     private static readonly object RuntimeCacheLock = new();
     private static readonly TimeSpan RuntimeCacheTtl = TimeSpan.FromSeconds(5);
     private static string? _cachedRuntimeKey;
@@ -662,29 +661,15 @@ public sealed class ProcessMelomgAdapter(
         string? pathVariable,
         IReadOnlyList<string>? registryInstallDirectories)
     {
-        var directName = OperatingSystem.IsWindows() ? "melomg.exe" : "melomg";
-
         // 1. Explicit configured path, MELOMG_EXE, and local/sibling MELOMG directories (before registry & PATH).
         var found = ExecutableResolver.Resolve(
             configuredPath,
             "MELOMG",
-            directName,
+            MelomgExeName,
             MelomgPathNames,
             baseDirectory,
             envExecutable,
             pathVariable: null);
-
-        if (found is null && !OperatingSystem.IsWindows())
-        {
-            found = ExecutableResolver.Resolve(
-                configuredPath,
-                "MELOMG",
-                "melomg.exe",
-                MelomgPathNames,
-                baseDirectory,
-                envExecutable,
-                pathVariable: null);
-        }
 
         if (found is not null)
             return found;
@@ -700,7 +685,7 @@ public sealed class ProcessMelomgAdapter(
             if (!Directory.Exists(trimmed))
                 continue;
 
-            var regExe = Path.Combine(trimmed, directName);
+            var regExe = Path.Combine(trimmed, MelomgExeName);
             if (File.Exists(regExe))
                 return Path.GetFullPath(regExe);
         }
@@ -711,7 +696,7 @@ public sealed class ProcessMelomgAdapter(
             found = ExecutableResolver.Resolve(
                 configuredPath: null,
                 "MELOMG",
-                directName,
+                MelomgExeName,
                 MelomgPathNames,
                 baseDirectory: baseDirectory,
                 envExecutable: null,
@@ -723,9 +708,6 @@ public sealed class ProcessMelomgAdapter(
 
     private static IReadOnlyList<string> QueryWindowsRegistryInstallDirectories()
     {
-        if (!OperatingSystem.IsWindows())
-            return [];
-
         var dirs = new List<string>(4);
         AddIfPresent(dirs, TryReadRegistryString(HkeyCurrentUser, MelomgRegistryDiscoverySubKey, "InstallDir"));
         AddIfPresent(dirs, TryReadRegistryString(HkeyLocalMachine, MelomgRegistryDiscoverySubKey, "InstallDir"));

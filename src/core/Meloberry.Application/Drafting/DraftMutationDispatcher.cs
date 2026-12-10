@@ -12,7 +12,6 @@ internal sealed record DraftMutationRequest(
     bool HasTitle = false,
     string? Description = null,
     bool HasDescription = false,
-    BlueprintContainerKind? Container = null,
     DraftAuthoringFormat? AuthoringFormat = null,
     DraftWorkflowMode? WorkflowMode = null,
     bool? UseMelomgForPdfs = null,
@@ -47,7 +46,7 @@ internal static class DraftMutationDispatcher
                 return draft.PatchMetadata(
                     req.Title, req.HasTitle,
                     req.Description, req.HasDescription,
-                    req.Container, req.AuthoringFormat, req.WorkflowMode,
+                    req.AuthoringFormat, req.WorkflowMode,
                     req.UseMelomgForPdfs, req.AllowPlaceholdersOnFinalize,
                     req.SourceText, req.HasSourceText);
 

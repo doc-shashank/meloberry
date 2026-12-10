@@ -307,7 +307,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         await ensureSchemaCatalog();
         const res = await rpc.call("workflow.activate", {
           workspacePath: dir,
-          container: "session",
           title: titleInput,
           description: descInput,
           ensureDefaultComponent: false,

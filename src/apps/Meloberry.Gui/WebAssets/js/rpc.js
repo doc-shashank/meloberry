@@ -101,10 +101,10 @@ class MeloberryRpcClient {
 export const rpc = new MeloberryRpcClient();
 
 export function toast(message, kind = "info") {
-  const stack = document.getElementById("toastContainer") || document.getElementById("toast-stack");
+  const stack = document.getElementById("toastContainer");
   if (!stack) return;
   const el = document.createElement("div");
-  const mappedKind = kind === "error" || kind === "bad" ? "err" : kind;
+  const mappedKind = kind === "error" ? "err" : kind;
   el.className = `toast ${mappedKind}`;
   el.textContent = message;
   stack.appendChild(el);

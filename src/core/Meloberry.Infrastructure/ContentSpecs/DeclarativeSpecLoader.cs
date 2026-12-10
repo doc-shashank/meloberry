@@ -23,12 +23,12 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         "kind", "name", "description", "title", "quizType", "components", "blocks", "questions",
         "layoutOverrides", "order", "ref", "text", "imagePath", "caption", "alt", "tone",
         "type", "explanation", "maxOptions", "isMultiCorrect", "options", "index", "isCorrect",
-        "front", "back", "position", "textPosition",
+        "front", "back", "position",
         "stickyFirstCol", "hideableCols", "headers", "alignments", "rows", "footnote",
         "fuzzy", "caseSensitive", "placeholder", "assertion", "reason", "answer", "scheme",
         "requireFix", "allowNoError", "noError",
         "mode", "bank", "steps", "stepId", "orderGroup", "isDistractor",
-        "prompt", "style", "masks", "masksPath", "include", "boxes", "label", "aliases", "rect", "x", "y", "w", "h", "distractors",
+        "prompt", "style", "masksPath", "include", "boxes", "label", "aliases", "rect", "distractors",
         "hotspots", "note", "showFirst", "heading", "body", "buckets", "bucketId", "items", "bucket", "pairs", "left", "right",
         "tolerance", "toleranceMode", "unit", "stem",
         "links", "id"
@@ -517,10 +517,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
     private static Result TryReadNormalizedRect(
         List<double>? rect,
-        double? x,
-        double? y,
-        double? w,
-        double? h,
         string errorCode,
         string rectLengthMsg,
         string rectPath,
@@ -532,21 +528,12 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         out double bh)
     {
         bx = by = bw = bh = 0;
-        if (rect is not null)
-        {
-            if (rect.Count != 4)
-                return new Error(errorCode, rectLengthMsg, ErrorType.Validation, Path: rectPath);
-            bx = rect[0]; by = rect[1]; bw = rect[2]; bh = rect[3];
-            return Result.Success();
-        }
-
-        if (x.HasValue && y.HasValue && w.HasValue && h.HasValue)
-        {
-            bx = x.Value; by = y.Value; bw = w.Value; bh = h.Value;
-            return Result.Success();
-        }
-
-        return new Error(errorCode, missingCoordsMsg, ErrorType.Validation, Path: itemPath);
+        if (rect is null)
+            return new Error(errorCode, missingCoordsMsg, ErrorType.Validation, Path: itemPath);
+        if (rect.Count != 4)
+            return new Error(errorCode, rectLengthMsg, ErrorType.Validation, Path: rectPath);
+        bx = rect[0]; by = rect[1]; bw = rect[2]; bh = rect[3];
+        return Result.Success();
     }
 
     private static Result<IReadOnlyList<DeclarativeArticleBlockSpec>?> MapBlocks(List<ApplyArticleBlockDto?>? rawBlocks, string pathPrefix)
@@ -561,7 +548,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
             bool hasTableFields = b.StickyFirstCol.HasValue || b.HideableCols is not null || b.Headers is not null ||
                                   b.Alignments is not null || b.Rows is not null || b.Footnote is not null;
-            bool hasDiagramFields = b.Hotspots is not null || b.Masks is not null || b.MasksPath is not null;
+            bool hasDiagramFields = b.Hotspots is not null || b.MasksPath is not null;
             bool hasRevealFields = b.ShowFirst.HasValue || b.Steps is not null;
 
             if (string.Equals(b.Kind.Trim(), "table", StringComparison.OrdinalIgnoreCase))
@@ -588,15 +575,12 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                 continue;
             }
 
-            if (b.Kind.Trim().Equals("diagram-explore", StringComparison.OrdinalIgnoreCase) ||
-                b.Kind.Trim().Equals("diagramexplore", StringComparison.OrdinalIgnoreCase))
+            if (b.Kind.Trim().Equals("diagram-explore", StringComparison.OrdinalIgnoreCase))
             {
                 if (hasTableFields || hasRevealFields || !string.IsNullOrWhiteSpace(b.Text) || !string.IsNullOrWhiteSpace(b.Tone))
                     return new Error("Json.InvalidFieldForType", "Article diagram-explore block specifies fields belonging to another block type.", ErrorType.Validation, Path: $"{pathPrefix}[{i}]");
-                if (!string.IsNullOrWhiteSpace(b.Masks) && !string.IsNullOrWhiteSpace(b.MasksPath))
-                    return new Error("Json.InvalidSpec", "Diagram Explorer block cannot specify both 'masks' and 'masksPath'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}]");
 
-                var masksPath = !string.IsNullOrWhiteSpace(b.MasksPath) ? b.MasksPath.Trim() : (string.IsNullOrWhiteSpace(b.Masks) ? null : b.Masks.Trim());
+                var masksPath = string.IsNullOrWhiteSpace(b.MasksPath) ? null : b.MasksPath.Trim();
                 var hotspots = new List<DiagramHotspot>();
                 if (b.Hotspots is not null)
                 {
@@ -607,18 +591,18 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                             return new Error("Json.InvalidSpec", $"Hotspot at '{pathPrefix}[{i}].hotspots[{hIdx}]' cannot be null.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].hotspots[{hIdx}]");
 
                         double bx = 0, by = 0, bw = 0, bh = 0;
-                        bool hasInlineCoords = hs.Rect is not null || hs.X.HasValue || hs.Y.HasValue || hs.W.HasValue || hs.H.HasValue;
+                        bool hasInlineCoords = hs.Rect is not null;
                         if (masksPath is not null && hasInlineCoords)
                             return new Error("Json.InvalidSpec", $"Hotspot '{hs.Label}' cannot specify both 'masksPath' sidecar and inline coordinates.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].hotspots[{hIdx}]");
 
                         if (masksPath is null)
                         {
                             var rectRes = TryReadNormalizedRect(
-                                hs.Rect, hs.X, hs.Y, hs.W, hs.H,
+                                hs.Rect,
                                 "Json.InvalidSpec",
                                 $"Hotspot at '{pathPrefix}[{i}].hotspots[{hIdx}]' 'rect' must contain 4 numbers [x,y,w,h].",
                                 $"{pathPrefix}[{i}].hotspots[{hIdx}].rect",
-                                $"Hotspot at '{pathPrefix}[{i}].hotspots[{hIdx}]' requires 'rect: [x,y,w,h]' or 'x','y','w','h' when no masksPath is set.",
+                                $"Hotspot at '{pathPrefix}[{i}].hotspots[{hIdx}]' requires 'rect: [x,y,w,h]' when no masksPath is set.",
                                 $"{pathPrefix}[{i}].hotspots[{hIdx}]",
                                 out bx, out by, out bw, out bh);
                             if (!rectRes.IsSuccess) return rectRes.Error!;
@@ -719,7 +703,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
             "Classify question specifies fields belonging to another question type."),
         [QuestionType.Match] = (QuestionFieldMask.Distractors | QuestionFieldMask.MatchOnly | QuestionFieldMask.Title,
             "Match question specifies fields belonging to another question type."),
-        [QuestionType.Numeric] = (QuestionFieldMask.ImagePath | QuestionFieldMask.Placeholder | QuestionFieldMask.Answer | QuestionFieldMask.Prompt | QuestionFieldMask.NumericOnly | QuestionFieldMask.Text,
+        [QuestionType.Numeric] = (QuestionFieldMask.ImagePath | QuestionFieldMask.Placeholder | QuestionFieldMask.Answer | QuestionFieldMask.Prompt | QuestionFieldMask.NumericOnly,
             "Numeric question specifies fields belonging to another question type."),
         [QuestionType.CaseGroup] = (QuestionFieldMask.ImagePath | QuestionFieldMask.CaseOnly | QuestionFieldMask.Title,
             "Case question specifies fields belonging to another question type.")
@@ -740,7 +724,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         if (q.Mode is not null) mask |= QuestionFieldMask.Mode;
         if (q.Bank.HasValue || q.Headers is not null || q.Alignments is not null || q.Rows is not null) mask |= QuestionFieldMask.DiffOnly;
         if (q.Steps is not null) mask |= QuestionFieldMask.MechOnly;
-        if (q.Style is not null || q.Masks is not null || q.MasksPath is not null || q.Include is not null || q.Boxes is not null) mask |= QuestionFieldMask.RelabelOnly;
+        if (q.Style is not null || q.MasksPath is not null || q.Include is not null || q.Boxes is not null) mask |= QuestionFieldMask.RelabelOnly;
         if (q.Prompt is not null) mask |= QuestionFieldMask.Prompt;
         if (q.Distractors is not null) mask |= QuestionFieldMask.Distractors;
         if (q.Buckets is not null || q.Items is not null) mask |= QuestionFieldMask.ClassifyOnly;
@@ -769,7 +753,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                 .ToList();
 
             static JsonFlashcardSideSpec? MapSide(ApplySideDto? s) =>
-                s is null ? null : new JsonFlashcardSideSpec(s.Text, s.ImagePath, s.Position ?? s.TextPosition);
+                s is null ? null : new JsonFlashcardSideSpec(s.Text, s.ImagePath, s.Position);
 
             static string? AsString(JsonElement? el) =>
                 el is { ValueKind: JsonValueKind.String } ? el.Value.GetString() :
@@ -853,11 +837,9 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     }
                     case QuestionType.RelabelImage:
                     {
-                        if (!string.IsNullOrWhiteSpace(q.Masks) && !string.IsNullOrWhiteSpace(q.MasksPath))
-                            return new Error("Json.InvalidQuestion", "Relabel question cannot specify both 'masks' and 'masksPath'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}]");
-                        var masksPath = !string.IsNullOrWhiteSpace(q.MasksPath) ? q.MasksPath.Trim() : (string.IsNullOrWhiteSpace(q.Masks) ? null : q.Masks.Trim());
+                        var masksPath = string.IsNullOrWhiteSpace(q.MasksPath) ? null : q.MasksPath.Trim();
                         if (masksPath is not null && q.Boxes is { Count: > 0 })
-                            return new Error("Json.InvalidQuestion", "Relabel question cannot specify both 'masks'/'masksPath' sidecar and inline 'boxes'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}]");
+                            return new Error("Json.InvalidQuestion", "Relabel question cannot specify both 'masksPath' sidecar and inline 'boxes'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}]");
                         if (q.Include is not null && q.Include.Any(x => x is null))
                             return new Error("Json.InvalidSpec", $"Relabel question at '{pathPrefix}[{i}]' contains a null entry in 'include'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].include");
                         if (q.Distractors is not null && q.Distractors.Any(x => x is null))
@@ -875,11 +857,11 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                                     return new Error("Json.InvalidSpec", $"Relabel box at '{pathPrefix}[{i}].boxes[{bIdx}]' contains a null alias.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].boxes[{bIdx}].aliases");
 
                                 var rectRes = TryReadNormalizedRect(
-                                    b.Rect, b.X, b.Y, b.W, b.H,
+                                    b.Rect,
                                     "Json.InvalidQuestion",
                                     $"Relabel box at '{pathPrefix}[{i}].boxes[{bIdx}]' 'rect' must contain exactly 4 numbers [x, y, w, h].",
                                     $"{pathPrefix}[{i}].boxes[{bIdx}].rect",
-                                    $"Relabel box at '{pathPrefix}[{i}].boxes[{bIdx}]' must specify 'rect: [x,y,w,h]' or numeric 'x', 'y', 'w', 'h'.",
+                                    $"Relabel box at '{pathPrefix}[{i}].boxes[{bIdx}]' must specify 'rect: [x,y,w,h]'.",
                                     $"{pathPrefix}[{i}].boxes[{bIdx}]",
                                     out var bx, out var by, out var bw, out var bh);
                                 if (!rectRes.IsSuccess) return rectRes.Error!;
@@ -986,7 +968,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                         if (!Phase3PayloadRules.TryParseToleranceSpec(rawTolStr, q.ToleranceMode, out var tolVal, out var tolMode))
                             tolVal = -1;
 
-                        var promptText = !string.IsNullOrWhiteSpace(q.Prompt) ? q.Prompt.Trim() : (q.Text?.Trim() ?? string.Empty);
+                        var promptText = q.Prompt?.Trim() ?? string.Empty;
                         payloadJson = Phase1PayloadCodec.Serialize(new NumericPayload(
                             promptText, ansVal, tolVal, tolMode,
                             string.IsNullOrWhiteSpace(q.Unit) ? null : q.Unit.Trim(),
@@ -1100,7 +1082,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         public List<string?>? Alignments { get; set; }
         public List<List<string?>?>? Rows { get; set; }
         public string? Footnote { get; set; }
-        public string? Masks { get; set; }
         public string? MasksPath { get; set; }
         public List<ApplyDiagramHotspotDto?>? Hotspots { get; set; }
         public bool? ShowFirst { get; set; }
@@ -1139,7 +1120,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         public List<ApplyMechanismStepDto?>? Steps { get; set; }
         public string? Prompt { get; set; }
         public string? Style { get; set; }
-        public string? Masks { get; set; }
         public string? MasksPath { get; set; }
         public List<string?>? Include { get; set; }
         public List<ApplyRelabelBoxDto?>? Boxes { get; set; }
@@ -1168,7 +1148,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         public string? Text { get; set; }
         public string? ImagePath { get; set; }
         public string? Position { get; set; }
-        public string? TextPosition { get; set; }
     }
 
     private sealed class ApplyMechanismStepDto
@@ -1184,10 +1163,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         public string? Label { get; set; }
         public List<string?>? Aliases { get; set; }
         public List<double>? Rect { get; set; }
-        public double? X { get; set; }
-        public double? Y { get; set; }
-        public double? W { get; set; }
-        public double? H { get; set; }
     }
 
     private sealed class ApplyDiagramHotspotDto
@@ -1195,10 +1170,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         public string? Label { get; set; }
         public string? Note { get; set; }
         public List<double>? Rect { get; set; }
-        public double? X { get; set; }
-        public double? Y { get; set; }
-        public double? W { get; set; }
-        public double? H { get; set; }
     }
 
     private sealed class ApplyRevealStepDto

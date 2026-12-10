@@ -11,7 +11,7 @@ namespace Meloberry.Domain.Drafting.Scaffolding;
 
 /// <summary>
 /// Pure domain scaffold generator supporting all 19 content topics in both JSON and Modular Markdown formats,
-/// compatible with `.mbypreset` v1 and Wrapper `PromptDraft` blueprints.
+/// compatible with `.mbypreset` v1 and `PromptDraftBlueprint` study sessions.
 /// </summary>
 public static class ScaffoldGenerator
 {
@@ -843,7 +843,7 @@ public static class ScaffoldGenerator
                     var numQ = new Dictionary<string, object?>
                     {
                         ["type"] = "numeric",
-                        ["text"] = $"Numeric question placeholder {num}.",
+                        ["prompt"] = $"Numeric question placeholder {num}.",
                         ["answer"] = 42,
                         ["tolerance"] = "5%",
                         ["unit"] = "units"
@@ -879,7 +879,7 @@ public static class ScaffoldGenerator
                             new Dictionary<string, object?>
                             {
                                 ["type"] = "numeric",
-                                ["text"] = "Expected value?",
+                                ["prompt"] = "Expected value?",
                                 ["answer"] = 10
                             }
                         }

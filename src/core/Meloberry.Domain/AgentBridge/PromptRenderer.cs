@@ -10,7 +10,6 @@ namespace Meloberry.Domain.AgentBridge;
 public sealed record PromptRenderInput(
     WorkspaceDraftSnapshot Draft,
     DraftReadinessReport Readiness,
-    string CliPrefix = "mby",
     DraftWorkflowMode? ModeOverride = null,
     bool MelomgAvailable = true,
     bool MelomgRuntimeReady = true);
@@ -42,7 +41,7 @@ public static partial class PromptRenderer
 
         var draft = input.Draft;
         var mode = input.ModeOverride ?? draft.WorkflowMode;
-        var cmd = string.IsNullOrWhiteSpace(input.CliPrefix) ? "mby" : input.CliPrefix.Trim();
+        const string cmd = "mby";
 
         var markdown = mode switch
         {
@@ -81,7 +80,7 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"# Direct Build Readiness — {title}");
         sb.AppendLine();
-        sb.AppendLine($"- **Container**: {FormatContainer(draft.Container)}");
+        sb.AppendLine($"- **Container**: {FormatSession()}");
         sb.AppendLine($"- **Readiness**: {(readiness.IsReady ? "Ready to finalize" : $"Incomplete ({readiness.MissingSpecs} missing)")} — {readiness.FilledSpecs}/{readiness.TotalSpecs} spec(s) filled");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
@@ -143,7 +142,7 @@ public static partial class PromptRenderer
         sb.AppendLine("You are an expert medical/STEM educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.");
         sb.AppendLine();
         sb.AppendLine("## Workspace Context");
-        sb.AppendLine($"- **Container**: {FormatContainer(draft.Container)}");
+        sb.AppendLine($"- **Container**: {FormatSession()}");
         if (!string.IsNullOrWhiteSpace(draft.Description))
             sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
@@ -199,7 +198,7 @@ public static partial class PromptRenderer
         sb.AppendLine("You are an expert medical/STEM educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.");
         sb.AppendLine();
         sb.AppendLine("## Workspace Context");
-        sb.AppendLine($"- **Target Container**: {FormatContainer(draft.Container)}");
+        sb.AppendLine($"- **Target Container**: {FormatSession()}");
         sb.AppendLine($"- **Authoring Format**: {FormatAuthoring(draft.AuthoringFormat)}");
         if (!string.IsNullOrWhiteSpace(draft.Description))
             sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
@@ -247,7 +246,7 @@ public static partial class PromptRenderer
         }
         else
         {
-            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{FormatContainer(draft.Container)}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
+            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{FormatSession()}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
         }
         sb.AppendLine("- **Markdown Fence Rules**: Wrap each block/question in `:::<topic>{attrs}` ... `:::`. Sub-sections (`:::explanation`, `:::front`, `:::back`, `:::footnote`, `:::layout`) are inline dividers closed once by a single trailing `:::`. Never use `> Explanation:` inside `:::mcq`.");
         sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (`assets/...`).");
@@ -361,8 +360,8 @@ public static partial class PromptRenderer
         }
     }
 
-    private static string FormatContainer(BlueprintContainerKind kind) =>
-        DraftDisplayLabels.FormatContainerLabel(kind, includeStudySubtitle: true);
+    private static string FormatSession() =>
+        DraftDisplayLabels.FormatSessionLabel(includeStudySubtitle: true);
 
     private static string FormatAuthoring(DraftAuthoringFormat fmt) =>
         DraftDisplayLabels.FormatAuthoringLabel(fmt, includePaths: true);
