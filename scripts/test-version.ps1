@@ -25,59 +25,65 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
 function Read-XmlTagValue {
     param([string]$Path, [string]$TagName)
-    $raw = Get-Content -Path $Path -Raw
-    $match = [regex]::Match($raw, "<$TagName>([^<]+)</$TagName>")
-    if (-not $match.Success) {
-        throw "Could not find <$TagName> in '$Path'."
+    [xml]$xml = Get-Content -Path $Path -Raw
+    foreach ($pg in $xml.Project.PropertyGroup) {
+        $node = $pg.SelectSingleNode($TagName)
+        if ($null -ne $node -and -not [string]::IsNullOrWhiteSpace($node.InnerText)) {
+            return $node.InnerText.Trim()
+        }
     }
-    return $match.Groups[1].Value.Trim()
+    return $null
 }
 
-function Read-RegexGroup {
-    param([string]$Path, [string]$Pattern)
-    if (-not (Test-Path $Path)) { return $null }
-    $raw = Get-Content -Path $Path -Raw
-    $match = [regex]::Match($raw, $Pattern)
-    if (-not $match.Success) { return $null }
-    return $match.Groups[1].Value.Trim()
-}
+$meloberryProps = Join-Path $repoRoot 'src\Directory.Build.props'
+$melomgProps = Join-Path $repoRoot 'modules\melomg\Directory.Build.props'
+
+$meloberryVersion = Read-XmlTagValue -Path $meloberryProps -TagName 'Version'
+$meloberryVersionPrefix = Read-XmlTagValue -Path $meloberryProps -TagName 'VersionPrefix'
+$melomgVersion = Read-XmlTagValue -Path $melomgProps -TagName 'VersionPrefix'
 
 $versions = [ordered]@{
-    meloberry = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
-    melomg    = Read-XmlTagValue -Path (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
+    meloberry = $meloberryVersion
+    melomg    = $melomgVersion
 }
 
 $drifts = New-Object System.Collections.Generic.List[object]
 
-function Check-Sync {
+function Add-Drift {
     param(
         [string]$Component,
         [string]$FileRelPath,
         [string]$Expected,
         [string]$Actual
     )
-    if ($Actual -ne $Expected) {
-        $drifts.Add([ordered]@{
-            component = $Component
-            file      = $FileRelPath
-            expected  = "v$Expected"
-            actual    = if ([string]::IsNullOrWhiteSpace($Actual)) { '(missing)' } else { "v$Actual" }
-        })
-    }
+    $drifts.Add([ordered]@{
+        component = $Component
+        file      = $FileRelPath
+        expected  = $Expected
+        actual    = if ([string]::IsNullOrWhiteSpace($Actual)) { '(missing)' } else { $Actual }
+    })
 }
 
-$meloberryIss = Join-Path $repoRoot 'scripts\meloberry.iss'
-Check-Sync -Component 'meloberry' -FileRelPath 'scripts/meloberry.iss (#define AppVersion)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $meloberryIss -Pattern '#define AppVersion "([^"]+)"')
+if ([string]::IsNullOrWhiteSpace($meloberryVersion) -or ($meloberryVersion -notmatch '^\d+\.\d+\.\d+$')) {
+    Add-Drift -Component 'meloberry' -FileRelPath 'src/Directory.Build.props (<Version>)' -Expected 'MAJOR.MINOR.PATCH' -Actual $meloberryVersion
+}
+if ($meloberryVersionPrefix -ne $meloberryVersion) {
+    Add-Drift -Component 'meloberry' -FileRelPath 'src/Directory.Build.props (<VersionPrefix>)' -Expected "v$meloberryVersion" -Actual $(if ($meloberryVersionPrefix) { "v$meloberryVersionPrefix" } else { '' })
+}
+if ([string]::IsNullOrWhiteSpace($melomgVersion) -or ($melomgVersion -notmatch '^\d+\.\d+\.\d+$')) {
+    Add-Drift -Component 'melomg' -FileRelPath 'modules/melomg/Directory.Build.props (<VersionPrefix>)' -Expected 'MAJOR.MINOR.PATCH' -Actual $melomgVersion
+}
 
-$indexHtml = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\index.html'
-Check-Sync -Component 'meloberry' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets/index.html (#host-version)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $indexHtml -Pattern 'id="host-version"[^>]*>v(\d+\.\d+\.\d+)<')
-
-$mainJs = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\js\main.js'
-Check-Sync -Component 'meloberry' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets/js/main.js (FALLBACK_HOST_VERSION)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $mainJs -Pattern 'const\s+FALLBACK_HOST_VERSION\s*=\s*"v(\d+\.\d+\.\d+)"')
-
-$melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
-if (Test-Path $melomgIss) {
-    Check-Sync -Component 'melomg' -FileRelPath 'modules/melomg/scripts/melomg.iss (#define AppVersion)' -Expected $versions.melomg -Actual (Read-RegexGroup -Path $melomgIss -Pattern '#define AppVersion "([^"]+)"')
+$parentCommonInc = Join-Path $repoRoot 'scripts\common\installer-common.inc.iss'
+$melomgCommonInc = Join-Path $repoRoot 'modules\melomg\scripts\common\installer-common.inc.iss'
+if ((Test-Path $parentCommonInc -PathType Leaf) -and (Test-Path $melomgCommonInc -PathType Leaf)) {
+    $parentHash = (Get-FileHash -Path $parentCommonInc -Algorithm SHA256).Hash.ToLowerInvariant()
+    $melomgHash = (Get-FileHash -Path $melomgCommonInc -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($parentHash -ne $melomgHash) {
+        Add-Drift -Component 'melomg' -FileRelPath 'modules/melomg/scripts/common/installer-common.inc.iss' -Expected "sha256:$parentHash" -Actual "sha256:$melomgHash"
+    }
+} elseif ((Test-Path $parentCommonInc -PathType Leaf) -or (Test-Path $melomgCommonInc -PathType Leaf)) {
+    Add-Drift -Component 'melomg' -FileRelPath 'modules/melomg/scripts/common/installer-common.inc.iss' -Expected 'present & matching scripts/common/installer-common.inc.iss' -Actual '(missing)'
 }
 
 $isOk = ($drifts.Count -eq 0)
@@ -102,14 +108,13 @@ Write-Host ("  melomg    : v{0}" -f $versions.melomg)
 
 if ($isOk) {
     Write-Host ""
-    Write-Host "[ok] All installer and UI version references are synchronized." -ForegroundColor Green
+    Write-Host "[ok] Version sources and shared installer includes are synchronized." -ForegroundColor Green
     exit 0
 } else {
     Write-Host ""
-    Write-Host "[warn] Version drift detected ($($drifts.Count) mismatch(es)):" -ForegroundColor Yellow
+    Write-Host "[warn] Drift detected ($($drifts.Count) issue(s)):" -ForegroundColor Yellow
     foreach ($d in $drifts) {
         Write-Host ("  - [{0}] {1}: expected {2}, found {3}" -f $d.component, $d.file, $d.expected, $d.actual) -ForegroundColor Yellow
     }
-    Write-Host "Run 'change-version <meloberry|melomg> <version> --force' to re-sync." -ForegroundColor Yellow
     exit 1
 }

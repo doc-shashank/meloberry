@@ -35,7 +35,7 @@ function loadRecentWorkspaces() {
 export const appState = {
   activeView: "landing",
   theme: loadSavedTheme(),
-  hostVersion: "v0.4.0",
+  hostVersion: "",
   hostInfo: null,
   borderlessChrome: true,
   activeWorkspaceDir: "",

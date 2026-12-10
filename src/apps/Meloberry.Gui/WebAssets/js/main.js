@@ -27,7 +27,6 @@ import { createMelomgSettingsController } from "./views/melomg-settings.js";
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const FALLBACK_HOST_VERSION = "v0.4.0";
 const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "layout-editor", "melomg-settings"];
 
 function updateTitlebarCenter(stepperCfg) {
@@ -397,7 +396,11 @@ function updateChrome() {
   }
 
   const versionEl = $("host-version");
-  if (versionEl) versionEl.textContent = appState.hostVersion || FALLBACK_HOST_VERSION;
+  if (versionEl) {
+    const versionText = appState.hostVersion || "";
+    versionEl.textContent = versionText;
+    versionEl.classList.toggle("hidden", !versionText);
+  }
 
   document.body.classList.toggle("borderless", Boolean(appState.borderlessChrome));
   const winControls = $("win-controls");
@@ -1381,7 +1384,7 @@ async function boot() {
       updateMaximizeButton(Boolean(hostInfo?.isMaximized));
       setState({
         hostInfo,
-        hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : FALLBACK_HOST_VERSION,
+        hostVersion: hostInfo?.metadata?.version ? `v${hostInfo.metadata.version}` : "",
         borderlessChrome: hostInfo ? Boolean(hostInfo.borderlessChrome) : appState.borderlessChrome,
         defaultDownloadsDirectory: hostInfo?.defaultDownloadsDirectory || ""
       }, "host-info");

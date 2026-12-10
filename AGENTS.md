@@ -2,20 +2,21 @@
 
 ## Mandatory Agent Directives
 
-1. **Keep `AGENTS.md` Synchronized:** Update this file whenever projects, top-level folders, solutions, or architectural boundaries change.
-2. **Submodule Sanctity (`modules/melomg`):**
-   - `modules/melomg` is an independent git submodule (`doc-shashank/meloberry-melomg`, v3.0.0).
+1. **Unreleased Repository — Breaking Changes Allowed, Zero Backward Compatibility:** This repository is currently unreleased with no production user base. Breaking changes can happen and should be allowed to happen freely. There must be **no provision for maintaining backward compatibility** at all—do not add legacy migration engines, deprecated aliases, fallback parsers, old-schema shims, or retirement glue. Delete obsolete code outright and update callers/tests cleanly.
+2. **Keep `AGENTS.md` Synchronized:** Update this file whenever projects, top-level folders, solutions, or architectural boundaries change.
+3. **Submodule Sanctity (`modules/melomg`):**
+   - `modules/melomg` is an independent git submodule (`doc-shashank/meloberry-melomg`, v0.1.0).
    - **Hard ban:** No project under `modules/melomg/` may ever reference any `Meloberry.*` project or inherit `Meloberry` version/build properties.
-   - `modules/melomg/Directory.Build.props` intentionally does **not** import the parent `Directory.Build.props` so MSBuild upward search stops at the submodule boundary and keeps `Melomg` version `3.0.0` isolated.
+   - `modules/melomg/Directory.Build.props` intentionally does **not** import the parent `Directory.Build.props` so MSBuild upward search stops at the submodule boundary and keeps `Melomg` version `0.1.0` isolated.
    - Any change inside `modules/melomg/` must be minimal, committed independently inside the submodule, and pass `dotnet test modules/melomg/Melomg.sln`.
-3. **Strict Clean Architecture & Layer Isolation** (enforced by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`):
+4. **Strict Clean Architecture & Layer Isolation** (enforced by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`):
    - **`Meloberry.Domain`** (`net10.0`): Zero project or third-party NuGet dependencies; zero `System.Console` usage; domain entities (`Sessions`, `Quizzes`, `Questions`, `WorkspaceDraft`) keep non-public constructors and non-public property setters.
    - **`Meloberry.Application`** (`net10.0`): Depends **only** on `Meloberry.Domain` and `Microsoft.Extensions.DependencyInjection.Abstractions`. Never references Infrastructure, CLI, GUI, Melomg, SQLite, Markdig, `System.Console`, `Environment.GetEnvironmentVariable`, or `Directory.GetCurrentDirectory`. Defines core workflow handlers and ports (`IMutableWorkingDirectoryProvider`, `IWorkspaceSignalWatcher`, `IWorkspacePdfDiscoveryService`, `IDraftContentValidator`, `ActivateWorkspaceHandler`, `BatchDraftMutationsHandler`, `SyncDraftFromSourceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `DiscoverWorkspacePdfsHandler`, `GetToolchainStatusHandler`, `ReadWorkspaceAgentsContractHandler`).
    - **`Meloberry.Infrastructure`** (`net10.0`): Implements Application ports (`SQLite`, `Markdig`, `.mbypkg` packaging, sliding WebApp generator, CDP verifier, `HttpLocalWebHost`, `ProcessMelomgAdapter`, `DraftContentValidator`, `MutableWorkingDirectoryProvider`, `FileSystemWorkspaceSignalWatcher`, `WorkspaceAgentBridgeWriter`, `WorkspacePdfDiscoveryService`). Uses targeted SQLite pool clearing (`SqliteConnection.ClearPool`) rather than global `ClearAllPools`.
    - **`Meloberry.Cli`** (`net10.0-windows`, `win-x64`): Thin Windows 12-verb CLI composition root (`mby`: `prime`, `spec`, `preset`, `pdf`, `draft`, `check`, `build`, `pkg`, `layout`, `analyze`, `review`, `version`). Only `Meloberry.Cli.Hosting` may reference `Meloberry.Infrastructure`. Never link `Meloberry.Integrations.Melomg`, `Melomg.*`, WinRT, or ONNX Runtime into `Meloberry.Cli` (`mby pdf` uses the WinRT-free subprocess `ProcessMelomgAdapter` over `melomg.exe --json` with `--emit-relabel-yaml`, `mby prime` exports `<workspace>/docs/` + `mby_builder.py` + lean `AGENTS.md`, `mby draft sync ./session.yaml --dry-run` validates declarative YAML manifests with multi-error reporting, and `mby review` manages cross-workspace spaced-repetition decks).
    - **`Meloberry.Gui`** (`net10.0-windows`): Single-instance pure Win32 HWND + WebView2 human editing & visual studio (no WinForms/WPF, decoupled from WinRT projections and in-process `Melomg.*`, using named `Mutex` + `WM_COPYDATA` workspace handoff on duplicate launch). Only `Meloberry.Gui.Hosting` may reference `Meloberry.Infrastructure` and bridges PDF extraction via `ProcessMelomgAdapter` over standalone `melomg.exe --json`. `Meloberry.Gui.Bridge.Controllers` and `Meloberry.Gui.Windowing` consume only `Meloberry.Application` handlers/ports and `IPdfFigureExtractionPort`. The embedded 19-spec Layout Editor renders directly from core via `GetLayoutEditorHtmlHandler` (`HostBridge` `<iframe srcdoc>` + `postMessage` -> `layout.get`/`layout.save`/`layout.reset` RPCs, without `HttpLocalWebHost`). Skips `AGENTS.md` in Manual Studio mode, exports `AGENTS.md` + `<workspace>/docs/` + `mby_builder.py` on workspace activation, includes a Setup-page Starter Preset picker (`workflow.activate` `presetId`), gates Agentic Pipeline workflows on installed `mby` / `melomg` capabilities, tails `.meloberry/events.jsonl` from EOF + watches `assets/` live, and owns staggered card cascade animations. Features a 4-Workflow Landing Page (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*) with a dedicated right-aligned *Layout Editor* page card, Android Navigation-style sliding transitions inside workflows, 50px extended titlebar chrome enabled by default (`--native-frame` opt-out), 4 themes (`Berry`, `Light`, `Dark`, `Paper`), and modular `WebAssets/` (`styles/`, `icons/ui/`, `js/`).
-4. **No SharedKernel Across Bounded Contexts:** Keep `Result`/`Error`, `IndexedListReorderer`, and `MonotonicTimestampIdGenerator` duplicated between `Meloberry` and `Melomg` to preserve independent trimming and build graphs.
-5. **Permanent Architecture & Contract Invariants** *(consolidated from retired `REFACTOR_RULES.md`)*:
+5. **No SharedKernel Across Bounded Contexts:** Keep `Result`/`Error`, `IndexedListReorderer`, and `MonotonicTimestampIdGenerator` duplicated between `Meloberry` and `Melomg` to preserve independent trimming and build graphs.
+6. **Permanent Architecture & Contract Invariants** *(consolidated from retired `REFACTOR_RULES.md`)*:
    - **Zero-exception vertical domain isolation**: `CleanCliDependencyRuleTests.VerticalDomainIsolation_CoreLayersRespectAllowedDomainDependencies` enforces 0 temporary allowlist exceptions. Only `Application/Orchestration/` may coordinate 2+ sibling domains (`Analytics` stays strictly isolated to `Kernel` + `Analytics`).
    - **Wire contracts & `.mbypkg` v0**: Preserve existing `mby` CLI verbs/flags, `--json` envelopes, exit codes, WebView2 RPC signatures, SQLite table/column names, `.meloberry/draft.json`, and `.meloberry/events.jsonl` unless explicitly changed. `.mbypkg` uses pre-1.0 **v0 (`packageVersion: "0.0"`)** with no v1/v2 backward compatibility.
    - **Frozen tests & warnings**: Keep `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` on all `src/` projects, never add `#pragma warning disable` / `<NoWarn>`, and never weaken existing test or `Meloberry.ArchitectureTests` assertions.
@@ -53,6 +54,7 @@ Meloberry/
 │   ├── probe-codebase-var.ps1               # Lists C# types, methods, properties, constants & fields across src/ (or target layer/path) with --json (alias: pvar)
 │   ├── probe-codebase-relationship.ps1      # Outputs C# class/interface dependency graph as Mermaid flowchart or classDiagram (alias: prel)
 │   ├── sync-submodule.ps1                   # Checks modules/melomg cleanliness, gitlink status, version sync & tests (alias: subsync)
+│   ├── common/installer-common.inc.iss      # Shared Inno Setup 6 helpers mirrored in modules/melomg/scripts/common/
 │   ├── meloberry.iss                        # Inno Setup 6 unified installer script bundling GUI Studio + mby CLI into {autopf}\Meloberry
 │   ├── build-installers.ps1                 # Publishes payloads and compiles Meloberry-<ver>-Setup.exe and Meloberry-MELOMG-<ver>-Setup.exe into app/installers/
 │   └── closing.ps1                          # End-of-day cleanup: removes build/test artifacts while preserving published exes and installers in app/
@@ -75,7 +77,7 @@ Meloberry/
 ├── modules/
 │   └── melomg/                              # Git submodule (doc-shashank/meloberry-melomg)
 │       ├── AGENTS.md                        # Standalone melomg repository guide
-│       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 3.0.0
+│       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 0.1.0
 │       ├── Melomg.sln                       # Standalone Melomg solution (4 src + 3 test projects)
 │       ├── src/                             # Melomg.Domain, Melomg.Application, Melomg.Infrastructure, Melomg.Cli
 │       └── tests/                           # Melomg.UnitTests, Melomg.CliTests, Melomg.ArchitectureTests
@@ -134,7 +136,7 @@ git submodule status
 git -C modules/melomg status
 
 # Publish unified Meloberry (app/meloberry/{Meloberry,mby}.exe) and MELOMG (app/melomg/melomg.exe)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -PruneLegacyArtifacts
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1
 
 # Publish payloads and build both Inno Setup installers into app/installers/
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1

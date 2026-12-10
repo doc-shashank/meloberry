@@ -225,7 +225,7 @@ for %%E in (ps1 bat cmd) do (
             if /i "!BASE!"=="build" set "EXTRA= (<debug|release> [-Target all^|meloberry^|melomg] [-MinifyWebAssets])"
             if /i "!BASE!"=="test-builds" set "EXTRA= (<debug|release> [-Target all^|meloberry^|melomg^|unit^|cli^|gui^|arch] [-NoBuild] [-Filter ...] [-SmokeTest], aliases: test, tb)"
             if /i "!BASE!"=="verify-all" set "EXTRA= ([-Configuration Debug|Release] [-NoBuild] [-SkipSubmoduleCheck] [-MinifyWebAssets] [-SmokeTest])"
-            if /i "!BASE!"=="publish-all" set "EXTRA= ([-SkipMeloberry] [-SkipMelomg] [-PruneLegacyArtifacts])"
+            if /i "!BASE!"=="publish-all" set "EXTRA= ([-SkipMeloberry] [-SkipMelomg])"
             if /i "!BASE!"=="build-installers" set "EXTRA= ([-SkipPublish] [-SkipMeloberry] [-SkipMelomg], alias: installers)"
             if /i "!BASE!"=="change-version" set "EXTRA= (<meloberry|melomg> <X.Y.Z> [--force], alias: chgver)"
             if /i "!BASE!"=="test-version" set "EXTRA= ([--json], alias: chkver)"
@@ -256,7 +256,7 @@ echo   test debug
 echo   test release -Target melomg
 echo   verify
 echo   verify -Configuration Release -NoBuild
-echo   publish -PruneLegacyArtifacts
+echo   publish
 echo   installers -SkipPublish
 echo   closing -WhatIf
 call :list_scripts

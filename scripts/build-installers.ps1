@@ -59,18 +59,33 @@ function Read-XmlVersion {
     param([string]$PropsPath, [string]$TagName)
     [xml]$xml = Get-Content -Path $PropsPath -Raw
     foreach ($pg in $xml.Project.PropertyGroup) {
-        if ($pg.$TagName) {
-            return [string]$pg.$TagName
+        $node = $pg.SelectSingleNode($TagName)
+        if ($null -ne $node -and -not [string]::IsNullOrWhiteSpace($node.InnerText)) {
+            return $node.InnerText.Trim()
         }
     }
     throw "Could not find <$TagName> in '$PropsPath'."
 }
 
+function Assert-SharedInstallerIncludeParity {
+    $parentInc = Join-Path $repoRoot 'scripts\common\installer-common.inc.iss'
+    $melomgInc = Join-Path $repoRoot 'modules\melomg\scripts\common\installer-common.inc.iss'
+    if (-not (Test-Path $parentInc -PathType Leaf)) { throw "Missing '$parentInc'." }
+    if (-not (Test-Path $melomgInc -PathType Leaf)) { throw "Missing '$melomgInc'." }
+    $h1 = (Get-FileHash -Path $parentInc -Algorithm SHA256).Hash
+    $h2 = (Get-FileHash -Path $melomgInc -Algorithm SHA256).Hash
+    if ($h1 -ne $h2) {
+        throw "installer-common.inc.iss drift detected between scripts/common/ ($h1) and modules/melomg/scripts/common/ ($h2)."
+    }
+}
+
+Assert-SharedInstallerIncludeParity
+
 if (-not $SkipVersionCheck) {
-    Write-Host "==> Checking version synchronization (test-version.ps1)" -ForegroundColor Cyan
+    Write-Host "==> Checking version sources & shared installer includes (test-version.ps1)" -ForegroundColor Cyan
     & $psHostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test-version.ps1')
     if ($LASTEXITCODE -ne 0) {
-        throw "Version synchronization check failed (exit code $LASTEXITCODE). Fix version drift before building installers."
+        throw "Version check failed (exit code $LASTEXITCODE). Fix version drift before building installers."
     }
 }
 
@@ -79,7 +94,7 @@ $meloberryVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\Directo
 $melomgVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
 
 if (-not $SkipPublish) {
-    $publishArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'publish-all.ps1'), '-PruneLegacyArtifacts')
+    $publishArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'publish-all.ps1'))
     if (-not $buildMeloberry) { $publishArgs += '-SkipMeloberry' }
     if (-not $buildMelomg) { $publishArgs += '-SkipMelomg' }
 
@@ -92,18 +107,6 @@ if (-not $SkipPublish) {
 }
 
 New-Item -ItemType Directory -Path $installersDir -Force | Out-Null
-
-# Clean up retired legacy installer filenames if present
-foreach ($legacyPattern in @(
-    'Meloberry-Complete-Setup.exe',
-    'Meloberry-GUI-*-Setup.exe',
-    'Meloberry-CLI-*-Setup.exe'
-)) {
-    Get-ChildItem -Path $installersDir -Filter $legacyPattern -File -ErrorAction SilentlyContinue | Remove-Item -Force
-}
-Get-ChildItem -Path $installersDir -Filter 'meloberry-*.exe' -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -cmatch '^meloberry-' } |
-    Remove-Item -Force
 
 if ($buildMeloberry) {
     $meloberryStageDir = Join-Path $repoRoot 'app\meloberry'

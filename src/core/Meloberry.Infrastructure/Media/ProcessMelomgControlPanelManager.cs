@@ -53,7 +53,7 @@ public sealed class ProcessMelomgControlPanelManager(
             if (string.IsNullOrWhiteSpace(workDir) || !Directory.Exists(workDir))
                 workDir = AppContext.BaseDirectory;
 
-            var appDataDir = Path.Combine(storageOptions.AppDataDirectory, "melomg");
+            var appDataDir = storageOptions.MelomgAppDataDirectory;
             var psi = new ProcessStartInfo
             {
                 FileName = exe,
