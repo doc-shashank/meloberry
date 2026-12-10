@@ -39,6 +39,22 @@ function Resolve-Iscc {
     throw 'Inno Setup 6 compiler (ISCC.exe) not found. Install Inno Setup 6 or pass -IsccPath <path>.'
 }
 
+function Assert-ReleaseRuntimeConfig {
+    param(
+        [Parameter(Mandatory = $true)][string]$RuntimeConfigPath,
+        [Parameter(Mandatory = $true)][string]$PayloadLabel
+    )
+    if (-not (Test-Path $RuntimeConfigPath -PathType Leaf)) {
+        throw "Missing '$RuntimeConfigPath' for $PayloadLabel. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building installers."
+    }
+    $cfg = Get-Content -Path $RuntimeConfigPath -Raw | ConvertFrom-Json
+    $props = if ($null -ne $cfg.runtimeOptions) { $cfg.runtimeOptions.configProperties } else { $null }
+    $isRelease = ($null -ne $props) -and ($props.PSObject.Properties.Name -contains 'System.Reflection.Metadata.MetadataUpdater.IsSupported') -and ($props.'System.Reflection.Metadata.MetadataUpdater.IsSupported' -eq $false)
+    if (-not $isRelease) {
+        throw "Staged payload for $PayloadLabel appears to be a Debug build ('$RuntimeConfigPath' lacks MetadataUpdater.IsSupported=false). Re-run without -SkipPublish or run publish-all.ps1 -Configuration Release first."
+    }
+}
+
 function Read-XmlVersion {
     param([string]$PropsPath, [string]$TagName)
     [xml]$xml = Get-Content -Path $PropsPath -Raw
@@ -103,6 +119,8 @@ if ($buildMeloberry) {
     if (-not (Test-Path $meloberryCliExe -PathType Leaf)) {
         throw "Missing '$meloberryCliExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
     }
+    Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $meloberryStageDir 'Meloberry.runtimeconfig.json') -PayloadLabel 'Meloberry GUI'
+    Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $meloberryStageDir 'mby.runtimeconfig.json') -PayloadLabel 'Meloberry CLI'
 
     $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
     Write-Host ""
@@ -118,6 +136,7 @@ if ($buildMelomg) {
     if (-not (Test-Path $melomgExe -PathType Leaf)) {
         throw "Missing '$melomgExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the MELOMG installer."
     }
+    Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $melomgPublishDir 'melomg.runtimeconfig.json') -PayloadLabel 'Meloberry MELOMG'
 
     Write-Host ""
     Write-Host "==> Building Meloberry MELOMG Installer (v$melomgVersion)" -ForegroundColor Cyan

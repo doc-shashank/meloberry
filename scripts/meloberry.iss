@@ -12,7 +12,6 @@
   #define OutputDir "..\app\installers"
 #endif
 
-#include "prereq-manifest.iss"
 
 #if !FileExists(AddBackslash(SourcePath) + "..\app\meloberry\Meloberry.exe")
   #error "Missing ..\app\meloberry\Meloberry.exe. Run scripts\publish-all.ps1 -Configuration Release before compiling meloberry.iss."
@@ -98,7 +97,7 @@ Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\MeloberryOpen"; 
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\MeloberryOpen\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Meloberry.exe"" --workspace ""%V\."""; Tasks: contextmenu
 
 [Run]
-Filename: "{app}\Meloberry.exe"; Description: "{cm:LaunchProgram,Meloberry}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Meloberry.exe"; Description: "{cm:LaunchProgram,Meloberry}"; Flags: nowait postinstall skipifsilent; Check: AllPrereqsSatisfied
 
 [Code]
 const
@@ -107,16 +106,8 @@ const
   LEGACY_GUI_UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5E2A9B1C-6D44-4F82-A31C-9B7E41D0C404}_is1';
   LEGACY_CLI_UNINSTALL_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C4E5D2B-4E1F-4A9E-9A77-2C8B6E01A101}_is1';
   WEBVIEW2_CLIENT_KEY = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
-  DOTNET_RUNTIME_URL = '{#DotNet10RuntimeUrl}';
-  DOTNET_RUNTIME_FILE = '{#DotNet10RuntimeFile}';
-  DOTNET_RUNTIME_SHA256 = '{#DotNet10RuntimeSha256}';
-  DOTNET_RUNTIME_ARGS = '{#DotNet10RuntimeArgs}';
-  DOTNET_DOWNLOAD_URL = '{#DotNet10ManualUrl}';
-  WEBVIEW2_RUNTIME_URL = '{#WebView2RuntimeUrl}';
-  WEBVIEW2_RUNTIME_FILE = '{#WebView2RuntimeFile}';
-  WEBVIEW2_RUNTIME_SHA256 = '{#WebView2RuntimeSha256}';
-  WEBVIEW2_RUNTIME_ARGS = '{#WebView2RuntimeArgs}';
-  WEBVIEW2_DOWNLOAD_URL = '{#WebView2ManualUrl}';
+  DOTNET_DOWNLOAD_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0';
+  WEBVIEW2_DOWNLOAD_URL = 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/';
   WM_SETTINGCHANGE = $001A;
   SMTO_ABORTIFHUNG = 2;
 
@@ -137,12 +128,9 @@ var
   MaintenancePage: TInputOptionWizardPage;
   MaintenanceAction: TMaintenanceAction;
   SilentExit: Boolean;
-  PrereqRebootRequired: Boolean;
   PrereqPage: TWizardPage;
-  DownloadPage: TDownloadWizardPage;
   DotNetStatusLabel: TNewStaticText;
   WebViewStatusLabel: TNewStaticText;
-  AutoInstallBtn: TNewButton;
   ManualDownloadBtn: TNewButton;
   RecheckBtn: TNewButton;
   PendingLegacyInstalls: array of TLegacyInstall;
@@ -360,16 +348,11 @@ begin
   Result := HasDotNet10Runtime and HasWebView2Runtime;
 end;
 
-function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
-begin
-  Result := True;
-end;
-
 procedure LayoutPrereqPage;
 var
   TopPos: Integer;
 begin
-  if AutoInstallBtn = nil then
+  if ManualDownloadBtn = nil then
     Exit;
 
   TopPos := DotNetStatusLabel.Top + DotNetStatusLabel.Height + ScaleY(12);
@@ -379,8 +362,6 @@ begin
     TopPos := WebViewStatusLabel.Top + WebViewStatusLabel.Height + ScaleY(16);
   end;
 
-  AutoInstallBtn.Top := TopPos;
-  TopPos := AutoInstallBtn.Top + AutoInstallBtn.Height + ScaleY(10);
   ManualDownloadBtn.Top := TopPos;
   RecheckBtn.Top := TopPos;
 end;
@@ -402,127 +383,8 @@ begin
     WebViewStatusLabel.Caption := '[MISSING] Microsoft Edge WebView2 Runtime was not detected. Required for Meloberry GUI Studio.';
 
   AnyMissing := (not HasDotNet) or (not HasWebView);
-  AutoInstallBtn.Enabled := AnyMissing;
   ManualDownloadBtn.Enabled := AnyMissing;
   LayoutPrereqPage;
-end;
-
-function RunElevatedPrereqInstaller(InstallerPath, Args: string; var ResultCode: Integer): Boolean;
-begin
-  if IsAdminInstallMode then
-    Result := Exec(InstallerPath, Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
-  else
-    Result := ShellExec('runas', InstallerPath, Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-end;
-
-procedure AutoInstallPrereqsClick(Sender: TObject);
-var
-  NeedDotNet, NeedWebView, Ok: Boolean;
-  ConfirmMsg, InstallerPath: string;
-  ResultCode: Integer;
-begin
-  NeedDotNet := not HasDotNet10Runtime;
-  NeedWebView := not HasWebView2Runtime;
-
-  if (not NeedDotNet) and (not NeedWebView) then
-  begin
-    RefreshPrereqPage;
-    Exit;
-  end;
-
-  ConfirmMsg := 'Setup will download and install the following missing runtime(s) from Microsoft:' + #13#10 + #13#10;
-  if NeedDotNet then
-    ConfirmMsg := ConfirmMsg + '  - .NET {#DotNet10RuntimeVersion} Runtime (x64) (' + DOTNET_RUNTIME_FILE + ', SHA-256 verified)' + #13#10;
-  if NeedWebView then
-    ConfirmMsg := ConfirmMsg + '  - Microsoft Edge WebView2 Runtime (' + WEBVIEW2_RUNTIME_FILE + ', official Evergreen bootstrapper over HTTPS)' + #13#10;
-  ConfirmMsg := ConfirmMsg + #13#10 + 'Administrator approval (UAC) may be requested to install system runtimes. Do you want to proceed?';
-
-  if SuppressibleMsgBox(ConfirmMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) <> IDYES then
-    Exit;
-
-  DownloadPage.Clear;
-  if NeedDotNet then
-    DownloadPage.Add(DOTNET_RUNTIME_URL, DOTNET_RUNTIME_FILE, DOTNET_RUNTIME_SHA256);
-  if NeedWebView then
-    DownloadPage.Add(WEBVIEW2_RUNTIME_URL, WEBVIEW2_RUNTIME_FILE, WEBVIEW2_RUNTIME_SHA256);
-
-  DownloadPage.Show;
-  Ok := False;
-  try
-    try
-      DownloadPage.Download;
-      Ok := True;
-    except
-      SuppressibleMsgBox(
-        'Failed to download or verify required runtime(s):' + #13#10 + #13#10 +
-        GetExceptionMessage + #13#10 + #13#10 +
-        'You can retry or click "Manual Download..." to install them from Microsoft directly.',
-        mbError, MB_OK, IDOK);
-    end;
-  finally
-    DownloadPage.Hide;
-  end;
-
-  if Ok then
-  begin
-    if NeedDotNet then
-    begin
-      InstallerPath := ExpandConstant('{tmp}\') + DOTNET_RUNTIME_FILE;
-      if RunElevatedPrereqInstaller(InstallerPath, DOTNET_RUNTIME_ARGS, ResultCode) then
-      begin
-        if IsAdminInstallMode and (ResultCode = 3010) then
-        begin
-          PrereqRebootRequired := True;
-          SuppressibleMsgBox(
-            '.NET 10 Runtime installed successfully, but a system restart is required to finish setup.',
-            mbInformation, MB_OK, IDOK);
-        end
-        else if IsAdminInstallMode and (ResultCode <> 0) then
-          SuppressibleMsgBox(
-            '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
-            mbError, MB_OK, IDOK)
-        else if (not IsAdminInstallMode) and (not HasDotNet10Runtime) then
-          SuppressibleMsgBox(
-            '.NET 10 Runtime was still not detected after running the installer.' + #13#10 + #13#10 +
-            'The runtime installer may have failed or been cancelled. You can retry or click "Manual Download..." to install it directly from Microsoft.',
-            mbError, MB_OK, IDOK);
-      end
-      else
-        SuppressibleMsgBox(
-          'Failed to launch .NET 10 Runtime installer (error ' + IntToStr(ResultCode) + '). If UAC was cancelled, retry or use "Manual Download...".',
-          mbError, MB_OK, IDOK);
-    end;
-
-    if NeedWebView then
-    begin
-      InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
-      if RunElevatedPrereqInstaller(InstallerPath, WEBVIEW2_RUNTIME_ARGS, ResultCode) then
-      begin
-        if IsAdminInstallMode and (ResultCode = 3010) then
-        begin
-          PrereqRebootRequired := True;
-          SuppressibleMsgBox(
-            'Microsoft Edge WebView2 Runtime installed successfully, but a system restart is required to finish setup.',
-            mbInformation, MB_OK, IDOK);
-        end
-        else if IsAdminInstallMode and (ResultCode <> 0) then
-          SuppressibleMsgBox(
-            'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
-            mbError, MB_OK, IDOK)
-        else if (not IsAdminInstallMode) and (not HasWebView2Runtime) then
-          SuppressibleMsgBox(
-            'Microsoft Edge WebView2 Runtime was still not detected after running the installer.' + #13#10 + #13#10 +
-            'The runtime installer may have failed or been cancelled. You can retry or click "Manual Download..." to install it directly from Microsoft.',
-            mbError, MB_OK, IDOK);
-      end
-      else
-        SuppressibleMsgBox(
-          'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + '). If UAC was cancelled, retry or use "Manual Download...".',
-          mbError, MB_OK, IDOK);
-    end;
-  end;
-
-  RefreshPrereqPage;
 end;
 
 procedure ManualDownloadClick(Sender: TObject);
@@ -764,7 +626,6 @@ begin
   InstallMode := imFresh;
   MaintenanceAction := maNone;
   SilentExit := False;
-  PrereqRebootRequired := False;
   ExistingVersion := '';
   ExistingUninstallCmd := '';
   SetArrayLength(PendingLegacyInstalls, 0);
@@ -831,8 +692,8 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  I, ResultCode: Integer;
-  ErrMsg, MissingList, InstallerPath: string;
+  I: Integer;
+  ErrMsg, MissingList: string;
   NeedDotNet, NeedWebView: Boolean;
 begin
   Result := '';
@@ -842,80 +703,19 @@ begin
     NeedDotNet := not HasDotNet10Runtime;
     NeedWebView := not HasWebView2Runtime;
 
-    if not HasCmdSwitch('/INSTALLPREREQS') then
-    begin
-      MissingList := '';
-      if NeedDotNet then
-        MissingList := '.NET 10 Runtime (x64)';
-      if NeedWebView then
-      begin
-        if MissingList <> '' then
-          MissingList := MissingList + ' and ';
-        MissingList := MissingList + 'Microsoft Edge WebView2 Runtime';
-      end;
-      Result :=
-        'Missing required prerequisite(s): ' + MissingList + '. ' +
-        'Install them first, or re-run silent setup with /INSTALLPREREQS (with administrator privileges) or /SKIPPREREQS.';
-      Exit;
-    end;
-
-    if not IsAdminInstallMode then
-    begin
-      Result :=
-        'Cannot auto-install missing runtime prerequisite(s) silently without administrator privileges. ' +
-        'Re-run elevated with /ALLUSERS /INSTALLPREREQS, or install the runtimes beforehand.';
-      Exit;
-    end;
-
+    MissingList := '';
     if NeedDotNet then
-    begin
-      try
-        DownloadTemporaryFile(DOTNET_RUNTIME_URL, DOTNET_RUNTIME_FILE, DOTNET_RUNTIME_SHA256, nil);
-      except
-        Result := 'Failed to download or verify .NET 10 Runtime: ' + GetExceptionMessage;
-        Exit;
-      end;
-
-      InstallerPath := ExpandConstant('{tmp}\') + DOTNET_RUNTIME_FILE;
-      if not Exec(InstallerPath, DOTNET_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      begin
-        Result := 'Failed to launch .NET 10 Runtime installer (error ' + IntToStr(ResultCode) + ').';
-        Exit;
-      end;
-
-      if ResultCode = 3010 then
-        PrereqRebootRequired := True
-      else if ResultCode <> 0 then
-      begin
-        Result := '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.';
-        Exit;
-      end;
-    end;
-
+      MissingList := '.NET 10 Runtime (x64)';
     if NeedWebView then
     begin
-      try
-        DownloadTemporaryFile(WEBVIEW2_RUNTIME_URL, WEBVIEW2_RUNTIME_FILE, WEBVIEW2_RUNTIME_SHA256, nil);
-      except
-        Result := 'Failed to download Microsoft Edge WebView2 Runtime: ' + GetExceptionMessage;
-        Exit;
-      end;
-
-      InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
-      if not Exec(InstallerPath, WEBVIEW2_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      begin
-        Result := 'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + ').';
-        Exit;
-      end;
-
-      if ResultCode = 3010 then
-        PrereqRebootRequired := True
-      else if ResultCode <> 0 then
-      begin
-        Result := 'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.';
-        Exit;
-      end;
+      if MissingList <> '' then
+        MissingList := MissingList + ' and ';
+      MissingList := MissingList + 'Microsoft Edge WebView2 Runtime';
     end;
+    Result :=
+      'Missing required prerequisite(s): ' + MissingList + '. ' +
+      'Install them manually first, or re-run silent setup with /SKIPPREREQS.';
+    Exit;
   end;
 
   if LegacyUninstallConfirmed then
@@ -934,11 +734,6 @@ begin
       end;
     end;
   end;
-end;
-
-function NeedRestart: Boolean;
-begin
-  Result := PrereqRebootRequired;
 end;
 
 procedure InitializeWizard;
@@ -989,8 +784,6 @@ begin
   MaintenancePage.Add('Exit Setup');
   MaintenancePage.SelectedValueIndex := 0;
 
-  DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc), @OnDownloadProgress);
-
   PrereqPage := CreateCustomPage(
     MaintenancePage.ID,
     'Runtime Prerequisites',
@@ -1003,7 +796,7 @@ begin
   InfoLabel.Width := PrereqPage.SurfaceWidth;
   InfoLabel.WordWrap := True;
   InfoLabel.Caption :=
-    'One or more required runtimes were not detected. You can download and install them automatically below (.NET 10 is SHA-256 verified; WebView2 uses Microsoft''s official Evergreen bootstrapper over HTTPS), install them manually, or click Next to continue anyway.';
+    'One or more required runtimes were not detected. Click "Manual Download..." to open Microsoft''s download page(s), install the missing runtime(s), and click "Re-check", or click Next to continue anyway.';
 
   TopPos := InfoLabel.Top + InfoLabel.Height + ScaleY(16);
 
@@ -1025,19 +818,10 @@ begin
 
   TopPos := WebViewStatusLabel.Top + ScaleY(28);
 
-  AutoInstallBtn := TNewButton.Create(PrereqPage);
-  AutoInstallBtn.Parent := PrereqPage.Surface;
-  AutoInstallBtn.Left := 0;
-  AutoInstallBtn.Top := TopPos;
-  AutoInstallBtn.Width := ScaleX(240);
-  AutoInstallBtn.Height := ScaleY(28);
-  AutoInstallBtn.Caption := 'Download && Install Missing Runtimes...';
-  AutoInstallBtn.OnClick := @AutoInstallPrereqsClick;
-
   ManualDownloadBtn := TNewButton.Create(PrereqPage);
   ManualDownloadBtn.Parent := PrereqPage.Surface;
   ManualDownloadBtn.Left := 0;
-  ManualDownloadBtn.Top := AutoInstallBtn.Top + ScaleY(36);
+  ManualDownloadBtn.Top := TopPos;
   ManualDownloadBtn.Width := ScaleX(170);
   ManualDownloadBtn.Height := ScaleY(26);
   ManualDownloadBtn.Caption := 'Manual Download...';
@@ -1162,6 +946,12 @@ begin
   begin
     if UpdatePathEntry(ExpandConstant('{app}'), WizardIsTaskSelected('addtopath')) then
       BroadcastEnvironmentChange;
+
+    if not WizardIsTaskSelected('desktopicon') then
+    begin
+      if FileExists(ExpandConstant('{autodesktop}\Meloberry.lnk')) then
+        DeleteFile(ExpandConstant('{autodesktop}\Meloberry.lnk'));
+    end;
 
     if not WizardIsTaskSelected('contextmenu') then
     begin

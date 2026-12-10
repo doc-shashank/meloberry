@@ -134,7 +134,7 @@ switch ($target) {
             $changedFiles.Add('src/apps/Meloberry.Gui/WebAssets/index.html')
         }
         $mainJs = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\js\main.js'
-        if (Update-RegexInFile -Path $mainJs -Pattern '"v\d+\.\d+\.\d+"' -Replacement "`"v$cleanVersion`"") {
+        if (Update-RegexInFile -Path $mainJs -Pattern '(const\s+FALLBACK_HOST_VERSION\s*=\s*)"v\d+\.\d+\.\d+"' -Replacement "`${1}`"v$cleanVersion`"") {
             $changedFiles.Add('src/apps/Meloberry.Gui/WebAssets/js/main.js')
         }
     }
