@@ -14,6 +14,13 @@
 
 #include "prereq-manifest.iss"
 
+#if !FileExists(AddBackslash(SourcePath) + "..\app\meloberry\Meloberry.exe")
+  #error "Missing ..\app\meloberry\Meloberry.exe. Run scripts\publish-all.ps1 -Configuration Release before compiling meloberry.iss."
+#endif
+#if !FileExists(AddBackslash(SourcePath) + "..\app\meloberry\mby.exe")
+  #error "Missing ..\app\meloberry\mby.exe. Run scripts\publish-all.ps1 -Configuration Release before compiling meloberry.iss."
+#endif
+
 [Setup]
 AppId={{A4F7B2C1-8D3E-4E9B-9C12-7E5A8F3D0101}
 AppName=Meloberry
@@ -36,7 +43,7 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=dialog commandline
 Compression=lzma2/ultra64
 InternalCompressLevel=ultra64
 LZMAUseSeparateProcess=yes
@@ -116,6 +123,12 @@ const
 type
   TInstallMode = (imFresh, imUpdate, imRepair, imDowngrade);
   TMaintenanceAction = (maNone, maRepair, maUninstall, maExit);
+  TLegacyInstall = record
+    RootKey: Integer;
+    UninstallKey: string;
+    DisplayName: string;
+    UninstallCmd: string;
+  end;
 
 var
   InstallMode: TInstallMode;
@@ -124,6 +137,7 @@ var
   MaintenancePage: TInputOptionWizardPage;
   MaintenanceAction: TMaintenanceAction;
   SilentExit: Boolean;
+  PrereqRebootRequired: Boolean;
   PrereqPage: TWizardPage;
   DownloadPage: TDownloadWizardPage;
   DotNetStatusLabel: TNewStaticText;
@@ -131,12 +145,10 @@ var
   AutoInstallBtn: TNewButton;
   ManualDownloadBtn: TNewButton;
   RecheckBtn: TNewButton;
-  PendingLegacySuiteUninstall: string;
-  PendingLegacySuiteRoot: Integer;
-  PendingLegacyGuiUninstall: string;
-  PendingLegacyGuiRoot: Integer;
-  PendingLegacyCliUninstall: string;
-  PendingLegacyCliRoot: Integer;
+  PendingLegacyInstalls: array of TLegacyInstall;
+  PendingLegacySummary: string;
+  PendingLegacySuiteHadMelomg: Boolean;
+  LegacyUninstallConfirmed: Boolean;
 
 function SendMessageTimeoutW(
   hWnd: HWND; Msg: Cardinal; wParam: Cardinal; lParam: string;
@@ -255,45 +267,31 @@ begin
     OutUninstall := '';
 end;
 
-function FindInstalledEntry(SubKey: string;
-  var FoundRoot: Integer; var FoundVersion, FoundLocation, FoundUninstall: string): Boolean;
+function HasCmdSwitch(SwitchName: string): Boolean;
+var
+  I: Integer;
 begin
-  if IsAdminInstallMode then
+  Result := False;
+  for I := 1 to ParamCount do
   begin
-    if QueryUninstallRoot(HKLM, SubKey, FoundVersion, FoundLocation, FoundUninstall) then
+    if CompareText(ParamStr(I), SwitchName) = 0 then
     begin
-      FoundRoot := HKLM;
-      Result := True;
-      Exit;
-    end;
-    if QueryUninstallRoot(HKCU, SubKey, FoundVersion, FoundLocation, FoundUninstall) then
-    begin
-      FoundRoot := HKCU;
-      Result := True;
-      Exit;
-    end;
-  end
-  else
-  begin
-    if QueryUninstallRoot(HKCU, SubKey, FoundVersion, FoundLocation, FoundUninstall) then
-    begin
-      FoundRoot := HKCU;
-      Result := True;
-      Exit;
-    end;
-    if QueryUninstallRoot(HKLM, SubKey, FoundVersion, FoundLocation, FoundUninstall) then
-    begin
-      FoundRoot := HKLM;
       Result := True;
       Exit;
     end;
   end;
+end;
 
-  FoundRoot := 0;
-  FoundVersion := '';
-  FoundLocation := '';
-  FoundUninstall := '';
-  Result := False;
+function IsStableDotNet10Version(VerName: string): Boolean;
+var
+  Trimmed: string;
+begin
+  Trimmed := Trim(VerName);
+  Result :=
+    (Length(Trimmed) >= 4) and
+    (Pos('10.', Trimmed) = 1) and
+    (Trimmed[4] >= '0') and (Trimmed[4] <= '9') and
+    (Pos('-', Trimmed) = 0);
 end;
 
 function HasDotNet10InRegRoot(RootKey: Integer): Boolean;
@@ -306,7 +304,7 @@ begin
   begin
     for I := 0 to GetArrayLength(Names) - 1 do
     begin
-      if Pos('10.', Names[I]) = 1 then
+      if IsStableDotNet10Version(Names[I]) then
       begin
         Result := True;
         Exit;
@@ -324,7 +322,8 @@ begin
   begin
     try
       repeat
-        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+           IsStableDotNet10Version(FindRec.Name) then
         begin
           Result := True;
           Break;
@@ -433,9 +432,9 @@ begin
 
   ConfirmMsg := 'Setup will download and install the following missing runtime(s) from Microsoft:' + #13#10 + #13#10;
   if NeedDotNet then
-    ConfirmMsg := ConfirmMsg + '  - .NET {#DotNet10RuntimeVersion} Runtime (x64) (' + DOTNET_RUNTIME_FILE + ')' + #13#10;
+    ConfirmMsg := ConfirmMsg + '  - .NET {#DotNet10RuntimeVersion} Runtime (x64) (' + DOTNET_RUNTIME_FILE + ', SHA-256 verified)' + #13#10;
   if NeedWebView then
-    ConfirmMsg := ConfirmMsg + '  - Microsoft Edge WebView2 Runtime (' + WEBVIEW2_RUNTIME_FILE + ')' + #13#10;
+    ConfirmMsg := ConfirmMsg + '  - Microsoft Edge WebView2 Runtime (' + WEBVIEW2_RUNTIME_FILE + ', official Evergreen bootstrapper over HTTPS)' + #13#10;
   ConfirmMsg := ConfirmMsg + #13#10 + 'Administrator approval (UAC) may be requested to install system runtimes. Do you want to proceed?';
 
   if SuppressibleMsgBox(ConfirmMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) <> IDYES then
@@ -471,7 +470,14 @@ begin
       InstallerPath := ExpandConstant('{tmp}\') + DOTNET_RUNTIME_FILE;
       if RunElevatedPrereqInstaller(InstallerPath, DOTNET_RUNTIME_ARGS, ResultCode) then
       begin
-        if IsAdminInstallMode and (ResultCode <> 0) and (ResultCode <> 3010) then
+        if IsAdminInstallMode and (ResultCode = 3010) then
+        begin
+          PrereqRebootRequired := True;
+          SuppressibleMsgBox(
+            '.NET 10 Runtime installed successfully, but a system restart is required to finish setup.',
+            mbInformation, MB_OK, IDOK);
+        end
+        else if IsAdminInstallMode and (ResultCode <> 0) then
           SuppressibleMsgBox(
             '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
             mbError, MB_OK, IDOK)
@@ -492,7 +498,14 @@ begin
       InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
       if RunElevatedPrereqInstaller(InstallerPath, WEBVIEW2_RUNTIME_ARGS, ResultCode) then
       begin
-        if IsAdminInstallMode and (ResultCode <> 0) and (ResultCode <> 3010) then
+        if IsAdminInstallMode and (ResultCode = 3010) then
+        begin
+          PrereqRebootRequired := True;
+          SuppressibleMsgBox(
+            'Microsoft Edge WebView2 Runtime installed successfully, but a system restart is required to finish setup.',
+            mbInformation, MB_OK, IDOK);
+        end
+        else if IsAdminInstallMode and (ResultCode <> 0) then
           SuppressibleMsgBox(
             'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.',
             mbError, MB_OK, IDOK)
@@ -580,44 +593,107 @@ begin
   end;
 end;
 
-function DetectLegacyInstallations(var SummaryMsg: string; var LegacySuiteHadMelomg: Boolean): Boolean;
+procedure AddPendingLegacy(RootKey: Integer; UninstallKey, DisplayName, UninstallCmd: string);
 var
-  Root: Integer;
-  Ver, Loc, Unins: string;
+  Idx: Integer;
 begin
-  PendingLegacySuiteUninstall := '';
-  PendingLegacySuiteRoot := 0;
-  PendingLegacyGuiUninstall := '';
-  PendingLegacyGuiRoot := 0;
-  PendingLegacyCliUninstall := '';
-  PendingLegacyCliRoot := 0;
+  Idx := GetArrayLength(PendingLegacyInstalls);
+  SetArrayLength(PendingLegacyInstalls, Idx + 1);
+  PendingLegacyInstalls[Idx].RootKey := RootKey;
+  PendingLegacyInstalls[Idx].UninstallKey := UninstallKey;
+  PendingLegacyInstalls[Idx].DisplayName := DisplayName;
+  PendingLegacyInstalls[Idx].UninstallCmd := UninstallCmd;
+end;
+
+procedure CollectLegacyEntriesForKey(
+  UninstallKey, DisplayLabel: string; IncludeVerInSummary, IsLegacySuite: Boolean;
+  var SummaryMsg: string; var LegacySuiteHadMelomg: Boolean);
+var
+  Roots: array[0..1] of Integer;
+  ScopeLabels: array[0..1] of string;
+  I: Integer;
+  Ver, Loc, Unins, Line: string;
+begin
+  if IsAdminInstallMode then
+  begin
+    Roots[0] := HKLM; ScopeLabels[0] := 'All Users';
+    Roots[1] := HKCU; ScopeLabels[1] := 'Current User';
+  end
+  else
+  begin
+    Roots[0] := HKCU; ScopeLabels[0] := 'Current User';
+    Roots[1] := HKLM; ScopeLabels[1] := 'All Users';
+  end;
+
+  for I := 0 to 1 do
+  begin
+    if QueryUninstallRoot(Roots[I], UninstallKey, Ver, Loc, Unins) and (Trim(Unins) <> '') then
+    begin
+      AddPendingLegacy(Roots[I], UninstallKey, DisplayLabel + ' (' + ScopeLabels[I] + ')', Unins);
+      Line := '  - ' + DisplayLabel;
+      if IncludeVerInSummary and (Ver <> '') then
+        Line := Line + ' v' + Ver;
+      Line := Line + ' [' + ScopeLabels[I] + ']';
+      if Loc <> '' then
+        Line := Line + ' at ' + Loc;
+      SummaryMsg := SummaryMsg + Line + #13#10;
+      if IsLegacySuite and (Loc <> '') and FileExists(AddBackslash(Loc) + 'MELOMG\melomg.exe') then
+        LegacySuiteHadMelomg := True;
+    end;
+  end;
+end;
+
+function DetectLegacyInstallations(var SummaryMsg: string; var LegacySuiteHadMelomg: Boolean): Boolean;
+begin
+  SetArrayLength(PendingLegacyInstalls, 0);
   SummaryMsg := '';
   LegacySuiteHadMelomg := False;
 
-  if FindInstalledEntry(LEGACY_SUITE_UNINSTALL_KEY, Root, Ver, Loc, Unins) and (Unins <> '') then
-  begin
-    PendingLegacySuiteUninstall := Unins;
-    PendingLegacySuiteRoot := Root;
-    SummaryMsg := SummaryMsg + '  - Meloberry Complete (legacy) at ' + Loc + #13#10;
-    if (Loc <> '') and FileExists(AddBackslash(Loc) + 'MELOMG\melomg.exe') then
-      LegacySuiteHadMelomg := True;
-  end;
+  CollectLegacyEntriesForKey(LEGACY_SUITE_UNINSTALL_KEY, 'Meloberry Complete (legacy)', False, True, SummaryMsg, LegacySuiteHadMelomg);
+  CollectLegacyEntriesForKey(LEGACY_GUI_UNINSTALL_KEY, 'Meloberry GUI Studio (legacy standalone)', True, False, SummaryMsg, LegacySuiteHadMelomg);
+  CollectLegacyEntriesForKey(LEGACY_CLI_UNINSTALL_KEY, 'Meloberry CLI (legacy standalone)', True, False, SummaryMsg, LegacySuiteHadMelomg);
 
-  if FindInstalledEntry(LEGACY_GUI_UNINSTALL_KEY, Root, Ver, Loc, Unins) and (Unins <> '') then
-  begin
-    PendingLegacyGuiUninstall := Unins;
-    PendingLegacyGuiRoot := Root;
-    SummaryMsg := SummaryMsg + '  - Meloberry GUI Studio (legacy standalone v' + Ver + ') at ' + Loc + #13#10;
-  end;
+  Result := GetArrayLength(PendingLegacyInstalls) > 0;
+end;
 
-  if FindInstalledEntry(LEGACY_CLI_UNINSTALL_KEY, Root, Ver, Loc, Unins) and (Unins <> '') then
-  begin
-    PendingLegacyCliUninstall := Unins;
-    PendingLegacyCliRoot := Root;
-    SummaryMsg := SummaryMsg + '  - Meloberry CLI (legacy standalone v' + Ver + ') at ' + Loc + #13#10;
-  end;
+function ConfirmLegacyRemoval: Boolean;
+var
+  PromptMsg: string;
+begin
+  Result := True;
+  if GetArrayLength(PendingLegacyInstalls) = 0 then
+    Exit;
 
-  Result := SummaryMsg <> '';
+  PromptMsg :=
+    'Legacy Meloberry installation(s) were detected:' + #13#10 + #13#10 +
+    PendingLegacySummary + #13#10 +
+    'Meloberry now bundles GUI Studio and CLI (mby) into a single unified installation. ' +
+    'Setup can silently remove these legacy installation(s) before continuing (your AppData settings and workspaces will be preserved).';
+  if PendingLegacySuiteHadMelomg then
+    PromptMsg := PromptMsg + #13#10 + #13#10 +
+      'Note: Your legacy Meloberry Complete installation included MELOMG. After this setup completes, install Meloberry-MELOMG-<ver>-Setup.exe to restore MELOMG (your downloaded ONNX runtime and models in AppData will be preserved).';
+  PromptMsg := PromptMsg + #13#10 + #13#10 + 'Proceed and remove legacy installation(s)?';
+
+  if SuppressibleMsgBox(PromptMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) = IDNO then
+  begin
+    LegacyUninstallConfirmed := False;
+    Result := False;
+  end
+  else
+    LegacyUninstallConfirmed := True;
+end;
+
+function WaitForUninstallCompletion(UninsExe: string; UninsRoot: Integer; UninstallKey: string; TimeoutMs: Integer): Boolean;
+var
+  Elapsed: Integer;
+begin
+  Elapsed := 0;
+  while (RegKeyExists(UninsRoot, UninstallKey) or FileExists(UninsExe)) and (Elapsed < TimeoutMs) do
+  begin
+    Sleep(250);
+    Elapsed := Elapsed + 250;
+  end;
+  Result := (not RegKeyExists(UninsRoot, UninstallKey)) and (not FileExists(UninsExe));
 end;
 
 function RunLegacyUninstall(
@@ -651,6 +727,7 @@ begin
       Exit;
     end;
 
+    WaitForUninstallCompletion(UninsExe, UninsRoot, UninstallKey, 30000);
     if RegKeyExists(UninsRoot, UninstallKey) then
     begin
       ErrMsg := DisplayName + ' could not be uninstalled. Please uninstall it manually before installing Meloberry.';
@@ -666,28 +743,34 @@ begin
       Result := False;
       Exit;
     end;
+
+    WaitForUninstallCompletion(UninsExe, UninsRoot, UninstallKey, 30000);
+    if RegKeyExists(UninsRoot, UninstallKey) then
+    begin
+      ErrMsg := DisplayName + ' uninstaller did not finish removing its installation entry within 30 seconds. Please uninstall it manually and retry.';
+      Result := False;
+      Exit;
+    end;
   end;
 end;
 
 function InitializeSetup: Boolean;
 var
   FoundVer, FoundLoc, FoundUnins: string;
-  ScopeExisting, ScopeCurrent, LegacySummary, PromptMsg: string;
+  ScopeExisting, ScopeCurrent: string;
   ExpectedRoot, OppositeRoot, Cmp: Integer;
-  LegacySuiteHadMelomg: Boolean;
 begin
   Result := True;
   InstallMode := imFresh;
   MaintenanceAction := maNone;
   SilentExit := False;
+  PrereqRebootRequired := False;
   ExistingVersion := '';
   ExistingUninstallCmd := '';
-  PendingLegacySuiteUninstall := '';
-  PendingLegacySuiteRoot := 0;
-  PendingLegacyGuiUninstall := '';
-  PendingLegacyGuiRoot := 0;
-  PendingLegacyCliUninstall := '';
-  PendingLegacyCliRoot := 0;
+  SetArrayLength(PendingLegacyInstalls, 0);
+  PendingLegacySummary := '';
+  PendingLegacySuiteHadMelomg := False;
+  LegacyUninstallConfirmed := False;
 
   if IsAdminInstallMode then
   begin
@@ -731,61 +814,131 @@ begin
       InstallMode := imRepair;
   end;
 
-  if DetectLegacyInstallations(LegacySummary, LegacySuiteHadMelomg) then
+  if DetectLegacyInstallations(PendingLegacySummary, PendingLegacySuiteHadMelomg) then
   begin
-    PromptMsg :=
-      'Legacy Meloberry installation(s) were detected:' + #13#10 + #13#10 +
-      LegacySummary + #13#10 +
-      'Meloberry now bundles GUI Studio and CLI (mby) into a single unified installation. ' +
-      'Setup can silently remove these legacy installation(s) before continuing (your AppData settings and workspaces will be preserved).';
-    if LegacySuiteHadMelomg then
-      PromptMsg := PromptMsg + #13#10 + #13#10 +
-        'Note: Your legacy Meloberry Complete installation included MELOMG. After this setup completes, install Meloberry-MELOMG-<ver>-Setup.exe to restore MELOMG (your downloaded ONNX runtime and models in AppData will be preserved).';
-    PromptMsg := PromptMsg + #13#10 + #13#10 + 'Proceed and remove legacy installation(s)?';
-
-    if SuppressibleMsgBox(PromptMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDYES) = IDNO then
+    if InstallMode <> imRepair then
     begin
-      PendingLegacySuiteUninstall := '';
-      PendingLegacyGuiUninstall := '';
-      PendingLegacyCliUninstall := '';
-      Result := False;
-      Exit;
-    end;
+      if not ConfirmLegacyRemoval then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end
+    else if WizardSilent then
+      LegacyUninstallConfirmed := True;
   end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  ErrMsg: string;
+  I, ResultCode: Integer;
+  ErrMsg, MissingList, InstallerPath: string;
+  NeedDotNet, NeedWebView: Boolean;
 begin
   Result := '';
 
-  if PendingLegacySuiteUninstall <> '' then
+  if WizardSilent and (not AllPrereqsSatisfied) and (not HasCmdSwitch('/SKIPPREREQS')) then
   begin
-    if not RunLegacyUninstall(PendingLegacySuiteUninstall, PendingLegacySuiteRoot, LEGACY_SUITE_UNINSTALL_KEY, 'Meloberry Complete (legacy)', ErrMsg) then
+    NeedDotNet := not HasDotNet10Runtime;
+    NeedWebView := not HasWebView2Runtime;
+
+    if not HasCmdSwitch('/INSTALLPREREQS') then
     begin
-      Result := ErrMsg;
+      MissingList := '';
+      if NeedDotNet then
+        MissingList := '.NET 10 Runtime (x64)';
+      if NeedWebView then
+      begin
+        if MissingList <> '' then
+          MissingList := MissingList + ' and ';
+        MissingList := MissingList + 'Microsoft Edge WebView2 Runtime';
+      end;
+      Result :=
+        'Missing required prerequisite(s): ' + MissingList + '. ' +
+        'Install them first, or re-run silent setup with /INSTALLPREREQS (with administrator privileges) or /SKIPPREREQS.';
       Exit;
+    end;
+
+    if not IsAdminInstallMode then
+    begin
+      Result :=
+        'Cannot auto-install missing runtime prerequisite(s) silently without administrator privileges. ' +
+        'Re-run elevated with /ALLUSERS /INSTALLPREREQS, or install the runtimes beforehand.';
+      Exit;
+    end;
+
+    if NeedDotNet then
+    begin
+      try
+        DownloadTemporaryFile(DOTNET_RUNTIME_URL, DOTNET_RUNTIME_FILE, DOTNET_RUNTIME_SHA256, nil);
+      except
+        Result := 'Failed to download or verify .NET 10 Runtime: ' + GetExceptionMessage;
+        Exit;
+      end;
+
+      InstallerPath := ExpandConstant('{tmp}\') + DOTNET_RUNTIME_FILE;
+      if not Exec(InstallerPath, DOTNET_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      begin
+        Result := 'Failed to launch .NET 10 Runtime installer (error ' + IntToStr(ResultCode) + ').';
+        Exit;
+      end;
+
+      if ResultCode = 3010 then
+        PrereqRebootRequired := True
+      else if ResultCode <> 0 then
+      begin
+        Result := '.NET 10 Runtime installer exited with code ' + IntToStr(ResultCode) + '.';
+        Exit;
+      end;
+    end;
+
+    if NeedWebView then
+    begin
+      try
+        DownloadTemporaryFile(WEBVIEW2_RUNTIME_URL, WEBVIEW2_RUNTIME_FILE, WEBVIEW2_RUNTIME_SHA256, nil);
+      except
+        Result := 'Failed to download Microsoft Edge WebView2 Runtime: ' + GetExceptionMessage;
+        Exit;
+      end;
+
+      InstallerPath := ExpandConstant('{tmp}\') + WEBVIEW2_RUNTIME_FILE;
+      if not Exec(InstallerPath, WEBVIEW2_RUNTIME_ARGS, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      begin
+        Result := 'Failed to launch WebView2 Runtime installer (error ' + IntToStr(ResultCode) + ').';
+        Exit;
+      end;
+
+      if ResultCode = 3010 then
+        PrereqRebootRequired := True
+      else if ResultCode <> 0 then
+      begin
+        Result := 'WebView2 Runtime installer exited with code ' + IntToStr(ResultCode) + '.';
+        Exit;
+      end;
     end;
   end;
 
-  if PendingLegacyGuiUninstall <> '' then
+  if LegacyUninstallConfirmed then
   begin
-    if not RunLegacyUninstall(PendingLegacyGuiUninstall, PendingLegacyGuiRoot, LEGACY_GUI_UNINSTALL_KEY, 'Meloberry GUI Studio (legacy)', ErrMsg) then
+    for I := 0 to GetArrayLength(PendingLegacyInstalls) - 1 do
     begin
-      Result := ErrMsg;
-      Exit;
+      if not RunLegacyUninstall(
+        PendingLegacyInstalls[I].UninstallCmd,
+        PendingLegacyInstalls[I].RootKey,
+        PendingLegacyInstalls[I].UninstallKey,
+        PendingLegacyInstalls[I].DisplayName,
+        ErrMsg) then
+      begin
+        Result := ErrMsg;
+        Exit;
+      end;
     end;
   end;
+end;
 
-  if PendingLegacyCliUninstall <> '' then
-  begin
-    if not RunLegacyUninstall(PendingLegacyCliUninstall, PendingLegacyCliRoot, LEGACY_CLI_UNINSTALL_KEY, 'Meloberry CLI (legacy)', ErrMsg) then
-    begin
-      Result := ErrMsg;
-      Exit;
-    end;
-  end;
+function NeedRestart: Boolean;
+begin
+  Result := PrereqRebootRequired;
 end;
 
 procedure InitializeWizard;
@@ -850,7 +1003,7 @@ begin
   InfoLabel.Width := PrereqPage.SurfaceWidth;
   InfoLabel.WordWrap := True;
   InfoLabel.Caption :=
-    'One or more required runtimes were not detected. You can download and install them automatically below (with SHA-256 verification), install them manually, or click Next to continue anyway.';
+    'One or more required runtimes were not detected. You can download and install them automatically below (.NET 10 is SHA-256 verified; WebView2 uses Microsoft''s official Evergreen bootstrapper over HTTPS), install them manually, or click Next to continue anyway.';
 
   TopPos := InfoLabel.Top + InfoLabel.Height + ScaleY(16);
 
@@ -939,6 +1092,18 @@ begin
       2: MaintenanceAction := maExit;
     end;
 
+    if MaintenanceAction = maRepair then
+    begin
+      if (GetArrayLength(PendingLegacyInstalls) > 0) and (not LegacyUninstallConfirmed) then
+      begin
+        if not ConfirmLegacyRemoval then
+        begin
+          Result := False;
+          Exit;
+        end;
+      end;
+    end;
+
     if MaintenanceAction = maExit then
     begin
       SilentExit := True;
@@ -952,9 +1117,17 @@ begin
       UninsExe := RemoveQuotes(Trim(ExistingUninstallCmd));
       if (UninsExe <> '') and FileExists(UninsExe) then
       begin
-        Exec(UninsExe, '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
-        SilentExit := True;
-        WizardForm.Close;
+        if Exec(UninsExe, '', '', SW_SHOWNORMAL, ewNoWait, ResultCode) then
+        begin
+          SilentExit := True;
+          WizardForm.Close;
+        end
+        else
+        begin
+          SuppressibleMsgBox(
+            'Failed to launch the uninstaller for Meloberry (error ' + IntToStr(ResultCode) + ').',
+            mbError, MB_OK, IDOK);
+        end;
       end
       else
       begin
@@ -1004,8 +1177,26 @@ begin
     DeleteFile(FilePath);
 end;
 
+function HasMeloberryAppData(AppDataDir: string): Boolean;
+begin
+  Result :=
+    DirExists(AppDataDir + '\webview2') or
+    DirExists(AppDataDir + '\presets') or
+    DirExists(AppDataDir + '\review_deck_web') or
+    FileExists(AppDataDir + '\app_settings.db') or
+    FileExists(AppDataDir + '\app_settings.db-wal') or
+    FileExists(AppDataDir + '\app_settings.db-shm') or
+    FileExists(AppDataDir + '\review_schedule.db') or
+    FileExists(AppDataDir + '\review_schedule.db-wal') or
+    FileExists(AppDataDir + '\review_schedule.db-shm') or
+    FileExists(AppDataDir + '\.mby_id_clock') or
+    FileExists(AppDataDir + '\.mby_id_clock.lock');
+end;
+
 procedure CleanupMeloberryAppData(AppDataDir: string);
 begin
+  DelTree(AppDataDir + '\presets', True, True, True);
+  DelTree(AppDataDir + '\review_deck_web', True, True, True);
   DeleteFileIfExists(AppDataDir + '\app_settings.db');
   DeleteFileIfExists(AppDataDir + '\app_settings.db-wal');
   DeleteFileIfExists(AppDataDir + '\app_settings.db-shm');
@@ -1055,7 +1246,7 @@ begin
       Exit;
 
     AppDataDir := ExpandConstant('{localappdata}\Meloberry');
-    if not DirExists(AppDataDir) then
+    if (not DirExists(AppDataDir)) or (not HasMeloberryAppData(AppDataDir)) then
       Exit;
 
     PromptMsg :=
@@ -1063,6 +1254,7 @@ begin
       AppDataDir + #13#10 + #13#10 +
       'This will delete:' + #13#10 +
       '  - webview2\ (browser profile cache)' + #13#10 +
+      '  - presets\ & review_deck_web\ (custom workflow presets & cached review deck)' + #13#10 +
       '  - app_settings.db, review_schedule.db & .mby_id_clock* (Studio/CLI settings & review schedule)' + #13#10 + #13#10 +
       'Any MELOMG data/models will be preserved. Choose No to keep your settings for future installations.';
 

@@ -90,6 +90,20 @@ Get-ChildItem -Path $installersDir -Filter 'meloberry-*.exe' -File -ErrorAction 
     Remove-Item -Force
 
 if ($buildMeloberry) {
+    $meloberryStageDir = Join-Path $repoRoot 'app\meloberry'
+    $meloberryGuiExe = Join-Path $meloberryStageDir 'Meloberry.exe'
+    $meloberryDebugGuiExe = Join-Path $meloberryStageDir 'Meloberry.Gui.exe'
+    $meloberryCliExe = Join-Path $meloberryStageDir 'mby.exe'
+    if (-not (Test-Path $meloberryGuiExe -PathType Leaf)) {
+        if (Test-Path $meloberryDebugGuiExe -PathType Leaf) {
+            throw "Staged payload in '$meloberryStageDir' appears to be a Debug publish (found Meloberry.Gui.exe instead of Meloberry.exe). Re-run without -SkipPublish or run publish-all.ps1 -Configuration Release first."
+        }
+        throw "Missing '$meloberryGuiExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
+    }
+    if (-not (Test-Path $meloberryCliExe -PathType Leaf)) {
+        throw "Missing '$meloberryCliExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
+    }
+
     $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
     Write-Host ""
     Write-Host "==> Building Meloberry Installer (GUI + CLI v$meloberryVersion)" -ForegroundColor Cyan
@@ -100,6 +114,11 @@ if ($buildMeloberry) {
 if ($buildMelomg) {
     $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
     $melomgPublishDir = Join-Path $repoRoot 'app\melomg'
+    $melomgExe = Join-Path $melomgPublishDir 'melomg.exe'
+    if (-not (Test-Path $melomgExe -PathType Leaf)) {
+        throw "Missing '$melomgExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the MELOMG installer."
+    }
+
     Write-Host ""
     Write-Host "==> Building Meloberry MELOMG Installer (v$melomgVersion)" -ForegroundColor Cyan
     & $iscc "/DAppVersion=$melomgVersion" "/DMelomgPublishDir=$melomgPublishDir" "/DOutputDir=$installersDir" $melomgIss

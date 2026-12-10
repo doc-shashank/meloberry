@@ -115,12 +115,15 @@ $requirements = switch ($targetNorm) {
     'melomg'    { @('- Windows 10/11 (x64)', '- .NET 10 Runtime (x64)') }
 }
 
+$expectedInstallerName = switch ($targetNorm) {
+    'meloberry' { "Meloberry-$ReleaseVersion-Setup.exe" }
+    'melomg'    { "Meloberry-MELOMG-$ReleaseVersion-Setup.exe" }
+}
 $installerFiles = @()
 if (Test-Path $installersDir) {
-    $allExes = @(Get-ChildItem -Path $installersDir -Filter '*.exe' -File -ErrorAction SilentlyContinue)
-    $installerFiles = switch ($targetNorm) {
-        'meloberry' { @($allExes | Where-Object { $_.Name -like 'Meloberry-*-Setup.exe' -and $_.Name -notlike 'Meloberry-MELOMG-*-Setup.exe' } | Sort-Object Name) }
-        'melomg'    { @($allExes | Where-Object { $_.Name -like 'Meloberry-MELOMG-*-Setup.exe' } | Sort-Object Name) }
+    $expectedInstallerPath = Join-Path $installersDir $expectedInstallerName
+    if (Test-Path $expectedInstallerPath -PathType Leaf) {
+        $installerFiles = @(Get-Item -Path $expectedInstallerPath)
     }
 }
 
@@ -156,7 +159,7 @@ if ($installerFiles.Count -gt 0) {
         [void]$sb.AppendLine("| ``$($file.Name)`` | $sizeMb MB | ``$hash`` |")
     }
 } else {
-    [void]$sb.AppendLine("_No built installers found in ``app/installers/``. Run ``scripts/build-installers.ps1`` and re-run ``release-notes`` to populate SHA-256 checksums._")
+    [void]$sb.AppendLine("_Installer ``$expectedInstallerName`` was not found in ``app/installers/``. Run ``scripts/build-installers.ps1`` and re-run ``release-notes`` to populate SHA-256 checksums._")
 }
 
 $outParent = Split-Path -Path $OutputPath -Parent

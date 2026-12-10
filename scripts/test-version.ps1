@@ -66,6 +66,32 @@ function Check-Sync {
     }
 }
 
+function Check-ValueSync {
+    param(
+        [string]$Component,
+        [string]$FileRelPath,
+        [string]$Expected,
+        [string]$Actual
+    )
+    if ($Actual -ne $Expected) {
+        $drifts.Add([ordered]@{
+            component = $Component
+            file      = $FileRelPath
+            expected  = $Expected
+            actual    = if ([string]::IsNullOrWhiteSpace($Actual)) { '(missing)' } else { $Actual }
+        })
+    }
+}
+
+function Read-IssDefines {
+    param([string]$Text)
+    $map = @{}
+    foreach ($m in [regex]::Matches($Text, '(?m)^\s*#define\s+([A-Za-z0-9_]+)\s+"([^"]*)"')) {
+        $map[$m.Groups[1].Value] = $m.Groups[2].Value
+    }
+    return $map
+}
+
 $meloberryIss = Join-Path $repoRoot 'scripts\meloberry.iss'
 Check-Sync -Component 'meloberry' -FileRelPath 'scripts/meloberry.iss (#define AppVersion)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $meloberryIss -Pattern '#define AppVersion "([^"]+)"')
 
@@ -78,6 +104,28 @@ Check-Sync -Component 'meloberry' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets
 $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
 if (Test-Path $melomgIss) {
     Check-Sync -Component 'melomg' -FileRelPath 'modules/melomg/scripts/melomg.iss (#define AppVersion)' -Expected $versions.melomg -Actual (Read-RegexGroup -Path $melomgIss -Pattern '#define AppVersion "([^"]+)"')
+
+    $prereqManifest = Join-Path $repoRoot 'scripts\prereq-manifest.iss'
+    if (Test-Path $prereqManifest) {
+        $manifestDefines = Read-IssDefines -Text (Get-Content -Path $prereqManifest -Raw)
+        $melomgIssRaw = Get-Content -Path $melomgIss -Raw
+        $fallbackMatch = [regex]::Match($melomgIssRaw, '(?s)#if\s+FileExists[^\r\n]*prereq-manifest\.iss[^\r\n]*\r?\n.*?#else\r?\n(.*?)#endif')
+        $fallbackDefines = if ($fallbackMatch.Success) { Read-IssDefines -Text $fallbackMatch.Groups[1].Value } else { @{} }
+
+        foreach ($key in @(
+            'DotNet10RuntimeVersion',
+            'DotNet10RuntimeUrl',
+            'DotNet10RuntimeFile',
+            'DotNet10RuntimeSha256',
+            'DotNet10RuntimeArgs',
+            'DotNet10ManualUrl'
+        )) {
+            if ($manifestDefines.ContainsKey($key)) {
+                $actualFallback = if ($fallbackDefines.ContainsKey($key)) { $fallbackDefines[$key] } else { $null }
+                Check-ValueSync -Component 'melomg' -FileRelPath "modules/melomg/scripts/melomg.iss (#else #define $key)" -Expected $manifestDefines[$key] -Actual $actualFallback
+            }
+        }
+    }
 }
 
 $isOk = ($drifts.Count -eq 0)
