@@ -92,7 +92,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
     }
 
     [Fact]
-    public void PayloadRules_HandleKatexPipesEscapesBackcompatAndPhase3Formats()
+    public void PayloadRules_HandleKatexPipesEscapesOptionalFieldsAndPhase3Formats()
     {
         // Fill-blank KaTeX, pipes, escaped \|, inline code, and unbalanced prose }}
         var fbRes = Phase1PayloadRules.ParseFillBlankTemplate(
@@ -131,7 +131,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         Assert.True(tblRes.IsSuccess);
         Assert.Equal(["Cond", "$P(A|B)$", "{{alpha | beta}}", @"`a | b` \\"], tblRes.Value.Rows[0]);
 
-        // Backward-compatibility deserialization
+        // Optional nullable payload fields default to null when omitted in JSON
         Assert.True(Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(
             """{"template":"Enzyme is {{PFK-1}}.","blanks":[{"index":1,"answers":["PFK-1"]}],"fuzzy":true,"caseSensitive":false}""", out var fbLegacy));
         Assert.Null(fbLegacy!.Placeholder);
@@ -928,8 +928,8 @@ public sealed class AssetAndScaffoldTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(srcDir, "assets", "heart.masks.json"), """
         {
           "boxes": [
-            { "label": "Aorta", "x": 0.12, "y": 0.18, "w": 0.22, "h": 0.15 },
-            { "label": "Left Ventricle", "x": 0.45, "y": 0.55, "w": 0.3, "h": 0.25 }
+            { "label": "Aorta", "rect": [0.12, 0.18, 0.22, 0.15] },
+            { "label": "Left Ventricle", "rect": [0.45, 0.55, 0.3, 0.25] }
           ]
         }
         """);
@@ -952,7 +952,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
                     {
                       "label": "Aorta",
                       "note": "Primary systemic artery.\n- Carries oxygenated blood\n- Leaves LV",
-                      "x": 0.1, "y": 0.2, "w": 0.2, "h": 0.15
+                      "rect": [0.1, 0.2, 0.2, 0.15]
                     }
                   ]
                 },
@@ -980,7 +980,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
                   "style": "blur",
                   "prompt": "Identify the structure.\nFocus on great vessels.",
                   "boxes": [
-                    { "label": "Aorta", "x": 0.1, "y": 0.2, "w": 0.2, "h": 0.15 }
+                    { "label": "Aorta", "rect": [0.1, 0.2, 0.2, 0.15] }
                   ]
                 }
               ]
@@ -1060,7 +1060,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
     {
         // 8a. diff OrderedItems with Subtype="bank" sets "bank": true in GenerateJson
         var diffBankBlueprint = new NormalizedBlueprint(
-            BlueprintContainerKind.Session,
             "Diff Bank Test",
             null,
             [
@@ -1080,7 +1079,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
 
         // 8b. GenerateMarkdown rejects DesiredCount <= 0 with Scaffold.InvalidQty
         var invalidQtyBlueprint = new NormalizedBlueprint(
-            BlueprintContainerKind.Session,
             "Zero Qty Test",
             null,
             [
@@ -1152,14 +1150,14 @@ public sealed class AssetAndScaffoldTests : IDisposable
     }
 
     [Fact]
-    public void MarkdownSmartWrapper_PrefencedImagePath_DoesNotInjectDuplicateImageAttr()
+    public void MarkdownSmartWrapper_PrefencedImage_DoesNotInjectDuplicateImageAttr()
     {
-        var prefenced = ":::mcq{imagePath=\"a.png\"}\nStem?\n- [x] Yes\n- [ ] No\n:::";
+        var prefenced = ":::mcq{image=\"a.png\"}\nStem?\n- [x] Yes\n- [ ] No\n:::";
         var wrapped = MarkdownSmartWrapper.SmartWrapSingleFragment(
             "mcq", null, prefenced, "b.png", null, null, out var needsPlaceholder);
 
         Assert.False(needsPlaceholder);
-        Assert.Contains("imagePath=\"a.png\"", wrapped);
+        Assert.Contains("image=\"a.png\"", wrapped);
         Assert.DoesNotContain("image=\"b.png\"", wrapped);
     }
 }

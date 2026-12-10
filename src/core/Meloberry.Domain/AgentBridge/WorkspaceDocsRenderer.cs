@@ -27,9 +27,9 @@ public static class WorkspaceDocsRenderer
         return reader.ReadToEnd();
     }
 
-    public static IReadOnlyDictionary<string, string> RenderAll(string cliPrefix = "mby")
+    public static IReadOnlyDictionary<string, string> RenderAll()
     {
-        var cmd = string.IsNullOrWhiteSpace(cliPrefix) ? "mby" : cliPrefix.Trim();
+        const string cmd = "mby";
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [BuilderSdkFileName] = LoadPythonBuilderSdk(),

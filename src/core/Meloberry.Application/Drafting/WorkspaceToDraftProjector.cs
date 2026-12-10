@@ -15,12 +15,10 @@ public static class WorkspaceToDraftProjector
 {
     public static WorkspaceDraft ProjectSession(
         StudySession session,
-        string workingDirectory,
-        BlueprintContainerKind? containerOverride = null)
+        string workingDirectory)
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        var container = containerOverride ?? BlueprintContainerKind.Session;
         var components = new List<BlueprintComponent>(session.Components.Count);
         int articleNum = 0;
         int quizNum = 0;
@@ -40,7 +38,6 @@ public static class WorkspaceToDraftProjector
         }
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Container: container,
             Title: string.IsNullOrWhiteSpace(session.Name) ? "Study Module" : session.Name.Trim(),
             Description: string.IsNullOrWhiteSpace(session.Description) ? null : session.Description.Trim(),
             WorkflowMode: DraftWorkflowMode.Direct,
@@ -59,7 +56,6 @@ public static class WorkspaceToDraftProjector
         var comp = ProjectQuizComponent(quiz, "q1", title, fallbackNumber: 1);
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: title,
             Description: string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description.Trim(),
             WorkflowMode: DraftWorkflowMode.Direct,

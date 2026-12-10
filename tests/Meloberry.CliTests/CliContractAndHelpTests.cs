@@ -93,7 +93,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task Version_And_PdfEmitRelabelYamlHelp_Work()
+    public async Task Version_And_PdfEmitBoxesYamlHelp_Work()
     {
         var verC = new TestConsole();
         var verExit = await CliApplicationRunner.ExecuteAsync(["version", "--json"], verC, _fx.AppDataDir);

@@ -20,7 +20,7 @@ public sealed class DraftCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "title", "desc", "container", "format", "authoring-format", "mode",
+        "workspace", "title", "desc", "authoring-format", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
         "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir",
         "export-target", "package-out", "target-platform", "theme"
@@ -39,8 +39,7 @@ public sealed class DraftCliCommand : CliCommand
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
-                "--container <kind>            'session'.",
-                "--format / --authoring-format 'markdownDirectory', 'singleMarkdown', or 'json'.",
+                "--authoring-format <fmt>      'markdownDirectory', 'singleMarkdown', or 'json'.",
                 "--mode <mode>                 Workflow mode: 'direct', 'liveAgent', or 'classicPrompt'.",
                 "--use-melomg <true|false>     Enable or disable melomg PDF figure extraction guidance.",
                 "--allow-placeholders <bool>   Persist allowPlaceholdersOnFinalize on 'draft patch'.",
@@ -246,17 +245,8 @@ public sealed class DraftCliCommand : CliCommand
                     "Option '--placeholders' is not supported for 'draft patch'. Use '--allow-placeholders true|false'.",
                     context.GlobalOptions.Json);
 
-            BlueprintContainerKind? container = null;
-            if (context.NamedOptions.ContainsKey("container"))
-            {
-                var raw = context.GetOptionValue("container") ?? string.Empty;
-                if (!DraftEnumParser.TryParseContainer(raw, out var parsed))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --container '{raw}'. Use 'session'.", context.GlobalOptions.Json);
-                container = parsed;
-            }
-
             DraftAuthoringFormat? authoringFormat = null;
-            var rawFmt = context.GetOptionValue("authoring-format") ?? context.GetOptionValue("format");
+            var rawFmt = context.GetOptionValue("authoring-format");
             if (rawFmt is not null)
             {
                 if (!DraftEnumParser.TryParseAuthoringFormat(rawFmt, out var parsedFmt))
@@ -298,7 +288,6 @@ public sealed class DraftCliCommand : CliCommand
                 HasTitle: context.NamedOptions.ContainsKey("title"),
                 Description: context.GetOptionValue("desc"),
                 HasDescription: context.NamedOptions.ContainsKey("desc"),
-                Container: container,
                 AuthoringFormat: authoringFormat,
                 WorkflowMode: workflowMode,
                 UseMelomgForPdfs: useMelomg,
@@ -680,7 +669,7 @@ public sealed class DraftCliCommand : CliCommand
         {
             var d = res.Draft;
             var sb = new StringBuilder();
-            sb.AppendLine($"Draft: {d.Title ?? "Study Module"} [{d.Container}, {d.WorkflowMode}]");
+            sb.AppendLine($"Draft: {d.Title ?? "Study Module"} [{d.WorkflowMode}]");
             sb.AppendLine($"Workspace: {res.WorkspacePath}");
             foreach (var comp in d.Components ?? [])
                 sb.AppendLine($"  - {comp.Id} [{comp.Kind}] \"{comp.Title}\" ({comp.OrderedItems?.Count ?? 0} spec(s))");

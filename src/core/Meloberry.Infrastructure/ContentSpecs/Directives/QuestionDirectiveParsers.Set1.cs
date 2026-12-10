@@ -178,7 +178,7 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "requireFix", "allowNoError", "noError", "image", "imagePath", "explanation"
+        "ref", "requireFix", "allowNoError", "noError", "image", "explanation"
     };
 
     public override string CanonicalName => "spot-error";
@@ -206,13 +206,14 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
         if (noError && !allowNoError)
             return new Error("Markdown.InvalidSpotError", $"':::spot-error' at line {openLine} of '{sourceLabel}' cannot set 'noError=true' with 'allowNoError=false'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var imgAttrRes = TryResolvePairAttr(attrs, "image", "imagePath", ":::spot-error", required: false, null, openLine, sourceLabel);
-        if (!imgAttrRes.IsSuccess) return imgAttrRes.Error!;
+        string? imgAttr = attrs.TryGetValue("image", out var rawImg) && !string.IsNullOrWhiteSpace(rawImg)
+            ? rawImg.Trim()
+            : null;
 
         var extractRes = ExtractSingleStandaloneImage(
             body.MainBody, openLine, sourceLabel, "Markdown.InvalidSpotError",
             $"':::spot-error' at line {openLine} of '{sourceLabel}' specifies multiple images. Keep only one image (attribute or standalone image line).",
-            imgAttrRes.Value);
+            imgAttr);
         if (!extractRes.IsSuccess) return extractRes.Error!;
         var (template, imagePath, _) = extractRes.Value;
         var segsRes = Phase1PayloadRules.ParseSpotErrorTemplate(template);
@@ -353,7 +354,7 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "image", "imagePath", "explanation"
+        "ref", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "image", "explanation"
     };
 
     public override string CanonicalName => "numeric";
@@ -378,13 +379,14 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
         if (!Phase3PayloadRules.TryParseToleranceSpec(rawTol, tolModeAttr, out var tolVal, out var tolMode))
             return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'tolerance'/'toleranceMode' on ':::numeric' at line {openLine} of '{sourceLabel}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var imgAttrRes = TryResolvePairAttr(attrs, "image", "imagePath", ":::numeric", required: false, null, openLine, sourceLabel);
-        if (!imgAttrRes.IsSuccess) return imgAttrRes.Error!;
+        string? imgAttr = attrs.TryGetValue("image", out var rawImg) && !string.IsNullOrWhiteSpace(rawImg)
+            ? rawImg.Trim()
+            : null;
 
         var extractRes = ExtractSingleStandaloneImage(
             body.MainBody, openLine, sourceLabel, "Markdown.InvalidNumeric",
             $"':::numeric' at line {openLine} of '{sourceLabel}' specifies multiple images.",
-            imgAttrRes.Value, normalizeNewlines: true);
+            imgAttr, normalizeNewlines: true);
         if (!extractRes.IsSuccess) return extractRes.Error!;
         var (prompt, imagePath, _) = extractRes.Value;
 

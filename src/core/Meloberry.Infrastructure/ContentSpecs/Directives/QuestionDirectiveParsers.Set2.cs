@@ -168,7 +168,7 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "image", "imagePath", "masks", "masksPath", "mode", "style", "fuzzy", "caseSensitive", "explanation"
+        "ref", "image", "masks", "mode", "style", "fuzzy", "caseSensitive", "explanation"
     };
 
     public override string CanonicalName => "relabel";
@@ -182,14 +182,13 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
     {
         attrs.TryGetValue("ref", out var refKey);
 
-        var imgRes = TryResolvePairAttr(attrs, "image", "imagePath", ":::relabel", required: true,
-            $"':::relabel' at line {openLine} of '{sourceLabel}' requires an 'image' (or 'imagePath') attribute.", openLine, sourceLabel);
-        if (!imgRes.IsSuccess) return imgRes.Error!;
-        var imagePath = imgRes.Value!;
+        if (!attrs.TryGetValue("image", out var rawImage) || string.IsNullOrWhiteSpace(rawImage))
+            return new Error("Markdown.InvalidDirectiveAttr", $"':::relabel' at line {openLine} of '{sourceLabel}' requires an 'image' attribute.", ErrorType.Validation, Path: $"markdown:{openLine}");
+        var imagePath = rawImage.Trim();
 
-        var masksRes = TryResolvePairAttr(attrs, "masks", "masksPath", ":::relabel", required: false, null, openLine, sourceLabel);
-        if (!masksRes.IsSuccess) return masksRes.Error!;
-        string? masksPath = masksRes.Value;
+        string? masksPath = attrs.TryGetValue("masks", out var rawMasks) && !string.IsNullOrWhiteSpace(rawMasks)
+            ? rawMasks.Trim()
+            : null;
 
         string mode = "bank";
         if (attrs.TryGetValue("mode", out var rawMode) && !string.IsNullOrWhiteSpace(rawMode))

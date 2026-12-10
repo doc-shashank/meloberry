@@ -16,13 +16,13 @@ public sealed class PrimeCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "topics", "container", "format", "cli-prefix", "authoring-format", "workspace", "out", "mode", "blueprint"
+        "topics", "format", "authoring-format", "workspace", "out", "mode", "blueprint"
     };
 
     public PrimeCliCommand()
         : base(new CommandDescriptor(
             Verb: "prime",
-            Usage: "prime [--workspace dir] [--format docs|card|agents-md|prompt] [--topics t1,t2|@grp] [--container session] [--mode direct|liveAgent|classicPrompt] [--blueprint file|-] [--cli-prefix cmd] [--plain-text] [-o file]",
+            Usage: "prime [--workspace dir] [--format docs|card|agents-md|prompt] [--topics t1,t2|@grp] [--mode direct|liveAgent|classicPrompt] [--blueprint file|-] [--plain-text] [-o file]",
             Description: "Exports full specification docs + mby_builder.py to the active workspace and updates AGENTS.md links (or prints compact card/prompt).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -31,11 +31,9 @@ public sealed class PrimeCliCommand : CliCommand
             OptionsHelp:
             [
                 "--topics <list|@grp>      Comma-separated topics or @group selector for --format agents-md (default: @content).",
-                "--container <kind>        Target container: 'session' (default).",
                 "--format <mode>           Output format: 'docs' (default), 'card', 'agents-md', or 'prompt'.",
                 "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct', 'liveAgent', or 'classicPrompt'.",
                 "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
-                "--cli-prefix <cmd>        CLI command prefix embedded in AGENTS.md/prompt (default: 'mby').",
                 "--authoring-format <fmt>  'markdownDirectory' (default), 'singleMarkdown', or 'json'.",
                 "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
                 "--plain-text              Output plain text (stripped Markdown) in text mode and -o output for --format prompt.",
@@ -45,7 +43,7 @@ public sealed class PrimeCliCommand : CliCommand
             [
                 "mby prime",
                 "mby prime --json",
-                "mby prime --topics mcq,flashcard,link --container session --format agents-md -o ./AGENTS.md --json",
+                "mby prime --topics mcq,flashcard,link --format agents-md -o ./AGENTS.md --json",
                 "mby prime --format prompt --workspace ./my_ws --mode liveAgent --json",
                 "mby prime --format prompt --blueprint - --plain-text"
             ]))
@@ -66,9 +64,7 @@ public sealed class PrimeCliCommand : CliCommand
             bool plainText = context.HasFlag("plain-text");
             var query = new GetPrimeGuideQuery(
                 Topics: topics.Count > 0 ? topics : null,
-                Container: context.GetOptionValue("container"),
                 Format: context.GetOptionValue("format") ?? "docs",
-                CliPrefix: context.GetOptionValue("cli-prefix") ?? "mby",
                 AuthoringFormat: context.GetOptionValue("authoring-format") ?? "markdownDirectory",
                 WorkspacePath: context.GetOptionValue("workspace"),
                 OutputFilePath: context.GetOptionValue("out"),

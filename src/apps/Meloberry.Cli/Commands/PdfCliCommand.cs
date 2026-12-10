@@ -321,13 +321,9 @@ public sealed class PdfCliCommand : CliCommand
                         })
                         .ToList();
                     bool maskReview = fig.Masks?.Any(m => NormalizeLigaturesAndCheckReview(m.LabelText).NeedsReview) == true;
-                    string? relabelYaml = emitBoxesYaml && cleanMasks is { Count: > 0 }
-                        ? FormatBoxesYaml(cleanMasks, includeNoteStubs: false)
+                    string? boxesYaml = emitBoxesYaml && cleanMasks is { Count: > 0 }
+                        ? FormatBoxesYaml(cleanMasks, includeNoteStubs: includeNotes)
                         : null;
-                    string? diagramExploreYaml = emitBoxesYaml && cleanMasks is { Count: > 0 }
-                        ? FormatBoxesYaml(cleanMasks, includeNoteStubs: true)
-                        : null;
-                    string? boxesYaml = includeNotes ? diagramExploreYaml : relabelYaml;
 
                     return new
                     {
@@ -342,8 +338,6 @@ public sealed class PdfCliCommand : CliCommand
                         fig.FigureNumber,
                         masks = cleanMasks,
                         needsReview = capReview || lblReview || maskReview,
-                        relabelYaml,
-                        diagramExploreYaml,
                         boxesYaml
                     };
                 })

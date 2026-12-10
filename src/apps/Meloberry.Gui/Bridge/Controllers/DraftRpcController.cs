@@ -58,9 +58,6 @@ public sealed class DraftRpcController(
                 var op = RpcParams.GetString(parameters, "op");
                 if (string.IsNullOrWhiteSpace(op)) return RpcParams.MissingParam("op");
 
-                var containerRes = DraftEnumParser.ParseOptionalContainer(RpcParams.GetString(parameters, "container"));
-                if (!containerRes.IsSuccess) return containerRes.Error!;
-
                 var authoringFormatRes = DraftEnumParser.ParseOptionalAuthoringFormat(RpcParams.GetString(parameters, "authoringFormat"));
                 if (!authoringFormatRes.IsSuccess) return authoringFormatRes.Error!;
 
@@ -80,7 +77,6 @@ public sealed class DraftRpcController(
                     HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
-                    Container: containerRes.Value,
                     AuthoringFormat: authoringFormatRes.Value,
                     WorkflowMode: workflowModeRes.Value,
                     UseMelomgForPdfs: RpcParams.GetNullableBool(parameters, "useMelomgForPdfs"),
@@ -200,8 +196,7 @@ public sealed class DraftRpcController(
 
             case "preset.apply":
             {
-                var presetIdOrPath = RpcParams.GetString(parameters, "presetIdOrFilePath")
-                    ?? RpcParams.GetString(parameters, "presetId");
+                var presetIdOrPath = RpcParams.GetString(parameters, "presetIdOrFilePath");
                 if (string.IsNullOrWhiteSpace(presetIdOrPath)) return RpcParams.MissingParam("presetIdOrFilePath");
                 var command = new ApplyPresetCommand(
                     PresetIdOrFilePath: presetIdOrPath,

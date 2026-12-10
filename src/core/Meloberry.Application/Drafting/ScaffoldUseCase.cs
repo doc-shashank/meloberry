@@ -222,7 +222,7 @@ public sealed class GenerateScaffoldHandler(
                 {
                     if (preset.ComponentPreset is null)
                         return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires 'componentPreset'.", ErrorType.Validation);
-                    return new NormalizedBlueprint(BlueprintContainerKind.Session, preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
+                    return new NormalizedBlueprint(preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
                 }
 
                 if (preset.WorkflowPreset is null)
@@ -230,7 +230,7 @@ public sealed class GenerateScaffoldHandler(
 
                 var wf = preset.WorkflowPreset;
                 var wfComps = wf.Components ?? [];
-                return new NormalizedBlueprint(wf.Container, string.IsNullOrWhiteSpace(wf.Name) ? preset.Name : wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? preset.Description : wf.Description, wfComps, cliAllowPlaceholders);
+                return new NormalizedBlueprint(string.IsNullOrWhiteSpace(wf.Name) ? preset.Name : wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? preset.Description : wf.Description, wfComps, cliAllowPlaceholders);
             }
 
             var draft = JsonSerializer.Deserialize<PromptDraftBlueprint>(rawJson, ReadOptions);
@@ -240,7 +240,6 @@ public sealed class GenerateScaffoldHandler(
             var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
             var comps = draft.Components ?? [];
             return new NormalizedBlueprint(
-                draft.Container,
                 title,
                 draft.Description,
                 comps,
@@ -414,7 +413,7 @@ public sealed class GenerateScaffoldHandler(
         var obj = new JsonObject();
         if (!string.IsNullOrWhiteSpace(side.Text)) obj["text"] = side.Text;
         if (!string.IsNullOrWhiteSpace(side.ImagePath)) obj["imagePath"] = side.ImagePath;
-        if (!string.IsNullOrWhiteSpace(side.TextPosition)) obj["textPosition"] = side.TextPosition;
+        if (!string.IsNullOrWhiteSpace(side.TextPosition)) obj["position"] = side.TextPosition;
         return obj;
     }
 

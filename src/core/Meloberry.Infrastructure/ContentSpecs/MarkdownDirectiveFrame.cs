@@ -322,27 +322,6 @@ internal static partial class MarkdownDirectiveFrame
         return parsed;
     }
 
-    public static Result<string?> TryResolvePairAttr(
-        Dictionary<string, string> attrs,
-        string primaryKey,
-        string secondaryKey,
-        string directiveTag,
-        bool required,
-        string? requiredMsg,
-        int openLine,
-        string sourceLabel)
-    {
-        bool hasPrimary = attrs.TryGetValue(primaryKey, out var rawPrimary) && !string.IsNullOrWhiteSpace(rawPrimary);
-        bool hasSecondary = attrs.TryGetValue(secondaryKey, out var rawSecondary) && !string.IsNullOrWhiteSpace(rawSecondary);
-        if (hasPrimary && hasSecondary)
-            return new Error("Markdown.InvalidDirectiveAttr", $"Specify either '{primaryKey}' or '{secondaryKey}' on '{directiveTag}' at line {openLine} of '{sourceLabel}', not both.", ErrorType.Validation, Path: $"markdown:{openLine}");
-        if (!hasPrimary && !hasSecondary)
-            return required
-                ? new Error("Markdown.InvalidDirectiveAttr", requiredMsg ?? $"'{directiveTag}' at line {openLine} of '{sourceLabel}' requires '{primaryKey}' or '{secondaryKey}'.", ErrorType.Validation, Path: $"markdown:{openLine}")
-                : (string?)null;
-        return (hasPrimary ? rawPrimary! : rawSecondary!).Trim();
-    }
-
     public static Result<(string CleanedText, string? ImagePath, string? Caption)> ExtractSingleStandaloneImage(
         string rawBody,
         int openLine,

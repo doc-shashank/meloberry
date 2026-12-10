@@ -121,34 +121,19 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
                         string label = TryGetJsonString(item, "text", out var txt)
                             ? txt.Trim()
-                            : (TryGetJsonString(item, "label", out var lbl) ? lbl.Trim() : string.Empty);
+                            : string.Empty;
                         var aliases = ReadStringArrayProp(item, "aliases");
                         boxes.Add(new RelabelBox(++idx, label, aliases, x, y, w, h));
                     }
                 }
                 else
                 {
-                    // Format B: normalized .masks.json ({ boxes: [...] } | { masks: [...] } | [...])
-                    JsonElement arrEl;
-                    if (root.ValueKind == JsonValueKind.Array)
+                    // Format B: normalized .masks.json ({ boxes: [{ label, aliases?, rect: [x, y, w, h] }] })
+                    if (root.ValueKind != JsonValueKind.Object ||
+                        !TryGetJsonPropIgnoreCase(root, "boxes", out var arrEl) ||
+                        arrEl.ValueKind != JsonValueKind.Array)
                     {
-                        arrEl = root;
-                    }
-                    else if (root.ValueKind == JsonValueKind.Object &&
-                             TryGetJsonPropIgnoreCase(root, "boxes", out var bEl) &&
-                             bEl.ValueKind == JsonValueKind.Array)
-                    {
-                        arrEl = bEl;
-                    }
-                    else if (root.ValueKind == JsonValueKind.Object &&
-                             TryGetJsonPropIgnoreCase(root, "masks", out var mEl) &&
-                             mEl.ValueKind == JsonValueKind.Array)
-                    {
-                        arrEl = mEl;
-                    }
-                    else
-                    {
-                        return new Error("Relabel.InvalidSidecar", "Relabel sidecar JSON must be an array or an object with 'boxes', 'masks', or melomg 'appliedMasks'.", ErrorType.Validation);
+                        return new Error("Relabel.InvalidSidecar", "Relabel sidecar JSON must be an object with 'boxes' or melomg 'appliedMasks'.", ErrorType.Validation);
                     }
 
                     int idx = 0;
@@ -159,11 +144,11 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
                         string label = TryGetJsonString(item, "label", out var lbl)
                             ? lbl.Trim()
-                            : (TryGetJsonString(item, "text", out var txt) ? txt.Trim() : string.Empty);
+                            : string.Empty;
                         var aliases = ReadStringArrayProp(item, "aliases");
 
                         if (!TryReadNormalizedCoords(item, out double x, out double y, out double w, out double h))
-                            return new Error("Relabel.InvalidSidecar", $"Sidecar box entry [{idx}] must specify numeric 'rect: [x,y,w,h]', 'box: {{x,y,w,h}}', or 'x,y,w,h'.", ErrorType.Validation);
+                            return new Error("Relabel.InvalidSidecar", $"Sidecar box entry [{idx}] must specify numeric 'rect: [x,y,w,h]'.", ErrorType.Validation);
 
                         boxes.Add(new RelabelBox(++idx, label, aliases, x, y, w, h));
                     }
@@ -274,24 +259,13 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         private static bool TryReadNormalizedCoords(JsonElement item, out double x, out double y, out double w, out double h)
         {
             x = y = w = h = 0;
-            if (TryGetJsonPropIgnoreCase(item, "rect", out var rectEl) && rectEl.ValueKind == JsonValueKind.Array && rectEl.GetArrayLength() == 4)
-            {
-                return rectEl[0].ValueKind == JsonValueKind.Number && rectEl[0].TryGetDouble(out x) &&
-                       rectEl[1].ValueKind == JsonValueKind.Number && rectEl[1].TryGetDouble(out y) &&
-                       rectEl[2].ValueKind == JsonValueKind.Number && rectEl[2].TryGetDouble(out w) &&
-                       rectEl[3].ValueKind == JsonValueKind.Number && rectEl[3].TryGetDouble(out h);
-            }
-            if (TryGetJsonPropIgnoreCase(item, "box", out var boxEl) && boxEl.ValueKind == JsonValueKind.Object)
-            {
-                return TryGetJsonDouble(boxEl, "x", out x) &&
-                       TryGetJsonDouble(boxEl, "y", out y) &&
-                       TryGetJsonDouble(boxEl, "w", out w) &&
-                       TryGetJsonDouble(boxEl, "h", out h);
-            }
-            return TryGetJsonDouble(item, "x", out x) &&
-                   TryGetJsonDouble(item, "y", out y) &&
-                   TryGetJsonDouble(item, "w", out w) &&
-                   TryGetJsonDouble(item, "h", out h);
+            return TryGetJsonPropIgnoreCase(item, "rect", out var rectEl) &&
+                   rectEl.ValueKind == JsonValueKind.Array &&
+                   rectEl.GetArrayLength() == 4 &&
+                   rectEl[0].ValueKind == JsonValueKind.Number && rectEl[0].TryGetDouble(out x) &&
+                   rectEl[1].ValueKind == JsonValueKind.Number && rectEl[1].TryGetDouble(out y) &&
+                   rectEl[2].ValueKind == JsonValueKind.Number && rectEl[2].TryGetDouble(out w) &&
+                   rectEl[3].ValueKind == JsonValueKind.Number && rectEl[3].TryGetDouble(out h);
         }
     }
 }

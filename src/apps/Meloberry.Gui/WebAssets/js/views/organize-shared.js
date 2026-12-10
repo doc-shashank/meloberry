@@ -215,10 +215,16 @@ export function renderOrganizeView(hostEl, options = {}) {
         : comp.orderedItems
     }));
     const presetObj = {
+      formatVersion: 1,
+      scope: "workflow",
       name,
       description: currentDraft.description || `${sanitizedComponents.length} component(s)`,
-      container: currentDraft.container || "session",
-      components: sanitizedComponents
+      workflowPreset: {
+        id: "",
+        name,
+        description: currentDraft.description || `${sanitizedComponents.length} component(s)`,
+        components: sanitizedComponents
+      }
     };
 
     try {
@@ -344,12 +350,11 @@ export function renderOrganizeView(hostEl, options = {}) {
         setState({ draft: res.draft, lastPulseIds: new Map() }, "draft-mutated");
       }
       if (!disposed) {
-        const isSession = String(appState.draft?.container || "session").toLowerCase() === "session";
         const canFinalize = isDraftReadyForFinalize(appState.draft);
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
         } else if (organizeMode === "canvas" && canvasController?.refresh) {
-          renderStripToolbar(isSession, canFinalize);
+          renderStripToolbar(canFinalize);
           void canvasController.refresh();
         } else {
           paint();
@@ -360,12 +365,11 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingFlipRects = null;
       toast(err.message, "error");
       if (!disposed) {
-        const isSession = String(appState.draft?.container || "session").toLowerCase() === "session";
         const canFinalize = isDraftReadyForFinalize(appState.draft);
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
         } else if (organizeMode === "canvas" && canvasController?.refresh) {
-          renderStripToolbar(isSession, canFinalize);
+          renderStripToolbar(canFinalize);
           void canvasController.refresh();
         } else {
           paint();
@@ -660,7 +664,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     });
   };
 
-  const renderComponentCard = (comp, allowMulti, pulseIds) => {
+  const renderComponentCard = (comp, pulseIds) => {
     const kind = String(comp.kind || "article").toLowerCase();
     const specs = Array.isArray(comp.orderedItems) ? comp.orderedItems : [];
     const addLabel = kind === "quiz" ? "Add Question" : "Add Block";
@@ -680,7 +684,7 @@ export function renderOrganizeView(hostEl, options = {}) {
             </div>
           </div>
           <div class="org-comp-header-right">
-            ${allowMulti ? `<button class="org-remove-btn" type="button" data-rm-comp="${esc(comp.id)}" title="Remove card">&times;</button>` : ""}
+            <button class="org-remove-btn" type="button" data-rm-comp="${esc(comp.id)}" title="Remove card">&times;</button>
           </div>
         </div>
 
@@ -778,7 +782,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     mutate({ op: "add-comp", componentKind: "quiz", title: `Quiz ${count + 1}` });
   };
 
-  const renderStripToolbar = (isSession, canFinalize) => {
+  const renderStripToolbar = (canFinalize) => {
     if (!stripRightEl) return;
     stripRightEl.innerHTML = `
       <div class="org-mode-seg" role="group" aria-label="Organization view mode">
@@ -800,7 +804,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         <div id="presetDropdownMenu" class="dropdown-menu ${presetMenuOpen ? "" : "hidden"}"></div>
       </div>
 
-      ${isSession && organizeMode === "board" ? `
+      ${organizeMode === "board" ? `
         <div class="menu-wrap" id="orgAddNewWrap">
           <button class="strip-expand-btn btn-primary" type="button" id="btnOrgAddNew" aria-label="Add New Component" aria-expanded="${addNewMenuOpen ? "true" : "false"}">
             <span class="icon-slot" data-icon="ui/plus"></span>
@@ -882,7 +886,6 @@ export function renderOrganizeView(hostEl, options = {}) {
   const paint = () => {
     if (disposed) return;
     const currentDraft = appState.draft;
-    const isSession = String(currentDraft?.container || "session").toLowerCase() === "session";
     const comps = Array.isArray(currentDraft?.components) ? currentDraft.components : [];
     const canFinalize = isDraftReadyForFinalize(currentDraft);
     const pulseIds = appState.lastPulseIds || new Map();
@@ -919,7 +922,7 @@ export function renderOrganizeView(hostEl, options = {}) {
       stripCanvasTitleEl.classList.toggle("visible", organizeMode === "canvas");
       stripCanvasTitleEl.setAttribute("aria-hidden", organizeMode === "canvas" ? "false" : "true");
     }
-    renderStripToolbar(isSession, canFinalize);
+    renderStripToolbar(canFinalize);
 
     const modeBody = hostEl.querySelector("#org-mode-body");
     if (!modeBody) return;
@@ -931,8 +934,8 @@ export function renderOrganizeView(hostEl, options = {}) {
       <div class="org-canvas-host" id="org-canvas-host"></div>
     ` : `
       <div class="org-canvas-track ${comps.length <= 2 ? "org-track-centered" : ""}" id="org-board">
-        ${comps.map((comp) => renderComponentCard(comp, isSession, pulseIds)).join("")}
-        ${isSession && comps.length === 0 ? `
+        ${comps.map((comp) => renderComponentCard(comp, pulseIds)).join("")}
+        ${comps.length === 0 ? `
           <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
             <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
               <span class="spec-icon-wrap" data-icon="ui/article"></span>
@@ -1159,10 +1162,9 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingPaintAfterModal = true;
       return;
     }
-    const isSession = String(appState.draft?.container || "session").toLowerCase() === "session";
     const canFinalize = isDraftReadyForFinalize(appState.draft);
     if (organizeMode === "canvas" && canvasController?.refresh) {
-      renderStripToolbar(isSession, canFinalize);
+      renderStripToolbar(canFinalize);
       void canvasController.refresh();
       return;
     }
@@ -2063,10 +2065,8 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
 
   try {
     const res = await rpc.call("prime.generate", {
-      container: "session",
       format: "prompt",
       mode: "liveAgent",
-      cliPrefix: "mby",
       workspacePath: workspacePath || undefined,
       plainText: false
     });

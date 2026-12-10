@@ -48,7 +48,7 @@ public sealed class CaseSpecModule : IContentSpecModule
                 questions = new object[]
                 {
                     new { type = "mcq", text = "Likely hormone elevated?", options = new object[] { new { text = "Aldosterone", isCorrect = true }, new { text = "ADH", isCorrect = false } } },
-                    new { type = "numeric", text = "Normal serum K+ lower bound:", answer = 3.5, tolerance = 0.2, unit = "mEq/L" }
+                    new { type = "numeric", prompt = "Normal serum K+ lower bound:", answer = 3.5, tolerance = 0.2, unit = "mEq/L" }
                 }
             },
             Scope: "content",

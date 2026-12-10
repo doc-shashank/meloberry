@@ -15,7 +15,7 @@ internal sealed partial class McqDirectiveParser : StandardMarkdownDirectivePars
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "multi", "isMultiCorrect", "maxOptions", "image", "imagePath", "explanation"
+        "ref", "multi", "maxOptions", "image", "explanation"
     };
 
     [GeneratedRegex(@"^-\s*\[(?<mark>[ xX])\]\s*(?<text>.*)$", RegexOptions.Compiled)]
@@ -35,18 +35,9 @@ internal sealed partial class McqDirectiveParser : StandardMarkdownDirectivePars
     {
         attrs.TryGetValue("ref", out var refKey);
 
-        bool hasMulti = attrs.TryGetValue("multi", out var rawMulti);
-        bool hasIsMulti = attrs.TryGetValue("isMultiCorrect", out var rawIsMulti);
-        if (hasMulti && hasIsMulti)
-            return new Error("Markdown.InvalidDirectiveAttr", $"Specify either 'multi' or 'isMultiCorrect' on ':::mcq' at line {openLine} of '{sourceLabel}', not both.", ErrorType.Validation, Path: $"markdown:{openLine}");
-
-        bool isMultiCorrect = false;
-        var multiText = hasMulti ? rawMulti : rawIsMulti;
-        if (!string.IsNullOrWhiteSpace(multiText))
-        {
-            if (!bool.TryParse(multiText, out isMultiCorrect))
-                return new Error("Markdown.InvalidDirectiveAttr", $"Invalid boolean '{multiText}' for 'multi' on ':::mcq' at line {openLine} of '{sourceLabel}'. Use 'true' or 'false'.", ErrorType.Validation, Path: $"markdown:{openLine}");
-        }
+        var multiRes = TryParseBoolAttr(attrs, "multi", false, ":::mcq", openLine, sourceLabel);
+        if (!multiRes.IsSuccess) return multiRes.Error!;
+        bool isMultiCorrect = multiRes.Value;
 
         int? explicitMaxOptions = null;
         if (attrs.TryGetValue("maxOptions", out var rawMax))
@@ -56,9 +47,9 @@ internal sealed partial class McqDirectiveParser : StandardMarkdownDirectivePars
             explicitMaxOptions = parsedMax;
         }
 
-        var imgRes = TryResolvePairAttr(attrs, "image", "imagePath", ":::mcq", required: false, null, openLine, sourceLabel);
-        if (!imgRes.IsSuccess) return imgRes.Error!;
-        string? promptImagePath = imgRes.Value;
+        string? promptImagePath = attrs.TryGetValue("image", out var rawImg) && !string.IsNullOrWhiteSpace(rawImg)
+            ? rawImg.Trim()
+            : null;
 
         var promptLines = new List<string>();
         var rawOptions = new List<(bool IsCorrect, StringBuilder Content)>();
@@ -269,7 +260,7 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "title", "image", "imagePath", "caption", "explanation"
+        "ref", "title", "image", "caption", "explanation"
     };
 
     private sealed record ParsedCaseBody(
@@ -297,13 +288,14 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
         ctx.Attrs.TryGetValue("title", out var title);
         ctx.Attrs.TryGetValue("caption", out var captionAttr);
 
-        var imgAttrRes = TryResolvePairAttr(ctx.Attrs, "image", "imagePath", ":::case", required: false, null, ctx.OpenLine, ctx.SourceLabel);
-        if (!imgAttrRes.IsSuccess) return imgAttrRes.Error!;
+        string? imgAttr = ctx.Attrs.TryGetValue("image", out var rawImg) && !string.IsNullOrWhiteSpace(rawImg)
+            ? rawImg.Trim()
+            : null;
 
         var extractRes = ExtractSingleStandaloneImage(
             body.StemRaw, ctx.OpenLine, ctx.SourceLabel, "Markdown.InvalidCase",
             $"':::case' at line {ctx.OpenLine} of '{ctx.SourceLabel}' specifies multiple stem images.",
-            imgAttrRes.Value, normalizeNewlines: true);
+            imgAttr, normalizeNewlines: true);
         if (!extractRes.IsSuccess) return extractRes.Error!;
         var (stem, stemImagePath, extractedCaption) = extractRes.Value;
         string? stemCaption = string.IsNullOrWhiteSpace(captionAttr) ? extractedCaption : captionAttr.Trim();

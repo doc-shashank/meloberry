@@ -79,12 +79,12 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Equal(domainMeta.Version, appMeta.Version);
         Assert.Equal(domainMeta.Version, infraMeta.Version);
         Assert.Equal("Meloberry", infraMeta.AppName);
-        Assert.Equal("Meloberry CLI", infraMeta.ProductName);
+        Assert.Equal("Meloberry", infraMeta.ProductName);
         Assert.Equal("mby", infraMeta.ExecutableName);
-        Assert.Equal("https://github.com/doc-shashank/meloberry-cli/", infraMeta.RepositoryUrl);
+        Assert.Equal("https://github.com/doc-shashank/meloberry/", infraMeta.RepositoryUrl);
 
         var editorHtml = sp.GetRequiredService<ILayoutEditorPageBuilder>().BuildHtml("relabel", infraMeta, "csrf-sample-123");
-        Assert.Contains($"<meta name=\"generator\" content=\"Meloberry CLI (mby) {infraMeta.Version}\"", editorHtml);
+        Assert.Contains($"<meta name=\"generator\" content=\"Meloberry (mby) {infraMeta.Version}\"", editorHtml);
         Assert.Contains("EDITOR_CSRF_TOKEN = \"csrf-sample-123\"", editorHtml);
         Assert.Contains("X-Mby-Editor-Token", editorHtml);
         Assert.Contains($"mby v{infraMeta.Version}", editorHtml);
@@ -154,7 +154,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var html = await File.ReadAllTextAsync(built.Value.IndexHtmlPath);
         var js = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));
         var expectedCoreVer = sp.GetRequiredService<IHostMetadataProvider>().GetMetadata().Version;
-        Assert.Contains($"<meta name=\"generator\" content=\"Meloberry CLI (mby) {expectedCoreVer}\"", html);
+        Assert.Contains($"<meta name=\"generator\" content=\"Meloberry (mby) {expectedCoreVer}\"", html);
         Assert.DoesNotContain("<script>alert(1)</script>", js);
         Assert.DoesNotContain("javascript:alert(2)", js);
         Assert.DoesNotContain("data:image/svg+xml", js);
@@ -772,7 +772,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
                 { "type": "mcq", "text": "Q3?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
                 { "type": "mcq", "text": "Q4?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
                 { "type": "mcq", "text": "Q5?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
-                { "type": "numeric", "text": "Q6?", "answer": 42, "tolerance": "5%", "unit": "mL" }
+                { "type": "numeric", "prompt": "Q6?", "answer": 42, "tolerance": "5%", "unit": "mL" }
               ]
             }
           ]

@@ -12,9 +12,7 @@ namespace Meloberry.Application.AgentBridge;
 
 public sealed record GetPrimeGuideQuery(
     IReadOnlyList<string>? Topics = null,
-    string? Container = null,
     string Format = "card",
-    string CliPrefix = "mby",
     string AuthoringFormat = "markdownDirectory",
     string? WorkspacePath = null,
     string? OutputFilePath = null,
@@ -64,12 +62,6 @@ public sealed class GetPrimeGuideHandler(
         ArgumentNullException.ThrowIfNull(query);
         var meta = metadataProvider.GetMetadata();
         var normalizedFormat = (query.Format ?? "card").Trim().ToLowerInvariant();
-
-        if (!TryNormalizeContainerKind(query.Container, out _))
-        {
-            return Result<GetPrimeGuideResponse>.Failure(
-                new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session'.", ErrorType.Validation));
-        }
 
         if (normalizedFormat is "docs")
         {
@@ -130,8 +122,7 @@ public sealed class GetPrimeGuideHandler(
         var fullWs = NormalizeDir(query.WorkspacePath);
         Directory.CreateDirectory(fullWs);
 
-        var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? meta.ExecutableName : query.CliPrefix.Trim();
-        var docFiles = WorkspaceDocsRenderer.RenderAll(cliPrefix);
+        var docFiles = WorkspaceDocsRenderer.RenderAll();
         var exported = new List<string>(docFiles.Count + 1);
 
         foreach (var (relPath, content) in docFiles)
@@ -154,15 +145,13 @@ public sealed class GetPrimeGuideHandler(
             var preserved = TryExtractTrailingExtraSections(agentsPath);
             extraSections = preserved is { Count: > 0 }
                 ? preserved
-                : [AgentsMdRenderer.BuildLiveCliWorkflowSection(cliPrefix, query.Container ?? "session", query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
+                : [AgentsMdRenderer.BuildLiveCliWorkflowSection(query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
         }
 
         var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput(
             meta.ExecutableName,
             meta.Version,
-            cliPrefix,
             fullWs,
-            query.Container ?? "session",
             query.AuthoringFormat,
             [],
             extraSections));
@@ -212,11 +201,6 @@ public sealed class GetPrimeGuideHandler(
     {
         var effectiveSchemaHandler = schemaHandler ?? new GetSchemaHandler();
         var requestedTopics = ExpandTopicTokens(query.Topics);
-        if (!TryNormalizeContainerKind(query.Container, out _))
-        {
-            return Result<GetPrimeGuideResponse>.Failure(
-                new Error("Prime.InvalidContainer", $"Invalid --container '{query.Container}'. Use 'session'.", ErrorType.Validation));
-        }
 
         IReadOnlyList<string> effectiveTopics = requestedTopics.Count > 0 ? requestedTopics : ["@content"];
 
@@ -291,9 +275,7 @@ public sealed class GetPrimeGuideHandler(
         var markdown = AgentsMdRenderer.Render(new AgentsMdRenderInput(
             meta.ExecutableName,
             meta.Version,
-            string.IsNullOrWhiteSpace(query.CliPrefix) ? meta.ExecutableName : query.CliPrefix.Trim(),
             query.WorkspacePath,
-            query.Container ?? "session",
             query.AuthoringFormat,
             selectedSchemas,
             query.ExtraSections));
@@ -401,12 +383,10 @@ public sealed class GetPrimeGuideHandler(
         var rawReadiness = draft.EvaluateReadiness();
         var readiness = await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
             workingDirectoryProvider, contentValidator, draft, effectiveWorkspace, rawReadiness, cancellationToken);
-        var cliPrefix = string.IsNullOrWhiteSpace(query.CliPrefix) ? meta.ExecutableName : query.CliPrefix.Trim();
 
         var rendered = PromptRenderer.Render(new PromptRenderInput(
             Draft: finalSnapshot,
             Readiness: readiness,
-            CliPrefix: cliPrefix,
             ModeOverride: modeOverride,
             MelomgAvailable: query.IncludeMelomgGuidance,
             MelomgRuntimeReady: query.MelomgRuntimeReady));
@@ -442,25 +422,6 @@ public sealed class GetPrimeGuideHandler(
 
         await File.WriteAllTextAsync(writtenPath, content, new UTF8Encoding(false), cancellationToken);
         return writtenPath;
-    }
-
-    private static bool TryNormalizeContainerKind(string? container, out string normalized)
-    {
-        if (string.IsNullOrWhiteSpace(container))
-        {
-            normalized = "session";
-            return true;
-        }
-
-        switch (container.Trim().ToLowerInvariant())
-        {
-            case "session":
-                normalized = "session";
-                return true;
-            default:
-                normalized = "session";
-                return false;
-        }
     }
 
     private static List<string> ExpandTopicTokens(IReadOnlyList<string>? rawTopics)

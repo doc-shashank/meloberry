@@ -163,7 +163,7 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "image", "imagePath", "masks", "masksPath", "title", "caption", "alt"
+        "ref", "image", "masks", "title", "caption", "alt"
     };
 
     public override string CanonicalName => "diagram-explore";
@@ -179,14 +179,13 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
         attrs.TryGetValue("caption", out var caption);
         attrs.TryGetValue("alt", out var alt);
 
-        var imgRes = TryResolvePairAttr(attrs, "image", "imagePath", ":::diagram-explore", required: true,
-            $"':::diagram-explore' at line {openLine} of '{sourceLabel}' requires an 'image' (or 'imagePath') attribute.", openLine, sourceLabel);
-        if (!imgRes.IsSuccess) return imgRes.Error!;
-        var imagePath = imgRes.Value!;
+        if (!attrs.TryGetValue("image", out var rawImage) || string.IsNullOrWhiteSpace(rawImage))
+            return new Error("Markdown.InvalidDirectiveAttr", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' requires an 'image' attribute.", ErrorType.Validation, Path: $"markdown:{openLine}");
+        var imagePath = rawImage.Trim();
 
-        var masksRes = TryResolvePairAttr(attrs, "masks", "masksPath", ":::diagram-explore", required: false, null, openLine, sourceLabel);
-        if (!masksRes.IsSuccess) return masksRes.Error!;
-        string? masksPath = masksRes.Value;
+        string? masksPath = attrs.TryGetValue("masks", out var rawMasks) && !string.IsNullOrWhiteSpace(rawMasks)
+            ? rawMasks.Trim()
+            : null;
 
         List<DiagramHotspot> hotspots;
         if (masksPath is not null)
@@ -377,7 +376,7 @@ internal sealed class LinkDirectiveParser : IMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "id", "title", "image", "imagePath"
+        "id", "title", "image"
     };
 
     public string CanonicalName => "link";
@@ -403,13 +402,14 @@ internal sealed class LinkDirectiveParser : IMarkdownDirectiveParser
             return idRes.Error ?? new Error("Markdown.InvalidDirectiveAttr", $"Invalid link card id '{rawId}' at line {ctx.OpenLine} of '{ctx.SourceLabel}'.", ErrorType.Validation, Path: $"markdown:{ctx.OpenLine}");
 
         ctx.Attrs.TryGetValue("title", out var rawTitle);
-        var imgAttrRes = TryResolvePairAttr(ctx.Attrs, "image", "imagePath", ":::link", required: false, null, ctx.OpenLine, ctx.SourceLabel);
-        if (!imgAttrRes.IsSuccess) return imgAttrRes.Error!;
+        string? imgAttr = ctx.Attrs.TryGetValue("image", out var rawImg) && !string.IsNullOrWhiteSpace(rawImg)
+            ? rawImg.Trim()
+            : null;
 
         var extractRes = ExtractSingleStandaloneImage(
             bodyRes.Value.MainBody, ctx.OpenLine, ctx.SourceLabel, "Markdown.InvalidLink",
             $"':::link' at line {ctx.OpenLine} of '{ctx.SourceLabel}' specifies multiple images; at most one image is supported.",
-            imgAttrRes.Value);
+            imgAttr);
         if (!extractRes.IsSuccess) return extractRes.Error!;
         var (text, imagePath, _) = extractRes.Value;
 

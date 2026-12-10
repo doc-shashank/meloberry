@@ -89,9 +89,7 @@ public sealed class WorkspaceRpcController(
                 var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
                 var query = new GetPrimeGuideQuery(
                     Topics: RpcParams.GetStringList(parameters, "topics"),
-                    Container: RpcParams.GetString(parameters, "container"),
                     Format: RpcParams.GetString(parameters, "format") ?? "card",
-                    CliPrefix: RpcParams.GetString(parameters, "cliPrefix") ?? "mby",
                     AuthoringFormat: RpcParams.GetString(parameters, "authoringFormat") ?? "markdownDirectory",
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
@@ -108,11 +106,9 @@ public sealed class WorkspaceRpcController(
             {
                 var wsDir = RpcParams.GetString(parameters, "workspacePath")
                     ?? activeWorkspaceDirectory.ActiveDirectory;
-                var container = RpcParams.GetString(parameters, "container") ?? "session";
-                var cliPrefix = RpcParams.GetString(parameters, "cliPrefix") ?? "mby";
 
                 var res = await readAgentsContractHandler.HandleAsync(
-                    new ReadWorkspaceAgentsContractQuery(wsDir, container, cliPrefix),
+                    new ReadWorkspaceAgentsContractQuery(wsDir),
                     cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 

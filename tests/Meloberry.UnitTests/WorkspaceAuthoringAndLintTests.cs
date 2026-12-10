@@ -68,8 +68,8 @@ public sealed class AddressPatchAndLintTests : IDisposable
                 { "type": "diff", "ref": "q-diff", "mode": "fill", "headers": ["H1", "H2", "H3"], "rows": [["R", "{{X}}", "Z"]] },
                 { "type": "mechanism", "ref": "q-mech", "title": "Mech", "steps": [{ "orderGroup": 1, "text": "A" }, { "orderGroup": 2, "text": "B" }] },
                 { "type": "relabel", "ref": "q-rel", "imagePath": "fig1.png", "mode": "recall", "style": "blur", "boxes": [{ "label": "Node", "rect": [0.1, 0.1, 0.2, 0.2] }] },
-                { "type": "numeric", "ref": "q-num", "text": "Val?", "answer": 100, "tolerance": "5%" },
-                { "type": "case", "ref": "q-case", "title": "Case 1", "stem": "Patient stem.", "questions": [{ "type": "mcq", "text": "S1", "options": [{ "text": "X", "isCorrect": true }, { "text": "Y" }] }, { "type": "numeric", "text": "S2", "answer": 5, "tolerance": 1 }] }
+                { "type": "numeric", "ref": "q-num", "prompt": "Val?", "answer": 100, "tolerance": "5%" },
+                { "type": "case", "ref": "q-case", "title": "Case 1", "stem": "Patient stem.", "questions": [{ "type": "mcq", "text": "S1", "options": [{ "text": "X", "isCorrect": true }, { "text": "Y" }] }, { "type": "numeric", "prompt": "S2", "answer": 5, "tolerance": 1 }] }
               ]
             }
           ]
@@ -284,13 +284,13 @@ public sealed class AddressPatchAndLintTests : IDisposable
                 { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "Same" }, { "orderGroup": 2, "text": "same" }] },
                 { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "Valid" }, { "orderGroup": 2, "text": "   " }] },
                 { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "O1" }, { "orderGroup": 2, "text": "O2" }, { "isDistractor": true, "text": "D1" }, { "isDistractor": true, "text": "D2" }, { "isDistractor": true, "text": "D3" }] },
-                { "type": "relabel", "imagePath": "img.png", "mode": "bad", "style": "neon", "boxes": [{ "label": "Out", "x": 0.8, "y": 0.2, "w": 0.5, "h": 0.1 }, { "label": "   ", "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.1 }] },
+                { "type": "relabel", "imagePath": "img.png", "mode": "bad", "style": "neon", "boxes": [{ "label": "Out", "rect": [0.8, 0.2, 0.5, 0.1] }, { "label": "   ", "rect": [0.1, 0.1, 0.2, 0.1] }] },
                 { "type": "relabel", "imagePath": "img.png", "mode": "bank", "style": "solid", "boxes": [] },
                 { "type": "classify", "buckets": ["OnlyOne"], "items": [{ "bucket": "OnlyOne", "text": "Solo" }] },
                 { "type": "classify", "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "Dup" }, { "bucket": "B2", "text": "Dup" }] },
                 { "type": "match", "pairs": [{ "left": "Only1", "right": "R1" }], "distractors": ["D1", "D2"] },
-                { "type": "numeric", "text": "", "answer": 10, "tolerance": -1 },
-                { "type": "case", "stem": "Short", "questions": [{ "type": "numeric", "text": "", "answer": 5, "tolerance": 1 }] }
+                { "type": "numeric", "prompt": "", "answer": 10, "tolerance": -1 },
+                { "type": "case", "stem": "Short", "questions": [{ "type": "numeric", "prompt": "", "answer": 5, "tolerance": 1 }] }
               ]
             }
           ]
@@ -345,7 +345,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var denseBuckets = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxClassifyBuckets + 1).Select(idx => $"\"B{idx}\""));
         var denseItems = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxClassifyItems + 1).Select(idx => $"{{\"bucket\":\"B{(idx % (Phase3PayloadRules.MaxClassifyBuckets + 1)) + 1}\",\"text\":\"Item {idx}\"}}"));
         var densePairs = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxMatchPairs + 1).Select(idx => $"{{\"left\":\"L{idx}\",\"right\":\"R{idx}\"}}"));
-        var denseSubQs = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"type\":\"numeric\",\"text\":\"Q{idx}\",\"answer\":{idx}}}"));
+        var denseSubQs = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"type\":\"numeric\",\"prompt\":\"Q{idx}\",\"answer\":{idx}}}"));
         var denseSpecPath = await WriteTempJsonAsync(srcDir, "dense_warnings.json", $$"""
         {
           "kind": "session",
@@ -800,7 +800,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
             },
             {
               "type": "numeric",
-              "text": "Val?",
+              "prompt": "Val?",
               "answer": 42,
               "tolerance": "5%"
             }

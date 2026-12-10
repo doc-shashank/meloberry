@@ -5,10 +5,8 @@ namespace Meloberry.Infrastructure.AgentBridge;
 
 public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOptions) : IWorkspaceAgentBridgeWriter
 {
-    private static readonly string[] WindowsDirectNames = ["mby.exe"];
-    private static readonly string[] UnixDirectNames = ["mby", "mby.exe"];
+    private const string WindowsDirectName = "mby.exe";
     private static readonly string[] WindowsPathNames = ["mby.exe", "mby.cmd", "mby"];
-    private static readonly string[] UnixPathNames = ["mby", "mby.exe", "mby.cmd"];
 
     public string? ResolveCliExecutablePath() =>
         ResolveCliExecutablePath(
@@ -22,24 +20,11 @@ public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOp
         string? baseDirectory = null,
         string? envExecutable = null,
         string? pathVariable = null) =>
-        ResolveCliExecutablePath(
-            configuredPath,
-            baseDirectory,
-            envExecutable,
-            pathVariable,
-            OperatingSystem.IsWindows());
-
-    public static string? ResolveCliExecutablePath(
-        string? configuredPath,
-        string? baseDirectory,
-        string? envExecutable,
-        string? pathVariable,
-        bool isWindows) =>
         ExecutableResolver.Resolve(
             configuredPath,
             "CLI",
-            isWindows ? WindowsDirectNames : UnixDirectNames,
-            isWindows ? WindowsPathNames : UnixPathNames,
+            WindowsDirectName,
+            WindowsPathNames,
             baseDirectory,
             envExecutable,
             pathVariable);

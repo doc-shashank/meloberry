@@ -39,7 +39,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
             Topic: "relabel",
             CompactSignature: """
                 // Question: relabel (single unmasked image + normalized [0..1] overlay boxes via inline YAML/JSON, .masks.json, or melomg .meta.json)
-                { type:"relabel", ref?:string, imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect?:[x,y,w,h],x?:number,y?:number,w?:number,h?:number}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string, layoutOverrides?:Record<string,string> }
+                { type:"relabel", ref?:string, imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect:[x,y,w,h]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string, layoutOverrides?:Record<string,string> }
                 // Markdown: :::relabel{image="assets/fig.png" masks?="assets/fig.masks.json" mode="bank" style="blur"}\nprompt: ...\ninclude: ["A","B"]\n:::
                 // melomg handoff: extract unmasked PNG with 'melomg extract ... --no-masks' for image=, and pair with a .masks.json or masked-pass '--mask-all --meta' .meta.json sidecar.
                 """,
@@ -50,13 +50,13 @@ public sealed class RelabelSpecModule : IContentSpecModule
             [
                 SpecModuleHelpers.TypeField("relabel"),
                 SpecModuleHelpers.RefField,
-                new("imagePath", "string", true, "Relative path to the single unmasked diagram image (Markdown attr: image= or imagePath=)."),
+                new("imagePath", "string", true, "Relative path to the single unmasked diagram image (Markdown attr: image=)."),
                 new("prompt", "string", false, "Optional prompt/instruction Markdown/KaTeX."),
                 new("mode", "string", false, "Interaction mode (default 'bank').", ["reveal", "bank", "recall"]),
                 new("style", "string", false, "Occlusion box style (default 'solid').", ["solid", "blur", "pixelate", "whiteout"]),
-                new("masksPath", "string", false, "Optional sidecar (.masks.json or melomg --mask-all --meta .meta.json; alias: masks). Mutually exclusive with inline 'boxes'."),
+                new("masksPath", "string", false, "Optional sidecar (.masks.json or melomg --mask-all --meta .meta.json). Mutually exclusive with inline 'boxes'."),
                 new("include", "array<string>", false, "Optional label filter applied to sidecar boxes (case-insensitive exact then substring)."),
-                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h] or x/y/w/h where 0<=x,y<1, w,h>0, x+w<=1, y+h<=1}). Mutually exclusive with masksPath."),
+                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h]} where 0<=x,y<1, w,h>0, x+w<=1, y+h<=1). Mutually exclusive with masksPath."),
                 new("distractors", "array<string>", false, "Optional decoy labels added to the shuffled bank in 'bank' mode."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'recall' mode (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact case match in 'recall' mode (default false)."),

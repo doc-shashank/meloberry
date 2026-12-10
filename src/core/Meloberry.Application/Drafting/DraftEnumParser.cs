@@ -7,35 +7,6 @@ namespace Meloberry.Application.Drafting;
 
 public static class DraftEnumParser
 {
-    public static bool TryParseContainer(string? raw, out BlueprintContainerKind value)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            value = default;
-            return false;
-        }
-
-        switch (NormalizeToken(raw))
-        {
-            case "session":
-                value = BlueprintContainerKind.Session;
-                return true;
-            default:
-                value = default;
-                return false;
-        }
-    }
-
-    public static Result<BlueprintContainerKind?> ParseOptionalContainer(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return Result<BlueprintContainerKind?>.Success(null);
-
-        return TryParseContainer(raw, out var value)
-            ? Result<BlueprintContainerKind?>.Success(value)
-            : InvalidEnumError("container", raw, "session");
-    }
-
     public static bool TryParseComponentKind(string? raw, out BlueprintComponentKind value)
     {
         if (string.IsNullOrWhiteSpace(raw))

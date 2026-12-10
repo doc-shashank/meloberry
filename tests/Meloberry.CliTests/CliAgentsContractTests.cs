@@ -141,28 +141,25 @@ public sealed partial class CliAgentsContractTests : IDisposable
     {
         var docs = new List<(string Source, string Content)>();
 
-        var liveSection = ActivateWorkspaceHandler.BuildLiveCliWorkflowSection("mby", "session", includeMelomg: true, melomgRuntimeReady: false);
-        var pkgSection = ActivateWorkspaceHandler.BuildEditingExistingPackageSection("mby", "C:/exports/demo.mbypkg");
+        var liveSection = ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(includeMelomg: true, melomgRuntimeReady: false);
+        var pkgSection = ActivateWorkspaceHandler.BuildEditingExistingPackageSection("C:/exports/demo.mbypkg");
 
         var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput(
             ExecutableName: "mby",
             Version: "0.4.0",
-            CliCommandPrefix: "mby",
             WorkspacePath: ".",
-            Container: "session",
             AuthoringFormat: "markdownDirectory",
             SelectedSchemas: [],
             ExtraSections: [liveSection, pkgSection]));
         docs.Add(("AgentsMdRenderer+ActivateWorkspace", agentsMd));
 
-        foreach (var (relPath, text) in WorkspaceDocsRenderer.RenderAll("mby"))
+        foreach (var (relPath, text) in WorkspaceDocsRenderer.RenderAll())
         {
             if (relPath.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 docs.Add(($"WorkspaceDocsRenderer:{relPath}", text));
         }
 
         var draftSnapshot = new WorkspaceDraftSnapshot(
-            Container: BlueprintContainerKind.Session,
             Title: "Contract Test Module",
             WorkflowMode: DraftWorkflowMode.LiveAgent,
             WorkingDirectory: ".",
@@ -180,7 +177,6 @@ public sealed partial class CliAgentsContractTests : IDisposable
             var rendered = PromptRenderer.Render(new PromptRenderInput(
                 Draft: draftSnapshot,
                 Readiness: readiness,
-                CliPrefix: "mby",
                 ModeOverride: mode,
                 MelomgAvailable: true,
                 MelomgRuntimeReady: false));

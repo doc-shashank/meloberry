@@ -180,7 +180,6 @@ public static class BuiltInPresetsCatalog
             Id: id,
             Name: name,
             Description: description,
-            Container: BlueprintContainerKind.Session,
             Components: components,
             IsBuiltIn: true);
     }
