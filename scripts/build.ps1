@@ -4,10 +4,12 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
 
+    [ValidateSet('all', 'meloberry', 'melomg')]
+    [string]$Target = 'all',
+
     [switch]$NoRestore,
 
-    # Also builds the cross-platform mby CLI for linux-x64 and osx-arm64.
-    [switch]$CrossPlatform
+    [switch]$MinifyWebAssets
 )
 
 Set-StrictMode -Version Latest
@@ -15,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $config = if ($Configuration -ieq 'Release') { 'Release' } else { 'Debug' }
+$targetNorm = $Target.Trim().ToLowerInvariant()
 
 function Invoke-BuildStep {
     param(
@@ -32,30 +35,33 @@ function Invoke-BuildStep {
 
 Push-Location $repoRoot
 try {
-    $buildArgs = @('-c', $config, '--nologo')
+    $commonArgs = @('-c', $config, '-m:1', '--nologo')
     if ($NoRestore) {
-        $buildArgs += '--no-restore'
+        $commonArgs += '--no-restore'
     }
 
-    Invoke-BuildStep -Title "Building Meloberry.sln ($config)" -Action {
-        & dotnet build (Join-Path $repoRoot 'Meloberry.sln') @buildArgs
-    }
-
-    Invoke-BuildStep -Title "Building modules/melomg/Melomg.sln ($config)" -Action {
-        & dotnet build (Join-Path $repoRoot 'modules\melomg\Melomg.sln') @buildArgs
-    }
-
-    if ($CrossPlatform) {
-        $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
-        foreach ($rid in @('linux-x64', 'osx-arm64')) {
-            Invoke-BuildStep -Title "Building mby CLI for $rid ($config)" -Action {
-                & dotnet build $cliProj -r $rid @buildArgs
+    if ($targetNorm -in @('all', 'meloberry')) {
+        $meloberryArgs = @($commonArgs)
+        if ($MinifyWebAssets) {
+            if ($config -ine 'Release') {
+                Write-Host "Note: -MinifyWebAssets only activates in Release configuration (current: $config)." -ForegroundColor Yellow
             }
+            $meloberryArgs += '-p:MinifyWebAssets=true'
+        }
+
+        Invoke-BuildStep -Title "Building Meloberry.sln ($config)" -Action {
+            & dotnet build (Join-Path $repoRoot 'Meloberry.sln') @meloberryArgs
+        }
+    }
+
+    if ($targetNorm -in @('all', 'melomg')) {
+        Invoke-BuildStep -Title "Building modules/melomg/Melomg.sln ($config)" -Action {
+            & dotnet build (Join-Path $repoRoot 'modules\melomg\Melomg.sln') @commonArgs
         }
     }
 
     Write-Host ""
-    Write-Host "ALL PROJECTS BUILT SUCCESSFULLY ($config)." -ForegroundColor Green
+    Write-Host "BUILD SUCCEEDED ($targetNorm / $config)." -ForegroundColor Green
     exit 0
 }
 finally {

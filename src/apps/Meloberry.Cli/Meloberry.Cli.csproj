@@ -2,23 +2,19 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
-    <RuntimeIdentifiers>win-x64;osx-arm64;linux-x64</RuntimeIdentifiers>
-    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">win-x64</RuntimeIdentifier>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
+    <UseWindowsForms>false</UseWindowsForms>
+    <UseWPF>false</UseWPF>
     <AssemblyName>mby</AssemblyName>
     <RootNamespace>Meloberry.Cli</RootNamespace>
-    <Version>0.4.0</Version>
-    <VersionPrefix>0.4.0</VersionPrefix>
     <ApplicationIcon>..\..\..\icons\meloberry-cli.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowedReferenceRelatedFileExtensions>.none</AllowedReferenceRelatedFileExtensions>
-    <PublishDir Condition="'$(RuntimeIdentifier)' == '' or $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win'))">..\..\..\app\cli\</PublishDir>
-    <PublishSingleFile Condition="'$(_IsPublishing)' == 'true' and !$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win'))">true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract Condition="'$(_IsPublishing)' == 'true' and !$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win'))">true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <PublishDir>..\..\..\artifacts\publish\cli\</PublishDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,7 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
 
 </Project>

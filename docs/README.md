@@ -3,7 +3,7 @@
 | Document | Audience | Summary |
 | :--- | :--- | :--- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Contributors & Coding Agents | 2D Matrix Modular Monolith, Vertical Domain Isolation Matrix (0 exceptions), 19-Spec Plugin Registry, DI, SQLite WAL + `review_schedule.db`, rollback & WebApp pipeline |
-| [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, cross-platform CLI builds, Release asset minification, Inno Setup 6 variants & release checklist |
+| [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, Release asset minification, Inno Setup 6 installers & release checklist |
 | [GUI.md](GUI.md) | Studio Users & Contributors | Win32 + WebView2 Desktop Studio guide, workflows, Landing Page review badge, Layout Editor, JSON-RPC & live sync |
 | [cli/README.md](cli/README.md) | CLI Users & AI Agents | Addressing, global flags, environment variables, JSON envelopes & exit codes |
 | [cli/COMMANDS.md](cli/COMMANDS.md) | CLI Users & AI Agents | Complete reference for all 12 `mby` commands (`prime` through `version`, including `review`) |

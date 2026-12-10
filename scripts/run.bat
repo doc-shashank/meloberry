@@ -100,6 +100,8 @@ if /i "!CMD!"=="clear" (
     exit /b 0
 )
 
+if /i "!CMD!"=="test" set "CMD=test-builds"
+if /i "!CMD!"=="tb" set "CMD=test-builds"
 if /i "!CMD!"=="installers" set "CMD=build-installers"
 if /i "!CMD!"=="close" set "CMD=closing"
 if /i "!CMD!"=="chgver" set "CMD=change-version"
@@ -220,13 +222,14 @@ for %%E in (ps1 bat cmd) do (
             set "SIMPLE=!BASE!"
             if /i "!BASE:~-4!"=="-all" set "SIMPLE=!BASE:~0,-4!"
             set "EXTRA="
-            if /i "!BASE!"=="build" set "EXTRA= (<debug|release> [-CrossPlatform])"
-            if /i "!BASE!"=="verify-all" set "EXTRA= ([-Configuration Debug|Release] [-NoBuild] [-CrossPlatform])"
-            if /i "!BASE!"=="publish-all" set "EXTRA= ([-CleanGuiOutput] [-PruneOldCli] [-CrossPlatform])"
-            if /i "!BASE!"=="build-installers" set "EXTRA= (alias: installers)"
-            if /i "!BASE!"=="change-version" set "EXTRA= (<core|gui|cli|melomg> <X.Y.Z> [--force], alias: chgver)"
+            if /i "!BASE!"=="build" set "EXTRA= (<debug|release> [-Target all^|meloberry^|melomg] [-MinifyWebAssets])"
+            if /i "!BASE!"=="test-builds" set "EXTRA= (<debug|release> [-Target all^|meloberry^|melomg^|unit^|cli^|gui^|arch] [-NoBuild] [-Filter ...] [-SmokeTest], aliases: test, tb)"
+            if /i "!BASE!"=="verify-all" set "EXTRA= ([-Configuration Debug|Release] [-NoBuild] [-SkipSubmoduleCheck] [-MinifyWebAssets] [-SmokeTest])"
+            if /i "!BASE!"=="publish-all" set "EXTRA= ([-SkipMeloberry] [-SkipMelomg] [-PruneLegacyArtifacts])"
+            if /i "!BASE!"=="build-installers" set "EXTRA= ([-SkipPublish] [-SkipMeloberry] [-SkipMelomg], alias: installers)"
+            if /i "!BASE!"=="change-version" set "EXTRA= (<meloberry|melomg> <X.Y.Z> [--force], alias: chgver)"
             if /i "!BASE!"=="test-version" set "EXTRA= ([--json], alias: chkver)"
-            if /i "!BASE!"=="release-notes" set "EXTRA= ([-Target suite^|gui^|cli^|melomg], alias: relnotes)"
+            if /i "!BASE!"=="release-notes" set "EXTRA= ([-Target meloberry^|melomg], alias: relnotes)"
             if /i "!BASE!"=="probe-codebase-var" set "EXTRA= ([-Target all^|domain^|application^|infrastructure^|cli^|gui^|melomg] [--json], alias: pvar)"
             if /i "!BASE!"=="probe-codebase-relationship" set "EXTRA= ([-Target ...] [-Focus Type] [-Format flowchart^|classDiagram], alias: prel)"
             if /i "!BASE!"=="sync-submodule" set "EXTRA= ([--skip-tests] [--json], alias: subsync)"
@@ -249,12 +252,11 @@ echo.
 echo Examples:
 echo   build debug
 echo   build release
+echo   test debug
+echo   test release -Target melomg
 echo   verify
 echo   verify -Configuration Release -NoBuild
-echo   verify -CrossPlatform
-echo   build release -CrossPlatform
-echo   publish -CleanGuiOutput -PruneOldCli
-echo   publish -CrossPlatform -PruneOldCli
+echo   publish -PruneLegacyArtifacts
 echo   installers -SkipPublish
 echo   closing -WhatIf
 call :list_scripts

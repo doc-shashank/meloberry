@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
@@ -60,7 +61,7 @@ public sealed class ProcessMelomgAdapter(
                 PretrainedModelInstalled: File.Exists(pretrainedPath),
                 PretrainedModelPath: pretrainedPath,
                 TotalInstalledBytes: 0,
-                DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe, in sibling MELOMG folder, or on PATH. Install MELOMG or set MELOMG_EXE.");
+                DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe, in MELOMG folder, via Windows registry, or on PATH. Install Meloberry MELOMG or set MELOMG_EXE.");
         }
 
         var cacheKey = $"{exe}|{storageOptions.AppDataDirectory}";
@@ -623,14 +624,47 @@ public sealed class ProcessMelomgAdapter(
             Blocks: blocks);
     }
 
+    private const string MelomgRegistryDiscoverySubKey = @"Software\Quartz Technologies\Melomg";
+    private const string MelomgInnoUninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D71F4A92-9E30-4B18-8E55-6A12C489E303}_is1";
+    private static readonly nint HkeyCurrentUser = new(unchecked((int)0x80000001));
+    private static readonly nint HkeyLocalMachine = new(unchecked((int)0x80000002));
+    private const uint RrfRtRegSz = 0x00000002u;
+    private const uint RrfRtRegExpandSz = 0x00000004u;
+    private const uint RrfSubkeyWow6464Key = 0x00010000u;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegGetValueW(
+        nint hkey,
+        string lpSubKey,
+        string lpValue,
+        uint dwFlags,
+        out uint pdwType,
+        char[]? pvData,
+        ref uint pcbData);
+
     public static string? ResolveExecutablePath(
         string? configuredPath,
         string? baseDirectory = null,
         string? envExecutable = null,
-        string? pathVariable = null)
+        string? pathVariable = null) =>
+        ResolveExecutablePath(
+            configuredPath,
+            baseDirectory,
+            envExecutable,
+            pathVariable,
+            registryInstallDirectories: null);
+
+    public static string? ResolveExecutablePath(
+        string? configuredPath,
+        string? baseDirectory,
+        string? envExecutable,
+        string? pathVariable,
+        IReadOnlyList<string>? registryInstallDirectories)
     {
         var directName = OperatingSystem.IsWindows() ? "melomg.exe" : "melomg";
         var versionedPattern = OperatingSystem.IsWindows() ? "meloberry-melomg-*.exe" : "meloberry-melomg-*";
+
+        // 1. Explicit configured path, MELOMG_EXE, and local/sibling MELOMG directories (before registry & PATH).
         var found = ExecutableResolver.Resolve(
             configuredPath,
             "MELOMG",
@@ -639,7 +673,7 @@ public sealed class ProcessMelomgAdapter(
             MelomgPathNames,
             baseDirectory,
             envExecutable,
-            pathVariable);
+            pathVariable: null);
 
         if (found is null && !OperatingSystem.IsWindows())
         {
@@ -651,10 +685,91 @@ public sealed class ProcessMelomgAdapter(
                 MelomgPathNames,
                 baseDirectory,
                 envExecutable,
-                pathVariable);
+                pathVariable: null);
+        }
+
+        if (found is not null)
+            return found;
+
+        // 2. Windows registry discovery (Software\Quartz Technologies\Melomg -> InstallDir, then Inno Uninstall InstallLocation).
+        var candidateRegDirs = registryInstallDirectories ?? QueryWindowsRegistryInstallDirectories();
+        foreach (var rawDir in candidateRegDirs)
+        {
+            if (string.IsNullOrWhiteSpace(rawDir))
+                continue;
+
+            var trimmed = rawDir.Trim().Trim('"');
+            if (!Directory.Exists(trimmed))
+                continue;
+
+            var regExe = Path.Combine(trimmed, directName);
+            if (File.Exists(regExe))
+                return Path.GetFullPath(regExe);
+        }
+
+        // 3. Fall back to PATH lookup.
+        if (!string.IsNullOrWhiteSpace(pathVariable))
+        {
+            found = ExecutableResolver.Resolve(
+                configuredPath: null,
+                "MELOMG",
+                directName,
+                versionedPattern,
+                MelomgPathNames,
+                baseDirectory: baseDirectory,
+                envExecutable: null,
+                pathVariable: pathVariable);
         }
 
         return found;
+    }
+
+    private static IReadOnlyList<string> QueryWindowsRegistryInstallDirectories()
+    {
+        if (!OperatingSystem.IsWindows())
+            return [];
+
+        var dirs = new List<string>(4);
+        AddIfPresent(dirs, TryReadRegistryString(HkeyCurrentUser, MelomgRegistryDiscoverySubKey, "InstallDir"));
+        AddIfPresent(dirs, TryReadRegistryString(HkeyLocalMachine, MelomgRegistryDiscoverySubKey, "InstallDir"));
+        AddIfPresent(dirs, TryReadRegistryString(HkeyCurrentUser, MelomgInnoUninstallSubKey, "InstallLocation"));
+        AddIfPresent(dirs, TryReadRegistryString(HkeyLocalMachine, MelomgInnoUninstallSubKey, "InstallLocation"));
+        return dirs;
+    }
+
+    private static void AddIfPresent(List<string> dirs, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+            dirs.Add(value.Trim());
+    }
+
+    private static string? TryReadRegistryString(nint rootKey, string subKey, string valueName)
+    {
+        try
+        {
+            const uint flags = RrfRtRegSz | RrfRtRegExpandSz | RrfSubkeyWow6464Key;
+            uint sizeBytes = 0;
+            int status = RegGetValueW(rootKey, subKey, valueName, flags, out _, null, ref sizeBytes);
+            if (status != 0 || sizeBytes < 2 || sizeBytes > 65536)
+                return null;
+
+            var buffer = new char[(sizeBytes / 2) + 1];
+            status = RegGetValueW(rootKey, subKey, valueName, flags, out _, buffer, ref sizeBytes);
+            if (status != 0)
+                return null;
+
+            int charCount = (int)(sizeBytes / 2);
+            if (charCount > buffer.Length)
+                charCount = buffer.Length;
+            while (charCount > 0 && buffer[charCount - 1] == '\0')
+                charCount--;
+
+            return charCount > 0 ? new string(buffer, 0, charCount) : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private string? ResolveExecutablePath() =>
