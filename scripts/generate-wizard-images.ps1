@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Generates clean, generic 24-bit BMP gradient wizard graphics (164x314 sidebar banner
-    and 55x58 header tile) for all 4 Inno Setup 6 installers.
+    and 55x58 header tile) for both Inno Setup 6 installers (Meloberry and MELOMG).
 #>
 [CmdletBinding()]
 param()
@@ -73,28 +73,12 @@ function New-GradientBmp {
 
 $specs = @(
     @{
-        Name      = 'complete'
-        BannerOut = Join-Path $repoRoot 'icons\wizard-banner-complete.bmp'
-        SmallOut  = Join-Path $repoRoot 'icons\wizard-small-complete.bmp'
+        Name      = 'meloberry'
+        BannerOut = Join-Path $repoRoot 'icons\wizard-banner-meloberry.bmp'
+        SmallOut  = Join-Path $repoRoot 'icons\wizard-small-meloberry.bmp'
         TopHex    = '#2C1F5E'
         MidHex    = '#1B1A3A'
         BottomHex = '#0E1322'
-    },
-    @{
-        Name      = 'gui'
-        BannerOut = Join-Path $repoRoot 'icons\wizard-banner-gui.bmp'
-        SmallOut  = Join-Path $repoRoot 'icons\wizard-small-gui.bmp'
-        TopHex    = '#24316B'
-        MidHex    = '#182147'
-        BottomHex = '#0F1526'
-    },
-    @{
-        Name      = 'cli'
-        BannerOut = Join-Path $repoRoot 'icons\wizard-banner-cli.bmp'
-        SmallOut  = Join-Path $repoRoot 'icons\wizard-small-cli.bmp'
-        TopHex    = '#134B4A'
-        MidHex    = '#113038'
-        BottomHex = '#0C1A22'
     },
     @{
         Name      = 'melomg'

@@ -651,6 +651,52 @@ public sealed class DraftAndPresetTests : IDisposable
 
         Assert.Equal(Path.GetFullPath(customExe), configuredResolved);
     }
+
+    [Fact]
+    public void ProcessMelomgAdapter_ResolvesNestedAndRegistryInstallDirsWithCorrectPrecedence()
+    {
+        var installRoot = _fx.SubDir("UnifiedMeloberry");
+        var nestedMelomgDir = Directory.CreateDirectory(Path.Combine(installRoot, "MELOMG")).FullName;
+        var nestedExe = Path.Combine(nestedMelomgDir, "melomg.exe");
+        File.WriteAllText(nestedExe, string.Empty);
+
+        // Nested {BaseDir}\MELOMG\melomg.exe resolves first
+        var resolvedNested = ProcessMelomgAdapter.ResolveExecutablePath(
+            configuredPath: null,
+            baseDirectory: installRoot,
+            envExecutable: null,
+            pathVariable: null,
+            registryInstallDirectories: []);
+        Assert.Equal(Path.GetFullPath(nestedExe), resolvedNested);
+
+        // When no local/sibling MELOMG exists, registry install dir beats PATH
+        var isolatedBase = _fx.SubDir("IsolatedMeloberry");
+        var regDir = _fx.SubDir("RegistryMelomg");
+        var regExe = Path.Combine(regDir, "melomg.exe");
+        File.WriteAllText(regExe, string.Empty);
+
+        var pathDir = _fx.SubDir("PathMelomg");
+        var pathExe = Path.Combine(pathDir, "melomg.exe");
+        File.WriteAllText(pathExe, string.Empty);
+
+        var resolvedFromRegistry = ProcessMelomgAdapter.ResolveExecutablePath(
+            configuredPath: null,
+            baseDirectory: isolatedBase,
+            envExecutable: null,
+            pathVariable: pathDir,
+            registryInstallDirectories: [regDir]);
+        Assert.Equal(Path.GetFullPath(regExe), resolvedFromRegistry);
+
+        // When registry install dir has no melomg.exe, falls back to PATH
+        var emptyRegDir = _fx.SubDir("EmptyRegistryMelomg");
+        var resolvedFromPath = ProcessMelomgAdapter.ResolveExecutablePath(
+            configuredPath: null,
+            baseDirectory: isolatedBase,
+            envExecutable: null,
+            pathVariable: pathDir,
+            registryInstallDirectories: [emptyRegDir]);
+        Assert.Equal(Path.GetFullPath(pathExe), resolvedFromPath);
+    }
 }
 
 public sealed class Phase2WorkflowEnginesTests : IDisposable

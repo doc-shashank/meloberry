@@ -1,7 +1,7 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
-    [ValidateSet('suite', 'gui', 'cli', 'melomg')]
-    [string]$Target = 'suite',
+    [ValidateSet('meloberry', 'melomg')]
+    [string]$Target = 'meloberry',
 
     [string]$ReleaseVersion,
 
@@ -24,7 +24,7 @@ if ($RemainingArgs) {
             $Archive = $true
         } else {
             Write-Host "[error] Unknown argument: '$arg'" -ForegroundColor Red
-            Write-Host "Usage: release-notes [-Target <suite|gui|cli|melomg>] [-ReleaseVersion <X.Y.Z>] [-NotesFile <path>] [-OutputPath <path>] [-Archive]" -ForegroundColor Cyan
+            Write-Host "Usage: release-notes [-Target <meloberry|melomg>] [-ReleaseVersion <X.Y.Z>] [-NotesFile <path>] [-OutputPath <path>] [-Archive]" -ForegroundColor Cyan
             exit 1
         }
     }
@@ -42,41 +42,30 @@ function Read-XmlTagValue {
     return $match.Groups[1].Value.Trim()
 }
 
-$coreVer   = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
-$guiVer    = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\apps\Meloberry.Gui\Meloberry.Gui.csproj') -TagName 'Version'
-$cliVer    = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj') -TagName 'Version'
-$melomgVer = Read-XmlTagValue -Path (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
+$meloberryVer = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
+$melomgVer    = Read-XmlTagValue -Path (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
 
 $targetNorm = $Target.Trim().ToLowerInvariant()
 
 if ([string]::IsNullOrWhiteSpace($ReleaseVersion)) {
     $ReleaseVersion = switch ($targetNorm) {
-        'suite'  { $guiVer }
-        'gui'    { $guiVer }
-        'cli'    { $cliVer }
-        'melomg' { $melomgVer }
+        'meloberry' { $meloberryVer }
+        'melomg'    { $melomgVer }
     }
 } else {
     $ReleaseVersion = $ReleaseVersion.Trim().TrimStart('v', 'V')
 }
 
 if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+$') {
-    Write-Host "[error] Invalid ReleaseVersion '$ReleaseVersion'. Expected MAJOR.MINOR.PATCH (e.g. 0.3.0)." -ForegroundColor Red
+    Write-Host "[error] Invalid ReleaseVersion '$ReleaseVersion'. Expected MAJOR.MINOR.PATCH (e.g. 0.4.0)." -ForegroundColor Red
     exit 1
 }
 
-$tag = switch ($targetNorm) {
-    'suite'  { "v$ReleaseVersion" }
-    'gui'    { "gui-v$ReleaseVersion" }
-    'cli'    { "cli-v$ReleaseVersion" }
-    'melomg' { "v$ReleaseVersion" }
-}
+$tag = "v$ReleaseVersion"
 
 $heading = switch ($targetNorm) {
-    'suite'  { "# v$ReleaseVersion Release" }
-    'gui'    { "# v$ReleaseVersion Release (Standalone GUI)" }
-    'cli'    { "# v$ReleaseVersion Release (Standalone CLI)" }
-    'melomg' { "# v$ReleaseVersion Release (MELOMG)" }
+    'meloberry' { "# v$ReleaseVersion Release" }
+    'melomg'    { "# v$ReleaseVersion Release (MELOMG)" }
 }
 
 if ([string]::IsNullOrWhiteSpace($NotesFile)) {
@@ -109,56 +98,30 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 $dateUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
 
 $componentRows = switch ($targetNorm) {
-    'suite' {
+    'meloberry' {
         @(
-            "| **Meloberry Core** | ``v$coreVer`` | Domain, Application, Infrastructure |"
-            "| **Meloberry GUI Studio** | ``v$guiVer`` | Windows Desktop Studio (``Meloberry.exe``) |"
-            "| **Meloberry CLI** | ``v$cliVer`` | Cross-platform CLI (``mby``) |"
-            "| **MELOMG** | ``v$melomgVer`` | Neural PDF Figure Extractor (``melomg``) |"
-        )
-    }
-    'gui' {
-        @(
-            "| **Meloberry GUI Studio** | ``v$guiVer`` | Windows Desktop Studio (``Meloberry.exe``) |"
-            "| **Meloberry Core** | ``v$coreVer`` | Bundled core libraries |"
-        )
-    }
-    'cli' {
-        @(
-            "| **Meloberry CLI** | ``v$cliVer`` | Cross-platform CLI (``mby``) |"
-            "| **Meloberry Core** | ``v$coreVer`` | Bundled core libraries |"
+            "| **Meloberry** | ``v$meloberryVer`` | Unified Windows Desktop Studio (``Meloberry.exe``), CLI (``mby.exe``), and Core libraries |"
         )
     }
     'melomg' {
         @(
-            "| **MELOMG** | ``v$melomgVer`` | Neural PDF Figure Extractor (``melomg``) |"
+            "| **Meloberry MELOMG** | ``v$melomgVer`` | Neural PDF Figure Extractor (``melomg.exe``) |"
         )
     }
 }
 
 $requirements = switch ($targetNorm) {
-    'suite'  { @('- Windows 10/11 (x64)', '- .NET 10 Desktop Runtime', '- Microsoft Edge WebView2 Runtime (for GUI Studio)') }
-    'gui'    { @('- Windows 10/11 (x64)', '- .NET 10 Desktop Runtime', '- Microsoft Edge WebView2 Runtime') }
-    'cli'    { @('- Windows 10/11 (x64)', '- .NET 10 Runtime') }
-    'melomg' { @('- Windows 10/11 (x64)', '- .NET 10 Runtime') }
-}
-
-$installerPatterns = switch ($targetNorm) {
-    'suite'  { @('*.exe') }
-    'gui'    { @('Meloberry-GUI-*-Setup.exe') }
-    'cli'    { @('Meloberry-CLI-*-Setup.exe') }
-    'melomg' { @('Meloberry-MELOMG-*-Setup.exe') }
+    'meloberry' { @('- Windows 10/11 (x64)', '- .NET 10 Runtime (x64)', '- Microsoft Edge WebView2 Runtime') }
+    'melomg'    { @('- Windows 10/11 (x64)', '- .NET 10 Runtime (x64)') }
 }
 
 $installerFiles = @()
 if (Test-Path $installersDir) {
-    $matched = New-Object System.Collections.Generic.List[System.IO.FileInfo]
-    foreach ($pat in $installerPatterns) {
-        foreach ($f in (Get-ChildItem -Path $installersDir -Filter $pat -File -ErrorAction SilentlyContinue)) {
-            $matched.Add($f)
-        }
+    $allExes = @(Get-ChildItem -Path $installersDir -Filter '*.exe' -File -ErrorAction SilentlyContinue)
+    $installerFiles = switch ($targetNorm) {
+        'meloberry' { @($allExes | Where-Object { $_.Name -like 'Meloberry-*-Setup.exe' -and $_.Name -notlike 'Meloberry-MELOMG-*-Setup.exe' } | Sort-Object Name) }
+        'melomg'    { @($allExes | Where-Object { $_.Name -like 'Meloberry-MELOMG-*-Setup.exe' } | Sort-Object Name) }
     }
-    $installerFiles = @($matched | Sort-Object Name -Unique)
 }
 
 $sb = New-Object System.Text.StringBuilder

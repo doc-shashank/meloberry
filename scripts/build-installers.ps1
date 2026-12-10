@@ -1,10 +1,9 @@
 [CmdletBinding()]
 param(
     [switch]$SkipPublish,
-    [switch]$SkipCli,
-    [switch]$SkipGui,
-    [switch]$SkipSuite,
+    [switch]$SkipMeloberry,
     [switch]$SkipMelomg,
+    [switch]$SkipVersionCheck,
     [string]$IsccPath
 )
 
@@ -13,10 +12,9 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $installersDir = Join-Path $repoRoot 'app\installers'
-$buildSuite = -not $SkipSuite
-$buildGui = -not $SkipGui
-$buildCli = -not $SkipCli
+$buildMeloberry = -not $SkipMeloberry
 $buildMelomg = -not $SkipMelomg
+$psHostExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
 
 function Resolve-Iscc {
     param([string]$ExplicitPath)
@@ -52,59 +50,58 @@ function Read-XmlVersion {
     throw "Could not find <$TagName> in '$PropsPath'."
 }
 
+if (-not $SkipVersionCheck) {
+    Write-Host "==> Checking version synchronization (test-version.ps1)" -ForegroundColor Cyan
+    & $psHostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test-version.ps1')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Version synchronization check failed (exit code $LASTEXITCODE). Fix version drift before building installers."
+    }
+}
+
 $iscc = Resolve-Iscc -ExplicitPath $IsccPath
-$guiVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\apps\Meloberry.Gui\Meloberry.Gui.csproj') -TagName 'Version'
-$cliVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj') -TagName 'Version'
+$meloberryVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
 $melomgVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
 
 if (-not $SkipPublish) {
-    $publishArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'publish-all.ps1'), '-CleanGuiOutput', '-PruneOldCli')
-    if (-not $buildSuite) {
-        if (-not $buildCli) { $publishArgs += '-SkipCli' }
-        if (-not $buildGui) { $publishArgs += '-SkipGui' }
-        if (-not $buildMelomg) { $publishArgs += '-SkipMelomg' }
-    }
+    $publishArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'publish-all.ps1'), '-PruneLegacyArtifacts')
+    if (-not $buildMeloberry) { $publishArgs += '-SkipMeloberry' }
+    if (-not $buildMelomg) { $publishArgs += '-SkipMelomg' }
 
+    Write-Host ""
     Write-Host "==> Running publish-all.ps1" -ForegroundColor Cyan
-    & powershell @publishArgs
+    & $psHostExe @publishArgs
     if ($LASTEXITCODE -ne 0) {
         throw "publish-all.ps1 failed with exit code $LASTEXITCODE."
     }
 }
 
 New-Item -ItemType Directory -Path $installersDir -Force | Out-Null
-# Clean up legacy lowercase-prefixed installer filenames if present
+
+# Clean up retired legacy installer filenames if present
+foreach ($legacyPattern in @(
+    'Meloberry-Complete-Setup.exe',
+    'Meloberry-GUI-*-Setup.exe',
+    'Meloberry-CLI-*-Setup.exe'
+)) {
+    Get-ChildItem -Path $installersDir -Filter $legacyPattern -File -ErrorAction SilentlyContinue | Remove-Item -Force
+}
 Get-ChildItem -Path $installersDir -Filter 'meloberry-*.exe' -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -cmatch '^meloberry-' } |
     Remove-Item -Force
-$meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
 
-if ($buildSuite) {
+if ($buildMeloberry) {
+    $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
     Write-Host ""
-    Write-Host "==> Building Meloberry Complete Installer (GUI v$guiVersion, CLI v$cliVersion, MELOMG v$melomgVersion)" -ForegroundColor Cyan
-    & $iscc "/DVariant=suite" "/DGuiVersion=$guiVersion" "/DCliVersion=$cliVersion" "/DMelomgVersion=$melomgVersion" "/DOutputDir=$installersDir" $meloberryIss
-    if ($LASTEXITCODE -ne 0) { throw "Meloberry Complete installer build failed with exit code $LASTEXITCODE." }
-}
-
-if ($buildGui) {
-    Write-Host ""
-    Write-Host "==> Building Meloberry Standalone GUI Installer (v$guiVersion)" -ForegroundColor Cyan
-    & $iscc "/DVariant=gui" "/DGuiVersion=$guiVersion" "/DAppVersion=$guiVersion" "/DOutputDir=$installersDir" $meloberryIss
-    if ($LASTEXITCODE -ne 0) { throw "GUI installer build failed with exit code $LASTEXITCODE." }
-}
-
-if ($buildCli) {
-    Write-Host ""
-    Write-Host "==> Building Meloberry Standalone CLI Installer (v$cliVersion)" -ForegroundColor Cyan
-    & $iscc "/DVariant=cli" "/DCliVersion=$cliVersion" "/DAppVersion=$cliVersion" "/DOutputDir=$installersDir" $meloberryIss
-    if ($LASTEXITCODE -ne 0) { throw "CLI installer build failed with exit code $LASTEXITCODE." }
+    Write-Host "==> Building Meloberry Installer (GUI + CLI v$meloberryVersion)" -ForegroundColor Cyan
+    & $iscc "/DAppVersion=$meloberryVersion" "/DOutputDir=$installersDir" $meloberryIss
+    if ($LASTEXITCODE -ne 0) { throw "Meloberry installer build failed with exit code $LASTEXITCODE." }
 }
 
 if ($buildMelomg) {
     $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
     $melomgPublishDir = Join-Path $repoRoot 'app\melomg'
     Write-Host ""
-    Write-Host "==> Building Meloberry Standalone MELOMG Installer (v$melomgVersion)" -ForegroundColor Cyan
+    Write-Host "==> Building Meloberry MELOMG Installer (v$melomgVersion)" -ForegroundColor Cyan
     & $iscc "/DAppVersion=$melomgVersion" "/DMelomgPublishDir=$melomgPublishDir" "/DOutputDir=$installersDir" $melomgIss
     if ($LASTEXITCODE -ne 0) { throw "MELOMG installer build failed with exit code $LASTEXITCODE." }
 }
@@ -113,5 +110,6 @@ Write-Host ""
 Write-Host "Installers generated successfully in: $installersDir" -ForegroundColor Green
 Get-ChildItem -Path $installersDir -Filter '*.exe' -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
     $sizeMb = [Math]::Round($_.Length / 1MB, 2)
-    Write-Host "  [setup] $($_.Name) ($sizeMb MB)"
+    $sha256 = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host "  [setup] $($_.Name) ($sizeMb MB)  sha256:$sha256"
 }

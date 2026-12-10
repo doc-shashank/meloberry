@@ -122,9 +122,14 @@ try {
     Write-Host "==> Preserved Published Artifacts (app/)" -ForegroundColor Cyan
     if (Test-Path $appDir) {
         $keptFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
-        Get-ChildItem -Path $appDir -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object { $keptFiles.Add($_) }
-        $guiExePath = Join-Path $appDir 'gui\Meloberry.exe'
-        if (Test-Path $guiExePath) { $keptFiles.Add((Get-Item -Path $guiExePath)) }
+        foreach ($relExe in @(
+            'meloberry\Meloberry.exe',
+            'meloberry\mby.exe',
+            'melomg\melomg.exe'
+        )) {
+            $exePath = Join-Path $appDir $relExe
+            if (Test-Path $exePath) { $keptFiles.Add((Get-Item -Path $exePath)) }
+        }
         $installersDir = Join-Path $appDir 'installers'
         if (Test-Path $installersDir) {
             Get-ChildItem -Path $installersDir -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object { $keptFiles.Add($_) }

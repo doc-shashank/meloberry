@@ -92,5 +92,4 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 ## 7. Solutions & Test Suites
 
 * **`Meloberry.sln` (Windows full monorepo):** Builds Core, CLI, GUI, `Melomg` src, and 4 test suites: `Meloberry.UnitTests`, `Meloberry.CliTests`, `Meloberry.GuiTests` (`net10.0-windows`), and `Meloberry.ArchitectureTests` (`net10.0-windows10.0.19041.0`).
-* **`Meloberry.Cli.slnf` (Cross-platform CLI subset):** Builds/tests Core + CLI + `Meloberry.UnitTests` + `Meloberry.CliTests` on Windows, Linux, and macOS.
 * **`modules/melomg/Melomg.sln`:** Independent submodule build + 3 standalone test suites.

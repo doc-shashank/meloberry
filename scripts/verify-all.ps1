@@ -7,18 +7,19 @@ param(
 
     [switch]$SkipSubmoduleCheck,
 
-    # Also publishes the mby CLI for linux-x64 and osx-arm64 to catch cross-platform
-    # build/packaging breaks. The binaries are compiled, not executed (Windows cannot run them).
-    [switch]$CrossPlatform,
+    [switch]$SkipVersionCheck,
 
     # Opt-in build-time esbuild minification of embedded WebApp/LayoutEditor assets (Release only; requires tools/frontend).
-    [switch]$MinifyWebAssets
+    [switch]$MinifyWebAssets,
+
+    [switch]$SmokeTest
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$psHostExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
 
 function Invoke-Step {
     param(
@@ -36,6 +37,12 @@ function Invoke-Step {
 
 Push-Location $repoRoot
 try {
+    if (-not $SkipVersionCheck) {
+        Invoke-Step -Title 'Verifying version synchronization (test-version.ps1)' -Action {
+            & $psHostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test-version.ps1')
+        }
+    }
+
     if (-not $SkipSubmoduleCheck) {
         Invoke-Step -Title 'Checking git submodule status (modules/melomg)' -Action {
             $subStatus = @(git submodule status modules/melomg)
@@ -74,47 +81,14 @@ try {
         }
     }
 
-    $testArgs = @('-c', $Configuration, '--nologo')
-    if ($NoBuild) {
-        $testArgs += '--no-build'
-    }
+    $testBuildArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-builds.ps1'), $Configuration, '-Target', 'all')
+    if ($NoBuild) { $testBuildArgs += '-NoBuild' }
+    if ($MinifyWebAssets) { $testBuildArgs += '-MinifyWebAssets' }
+    if ($SmokeTest) { $testBuildArgs += '-SmokeTest' }
 
-    $meloberryTestArgs = @($testArgs)
-    if ($MinifyWebAssets) {
-        if ($Configuration -ine 'Release') {
-            Write-Host "Note: -MinifyWebAssets only activates in Release configuration (current: $Configuration)." -ForegroundColor Yellow
-        }
-        $meloberryTestArgs += '-p:MinifyWebAssets=true'
-    }
-
-    Invoke-Step -Title "Running Meloberry.sln tests ($Configuration)" -Action {
-        & dotnet test (Join-Path $repoRoot 'Meloberry.sln') @meloberryTestArgs
-    }
-
-    Invoke-Step -Title "Running modules/melomg/Melomg.sln tests ($Configuration)" -Action {
-        & dotnet test (Join-Path $repoRoot 'modules\melomg\Melomg.sln') @testArgs
-    }
-
-    if ($CrossPlatform) {
-        $cliProj = Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj'
-        foreach ($rid in @('linux-x64', 'osx-arm64')) {
-            $outDir = Join-Path $repoRoot "artifacts\cross-platform\verify\$rid"
-            if (Test-Path $outDir) {
-                Remove-Item -Path $outDir -Recurse -Force
-            }
-
-            Invoke-Step -Title "Publishing mby CLI for $rid ($Configuration, compile-only)" -Action {
-                $crossArgs = @($cliProj, '-c', $Configuration, '-r', $rid, '--self-contained', 'false', '-o', $outDir, '--nologo')
-                if ($MinifyWebAssets) { $crossArgs += '-p:MinifyWebAssets=true' }
-                & dotnet publish @crossArgs
-            }
-
-            $bin = Join-Path $outDir 'mby'
-            if (-not (Test-Path $bin)) {
-                throw "Cross-platform publish for $rid did not produce '$bin'."
-            }
-            Write-Host "  OK: $bin ($([Math]::Round((Get-Item $bin).Length / 1MB, 2)) MB)"
-        }
+    & $psHostExe @testBuildArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "test-builds.ps1 failed with exit code $LASTEXITCODE."
     }
 
     Write-Host ""

@@ -43,10 +43,8 @@ function Read-RegexGroup {
 }
 
 $versions = [ordered]@{
-    core   = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
-    gui    = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\apps\Meloberry.Gui\Meloberry.Gui.csproj') -TagName 'Version'
-    cli    = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj') -TagName 'Version'
-    melomg = Read-XmlTagValue -Path (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
+    meloberry = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
+    melomg    = Read-XmlTagValue -Path (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
 }
 
 $drifts = New-Object System.Collections.Generic.List[object]
@@ -69,20 +67,18 @@ function Check-Sync {
 }
 
 $meloberryIss = Join-Path $repoRoot 'scripts\meloberry.iss'
-Check-Sync -Component 'gui'    -FileRelPath 'scripts/meloberry.iss (#define GuiVersion)'    -Expected $versions.gui    -Actual (Read-RegexGroup -Path $meloberryIss -Pattern '#define GuiVersion "([^"]+)"')
-Check-Sync -Component 'cli'    -FileRelPath 'scripts/meloberry.iss (#define CliVersion)'    -Expected $versions.cli    -Actual (Read-RegexGroup -Path $meloberryIss -Pattern '#define CliVersion "([^"]+)"')
-Check-Sync -Component 'melomg' -FileRelPath 'scripts/meloberry.iss (#define MelomgVersion)' -Expected $versions.melomg -Actual (Read-RegexGroup -Path $meloberryIss -Pattern '#define MelomgVersion "([^"]+)"')
+Check-Sync -Component 'meloberry' -FileRelPath 'scripts/meloberry.iss (#define AppVersion)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $meloberryIss -Pattern '#define AppVersion "([^"]+)"')
+
+$indexHtml = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\index.html'
+Check-Sync -Component 'meloberry' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets/index.html (#host-version)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $indexHtml -Pattern 'id="host-version"[^>]*>v(\d+\.\d+\.\d+)<')
+
+$mainJs = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\js\main.js'
+Check-Sync -Component 'meloberry' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets/js/main.js (fallback)' -Expected $versions.meloberry -Actual (Read-RegexGroup -Path $mainJs -Pattern '"v(\d+\.\d+\.\d+)"')
 
 $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
 if (Test-Path $melomgIss) {
     Check-Sync -Component 'melomg' -FileRelPath 'modules/melomg/scripts/melomg.iss (#define AppVersion)' -Expected $versions.melomg -Actual (Read-RegexGroup -Path $melomgIss -Pattern '#define AppVersion "([^"]+)"')
 }
-
-$indexHtml = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\index.html'
-Check-Sync -Component 'gui' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets/index.html (#host-version)' -Expected $versions.gui -Actual (Read-RegexGroup -Path $indexHtml -Pattern 'id="host-version"[^>]*>v(\d+\.\d+\.\d+)<')
-
-$mainJs = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\js\main.js'
-Check-Sync -Component 'gui' -FileRelPath 'src/apps/Meloberry.Gui/WebAssets/js/main.js (fallback)' -Expected $versions.gui -Actual (Read-RegexGroup -Path $mainJs -Pattern '"v(\d+\.\d+\.\d+)"')
 
 $isOk = ($drifts.Count -eq 0)
 
@@ -90,10 +86,8 @@ if ($Json) {
     $payload = [ordered]@{
         ok       = $isOk
         versions = [ordered]@{
-            core   = "v$($versions.core)"
-            gui    = "v$($versions.gui)"
-            cli    = "v$($versions.cli)"
-            melomg = "v$($versions.melomg)"
+            meloberry = "v$($versions.meloberry)"
+            melomg    = "v$($versions.melomg)"
         }
         drifts   = $drifts
     }
@@ -103,10 +97,8 @@ if ($Json) {
 }
 
 Write-Host "Meloberry Component Versions:" -ForegroundColor Cyan
-Write-Host ("  core   : v{0}" -f $versions.core)
-Write-Host ("  gui    : v{0}" -f $versions.gui)
-Write-Host ("  cli    : v{0}" -f $versions.cli)
-Write-Host ("  melomg : v{0}" -f $versions.melomg)
+Write-Host ("  meloberry : v{0} (Core + GUI Studio + CLI)" -f $versions.meloberry)
+Write-Host ("  melomg    : v{0}" -f $versions.melomg)
 
 if ($isOk) {
     Write-Host ""
@@ -118,6 +110,6 @@ if ($isOk) {
     foreach ($d in $drifts) {
         Write-Host ("  - [{0}] {1}: expected {2}, found {3}" -f $d.component, $d.file, $d.expected, $d.actual) -ForegroundColor Yellow
     }
-    Write-Host "Run 'change-version <subproject> <version> --force' to re-sync." -ForegroundColor Yellow
+    Write-Host "Run 'change-version <meloberry|melomg> <version> --force' to re-sync." -ForegroundColor Yellow
     exit 1
 }

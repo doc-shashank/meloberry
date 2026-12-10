@@ -14,10 +14,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Show-Usage {
-    Write-Host "Usage: change-version <core|gui|cli|melomg> <X.Y.Z> [--force]" -ForegroundColor Cyan
-    Write-Host "  Example: change-version gui 0.3.1"
-    Write-Host "  Example: change-version melomg 2.4.2"
-    Write-Host "  Example: change-version cli 0.2.9 --force"
+    Write-Host "Usage: change-version <meloberry|melomg> <X.Y.Z> [--force]" -ForegroundColor Cyan
+    Write-Host "  Example: change-version meloberry 0.4.1"
+    Write-Host "  Example: change-version melomg 3.0.1"
+    Write-Host "  Example: change-version meloberry 0.4.0 --force"
 }
 
 $force = $false
@@ -39,15 +39,20 @@ if ([string]::IsNullOrWhiteSpace($Subproject) -or [string]::IsNullOrWhiteSpace($
 }
 
 $target = $Subproject.Trim().ToLowerInvariant()
-if ($target -notin @('core', 'gui', 'cli', 'melomg')) {
-    Write-Host "[error] Unknown subproject '$Subproject'. Expected one of: core, gui, cli, melomg." -ForegroundColor Red
+if ($target -in @('core', 'gui', 'cli')) {
+    Write-Host "[error] '$Subproject' is no longer versioned separately. Meloberry (Core + GUI + CLI) uses a unified version: use 'change-version meloberry $NewVersion'." -ForegroundColor Red
+    Show-Usage
+    exit 1
+}
+if ($target -notin @('meloberry', 'melomg')) {
+    Write-Host "[error] Unknown subproject '$Subproject'. Expected one of: meloberry, melomg." -ForegroundColor Red
     Show-Usage
     exit 1
 }
 
 $cleanVersion = $NewVersion.Trim()
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    Write-Host "[error] Invalid SemVer '$NewVersion'. Provide MAJOR.MINOR.PATCH without a leading 'v' (e.g. 1.1.1)." -ForegroundColor Red
+    Write-Host "[error] Invalid SemVer '$NewVersion'. Provide MAJOR.MINOR.PATCH without a leading 'v' (e.g. 0.4.0)." -ForegroundColor Red
     exit 1
 }
 
@@ -92,10 +97,8 @@ function Update-MsBuildVersionTags {
 }
 
 $sourceFile = switch ($target) {
-    'core'   { Join-Path $repoRoot 'src\Directory.Build.props' }
-    'gui'    { Join-Path $repoRoot 'src\apps\Meloberry.Gui\Meloberry.Gui.csproj' }
-    'cli'    { Join-Path $repoRoot 'src\apps\Meloberry.Cli\Meloberry.Cli.csproj' }
-    'melomg' { Join-Path $repoRoot 'modules\melomg\Directory.Build.props' }
+    'meloberry' { Join-Path $repoRoot 'src\Directory.Build.props' }
+    'melomg'    { Join-Path $repoRoot 'modules\melomg\Directory.Build.props' }
 }
 
 $sourceTag = if ($target -eq 'melomg') { 'VersionPrefix' } else { 'Version' }
@@ -116,19 +119,14 @@ if ($newVer -eq $curVer -and -not $force) {
 }
 
 $changedFiles = New-Object System.Collections.Generic.List[string]
-$meloberryIss = Join-Path $repoRoot 'scripts\meloberry.iss'
 
 switch ($target) {
-    'core' {
+    'meloberry' {
         if (Update-MsBuildVersionTags -Path $sourceFile -Version $cleanVersion) {
             $changedFiles.Add('src/Directory.Build.props')
         }
-    }
-    'gui' {
-        if (Update-MsBuildVersionTags -Path $sourceFile -Version $cleanVersion) {
-            $changedFiles.Add('src/apps/Meloberry.Gui/Meloberry.Gui.csproj')
-        }
-        if (Update-RegexInFile -Path $meloberryIss -Pattern '#define GuiVersion "[^"]+"' -Replacement "#define GuiVersion `"$cleanVersion`"") {
+        $meloberryIss = Join-Path $repoRoot 'scripts\meloberry.iss'
+        if (Update-RegexInFile -Path $meloberryIss -Pattern '#define AppVersion "[^"]+"' -Replacement "#define AppVersion `"$cleanVersion`"") {
             $changedFiles.Add('scripts/meloberry.iss')
         }
         $indexHtml = Join-Path $repoRoot 'src\apps\Meloberry.Gui\WebAssets\index.html'
@@ -140,14 +138,6 @@ switch ($target) {
             $changedFiles.Add('src/apps/Meloberry.Gui/WebAssets/js/main.js')
         }
     }
-    'cli' {
-        if (Update-MsBuildVersionTags -Path $sourceFile -Version $cleanVersion) {
-            $changedFiles.Add('src/apps/Meloberry.Cli/Meloberry.Cli.csproj')
-        }
-        if (Update-RegexInFile -Path $meloberryIss -Pattern '#define CliVersion "[^"]+"' -Replacement "#define CliVersion `"$cleanVersion`"") {
-            $changedFiles.Add('scripts/meloberry.iss')
-        }
-    }
     'melomg' {
         if (Update-RegexInFile -Path $sourceFile -Pattern '<VersionPrefix>[^<]+</VersionPrefix>' -Replacement "<VersionPrefix>$cleanVersion</VersionPrefix>") {
             $changedFiles.Add('modules/melomg/Directory.Build.props')
@@ -155,9 +145,6 @@ switch ($target) {
         $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
         if ((Test-Path $melomgIss) -and (Update-RegexInFile -Path $melomgIss -Pattern '#define AppVersion "[^"]+"' -Replacement "#define AppVersion `"$cleanVersion`"")) {
             $changedFiles.Add('modules/melomg/scripts/melomg.iss')
-        }
-        if (Update-RegexInFile -Path $meloberryIss -Pattern '#define MelomgVersion "[^"]+"' -Replacement "#define MelomgVersion `"$cleanVersion`"") {
-            $changedFiles.Add('scripts/meloberry.iss')
         }
     }
 }
