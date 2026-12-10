@@ -6,6 +6,7 @@ namespace Meloberry.Infrastructure.Kernel;
 public sealed class MeloberryStorageOptions : IStoragePathProvider
 {
     public string AppDataDirectory { get; set; } = ResolveDefaultAppDataDirectory();
+    public string MelomgAppDataDirectory => ResolveMelomgAppDataDirectory();
     public string AppSettingsDbPath => Path.Combine(AppDataDirectory, "app_settings.db");
     public string ReviewScheduleDbPath => Path.Combine(AppDataDirectory, "review_schedule.db");
     public string? MelomgExecutablePath { get; set; }
@@ -18,7 +19,20 @@ public sealed class MeloberryStorageOptions : IStoragePathProvider
             overrideDir = Environment.GetEnvironmentVariable("MELOBERRY_APPDATA");
         return !string.IsNullOrWhiteSpace(overrideDir)
             ? Path.GetFullPath(overrideDir)
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meloberry");
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meloberry", "studio");
+    }
+
+    private string ResolveMelomgAppDataDirectory()
+    {
+        var trimmed = Path.GetFullPath(AppDataDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.Equals(Path.GetFileName(trimmed), "studio", StringComparison.OrdinalIgnoreCase) &&
+            Path.GetDirectoryName(trimmed) is { Length: > 0 } parent)
+        {
+            return Path.Combine(parent, "melomg");
+        }
+
+        return Path.Combine(trimmed, "melomg");
     }
 }
 

@@ -5,9 +5,7 @@ param(
 
     [switch]$SkipMeloberry,
 
-    [switch]$SkipMelomg,
-
-    [switch]$PruneLegacyArtifacts
+    [switch]$SkipMelomg
 )
 
 Set-StrictMode -Version Latest
@@ -46,33 +44,10 @@ Push-Location $repoRoot
 try {
     New-Item -ItemType Directory -Path $appDir -Force | Out-Null
 
-    if ($PruneLegacyArtifacts) {
-        Get-ChildItem -Path $appDir -Filter 'mby-cli-*' -File -ErrorAction SilentlyContinue | Remove-Item -Force
-        Get-ChildItem -Path $appDir -Filter 'meloberry-melomg-*' -File -ErrorAction SilentlyContinue | Remove-Item -Force
-        foreach ($legacyDir in @('cli', 'gui')) {
-            $legacyPath = Join-Path $appDir $legacyDir
-            if (Test-Path $legacyPath) {
-                Remove-Item -Path $legacyPath -Recurse -Force
-            }
-        }
-        $melomgSubAppDir = Join-Path $repoRoot 'modules\melomg\app'
-        if (Test-Path $melomgSubAppDir) {
-            Get-ChildItem -Path $melomgSubAppDir -Filter 'meloberry-melomg-*' -File -ErrorAction SilentlyContinue | Remove-Item -Force
-        }
-    }
-
     if ($publishMeloberry) {
         foreach ($dir in @($cliStageDir, $guiStageDir, $meloberryOutDir)) {
             if (Test-Path $dir) { Remove-Item -Path $dir -Recurse -Force }
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        }
-
-        # Clean legacy app\cli and app\gui folders if still present from prior layout
-        foreach ($legacyDir in @('cli', 'gui')) {
-            $legacyPath = Join-Path $appDir $legacyDir
-            if (Test-Path $legacyPath) {
-                Remove-Item -Path $legacyPath -Recurse -Force
-            }
         }
 
         $webAssetArgs = if ($Configuration -ieq 'Release') { @('-p:MinifyWebAssets=true') } else { @() }
@@ -152,12 +127,18 @@ try {
 
     if ($publishMelomg) {
         $melomgPropsPath = Join-Path $repoRoot 'modules\melomg\Directory.Build.props'
-        $melomgPropsRaw = Get-Content -Path $melomgPropsPath -Raw
-        $melomgVerMatch = [regex]::Match($melomgPropsRaw, '<VersionPrefix>([^<]+)</VersionPrefix>')
-        if (-not $melomgVerMatch.Success) {
+        [xml]$melomgPropsXml = Get-Content -Path $melomgPropsPath -Raw
+        $melomgVersion = $null
+        foreach ($pg in $melomgPropsXml.Project.PropertyGroup) {
+            $node = $pg.SelectSingleNode('VersionPrefix')
+            if ($null -ne $node -and -not [string]::IsNullOrWhiteSpace($node.InnerText)) {
+                $melomgVersion = $node.InnerText.Trim()
+                break
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($melomgVersion)) {
             throw "Could not find <VersionPrefix> in '$melomgPropsPath'."
         }
-        $melomgVersion = $melomgVerMatch.Groups[1].Value.Trim()
 
         if (Test-Path $melomgOutDir) {
             Remove-Item -Path $melomgOutDir -Recurse -Force

@@ -1,5 +1,7 @@
 # Meloberry
 
+> **Pre-release Notice:** Actively being developed so there will be a lot of breaking changes. Uninstalling the previous installation before installing a new build is recommended.
+
 **Meloberry** is a local-first study authoring studio and deterministic WebApp compiler. Content authors and AI coding agents supply structured study material—articles, diagrams, clinical cases, and interactive quizzes—via JSON, Markdown, or the desktop studio, while Meloberry owns themes, bounded layout profiles, lint validation, portable `.mbypkg` packaging, and offline HTML/CSS/JS rendering.
 
 ---

@@ -10,9 +10,9 @@
 | `scripts/build.ps1` | Builds `Meloberry.sln` and `modules/melomg/Melomg.sln` sequentially (`-m:1`) in `Debug` (default) or `Release` (`-Target all\|meloberry\|melomg`, `-NoRestore`, `-MinifyWebAssets`). |
 | `scripts/test-builds.ps1` | Builds via `build.ps1` (unless `-NoBuild`) and runs `dotnet test --no-build` across all test suites in `Meloberry.sln` and `modules/melomg/Melomg.sln` (`-Target all\|meloberry\|melomg`, `-Filter`, `-MinifyWebAssets`; aliases `test`, `tb`). |
 | `scripts/verify-all.ps1` | Full verification gate: runs `test-version.ps1`, verifies `modules/melomg` gitlink & working-tree cleanliness, and delegates all test suites to `test-builds.ps1`. |
-| `scripts/publish-all.ps1` | Publishes framework-dependent `.NET 10` (`win-x64`) payloads into `artifacts/publish/{cli,gui}`, verifies SHA-256 byte identity across every shared DLL, stages the unified GUI + CLI bundle into `app/meloberry/` (`Meloberry.exe` + `mby.exe`), and publishes `app/melomg/melomg.exe`. Automatically enables `-p:MinifyWebAssets=true` in `Release`. Supports `-SkipMeloberry`, `-SkipMelomg`, and `-PruneLegacyArtifacts`. |
-| `scripts/change-version.ps1` | Bumps SemVer for `meloberry` or `melomg` (`change-version <meloberry|melomg> <X.Y.Z> [--force]`; alias `chgver`). Halts on SemVer downgrade unless `--force` is passed. |
-| `scripts/test-version.ps1` | Prints both component versions (`meloberry` and `melomg`) and verifies cross-file sync (`meloberry.iss`, `index.html`, `main.js`, and `melomg.iss`). Supports `--json` (alias `chkver`). |
+| `scripts/publish-all.ps1` | Publishes framework-dependent `.NET 10` (`win-x64`) payloads into `artifacts/publish/{cli,gui}`, verifies SHA-256 byte identity across every shared DLL, stages the unified GUI + CLI bundle into `app/meloberry/` (`Meloberry.exe` + `mby.exe`), and publishes `app/melomg/melomg.exe`. Automatically enables `-p:MinifyWebAssets=true` in `Release`. Supports `-SkipMeloberry` and `-SkipMelomg`. |
+| `scripts/change-version.ps1` | Bumps SemVer in `Directory.Build.props` for `meloberry` or `melomg` (`change-version <meloberry|melomg> <X.Y.Z> [--force]`; alias `chgver`). Halts on SemVer downgrade unless `--force` is passed. |
+| `scripts/test-version.ps1` | Prints both component versions (`meloberry` and `melomg`), validates `Directory.Build.props` SemVer, and verifies `installer-common.inc.iss` SHA-256 parity across both repositories. Supports `--json` (alias `chkver`). |
 | `scripts/release-notes.ps1` | Generates GitHub Release `.md` notes in `release-notes/<component>/v<ver>/` from `release-notes/templates/UNRELEASED.md`, component versions, system requirements, and SHA-256 checksums (`-Target meloberry|melomg`; alias `relnotes`). |
 | `scripts/generate-wizard-images.ps1` | Generates 24-bit BMP wizard sidebar/header graphics for both Inno Setup 6 installers (`icons/wizard-*-meloberry.bmp` and `modules/melomg/scripts/icons/wizard-*-melomg.bmp`). |
 | `scripts/probe-codebase-var.ps1` | Scans C# files in `src/` (or targeted layer/path) and lists types, methods, properties, constants, and fields with line numbers (`--json` supported; aliases `probe-var`, `pvar`). |
@@ -31,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-builds.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 
 # Publish unified Meloberry (GUI + CLI) -> app/meloberry/ and MELOMG -> app/melomg/
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1 -PruneLegacyArtifacts
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-all.ps1
 
 # Build both Inno Setup 6 installers into app/installers/
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installers.ps1
@@ -66,8 +66,8 @@ Requires Inno Setup 6 (`iscc.exe`).
 Key installer guarantees:
 - **Unified GUI + CLI sharing one directory:** `Meloberry.exe` (`WinExe`) and `mby.exe` (`Exe`) share identical core/NuGet DLLs (pinned via `src/Directory.Packages.props` and SHA-256 verified during `publish-all.ps1`) inside `{autopf}\Meloberry`. Both executables can run simultaneously without file lock conflicts.
 - **Non-conflicting nested MELOMG:** `Meloberry-<ver>-Setup.exe` writes `Software\Quartz Technologies\Meloberry` (`InstallDir`) and never deletes `{app}\MELOMG` on upgrade, repair, or uninstall. `Meloberry-MELOMG-<ver>-Setup.exe` queries that registry key (for the matching scope) so it defaults into `{MeloberryInstallDir}\MELOMG` under its own `AppId` and uninstaller, and writes `Software\Quartz Technologies\Melomg` (`InstallDir`) so `ProcessMelomgAdapter` discovers `melomg.exe` even when installed to a custom directory without `PATH`.
-- **Legacy migration:** `Meloberry-<ver>-Setup.exe` detects retired legacy installers (Complete Suite, Standalone GUI, Standalone CLI) and offers one-time silent removal while preserving `%LOCALAPPDATA%\Meloberry` user data.
-- **Prerequisites & maintenance:** Both installers enforce scope consistency (Current User vs All Users, supporting `/ALLUSERS` and `/CURRENTUSER` via CLI), skip license and directory pages on update/repair/downgrade, provide a **Program Maintenance** page (Repair / Uninstall / Exit) when re-running the same version, and detect required runtimes (`.NET 10` x64, plus `WebView2` in Meloberry) with links to Microsoft's official manual download pages and a Re-check button. Silent installs fail fast on missing runtimes unless `/SKIPPREREQS` is passed.
+- **Isolated AppData folders:** Meloberry Studio/CLI stores user data under `%LOCALAPPDATA%\Meloberry\studio` and MELOMG stores user data under `%LOCALAPPDATA%\Meloberry\melomg`. Each uninstaller optionally deletes only its own subfolder and removes the parent directory only if empty.
+- **Prerequisites, scope & Finished-page links:** Shared helpers live in `scripts/common/installer-common.inc.iss` (mirrored in `modules/melomg/scripts/common/installer-common.inc.iss`). Both installers enforce scope consistency (Current User vs All Users), block accidental downgrades unless `/ALLOWDOWNGRADE` is passed, skip license and directory pages on update/repair, detect required runtimes (`.NET 10` x64, plus `WebView2` in Meloberry) with manual download links and a Re-check button, and display clickable GitHub repository links for both Meloberry and MELOMG on the Finished page. Silent installs fail fast on missing runtimes unless `/SKIPPREREQS` is passed.
 
 ---
 

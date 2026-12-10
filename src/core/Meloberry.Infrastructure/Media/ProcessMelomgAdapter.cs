@@ -48,8 +48,9 @@ public sealed class ProcessMelomgAdapter(
         var exe = ResolveExecutablePath();
         if (exe is null)
         {
-            var runtimeDir = Path.Combine(storageOptions.AppDataDirectory, "melomg", "runtime");
-            var pretrainedPath = Path.Combine(storageOptions.AppDataDirectory, "melomg", "models", "doclayout_yolo_docstructbench_imgsz1024.onnx");
+            var melomgAppDataDir = storageOptions.MelomgAppDataDirectory;
+            var runtimeDir = Path.Combine(melomgAppDataDir, "runtime");
+            var pretrainedPath = Path.Combine(melomgAppDataDir, "models", "doclayout_yolo_docstructbench_imgsz1024.onnx");
             return new PdfRuntimeStatusDto(
                 IsInstalled: false,
                 InstalledProvider: "none",
@@ -64,7 +65,7 @@ public sealed class ProcessMelomgAdapter(
                 DiagnosticMessage: "Standalone melomg.exe not found beside Meloberry.exe, in MELOMG folder, via Windows registry, or on PATH. Install Meloberry MELOMG or set MELOMG_EXE.");
         }
 
-        var cacheKey = $"{exe}|{storageOptions.AppDataDirectory}";
+        var cacheKey = $"{exe}|{storageOptions.MelomgAppDataDirectory}";
         Task<Result<PdfRuntimeStatusDto>>? sharedTask;
         lock (RuntimeCacheLock)
         {
@@ -801,7 +802,7 @@ public sealed class ProcessMelomgAdapter(
             psi.ArgumentList.Add(arg);
         psi.ArgumentList.Add("--json");
 
-        var appDataDir = Path.Combine(storageOptions.AppDataDirectory, "melomg");
+        var appDataDir = storageOptions.MelomgAppDataDirectory;
         psi.ArgumentList.Add("--app-data");
         psi.ArgumentList.Add(appDataDir);
 
