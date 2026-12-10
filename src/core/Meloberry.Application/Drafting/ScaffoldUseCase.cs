@@ -229,7 +229,7 @@ public sealed class GenerateScaffoldHandler(
                     return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires 'workflowPreset'.", ErrorType.Validation);
 
                 var wf = preset.WorkflowPreset;
-                var wfComps = NormalizeComponents(wf.TitleOrName(preset.Name), wf.Components, wf.Selections);
+                var wfComps = wf.Components ?? [];
                 return new NormalizedBlueprint(wf.Container, string.IsNullOrWhiteSpace(wf.Name) ? preset.Name : wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? preset.Description : wf.Description, wfComps, cliAllowPlaceholders);
             }
 
@@ -238,7 +238,7 @@ public sealed class GenerateScaffoldHandler(
                 return new Error("Scaffold.InvalidBlueprint", "Invalid PromptDraft blueprint JSON.", ErrorType.Validation);
 
             var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
-            var comps = NormalizeComponents(title, draft.Components, draft.Selections);
+            var comps = draft.Components ?? [];
             return new NormalizedBlueprint(
                 draft.Container,
                 title,
@@ -251,14 +251,6 @@ public sealed class GenerateScaffoldHandler(
             return new Error("Json.ParseError", $"Invalid scaffold blueprint JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
         }
     }
-
-    private static IReadOnlyList<BlueprintComponent> NormalizeComponents(
-        string fallbackTitle,
-        IReadOnlyList<BlueprintComponent>? components,
-        IReadOnlyList<BlueprintSelection>? selections) =>
-        components is { Count: > 0 }
-            ? components
-            : BlueprintComponentHelpers.BuildFromLegacySelections(fallbackTitle, selections);
 
     private static async Task MaterializeAssetsIntoDirectoryAsync(
         string destDir,

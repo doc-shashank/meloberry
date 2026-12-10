@@ -126,7 +126,7 @@ public static class AgentsMdRenderer
     {
         return (authoringFormat ?? string.Empty).Trim().ToLowerInvariant() switch
         {
-            "singlemarkdown" or "single" => "singleMarkdown",
+            "singlemarkdown" => "singleMarkdown",
             "json" => "json",
             _ => "markdownDirectory"
         };

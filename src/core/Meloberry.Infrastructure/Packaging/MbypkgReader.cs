@@ -466,7 +466,10 @@ internal static class MbypkgReader
             var qRefRes = ValidateAndRegisterRef(q.RefKey, usedRefs);
             if (!qRefRes.IsSuccess) return qRefRes.Error!;
 
-            if (string.Equals(q.QuestionType, "Mcq", StringComparison.OrdinalIgnoreCase))
+            if (!Quiz.TryParseQuestionType(q.QuestionType, out var parsedQType))
+                return new Error("Package.InvalidWorkspace", $"Unsupported question type '{q.QuestionType}'.", ErrorType.Validation);
+
+            if (parsedQType == QuestionType.Mcq)
             {
                 var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
@@ -487,7 +490,7 @@ internal static class MbypkgReader
                     q.MaxOptions is >= 2 and <= 26 ? q.MaxOptions : McqQuestion.DefaultMaxOptions, q.IsMultiCorrect, opts, ovRes.Value,
                     q.PromptImagePath, q.Explanation, qRefRes.Value));
             }
-            else if (string.Equals(q.QuestionType, "Flashcard", StringComparison.OrdinalIgnoreCase))
+            else if (parsedQType == QuestionType.Flashcard)
             {
                 var ovRes = ValidateOverrides(["flashcard"], q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
@@ -499,9 +502,7 @@ internal static class MbypkgReader
 
                 questions.Add(FlashcardQuestion.Rehydrate(q.Id, dto.Id, q.Index, frontRes.Value, backRes.Value, ovRes.Value, qRefRes.Value));
             }
-            else if (Quiz.TryParseQuestionType(q.QuestionType, out var parsedQType) &&
-                     parsedQType is not (QuestionType.Mcq or QuestionType.Flashcard) &&
-                     DomainContentSpecRegistry.TryGetByQuestionType(parsedQType, out _))
+            else if (DomainContentSpecRegistry.TryGetByQuestionType(parsedQType, out _))
             {
                 var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;

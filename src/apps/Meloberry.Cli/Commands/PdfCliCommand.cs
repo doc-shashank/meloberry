@@ -10,7 +10,7 @@ public sealed class PdfCliCommand : CliCommand
     private const string UsageText = "pdf <status|install|index|extract|masks|text> [args...] [--workspace dir] [--json]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "skip-model", "include-caption", "include-captions", "obfuscate-labels", "emit-relabel-yaml", "emit-boxes-yaml", "no-signal"
+        "skip-model", "include-caption", "include-captions", "obfuscate-labels", "emit-boxes-yaml", "no-signal"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -37,7 +37,7 @@ public sealed class PdfCliCommand : CliCommand
                 "--skip-model            Skip pretrained YOLO model download during 'pdf install'.",
                 "--include-caption       Expand image crop to bake caption text visually into the PNG (omit to keep caption as metadata only).",
                 "--obfuscate-labels      Obfuscate detected text labels on extracted figures.",
-                "--emit-boxes-yaml       Emit ready-to-paste normalized [0..1] 'boxes:' YAML (use --for relabel|diagram-explore; alias: --emit-relabel-yaml).",
+                "--emit-boxes-yaml       Emit ready-to-paste normalized [0..1] 'boxes:' YAML (use --for relabel|diagram-explore).",
                 "--for <spec>            Target format for --emit-boxes-yaml: 'relabel' (default) or 'diagram-explore' (includes 'note:' stubs).",
                 "--no-signal             Suppress .meloberry/events.jsonl assets_updated emission."
             ],
@@ -278,7 +278,7 @@ public sealed class PdfCliCommand : CliCommand
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            bool emitBoxesYaml = context.HasFlag("emit-relabel-yaml") || context.HasFlag("emit-boxes-yaml");
+            bool emitBoxesYaml = context.HasFlag("emit-boxes-yaml");
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
             bool detectLabelsOnly = emitBoxesYaml && !obfuscateLabels;
 
@@ -424,7 +424,7 @@ public sealed class PdfCliCommand : CliCommand
 
             var pages = context.GetOptionValue("pages");
             var format = (context.GetOptionValue("format") ?? (context.GlobalOptions.Json ? "json" : "markdown")).Trim().ToLowerInvariant();
-            bool includeCaptions = context.HasFlag("include-captions") || context.HasFlag("include-caption");
+            bool includeCaptions = context.HasFlag("include-captions");
 
             var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, format, includeCaptions, context.CancellationToken);
             if (!res.IsSuccess)

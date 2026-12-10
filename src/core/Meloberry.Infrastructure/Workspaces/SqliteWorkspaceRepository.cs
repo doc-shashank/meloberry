@@ -13,8 +13,6 @@ public sealed class SqliteWorkspaceRepository(
     IWorkingDirectoryProvider workingDirectoryProvider,
     ChainTransactionManager? transactionManager = null) : IWorkspaceRepository
 {
-    private const int CurrentWorkspaceSchemaVersion = 2;
-
     private sealed record RegistryEntry(
         string WorkspaceId,
         string Kind,
@@ -680,17 +678,8 @@ public sealed class SqliteWorkspaceRepository(
         }
     }
 
-    private static async Task<int> ReadUserVersionAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "PRAGMA user_version;";
-        var raw = await cmd.ExecuteScalarAsync(ct);
-        return raw is null or DBNull ? 0 : Convert.ToInt32(raw);
-    }
-
     private static async Task EnsureWorkspaceSchemaAsync(SqliteConnection conn, CancellationToken ct)
     {
-        int userVersion = await ReadUserVersionAsync(conn, ct);
         await ExecAsync(conn, null, """
             CREATE TABLE IF NOT EXISTS WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
             CREATE TABLE IF NOT EXISTS Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
@@ -698,18 +687,7 @@ public sealed class SqliteWorkspaceRepository(
             CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, PromptText TEXT NULL, MaxOptions INTEGER NOT NULL, IsMultiCorrect INTEGER NOT NULL, FrontText TEXT NULL, FrontImagePath TEXT NULL, FrontPosition TEXT NULL, BackText TEXT NULL, BackImagePath TEXT NULL, BackPosition TEXT NULL, LayoutOverridesJson TEXT NULL, PromptImagePath TEXT NULL, Explanation TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NULL);
             CREATE TABLE IF NOT EXISTS McqOptions (QuestionId TEXT NOT NULL, OptionIndex INTEGER NOT NULL, OptionText TEXT NULL, ImagePath TEXT NULL, IsCorrect INTEGER NOT NULL, PRIMARY KEY (QuestionId, OptionIndex));
             """, ct);
-        if (userVersion < CurrentWorkspaceSchemaVersion)
-        {
-            await EnsureTableColumnsAsync(conn, ct, "WorkspaceMeta", "Name", "Description");
-            await EnsureTableColumnsAsync(conn, ct, "Components", "Title", "RefKey", "LinksJson");
-            await EnsureTableColumnsAsync(conn, ct, "ArticleBlocks", "RefKey", "Caption", "Alt", "CalloutTone", "CalloutTitle", "PayloadJson");
-            await EnsureTableColumnsAsync(conn, ct, "Questions", "PromptImagePath", "Explanation", "RefKey", "PayloadJson");
-            await ExecAsync(conn, null, $"PRAGMA user_version = {CurrentWorkspaceSchemaVersion};", ct);
-        }
     }
-
-    private static Task EnsureTableColumnsAsync(SqliteConnection conn, CancellationToken ct, string tableName, params string[] columns) =>
-        SqliteSchemaHelper.EnsureColumnsAsync(conn, ct, tableName, columns.Select(c => (c, "TEXT NULL")).ToArray());
 
     private static SqliteCommand PrepareInsertComponentCommand(SqliteConnection conn, SqliteTransaction tx)
     {
@@ -878,15 +856,6 @@ public sealed class SqliteWorkspaceRepository(
     {
         if (!File.Exists(dbPath)) return null;
         await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
-        int userVersion = await ReadUserVersionAsync(conn, ct);
-        if (userVersion < CurrentWorkspaceSchemaVersion)
-        {
-            await EnsureTableColumnsAsync(conn, ct, "WorkspaceMeta", "Name", "Description");
-            await EnsureTableColumnsAsync(conn, ct, "Components", "Title", "RefKey", "LinksJson");
-            await EnsureTableColumnsAsync(conn, ct, "ArticleBlocks", "RefKey", "Caption", "Alt", "CalloutTone", "CalloutTitle", "PayloadJson");
-            await EnsureTableColumnsAsync(conn, ct, "Questions", "PromptImagePath", "Explanation", "RefKey", "PayloadJson");
-            try { await ExecAsync(conn, null, $"PRAGMA user_version = {CurrentWorkspaceSchemaVersion};", ct); } catch { }
-        }
 
         string sessionId; string? activeId, name, desc;
         await using (var metaCmd = conn.CreateCommand())
@@ -938,13 +907,6 @@ public sealed class SqliteWorkspaceRepository(
     {
         if (!File.Exists(dbPath)) return null;
         await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
-        int userVersion = await ReadUserVersionAsync(conn, ct);
-        if (userVersion < CurrentWorkspaceSchemaVersion)
-        {
-            await EnsureTableColumnsAsync(conn, ct, "WorkspaceMeta", "Name", "Description");
-            await EnsureTableColumnsAsync(conn, ct, "Questions", "PromptImagePath", "Explanation", "RefKey", "PayloadJson");
-            try { await ExecAsync(conn, null, $"PRAGMA user_version = {CurrentWorkspaceSchemaVersion};", ct); } catch { }
-        }
 
         string quizId; QuizType quizType; string? name, desc;
         await using (var metaCmd = conn.CreateCommand())

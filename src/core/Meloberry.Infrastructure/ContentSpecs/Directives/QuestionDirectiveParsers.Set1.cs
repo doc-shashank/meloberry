@@ -16,7 +16,6 @@ internal sealed class FillBlankDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "fill-blank";
-    public override IReadOnlyList<string> Aliases => ["fill-blank", "fillblank"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override string PositionalArgHint => " Use ':::fill-blank{fuzzy=true caseSensitive=false}'.";
     protected override HashSet<string> AllowedAttrs => Attrs;
@@ -78,7 +77,6 @@ internal sealed class AssertionReasonDirectiveParser : StandardMarkdownDirective
     };
 
     public override string CanonicalName => "assertion-reason";
-    public override IReadOnlyList<string> Aliases => ["assertion-reason", "assertionreason"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override string PositionalArgHint => " Use ':::assertion-reason{answer=\"both-explain\" scheme=\"4opt\"}'.";
     protected override HashSet<string> AllowedAttrs => Attrs;
@@ -184,7 +182,6 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "spot-error";
-    public override IReadOnlyList<string> Aliases => ["spot-error", "spoterror"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override string PositionalArgHint => " Use ':::spot-error{requireFix=false allowNoError=true}'.";
     protected override HashSet<string> AllowedAttrs => Attrs;
@@ -266,7 +263,6 @@ internal sealed class ClassifyDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "classify";
-    public override IReadOnlyList<string> Aliases => ["classify", "bucket-sort"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override HashSet<string> AllowedAttrs => Attrs;
     protected override HashSet<string> AllowedSubSections => AllowedExplanationLayoutSubSections;
@@ -314,7 +310,6 @@ internal sealed class MatchDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "match";
-    public override IReadOnlyList<string> Aliases => ["match", "match-following"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override HashSet<string> AllowedAttrs => Attrs;
     protected override HashSet<string> AllowedSubSections => AllowedExplanationLayoutSubSections;
@@ -362,7 +357,6 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
     };
 
     public override string CanonicalName => "numeric";
-    public override IReadOnlyList<string> Aliases => ["numeric", "numeric-tolerance"];
     public override MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
     protected override HashSet<string> AllowedAttrs => Attrs;
     protected override HashSet<string> AllowedSubSections => AllowedExplanationLayoutSubSections;

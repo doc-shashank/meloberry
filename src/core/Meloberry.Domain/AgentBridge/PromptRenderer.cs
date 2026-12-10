@@ -164,7 +164,7 @@ public static partial class PromptRenderer
             var runtimeNote = melomgRuntimeReady
                 ? string.Empty
                 : $" *(Run `{cmd} pdf install` first if the ONNX runtime/model has not been downloaded yet.)*";
-            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json` (add `--obfuscate-labels --emit-relabel-yaml` for `relabel`; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
+            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json` (add `--obfuscate-labels --emit-boxes-yaml` for `relabel`; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
             sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
             sb.AppendLine($"4. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.yaml --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.yaml --workspace . --json`.");
         }

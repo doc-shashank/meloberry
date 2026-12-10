@@ -181,7 +181,6 @@ public static class BuiltInPresetsCatalog
             Name: name,
             Description: description,
             Container: BlueprintContainerKind.Session,
-            Selections: null,
             Components: components,
             IsBuiltIn: true);
     }

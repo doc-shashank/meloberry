@@ -385,7 +385,7 @@ public sealed class ReorganizationTests : IDisposable
             "fill-blank", null, "{{Mitral}} valve separates LA and LV.", null, null, null, out _);
         Assert.StartsWith(":::fill-blank", wrapped, StringComparison.Ordinal);
 
-        // 5. Plan 2 Domain regressions: currency math spans, :: colon skip, ! match pairs, backtick fence, legacy selections
+        // 5. Plan 2 Domain regressions: currency math spans, :: colon skip, ! match pairs, backtick fence
         var pipeCells = Meloberry.Domain.ContentSpecs.Payloads.Phase1PayloadRules.SplitPipeRow("| Item | Cost $50 | Discount <$100 |");
         Assert.Equal(3, pipeCells.Count);
 
@@ -400,16 +400,5 @@ public sealed class ReorganizationTests : IDisposable
 
         Assert.False(Meloberry.Domain.Kernel.MarkdownFenceHelper.TryOpenCodeFence("```inline code```", out _));
         Assert.True(Meloberry.Domain.Kernel.MarkdownFenceHelper.TryOpenCodeFence("```csharp", out _));
-
-        var legacyComps = Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentHelpers.BuildFromLegacySelections(
-            Meloberry.Domain.Drafting.Scaffolding.BlueprintContainerKind.Session,
-            "Module",
-            [
-                new Meloberry.Domain.Drafting.Scaffolding.BlueprintSelection("text", true, 1),
-                new Meloberry.Domain.Drafting.Scaffolding.BlueprintSelection("mcq", true, 2)
-            ]);
-        Assert.Equal(2, legacyComps.Count);
-        Assert.Equal(Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentKind.Article, legacyComps[0].Kind);
-        Assert.Equal(Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentKind.Quiz, legacyComps[1].Kind);
     }
 }

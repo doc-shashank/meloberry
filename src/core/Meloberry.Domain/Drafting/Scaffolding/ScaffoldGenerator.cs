@@ -140,8 +140,8 @@ public static class ScaffoldGenerator
         foreach (var comp in active)
         {
             builtComponents.Add(comp.Kind == BlueprintComponentKind.Article
-                ? BuildArticleObject(comp, null, mdFiles, allowPlaceholders, preParsedJsonSpecs, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings)
-                : BuildQuizObject(comp, null, null, isStandalone: false, mdFiles, allowPlaceholders, preParsedJsonSpecs, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings));
+                ? BuildArticleObject(comp, mdFiles, allowPlaceholders, preParsedJsonSpecs, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings)
+                : BuildQuizObject(comp, mdFiles, allowPlaceholders, preParsedJsonSpecs, ref requiresImage, missingSpecs, placeholdersUsed, referencedAssets, warnings));
         }
 
         object rootPayload = new Dictionary<string, object?>
@@ -426,7 +426,6 @@ public static class ScaffoldGenerator
 
     private static Dictionary<string, object?> BuildArticleObject(
         BlueprintComponent comp,
-        string? standaloneTitle,
         IReadOnlyDictionary<string, string> loadedMarkdownFiles,
         bool allowPlaceholders,
         IReadOnlyDictionary<string, JsonNode>? preParsedJsonSpecs,
@@ -631,7 +630,7 @@ public static class ScaffoldGenerator
         var article = new Dictionary<string, object?>
         {
             ["kind"] = "article",
-            ["title"] = standaloneTitle ?? (string.IsNullOrWhiteSpace(comp.Title) ? "Study Article" : comp.Title),
+            ["title"] = string.IsNullOrWhiteSpace(comp.Title) ? "Study Article" : comp.Title,
             ["blocks"] = blocks
         };
         if (links.Count > 0) article["links"] = links;
@@ -640,9 +639,6 @@ public static class ScaffoldGenerator
 
     private static Dictionary<string, object?> BuildQuizObject(
         BlueprintComponent comp,
-        string? standaloneName,
-        string? standaloneDescription,
-        bool isStandalone,
         IReadOnlyDictionary<string, string> loadedMarkdownFiles,
         bool allowPlaceholders,
         IReadOnlyDictionary<string, JsonNode>? preParsedJsonSpecs,
@@ -940,17 +936,9 @@ public static class ScaffoldGenerator
         {
             ["kind"] = "quiz",
             ["quizType"] = "mixed",
+            ["title"] = string.IsNullOrWhiteSpace(comp.Title) ? "Practice Quiz" : comp.Title,
             ["questions"] = questions
         };
-        if (isStandalone)
-        {
-            quiz["name"] = standaloneName ?? (string.IsNullOrWhiteSpace(comp.Title) ? "Draft Quiz" : comp.Title);
-            if (!string.IsNullOrWhiteSpace(standaloneDescription)) quiz["description"] = standaloneDescription;
-        }
-        else
-        {
-            quiz["title"] = string.IsNullOrWhiteSpace(comp.Title) ? "Practice Quiz" : comp.Title;
-        }
         return quiz;
     }
 

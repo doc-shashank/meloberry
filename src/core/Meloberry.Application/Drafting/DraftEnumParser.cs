@@ -81,13 +81,13 @@ public static class DraftEnumParser
             case "none":
                 value = BlueprintContentMode.None;
                 return true;
-            case "rawtext" or "raw":
+            case "rawtext":
                 value = BlueprintContentMode.RawText;
                 return true;
-            case "markdownfile" or "markdown" or "md" or "file":
+            case "markdownfile":
                 value = BlueprintContentMode.MarkdownFile;
                 return true;
-            case "imagefile" or "image" or "img":
+            case "imagefile":
                 value = BlueprintContentMode.ImageFile;
                 return true;
             default:
@@ -116,10 +116,10 @@ public static class DraftEnumParser
 
         switch (NormalizeToken(raw))
         {
-            case "markdowndirectory" or "md" or "dir":
+            case "markdowndirectory":
                 value = DraftAuthoringFormat.MarkdownDirectory;
                 return true;
-            case "singlemarkdown" or "single":
+            case "singlemarkdown":
                 value = DraftAuthoringFormat.SingleMarkdown;
                 return true;
             case "json":
@@ -154,10 +154,10 @@ public static class DraftEnumParser
             case "direct":
                 value = DraftWorkflowMode.Direct;
                 return true;
-            case "live" or "liveagent":
+            case "liveagent":
                 value = DraftWorkflowMode.LiveAgent;
                 return true;
-            case "classic" or "classicprompt" or "prompt":
+            case "classicprompt":
                 value = DraftWorkflowMode.ClassicPrompt;
                 return true;
             default:
@@ -186,13 +186,13 @@ public static class DraftEnumParser
 
         switch (NormalizeToken(raw))
         {
-            case "webapp" or "web":
+            case "webapp":
                 value = DraftExportTarget.WebApp;
                 return true;
-            case "mbypkg" or "pkg" or "package":
+            case "mbypkg":
                 value = DraftExportTarget.Mbypkg;
                 return true;
-            case "both" or "all":
+            case "both":
                 value = DraftExportTarget.Both;
                 return true;
             default:

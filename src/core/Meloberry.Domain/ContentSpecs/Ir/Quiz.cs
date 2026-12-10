@@ -75,7 +75,7 @@ public sealed class Quiz
         {
             "mcq" => (true, QuizType.Mcq),
             "flashcard" => (true, QuizType.Flashcard),
-            "mixed" or "quiz" => (true, QuizType.Mixed),
+            "mixed" => (true, QuizType.Mixed),
             _ => (false, default(QuizType))
         };
         return ok;
@@ -87,16 +87,16 @@ public sealed class Quiz
         {
             "mcq" => (true, QuestionType.Mcq),
             "flashcard" => (true, QuestionType.Flashcard),
-            "fill-blank" or "fillblank" => (true, QuestionType.FillBlank),
-            "assertion-reason" or "assertionreason" => (true, QuestionType.AssertionReason),
-            "spot-error" or "spoterror" => (true, QuestionType.SpotError),
-            "diff" or "differentiation" => (true, QuestionType.Differentiation),
+            "fill-blank" => (true, QuestionType.FillBlank),
+            "assertion-reason" => (true, QuestionType.AssertionReason),
+            "spot-error" => (true, QuestionType.SpotError),
+            "diff" => (true, QuestionType.Differentiation),
             "mechanism" => (true, QuestionType.Mechanism),
-            "relabel" or "relabel-image" or "relabelimage" => (true, QuestionType.RelabelImage),
-            "case" or "case-group" or "casegroup" => (true, QuestionType.CaseGroup),
-            "classify" or "bucket-sort" => (true, QuestionType.Classify),
-            "match" or "match-following" => (true, QuestionType.Match),
-            "numeric" or "numeric-tolerance" => (true, QuestionType.Numeric),
+            "relabel" => (true, QuestionType.RelabelImage),
+            "case" => (true, QuestionType.CaseGroup),
+            "classify" => (true, QuestionType.Classify),
+            "match" => (true, QuestionType.Match),
+            "numeric" => (true, QuestionType.Numeric),
             _ => (false, default(QuestionType))
         };
         return ok;

@@ -11,7 +11,7 @@ public sealed class PrimeCliCommand : CliCommand
 {
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "plain-text", "wrapper-shim"
+        "plain-text"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -38,7 +38,6 @@ public sealed class PrimeCliCommand : CliCommand
                 "--cli-prefix <cmd>        CLI command prefix embedded in AGENTS.md/prompt (default: 'mby').",
                 "--authoring-format <fmt>  'markdownDirectory' (default), 'singleMarkdown', or 'json'.",
                 "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
-                "--wrapper-shim            Legacy flag (retained for compatibility) on --format prompt.",
                 "--plain-text              Output plain text (stripped Markdown) in text mode and -o output for --format prompt.",
                 "-o, --out <file>          Optional output file path for generated AGENTS.md or prompt."
             ],

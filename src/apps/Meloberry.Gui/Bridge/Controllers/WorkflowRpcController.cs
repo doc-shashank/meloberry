@@ -36,11 +36,6 @@ public sealed class WorkflowRpcController(
                 if (!containerRes.IsSuccess) return containerRes.Error!;
 
                 bool agenticMode = RpcParams.GetBool(parameters, "agenticMode", defaultValue: true);
-                if (RpcParams.TryGetProperty(parameters, "writeAgentsMd", out _) &&
-                    !RpcParams.GetBool(parameters, "writeAgentsMd", defaultValue: true))
-                {
-                    agenticMode = false;
-                }
 
                 if (agenticMode && string.IsNullOrWhiteSpace(agentBridgeWriter?.ResolveCliExecutablePath()))
                 {
@@ -130,8 +125,7 @@ public sealed class WorkflowRpcController(
 
             case "viewer.open":
             {
-                var targetPath = RpcParams.GetString(parameters, "targetPath")
-                    ?? RpcParams.GetString(parameters, "path");
+                var targetPath = RpcParams.GetString(parameters, "targetPath");
                 if (string.IsNullOrWhiteSpace(targetPath)) return RpcParams.MissingParam("targetPath");
 
                 var res = await openViewerTargetHandler.HandleAsync(

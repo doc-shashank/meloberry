@@ -767,7 +767,7 @@ public sealed class WorkspaceApplyHandler(
                 if (!res.IsSuccess) return res.Error!;
                 created = res.Value;
             }
-            else if (bKind is "diagram-explore" or "diagramexplore")
+            else if (bKind == "diagram-explore")
             {
                 if (!string.IsNullOrWhiteSpace(b.Text) || !string.IsNullOrWhiteSpace(b.Tone))
                     return new Error("Json.InvalidFieldForType", "Article diagram-explore block cannot specify 'text' or 'tone'.", ErrorType.Validation);

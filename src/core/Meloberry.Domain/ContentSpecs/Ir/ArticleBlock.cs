@@ -59,8 +59,7 @@ public sealed class ArticleBlock : IIndexedEntity
             case "image": kind = ArticleBlockKind.Image; return true;
             case "callout": kind = ArticleBlockKind.Callout; return true;
             case "table": kind = ArticleBlockKind.Table; return true;
-            case "diagram-explore":
-            case "diagramexplore": kind = ArticleBlockKind.DiagramExplore; return true;
+            case "diagram-explore": kind = ArticleBlockKind.DiagramExplore; return true;
             case "reveal": kind = ArticleBlockKind.Reveal; return true;
             default: kind = ArticleBlockKind.Text; return false;
         }

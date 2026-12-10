@@ -60,8 +60,7 @@ public sealed record WorkspaceDraftSnapshot(
     IReadOnlyList<BlueprintComponent>? Components = null,
     bool UseMelomgForPdfs = false,
     bool AllowPlaceholdersOnFinalize = false,
-    bool AgentsMdExists = false,
-    IReadOnlyList<BlueprintSelection>? Selections = null);
+    bool AgentsMdExists = false);
 
 public sealed record DraftMutationOutcome(
     string Op,

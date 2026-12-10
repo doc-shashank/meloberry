@@ -1,40 +1,9 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 
 namespace Meloberry.Domain.Drafting.Scaffolding;
 
-[JsonConverter(typeof(BlueprintContainerKindJsonConverter))]
 public enum BlueprintContainerKind { Session }
-
-public sealed class BlueprintContainerKindJsonConverter : JsonConverter<BlueprintContainerKind>
-{
-    public override BlueprintContainerKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        if (reader.TokenType == JsonTokenType.String)
-        {
-            var raw = (reader.GetString() ?? string.Empty).Trim().ToLowerInvariant();
-            return raw switch
-            {
-                "session"
-                    or "article" or "standalonearticle" or "standalone-article" or "standalone_article"
-                    or "quiz" or "standalonequiz" or "standalone-quiz" or "standalone_quiz"
-                    => BlueprintContainerKind.Session,
-                _ => throw new JsonException($"Invalid BlueprintContainerKind value '{raw}'.")
-            };
-        }
-
-        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int num) && num is 0 or 1 or 2)
-            return BlueprintContainerKind.Session;
-
-        throw new JsonException($"Unexpected token '{reader.TokenType}' when parsing BlueprintContainerKind.");
-    }
-
-    public override void Write(Utf8JsonWriter writer, BlueprintContainerKind value, JsonSerializerOptions options) =>
-        writer.WriteStringValue("session");
-}
-
 public enum BlueprintComponentKind { Article, Quiz }
 
 public enum BlueprintContentMode { None, RawText, MarkdownFile, ImageFile }
@@ -73,7 +42,6 @@ public sealed record PromptDraftBlueprint(
     BlueprintContainerKind Container,
     string? Title,
     string? Description = null,
-    IReadOnlyList<BlueprintSelection>? Selections = null,
     IReadOnlyList<BlueprintComponent>? Components = null,
     bool AllowPlaceholdersOnFinalize = false);
 
@@ -106,28 +74,4 @@ public static class BlueprintComponentHelpers
     public static IReadOnlyList<BlueprintComponent> ResolveActiveComponents(
         IReadOnlyList<BlueprintComponent>? components) =>
         (components ?? []).ToList();
-
-    public static IReadOnlyList<BlueprintComponent> BuildFromLegacySelections(
-        string fallbackTitle,
-        IReadOnlyList<BlueprintSelection>? selections)
-    {
-        if (selections is not { Count: > 0 })
-            return [];
-
-        var articleSelections = selections.Where(s => !ContentSpecs.ContentTopicCatalog.IsQuizTopic(s.Topic)).ToList();
-        var quizSelections = selections.Where(s => ContentSpecs.ContentTopicCatalog.IsQuizTopic(s.Topic)).ToList();
-
-        var result = new List<BlueprintComponent>(2);
-        if (articleSelections.Count > 0)
-            result.Add(new BlueprintComponent("a1", BlueprintComponentKind.Article, fallbackTitle, articleSelections));
-        if (quizSelections.Count > 0)
-            result.Add(new BlueprintComponent("q1", BlueprintComponentKind.Quiz, articleSelections.Count > 0 ? $"{fallbackTitle} Quiz" : fallbackTitle, quizSelections));
-        return result;
-    }
-
-    public static IReadOnlyList<BlueprintComponent> BuildFromLegacySelections(
-        BlueprintContainerKind _,
-        string fallbackTitle,
-        IReadOnlyList<BlueprintSelection>? selections) =>
-        BuildFromLegacySelections(fallbackTitle, selections);
 }

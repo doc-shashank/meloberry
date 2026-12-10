@@ -278,7 +278,7 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
         Dictionary<string, string> SubSections);
 
     public string CanonicalName => "case";
-    public IReadOnlyList<string> Aliases => ["case", "case-group", "casegroup"];
+    public IReadOnlyList<string> Aliases => ["case"];
     public MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
 
     public Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext ctx)

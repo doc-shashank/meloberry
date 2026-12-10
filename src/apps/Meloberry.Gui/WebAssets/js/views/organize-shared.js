@@ -2068,7 +2068,6 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
       mode: "liveAgent",
       cliPrefix: "mby",
       workspacePath: workspacePath || undefined,
-      wrapperShim: false,
       plainText: false
     });
     if (reqId !== activeAgentPromptReqId || modal.classList.contains("hidden")) return;

@@ -84,9 +84,7 @@ public sealed class WorkspaceDraft
 
         var title = string.IsNullOrWhiteSpace(snapshot.Title) ? "Study Module" : snapshot.Title.Trim();
         var description = string.IsNullOrWhiteSpace(snapshot.Description) ? null : snapshot.Description.Trim();
-        var rawComponents = snapshot.Components is { Count: > 0 }
-            ? snapshot.Components
-            : BlueprintComponentHelpers.BuildFromLegacySelections(title, snapshot.Selections);
+        var rawComponents = snapshot.Components ?? [];
 
         var normalizedComponents = rawComponents
             .Select((c, idx) => NormalizeComponent(c, idx + 1))
