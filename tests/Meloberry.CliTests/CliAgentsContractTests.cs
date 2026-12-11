@@ -148,8 +148,6 @@ public sealed partial class CliAgentsContractTests : IDisposable
             ExecutableName: "mby",
             Version: "0.4.0",
             WorkspacePath: ".",
-            AuthoringFormat: "markdownDirectory",
-            SelectedSchemas: [],
             ExtraSections: [liveSection, pkgSection]));
         docs.Add(("AgentsMdRenderer+ActivateWorkspace", agentsMd));
 
@@ -172,7 +170,7 @@ public sealed partial class CliAgentsContractTests : IDisposable
             MissingSpecs: 1,
             Components: []);
 
-        foreach (var mode in new[] { DraftWorkflowMode.Direct, DraftWorkflowMode.LiveAgent, DraftWorkflowMode.ClassicPrompt })
+        foreach (var mode in new[] { DraftWorkflowMode.Direct, DraftWorkflowMode.LiveAgent })
         {
             var rendered = PromptRenderer.Render(new PromptRenderInput(
                 Draft: draftSnapshot,

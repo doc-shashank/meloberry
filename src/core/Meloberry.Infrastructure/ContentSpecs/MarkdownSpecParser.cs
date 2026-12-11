@@ -528,7 +528,7 @@ internal static partial class MarkdownSpecParser
                 {
                     return new Error(
                         "Markdown.UnknownFence",
-                        $"Unsupported fenced directive ':::{dirName}' at line {openLine} of '{sourceLabel}'. Supported fences: ':::callout', ':::pearl', ':::clinical', ':::warning', ':::table', ':::diagram-explore', ':::reveal', ':::link', ':::mcq', ':::flashcard', ':::fill-blank', ':::assertion-reason', ':::spot-error', ':::diff', ':::mechanism', ':::relabel', ':::case', ':::classify', ':::match', ':::numeric'.",
+                        $"Unsupported fenced directive ':::{dirName}' at line {openLine} of '{sourceLabel}'. Supported fences: ':::callout', ':::table', ':::diagram-explore', ':::reveal', ':::link', ':::mcq', ':::flashcard', ':::fill-blank', ':::assertion-reason', ':::spot-error', ':::diff', ':::mechanism', ':::relabel', ':::case', ':::classify', ':::match', ':::numeric'.",
                         ErrorType.Validation,
                         Path: $"markdown:{openLine}",
                         Hint: "Use ':::callout', ':::table', ':::diagram-explore', ':::reveal', ':::link', ':::mcq', ':::flashcard', ':::fill-blank', ':::assertion-reason', ':::spot-error', ':::diff', ':::mechanism', ':::relabel', ':::case', ':::classify', ':::match', or ':::numeric'.");

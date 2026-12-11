@@ -1,7 +1,5 @@
-using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs;
 
@@ -47,31 +45,11 @@ public interface IContentSpecModule
     Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct) =>
         Task.CompletedTask;
 
-    JsonObject ProjectBlockSpec(ArticleBlock block) =>
-        throw new NotSupportedException($"Spec '{Topic}' does not support article block projection.");
-
-    void ProjectQuestionSpec(Question question, JsonObject target, Func<Question, bool, JsonObject> projectNestedQuestion) =>
-        throw new NotSupportedException($"Spec '{Topic}' does not support question projection.");
-
     string ProjectBlockMarkdown(ArticleBlock block) =>
         throw new NotSupportedException($"Spec '{Topic}' does not support article block Markdown projection.");
 
     string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion) =>
         throw new NotSupportedException($"Spec '{Topic}' does not support question Markdown projection.");
-
-    IReadOnlySet<string> AllowedPatchFields => SpecPatchHelpers.EmptyFields;
-
-    bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
-    {
-        parsedValue = null;
-        return false;
-    }
-
-    Task<Result> PatchBlockAsync(ArticleBlock block, JsonObject patch, SpecPatchContext context, CancellationToken ct) =>
-        Task.FromResult<Result>(new Error("Patch.UnsupportedTarget", $"Unsupported article block kind '{Topic}'.", ErrorType.Validation));
-
-    Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct) =>
-        Task.FromResult<Result>(new Error("Patch.UnsupportedTarget", $"Unsupported question type '{Topic}'.", ErrorType.Validation));
 }
 
 public interface IContentSpecRegistry

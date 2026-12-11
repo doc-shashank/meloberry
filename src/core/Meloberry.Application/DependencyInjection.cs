@@ -51,14 +51,9 @@ public static class DependencyInjection
         services.AddScoped<EntityAddressResolver>();
         services.AddScoped<WorkspaceMediaAdapter>();
         services.AddScoped<IWorkspaceDirectoryResolver>(sp => sp.GetRequiredService<WorkspaceMediaAdapter>());
-        services.AddScoped<IWorkspaceAssetReferenceQuery>(sp => sp.GetRequiredService<WorkspaceMediaAdapter>());
         services.AddScoped<IWorkspaceEntityLintResolver, WorkspaceEntityLintResolver>();
-        services.AddScoped<DeleteEntityHandler>();
-        services.AddScoped<CloneEntityHandler>();
         services.AddScoped<ListWorkspacesHandler>();
         services.AddScoped<WorkspaceApplyHandler>();
-        services.AddScoped<PatchEntityHandler>();
-        services.AddScoped<InspectEntityHandler>();
         return services;
     }
 
@@ -108,8 +103,6 @@ public static class DependencyInjection
         services.TryAddSingleton<IPdfFigureExtractionPort, NullPdfFigureExtractionPort>();
         services.TryAddSingleton<IMelomgControlPanelManager, NullMelomgControlPanelManager>();
         services.AddScoped<AddAssetHandler>();
-        services.AddScoped<ListAssetsHandler>();
-        services.AddScoped<PruneAssetsHandler>();
         services.AddScoped<DiscoverWorkspacePdfsHandler>();
         services.AddScoped<ExtractPdfFiguresHandler>();
         return services;
@@ -141,8 +134,6 @@ public static class DependencyInjection
         services.AddScoped<IWebAppAnalysisIngestor, WebAppAnalysisIngestor>();
         services.AddScoped<ApplySpecHandler>();
         services.AddScoped<BuildWebAppHandler>();
-        services.AddScoped<ScaffoldHandler>();
-        services.AddScoped<BatchOperationsHandler>();
         services.AddScoped<GetDraftCanvasHtmlHandler>();
         services.AddScoped<OpenViewerTargetHandler>();
         services.AddScoped<SyncDraftFromSourceHandler>();

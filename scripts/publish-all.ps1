@@ -113,7 +113,7 @@ try {
             }
         }
 
-        $expectedGuiExe = if ($Configuration -ieq 'Release') { Join-Path $meloberryOutDir 'Meloberry.exe' } else { Join-Path $meloberryOutDir 'Meloberry.Gui.exe' }
+        $expectedGuiExe = Join-Path $meloberryOutDir 'Meloberry.exe'
         $expectedCliExe = Join-Path $meloberryOutDir 'mby.exe'
         if (-not (Test-Path $expectedGuiExe)) {
             throw "Expected '$expectedGuiExe' in unified staging directory, but it was not found."

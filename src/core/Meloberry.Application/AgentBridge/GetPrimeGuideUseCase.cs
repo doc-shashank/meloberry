@@ -1,19 +1,15 @@
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.AgentBridge;
-using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.AgentBridge;
 
 public sealed record GetPrimeGuideQuery(
-    IReadOnlyList<string>? Topics = null,
     string Format = "card",
-    string AuthoringFormat = "markdownDirectory",
     string? WorkspacePath = null,
     string? OutputFilePath = null,
     string? BlueprintFilePath = null,
@@ -31,7 +27,6 @@ public sealed record GetPrimeGuideResponse(
     IReadOnlyList<string> Commands,
     int ApproximateTokens = 0,
     int CharacterCount = 0,
-    IReadOnlyList<string>? IncludedTopics = null,
     string? WrittenPath = null,
     string? PlainText = null,
     DraftReadinessReport? Readiness = null,
@@ -40,7 +35,6 @@ public sealed record GetPrimeGuideResponse(
 public sealed class GetPrimeGuideHandler(
     IHostMetadataProvider metadataProvider,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    GetSchemaHandler? schemaHandler = null,
     IDraftRepository? draftRepository = null,
     IDraftContentValidator? contentValidator = null)
 {
@@ -49,7 +43,7 @@ public sealed class GetPrimeGuideHandler(
         "session", "article", "quiz", "text", "image", "mcq", "flashcard", "layouts",
         "callout", "table", "fill-blank", "assertion-reason", "spot-error",
         "diff", "mechanism", "relabel", "diagram-explore", "reveal", "case", "classify", "match", "numeric", "link",
-        "markdown", "patch", "batch", "pkg", "build", "analyze"
+        "markdown", "pkg", "build", "analyze"
     ];
 
     private static readonly string[] Commands =
@@ -70,7 +64,6 @@ public sealed class GetPrimeGuideHandler(
 
         if (normalizedFormat is "" or "card")
         {
-            var topics = string.Join('|', ImplementedSpecTopics);
             var guide = $$"""
                 {{meta.ExecutableName}} v{{meta.Version}} - Study WebApp Compiler (agent:content; mby:layout)
                 Flags:--json|--app-data <d>|--quiet|--verbose | Env:MBY_AGENT=1,MBY_APP_DATA,MBY_SIGNAL,MELOMG_EXE
@@ -152,8 +145,6 @@ public sealed class GetPrimeGuideHandler(
             meta.ExecutableName,
             meta.Version,
             fullWs,
-            query.AuthoringFormat,
-            [],
             extraSections));
 
         await TryWriteOutputAsync(agentsPath, agentsMd, cancellationToken);
@@ -199,90 +190,14 @@ public sealed class GetPrimeGuideHandler(
         HostMetadata meta,
         CancellationToken cancellationToken)
     {
-        var effectiveSchemaHandler = schemaHandler ?? new GetSchemaHandler();
-        var requestedTopics = ExpandTopicTokens(query.Topics);
-
-        IReadOnlyList<string> effectiveTopics = requestedTopics.Count > 0 ? requestedTopics : ["@content"];
-
-        var schemaQuery = new GetSchemaQuery(
-            effectiveTopics,
-            IncludeIcons: false,
-            IncludeNested: false,
-            IncludeTemplates: true);
-
-        var schemaResult = await effectiveSchemaHandler.HandleAsync(schemaQuery, cancellationToken);
-        if (!schemaResult.IsSuccess)
-            return Result<GetPrimeGuideResponse>.Failure(schemaResult.Error!);
-
-        var filteredDefs = schemaResult.Value.Schemas.ToList();
-
-        var selectedSchemasList = filteredDefs
-            .Select(s => new AgentsMdTopicSchema(
-                s.Topic,
-                s.Category,
-                s.DisplayName ?? s.Topic,
-                s.Summary,
-                s.Command,
-                s.CompactSignature,
-                s.Fields,
-                s.Example is null ? null : JsonSerializer.Serialize(s.Example, MeloberryJsonOptions.IndentedCamelCase),
-                s.MarkdownHint,
-                s.MarkdownStarter))
-            .ToList();
-
-        if (schemaResult.Value.LayoutProperties is { Count: > 0 } layoutProps)
-        {
-            var compactLines = layoutProps.Select(p =>
-            {
-                var bounds = p.AllowedValues is { Count: > 0 }
-                    ? string.Join('|', p.AllowedValues)
-                    : string.Equals(p.ValueType, "color", StringComparison.OrdinalIgnoreCase)
-                        ? "theme|#RRGGBB"
-                        : string.Equals(p.ValueType, "boolean", StringComparison.OrdinalIgnoreCase)
-                            ? "true|false"
-                            : $"{p.MinValue}..{p.MaxValue}";
-                return $"{p.Name} ({p.ValueType}, def={p.DefaultValue}, bounds={bounds}, targets={string.Join(',', p.ApplicableTargets)})";
-            });
-
-            var layoutFields = layoutProps
-                .Select(p => new TopicFieldSpec(
-                    p.Name,
-                    p.ValueType,
-                    Required: false,
-                    $"{p.Description} (default={p.DefaultValue}, targets={string.Join(',', p.ApplicableTargets)})",
-                    p.AllowedValues,
-                    MaxLength: null,
-                    Pattern: null,
-                    p.MinValue,
-                    p.MaxValue))
-                .ToArray();
-
-            selectedSchemasList.Add(new AgentsMdTopicSchema(
-                Topic: "layouts",
-                Category: "format",
-                DisplayName: "Layouts",
-                Summary: "Global and entity layout profile bounds (`article`, `mcq`, `flashcard`, and Tier-2 per-spec targets).",
-                Command: "mby layout get|set|reset|edit",
-                CompactSignature: string.Join('\n', compactLines),
-                Fields: layoutFields,
-                ExampleJson: null,
-                MarkdownHint: null,
-                MarkdownStarter: null));
-        }
-
-        var selectedSchemas = selectedSchemasList.ToArray();
-
         var markdown = AgentsMdRenderer.Render(new AgentsMdRenderInput(
             meta.ExecutableName,
             meta.Version,
             query.WorkspacePath,
-            query.AuthoringFormat,
-            selectedSchemas,
             query.ExtraSections));
 
         var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, markdown, cancellationToken);
 
-        var includedTopics = selectedSchemas.Select(s => s.Topic).ToArray();
         return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
             meta.Version,
             markdown,
@@ -290,7 +205,6 @@ public sealed class GetPrimeGuideHandler(
             Commands,
             TokenEstimator.EstimateTokens(markdown),
             markdown.Length,
-            includedTopics,
             writtenPath));
     }
 
@@ -306,7 +220,7 @@ public sealed class GetPrimeGuideHandler(
             {
                 return Result<GetPrimeGuideResponse>.Failure(new Error(
                     "Cli.InvalidArgs",
-                    $"Invalid --mode '{query.Mode}'. Use 'direct', 'liveAgent', or 'classicPrompt'.",
+                    $"Invalid --mode '{query.Mode}'. Use 'direct' or 'liveAgent'.",
                     ErrorType.Validation));
             }
             modeOverride = parsedMode;
@@ -401,7 +315,6 @@ public sealed class GetPrimeGuideHandler(
             Commands: Commands,
             ApproximateTokens: rendered.ApproximateTokens,
             CharacterCount: rendered.CharacterCount,
-            IncludedTopics: null,
             WrittenPath: writtenPath,
             PlainText: rendered.PlainText,
             Readiness: rendered.Readiness));
@@ -424,24 +337,4 @@ public sealed class GetPrimeGuideHandler(
         return writtenPath;
     }
 
-    private static List<string> ExpandTopicTokens(IReadOnlyList<string>? rawTopics)
-    {
-        var result = new List<string>();
-        if (rawTopics is null || rawTopics.Count == 0)
-            return result;
-
-        foreach (var item in rawTopics)
-        {
-            if (string.IsNullOrWhiteSpace(item))
-                continue;
-
-            foreach (var part in item.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (!string.IsNullOrWhiteSpace(part))
-                    result.Add(part);
-            }
-        }
-
-        return result;
-    }
 }

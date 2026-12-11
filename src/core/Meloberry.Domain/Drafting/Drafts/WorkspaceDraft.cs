@@ -20,7 +20,6 @@ public sealed class WorkspaceDraft
         string title,
         string? description,
         DraftWorkflowMode workflowMode,
-        DraftAuthoringFormat authoringFormat,
         string? workingDirectory,
         string? sourceText,
         IEnumerable<DraftSourceAttachment> attachments,
@@ -33,7 +32,6 @@ public sealed class WorkspaceDraft
         Title = title;
         Description = description;
         WorkflowMode = workflowMode;
-        AuthoringFormat = authoringFormat;
         WorkingDirectory = workingDirectory;
         SourceText = sourceText;
         _attachments = attachments.ToList();
@@ -47,7 +45,6 @@ public sealed class WorkspaceDraft
     public string Title { get; private set; }
     public string? Description { get; private set; }
     public DraftWorkflowMode WorkflowMode { get; private set; }
-    public DraftAuthoringFormat AuthoringFormat { get; private set; }
     public string? WorkingDirectory { get; private set; }
     public string? SourceText { get; private set; }
     public IReadOnlyList<DraftSourceAttachment> Attachments => _attachments;
@@ -63,7 +60,6 @@ public sealed class WorkspaceDraft
             title: "Untitled Study Session",
             description: null,
             workflowMode: DraftWorkflowMode.Direct,
-            authoringFormat: DraftAuthoringFormat.MarkdownDirectory,
             workingDirectory: string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory.Trim(),
             sourceText: null,
             attachments: [],
@@ -94,7 +90,6 @@ public sealed class WorkspaceDraft
             title: title,
             description: description,
             workflowMode: snapshot.WorkflowMode,
-            authoringFormat: snapshot.AuthoringFormat,
             workingDirectory: workDir,
             sourceText: snapshot.SourceText,
             attachments: snapshot.Attachments ?? [],
@@ -110,7 +105,6 @@ public sealed class WorkspaceDraft
             Title: Title,
             Description: Description,
             WorkflowMode: WorkflowMode,
-            AuthoringFormat: AuthoringFormat,
             WorkingDirectory: WorkingDirectory,
             SourceText: SourceText,
             Attachments: _attachments.ToList(),
@@ -210,7 +204,6 @@ public sealed class WorkspaceDraft
         bool hasTitle,
         string? description,
         bool hasDescription,
-        DraftAuthoringFormat? authoringFormat,
         DraftWorkflowMode? workflowMode,
         bool? useMelomgForPdfs,
         bool? allowPlaceholdersOnFinalize,
@@ -229,12 +222,6 @@ public sealed class WorkspaceDraft
         {
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
             changed.Add("description");
-        }
-
-        if (authoringFormat.HasValue)
-        {
-            AuthoringFormat = authoringFormat.Value;
-            changed.Add($"authoring format ({FormatAuthoringLabel(authoringFormat.Value)})");
         }
 
         if (workflowMode.HasValue)
@@ -275,7 +262,6 @@ public sealed class WorkspaceDraft
         Title = source.Title;
         Description = source.Description;
         WorkflowMode = source.WorkflowMode;
-        AuthoringFormat = source.AuthoringFormat;
         WorkingDirectory = source.WorkingDirectory;
         SourceText = source.SourceText;
         UseMelomgForPdfs = source.UseMelomgForPdfs;
@@ -865,8 +851,6 @@ public sealed class WorkspaceDraft
             OrderedItems = renumbered
         };
     }
-
-    private static string FormatAuthoringLabel(DraftAuthoringFormat fmt) => DraftDisplayLabels.FormatAuthoringLabel(fmt);
 
     private static string FormatWorkflowLabel(DraftWorkflowMode mode) => DraftDisplayLabels.FormatWorkflowLabel(mode);
 }

@@ -133,11 +133,11 @@ public sealed class PayloadAndMarkdownTests : IDisposable
 
         // Optional nullable payload fields default to null when omitted in JSON
         Assert.True(Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(
-            """{"template":"Enzyme is {{PFK-1}}.","blanks":[{"index":1,"answers":["PFK-1"]}],"fuzzy":true,"caseSensitive":false}""", out var fbLegacy));
-        Assert.Null(fbLegacy!.Placeholder);
+            """{"template":"Enzyme is {{PFK-1}}.","blanks":[{"index":1,"answers":["PFK-1"]}],"fuzzy":true,"caseSensitive":false}""", out var fbMinimal));
+        Assert.Null(fbMinimal!.Placeholder);
         Assert.True(Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(
-            """{"template":"[A] and [~~B~~ -> C].","segments":[{"spanIndex":1,"text":"A","isCandidate":true,"isError":false},{"spanIndex":null,"text":" and ","isCandidate":false,"isError":false},{"spanIndex":2,"text":"B","isCandidate":true,"isError":true,"corrections":["C"]}],"requireFix":false,"allowNoError":false,"noError":false}""", out var seLegacy));
-        Assert.Null(seLegacy!.ImagePath);
+            """{"template":"[A] and [~~B~~ -> C].","segments":[{"spanIndex":1,"text":"A","isCandidate":true,"isError":false},{"spanIndex":null,"text":" and ","isCandidate":false,"isError":false},{"spanIndex":2,"text":"B","isCandidate":true,"isError":true,"corrections":["C"]}],"requireFix":false,"allowNoError":false,"noError":false}""", out var seMinimal));
+        Assert.Null(seMinimal!.ImagePath);
 
         // Phase 3 domain payload parsers
         var annotations = Phase3PayloadRules.ParseDiagramHotspotAnnotations("""
@@ -198,30 +198,21 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         var assetsDir = Path.Combine(modDir, "assets");
         await TestAssets.WritePngAsync(Path.Combine(assetsDir, "fig 1 (a).png"));
         await TestAssets.WritePngAsync(Path.Combine(assetsDir, "nephron.png"));
-        await TestAssets.WriteMasksSidecarAsync(Path.Combine(assetsDir, "nephron.masks.json"), """
-            {
-              "boxes": [
-                { "label": "Proximal tubule", "aliases": ["PCT"], "rect": [0.10, 0.10, 0.20, 0.08] },
-                { "label": "Loop of Henle", "rect": [0.35, 0.50, 0.25, 0.10] },
-                { "label": "Collecting duct", "rect": [0.70, 0.25, 0.20, 0.10] }
-              ]
-            }
-            """);
         await TestAssets.WriteMelomgMetaAsync(Path.Combine(assetsDir, "nephron.meta.json"), """
             {
               "figureId": "Fig_1",
               "pixelWidth": 1000,
               "pixelHeight": 500,
               "appliedMasks": [
-                { "index": 1, "pixelX": 100, "pixelY": 100, "pixelWidth": 200, "pixelHeight": 50, "text": "Glomerulus", "style": "solid", "source": "ocr" },
-                { "index": 2, "pixelX": 400, "pixelY": 250, "pixelWidth": 150, "pixelHeight": 50, "text": null, "style": "solid", "source": "manual" }
+                { "index": 1, "pixelX": 100, "pixelY": 50, "pixelWidth": 200, "pixelHeight": 40, "text": "Proximal tubule", "aliases": ["PCT"], "style": "solid", "source": "ocr" },
+                { "index": 2, "pixelX": 350, "pixelY": 250, "pixelWidth": 250, "pixelHeight": 50, "text": "Loop of Henle", "style": "solid", "source": "ocr" },
+                { "index": 3, "pixelX": 700, "pixelY": 125, "pixelWidth": 200, "pixelHeight": 50, "text": "Collecting duct", "style": "solid", "source": "ocr" },
+                { "index": 4, "pixelX": 100, "pixelY": 100, "pixelWidth": 200, "pixelHeight": 50, "text": "Glomerulus", "style": "solid", "source": "ocr" }
               ]
             }
             """);
-        // Root sidecars must be ignored by directory loader
-        await TestAssets.WriteMasksSidecarAsync(Path.Combine(modDir, "ignored.masks.json"), """{"boxes":[{"label":"A","rect":[0.1,0.1,0.2,0.1]}]}""");
-        await TestAssets.WriteMelomgMetaAsync(Path.Combine(modDir, "ignored.meta.json"), """{"image_size":[100,100],"regions":[]}""");
-
+        // Root sidecar must be ignored by directory loader
+        await TestAssets.WriteMelomgMetaAsync(Path.Combine(modDir, "ignored.meta.json"), """{"pixelWidth":100,"pixelHeight":100,"appliedMasks":[]}""");
         await File.WriteAllTextAsync(Path.Combine(modDir, "_session.md"), "---\nkind: session\nname: Master Session\n---\n");
         await File.WriteAllTextAsync(Path.Combine(modDir, "2-notes.md"), """
             ---
@@ -241,7 +232,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             Maintains resting potential.
             :::
 
-            :::pearl{ref="co-short" title="$\text{K}^+$ Efflux"}
+            :::callout{tone="clinical" ref="co-short" title="$\text{K}^+$ Efflux"}
             Drives repolarization.
             :::
 
@@ -315,7 +306,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             ! ANP
             :::
 
-            :::relabel{ref="q-rel" image="assets/nephron.png" masks="assets/nephron.masks.json" mode="bank" style="blur"}
+            :::relabel{ref="q-rel" image="assets/nephron.png" masks="assets/nephron.meta.json" mode="bank" style="blur"}
             prompt: Label selected parts.
             include: ["Proximal tubule", "Collecting duct"]
             :::
@@ -448,7 +439,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         var specRoot = _fx.SubDir("nested_root");
         var nestedSub = Directory.CreateDirectory(Path.Combine(specRoot, "quizzes")).FullName;
         await TestAssets.WritePngAsync(Path.Combine(specRoot, "assets", "diagram.png"));
-        await TestAssets.WriteMasksSidecarAsync(Path.Combine(specRoot, "assets", "diagram.masks.json"), """{"boxes":[{"label":"A","rect":[0.1,0.1,0.2,0.2]}]}""");
+        await TestAssets.WriteMelomgMetaAsync(Path.Combine(specRoot, "assets", "diagram.meta.json"), """{"pixelWidth":1000,"pixelHeight":1000,"appliedMasks":[{"pixelX":100,"pixelY":100,"pixelWidth":200,"pixelHeight":200,"text":"A"}]}""");
         await TestAssets.WritePngAsync(Path.Combine(_fx.TempRoot, "outside.png"));
 
         var stub = new StubSpecLoader();
@@ -461,7 +452,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
                 new DeclarativeComponentSpec("article", "Intro", null, [new DeclarativeArticleBlockSpec("image", null, "../assets/diagram.png")], null, null, SourceDirectory: nestedSub),
                 new DeclarativeComponentSpec("quiz", "Q", "mixed", null,
                     [new JsonQuestionSpec("relabel", null, null, false, [], null, null, null, null, null, "rel-n",
-                        Phase1PayloadCodec.Serialize(new RelabelImagePayload("../assets/diagram.png", "Nested", "bank", "solid", [], [], true, false, null, SourceMasksPath: "../assets/diagram.masks.json")))],
+                        Phase1PayloadCodec.Serialize(new RelabelImagePayload("../assets/diagram.png", "Nested", "bank", "solid", [], [], true, false, null, SourceMasksPath: "../assets/diagram.meta.json")))],
                     null, SourceDirectory: nestedSub)
             ],
             null, null, null, AssetBaseDirectory: specRoot);
@@ -505,7 +496,8 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         yield return ["---\nkind: quiz\n---\nStray prose.\n\n:::mcq\nPrompt?\n- [x] A\n- [ ] B\n:::", "Markdown.UnexpectedContentInQuiz", null];
         yield return [":::mcq\nPrompt?\n- [x] A\n- [ ] B\n", "Markdown.UnclosedDirective", null];
         yield return ["---\nkind: quiz\n---\n:::mcq\nStem?\n- [x] A\n- [ ] B\n:::diff{mode=\"fill\"}\n| A | B |\n|---|---|\n| {{1}} | 2 |\n:::", "Markdown.UnclosedDirective", null];
-        yield return [":::pearl\nMissing close\n", "Markdown.UnclosedCallout", null];
+        yield return [":::callout{tone=\"pearl\"}\nMissing close\n", "Markdown.UnclosedCallout", null];
+        yield return [":::pearl\nRemoved shorthand\n:::\n", "Markdown.UnknownFence", null];
         yield return [":::tip\nHi\n:::\n", "Markdown.UnknownFence", null];
         yield return ["---\ntitle: Empty\n---\n   \n", "Markdown.EmptyBody", null];
         yield return ["---\nlayoutOverrides: invalid_scalar\n---\nBody\n", "Markdown.InvalidFrontmatter", null];
@@ -541,38 +533,37 @@ public sealed class PayloadAndMarkdownTests : IDisposable
 
         var srcDir = _fx.SubDir("guard_src");
         await TestAssets.WritePngAsync(Path.Combine(srcDir, "fig.png"));
-        await TestAssets.WriteMasksSidecarAsync(Path.Combine(srcDir, "fig.masks.json"), """{"boxes":[{"label":"Aorta","rect":[0.1,0.1,0.2,0.2]}]}""");
+        await TestAssets.WriteMelomgMetaAsync(Path.Combine(srcDir, "fig.meta.json"), """{"pixelWidth":1000,"pixelHeight":1000,"appliedMasks":[{"pixelX":100,"pixelY":100,"pixelWidth":200,"pixelHeight":200,"text":"Aorta"}]}""");
         await TestAssets.WritePngAsync(Path.Combine(_fx.TempRoot, "secret.png"));
-        await File.WriteAllTextAsync(Path.Combine(_fx.TempRoot, "secret.json"), """{"boxes":[{"label":"X","rect":[0.1,0.1,0.2,0.2]}]}""");
+        await File.WriteAllTextAsync(Path.Combine(_fx.TempRoot, "secret.json"), """{"pixelWidth":1000,"pixelHeight":1000,"appliedMasks":[{"pixelX":100,"pixelY":100,"pixelWidth":200,"pixelHeight":200,"text":"X"}]}""");
 
         // Conflict: both masks sidecar & inline boxes (Markdown & JSON)
         var bothMd = Path.Combine(srcDir, "both.md");
-        await File.WriteAllTextAsync(bothMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"fig.masks.json\"}\nboxes:\n  - label: \"A\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::\n");
+        await File.WriteAllTextAsync(bothMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"fig.meta.json\"}\nboxes:\n  - label: \"A\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::\n");
         Assert.Equal("Markdown.InvalidRelabel", (await apply.HandleAsync(new ApplySpecCommand(null, bothMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         var bothJson = Path.Combine(srcDir, "both.json");
-        await File.WriteAllTextAsync(bothJson, """{"kind":"quiz","quizType":"mixed","questions":[{"type":"relabel","imagePath":"fig.png","masksPath":"fig.masks.json","boxes":[{"label":"A","rect":[0.1,0.1,0.2,0.2]}]}]}""");
+        await File.WriteAllTextAsync(bothJson, """{"kind":"quiz","quizType":"mixed","questions":[{"type":"relabel","imagePath":"fig.png","masksPath":"fig.meta.json","boxes":[{"label":"A","rect":[0.1,0.1,0.2,0.2]}]}]}""");
         Assert.Equal("Json.InvalidQuestion", (await apply.HandleAsync(new ApplySpecCommand(null, bothJson, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // include matched 0 boxes
         var noMatchMd = Path.Combine(srcDir, "nomatch.md");
-        await File.WriteAllTextAsync(noMatchMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"fig.masks.json\"}\ninclude: [\"Missing\"]\n:::\n");
+        await File.WriteAllTextAsync(noMatchMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"fig.meta.json\"}\ninclude: [\"Missing\"]\n:::\n");
         Assert.Equal("Relabel.IncludeMatchedNoBoxes", (await apply.HandleAsync(new ApplySpecCommand(null, noMatchMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // Unmatched hotspot
         var missHsMd = Path.Combine(srcDir, "miss_hs.md");
-        await File.WriteAllTextAsync(missHsMd, "---\nkind: article\n---\n:::diagram-explore{image=\"fig.png\" masks=\"fig.masks.json\"}\n- Missing: Note\n:::\n");
+        await File.WriteAllTextAsync(missHsMd, "---\nkind: article\n---\n:::diagram-explore{image=\"fig.png\" masks=\"fig.meta.json\"}\n- Missing: Note\n:::\n");
         Assert.Equal("DiagramExplore.UnmatchedHotspot", (await apply.HandleAsync(new ApplySpecCommand(null, missHsMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // Traversal escapes
         var escImgMd = Path.Combine(srcDir, "esc_img.md");
-        await File.WriteAllTextAsync(escImgMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"../secret.png\" masks=\"fig.masks.json\"}\nprompt: Esc\n:::\n");
+        await File.WriteAllTextAsync(escImgMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"../secret.png\" masks=\"fig.meta.json\"}\nprompt: Esc\n:::\n");
         Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(null, escImgMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         var escMaskMd = Path.Combine(srcDir, "esc_mask.md");
         await File.WriteAllTextAsync(escMaskMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"../secret.json\"}\nprompt: Esc\n:::\n");
         Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(null, escMaskMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
-
         var escJson = Path.Combine(srcDir, "esc.json");
         await File.WriteAllTextAsync(escJson, """{"kind":"quiz","quizType":"mixed","questions":[{"type":"mcq","text":"Q?","options":[{"text":"A","imagePath":"../secret.png","isCorrect":true},{"text":"B"}]}]}""");
         Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(null, escJson, WorkingDirectory: _fx.WorkDir))).Error!.Code);
@@ -660,15 +651,12 @@ public sealed class AssetAndScaffoldTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task AssetAddLsPrune_SupportsWorkspaceDirStagingAndBatchRollback()
+    public async Task AddAsset_SupportsWorkspaceAndDirStagingWithDeduplication()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
         var addAsset = scope.ServiceProvider.GetRequiredService<AddAssetHandler>();
-        var listAssets = scope.ServiceProvider.GetRequiredService<ListAssetsHandler>();
-        var pruneAssets = scope.ServiceProvider.GetRequiredService<PruneAssetsHandler>();
-        var batch = scope.ServiceProvider.GetRequiredService<BatchOperationsHandler>();
 
         var srcDir = _fx.SubDir("asset_src");
         var usedPng = Path.Combine(srcDir, "used.png");
@@ -707,34 +695,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var addedOrphan = await addAsset.HandleAsync(new AddAssetCommand(wsId, extraPng));
         Assert.True(addedOrphan.IsSuccess);
         Assert.False(addedOrphan.Value.AlreadyExisted);
-
-        var lsRes = await listAssets.HandleAsync(new ListAssetsQuery(wsId));
-        Assert.True(lsRes.IsSuccess);
-        Assert.Equal(2, lsRes.Value.Assets.Count);
-        Assert.Single(lsRes.Value.Assets, a => a.IsReferenced);
-        Assert.Single(lsRes.Value.Assets, a => a.IsOrphan);
-
-        // 3. Batch prune followed by failing step must roll back and restore pruned orphan file!
-        var failBatch = $$"""
-        [
-          { "op": "asset-prune", "addr": "{{wsId}}" },
-          { "op": "check", "addr": "Session_99999999_000000_000" }
-        ]
-        """;
-        var failRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: failBatch));
-        Assert.False(failRes.IsSuccess);
-        Assert.True(File.Exists(addedOrphan.Value.FullPath), "Rolled-back batch prune should restore the deleted asset.");
-
-        // 4. Dry-run prune leaves orphan, real prune removes it
-        var dryPrune = await pruneAssets.HandleAsync(new PruneAssetsCommand(wsId, DryRun: true));
-        Assert.True(dryPrune.IsSuccess);
-        Assert.Single(dryPrune.Value.RemovedAssets);
         Assert.True(File.Exists(addedOrphan.Value.FullPath));
-
-        var realPrune = await pruneAssets.HandleAsync(new PruneAssetsCommand(wsId, DryRun: false));
-        Assert.True(realPrune.IsSuccess);
-        Assert.Single(realPrune.Value.RemovedAssets);
-        Assert.False(File.Exists(addedOrphan.Value.FullPath));
     }
 
     [Fact]
@@ -742,12 +703,10 @@ public sealed class AssetAndScaffoldTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var scaffold = scope.ServiceProvider.GetRequiredService<ScaffoldHandler>();
+        var scaffold = scope.ServiceProvider.GetRequiredService<GenerateScaffoldHandler>();
         var lint = scope.ServiceProvider.GetRequiredService<LintHandler>();
-        var inspect = scope.ServiceProvider.GetRequiredService<InspectEntityHandler>();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
-        var patch = scope.ServiceProvider.GetRequiredService<PatchEntityHandler>();
-        var batch = scope.ServiceProvider.GetRequiredService<BatchOperationsHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         // 1. .mbypreset covering ALL 19 content topics -> md + apply + check
         var presetJson = """
@@ -797,29 +756,41 @@ public sealed class AssetAndScaffoldTests : IDisposable
         """;
 
         var mdOutDir = _fx.SubDir("scaffold_all19_md");
-        var mdRes = await scaffold.HandleAsync(new ScaffoldCommand(
-            InlineJson: presetJson, Format: "md", OutputPath: mdOutDir, Apply: true, AllowPlaceholders: true, ApplyWorkingDirectory: _fx.WorkDir));
+        var mdRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
+            InlineJson: presetJson, Format: "md", OutputPath: mdOutDir, StageForApply: true, AllowPlaceholders: true));
         Assert.True(mdRes.IsSuccess, mdRes.Error?.Description);
         Assert.True(mdRes.Value.RequiresPlaceholderImage);
-        Assert.NotNull(mdRes.Value.Applied);
-        var wsId19 = mdRes.Value.Applied!.TargetId;
+        var applied19 = await apply.HandleAsync(new ApplySpecCommand(null, mdRes.Value.ApplySourcePath, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: mdRes.Value.ApplyAssetBaseDirectory));
+        Assert.True(applied19.IsSuccess, applied19.Error?.Description);
+        var wsId19 = applied19.Value.TargetId;
 
         var lint19 = await lint.HandleAsync(new LintCommand(wsId19));
         Assert.True(lint19.IsSuccess);
         Assert.Equal(0, lint19.Value.ErrorCount);
 
         // JSON format of same 19-topic preset
-        var jsonRes = await scaffold.HandleAsync(new ScaffoldCommand(
-            InlineJson: presetJson, Format: "json", Apply: true, AllowPlaceholders: true, ApplyWorkingDirectory: _fx.WorkDir));
+        var jsonRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
+            InlineJson: presetJson, Format: "json", StageForApply: true, AllowPlaceholders: true));
         Assert.True(jsonRes.IsSuccess, jsonRes.Error?.Description);
-        var lintJson19 = await lint.HandleAsync(new LintCommand(jsonRes.Value.Applied!.TargetId));
+        var appliedJson19 = await apply.HandleAsync(new ApplySpecCommand(null, null, jsonRes.Value.RawJson, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: jsonRes.Value.ApplyAssetBaseDirectory));
+        Assert.True(appliedJson19.IsSuccess, appliedJson19.Error?.Description);
+        var lintJson19 = await lint.HandleAsync(new LintCommand(appliedJson19.Value.TargetId));
         Assert.Equal(0, lintJson19.Value.ErrorCount);
 
-        // 2. get --view markdown -o <dir> round-trips all 19 types cleanly back through apply + check!
+        // 2. Markdown projection round-trips all 19 types cleanly back through apply + check!
+        var loaded19 = await repo.FindSessionAsync(wsId19);
+        Assert.NotNull(loaded19);
         var exportedMdDir = _fx.SubDir("exported_md_19");
-        var getMd = await inspect.HandleAsync(new InspectEntityQuery(wsId19, InspectViewMode.Markdown, exportedMdDir));
-        Assert.True(getMd.IsSuccess, getMd.Error?.Description);
-        Assert.NotNull(getMd.Value.MarkdownFiles);
+        foreach (var (name, content) in WorkspaceMarkdownProjector.ProjectSessionToFiles(loaded19!.Session))
+            await File.WriteAllTextAsync(Path.Combine(exportedMdDir, name), content);
+        var assetsSrc19 = Path.Combine(loaded19.StorageDirectory, "assets");
+        if (Directory.Exists(assetsSrc19))
+        {
+            var assetsDst19 = Path.Combine(exportedMdDir, "assets");
+            Directory.CreateDirectory(assetsDst19);
+            foreach (var f in Directory.GetFiles(assetsSrc19))
+                File.Copy(f, Path.Combine(assetsDst19, Path.GetFileName(f)), overwrite: true);
+        }
         Assert.True(File.Exists(Path.Combine(exportedMdDir, "_session.md")));
 
         var reapplied = await apply.HandleAsync(new ApplySpecCommand(null, exportedMdDir, WorkingDirectory: _fx.WorkDir));
@@ -849,7 +820,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
           ]
         }
         """;
-        var missingRes = await scaffold.HandleAsync(new ScaffoldCommand(
+        var missingRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
             InlineJson: missingDraftJson, Format: "md", AllowPlaceholders: false, BaseDirectoryOverride: draftDir));
         Assert.False(missingRes.IsSuccess);
         Assert.Equal("Scaffold.MissingContent", missingRes.Error!.Code);
@@ -884,52 +855,35 @@ public sealed class AssetAndScaffoldTests : IDisposable
           ]
         }
         """;
-        var draftBatch = $$"""
-        [
-          { "op": "scaffold", "blueprint": {{populatedDraftJson}}, "format": "md", "apply": true, "applyOut": "{{_fx.WorkDir.Replace("\\", "\\\\")}}", "baseDir": "{{draftDir.Replace("\\", "\\\\")}}" },
-          { "op": "check", "addr": "$0.id" }
-        ]
-        """;
-        var batchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: draftBatch));
-        Assert.True(batchRes.IsSuccess, batchRes.Error?.Description);
-
-        // 4. patch --md smart-wrapping preserves ID/RefKey and updates block & question
-        var patchBlockRes = await patch.HandleAsync(new PatchEntityCommand(
-            $"{wsId19}#c1.b3",
-            InlineJson: "Updated clinical pearl body.",
-            IsMarkdown: true,
-            MarkdownSubtype: "clinical"));
-        Assert.True(patchBlockRes.IsSuccess, patchBlockRes.Error?.Description);
-
-        var patchQRes = await patch.HandleAsync(new PatchEntityCommand(
-            $"{wsId19}#c2.q1",
-            InlineJson: "Updated MCQ prompt?\n- [x] Yes\n- [ ] No",
-            IsMarkdown: true,
-            MarkdownSubtype: "single",
-            AttachedImagePath: "assets/diag.png",
-            AssetBaseDirectoryOverride: draftDir));
-        Assert.True(patchQRes.IsSuccess, patchQRes.Error?.Description);
+        var popGen = await scaffold.HandleAsync(new GenerateScaffoldCommand(
+            InlineJson: populatedDraftJson, Format: "md", StageForApply: true, AllowPlaceholders: false, BaseDirectoryOverride: draftDir));
+        Assert.True(popGen.IsSuccess, popGen.Error?.Description);
+        var popApply = await apply.HandleAsync(new ApplySpecCommand(null, popGen.Value.ApplySourcePath, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: popGen.Value.ApplyAssetBaseDirectory));
+        Assert.True(popApply.IsSuccess, popApply.Error?.Description);
+        var popLint = await lint.HandleAsync(new LintCommand(popApply.Value.TargetId));
+        Assert.True(popLint.IsSuccess);
+        Assert.Equal(0, popLint.Value.ErrorCount);
     }
 
     [Fact]
-    public async Task MarkdownRoundTrip_PreservesMultilineYaml_EscapesTablePipes_And_ResolvesDiagramSidecarOnPatchMd()
+    public async Task MarkdownRoundTrip_PreservesMultilineYaml_And_EscapesTablePipes()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
-        var inspect = scope.ServiceProvider.GetRequiredService<InspectEntityHandler>();
         var lint = scope.ServiceProvider.GetRequiredService<LintHandler>();
-        var patch = scope.ServiceProvider.GetRequiredService<PatchEntityHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         var srcDir = _fx.SubDir("rt_multiline_src");
         Directory.CreateDirectory(Path.Combine(srcDir, "assets"));
         await TestAssets.WritePngAsync(Path.Combine(srcDir, "assets", "heart.png"));
-        await File.WriteAllTextAsync(Path.Combine(srcDir, "assets", "heart.masks.json"), """
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "assets", "heart.meta.json"), """
         {
-          "boxes": [
-            { "label": "Aorta", "rect": [0.12, 0.18, 0.22, 0.15] },
-            { "label": "Left Ventricle", "rect": [0.45, 0.55, 0.3, 0.25] }
+          "pixelWidth": 1000,
+          "pixelHeight": 1000,
+          "appliedMasks": [
+            { "pixelX": 120, "pixelY": 180, "pixelWidth": 220, "pixelHeight": 150, "text": "Aorta" },
+            { "pixelX": 450, "pixelY": 550, "pixelWidth": 300, "pixelHeight": 250, "text": "Left Ventricle" }
           ]
         }
         """);
@@ -993,9 +947,19 @@ public sealed class AssetAndScaffoldTests : IDisposable
         Assert.True(applied.IsSuccess, applied.Error?.Description);
         var wsId = applied.Value.TargetId;
 
+        var loaded1 = await repo.FindSessionAsync(wsId);
+        Assert.NotNull(loaded1);
         var exportDir = _fx.SubDir("rt_multiline_md");
-        var getMd = await inspect.HandleAsync(new InspectEntityQuery(wsId, InspectViewMode.Markdown, exportDir));
-        Assert.True(getMd.IsSuccess, getMd.Error?.Description);
+        foreach (var (name, content) in WorkspaceMarkdownProjector.ProjectSessionToFiles(loaded1!.Session))
+            await File.WriteAllTextAsync(Path.Combine(exportDir, name), content);
+        var assetsSrc1 = Path.Combine(loaded1.StorageDirectory, "assets");
+        if (Directory.Exists(assetsSrc1))
+        {
+            var assetsDst1 = Path.Combine(exportDir, "assets");
+            Directory.CreateDirectory(assetsDst1);
+            foreach (var f in Directory.GetFiles(assetsSrc1))
+                File.Copy(f, Path.Combine(assetsDst1, Path.GetFileName(f)), overwrite: true);
+        }
 
         var reapplied = await apply.HandleAsync(new ApplySpecCommand(null, exportDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(reapplied.IsSuccess, reapplied.Error?.Description);
@@ -1024,35 +988,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var rtRel = loaded2.Session.Components[1].Quiz!.Questions[0];
         Assert.True(Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(rtRel.PayloadJson, out var rtRelPayload));
         Assert.Equal("Identify the structure.\nFocus on great vessels.", rtRelPayload!.Prompt);
-
-        // Fix #4: patch --md on diagram-explore with masks= sidecar resolves real coordinates
-        var patchMd = """
-            :::diagram-explore{image="assets/heart.png" masks="assets/heart.masks.json" title="Patched Heart"}
-            - Aorta: Updated note for Aorta
-            - Left Ventricle: Main pumping chamber
-            :::
-            """;
-        var patched = await patch.HandleAsync(new PatchEntityCommand(
-            $"{wsId2}#c1.b1",
-            InlineJson: patchMd,
-            IsMarkdown: true,
-            AssetBaseDirectoryOverride: srcDir));
-        Assert.True(patched.IsSuccess, patched.Error?.Description);
-
-        var lintPatched = await lint.HandleAsync(new LintCommand(wsId2));
-        Assert.True(lintPatched.IsSuccess);
-        Assert.True(lintPatched.Value.IsClean, string.Join("; ", lintPatched.Value.Issues.Select(i => $"{i.Code}: {i.Message}")));
-
-        var loadedPatched = await repo.FindSessionAsync(wsId2);
-        Assert.NotNull(loadedPatched);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(loadedPatched!.Session.Components[0].ArticleBlocks[0].PayloadJson, out var patchedDiag));
-        Assert.Equal(2, patchedDiag!.Hotspots.Count);
-        Assert.Equal(0.12, patchedDiag.Hotspots[0].X, 4);
-        Assert.Equal(0.18, patchedDiag.Hotspots[0].Y, 4);
-        Assert.Equal(0.22, patchedDiag.Hotspots[0].W, 4);
-        Assert.Equal(0.15, patchedDiag.Hotspots[0].H, 4);
-        Assert.Equal(0.45, patchedDiag.Hotspots[1].X, 4);
-        Assert.Equal("Main pumping chamber", patchedDiag.Hotspots[1].Note);
     }
 
     [Fact]
@@ -1109,7 +1044,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var scaffold = scope.ServiceProvider.GetRequiredService<ScaffoldHandler>();
+        var scaffold = scope.ServiceProvider.GetRequiredService<GenerateScaffoldHandler>();
 
         var srcDir = _fx.SubDir("scaffold_md_to_json");
         Directory.CreateDirectory(Path.Combine(srcDir, "notes"));
@@ -1138,7 +1073,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         }
         """;
 
-        var res = await scaffold.HandleAsync(new ScaffoldCommand(
+        var res = await scaffold.HandleAsync(new GenerateScaffoldCommand(
             InlineJson: blueprintJson,
             Format: "json",
             AllowPlaceholders: false,

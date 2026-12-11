@@ -22,7 +22,7 @@
 ## `mby draft` Subcommands
 - `draft get [--workspace d]`
 - `draft replace <file|-> [--workspace d]`
-- `draft patch [--title s] [--desc s] [--mode direct|liveAgent|classicPrompt] [--workspace d]`
+- `draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--workspace d]`
 - `draft comp <add|rename|rm|move>` (0-based index for `move`)
 - `draft spec <add|update|rm|move|clone|move-to|set-content>` (0-based index for `move`/`move-to`)
 - `draft sync <session.yaml|src|wsId> [--dry-run] [--workspace d] [--no-signal]`

@@ -141,7 +141,7 @@ public sealed class DraftAndPresetTests : IDisposable
         {
           "container": "session",
           "title": "Study Session",
-          "workflowMode": "classicPrompt",
+          "workflowMode": "liveAgent",
           "sourceText": "Raw source notes",
           "copiedFolders": ["refs"],
           "attachments": [{ "name": "ch1.pdf", "relativePath": "ch1.pdf", "kind": "pdf", "sizeBytes": 1234 }],
@@ -593,11 +593,7 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.Equal(BlueprintContentMode.MarkdownFile, mOk.Value);
         Assert.False(DraftEnumParser.ParseOptionalContentMode("audio").IsSuccess);
 
-        var fOk = DraftEnumParser.ParseOptionalAuthoringFormat("single-markdown");
-        Assert.True(fOk.IsSuccess);
-        Assert.Equal(DraftAuthoringFormat.SingleMarkdown, fOk.Value);
-        Assert.False(DraftEnumParser.ParseOptionalAuthoringFormat("yaml").IsSuccess);
-
+        Assert.False(DraftEnumParser.ParseOptionalWorkflowMode("classicPrompt").IsSuccess);
         var wOk = DraftEnumParser.ParseOptionalWorkflowMode("live_agent");
         Assert.True(wOk.IsSuccess);
         Assert.Equal(DraftWorkflowMode.LiveAgent, wOk.Value);
@@ -1346,10 +1342,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         using var scope = sp.CreateScope();
         var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
 
-        var res = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Topics: ["@content"],
-            Format: "agents-md",
-            AuthoringFormat: "markdownDirectory"));
+        var res = await prime.HandleAsync(new GetPrimeGuideQuery(Format: "agents-md"));
 
         Assert.True(res.IsSuccess, res.Error?.Description);
         Assert.True(res.Value.Guide.Length < 16000, $"Expected compact AGENTS.md (<16KB), got {res.Value.Guide.Length} chars");
@@ -1744,19 +1737,15 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
 
         var outFile = Path.Combine(_fx.WorkDir, "AGENTS.generated.md");
         var agentsResult = await handler.HandleAsync(new GetPrimeGuideQuery(
-            Topics: ["mcq", "link", "markdown"],
             Format: "agents-md",
-            AuthoringFormat: "markdownDirectory",
             WorkspacePath: _fx.WorkDir,
             OutputFilePath: outFile));
 
         Assert.True(agentsResult.IsSuccess, agentsResult.Error?.Description);
         Assert.Equal(outFile, agentsResult.Value.WrittenPath);
         Assert.True(File.Exists(outFile));
-        Assert.NotNull(agentsResult.Value.IncludedTopics);
-        Assert.Contains("mcq", agentsResult.Value.IncludedTopics);
-        Assert.Contains("link", agentsResult.Value.IncludedTopics);
-        Assert.Contains("markdown", agentsResult.Value.IncludedTopics);
+        Assert.DoesNotContain("patch", agentsResult.Value.SpecTopics);
+        Assert.DoesNotContain("batch", agentsResult.Value.SpecTopics);
         Assert.True(agentsResult.Value.ApproximateTokens > 20);
         Assert.Equal(agentsResult.Value.Guide.Length, agentsResult.Value.CharacterCount);
 
@@ -1767,23 +1756,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Contains("Study Session", text);
         Assert.Contains("./docs/python-sdk.md", text);
         Assert.Contains("./mby_builder.py", text);
-
-        // Fix #5: layouts topic and @other group are included in agents-md output
-        var layoutsOnly = await handler.HandleAsync(new GetPrimeGuideQuery(
-            Topics: ["layouts"],
-            Format: "agents-md"));
-        Assert.True(layoutsOnly.IsSuccess, layoutsOnly.Error?.Description);
-        Assert.NotNull(layoutsOnly.Value.IncludedTopics);
-        Assert.Contains("layouts", layoutsOnly.Value.IncludedTopics);
-        Assert.Contains("./docs/INDEX.md", layoutsOnly.Value.Guide);
-
-        var otherGroup = await handler.HandleAsync(new GetPrimeGuideQuery(
-            Topics: ["@other"],
-            Format: "agents-md"));
-        Assert.True(otherGroup.IsSuccess, otherGroup.Error?.Description);
-        Assert.NotNull(otherGroup.Value.IncludedTopics);
-        Assert.Contains("layouts", otherGroup.Value.IncludedTopics);
-        Assert.Contains("./docs/INDEX.md", otherGroup.Value.Guide);
+        Assert.Contains("./docs/INDEX.md", text);
     }
 
     [Fact]
@@ -1793,7 +1766,6 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
         var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
-        var batch = scope.ServiceProvider.GetRequiredService<BatchOperationsHandler>();
 
         var specJson = """
         {
@@ -1844,25 +1816,6 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Contains($"\"workspaceId\":\"{wsId}\"", signalText);
         Assert.Contains("Theme Signal Study", signalText);
         Assert.Contains("\"producer\":\"mby/", signalText);
-
-        var batchWeb = _fx.SubDir("batch_all_themes_web");
-        var batchSignalDir = _fx.SubDir("batch_signal_root");
-        var batchJson = JsonSerializer.Serialize(new[]
-        {
-            new
-            {
-                op = "build",
-                addr = wsId,
-                @out = batchWeb,
-                allThemes = true,
-                signal = true,
-                signalDir = batchSignalDir
-            }
-        });
-        var batchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: batchJson));
-        Assert.True(batchRes.IsSuccess, batchRes.Error?.Description);
-        Assert.Contains("mby-theme-override", await File.ReadAllTextAsync(Path.Combine(batchWeb, "app.js")));
-        Assert.True(File.Exists(Path.Combine(batchSignalDir, ".meloberry", "events.jsonl")));
     }
 
     [Fact]
@@ -1954,50 +1907,6 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Equal("2026-11-28T07:05:00Z", beta.LatestCompletedAtUtc);
     }
 
-    [Fact]
-    public async Task BatchRollback_RevertsSignalFileCreatedOrModifiedByBuildStep()
-    {
-        using var sp = _fx.CreateProvider();
-        using var scope = sp.CreateScope();
-        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
-        var batch = scope.ServiceProvider.GetRequiredService<BatchOperationsHandler>();
-
-        var spec = """{"kind":"quiz","quizType":"mcq","name":"Signal Rollback","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""";
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, spec, _fx.WorkDir));
-        Assert.True(applied.IsSuccess, applied.Error?.Description);
-        var wsId = applied.Value.TargetId;
-
-        var sigDir = _fx.SubDir("batch_sig_dir");
-        var sigPath = Path.Combine(sigDir, ".meloberry", "events.jsonl");
-        Directory.CreateDirectory(Path.GetDirectoryName(sigPath)!);
-        await File.WriteAllTextAsync(sigPath, "previous-signal-content");
-        var webOut = Path.Combine(_fx.SubDir("batch_web_out"), "rolled_back_web");
-
-        var opsJson = $$"""
-        [
-          { "op": "build", "addr": "{{wsId}}", "out": "{{webOut.Replace("\\", "\\\\")}}", "signal": true, "signalDir": "{{sigDir.Replace("\\", "\\\\")}}" },
-          { "op": "patch", "addr": "{{wsId}}", "data": { "nonExistentField": true } }
-        ]
-        """;
-        var batchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: opsJson));
-        Assert.False(batchRes.IsSuccess);
-        Assert.False(Directory.Exists(webOut));
-        Assert.Equal("previous-signal-content", await File.ReadAllTextAsync(sigPath));
-
-        // Also verify newly created .meloberry/events.jsonl is deleted on rollback
-        var freshSigDir = _fx.SubDir("batch_fresh_sig_dir");
-        var freshSigPath = Path.Combine(freshSigDir, ".meloberry", "events.jsonl");
-        var freshWebOut = Path.Combine(_fx.SubDir("batch_fresh_web_out"), "rolled_back_fresh");
-        var freshOpsJson = $$"""
-        [
-          { "op": "build", "addr": "{{wsId}}", "out": "{{freshWebOut.Replace("\\", "\\\\")}}", "signal": true, "signalDir": "{{freshSigDir.Replace("\\", "\\\\")}}" },
-          { "op": "patch", "addr": "{{wsId}}", "data": { "nonExistentField": true } }
-        ]
-        """;
-        var freshBatchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: freshOpsJson));
-        Assert.False(freshBatchRes.IsSuccess);
-        Assert.False(File.Exists(freshSigPath));
-    }
 }
 
 public sealed class PrimePromptAndReadinessTests : IDisposable
@@ -2007,25 +1916,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task PrimeAgentsMd_RejectsRemovedContainers_And_AllowsSessionTopics()
-    {
-        using var sp = _fx.CreateProvider();
-        using var scope = sp.CreateScope();
-        var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
-
-        // Session includes both question topics (mcq), blocks (link), and formats (markdown)
-        var sessionRes = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Topics: ["mcq", "link", "markdown"],
-            Format: "agents-md"));
-        Assert.True(sessionRes.IsSuccess, sessionRes.Error?.Description);
-        Assert.NotNull(sessionRes.Value.IncludedTopics);
-        Assert.Contains("mcq", sessionRes.Value.IncludedTopics);
-        Assert.Contains("link", sessionRes.Value.IncludedTopics);
-        Assert.Contains("markdown", sessionRes.Value.IncludedTopics);
-    }
-
-    [Fact]
-    public async Task PrimePrompt_RendersAllThreeWorkflowModes_MelomgHint_AgentsMdNotice_And_5McqFallback()
+    public async Task PrimePrompt_RendersWorkflowModes_MelomgHint_And_5McqFallback()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -2043,7 +1934,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         var blueprint = new WorkspaceDraftSnapshot(
             Title: "Renal Physiology",
             Description: "GFR and tubular transport",
-            WorkflowMode: DraftWorkflowMode.ClassicPrompt,
+            WorkflowMode: DraftWorkflowMode.LiveAgent,
             WorkingDirectory: ws,
             UseMelomgForPdfs: true,
             Components:
@@ -2059,21 +1950,13 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
 
         var rawJson = JsonSerializer.Serialize(blueprint, jsonOpts);
 
-        // ClassicPrompt
-        var classic = await prime.HandleAsync(new GetPrimeGuideQuery(
+        // Removed classicPrompt mode is rejected
+        var removedMode = await prime.HandleAsync(new GetPrimeGuideQuery(
             Format: "prompt",
             InlineBlueprintJson: rawJson,
             Mode: "classicPrompt"));
-        Assert.True(classic.IsSuccess, classic.Error?.Description);
-        Assert.Contains("AGENTS.md Ready", classic.Value.Guide);
-        Assert.Contains("mby pdf extract <pdf>", classic.Value.Guide);
-        Assert.Contains("Exact Sequence", classic.Value.Guide);
-        Assert.Contains("5 `mcq`", classic.Value.Guide);
-        Assert.False(string.IsNullOrWhiteSpace(classic.Value.PlainText));
-        Assert.DoesNotContain("**", classic.Value.PlainText);
-        Assert.NotNull(classic.Value.Readiness);
-        Assert.False(classic.Value.Readiness!.IsReady);
-
+        Assert.False(removedMode.IsSuccess);
+        Assert.Equal("Cli.InvalidArgs", removedMode.Error!.Code);
         // Direct
         var direct = await prime.HandleAsync(new GetPrimeGuideQuery(
             Format: "prompt",
@@ -2097,7 +1980,12 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.Contains("mby pdf install", live.Value.Guide);
         Assert.Contains("mby", live.Value.Guide);
         Assert.DoesNotContain("meloberry_apply_plan", live.Value.Guide);
-
+        Assert.Contains("Exact Sequence", live.Value.Guide);
+        Assert.Contains("5 `mcq`", live.Value.Guide);
+        Assert.False(string.IsNullOrWhiteSpace(live.Value.PlainText));
+        Assert.DoesNotContain("**", live.Value.PlainText);
+        Assert.NotNull(live.Value.Readiness);
+        Assert.False(live.Value.Readiness!.IsReady);
         // When MELOMG is unavailable, prompt omits mby pdf instructions
         var liveNoMelomg = await prime.HandleAsync(new GetPrimeGuideQuery(
             Format: "prompt",
@@ -2159,18 +2047,21 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
     {
         using var sp = _fx.CreateProvider("appdata_scaffold_rt");
         using var scope = sp.CreateScope();
-        var scaffold = scope.ServiceProvider.GetRequiredService<ScaffoldHandler>();
+        var scaffold = scope.ServiceProvider.GetRequiredService<GenerateScaffoldHandler>();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
         var txMgr = scope.ServiceProvider.GetRequiredService<IChainTransactionManager>();
 
         var srcDir = _fx.SubDir("scaffold_src");
         var assetsSrc = Path.Combine(srcDir, "assets");
         Directory.CreateDirectory(assetsSrc);
         await TestAssets.WritePngAsync(Path.Combine(assetsSrc, "heart.png"));
-        await File.WriteAllTextAsync(Path.Combine(assetsSrc, "heart.masks.json"), """
+        await File.WriteAllTextAsync(Path.Combine(assetsSrc, "heart.meta.json"), """
             {
-              "boxes": [
-                { "label": "Aorta", "rect": [0.1, 0.1, 0.2, 0.2] },
-                { "label": "Mitral", "rect": [0.4, 0.4, 0.2, 0.2] }
+              "pixelWidth": 1000,
+              "pixelHeight": 1000,
+              "appliedMasks": [
+                { "pixelX": 100, "pixelY": 100, "pixelWidth": 200, "pixelHeight": 200, "text": "Aorta" },
+                { "pixelX": 400, "pixelY": 400, "pixelWidth": 200, "pixelHeight": 200, "text": "Mitral" }
               ]
             }
             """);
@@ -2191,7 +2082,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
                   "topic": "diagram-explore",
                   "content": {
                     "mode": "rawText",
-                    "rawText": ":::diagram-explore{image=\"assets/heart.png\" masks=\"assets/heart.masks.json\"}\n- Aorta: Main systemic artery.\n:::"
+                    "rawText": ":::diagram-explore{image=\"assets/heart.png\" masks=\"assets/heart.meta.json\"}\n- Aorta: Main systemic artery.\n:::"
                   }
                 }
               ]
@@ -2214,7 +2105,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
                 {
                   "id": "rel_1",
                   "topic": "relabel",
-                  "content": { "mode": "rawText", "rawText": ":::relabel{image=\"assets/heart.png\" masks=\"assets/heart.masks.json\"}\nprompt: Label the aorta\ninclude: Aorta\n:::" }
+                  "content": { "mode": "rawText", "rawText": ":::relabel{image=\"assets/heart.png\" masks=\"assets/heart.meta.json\"}\nprompt: Label the aorta\ninclude: Aorta\n:::" }
                 }
               ]
             }
@@ -2223,17 +2114,22 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         """;
 
         var jsonOut = Path.Combine(_fx.TempRoot, "scaffold_out", "study.json");
-        var res = await scaffold.HandleAsync(new ScaffoldCommand(
+        var res = await scaffold.HandleAsync(new GenerateScaffoldCommand(
             InlineJson: blueprint,
             Format: "json",
             OutputPath: jsonOut,
-            Apply: true,
-            ApplyWorkingDirectory: _fx.WorkDir,
+            StageForApply: true,
             BaseDirectoryOverride: srcDir));
         Assert.True(res.IsSuccess, res.Error?.Description);
-        Assert.NotNull(res.Value.Applied);
+        var appliedRes = await apply.HandleAsync(new ApplySpecCommand(
+            null,
+            null,
+            res.Value.RawJson,
+            WorkingDirectory: _fx.WorkDir,
+            AssetBaseDirectoryOverride: res.Value.ApplyAssetBaseDirectory));
+        Assert.True(appliedRes.IsSuccess, appliedRes.Error?.Description);
         Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.png")));
-        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.masks.json")));
+        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.meta.json")));
         Assert.Contains("\"text\"", res.Value.RawJson);
         Assert.Contains("\"masksPath\"", res.Value.RawJson);
 
@@ -2245,19 +2141,19 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
 
         using (var tx = txMgr.Begin())
         {
-            var mdRes = await scaffold.HandleAsync(new ScaffoldCommand(
+            var mdRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
                 InlineJson: blueprint,
                 Format: "md",
                 OutputPath: mdOutDir,
-                Apply: false,
+                StageForApply: false,
                 BaseDirectoryOverride: srcDir));
             Assert.True(mdRes.IsSuccess, mdRes.Error?.Description);
 
-            var jRes = await scaffold.HandleAsync(new ScaffoldCommand(
+            var jRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
                 InlineJson: blueprint,
                 Format: "json",
                 OutputPath: jsonOut,
-                Apply: false,
+                StageForApply: false,
                 BaseDirectoryOverride: srcDir));
             Assert.True(jRes.IsSuccess, jRes.Error?.Description);
 

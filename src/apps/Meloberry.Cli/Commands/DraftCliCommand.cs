@@ -20,7 +20,7 @@ public sealed class DraftCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "title", "desc", "authoring-format", "mode",
+        "workspace", "title", "desc", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
         "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir",
         "export-target", "package-out", "target-platform", "theme"
@@ -39,8 +39,7 @@ public sealed class DraftCliCommand : CliCommand
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
-                "--authoring-format <fmt>      'markdownDirectory', 'singleMarkdown', or 'json'.",
-                "--mode <mode>                 Workflow mode: 'direct', 'liveAgent', or 'classicPrompt'.",
+                "--mode <mode>                 Workflow mode: 'direct' or 'liveAgent'.",
                 "--use-melomg <true|false>     Enable or disable melomg PDF figure extraction guidance.",
                 "--allow-placeholders <bool>   Persist allowPlaceholdersOnFinalize on 'draft patch'.",
                 "--source-text <text>          Update or clear (\"\") inline draft source notes.",
@@ -245,21 +244,12 @@ public sealed class DraftCliCommand : CliCommand
                     "Option '--placeholders' is not supported for 'draft patch'. Use '--allow-placeholders true|false'.",
                     context.GlobalOptions.Json);
 
-            DraftAuthoringFormat? authoringFormat = null;
-            var rawFmt = context.GetOptionValue("authoring-format");
-            if (rawFmt is not null)
-            {
-                if (!DraftEnumParser.TryParseAuthoringFormat(rawFmt, out var parsedFmt))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid authoring format '{rawFmt}'. Use 'markdownDirectory', 'singleMarkdown', or 'json'.", context.GlobalOptions.Json);
-                authoringFormat = parsedFmt;
-            }
-
             DraftWorkflowMode? workflowMode = null;
             if (context.NamedOptions.ContainsKey("mode"))
             {
                 var rawMode = context.GetOptionValue("mode") ?? string.Empty;
                 if (!DraftEnumParser.TryParseWorkflowMode(rawMode, out var parsedMode))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --mode '{rawMode}'. Use 'direct', 'liveAgent', or 'classicPrompt'.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --mode '{rawMode}'. Use 'direct' or 'liveAgent'.", context.GlobalOptions.Json);
                 workflowMode = parsedMode;
             }
 
@@ -288,7 +278,6 @@ public sealed class DraftCliCommand : CliCommand
                 HasTitle: context.NamedOptions.ContainsKey("title"),
                 Description: context.GetOptionValue("desc"),
                 HasDescription: context.NamedOptions.ContainsKey("desc"),
-                AuthoringFormat: authoringFormat,
                 WorkflowMode: workflowMode,
                 UseMelomgForPdfs: useMelomg,
                 AllowPlaceholdersOnFinalize: allowPlaceholders,

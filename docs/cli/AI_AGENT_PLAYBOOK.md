@@ -55,7 +55,7 @@ mby pdf index ./chapter4.pdf --workspace . --json
 mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-boxes-yaml --for relabel --json
 ```
 
-Use the generated `assets/*.png` and `.masks.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
+Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
 
 ---
 
@@ -63,21 +63,6 @@ Use the generated `assets/*.png` and `.masks.json` sidecars directly in `q.relab
 
 ```bash
 mby build ./articles/ -o ./dist_web --ephemeral --all-themes --verify --json
-```
-
----
-
-## 5. Spaced-Repetition Telemetry & Review Decks
-
-Live `/api/analysis` runs and `mby analyze <webDir> --ingest <report.json>` automatically feed `<app-data>/review_schedule.db`:
-
-```bash
-# Inspect due review queue (all workspaces or scoped to one)
-mby review status --json
-
-# Compile a cross-workspace WebApp or portable .mbypkg v0 review deck
-mby review build --limit 30 -o ./review_web --all-themes --json
-mby review export android ./daily_review.mbypkg --limit 30 --json
 ```
 
 ---

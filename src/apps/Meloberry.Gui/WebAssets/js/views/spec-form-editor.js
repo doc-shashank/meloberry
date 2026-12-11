@@ -120,26 +120,18 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
   const raw = String(rawText || "").trim();
 
   if (t === "callout") {
-    const parsed = parseOuterDirective(raw, ["callout", "pearl", "clinical", "warning"]);
+    const parsed = parseOuterDirective(raw, ["callout"]);
     if (!parsed.ok) return { ok: false };
     if (parsed.empty) {
       const defTone = CALLOUT_TONES.has(String(subtype || "").toLowerCase()) ? String(subtype).toLowerCase() : "pearl";
       return { ok: true, data: { tone: defTone, title: "", body: "" } };
     }
     if (Object.keys(parsed.subSections).length > 0) return { ok: false };
+    if (parsed.positional) return { ok: false };
+    if (!hasOnlyKeys(parsed.attrs, new Set(["tone", "title"]))) return { ok: false };
 
-    let tone;
-    let title = "";
-    if (parsed.name === "callout") {
-      if (parsed.positional) return { ok: false };
-      if (!hasOnlyKeys(parsed.attrs, new Set(["tone", "title"]))) return { ok: false };
-      tone = (parsed.attrs.tone || "pearl").toLowerCase();
-      title = parsed.attrs.title || "";
-    } else {
-      if (!hasOnlyKeys(parsed.attrs, new Set(["title"]))) return { ok: false };
-      tone = parsed.name;
-      title = parsed.attrs.title || parsed.positional || "";
-    }
+    const tone = (parsed.attrs.tone || "pearl").toLowerCase();
+    const title = parsed.attrs.title || "";
     if (!CALLOUT_TONES.has(tone)) return { ok: false };
     return { ok: true, data: { tone, title, body: parsed.mainBody } };
   }
@@ -150,16 +142,9 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
     if (parsed.empty) return { ok: true, data: { front: "", back: "" } };
     if (parsed.positional || Object.keys(parsed.attrs).length > 0) return { ok: false };
     if (!hasOnlyKeys(parsed.subSections, new Set(["front", "back"]))) return { ok: false };
-    if (!Object.hasOwn(parsed.subSections, "back")) return { ok: false };
-
-    let front;
-    if (Object.hasOwn(parsed.subSections, "front")) {
-      if (parsed.mainBody) return { ok: false };
-      front = parsed.subSections.front;
-    } else {
-      front = parsed.mainBody;
-    }
-    return { ok: true, data: { front, back: parsed.subSections.back } };
+    if (parsed.mainBody) return { ok: false };
+    if (!Object.hasOwn(parsed.subSections, "front") || !Object.hasOwn(parsed.subSections, "back")) return { ok: false };
+    return { ok: true, data: { front: parsed.subSections.front, back: parsed.subSections.back } };
   }
 
   if (t === "mcq") {

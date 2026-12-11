@@ -72,7 +72,6 @@ public sealed class ActivateWorkspaceHandler(
                 hasTitle: updateTitle,
                 description: command.Description,
                 hasDescription: updateDescription,
-                authoringFormat: null,
                 workflowMode: null,
                 useMelomgForPdfs: null,
                 allowPlaceholdersOnFinalize: null,
@@ -146,9 +145,7 @@ public sealed class ActivateWorkspaceHandler(
 
             var primeRes = await primeGuideHandler.HandleAsync(
                 new GetPrimeGuideQuery(
-                    Topics: null,
                     Format: "agents-md",
-                    AuthoringFormat: MapAuthoringFormatToWire(draft.AuthoringFormat),
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
                     ExtraSections: extraSections,
@@ -194,13 +191,6 @@ public sealed class ActivateWorkspaceHandler(
             CliPath: resolvedCli,
             ExportedDocPaths: exportedDocPaths);
     }
-
-    private static string MapAuthoringFormatToWire(DraftAuthoringFormat format) => format switch
-    {
-        DraftAuthoringFormat.SingleMarkdown => "singleMarkdown",
-        DraftAuthoringFormat.Json => "json",
-        _ => "markdownDirectory"
-    };
 
     public static string BuildLiveCliWorkflowSection(
         bool includeMelomg = true,

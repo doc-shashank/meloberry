@@ -139,11 +139,8 @@ public sealed class ExtractPdfFiguresHandler(
             if (!string.IsNullOrWhiteSpace(relImg))
                 changedAssets.Add(relImg);
 
-            var masksPath = Path.ChangeExtension(fig.ImagePath, ".masks.json");
             var metaPath = Path.ChangeExtension(fig.ImagePath, ".meta.json");
-            string? resolvedSidecar = (!string.IsNullOrWhiteSpace(masksPath) && File.Exists(masksPath))
-                ? masksPath
-                : ((!string.IsNullOrWhiteSpace(metaPath) && File.Exists(metaPath)) ? metaPath : null);
+            string? resolvedSidecar = (!string.IsNullOrWhiteSpace(metaPath) && File.Exists(metaPath)) ? metaPath : null;
             string? relMasks = null;
             if (resolvedSidecar is not null)
             {

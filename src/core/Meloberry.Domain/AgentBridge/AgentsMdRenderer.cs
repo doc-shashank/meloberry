@@ -1,30 +1,12 @@
 using System.Text;
-using Meloberry.Domain.ContentSpecs;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.AgentBridge;
-
-public sealed record AgentsMdTopicSchema(
-    string Topic,
-    string Category,
-    string DisplayName,
-    string Summary,
-    string Command,
-    string CompactSignature,
-    IReadOnlyList<TopicFieldSpec> Fields,
-    string? ExampleJson = null,
-    string? MarkdownHint = null,
-    string? MarkdownStarter = null);
 
 public sealed record AgentsMdRenderInput(
     string ExecutableName,
     string Version,
     string? WorkspacePath,
-    string AuthoringFormat,
-    IReadOnlyList<AgentsMdTopicSchema> SelectedSchemas,
     IReadOnlyList<string>? ExtraSections = null);
 
 public static class AgentsMdRenderer
@@ -43,7 +25,7 @@ public static class AgentsMdRenderer
 
         AppendToolsetSection(sb, input, Cmd);
         AppendContractSection(sb, Cmd);
-        AppendWorkflowSection(sb, input, Cmd);
+        AppendWorkflowSection(sb, Cmd);
         AppendDocsIndexSection(sb, Cmd);
 
         if (input.ExtraSections is { Count: > 0 })
@@ -88,7 +70,7 @@ public static class AgentsMdRenderer
         sb.AppendLine();
     }
 
-    private static void AppendWorkflowSection(StringBuilder sb, AgentsMdRenderInput input, string cmd)
+    private static void AppendWorkflowSection(StringBuilder sb, string cmd)
     {
         sb.AppendLine("## 3. Canonical Authoring & Sync Workflow");
         sb.AppendLine();
@@ -117,23 +99,6 @@ public static class AgentsMdRenderer
 
     private static string FormatContainerLabel() =>
         DraftDisplayLabels.FormatSessionLabel(includeStudySubtitle: true);
-
-    private static string NormalizeAuthoringFormat(string? authoringFormat)
-    {
-        return (authoringFormat ?? string.Empty).Trim().ToLowerInvariant() switch
-        {
-            "singlemarkdown" => "singleMarkdown",
-            "json" => "json",
-            _ => "markdownDirectory"
-        };
-    }
-
-    private static string FormatAuthoringLabel(string? authoringFormat) => NormalizeAuthoringFormat(authoringFormat) switch
-    {
-        "singleMarkdown" => DraftDisplayLabels.FormatAuthoringLabel(DraftAuthoringFormat.SingleMarkdown, includePaths: true),
-        "json" => DraftDisplayLabels.FormatAuthoringLabel(DraftAuthoringFormat.Json, includePaths: true),
-        _ => DraftDisplayLabels.FormatAuthoringLabel(DraftAuthoringFormat.MarkdownDirectory, includePaths: true)
-    };
 
     public static string BuildLiveCliWorkflowSection(
         bool includeMelomg = true,

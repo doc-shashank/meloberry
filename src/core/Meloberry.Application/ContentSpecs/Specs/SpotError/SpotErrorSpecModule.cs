@@ -1,11 +1,8 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.SpotError;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.SpotError;
 
@@ -101,19 +98,6 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
             await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
     }
 
-    public void ProjectQuestionSpec(Question question, JsonObject obj, Func<Question, bool, JsonObject> projectNestedQuestion)
-    {
-        if (Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se) && se is not null)
-        {
-            obj["text"] = se.Template;
-            SpecModuleHelpers.AddIfNotEmpty(obj, "imagePath", se.ImagePath);
-            obj["requireFix"] = se.RequireFix;
-            obj["allowNoError"] = se.AllowNoError;
-            obj["noError"] = se.NoError;
-            SpecModuleHelpers.AddIfNotEmpty(obj, "explanation", se.Explanation);
-        }
-    }
-
     public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
     {
         var sb = new StringBuilder();
@@ -133,68 +117,5 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, se?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
-    }
-
-    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "text", "imagePath", "requireFix", "allowNoError", "noError", "explanation", "ref", "layoutOverrides"
-    };
-
-    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
-
-    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
-    {
-        if (topKeyLower is "requirefix" or "allownoerror" or "noerror" && !string.Equals(rawValue.Trim(), "null", StringComparison.OrdinalIgnoreCase))
-            return SpecPatchHelpers.TryParseBoolSetValue(rawValue, out parsedValue);
-        parsedValue = null;
-        return false;
-    }
-
-    public async Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
-    {
-        if (question is not PayloadQuestion pq ||
-            !Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var current) || current is null)
-            return new Error("Patch.InvalidValue", "Existing spot-error question has corrupted payload JSON.", ErrorType.Validation);
-
-        var template = current.Template;
-        var segments = current.Segments ?? [];
-        var requireFix = current.RequireFix;
-        var allowNoError = current.AllowNoError;
-        var noError = current.NoError;
-        var explanation = current.Explanation;
-        var imagePath = current.ImagePath;
-
-        if (SpecPatchHelpers.TryGetProp(patch, "text", out var textNode))
-        {
-            if (textNode is null || textNode.GetValueKind() != JsonValueKind.String)
-                return new Error("Patch.InvalidValue", "'text' must be a non-empty string.", ErrorType.Validation, Path: "text");
-            template = textNode.GetValue<string>();
-            var segsRes = Phase1PayloadRules.ParseSpotErrorTemplate(template);
-            if (!segsRes.IsSuccess) return segsRes.Error!;
-            segments = segsRes.Value;
-        }
-        if (SpecPatchHelpers.TryGetProp(patch, "imagePath", out var imgNode))
-        {
-            var imgRes = await context.CopyPatchedImageAsync(imgNode, "imagePath", allowNull: true, "'imagePath' must be a string or null.", ct);
-            if (!imgRes.IsSuccess) return imgRes.Error!;
-            imagePath = imgRes.Value;
-        }
-        if (SpecPatchHelpers.TryReadBool(patch, "requireFix", out var rfVal, out var rfErr)) requireFix = rfVal;
-        else if (rfErr is not null) return rfErr;
-        bool allowNoErrorExplicit = SpecPatchHelpers.TryReadBool(patch, "allowNoError", out var aneVal, out var aneErr);
-        if (aneErr is not null) return aneErr;
-        if (allowNoErrorExplicit) allowNoError = aneVal;
-        if (SpecPatchHelpers.TryReadBool(patch, "noError", out var neVal, out var neErr))
-        {
-            noError = neVal;
-            if (noError && !allowNoErrorExplicit) allowNoError = true;
-        }
-        else if (neErr is not null) return neErr;
-        if (noError && !allowNoError)
-            return new Error("Patch.InvalidValue", "Spot-the-error question cannot have 'noError=true' with 'allowNoError=false'.", ErrorType.Validation, Path: "allowNoError");
-        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
-        else if (expErr is not null) return expErr;
-
-        return pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new SpotErrorPayload(template, segments, requireFix, allowNoError, noError, explanation, imagePath)));
     }
 }

@@ -15,27 +15,6 @@ public sealed record AddAssetResponse(
     string FullPath,
     bool AlreadyExisted);
 
-public sealed record WorkspaceAssetItem(
-    string RelativePath,
-    string FullPath,
-    long SizeBytes,
-    bool IsReferenced,
-    bool IsOrphan);
-
-public sealed record ListAssetsQuery(string WorkspaceAddress);
-
-public sealed record ListAssetsResponse(
-    string WorkspaceId,
-    IReadOnlyList<WorkspaceAssetItem> Assets);
-
-public sealed record PruneAssetsCommand(string WorkspaceAddress, bool DryRun = false);
-
-public sealed record PruneAssetsResponse(
-    string WorkspaceId,
-    IReadOnlyList<string> RemovedAssets,
-    long BytesFreed,
-    bool DryRun);
-
 public sealed class AddAssetHandler(
     IWorkspaceDirectoryResolver workspaceResolver,
     IContentInspector contentInspector,
@@ -95,70 +74,5 @@ public sealed class AddAssetHandler(
 
         var fullAssetPath = Path.GetFullPath(Path.Combine(storageDir, copyRes.Value.RelativeAssetPath.Replace('/', Path.DirectorySeparatorChar)));
         return new AddAssetResponse(workspaceId, copyRes.Value.RelativeAssetPath, fullAssetPath, copyRes.Value.AlreadyExisted);
-    }
-}
-
-public sealed class ListAssetsHandler(IWorkspaceAssetReferenceQuery assetReferenceQuery)
-{
-    public async Task<Result<ListAssetsResponse>> HandleAsync(ListAssetsQuery query, CancellationToken cancellationToken = default)
-    {
-        var resolved = await assetReferenceQuery.ResolveReferencedAssetsAsync(query.WorkspaceAddress, cancellationToken);
-        if (!resolved.IsSuccess) return resolved.Error!;
-        var entity = resolved.Value;
-
-        var assetsDir = Path.Combine(entity.StorageDirectory, "assets");
-        var items = new List<WorkspaceAssetItem>();
-        if (Directory.Exists(assetsDir))
-        {
-            foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
-            {
-                var rel = $"assets/{Path.GetFileName(file)}";
-                var info = new FileInfo(file);
-                bool isRef = entity.ReferencedAssets.Contains(rel);
-                items.Add(new WorkspaceAssetItem(rel, info.FullName, info.Length, isRef, !isRef));
-            }
-        }
-
-        return new ListAssetsResponse(entity.WorkspaceId, items);
-    }
-}
-
-public sealed class PruneAssetsHandler(
-    IWorkspaceAssetReferenceQuery assetReferenceQuery,
-    IChainTransactionManager? transactionManager = null)
-{
-    public async Task<Result<PruneAssetsResponse>> HandleAsync(PruneAssetsCommand command, CancellationToken cancellationToken = default)
-    {
-        var resolved = await assetReferenceQuery.ResolveReferencedAssetsAsync(command.WorkspaceAddress, cancellationToken);
-        if (!resolved.IsSuccess) return resolved.Error!;
-        var entity = resolved.Value;
-
-        var assetsDir = Path.Combine(entity.StorageDirectory, "assets");
-        var removed = new List<string>();
-        long bytesFreed = 0;
-
-        if (!Directory.Exists(assetsDir))
-            return new PruneAssetsResponse(entity.WorkspaceId, removed, 0, command.DryRun);
-
-        if (!command.DryRun)
-            transactionManager?.NotifyWorkspaceMutating(entity.StorageDirectory);
-
-        foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
-        {
-            var rel = $"assets/{Path.GetFileName(file)}";
-            if (entity.ReferencedAssets.Contains(rel))
-                continue;
-
-            var size = new FileInfo(file).Length;
-            if (!command.DryRun)
-            {
-                transactionManager?.BackupFileForRollback(file);
-                File.Delete(file);
-            }
-            removed.Add(rel);
-            bytesFreed += size;
-        }
-
-        return new PruneAssetsResponse(entity.WorkspaceId, removed, bytesFreed, command.DryRun);
     }
 }

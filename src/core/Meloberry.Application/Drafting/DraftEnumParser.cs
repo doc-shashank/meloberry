@@ -77,41 +77,6 @@ public static class DraftEnumParser
             : InvalidEnumError("contentMode", raw, "none, rawText, markdownFile, imageFile");
     }
 
-    public static bool TryParseAuthoringFormat(string? raw, out DraftAuthoringFormat value)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            value = default;
-            return false;
-        }
-
-        switch (NormalizeToken(raw))
-        {
-            case "markdowndirectory":
-                value = DraftAuthoringFormat.MarkdownDirectory;
-                return true;
-            case "singlemarkdown":
-                value = DraftAuthoringFormat.SingleMarkdown;
-                return true;
-            case "json":
-                value = DraftAuthoringFormat.Json;
-                return true;
-            default:
-                value = default;
-                return false;
-        }
-    }
-
-    public static Result<DraftAuthoringFormat?> ParseOptionalAuthoringFormat(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return Result<DraftAuthoringFormat?>.Success(null);
-
-        return TryParseAuthoringFormat(raw, out var value)
-            ? Result<DraftAuthoringFormat?>.Success(value)
-            : InvalidEnumError("authoringFormat", raw, "markdownDirectory, singleMarkdown, json");
-    }
-
     public static bool TryParseWorkflowMode(string? raw, out DraftWorkflowMode value)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -128,9 +93,6 @@ public static class DraftEnumParser
             case "liveagent":
                 value = DraftWorkflowMode.LiveAgent;
                 return true;
-            case "classicprompt":
-                value = DraftWorkflowMode.ClassicPrompt;
-                return true;
             default:
                 value = default;
                 return false;
@@ -144,7 +106,7 @@ public static class DraftEnumParser
 
         return TryParseWorkflowMode(raw, out var value)
             ? Result<DraftWorkflowMode?>.Success(value)
-            : InvalidEnumError("workflowMode", raw, "direct, liveAgent, classicPrompt");
+            : InvalidEnumError("workflowMode", raw, "direct, liveAgent");
     }
 
     public static bool TryParseExportTarget(string? raw, out DraftExportTarget value)

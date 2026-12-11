@@ -116,7 +116,7 @@ public static class WorkspaceDocsRenderer
             )
             q.spot_error(f"In [primary hemostasis], [GpIb] binds {error('fibrinogen', fix='vWF')}.", require_fix=True)
             q.mechanism(["Tissue factor exposure", "Factor VIIa activation", "Thrombin burst"], distractors=["Plasminogen activation"])
-            q.relabel(image="assets/fig1.png", masks="assets/fig1.masks.json", mode="bank", style="blur")
+            q.relabel(image="assets/fig1.png", masks="assets/fig1.meta.json", mode="bank", style="blur")
             q.classify({"Intrinsic": ["Factor XII", "Factor XI"], "Extrinsic": ["Factor VII"]})
             q.match([("GpIb", "Adhesion"), ("GpIIb/IIIa", "Aggregation")], distractors=["Fibrinolysis"])
             q.numeric("Normal platelet lower bound (x10^9/L)?", answer=150, tolerance="5%", unit="x10^9/L")
@@ -132,7 +132,7 @@ public static class WorkspaceDocsRenderer
         ## Good Practices
         - Put long article prose and pipe tables in `./content/*.md` and reference them via `file="content/..."` (`text()`, `table()`, `callout()`, and `link()` all support `file=`).
         - Use explicit `id=` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) so spec IDs never shift when reordering (and whenever targeting preconfigured preset IDs).
-        - Prefer `masks="assets/fig.masks.json"` on `relabel()` / `diagram_explore()` instead of manually copying box coordinates. When authoring manual `boxes=`, `rect` is **normalized `0.0–1.0` image fractions `[x, y, w, h]`** (`0 <= x,y < 1`, `w,h > 0`, `x+w <= 1`, `y+h <= 1` — never pixel coordinates).
+        - Prefer `masks="assets/fig.meta.json"` on `relabel()` / `diagram_explore()` instead of manually copying box coordinates. When authoring manual `boxes=`, `rect` is **normalized `0.0–1.0` image fractions `[x, y, w, h]`** (`0 <= x,y < 1`, `w,h > 0`, `x+w <= 1`, `y+h <= 1` — never pixel coordinates).
         - Note that `mby draft sync ./session.yaml` performs a full declarative replace of components/specs (preserving workspace preferences), and `mby draft finalize -o ./dist_web` gives a deterministic output directory.
         - Always run `{{cmd}} draft sync ./session.yaml --dry-run --workspace . --json` (runs full content lint) before committing.
 
@@ -167,7 +167,7 @@ public static class WorkspaceDocsRenderer
         - **Pitfall**: Every row must have the same column count as the header, and `hideableCols` indices must be within `1..columnCount`.
 
         ## 5. `diagram-explore` — Interactive Annotated Diagram
-        - **Attrs**: `image="assets/fig.png"` (required), `masks="assets/fig.masks.json"` (optional), `title`, `caption`, `alt`.
+        - **Attrs**: `image="assets/fig.png"` (required), `masks="assets/fig.meta.json"` (optional), `title`, `caption`, `alt`.
         - **Body**: Either inline `boxes:` YAML (`label`, `rect: [x, y, w, h]`, `note` — all required) OR `masks=` + `- Label: Annotation Markdown` (cannot combine `masks=` and `boxes:`).
         - **Coordinate Contract**: `rect: [x, y, w, h]` values **must be normalized `0.0–1.0` image fractions** (`0 <= x, y < 1`, `w, h > 0`, `x + w <= 1`, `y + h <= 1`), NOT pixel coordinates.
 
@@ -215,7 +215,7 @@ public static class WorkspaceDocsRenderer
         - **Body**: Numbered steps (`1.`, `2a.`, `2b.` for parallel steps) and optional `! Distractor` lines.
 
         ## 8. `relabel` — Interactive Diagram Relabeling
-        - **Attrs**: `image="assets/fig.png"` (required), `masks="assets/fig.masks.json"` (optional), `mode="reveal"|"bank"|"recall"`, `style="solid"|"blur"|"pixelate"|"whiteout"`, `fuzzy`, `caseSensitive`.
+        - **Attrs**: `image="assets/fig.png"` (required), `masks="assets/fig.meta.json"` (optional), `mode="reveal"|"bank"|"recall"`, `style="solid"|"blur"|"pixelate"|"whiteout"`, `fuzzy`, `caseSensitive`.
         - **Body**: `prompt:`, optional `include:` (only with `masks=`), optional `distractors:`, or inline `boxes:` YAML (`label`, `rect: [x, y, w, h]` — cannot combine `masks=` and `boxes:`).
         - **Coordinate Contract**: `rect: [x, y, w, h]` values **must be normalized `0.0–1.0` image fractions** (`0 <= x, y < 1`, `w, h > 0`, `x + w <= 1`, `y + h <= 1`), NOT pixel coordinates.
 

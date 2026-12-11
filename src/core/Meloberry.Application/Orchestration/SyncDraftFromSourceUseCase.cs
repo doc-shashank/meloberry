@@ -138,7 +138,6 @@ public sealed class SyncDraftFromSourceHandler(
         var mergedSnap = projectedSnap with
         {
             WorkflowMode = existingSnap.WorkflowMode,
-            AuthoringFormat = existingSnap.AuthoringFormat,
             UseMelomgForPdfs = existingSnap.UseMelomgForPdfs,
             AllowPlaceholdersOnFinalize = existingSnap.AllowPlaceholdersOnFinalize,
             Attachments = existingSnap.Attachments,

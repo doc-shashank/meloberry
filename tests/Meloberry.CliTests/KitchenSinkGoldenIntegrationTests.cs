@@ -121,7 +121,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             }
         }
 
-        // 5. .mbypkg export -> import -> InspectEntity (Spec & Markdown views) round-trip
+        // 5. .mbypkg export -> import -> Markdown projection round-trip
         var pkgPath = Path.Combine(_fx.TempRoot, "kitchen_sink.mbypkg");
         var importDest = _fx.SubDir("imported_pkg");
 
@@ -155,34 +155,25 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
                 Assert.True(data.GetProperty("includedLayout").GetBoolean());
             }
 
-            // Inspect imported workspace in both Spec and Markdown views and verify round-trip parseability
+            // Project imported workspace to Markdown and verify round-trip parseability
             using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
             using var scope = sp.CreateScope();
-            var inspect = scope.ServiceProvider.GetRequiredService<InspectEntityHandler>();
+            var resolver = scope.ServiceProvider.GetRequiredService<EntityAddressResolver>();
             var specLoader = scope.ServiceProvider.GetRequiredService<IDeclarativeSpecLoader>();
 
             var importedStorageDir = Path.Combine(importDest, importedId);
-            var specViewRes = await inspect.HandleAsync(new InspectEntityQuery(importedStorageDir, InspectViewMode.Spec));
-            Assert.True(specViewRes.IsSuccess, specViewRes.Error?.Description);
-            Assert.NotNull(specViewRes.Value.Spec);
+            var resolvedRes = await resolver.ResolveAsync(importedStorageDir);
+            Assert.True(resolvedRes.IsSuccess, resolvedRes.Error?.Description);
+            Assert.NotNull(resolvedRes.Value.Session);
 
-            var specJson = specViewRes.Value.Spec!.ToJsonString();
-            foreach (var expectedTopic in new[]
-            {
-                "text", "image", "callout", "table", "diagram-explore", "reveal",
-                "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
-                "diff", "mechanism", "relabel", "case", "classify", "match", "numeric"
-            })
-            {
-                Assert.Contains($"\"{expectedTopic}\"", specJson, StringComparison.OrdinalIgnoreCase);
-            }
-            Assert.Contains("vwf_card", specJson, StringComparison.Ordinal);
+            var mdFiles = WorkspaceMarkdownProjector.ProjectSessionToFiles(resolvedRes.Value.Session!);
+            Assert.True(mdFiles.Count >= 3);
+            var combinedMd = string.Join("\n", mdFiles.Values);
+            Assert.Contains("vwf_card", combinedMd, StringComparison.Ordinal);
 
             var mdRoundTripDir = _fx.SubDir("md_roundtrip");
-            var mdViewRes = await inspect.HandleAsync(new InspectEntityQuery(importedStorageDir, InspectViewMode.Markdown, mdRoundTripDir));
-            Assert.True(mdViewRes.IsSuccess, mdViewRes.Error?.Description);
-            Assert.NotNull(mdViewRes.Value.MarkdownFiles);
-            Assert.True(mdViewRes.Value.MarkdownFiles!.Count >= 3);
+            foreach (var (relName, content) in mdFiles)
+                await File.WriteAllTextAsync(Path.Combine(mdRoundTripDir, relName), content);
 
             var reloadedRes = await specLoader.LoadAsync(mdRoundTripDir);
             Assert.True(reloadedRes.IsSuccess, $"Markdown round-trip reload failed: {reloadedRes.Error?.Description}");

@@ -16,13 +16,13 @@ public sealed class PrimeCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "topics", "format", "authoring-format", "workspace", "out", "mode", "blueprint"
+        "format", "workspace", "out", "mode", "blueprint"
     };
 
     public PrimeCliCommand()
         : base(new CommandDescriptor(
             Verb: "prime",
-            Usage: "prime [--workspace dir] [--format docs|card|agents-md|prompt] [--topics t1,t2|@grp] [--mode direct|liveAgent|classicPrompt] [--blueprint file|-] [--plain-text] [-o file]",
+            Usage: "prime [--workspace dir] [--format docs|card|agents-md|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--plain-text] [-o file]",
             Description: "Exports full specification docs + mby_builder.py to the active workspace and updates AGENTS.md links (or prints compact card/prompt).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -30,11 +30,9 @@ public sealed class PrimeCliCommand : CliCommand
             Prerequisites: "Exports docs/SDK in 'docs' mode; stateless for 'card'/'agents-md'; 'prompt' reads from --blueprint <file|-> or --workspace draft.",
             OptionsHelp:
             [
-                "--topics <list|@grp>      Comma-separated topics or @group selector for --format agents-md (default: @content).",
                 "--format <mode>           Output format: 'docs' (default), 'card', 'agents-md', or 'prompt'.",
-                "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct', 'liveAgent', or 'classicPrompt'.",
+                "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct' or 'liveAgent'.",
                 "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
-                "--authoring-format <fmt>  'markdownDirectory' (default), 'singleMarkdown', or 'json'.",
                 "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
                 "--plain-text              Output plain text (stripped Markdown) in text mode and -o output for --format prompt.",
                 "-o, --out <file>          Optional output file path for generated AGENTS.md or prompt."
@@ -43,7 +41,7 @@ public sealed class PrimeCliCommand : CliCommand
             [
                 "mby prime",
                 "mby prime --json",
-                "mby prime --topics mcq,flashcard,link --format agents-md -o ./AGENTS.md --json",
+                "mby prime --format agents-md -o ./AGENTS.md --json",
                 "mby prime --format prompt --workspace ./my_ws --mode liveAgent --json",
                 "mby prime --format prompt --blueprint - --plain-text"
             ]))
@@ -55,17 +53,14 @@ public sealed class PrimeCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count > 0)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|card|agents-md|prompt' or '--topics ...'");
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|card|agents-md|prompt'");
 
             var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
             if (errExit is not null) return errExit.Value;
 
-            var topics = context.GetOptionValues("topics");
             bool plainText = context.HasFlag("plain-text");
             var query = new GetPrimeGuideQuery(
-                Topics: topics.Count > 0 ? topics : null,
                 Format: context.GetOptionValue("format") ?? "docs",
-                AuthoringFormat: context.GetOptionValue("authoring-format") ?? "markdownDirectory",
                 WorkspacePath: context.GetOptionValue("workspace"),
                 OutputFilePath: context.GetOptionValue("out"),
                 BlueprintFilePath: blueprintFile,

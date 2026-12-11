@@ -15,11 +15,6 @@ public static class TestAssets
         await File.WriteAllBytesAsync(path, bytes);
     }
 
-    public static async Task WriteMasksSidecarAsync(string path, string jsonContent)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, jsonContent);
-    }
 
     public static async Task WriteMelomgMetaAsync(string path, string jsonContent)
     {

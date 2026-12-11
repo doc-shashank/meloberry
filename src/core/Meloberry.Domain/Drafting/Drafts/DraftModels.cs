@@ -5,10 +5,7 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.Drafting.Drafts;
 
-public enum DraftWorkflowMode { Direct, LiveAgent, ClassicPrompt }
-
-public enum DraftAuthoringFormat { MarkdownDirectory, SingleMarkdown, Json }
-
+public enum DraftWorkflowMode { Direct, LiveAgent }
 public enum DraftExportTarget { WebApp, Mbypkg, Both }
 
 public sealed record DraftSourceAttachment(
@@ -51,7 +48,6 @@ public sealed record WorkspaceDraftSnapshot(
     string? Title = null,
     string? Description = null,
     DraftWorkflowMode WorkflowMode = DraftWorkflowMode.Direct,
-    DraftAuthoringFormat AuthoringFormat = DraftAuthoringFormat.MarkdownDirectory,
     string? WorkingDirectory = null,
     string? SourceText = null,
     IReadOnlyList<DraftSourceAttachment>? Attachments = null,
@@ -146,17 +142,9 @@ public static class DraftDisplayLabels
     public static string FormatSessionLabel(bool includeStudySubtitle = false) =>
         includeStudySubtitle ? "Study Session (Articles + Quizzes)" : "Study Session";
 
-    public static string FormatAuthoringLabel(DraftAuthoringFormat fmt, bool includePaths = false) => fmt switch
-    {
-        DraftAuthoringFormat.SingleMarkdown => includePaths ? "Single Markdown File (`./study.md`)" : "Single Markdown",
-        DraftAuthoringFormat.Json => includePaths ? "JSON (`./spec.json`)" : "JSON",
-        _ => includePaths ? "Modular Markdown Directory (`./study_src/`)" : "Modular Markdown Directory"
-    };
-
     public static string FormatWorkflowLabel(DraftWorkflowMode mode) => mode switch
     {
         DraftWorkflowMode.LiveAgent => "Live Agent",
-        DraftWorkflowMode.ClassicPrompt => "Classic Prompt",
         _ => "Direct Build"
     };
 }

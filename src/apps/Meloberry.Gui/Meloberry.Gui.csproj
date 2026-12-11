@@ -7,8 +7,7 @@
     <SelfContained>false</SelfContained>
     <UseWindowsForms>false</UseWindowsForms>
     <UseWPF>false</UseWPF>
-    <AssemblyName>Meloberry.Gui</AssemblyName>
-    <AssemblyName Condition="'$(Configuration)' == 'Release'">Meloberry</AssemblyName>
+    <AssemblyName>Meloberry</AssemblyName>
     <RootNamespace>Meloberry.Gui</RootNamespace>
     <Product>Meloberry</Product>
     <Description>Lightweight Win32 + WebView2 desktop host for Meloberry study workspaces and MELOMG PDF figure extraction.</Description>

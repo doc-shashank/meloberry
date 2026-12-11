@@ -445,40 +445,6 @@ internal static partial class MarkdownDirectiveFrame
         return (x, y, w, h);
     }
 
-    public static Result<bool> TryApplyYamlBoxCoord(
-        string key,
-        string val,
-        string errorCode,
-        string directiveTag,
-        int openLine,
-        string sourceLabel,
-        ref double? x,
-        ref double? y,
-        ref double? w,
-        ref double? h)
-    {
-        if (key == "rect")
-        {
-            var rectRes = ParseYamlRect(val, errorCode, directiveTag, openLine, sourceLabel);
-            if (!rectRes.IsSuccess) return rectRes.Error!;
-            (x, y, w, h) = rectRes.Value;
-            return true;
-        }
-
-        if (key is "x" or "y" or "w" or "h")
-        {
-            if (!double.TryParse(val.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
-                return new Error(errorCode, $"Invalid coordinate '{key}: {val}' in '{directiveTag}' at line {openLine} of '{sourceLabel}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
-            if (key == "x") x = num;
-            else if (key == "y") y = num;
-            else if (key == "w") w = num;
-            else h = num;
-            return true;
-        }
-
-        return false;
-    }
-
     public static string UnescapeQuotedValue(string raw, char quoteChar)
     {
         if (string.IsNullOrEmpty(raw) || !raw.Contains('\\'))

@@ -11,7 +11,7 @@ namespace Meloberry.Domain.Drafting.Scaffolding;
 
 /// <summary>
 /// Pure domain scaffold generator supporting all 19 content topics in both JSON and Modular Markdown formats,
-/// compatible with `.mbypreset` v1 and `PromptDraftBlueprint` study sessions.
+/// compatible with study session blueprints and starter `.mbypreset` presets.
 /// </summary>
 public static class ScaffoldGenerator
 {
