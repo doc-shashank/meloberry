@@ -90,68 +90,43 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                 var root = doc.RootElement;
                 var boxes = new List<RelabelBox>();
 
-                // Format A: melomg --meta (.meta.json) with pixelWidth, pixelHeight & appliedMasks[]
-                if (root.ValueKind == JsonValueKind.Object &&
-                    TryGetJsonPropIgnoreCase(root, "appliedMasks", out var appliedEl) &&
-                    appliedEl.ValueKind == JsonValueKind.Array)
+                // Canonical melomg --meta (.meta.json) with pixelWidth, pixelHeight & appliedMasks[]
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !TryGetJsonPropIgnoreCase(root, "appliedMasks", out var appliedEl) ||
+                    appliedEl.ValueKind != JsonValueKind.Array)
                 {
-                    if (!TryGetJsonDouble(root, "pixelWidth", out double imgW) || imgW <= 0 ||
-                        !TryGetJsonDouble(root, "pixelHeight", out double imgH) || imgH <= 0)
-                    {
-                        return new Error("Relabel.InvalidSidecar", "melomg '.meta.json' sidecar must include positive 'pixelWidth' and 'pixelHeight'.", ErrorType.Validation);
-                    }
-
-                    int idx = 0;
-                    foreach (var item in appliedEl.EnumerateArray())
-                    {
-                        if (item.ValueKind != JsonValueKind.Object)
-                            return new Error("Relabel.InvalidSidecar", $"melomg appliedMasks[{idx}] must be a JSON object.", ErrorType.Validation);
-                        if (!TryGetJsonDouble(item, "pixelX", out double px) ||
-                            !TryGetJsonDouble(item, "pixelY", out double py) ||
-                            !TryGetJsonDouble(item, "pixelWidth", out double pw) ||
-                            !TryGetJsonDouble(item, "pixelHeight", out double ph))
-                        {
-                            return new Error("Relabel.InvalidSidecar", $"melomg appliedMasks[{idx}] is missing numeric pixelX/pixelY/pixelWidth/pixelHeight.", ErrorType.Validation);
-                        }
-
-                        double x = Math.Clamp(px / imgW, 0.0, 1.0);
-                        double y = Math.Clamp(py / imgH, 0.0, 1.0);
-                        double w = Math.Clamp(pw / imgW, 0.0, 1.0 - x);
-                        double h = Math.Clamp(ph / imgH, 0.0, 1.0 - y);
-
-                        string label = TryGetJsonString(item, "text", out var txt)
-                            ? txt.Trim()
-                            : string.Empty;
-                        var aliases = ReadStringArrayProp(item, "aliases");
-                        boxes.Add(new RelabelBox(++idx, label, aliases, x, y, w, h));
-                    }
+                    return new Error("Relabel.InvalidSidecar", "Relabel '.meta.json' sidecar must be a JSON object with 'pixelWidth', 'pixelHeight', and 'appliedMasks'.", ErrorType.Validation);
                 }
-                else
+
+                if (!TryGetJsonDouble(root, "pixelWidth", out double imgW) || imgW <= 0 ||
+                    !TryGetJsonDouble(root, "pixelHeight", out double imgH) || imgH <= 0)
                 {
-                    // Format B: normalized .masks.json ({ boxes: [{ label, aliases?, rect: [x, y, w, h] }] })
-                    if (root.ValueKind != JsonValueKind.Object ||
-                        !TryGetJsonPropIgnoreCase(root, "boxes", out var arrEl) ||
-                        arrEl.ValueKind != JsonValueKind.Array)
+                    return new Error("Relabel.InvalidSidecar", "melomg '.meta.json' sidecar must include positive 'pixelWidth' and 'pixelHeight'.", ErrorType.Validation);
+                }
+
+                int idx = 0;
+                foreach (var item in appliedEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                        return new Error("Relabel.InvalidSidecar", $"melomg appliedMasks[{idx}] must be a JSON object.", ErrorType.Validation);
+                    if (!TryGetJsonDouble(item, "pixelX", out double px) ||
+                        !TryGetJsonDouble(item, "pixelY", out double py) ||
+                        !TryGetJsonDouble(item, "pixelWidth", out double pw) ||
+                        !TryGetJsonDouble(item, "pixelHeight", out double ph))
                     {
-                        return new Error("Relabel.InvalidSidecar", "Relabel sidecar JSON must be an object with 'boxes' or melomg 'appliedMasks'.", ErrorType.Validation);
+                        return new Error("Relabel.InvalidSidecar", $"melomg appliedMasks[{idx}] is missing numeric pixelX/pixelY/pixelWidth/pixelHeight.", ErrorType.Validation);
                     }
 
-                    int idx = 0;
-                    foreach (var item in arrEl.EnumerateArray())
-                    {
-                        if (item.ValueKind != JsonValueKind.Object)
-                            return new Error("Relabel.InvalidSidecar", $"Sidecar box entry [{idx}] must be a JSON object.", ErrorType.Validation);
+                    double x = Math.Clamp(px / imgW, 0.0, 1.0);
+                    double y = Math.Clamp(py / imgH, 0.0, 1.0);
+                    double w = Math.Clamp(pw / imgW, 0.0, 1.0 - x);
+                    double h = Math.Clamp(ph / imgH, 0.0, 1.0 - y);
 
-                        string label = TryGetJsonString(item, "label", out var lbl)
-                            ? lbl.Trim()
-                            : string.Empty;
-                        var aliases = ReadStringArrayProp(item, "aliases");
-
-                        if (!TryReadNormalizedCoords(item, out double x, out double y, out double w, out double h))
-                            return new Error("Relabel.InvalidSidecar", $"Sidecar box entry [{idx}] must specify numeric 'rect: [x,y,w,h]'.", ErrorType.Validation);
-
-                        boxes.Add(new RelabelBox(++idx, label, aliases, x, y, w, h));
-                    }
+                    string label = TryGetJsonString(item, "text", out var txt)
+                        ? txt.Trim()
+                        : string.Empty;
+                    var aliases = ReadStringArrayProp(item, "aliases");
+                    boxes.Add(new RelabelBox(++idx, label, aliases, x, y, w, h));
                 }
 
                 // Optional include filtering (case-insensitive: exact match first, fallback substring)
@@ -254,18 +229,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                 }
             }
             return list;
-        }
-
-        private static bool TryReadNormalizedCoords(JsonElement item, out double x, out double y, out double w, out double h)
-        {
-            x = y = w = h = 0;
-            return TryGetJsonPropIgnoreCase(item, "rect", out var rectEl) &&
-                   rectEl.ValueKind == JsonValueKind.Array &&
-                   rectEl.GetArrayLength() == 4 &&
-                   rectEl[0].ValueKind == JsonValueKind.Number && rectEl[0].TryGetDouble(out x) &&
-                   rectEl[1].ValueKind == JsonValueKind.Number && rectEl[1].TryGetDouble(out y) &&
-                   rectEl[2].ValueKind == JsonValueKind.Number && rectEl[2].TryGetDouble(out w) &&
-                   rectEl[3].ValueKind == JsonValueKind.Number && rectEl[3].TryGetDouble(out h);
         }
     }
 }

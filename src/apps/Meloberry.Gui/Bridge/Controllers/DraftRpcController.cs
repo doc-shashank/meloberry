@@ -58,9 +58,6 @@ public sealed class DraftRpcController(
                 var op = RpcParams.GetString(parameters, "op");
                 if (string.IsNullOrWhiteSpace(op)) return RpcParams.MissingParam("op");
 
-                var authoringFormatRes = DraftEnumParser.ParseOptionalAuthoringFormat(RpcParams.GetString(parameters, "authoringFormat"));
-                if (!authoringFormatRes.IsSuccess) return authoringFormatRes.Error!;
-
                 var workflowModeRes = DraftEnumParser.ParseOptionalWorkflowMode(RpcParams.GetString(parameters, "workflowMode"));
                 if (!workflowModeRes.IsSuccess) return workflowModeRes.Error!;
 
@@ -77,7 +74,6 @@ public sealed class DraftRpcController(
                     HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
-                    AuthoringFormat: authoringFormatRes.Value,
                     WorkflowMode: workflowModeRes.Value,
                     UseMelomgForPdfs: RpcParams.GetNullableBool(parameters, "useMelomgForPdfs"),
                     AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),

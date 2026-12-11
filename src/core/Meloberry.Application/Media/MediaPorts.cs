@@ -39,21 +39,9 @@ public interface IWorkspacePdfDiscoveryService
 
 public sealed record ResolvedMediaWorkspace(string WorkspaceId, string StorageDirectory);
 
-public sealed record ResolvedMediaWorkspaceAssets(
-    string WorkspaceId,
-    string StorageDirectory,
-    IReadOnlySet<string> ReferencedAssets);
-
 public interface IWorkspaceDirectoryResolver
 {
     Task<Result<ResolvedMediaWorkspace>> ResolveWorkspaceAsync(
-        string workspaceAddress,
-        CancellationToken cancellationToken = default);
-}
-
-public interface IWorkspaceAssetReferenceQuery
-{
-    Task<Result<ResolvedMediaWorkspaceAssets>> ResolveReferencedAssetsAsync(
         string workspaceAddress,
         CancellationToken cancellationToken = default);
 }

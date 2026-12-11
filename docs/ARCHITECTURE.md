@@ -25,7 +25,7 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 | :--- | :--- | :--- |
 | `Kernel` | `Kernel` | Shared primitives (`Result`, `PathConfinement`, `ChainTransactionManager`, `SqliteAppSettingsStore`, `ExecutableResolver`) |
 | `ContentSpecs` | `Kernel`, `ContentSpecs` | 19-spec IR, payloads, registries, schema, linting, spec/Markdown projection, parsers |
-| `Workspaces` | `Kernel`, `ContentSpecs`, `Workspaces`, `Media` | Workspace CRUD, entity addressing, patching, SQLite workspace persistence |
+| `Workspaces` | `Kernel`, `ContentSpecs`, `Workspaces`, `Media` | Workspace listing, declarative apply, entity addressing, SQLite workspace persistence |
 | `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media` | Workspace drafts, presets, scaffolding, `session.yaml` manifest parsing, readiness validation |
 | `Layouts` | `Kernel`, `ContentSpecs`, `Layouts` | 20 layout profiles (Tier-1 + Tier-2), bounds catalog, `LayoutEditorPageBuilder`, SQLite layout store |
 | `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
@@ -33,7 +33,7 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 | `Media` | `Kernel`, `Media` | Image verification (`FileContentInspector`), PDF discovery, subprocess `ProcessMelomgAdapter` |
 | `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier`, Spaced-Repetition scheduler (`DynamicMultiplierReviewScheduler`, `SlideOutcomeMapper`, `SqliteReviewScheduleStore`, `RecordAnalysisToScheduleHandler`, `GetDueReviewQueueHandler`) |
 | `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `mby prime`, `AGENTS.md`/docs/Python SDK renderers, signal writer/watcher, CLI resolver |
-| `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `ScaffoldHandler`, `BatchOperationsHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`, `BuildReviewDeckWorkflow`, `WebAppAnalysisIngestor`) |
+| `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`, `BuildReviewDeckWorkflow`, `WebAppAnalysisIngestor`) |
 
 ---
 
@@ -42,13 +42,13 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`; 12 question: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`, `case`) are modularized across four registries:
 
 * **Domain (`DomainContentSpecRegistry` / `IContentSpecDescriptor`)**: Canonical spec identity, payload rules, asset collection (`WorkspaceAssetCollector`), Markdown text enumeration, and `.mbypkg` payload validation.
-* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), JSON spec projection (`WorkspaceSpecProjector`), Markdown round-trip projection (`WorkspaceMarkdownProjector`), and entity patching (`PatchEntityHandler` via `SpecPatchContext`).
+* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), and Markdown round-trip projection (`WorkspaceMarkdownProjector`).
 * **Infrastructure WebApp (`WebSpecRendererRegistry` / `IWebSpecRenderer`)**: Slide/block HTML model rendering (`SlidingWebAppGenerator`, `DraftCanvasPageBuilder`) and `WebAppFeatureSet` tree-shaking contributions.
 * **Infrastructure Markdown (`MarkdownDirectiveParserRegistry` / `IMarkdownDirectiveParser`)**: Fenced `:::` / `::::` directive parsing (`MarkdownSpecParser` + `MarkdownDirectiveFrame`).
 
 ### Adding a 20th Spec Checklist
 1. **Domain**: Add `Domain/ContentSpecs/Specs/<Name>/` payload record + `IContentSpecDescriptor` and register in `DomainContentSpecRegistry.Default` (plus `ArticleBlockKind` or `QuestionType` enum).
-2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, JSON/Markdown projection, patch fields + `PatchBlockAsync`/`PatchQuestionAsync`) and register in `ContentSpecRegistry.Default`.
+2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, and Markdown projection) and register in `ContentSpecRegistry.Default`.
 3. **Infrastructure**: Add `IMarkdownDirectiveParser` in `Infrastructure/ContentSpecs/Directives/` (register in `MarkdownDirectiveParserRegistry.Default`), `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
 4. **Layouts & Tests**: Add bounds profile in `LayoutBoundsCatalog` and cover round-trip + CDP in `KitchenSinkGoldenIntegrationTests`.
 

@@ -14,7 +14,7 @@ internal sealed record SpecMaterializationIssue(
 
 /// <summary>
 /// Shared in-memory materializer that turns parsed <see cref="DeclarativeApplySpec"/> fragments
-/// (including <c>.masks.json</c> sidecars and nested <c>case</c> sub-questions) into domain
+/// (including <c>.meta.json</c> sidecars and nested <c>case</c> sub-questions) into domain
 /// entities for both draft validation and live canvas rendering.
 /// </summary>
 internal static class DraftSpecMaterializer
@@ -89,7 +89,7 @@ internal static class DraftSpecMaterializer
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
                                     $"Referenced masks sidecar '{parsedDiag.SourceMasksPath}' was not found.",
-                                    "Extract or copy the .masks.json file into ./assets/."));
+                                    "Extract or copy the .meta.json file into ./assets/."));
                                 continue;
                             }
                             var rawSidecar = await File.ReadAllTextAsync(sidecarFull, cancellationToken);
@@ -158,7 +158,7 @@ internal static class DraftSpecMaterializer
                         {
                             issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
                                 $"Referenced masks sidecar '{parsedRel.SourceMasksPath}' was not found.",
-                                "Extract or copy the .masks.json file into ./assets/."));
+                                "Extract or copy the .meta.json file into ./assets/."));
                             continue;
                         }
                         var rawSidecar = await File.ReadAllTextAsync(sidecarFull, cancellationToken);

@@ -17,49 +17,21 @@ internal sealed class CalloutDirectiveParser : IMarkdownDirectiveParser
         "tone", "title", "ref"
     };
 
-    private static readonly HashSet<string> AllowedCalloutShorthandAttrs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "title", "ref"
-    };
-
     public string CanonicalName => "callout";
-    public IReadOnlyList<string> Aliases => ["callout", "pearl", "clinical", "warning"];
+    public IReadOnlyList<string> Aliases => ["callout"];
     public MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.ArticleBlock;
 
     public Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext ctx)
     {
-        var dirLower = ctx.RawDirectiveName.ToLowerInvariant();
-        string rawTone;
-        string? calloutTitle = null;
-        string? calloutRef = null;
+        if (!string.IsNullOrWhiteSpace(ctx.PositionalArg))
+            return new Error("Markdown.InvalidDirectiveAttr", $"Directive ':::callout' at line {ctx.OpenLine} does not accept positional text. Use ':::callout{{tone=\"...\" title=\"...\"}}'.", ErrorType.Validation, Path: $"markdown:{ctx.OpenLine}");
 
-        if (dirLower == "callout")
-        {
-            if (!string.IsNullOrWhiteSpace(ctx.PositionalArg))
-                return new Error("Markdown.InvalidDirectiveAttr", $"Directive ':::callout' at line {ctx.OpenLine} does not accept positional text. Use ':::callout{{tone=\"...\" title=\"...\"}}'.", ErrorType.Validation, Path: $"markdown:{ctx.OpenLine}");
+        var attrCheck = ValidateDirectiveAttributes(ctx.Attrs, AllowedCalloutAttrs, ctx.RawDirectiveName, ctx.OpenLine, ctx.SourceLabel);
+        if (!attrCheck.IsSuccess) return attrCheck.Error!;
 
-            var attrCheck = ValidateDirectiveAttributes(ctx.Attrs, AllowedCalloutAttrs, ctx.RawDirectiveName, ctx.OpenLine, ctx.SourceLabel);
-            if (!attrCheck.IsSuccess) return attrCheck.Error!;
-
-            rawTone = ctx.Attrs.TryGetValue("tone", out var tVal) ? tVal : "pearl";
-            calloutTitle = ctx.Attrs.TryGetValue("title", out var ctVal) ? ctVal : null;
-            ctx.Attrs.TryGetValue("ref", out calloutRef);
-        }
-        else
-        {
-            if (ctx.Attrs.Count > 0)
-            {
-                var attrCheck = ValidateDirectiveAttributes(ctx.Attrs, AllowedCalloutShorthandAttrs, ctx.RawDirectiveName, ctx.OpenLine, ctx.SourceLabel);
-                if (!attrCheck.IsSuccess) return attrCheck.Error!;
-                calloutTitle = ctx.Attrs.TryGetValue("title", out var ctVal) ? ctVal : null;
-                ctx.Attrs.TryGetValue("ref", out calloutRef);
-            }
-            else if (!string.IsNullOrWhiteSpace(ctx.PositionalArg))
-            {
-                calloutTitle = UnquoteYamlScalar(ctx.PositionalArg);
-            }
-            rawTone = dirLower;
-        }
+        var rawTone = ctx.Attrs.TryGetValue("tone", out var tVal) ? tVal : "pearl";
+        var calloutTitle = ctx.Attrs.TryGetValue("title", out var ctVal) ? ctVal : null;
+        ctx.Attrs.TryGetValue("ref", out var calloutRef);
 
         if (!ArticleBlock.TryParseCalloutTone(rawTone, out _))
             return ArticleErrors.InvalidCalloutTone(rawTone);
@@ -241,7 +213,7 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
             if (string.IsNullOrWhiteSpace(curNote))
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'note'.", ErrorType.Validation, Path: $"markdown:{openLine}");
             if (!curX.HasValue || !curY.HasValue || !curW.HasValue || !curH.HasValue)
-                return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x,y,w,h]' or x/y/w/h.", ErrorType.Validation, Path: $"markdown:{openLine}");
+                return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]'.", ErrorType.Validation, Path: $"markdown:{openLine}");
             if (!Phase3PayloadRules.HasValidHotspotBounds(curX.Value, curY.Value, curW.Value, curH.Value))
                 return new Error(
                     "Markdown.InvalidDiagramExplore",
@@ -308,15 +280,12 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
                         : UnquoteYamlScalar(bVal);
                     break;
                 case "rect":
-                case "x":
-                case "y":
-                case "w":
-                case "h":
-                    var coordRes = TryApplyYamlBoxCoord(bKey, bVal, "Markdown.InvalidDiagramExplore", ":::diagram-explore", openLine, sourceLabel, ref curX, ref curY, ref curW, ref curH);
-                    if (!coordRes.IsSuccess) return coordRes.Error!;
+                    var rectRes = ParseYamlRect(bVal, "Markdown.InvalidDiagramExplore", ":::diagram-explore", openLine, sourceLabel);
+                    if (!rectRes.IsSuccess) return rectRes.Error!;
+                    (curX, curY, curW, curH) = rectRes.Value;
                     break;
                 default:
-                    return new Error("Markdown.InvalidDiagramExplore", $"Unknown box key '{bKey}' in ':::diagram-explore' at line {openLine}. Allowed: label, note, rect, x, y, w, h.", ErrorType.Validation, Path: $"markdown:{openLine}");
+                    return new Error("Markdown.InvalidDiagramExplore", $"Unknown box key '{bKey}' in ':::diagram-explore' at line {openLine}. Allowed: label, note, rect.", ErrorType.Validation, Path: $"markdown:{openLine}");
             }
         }
 

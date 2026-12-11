@@ -29,7 +29,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         "requireFix", "allowNoError", "noError",
         "mode", "bank", "steps", "stepId", "orderGroup", "isDistractor",
         "prompt", "style", "masksPath", "include", "boxes", "label", "aliases", "rect", "distractors",
-        "hotspots", "note", "showFirst", "heading", "body", "buckets", "bucketId", "items", "bucket", "pairs", "left", "right",
+        "hotspots", "note", "showFirst", "heading", "body", "buckets", "items", "bucket", "pairs", "left", "right",
         "tolerance", "toleranceMode", "unit", "stem",
         "links", "id"
     ];
@@ -222,8 +222,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                 if (name.StartsWith('_')) return false;
                 if (string.Equals(name, "session.json", StringComparison.OrdinalIgnoreCase))
                     return false;
-                if (name.EndsWith(".masks.json", StringComparison.OrdinalIgnoreCase) ||
-                    name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase))
+                if (name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase))
                     return false;
                 return IsMarkdownFile(f) || string.Equals(Path.GetExtension(f), ".json", StringComparison.OrdinalIgnoreCase);
             })
@@ -888,28 +887,14 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     case QuestionType.Classify:
                     {
                         var buckets = new List<ClassifyBucket>();
-                        var seenBucketIds = new HashSet<int>();
                         if (q.Buckets is not null)
                         {
                             for (int bIdx = 0; bIdx < q.Buckets.Count; bIdx++)
                             {
-                                var be = q.Buckets[bIdx];
-                                if (be.ValueKind == JsonValueKind.String)
-                                {
-                                    if (!seenBucketIds.Add(bIdx))
-                                        return new Error("Json.InvalidQuestion", $"Duplicate classify bucketId {bIdx} at '{pathPrefix}[{i}].buckets[{bIdx}]'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].buckets[{bIdx}]");
-                                    buckets.Add(new ClassifyBucket(bIdx, be.GetString()?.Trim() ?? string.Empty));
-                                }
-                                else if (be.ValueKind == JsonValueKind.Object)
-                                {
-                                    int bid = be.TryGetProperty("bucketId", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt32(out var idVal) ? idVal : bIdx;
-                                    if (!seenBucketIds.Add(bid))
-                                        return new Error("Json.InvalidQuestion", $"Duplicate classify bucketId {bid} at '{pathPrefix}[{i}].buckets[{bIdx}]'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].buckets[{bIdx}]");
-                                    string bName = be.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString()?.Trim() ?? string.Empty : string.Empty;
-                                    buckets.Add(new ClassifyBucket(bid, bName));
-                                }
-                                else
-                                    return new Error("Json.InvalidQuestion", $"Classify bucket at '{pathPrefix}[{i}].buckets[{bIdx}]' must be string or object {{bucketId, name}}.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].buckets[{bIdx}]");
+                                var name = q.Buckets[bIdx];
+                                if (name is null)
+                                    return new Error("Json.InvalidQuestion", $"Classify bucket at '{pathPrefix}[{i}].buckets[{bIdx}]' must be a string.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].buckets[{bIdx}]");
+                                buckets.Add(new ClassifyBucket(bIdx, name.Trim()));
                             }
                         }
 
@@ -921,13 +906,12 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                                 var it = q.Items[itIdx];
                                 if (it is null)
                                     return new Error("Json.InvalidQuestion", $"Classify item at '{pathPrefix}[{i}].items[{itIdx}]' cannot be null.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].items[{itIdx}]");
-                                int bid = it.BucketId ?? (string.IsNullOrWhiteSpace(it.Bucket)
+                                int bid = string.IsNullOrWhiteSpace(it.Bucket)
                                     ? -1
-                                    : buckets.FirstOrDefault(b => string.Equals(b.Name, it.Bucket.Trim(), StringComparison.OrdinalIgnoreCase))?.BucketId ?? -1);
+                                    : buckets.FirstOrDefault(b => string.Equals(b.Name, it.Bucket.Trim(), StringComparison.OrdinalIgnoreCase))?.BucketId ?? -1;
                                 items.Add(new ClassifyItem(itIdx, bid, it.Text?.Trim() ?? string.Empty));
                             }
                         }
-
                         payloadJson = Phase1PayloadCodec.Serialize(new ClassifyPayload(
                             string.IsNullOrWhiteSpace(q.Title) ? null : q.Title.Trim(),
                             buckets, items, string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim()));
@@ -955,9 +939,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                         double ansVal = double.NaN;
                         if (q.Answer is { ValueKind: JsonValueKind.Number } numEl && numEl.TryGetDouble(out var parsedAns))
                             ansVal = parsedAns;
-                        else if (q.Answer is { ValueKind: JsonValueKind.String } strAns &&
-                                 double.TryParse(strAns.GetString()?.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedStrAns))
-                            ansVal = parsedStrAns;
                         else
                             return new Error("Json.InvalidQuestion", "Numeric question 'answer' must be a number.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].answer");
 
@@ -1124,7 +1105,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         public List<string?>? Include { get; set; }
         public List<ApplyRelabelBoxDto?>? Boxes { get; set; }
         public List<string?>? Distractors { get; set; }
-        public List<JsonElement>? Buckets { get; set; }
+        public List<string?>? Buckets { get; set; }
         public List<ApplyClassifyItemDto?>? Items { get; set; }
         public List<ApplyMatchPairDto?>? Pairs { get; set; }
         public JsonElement? Tolerance { get; set; }
@@ -1180,7 +1161,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
     private sealed class ApplyClassifyItemDto
     {
-        public int? BucketId { get; set; }
         public string? Bucket { get; set; }
         public string? Text { get; set; }
     }

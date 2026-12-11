@@ -104,8 +104,7 @@ export function toast(message, kind = "info") {
   const stack = document.getElementById("toastContainer");
   if (!stack) return;
   const el = document.createElement("div");
-  const mappedKind = kind === "error" ? "err" : kind;
-  el.className = `toast ${mappedKind}`;
+  el.className = `toast ${kind}`;
   el.textContent = message;
   stack.appendChild(el);
   setTimeout(() => el.remove(), 4200);

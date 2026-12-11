@@ -290,7 +290,7 @@ public sealed class FileSystemWorkspaceSignalWatcher : IWorkspaceSignalWatcher
         if (!normalizedFullPath.StartsWith(prefix, PathComparison))
             return false;
 
-        if (normalizedFullPath.EndsWith(".masks.json", StringComparison.OrdinalIgnoreCase))
+        if (normalizedFullPath.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase))
             return true;
 
         var ext = Path.GetExtension(normalizedFullPath);

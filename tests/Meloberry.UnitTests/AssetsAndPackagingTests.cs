@@ -28,7 +28,6 @@ public sealed class AssetMarkdownTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var addAsset = scope.ServiceProvider.GetRequiredService<AddAssetHandler>();
-        var batch = scope.ServiceProvider.GetRequiredService<BatchOperationsHandler>();
 
         var srcDir = _fx.SubDir("md_src");
         var stageDir = _fx.SubDir("md_stage");
@@ -67,24 +66,6 @@ public sealed class AssetMarkdownTests : IDisposable
         var defaultKindRes = await addAsset.HandleAsync(new AddAssetCommand(null, noteFile, stageDir));
         Assert.False(defaultKindRes.IsSuccess);
         Assert.Equal("File.InvalidImage", defaultKindRes.Error!.Code);
-
-        // 5. Rollback deletes newly staged markdown file
-        var rollbackNote = Path.Combine(srcDir, "rollback_me.md");
-        await File.WriteAllTextAsync(rollbackNote, "# Rollback Test");
-        var rollbackStageDir = _fx.SubDir("rollback_stage");
-
-        var failBatch = $$"""
-        [
-          { "op": "asset-add", "dir": {{System.Text.Json.JsonSerializer.Serialize(rollbackStageDir)}}, "file": {{System.Text.Json.JsonSerializer.Serialize(rollbackNote)}}, "kind": "markdown" },
-          { "op": "check", "addr": "Session_99999999_000000_000" }
-        ]
-        """;
-        var batchRes = await batch.HandleAsync(new BatchOperationsCommand(InlineJson: failBatch));
-        Assert.False(batchRes.IsSuccess);
-
-        var notesDir = Path.Combine(rollbackStageDir, "notes");
-        if (Directory.Exists(notesDir))
-            Assert.Empty(Directory.GetFiles(notesDir, "rollback_me_*.md"));
     }
 
     [Fact]
@@ -327,7 +308,6 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
-        var inspect = scope.ServiceProvider.GetRequiredService<InspectEntityHandler>();
         var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
 
         var listed = await repo.ListWorkspacesAsync(wsRoot);
@@ -346,8 +326,6 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         var reloaded = await repo.FindSessionAsync(sessionId);
         Assert.Equal(samplePayload, reloaded!.Session.Components[0].ArticleBlocks.Single(b => b.Id == tableBlock.Id).PayloadJson);
-        var inspected = await inspect.HandleAsync(new InspectEntityQuery($"{sessionId}#c1.b2", InspectViewMode.Full));
-        Assert.Equal(samplePayload, inspected.Value.ArticleBlock?.PayloadJson);
 
         var listedBefore = await repo.ListWorkspacesAsync(wsRoot);
         Assert.Equal(1, Assert.Single(listedBefore, w => w.Id == sessionId).ItemCount);
@@ -394,7 +372,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
             ![Diag](img.png "Fig. 1 $\Delta G$")
 
-            :::pearl Pearl Title
+            :::callout{tone="pearl" title="Pearl Title"}
             Pearl text.
             :::
 
@@ -436,6 +414,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             :::
 
             :::flashcard
+            :::front
             F
             :::back
             B

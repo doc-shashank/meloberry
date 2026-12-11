@@ -195,21 +195,14 @@ internal sealed class FlashcardDirectiveParser : StandardMarkdownDirectiveParser
         attrs.TryGetValue("frontPosition", out var frontPos);
         attrs.TryGetValue("backPosition", out var backPos);
 
-        string frontRaw;
-        if (body.SubSections.TryGetValue("front", out var explicitFront))
-        {
-            if (!string.IsNullOrWhiteSpace(body.MainBody))
-                return new Error("Markdown.InvalidFlashcard", $"Flashcard at line {openLine} of '{sourceLabel}' has content before ':::front'. Put front content inside ':::front' or omit ':::front'.", ErrorType.Validation, Path: $"markdown:{openLine}");
-            frontRaw = explicitFront;
-        }
-        else
-        {
-            frontRaw = body.MainBody;
-        }
+        if (!string.IsNullOrWhiteSpace(body.MainBody))
+            return new Error("Markdown.InvalidFlashcard", $"Flashcard at line {openLine} of '{sourceLabel}' has content before ':::front'. Put front content inside ':::front'.", ErrorType.Validation, Path: $"markdown:{openLine}");
+
+        if (!body.SubSections.TryGetValue("front", out var frontRaw))
+            return new Error("Markdown.InvalidFlashcard", $"Flashcard directive at line {openLine} of '{sourceLabel}' requires a ':::front' section.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
         if (!body.SubSections.TryGetValue("back", out var backRaw))
             return new Error("Markdown.InvalidFlashcard", $"Flashcard directive at line {openLine} of '{sourceLabel}' requires a ':::back' section.", ErrorType.Validation, Path: $"markdown:{openLine}");
-
         var frontRes = ParseFlashcardFace(frontRaw, frontPos, "front", openLine, sourceLabel);
         if (!frontRes.IsSuccess) return frontRes.Error!;
         var backRes = ParseFlashcardFace(backRaw, backPos, "back", openLine, sourceLabel);

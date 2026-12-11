@@ -119,23 +119,12 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                     var trimmedCell = cell.Trim();
                     var m = DiffFaultCellRegex().Match(trimmedCell);
                     if (!m.Success)
-                        return new Error("Diff.MalformedFaultCell", $"Malformed fault cell at row {r + 1}, column {c + 1}: '{cell}'. Expected '~~wrong~~ -> correction \\| alias' or '~~wrong~~ -> {{{{correction | alias}}}}'.", ErrorType.Validation);
+                        return new Error("Diff.MalformedFaultCell", $"Malformed fault cell at row {r + 1}, column {c + 1}: '{cell}'. Expected '~~wrong~~ -> correction \\| alias'.", ErrorType.Validation);
 
                     var wrongText = m.Groups["wrong"].Value.Trim();
                     var fixRaw = m.Groups["fix"].Value.Trim();
                     if (string.IsNullOrEmpty(wrongText) || string.IsNullOrEmpty(fixRaw))
                         return new Error("Diff.MalformedFaultCell", $"Fault cell at row {r + 1}, column {c + 1} must specify non-empty wrong text and correction.", ErrorType.Validation);
-
-                    if (fixRaw.StartsWith("{{", StringComparison.Ordinal) || fixRaw.EndsWith("}}", StringComparison.Ordinal))
-                    {
-                        var braceSpans = Phase1PayloadRules.FindFillBlankSpans(fixRaw);
-                        if (!braceSpans.IsSuccess || braceSpans.Value.Count != 1 ||
-                            braceSpans.Value[0].OpenIndex != 0 || braceSpans.Value[0].CloseIndex != fixRaw.Length - 2)
-                        {
-                            return new Error("Diff.MalformedFaultCell", $"Malformed braced correction alias list at row {r + 1}, column {c + 1}: '{fixRaw}'.", ErrorType.Validation);
-                        }
-                        fixRaw = fixRaw[2..^2].Trim();
-                    }
 
                     var parts = Phase1PayloadRules.SplitPipeAliases(fixRaw);
                     var corrections = new List<string>(parts.Count);

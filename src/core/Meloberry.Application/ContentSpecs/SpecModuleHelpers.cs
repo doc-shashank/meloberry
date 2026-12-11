@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -34,33 +33,6 @@ internal static class SpecModuleHelpers
         context.AddError("Lint.InvalidQuestionPayload", pq.Id, $"{label} question has invalid payload JSON.");
         payload = null!;
         return false;
-    }
-
-    public static void AddIfNotEmpty(JsonObject obj, string key, string? value)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-            obj[key] = value;
-    }
-
-    public static JsonArray ToStringArray(IEnumerable<string> values)
-    {
-        var arr = new JsonArray();
-        foreach (var v in values) arr.Add(v);
-        return arr;
-    }
-
-    public static JsonArray ToIntArray(IEnumerable<int> values)
-    {
-        var arr = new JsonArray();
-        foreach (var v in values) arr.Add(v);
-        return arr;
-    }
-
-    public static JsonArray ToStringMatrix(IEnumerable<IReadOnlyList<string>> rows)
-    {
-        var arr = new JsonArray();
-        foreach (var row in rows) arr.Add(ToStringArray(row));
-        return arr;
     }
 
     public static void AppendMarkdownTable(

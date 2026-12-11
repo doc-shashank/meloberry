@@ -46,8 +46,7 @@ public static partial class PromptRenderer
         var markdown = mode switch
         {
             DraftWorkflowMode.Direct => RenderDirect(draft, input.Readiness, cmd),
-            DraftWorkflowMode.LiveAgent => RenderLiveAgent(draft, input.Readiness, cmd, input.MelomgAvailable, input.MelomgRuntimeReady),
-            _ => RenderClassicPrompt(draft, cmd, input.MelomgAvailable, input.MelomgRuntimeReady)
+            _ => RenderLiveAgent(draft, input.Readiness, cmd, input.MelomgAvailable, input.MelomgRuntimeReady)
         };
 
         var plain = ToPlainText(markdown);
@@ -184,54 +183,6 @@ public static partial class PromptRenderer
         return sb.ToString().TrimEnd() + "\n";
     }
 
-    private static string RenderClassicPrompt(
-        WorkspaceDraftSnapshot draft,
-        string cmd,
-        bool melomgAvailable,
-        bool melomgRuntimeReady)
-    {
-        var sb = new StringBuilder();
-        var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
-
-        sb.AppendLine($"# Author Meloberry Study Module — {title}");
-        sb.AppendLine();
-        sb.AppendLine("You are an expert medical/STEM educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.");
-        sb.AppendLine();
-        sb.AppendLine("## Workspace Context");
-        sb.AppendLine($"- **Target Container**: {FormatSession()}");
-        sb.AppendLine($"- **Authoring Format**: {FormatAuthoring(draft.AuthoringFormat)}");
-        if (!string.IsNullOrWhiteSpace(draft.Description))
-            sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
-        if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
-            sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
-        sb.AppendLine();
-
-        if (draft.AgentsMdExists)
-        {
-            sb.AppendLine("> **AGENTS.md Ready:** Read `./AGENTS.md` in this workspace for exact CLI syntax and finalizable topic templates.");
-            sb.AppendLine();
-        }
-
-        AppendQualityAndStructureRules(sb, draft);
-        AppendSourceMaterial(sb, draft, cmd, includeMelomgHint: melomgAvailable && draft.UseMelomgForPdfs, melomgRuntimeReady: melomgRuntimeReady);
-        AppendComponentBlueprint(sb, draft);
-
-        var sourceTarget = draft.AuthoringFormat switch
-        {
-            DraftAuthoringFormat.SingleMarkdown => "./study.md",
-            DraftAuthoringFormat.Json => "./spec.json",
-            _ => "./study_src/"
-        };
-
-        sb.AppendLine("## Build, Sync & Verification Commands");
-        sb.AppendLine();
-        sb.AppendLine("```bash");
-        sb.AppendLine($"{cmd} build {sourceTarget} -o ./dist_web --all-themes --verify --sync-draft --json");
-        sb.AppendLine("```");
-
-        return sb.ToString().TrimEnd() + "\n";
-    }
-
     private static void AppendQualityAndStructureRules(StringBuilder sb, WorkspaceDraftSnapshot draft)
     {
         var rehydrated = WorkspaceDraft.Rehydrate(draft);
@@ -363,6 +314,4 @@ public static partial class PromptRenderer
     private static string FormatSession() =>
         DraftDisplayLabels.FormatSessionLabel(includeStudySubtitle: true);
 
-    private static string FormatAuthoring(DraftAuthoringFormat fmt) =>
-        DraftDisplayLabels.FormatAuthoringLabel(fmt, includePaths: true);
 }

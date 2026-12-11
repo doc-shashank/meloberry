@@ -1,11 +1,8 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Flashcard;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Flashcard;
 
@@ -68,13 +65,6 @@ public sealed class FlashcardSpecModule : IContentSpecModule
             await context.CheckImageAssetAsync(card.Back.ImagePath, $"{card.Id}:back", ct);
     }
 
-    public void ProjectQuestionSpec(Question question, JsonObject obj, Func<Question, bool, JsonObject> projectNestedQuestion)
-    {
-        if (question is not FlashcardQuestion card) return;
-        obj["front"] = ProjectFlashcardSide(card.Front);
-        obj["back"] = ProjectFlashcardSide(card.Back);
-    }
-
     public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
     {
         if (question is not FlashcardQuestion card) return string.Empty;
@@ -101,97 +91,5 @@ public sealed class FlashcardSpecModule : IContentSpecModule
         if (fence == ":::") SpecModuleHelpers.AppendLayoutSubSection(sb, card.LayoutOverrides, fence);
         sb.Append(fence);
         return sb.ToString();
-    }
-
-    private static JsonObject ProjectFlashcardSide(FlashcardSide side)
-    {
-        var obj = new JsonObject();
-        SpecModuleHelpers.AddIfNotEmpty(obj, "text", side.Text);
-        SpecModuleHelpers.AddIfNotEmpty(obj, "imagePath", side.ImagePath);
-        obj["position"] = FlashcardSide.PositionToWireString(side.Position);
-        return obj;
-    }
-
-    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "front", "back", "ref", "layoutOverrides"
-    };
-
-    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
-
-    public async Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
-    {
-        if (question is not FlashcardQuestion card)
-            return new Error("Patch.UnsupportedTarget", $"Unsupported question type '{question.Type}'.", ErrorType.Validation);
-
-        if (SpecPatchHelpers.TryGetProp(patch, "front", out var frontNode))
-        {
-            var res = await PatchFlashcardSideAsync(card, FlashcardFace.Front, frontNode, context, ct);
-            if (!res.IsSuccess) return res.Error!;
-        }
-        if (SpecPatchHelpers.TryGetProp(patch, "back", out var backNode))
-        {
-            var res = await PatchFlashcardSideAsync(card, FlashcardFace.Back, backNode, context, ct);
-            if (!res.IsSuccess) return res.Error!;
-        }
-        return Result.Success();
-    }
-
-    private static async Task<Result> PatchFlashcardSideAsync(
-        FlashcardQuestion card,
-        FlashcardFace face,
-        JsonNode? sideNode,
-        SpecPatchContext context,
-        CancellationToken ct)
-    {
-        if (sideNode is not JsonObject sideObj)
-            return new Error("Patch.InvalidValue", $"Flashcard '{face.ToString().ToLowerInvariant()}' must be a JSON object.", ErrorType.Validation);
-
-        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "text", "imagePath", "position" };
-        foreach (var kv in sideObj)
-        {
-            if (!allowed.Contains(kv.Key))
-                return new Error("Patch.UnknownField", $"Unknown flashcard side field '{kv.Key}'.", ErrorType.Validation, Path: $"{face.ToString().ToLowerInvariant()}.{kv.Key}");
-        }
-
-        if (SpecPatchHelpers.TryGetProp(sideObj, "text", out var textNode))
-        {
-            if (textNode is null) card.ClearSideText(face);
-            else if (textNode.GetValueKind() == JsonValueKind.String)
-            {
-                var res = card.SetSideText(face, textNode.GetValue<string>());
-                if (!res.IsSuccess) return res.Error!;
-            }
-            else return new Error("Patch.InvalidValue", "Flashcard side 'text' must be a string or null.", ErrorType.Validation);
-        }
-
-        if (SpecPatchHelpers.TryGetProp(sideObj, "imagePath", out var imgNode))
-        {
-            var copyRes = await context.CopyPatchedImageAsync(imgNode, $"{face.ToString().ToLowerInvariant()}.imagePath", allowNull: true, "Flashcard side 'imagePath' must be a string or null.", ct);
-            if (!copyRes.IsSuccess) return copyRes.Error!;
-            if (copyRes.Value is null)
-            {
-                card.ClearSideImage(face);
-            }
-            else
-            {
-                var imgRes = card.SetSideImage(face, copyRes.Value);
-                if (!imgRes.IsSuccess) return imgRes.Error!;
-            }
-        }
-
-        if (SpecPatchHelpers.TryGetProp(sideObj, "position", out var posNode))
-        {
-            if (posNode is null || posNode.GetValueKind() != JsonValueKind.String)
-                return new Error("Patch.InvalidValue", "Flashcard side 'position' must be 'belowImage' or 'aboveImage'.", ErrorType.Validation, Path: $"{face.ToString().ToLowerInvariant()}.position");
-
-            var rawPos = posNode.GetValue<string>().Trim();
-            if (!FlashcardSide.TryParsePosition(rawPos, out var parsedPos))
-                return new Error("Json.InvalidPosition", $"Invalid flashcard position '{rawPos}'. Use 'belowImage' or 'aboveImage'.", ErrorType.Validation);
-
-            card.SetSidePosition(face, parsedPos);
-        }
-
-        return Result.Success();
     }
 }

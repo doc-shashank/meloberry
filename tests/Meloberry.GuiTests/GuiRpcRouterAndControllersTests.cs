@@ -332,13 +332,13 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.False(invalidWorkflow.GetProperty("ok").GetBoolean());
             Assert.Equal("Draft.InvalidEnumValue", invalidWorkflow.GetProperty("error").GetProperty("code").GetString());
 
-            var invalidFormat = await CallRpcAsync(router, "draft.mutate", new
+            var removedClassic = await CallRpcAsync(router, "draft.mutate", new
             {
                 op = "patch-meta",
-                authoringFormat = "UnknownFormat"
+                workflowMode = "classicPrompt"
             });
-            Assert.False(invalidFormat.GetProperty("ok").GetBoolean());
-            Assert.Equal("Draft.InvalidEnumValue", invalidFormat.GetProperty("error").GetProperty("code").GetString());
+            Assert.False(removedClassic.GetProperty("ok").GetBoolean());
+            Assert.Equal("Draft.InvalidEnumValue", removedClassic.GetProperty("error").GetProperty("code").GetString());
         }
     }
 

@@ -1,11 +1,8 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.ContentSpecs.Specs.Diff;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.ContentSpecs.Specs.Diff;
 
@@ -54,7 +51,7 @@ public sealed class DiffSpecModule : IContentSpecModule
                 new("placeholder", "string", false, "Optional blank input placeholder text in 'fill' mode."),
                 new("headers", "array<string>", true, ">=2 column headers (>=3 for 'rearrange': col 0 feature + >=2 entities)."),
                 new("alignments", "array<string>", false, "Optional per-column alignment ('left' | 'center' | 'right'); length must match headers.length."),
-                new("rows", "array<array<string>>", true, ">=1 row; mark 'fill' blanks with '{{ans | alias}}' and 'spot-wrong' faults with '~~wrong~~ -> fix \\| alias' or '~~wrong~~ -> {{fix | alias}}'."),
+                new("rows", "array<array<string>>", true, ">=1 row; mark 'fill' blanks with '{{ans | alias}}' and 'spot-wrong' faults with '~~wrong~~ -> fix \\| alias'."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
@@ -143,25 +140,6 @@ public sealed class DiffSpecModule : IContentSpecModule
         return Task.CompletedTask;
     }
 
-    public void ProjectQuestionSpec(Question question, JsonObject obj, Func<Question, bool, JsonObject> projectNestedQuestion)
-    {
-        if (Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff) && diff is not null)
-        {
-            obj["mode"] = diff.Mode;
-            SpecModuleHelpers.AddIfNotEmpty(obj, "title", diff.Title);
-            obj["bank"] = diff.Bank;
-            obj["fuzzy"] = diff.Fuzzy;
-            obj["caseSensitive"] = diff.CaseSensitive;
-            obj["allowNoError"] = diff.AllowNoError;
-            SpecModuleHelpers.AddIfNotEmpty(obj, "placeholder", diff.Placeholder);
-            obj["headers"] = SpecModuleHelpers.ToStringArray(diff.Headers ?? []);
-            if (diff.Alignments is { Count: > 0 })
-                obj["alignments"] = SpecModuleHelpers.ToStringArray(diff.Alignments);
-            obj["rows"] = SpecModuleHelpers.ToStringMatrix(diff.Rows ?? []);
-            SpecModuleHelpers.AddIfNotEmpty(obj, "explanation", diff.Explanation);
-        }
-    }
-
     public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
     {
         var sb = new StringBuilder();
@@ -184,93 +162,5 @@ public sealed class DiffSpecModule : IContentSpecModule
         SpecModuleHelpers.AppendExplanationAndLayout(sb, diff?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();
-    }
-
-    private static readonly HashSet<string> PatchFields = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "mode", "title", "bank", "fuzzy", "caseSensitive", "allowNoError", "placeholder", "headers", "alignments", "rows", "explanation", "ref", "layoutOverrides"
-    };
-
-    public IReadOnlySet<string> AllowedPatchFields => PatchFields;
-
-    public bool TryParsePatchSetValue(string topKeyLower, string rawValue, out JsonNode? parsedValue)
-    {
-        if (topKeyLower is "bank" or "fuzzy" or "casesensitive" or "allownoerror" &&
-            !string.Equals(rawValue.Trim(), "null", StringComparison.OrdinalIgnoreCase))
-            return SpecPatchHelpers.TryParseBoolSetValue(rawValue, out parsedValue);
-        parsedValue = null;
-        return false;
-    }
-
-    public Task<Result> PatchQuestionAsync(Question question, JsonObject patch, SpecPatchContext context, CancellationToken ct)
-    {
-        if (question is not PayloadQuestion pq ||
-            !Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(pq.PayloadJson, out var current) || current is null)
-            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Existing differentiation question has corrupted payload JSON.", ErrorType.Validation));
-
-        var mode = current.Mode;
-        var title = current.Title;
-        var bank = current.Bank;
-        var fuzzy = current.Fuzzy;
-        var caseSensitive = current.CaseSensitive;
-        var allowNoError = current.AllowNoError;
-        var headers = current.Headers ?? [];
-        var alignments = current.Alignments ?? [];
-        var rows = current.Rows ?? [];
-        var specialCells = current.SpecialCells ?? [];
-        var explanation = current.Explanation;
-        var placeholder = current.Placeholder;
-        bool recomputeSpecial = false;
-
-        if (SpecPatchHelpers.TryGetProp(patch, "mode", out var modeNode))
-        {
-            if (modeNode is null || modeNode.GetValueKind() != JsonValueKind.String)
-                return Task.FromResult<Result>(new Error("Patch.InvalidValue", "'mode' must be 'fill', 'spot-wrong', or 'rearrange'.", ErrorType.Validation, Path: "mode"));
-            var normMode = Phase2PayloadRules.NormalizeDiffMode(modeNode.GetValue<string>());
-            if (!Phase2PayloadRules.IsValidDiffMode(normMode))
-                return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Invalid differentiation mode '{normMode}'. Use 'fill', 'spot-wrong', or 'rearrange'.", ErrorType.Validation, Path: "mode"));
-            mode = normMode;
-            recomputeSpecial = true;
-        }
-        if (SpecPatchHelpers.TryReadNullableString(patch, "title", out var tVal, out var tErr)) title = tVal;
-        else if (tErr is not null) return Task.FromResult<Result>(tErr);
-        if (SpecPatchHelpers.TryReadBool(patch, "bank", out var bVal, out var bErr)) bank = bVal;
-        else if (bErr is not null) return Task.FromResult<Result>(bErr);
-        if (SpecPatchHelpers.TryReadBool(patch, "fuzzy", out var fVal, out var fErr)) fuzzy = fVal;
-        else if (fErr is not null) return Task.FromResult<Result>(fErr);
-        if (SpecPatchHelpers.TryReadBool(patch, "caseSensitive", out var csVal, out var csErr)) caseSensitive = csVal;
-        else if (csErr is not null) return Task.FromResult<Result>(csErr);
-        if (SpecPatchHelpers.TryReadBool(patch, "allowNoError", out var aneVal, out var aneErr)) allowNoError = aneVal;
-        else if (aneErr is not null) return Task.FromResult<Result>(aneErr);
-
-        var gridRes = SpecPatchHelpers.PatchTableGridFields(patch, 2, "Differentiation", ref headers, ref alignments, ref rows, out bool gridChanged);
-        if (!gridRes.IsSuccess) return Task.FromResult<Result>(gridRes.Error!);
-        if (gridChanged) recomputeSpecial = true;
-
-        if (SpecPatchHelpers.TryReadNullableString(patch, "placeholder", out var phVal, out var phErr)) placeholder = phVal;
-        else if (phErr is not null) return Task.FromResult<Result>(phErr);
-
-        if (SpecPatchHelpers.TryReadNullableString(patch, "explanation", out var expVal, out var expErr)) explanation = expVal;
-        else if (expErr is not null) return Task.FromResult<Result>(expErr);
-
-        if (headers.Count < 2)
-            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Differentiation table requires at least 2 columns.", ErrorType.Validation, Path: "headers"));
-        if (mode == "rearrange" && headers.Count < 3)
-            return Task.FromResult<Result>(new Error("Patch.InvalidValue", "Differentiation mode 'rearrange' requires at least 3 columns.", ErrorType.Validation, Path: "headers"));
-        for (int r = 0; r < rows.Count; r++)
-        {
-            if (rows[r] is null || rows[r].Count != headers.Count)
-                return Task.FromResult<Result>(new Error("Patch.InvalidValue", $"Differentiation row {r + 1} has {rows[r]?.Count ?? 0} cell(s), expected {headers.Count}.", ErrorType.Validation, Path: "rows"));
-        }
-
-        if (recomputeSpecial)
-        {
-            var specialRes = Phase2PayloadRules.ParseDifferentiationTable(mode, headers, rows);
-            if (!specialRes.IsSuccess) return Task.FromResult<Result>(specialRes.Error!);
-            specialCells = specialRes.Value;
-        }
-
-        return Task.FromResult(pq.SetPayloadJson(Phase1PayloadCodec.Serialize(new DifferentiationPayload(
-            mode, title, bank, fuzzy, caseSensitive, allowNoError, headers, alignments, rows, specialCells, explanation, placeholder))));
     }
 }

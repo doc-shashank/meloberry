@@ -41,7 +41,6 @@ public static class WorkspaceToDraftProjector
             Title: string.IsNullOrWhiteSpace(session.Name) ? "Study Module" : session.Name.Trim(),
             Description: string.IsNullOrWhiteSpace(session.Description) ? null : session.Description.Trim(),
             WorkflowMode: DraftWorkflowMode.Direct,
-            AuthoringFormat: DraftAuthoringFormat.MarkdownDirectory,
             WorkingDirectory: workingDirectory,
             Components: components);
 
@@ -59,7 +58,6 @@ public static class WorkspaceToDraftProjector
             Title: title,
             Description: string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description.Trim(),
             WorkflowMode: DraftWorkflowMode.Direct,
-            AuthoringFormat: DraftAuthoringFormat.MarkdownDirectory,
             WorkingDirectory: workingDirectory,
             Components: [comp]);
 

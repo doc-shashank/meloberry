@@ -111,12 +111,8 @@ New-Item -ItemType Directory -Path $installersDir -Force | Out-Null
 if ($buildMeloberry) {
     $meloberryStageDir = Join-Path $repoRoot 'app\meloberry'
     $meloberryGuiExe = Join-Path $meloberryStageDir 'Meloberry.exe'
-    $meloberryDebugGuiExe = Join-Path $meloberryStageDir 'Meloberry.Gui.exe'
     $meloberryCliExe = Join-Path $meloberryStageDir 'mby.exe'
     if (-not (Test-Path $meloberryGuiExe -PathType Leaf)) {
-        if (Test-Path $meloberryDebugGuiExe -PathType Leaf) {
-            throw "Staged payload in '$meloberryStageDir' appears to be a Debug publish (found Meloberry.Gui.exe instead of Meloberry.exe). Re-run without -SkipPublish or run publish-all.ps1 -Configuration Release first."
-        }
         throw "Missing '$meloberryGuiExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
     }
     if (-not (Test-Path $meloberryCliExe -PathType Leaf)) {

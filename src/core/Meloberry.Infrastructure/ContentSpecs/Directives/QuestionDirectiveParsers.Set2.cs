@@ -230,7 +230,7 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
             if (string.IsNullOrWhiteSpace(curLabel))
                 return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' has a box missing a non-empty 'label'.", ErrorType.Validation, Path: $"markdown:{openLine}");
             if (!curX.HasValue || !curY.HasValue || !curW.HasValue || !curH.HasValue)
-                return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]' or x/y/w/h coordinates.", ErrorType.Validation, Path: $"markdown:{openLine}");
+                return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]' coordinates.", ErrorType.Validation, Path: $"markdown:{openLine}");
             var candidate = new RelabelBox(boxes.Count + 1, curLabel.Trim(), curAliases ?? [], curX.Value, curY.Value, curW.Value, curH.Value);
             if (!Phase2PayloadRules.ValidateRelabelBox(candidate))
                 return new Error(
@@ -274,14 +274,12 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
                     curAliases = alRes.Value;
                     return Result.Success();
                 case "rect":
-                case "x":
-                case "y":
-                case "w":
-                case "h":
-                    var coordRes = TryApplyYamlBoxCoord(bKey, bVal, "Markdown.InvalidRelabel", ":::relabel", openLine, sourceLabel, ref curX, ref curY, ref curW, ref curH);
-                    return coordRes.IsSuccess ? Result.Success() : coordRes.Error!;
+                    var rectRes = ParseYamlRect(bVal, "Markdown.InvalidRelabel", ":::relabel", openLine, sourceLabel);
+                    if (!rectRes.IsSuccess) return rectRes.Error!;
+                    (curX, curY, curW, curH) = rectRes.Value;
+                    return Result.Success();
                 default:
-                    return new Error("Markdown.InvalidRelabel", $"Unknown box key '{bKey}' in ':::relabel' at line {openLine} of '{sourceLabel}'. Allowed box keys: label, aliases, rect, x, y, w, h.", ErrorType.Validation, Path: $"markdown:{openLine}");
+                    return new Error("Markdown.InvalidRelabel", $"Unknown box key '{bKey}' in ':::relabel' at line {openLine} of '{sourceLabel}'. Allowed box keys: label, aliases, rect.", ErrorType.Validation, Path: $"markdown:{openLine}");
             }
         }
 
