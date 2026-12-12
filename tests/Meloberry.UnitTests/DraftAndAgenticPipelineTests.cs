@@ -821,7 +821,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(ws)), watcher.WatchedDirectory);
 
         var metadataProvider = new AssemblyHostMetadataProvider(typeof(Phase2WorkflowEnginesTests).Assembly, "mby");
-        var writer = new FileBuildSignalWriter(metadataProvider);
+        var writer = new FileBuildSignalWriter(metadataProvider, new ChainTransactionManager(new MeloberryStorageOptions { AppDataDirectory = _fx.AppDataDir }), new WorkingDirectoryProvider());
 
         // 1. Self-originated GUI signal + companion draft.json write must NOT echo
         var mbyDir = Path.Combine(ws, ".meloberry");
@@ -1405,7 +1405,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
     public async Task FileBuildSignalWriter_AppendsEventsWithoutClobbering()
     {
         var ws = _fx.SubDir("signal_preserve_ws");
-        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"));
+        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), new ChainTransactionManager(new MeloberryStorageOptions { AppDataDirectory = _fx.AppDataDir }), new WorkingDirectoryProvider());
 
         await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
             WorkspaceId: "Session_1",
@@ -1505,7 +1505,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         using var sub1 = bus.SubscribeWebAppBuilt(e => builtEvents.Add(e));
         using var sub2 = bus.SubscribeAssetsUpdated(e => assetEvents.Add(e));
 
-        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"));
+        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), new ChainTransactionManager(new MeloberryStorageOptions { AppDataDirectory = _fx.AppDataDir }), new WorkingDirectoryProvider());
         // Pre-existing event before Watch() must be ignored (EOF seeding)
         await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
             WorkspaceId: "Session_Prior",
@@ -1550,7 +1550,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         // Transaction rollback should restore/remove .meloberry/events.jsonl
         var txMgr = sp.GetRequiredService<IChainTransactionManager>();
-        var txWriter = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), txMgr);
+        var txWriter = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), txMgr, new WorkingDirectoryProvider());
         var eventsPath = FileBuildSignalWriter.ResolveEventsFilePath(ws);
         using (var tx = txMgr.Begin())
         {
@@ -1860,7 +1860,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
 
         var rawReport = $$"""
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "{{wsId}}",
           "title": "Discoverable Session",
           "startedAtUtc": "2026-11-28T07:00:00Z",

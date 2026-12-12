@@ -17,9 +17,8 @@ public sealed class LintHandler(
     IWorkspaceEntityLintResolver entityResolver,
     IWorkingDirectoryProvider workingDirectoryProvider,
     IStoredAssetVerifier assetVerifier,
-    IContentSpecRegistry? specRegistry = null)
+    IContentSpecRegistry specRegistry)
 {
-    private readonly IContentSpecRegistry _specRegistry = specRegistry ?? ContentSpecRegistry.Default;
     public async Task<Result<LintReportResponse>> HandleAsync(LintCommand command, CancellationToken cancellationToken = default)
     {
         var resolved = await entityResolver.ResolveEntityAsync(command.Address, cancellationToken);
@@ -300,7 +299,7 @@ public sealed class LintHandler(
         bool allowPlaceholderImages = false)
     {
         var context = CreateLintContext(storageDirectory, issues, verifiedAssets, allowPlaceholderImages);
-        if (_specRegistry.TryGetByBlockKind(block.Kind, out var module))
+        if (specRegistry.TryGetByBlockKind(block.Kind, out var module))
             return module.LintBlockAsync(block, context, ct);
 
         return CheckImageAssetAsync(storageDirectory, block.ImagePath, block.Id, issues, verifiedAssets, ct, allowPlaceholderImages);
@@ -342,7 +341,7 @@ public sealed class LintHandler(
         bool allowPlaceholderImages = false)
     {
         var context = CreateLintContext(storageDirectory, issues, verifiedAssets, allowPlaceholderImages);
-        if (_specRegistry.TryGetByQuestionType(question.Type, out var module))
+        if (specRegistry.TryGetByQuestionType(question.Type, out var module))
             return module.LintQuestionAsync(question, context, ct);
 
         issues.Add(new LintIssue("Error", "Lint.InvalidQuestionPayload", question.Id, $"Unsupported payload question type '{question.Type}'."));

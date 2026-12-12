@@ -13,7 +13,7 @@ public sealed record CheckDraftReadinessQuery(
 public sealed class CheckDraftReadinessHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
-    IDraftContentValidator? contentValidator = null)
+    IDraftContentValidator contentValidator)
 {
     public async Task<Result<DraftReadinessReport>> HandleAsync(
         CheckDraftReadinessQuery query,
@@ -68,16 +68,15 @@ public sealed class CheckDraftReadinessHandler(
     }
 
     internal static async Task<DraftReadinessReport> EnrichReadinessWithValidationAsync(
-        IWorkingDirectoryProvider? workingDirectoryProvider,
-        IDraftContentValidator? contentValidator,
+        IWorkingDirectoryProvider workingDirectoryProvider,
+        IDraftContentValidator contentValidator,
         WorkspaceDraft draft,
         string? workspaceDir,
         DraftReadinessReport report,
         CancellationToken cancellationToken)
     {
-        if (contentValidator is null ||
-            string.IsNullOrWhiteSpace(workspaceDir) ||
-            !(workingDirectoryProvider?.DirectoryExists(workspaceDir) ?? Directory.Exists(workspaceDir)))
+        if (string.IsNullOrWhiteSpace(workspaceDir) ||
+            !workingDirectoryProvider.DirectoryExists(workspaceDir))
         {
             return report;
         }

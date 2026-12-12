@@ -63,11 +63,9 @@ public sealed record SchemaLayoutPropertySpec(
     string Description);
 
 public sealed class GetSchemaHandler(
-    ISpecIconProvider? iconProvider = null,
-    IContentSpecRegistry? specRegistry = null)
+    ISpecIconProvider iconProvider,
+    IContentSpecRegistry specRegistry)
 {
-    private readonly IContentSpecRegistry _specRegistry = specRegistry ?? ContentSpecRegistry.Default;
-
     private static readonly Dictionary<string, string> NonSpecTopicDisplayNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["session"] = "Study Session",
@@ -175,7 +173,7 @@ public sealed class GetSchemaHandler(
 
         foreach (var t in activeTopics)
         {
-            if (_specRegistry.TryGetByTopic(t, out var module))
+            if (specRegistry.TryGetByTopic(t, out var module))
             {
                 var def = module.BuildSchemaDefinition();
                 def = def with
@@ -197,7 +195,7 @@ public sealed class GetSchemaHandler(
         }
 
         var layoutProps = activeTopics.Contains("layouts", StringComparer.Ordinal) ? BuildLayoutSpecs() : null;
-        IReadOnlyDictionary<string, string>? icons = query.IncludeIcons && iconProvider is not null
+        IReadOnlyDictionary<string, string>? icons = query.IncludeIcons
             ? iconProvider.GetIcons(requested.Count == 0 ? null : activeTopics)
             : null;
         IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? nestedTypes = query.IncludeNested

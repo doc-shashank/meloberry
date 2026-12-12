@@ -53,7 +53,7 @@ public sealed class ApplySpecHandler(
     WorkspaceApplyHandler workspaceApplyHandler,
     BuildWebAppHandler buildWebHandler,
     ExportPackageHandler exportHandler,
-    SyncDraftFromSourceHandler? syncDraftHandler = null)
+    SyncDraftFromSourceHandler syncDraftHandler)
 {
     public async Task<Result<ApplySpecResponse>> HandleAsync(ApplySpecCommand command, CancellationToken cancellationToken = default)
     {
@@ -157,7 +157,7 @@ public sealed class ApplySpecHandler(
                 lintSummary = new ApplyLintSummary(expRes.Value.LintReport.IsClean, expRes.Value.LintReport.ErrorCount, expRes.Value.LintReport.WarningCount);
             }
 
-            if (command.SyncDraft && !command.DryRun && syncDraftHandler is not null)
+            if (command.SyncDraft && !command.DryRun)
             {
                 var syncWsDir = !string.IsNullOrWhiteSpace(command.WorkingDirectory)
                     ? workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory)

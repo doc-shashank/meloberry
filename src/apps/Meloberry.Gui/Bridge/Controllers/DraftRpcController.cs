@@ -19,7 +19,7 @@ public sealed class DraftRpcController(
     SavePresetHandler savePresetHandler,
     DeletePresetHandler deletePresetHandler,
     ApplyPresetHandler applyPresetHandler,
-    IDeclarativeSpecLoader? specLoader = null) : IRpcController
+    IDeclarativeSpecLoader specLoader) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -105,9 +105,6 @@ public sealed class DraftRpcController(
 
             case "draft.spec.validate":
             {
-                if (specLoader is null)
-                    return Result<object?>.Success(new { valid = true });
-
                 var topic = RpcParams.GetString(parameters, "topic");
                 if (string.IsNullOrWhiteSpace(topic))
                     return RpcParams.MissingParam("topic");

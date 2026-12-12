@@ -72,7 +72,7 @@ public sealed class CliReviewTests : IDisposable
         var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
         var reportPath = Path.Combine(_fx.TempRoot, "run1.analysis.json");
         var report = new SessionAnalysisReport(
-            "1.0", workspaceId, "Neuro Quiz",
+            "0.0", workspaceId, "Neuro Quiz",
             completedAt.AddMinutes(-3).ToString("O"), completedAt.ToString("O"), 180_000,
             new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
             [new SlideAnalysisEntry(1, questionId, "mcq", 12_000, 1, 1, [2], [1], false, false, null, null)],

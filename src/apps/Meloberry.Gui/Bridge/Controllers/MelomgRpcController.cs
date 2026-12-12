@@ -10,7 +10,7 @@ public sealed class MelomgRpcController(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IWebMessageTransport transport,
     ExtractPdfFiguresHandler extractFiguresHandler,
-    IMelomgControlPanelManager? controlPanelManager = null) : IRpcController
+    IMelomgControlPanelManager controlPanelManager) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -154,16 +154,12 @@ public sealed class MelomgRpcController(
 
             case "melomg.settings.open":
             {
-                if (controlPanelManager is null)
-                    return new Error("PdfExtraction.Unavailable", "MELOMG Control Panel is not available in this host.", ErrorType.NotFound);
                 var res = await controlPanelManager.OpenAsync(cancellationToken);
                 return RpcParams.Box(res);
             }
 
             case "melomg.settings.close":
             {
-                if (controlPanelManager is null)
-                    return Result<object?>.Success(new { closed = false });
                 var res = await controlPanelManager.CloseAsync(cancellationToken);
                 return res.IsSuccess
                     ? Result<object?>.Success(new { closed = res.Value })

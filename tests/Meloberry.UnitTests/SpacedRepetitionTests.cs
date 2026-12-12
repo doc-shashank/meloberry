@@ -135,7 +135,7 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         var completedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
         var report = new SessionAnalysisReport(
-            SchemaVersion: "1.0",
+            SchemaVersion: "0.0",
             WorkspaceId: "Session_20261201_100000_001",
             Title: "Cardiology",
             StartedAtUtc: completedAt.AddMinutes(-5).ToString("O"),
@@ -264,13 +264,13 @@ public sealed class SpacedRepetitionTests : IDisposable
         // Ingest telemetry for both workspaces (both marked wrong / needsReview so they become due quickly)
         var t0 = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
         var reportAJson = JsonSerializer.Serialize(new SessionAnalysisReport(
-            "1.0", wsA.Session.Id, "Cardio", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 120_000,
+            "0.0", wsA.Session.Id, "Cardio", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 120_000,
             new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
             [new SlideAnalysisEntry(1, qA.Id, "mcq", 15_000, 1, 1, [2], [1], false, false, null, null)],
             [qA.Id]), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 
         var reportBJson = JsonSerializer.Serialize(new SessionAnalysisReport(
-            "1.0", wsB.Session.Id, "Renal", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 90_000,
+            "0.0", wsB.Session.Id, "Renal", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 90_000,
             new SessionAnalysisSummary(1, 0, 0, 0, 100, 1, 0, 1, 0),
             [new SlideAnalysisEntry(1, qB.Id, "flashcard", 12_000, 1, null, null, null, null, null, 2, "needsReview")],
             [qB.Id]), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
@@ -324,7 +324,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         // Now ingest a completed Review Deck analysis report carrying SourceWorkspaceId / SourceQuestionId
         var reviewCompletedAt = tReview.AddMinutes(5);
         var reviewReportJson = JsonSerializer.Serialize(new SessionAnalysisReport(
-            "1.0", buildRes.Value.ReviewSessionId, buildRes.Value.Title,
+            "0.0", buildRes.Value.ReviewSessionId, buildRes.Value.Title,
             tReview.ToString("O"), reviewCompletedAt.ToString("O"), 300_000,
             new SessionAnalysisSummary(2, 1, 1, 1, 100, 1, 1, 0, 0),
             [
@@ -369,7 +369,7 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         var t0 = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
         var report = new SessionAnalysisReport(
-            "1.0", "Session_Deleted_999", "Deleted", t0.AddMinutes(-1).ToString("O"), t0.ToString("O"), 60_000,
+            "0.0", "Session_Deleted_999", "Deleted", t0.AddMinutes(-1).ToString("O"), t0.ToString("O"), 60_000,
             new SessionAnalysisSummary(2, 2, 0, 0, 0, 0, 0, 0, 0),
             [
                 new SlideAnalysisEntry(1, "Q_orphan_1", "mcq", 10_000, 1, 1, [2], [1], false, false, null, null),

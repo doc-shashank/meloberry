@@ -140,7 +140,12 @@ export function isSpecFilled(spec) {
   const mode = String(spec?.content?.mode || "none").toLowerCase();
   if (mode === "rawtext") return Boolean(spec?.content?.rawText?.trim());
   if (mode === "markdownfile") return Boolean(spec?.content?.markdownFilePath?.trim());
-  if (mode === "imagefile") return Boolean(spec?.content?.imagePath?.trim() || spec?.content?.rawText?.trim());
+  if (mode === "imagefile") {
+    if (!spec?.content?.imagePath?.trim()) return false;
+    const topic = String(spec?.topic || "").trim().toLowerCase();
+    if (topic !== "image" && topic !== "link") return Boolean(spec?.content?.rawText?.trim());
+    return true;
+  }
   return false;
 }
 

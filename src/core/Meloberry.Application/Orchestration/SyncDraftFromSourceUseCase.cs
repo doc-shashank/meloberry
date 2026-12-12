@@ -26,11 +26,11 @@ public sealed class SyncDraftFromSourceHandler(
     IDraftRepository draftRepository,
     IWorkspaceRepository workspaceRepository,
     IDeclarativeSpecLoader specLoader,
-    IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null,
-    ISignalPolicy? signalPolicy = null,
-    ISessionManifestParser? manifestParser = null,
-    IDraftContentValidator? contentValidator = null)
+    IBuildSignalWriter signalWriter,
+    IWorkspaceEventBus eventBus,
+    ISignalPolicy signalPolicy,
+    ISessionManifestParser manifestParser,
+    IDraftContentValidator contentValidator)
 {
     public async Task<Result<GetDraftResponse>> HandleAsync(
         SyncDraftFromSourceCommand command,
@@ -53,7 +53,7 @@ public sealed class SyncDraftFromSourceHandler(
         bool isYamlManifest = target.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) ||
                               target.EndsWith(".yml", StringComparison.OrdinalIgnoreCase);
 
-        if (isYamlManifest && manifestParser is not null)
+        if (isYamlManifest)
         {
             var resolvedManifest = Path.IsPathRooted(target)
                 ? Path.GetFullPath(target)
@@ -62,7 +62,7 @@ public sealed class SyncDraftFromSourceHandler(
             var parseRes = await manifestParser.ParseFileAsync(resolvedManifest, fullWs, cancellationToken);
             var allIssues = new List<DraftSpecValidationIssue>(parseRes.Issues);
 
-            if (parseRes.Draft is not null && contentValidator is not null)
+            if (parseRes.Draft is not null)
             {
                 var contentIssues = await contentValidator.ValidateDraftAsync(parseRes.Draft, fullWs, cancellationToken);
                 allIssues.AddRange(contentIssues);
@@ -118,7 +118,7 @@ public sealed class SyncDraftFromSourceHandler(
             projected = ProjectSpecToDraft(loadRes.Value, fullWs);
         }
 
-        if (command.DryRun && !isYamlManifest && contentValidator is not null)
+        if (command.DryRun && !isYamlManifest)
         {
             var contentIssues = await contentValidator.ValidateDraftAsync(projected, fullWs, cancellationToken);
             if (contentIssues.Count > 0)
@@ -156,9 +156,9 @@ public sealed class SyncDraftFromSourceHandler(
         await draftRepository.SaveAsync(fullWs, mergedDraft, cancellationToken);
 
         string? signalPath = null;
-        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
+        bool autoSignal = signalPolicy.IsAutoSignalEnabled;
         bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
-        if (shouldEmit && signalWriter is not null)
+        if (shouldEmit)
         {
             signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
                 new DraftSignalRequest(
@@ -166,11 +166,11 @@ public sealed class SyncDraftFromSourceHandler(
                     Op: "sync",
                     Summary: $"Synced draft from '{target}'.",
                     Source: command.Source ?? "sync",
-                    SignalDirectory: command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs),
+                    SignalDirectory: command.SignalDirectory ?? signalPolicy.DefaultSignalDirectory ?? fullWs),
                 cancellationToken);
         }
 
-        eventBus?.PublishDraftUpdated(new DraftUpdatedEvent(
+        eventBus.PublishDraftUpdated(new DraftUpdatedEvent(
             WorkspacePath: fullWs,
             Op: "sync",
             Summary: $"Synced draft from '{target}'.",

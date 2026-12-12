@@ -97,7 +97,7 @@
         const sq = subQuestions[idx];
         const sm = sq ? ctx.metricById.get(sq.id) : null;
         tab.classList.toggle('active', idx === st.activePartIdx);
-        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || (sm.isCorrect !== false && sm.flashcardRating === 'gotIt'))));
+        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || (sm.isCorrect !== false && sm.flashcardRating === 'known'))));
         tab.classList.toggle('wrong', !!(sm && sm.isCorrect === false));
       });
     }

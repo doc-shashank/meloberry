@@ -85,7 +85,7 @@ public sealed class AssetMarkdownTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "verify.latest.json"), """{"passed":true}""");
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "run1.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_100000_000",
           "title": "Single Bundle",
           "startedAtUtc": "2026-11-29T09:00:00Z",
@@ -119,7 +119,7 @@ public sealed class AssetMarkdownTests : IDisposable
         // Valid root-level analysis report
         await File.WriteAllTextAsync(Path.Combine(bundleDir, "root_run.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_100000_000",
           "title": "Bundle",
           "startedAtUtc": "2026-11-29T08:00:00Z",
@@ -138,7 +138,7 @@ public sealed class AssetMarkdownTests : IDisposable
         Directory.CreateDirectory(reportsDir);
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "sub_run.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_100000_000",
           "title": "Bundle",
           "startedAtUtc": "2026-11-29T10:00:00Z",

@@ -16,7 +16,7 @@ public sealed class WorkflowRpcController(
     GetToolchainStatusHandler toolchainStatusHandler,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceSignalWatcher signalWatcher,
-    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null) : IRpcController
+    IWorkspaceAgentBridgeWriter agentBridgeWriter) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -34,7 +34,7 @@ public sealed class WorkflowRpcController(
             {
                 bool agenticMode = RpcParams.GetBool(parameters, "agenticMode", defaultValue: true);
 
-                if (agenticMode && string.IsNullOrWhiteSpace(agentBridgeWriter?.ResolveCliExecutablePath()))
+                if (agenticMode && string.IsNullOrWhiteSpace(agentBridgeWriter.ResolveCliExecutablePath()))
                 {
                     return new Error(
                         "Toolchain.CliRequired",
@@ -82,7 +82,7 @@ public sealed class WorkflowRpcController(
                 if (string.IsNullOrWhiteSpace(packagePath)) return RpcParams.MissingParam("packagePath");
 
                 bool activateBridge = RpcParams.GetBool(parameters, "activateAgentBridge");
-                if (activateBridge && string.IsNullOrWhiteSpace(agentBridgeWriter?.ResolveCliExecutablePath()))
+                if (activateBridge && string.IsNullOrWhiteSpace(agentBridgeWriter.ResolveCliExecutablePath()))
                 {
                     return new Error(
                         "Toolchain.CliRequired",

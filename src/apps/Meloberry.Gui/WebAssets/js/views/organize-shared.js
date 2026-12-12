@@ -206,7 +206,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         : comp.orderedItems
     }));
     const presetObj = {
-      formatVersion: 1,
+      formatVersion: 0,
       scope: "workflow",
       name,
       description: currentDraft.description || `${sanitizedComponents.length} component(s)`,

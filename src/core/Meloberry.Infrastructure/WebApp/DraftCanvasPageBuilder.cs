@@ -21,13 +21,10 @@ namespace Meloberry.Infrastructure.WebApp;
 /// and the real 19-spec <see cref="WebComponentCatalog"/> renderers.
 /// </summary>
 public sealed class DraftCanvasPageBuilder(
-    IDeclarativeSpecLoader? specLoader = null,
-    ISpecIconProvider? specIconProvider = null) : IDraftCanvasPageBuilder
+    IDeclarativeSpecLoader specLoader,
+    ISpecIconProvider specIconProvider) : IDraftCanvasPageBuilder
 {
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
-
-    private readonly IDeclarativeSpecLoader _specLoader = specLoader ?? new DeclarativeSpecLoader();
-    private readonly ISpecIconProvider _specIconProvider = specIconProvider ?? new EmbeddedSpecIconProvider();
 
     public string BuildHtml(
         CanvasDraftModel draft,
@@ -79,7 +76,7 @@ public sealed class DraftCanvasPageBuilder(
             };
         }
 
-        var icons = _specIconProvider.GetIcons();
+        var icons = specIconProvider.GetIcons();
         var activeComponents = draft.Components;
         var activeComp = !string.IsNullOrWhiteSpace(activeComponentId)
             ? activeComponents.FirstOrDefault(c => string.Equals(c.Id, activeComponentId, StringComparison.OrdinalIgnoreCase))
@@ -869,7 +866,7 @@ body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { displa
                             rawBody.Contains(@"\(", StringComparison.Ordinal) ||
                             rawBody.Contains(@"\[", StringComparison.Ordinal);
 
-        var parseRes = await _specLoader.ParseFragmentAsync(
+        var parseRes = await specLoader.ParseFragmentAsync(
             spec.Topic,
             rawBody,
             spec.Subtype,
