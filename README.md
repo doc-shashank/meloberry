@@ -76,7 +76,7 @@ Pre-configured Inno Setup 6 installers are built via `scripts/build-installers.p
 | [docs/cli/LAYOUTS_LINT_AND_WEBAPP.md](docs/cli/LAYOUTS_LINT_AND_WEBAPP.md) | CLI Users & AI Agents | Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output, CDP verifier & telemetry |
 | [docs/cli/AI_AGENT_PLAYBOOK.md](docs/cli/AI_AGENT_PLAYBOOK.md) | AI Agents | Minimal-token Live Agent & one-shot workflows, `draft batch`, `draft sync`, `mby pdf` |
 | [docs/GUI.md](docs/GUI.md) | Studio Users & Contributors | Win32 + WebView2 Studio guide, CLI flags, 4 workflows, direct-core Layout Editor, JSON-RPC & live sync |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, DI roots, ports/adapters, SQLite v2 schemas, rollback, test suites |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, DI roots, ports/adapters, SQLite schemas, rollback, test suites |
 | [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, Inno Setup 6 installers, and release version-bump checklist |
 | [AGENTS.md](AGENTS.md) | Coding Agents | Monorepo directives, submodule rules, and verification commands |
 | [ANALYSIS_EXTENSION.md](ANALYSIS_EXTENSION.md) | Contributors | Post-Phase 11 spaced-repetition & AI-agent telemetry extension roadmap |

@@ -19,7 +19,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<MechanismStep> Steps,
         string? Explanation);
 
-    public static partial class Phase2PayloadRules
+    public static partial class PayloadRules
     {
         [GeneratedRegex(@"^(?<num>\d+)(?<subletter>[a-zA-Z])?\.\s*(?<text>.*)$", RegexOptions.Compiled)]
         private static partial Regex MechanismOrderedLineRegex();
@@ -120,7 +120,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<MechanismPayload>(payloadJson, out var mp) &&
+            PayloadCodec.TryDeserialize<MechanismPayload>(payloadJson, out var mp) &&
             mp is not null &&
             mp.Steps is { Count: >= 2 } &&
             mp.Steps.All(s => s is not null && !string.IsNullOrWhiteSpace(s.Text));

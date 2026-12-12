@@ -25,7 +25,7 @@ internal static class SpecModuleHelpers
 
     public static bool TryDeserializePayload<T>(PayloadQuestion pq, string label, SpecLintContext context, out T payload) where T : class
     {
-        if (Phase1PayloadCodec.TryDeserialize<T>(pq.PayloadJson, out var parsed) && parsed is not null)
+        if (PayloadCodec.TryDeserialize<T>(pq.PayloadJson, out var parsed) && parsed is not null)
         {
             payload = parsed;
             return true;
@@ -70,13 +70,13 @@ internal static class SpecModuleHelpers
         int i = 0;
         while (i < text.Length)
         {
-            if (Phase1PayloadRules.TrySkipInlineCodeSpan(text, i, out int afterCode))
+            if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int afterCode))
             {
                 sb.Append(text, i, afterCode - i);
                 i = afterCode;
                 continue;
             }
-            if (Phase1PayloadRules.TrySkipMathSpan(text, i, out int afterMath))
+            if (PayloadRules.TrySkipMathSpan(text, i, out int afterMath))
             {
                 sb.Append(text, i, afterMath - i);
                 i = afterMath;
@@ -92,7 +92,7 @@ internal static class SpecModuleHelpers
                     continue;
                 }
             }
-            if (text[i] == '|' && !Phase1PayloadRules.IsEscaped(text, i))
+            if (text[i] == '|' && !PayloadRules.IsEscaped(text, i))
             {
                 sb.Append(@"\|");
                 i++;

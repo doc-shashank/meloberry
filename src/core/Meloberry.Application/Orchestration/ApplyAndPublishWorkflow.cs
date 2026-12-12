@@ -10,7 +10,6 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Application.Orchestration;
 
 public sealed record ApplySpecCommand(
-    string? TargetAddress,
     string? JsonFilePath,
     string? InlineJson = null,
     string? WorkingDirectory = null,
@@ -24,7 +23,6 @@ public sealed record ApplySpecCommand(
     int VerifyTimeoutSeconds = 30,
     bool Ephemeral = false,
     string? AssetBaseDirectoryOverride = null,
-    int? InsertAtIndex = null,
     bool IncludeAllThemes = false,
     bool EmitSignal = false,
     string? SignalDirectory = null,
@@ -68,15 +66,6 @@ public sealed class ApplySpecHandler(
             return new Error("Cli.InvalidArgs", "Options '--all-themes', '--signal', and '--signal-dir' require '--build <webDir>'.", ErrorType.Validation);
         }
 
-        if (command.Ephemeral && !string.IsNullOrWhiteSpace(command.TargetAddress))
-            return new Error("Cli.InvalidArgs", "Option '--ephemeral' cannot be used when appending to an existing workspace.", ErrorType.Validation);
-
-        if (command.InsertAtIndex.HasValue && string.IsNullOrWhiteSpace(command.TargetAddress))
-            return new Error("Cli.InvalidArgs", "Option '--at' requires a target address.", ErrorType.Validation);
-
-        if (command.InsertAtIndex is int requestedAt && requestedAt < 1)
-            return IndexErrors.OutOfIndexBounds(requestedAt, 1, 1);
-
         var cwd = workingDirectoryProvider.GetCurrentDirectory();
         bool deferLintToBuildOrExport = !command.DryRun &&
             (!string.IsNullOrWhiteSpace(command.BuildOutDir) || !string.IsNullOrWhiteSpace(command.ExportSpec));
@@ -88,7 +77,6 @@ public sealed class ApplySpecHandler(
 
         var applyRes = await workspaceApplyHandler.HandleAsync(
             new ApplyWorkspaceSpecCommand(
-                TargetAddress: command.TargetAddress,
                 JsonFilePath: command.JsonFilePath,
                 InlineJson: command.InlineJson,
                 WorkingDirectory: effectiveWorkingDir,
@@ -97,7 +85,6 @@ public sealed class ApplySpecHandler(
                 Quiet: command.Quiet,
                 Verbose: command.Verbose,
                 AssetBaseDirectoryOverride: command.AssetBaseDirectoryOverride,
-                InsertAtIndex: command.InsertAtIndex,
                 PreParsedSpec: command.PreParsedSpec),
             cancellationToken);
 

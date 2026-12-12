@@ -15,7 +15,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Explanation,
         string? ImagePath = null);
 
-    public static partial class Phase3PayloadRules
+    public static partial class PayloadRules
     {
         public static bool TryParseToleranceSpec(string? rawTolerance, string? explicitMode, out double value, out string mode)
         {
@@ -69,7 +69,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Numeric
         public void CollectQuestionAssets(Question question, List<string> assets)
         {
             if (question is PayloadQuestion pq &&
-                Phase1PayloadCodec.TryDeserialize<NumericPayload>(pq.PayloadJson, out var numP) &&
+                PayloadCodec.TryDeserialize<NumericPayload>(pq.PayloadJson, out var numP) &&
                 !string.IsNullOrWhiteSpace(numP?.ImagePath))
             {
                 assets.Add(numP.ImagePath);
@@ -81,13 +81,13 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Numeric
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<NumericPayload>(payloadJson, out var nm) &&
+            PayloadCodec.TryDeserialize<NumericPayload>(payloadJson, out var nm) &&
             nm is not null &&
             !string.IsNullOrWhiteSpace(nm.Prompt) &&
             double.IsFinite(nm.Answer) &&
             double.IsFinite(nm.Tolerance) &&
             nm.Tolerance >= 0 &&
-            Phase3PayloadRules.IsValidToleranceMode(nm.ToleranceMode) &&
+            PayloadRules.IsValidToleranceMode(nm.ToleranceMode) &&
             isSafeRelativeAssetPath(nm.ImagePath);
     }
 }

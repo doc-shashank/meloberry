@@ -17,13 +17,13 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 | `Component_<YYYYMMDD_HHMMSS_fff>` | Session Component (`article` \| `quiz`) | `Components` table (links stored in `Components.LinksJson`) |
 | `ArtComp_<YYYYMMDD_HHMMSS_fff>` | Article Block (`text` \| `image` \| `callout` \| `table` \| `diagram-explore` \| `reveal`) | `ArticleBlocks` table |
 | `Set_<YYYYMMDD_HHMMSS_fff>` | Standalone Quiz (`mcq` \| `flashcard` \| `mixed`) | `<dir>/<id>/<id>.db` + `assets/` |
-| `Q_<YYYYMMDD_HHMMSS_fff>` | Question (`mcq` \| `flashcard` \| `fill-blank` \| `assertion-reason` \| `spot-error` \| `diff` \| `mechanism` \| `relabel` \| `case` \| `classify` \| `match` \| `numeric`) | `Questions` + `McqOptions` tables |
+| `Q_<YYYYMMDD_HHMMSS_fff>` | Question (`mcq` \| `flashcard` \| `fill-blank` \| `assertion-reason` \| `spot-error` \| `diff` \| `mechanism` \| `relabel` \| `case` \| `classify` \| `match` \| `numeric`) | `Questions` table (`PayloadJson`) |
 
 Unless `-o` is specified, new workspace DB folders default under `.meloberry/workspaces/<id>/`. Component `ref` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) are deterministically auto-generated from `title`/filename if omitted.
 
 ### `.meloberry/` Workspace Directory Layout
 - `.meloberry/draft.json` — Active study draft (`mby draft ...`)
-- `.meloberry/events.jsonl` — Append-only v1 live sync event stream (`draft_updated`, `webapp_built`, `assets_updated`)
+- `.meloberry/events.jsonl` — Append-only v0 live sync event stream (`draft_updated`, `webapp_built`, `assets_updated`)
 - `.meloberry/workspaces/<id>/` — Persisted SQLite workspace databases (`<id>.db` + `assets/`)
 
 ### Addressing

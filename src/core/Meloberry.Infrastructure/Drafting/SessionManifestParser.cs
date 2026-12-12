@@ -253,10 +253,7 @@ public sealed class SessionManifestParser : ISessionManifestParser
 
             var items = new List<BlueprintSpecInstance>(rc.Specs.Count);
             var usedSpecIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var topicOrder = new List<string>();
             var perTopicCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var notesByTopic = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var modesByTopic = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var rs in rc.Specs)
             {
@@ -268,8 +265,6 @@ public sealed class SessionManifestParser : ISessionManifestParser
                     continue;
                 }
 
-                if (!perTopicCounts.ContainsKey(topic))
-                    topicOrder.Add(topic);
                 perTopicCounts[topic] = perTopicCounts.GetValueOrDefault(topic, 0) + 1;
                 string specId;
                 if (!string.IsNullOrWhiteSpace(rs.Id))
@@ -300,37 +295,23 @@ public sealed class SessionManifestParser : ISessionManifestParser
 
                 BlueprintContentSource? content = BuildSpecContent(fullWs, compId, specId, topic, rs, issues);
 
-                if (!string.IsNullOrWhiteSpace(rs.Notes))
-                    notesByTopic[topic] = rs.Notes.Trim();
-                if (rs.Modes is { Count: > 0 })
-                    modesByTopic[topic] = rs.Modes;
+                string? resolvedSubtype = !string.IsNullOrWhiteSpace(rs.Subtype)
+                    ? rs.Subtype.Trim()
+                    : (rs.Modes is { Count: > 0 } ? string.Join(" ", rs.Modes.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim())) : null);
 
                 items.Add(new BlueprintSpecInstance(
                     Id: specId,
                     Topic: topic,
                     InstanceNumber: perTopicCounts[topic],
-                    Subtype: string.IsNullOrWhiteSpace(rs.Subtype) ? null : rs.Subtype.Trim(),
-                    Content: content));
-            }
-
-            var selections = new List<BlueprintSelection>(topicOrder.Count);
-            foreach (var t in topicOrder)
-            {
-                notesByTopic.TryGetValue(t, out var topicNotes);
-                modesByTopic.TryGetValue(t, out var topicModes);
-                selections.Add(new BlueprintSelection(
-                    Topic: t,
-                    Enabled: true,
-                    DesiredCount: perTopicCounts[t],
-                    Notes: topicNotes,
-                    Modes: topicModes));
+                    Subtype: string.IsNullOrWhiteSpace(resolvedSubtype) ? null : resolvedSubtype,
+                    Content: content,
+                    Notes: string.IsNullOrWhiteSpace(rs.Notes) ? null : rs.Notes.Trim()));
             }
 
             components.Add(new BlueprintComponent(
                 Id: compId,
                 Kind: compKind,
                 Title: compTitle,
-                Selections: selections,
                 OrderedItems: items));
         }
 

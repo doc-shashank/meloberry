@@ -38,7 +38,7 @@ internal sealed record ArticleBlockPackageDto(
     string? Caption = null,
     string? Alt = null,
     string? CalloutTone = null,
-    string? CalloutTitle = null,
+    string? Title = null,
     string? RefKey = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadJson = null);
 

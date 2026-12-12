@@ -187,7 +187,7 @@ public static partial class PromptRenderer
     {
         var rehydrated = WorkspaceDraft.Rehydrate(draft);
         var active = rehydrated.ResolveActiveComponents();
-        bool hasExplicitSpecs = active.Any(c => c.OrderedItems is { Count: > 0 } || c.Selections.Any(s => s.Enabled));
+        bool hasExplicitSpecs = active.Any(c => c.OrderedItems is { Count: > 0 });
 
         sb.AppendLine("## Authoring & Structure Rules");
         sb.AppendLine();
@@ -277,9 +277,7 @@ public static partial class PromptRenderer
         {
             var comp = active[i];
             sb.AppendLine($"### {i + 1}. {comp.Title} (`{comp.Kind.ToString().ToLowerInvariant()}`, id: `{comp.Id}`)");
-            var items = comp.OrderedItems is { Count: > 0 }
-                ? comp.OrderedItems
-                : SpecOrderExpander.Expand(comp);
+            var items = comp.OrderedItems ?? [];
 
             if (items.Count == 0)
             {
@@ -299,12 +297,19 @@ public static partial class PromptRenderer
                 string.IsNullOrWhiteSpace(it.Subtype) ? $"`{it.Topic}`" : $"`{it.Topic}({it.Subtype})`"));
             sb.AppendLine($"- **Exact Sequence**: {seq}");
 
-            foreach (var sel in comp.Selections.Where(s => s.Enabled))
+            foreach (var grp in items.GroupBy(i => i.Topic, StringComparer.OrdinalIgnoreCase))
             {
-                var qty = Math.Clamp(sel.DesiredCount ?? 1, 1, 50);
-                var modeNote = sel.Modes is { Count: > 0 } ? $" [modes: {string.Join(", ", sel.Modes)}]" : string.Empty;
-                var extraNote = string.IsNullOrWhiteSpace(sel.Notes) ? string.Empty : $" — {sel.Notes.Trim()}";
-                sb.AppendLine($"- `{sel.Topic}` x{qty}{modeNote}{extraNote}");
+                var subtypes = grp.Where(i => !string.IsNullOrWhiteSpace(i.Subtype))
+                    .Select(i => i.Subtype!.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var notes = grp.Where(i => !string.IsNullOrWhiteSpace(i.Notes))
+                    .Select(i => i.Notes!.Trim())
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                var modeNote = subtypes.Count > 0 ? $" [modes: {string.Join(", ", subtypes)}]" : string.Empty;
+                var extraNote = notes.Count > 0 ? $" — {string.Join("; ", notes)}" : string.Empty;
+                sb.AppendLine($"- `{grp.Key}` x{grp.Count()}{modeNote}{extraNote}");
             }
 
             sb.AppendLine();

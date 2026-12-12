@@ -42,7 +42,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<CaseSubQuestion> Questions,
         string? Explanation = null);
 
-    public static partial class Phase3PayloadRules
+    public static partial class PayloadRules
     {
         public const int MaxCaseQuestions = 10;
     }
@@ -91,7 +91,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Case
         public void CollectQuestionAssets(Question question, List<string> assets)
         {
             if (question is not PayloadQuestion pq ||
-                !Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var caseP) ||
+                !PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var caseP) ||
                 caseP is null)
                 return;
 
@@ -113,7 +113,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Case
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
             allowCaseGroup &&
-            Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var cs) &&
+            PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var cs) &&
             cs is not null &&
             !string.IsNullOrWhiteSpace(cs.Stem) &&
             isSafeRelativeAssetPath(cs.ImagePath) &&

@@ -3,7 +3,7 @@ using Meloberry.Domain.ContentSpecs.Ir;
 
 namespace Meloberry.Domain.ContentSpecs.Payloads;
 
-public static partial class Phase1PayloadRules
+public static partial class PayloadRules
 {
     public static bool IsEscaped(string text, int index)
     {
@@ -152,7 +152,7 @@ public static partial class Phase1PayloadRules
     }
 }
 
-public static partial class Phase3PayloadRules
+public static partial class PayloadRules
 {
     public static IEnumerable<string> EnumerateArticleBlockMarkdownStrings(SessionComponent comp)
     {

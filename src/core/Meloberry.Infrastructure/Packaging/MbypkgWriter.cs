@@ -20,7 +20,7 @@ internal static class MbypkgWriter
                 b.Id, b.Index, b.Kind.ToString(), b.TextContent, b.ImagePath,
                 b.Caption, b.Alt,
                 b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
-                b.CalloutTitle,
+                b.Title,
                 b.RefKey,
                 b.PayloadJson)).ToList(),
             includeLayouts ? c.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,

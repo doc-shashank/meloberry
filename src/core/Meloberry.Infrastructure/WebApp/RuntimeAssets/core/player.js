@@ -52,9 +52,9 @@ function populateGeneratorFooter(footerEl, includeTimestamp) {
   if (!footerEl || !DATA.generator) return;
   const g = DATA.generator;
   const appName = g.appName || 'Meloberry';
-  const rawVer = String(g.version || '2.1.1').trim();
-  const ver = rawVer.startsWith('v') ? rawVer : ('v' + rawVer);
-  const repoUrl = g.repositoryUrl || 'https://github.com/doc-shashank/meloberry-cli/';
+  const rawVer = String(g.version || '').trim();
+  const ver = rawVer ? (rawVer.startsWith('v') ? rawVer : ('v' + rawVer)) : '';
+  const repoUrl = g.repositoryUrl || 'https://github.com/doc-shashank/meloberry';
   footerEl.innerHTML = '';
   const ghLink = mk('a', 'mby-generator-link');
   ghLink.href = repoUrl;
@@ -69,7 +69,7 @@ const _plainDiv = document.createElement('div');
 function htmlToPlainText(html) {
   if (!html) return '';
   _plainDiv.innerHTML = html;
-  return (_plainDiv.textContent || _plainDiv.innerText || '').replace(/\s+/g, ' ').trim();
+  return (_plainDiv.textContent || '').replace(/\s+/g, ' ').trim();
 }
 /*!__RENDER_MATH_BLOCK__*/MBY.helpers.renderMathIn = renderMathIn;
 
@@ -108,7 +108,7 @@ function buildAnalysisReport() {
   const mcqAccuracy = mcqs.length === 0 ? 100 : Math.round((mcqCorrectFinal / mcqs.length) * 1000) / 10;
   const weakItemIds = [...mcqs.filter(m => m.isCorrect !== true).map(m => m.id), ...cards.filter(c => c.flashcardRating === 'needsReview').map(c => c.id)];
   return {
-    schemaVersion: '1.0', workspaceId: DATA.id, title: DATA.title, startedAtUtc: sessionStartedAt.toISOString(), completedAtUtc: completedAt.toISOString(), totalDurationMs,
+    schemaVersion: '0.0', workspaceId: DATA.id, title: DATA.title, startedAtUtc: sessionStartedAt.toISOString(), completedAtUtc: completedAt.toISOString(), totalDurationMs,
     summary: { totalSlides: leafSlides.length, mcqTotal: mcqs.length, mcqCorrectFirstTry, mcqCorrectFinal, mcqAccuracyPercent: mcqAccuracy,
       flashcardTotal: cards.length, flashcardKnown: cards.filter(c => c.flashcardRating === 'known').length, flashcardNeedsReview: cards.filter(c => c.flashcardRating === 'needsReview').length, articleSlidesViewed: articles.filter(a => a.visitedCount > 0).length },
     slides: slideTelemetry.map(s => ({ ...s })), weakItemIds

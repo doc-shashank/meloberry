@@ -10,7 +10,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<string> Answers);
 
     public sealed record FillBlankPayload(
-        string Template,
+        string Text,
         IReadOnlyList<FillBlankSlot> Blanks,
         bool Fuzzy,
         bool CaseSensitive,
@@ -19,7 +19,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
     public readonly record struct FillBlankSpan(int OpenIndex, int CloseIndex);
 
-    public static partial class Phase1PayloadRules
+    public static partial class PayloadRules
     {
         public static Result<IReadOnlyList<FillBlankSpan>> FindFillBlankSpans(string template)
         {
@@ -135,9 +135,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(payloadJson, out var fb) &&
+            PayloadCodec.TryDeserialize<FillBlankPayload>(payloadJson, out var fb) &&
             fb is not null &&
-            !string.IsNullOrWhiteSpace(fb.Template) &&
+            !string.IsNullOrWhiteSpace(fb.Text) &&
             fb.Blanks is { Count: > 0 } &&
             fb.Blanks.All(b => b is not null && b.Answers is { Count: > 0 });
     }

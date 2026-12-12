@@ -3,7 +3,7 @@ using Meloberry.Application.ContentSpecs;
 
 namespace Meloberry.Infrastructure.ContentSpecs;
 
-/// <summary>Serves embedded SVG spec and subtype icons owned by `mby-cli`.</summary>
+/// <summary>Serves embedded SVG spec and subtype icons owned by Meloberry.</summary>
 public sealed class EmbeddedSpecIconProvider : ISpecIconProvider
 {
     private const string Prefix = "Meloberry.Infrastructure.Web.Assets.SpecIcons.";

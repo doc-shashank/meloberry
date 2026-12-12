@@ -490,22 +490,22 @@ public sealed class BuildReviewDeckWorkflow(
         switch (type)
         {
             case QuestionType.Numeric:
-                if (Phase1PayloadCodec.TryDeserialize<NumericPayload>(payloadJson, out var numP) && numP is not null)
-                    return Phase1PayloadCodec.Serialize(numP with { ImagePath = RewritePath(numP.ImagePath, pathMap) });
+                if (PayloadCodec.TryDeserialize<NumericPayload>(payloadJson, out var numP) && numP is not null)
+                    return PayloadCodec.Serialize(numP with { ImagePath = RewritePath(numP.ImagePath, pathMap) });
                 return payloadJson;
 
             case QuestionType.RelabelImage:
-                if (Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var relP) && relP is not null)
-                    return Phase1PayloadCodec.Serialize(relP with { ImagePath = RewritePath(relP.ImagePath, pathMap) ?? relP.ImagePath });
+                if (PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var relP) && relP is not null)
+                    return PayloadCodec.Serialize(relP with { ImagePath = RewritePath(relP.ImagePath, pathMap) ?? relP.ImagePath });
                 return payloadJson;
 
             case QuestionType.SpotError:
-                if (Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(payloadJson, out var spotP) && spotP is not null)
-                    return Phase1PayloadCodec.Serialize(spotP with { ImagePath = RewritePath(spotP.ImagePath, pathMap) });
+                if (PayloadCodec.TryDeserialize<SpotErrorPayload>(payloadJson, out var spotP) && spotP is not null)
+                    return PayloadCodec.Serialize(spotP with { ImagePath = RewritePath(spotP.ImagePath, pathMap) });
                 return payloadJson;
 
             case QuestionType.CaseGroup:
-                if (Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var caseP) && caseP is not null)
+                if (PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var caseP) && caseP is not null)
                 {
                     var rewrittenSubs = new List<CaseSubQuestion>(caseP.Questions.Count);
                     foreach (var sub in caseP.Questions)
@@ -548,7 +548,7 @@ public sealed class BuildReviewDeckWorkflow(
                         }
                     }
 
-                    return Phase1PayloadCodec.Serialize(caseP with
+                    return PayloadCodec.Serialize(caseP with
                     {
                         ImagePath = RewritePath(caseP.ImagePath, pathMap),
                         Questions = rewrittenSubs

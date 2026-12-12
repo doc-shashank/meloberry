@@ -61,12 +61,12 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
     {
         if (question is not PayloadQuestion pq) return;
         if (!SpecModuleHelpers.TryDeserializePayload<SpotErrorPayload>(pq, "Spot-the-error", context, out var p)) return;
-        if (string.IsNullOrWhiteSpace(p.Template))
+        if (string.IsNullOrWhiteSpace(p.Text))
         {
             context.AddError("Lint.EmptyQuestionPrompt", pq.Id, "Spot-the-error statement text is missing.");
             return;
         }
-        var parsed = Phase1PayloadRules.ParseSpotErrorTemplate(p.Template);
+        var parsed = PayloadRules.ParseSpotErrorTemplate(p.Text);
         if (!parsed.IsSuccess)
         {
             var code = parsed.Error!.Code switch
@@ -102,7 +102,7 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se);
+        PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (se is not null)
@@ -113,7 +113,7 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
             if (se.NoError) attrs.Add("noError=true");
         }
         sb.AppendLine(attrs.Count == 0 ? $"{fence}spot-error" : $"{fence}spot-error{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine(se?.Template ?? string.Empty);
+        sb.AppendLine(se?.Text ?? string.Empty);
         SpecModuleHelpers.AppendExplanationAndLayout(sb, se?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();

@@ -96,7 +96,6 @@ public sealed partial class BuildCliCommand : CliCommand
                 var effectiveBuildOut = outDir ?? Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), "mby_web");
                 var applyRes = await applyHandler.HandleAsync(
                     new ApplySpecCommand(
-                        null,
                         filePath,
                         inlineJson,
                         WorkingDirectory: null,
@@ -393,7 +392,7 @@ public sealed class AnalyzeCliCommand : CliCommand
                 "--headless       Launch headless Edge/Chrome via CDP, step every slide/question, check images/overflow/KaTeX/console, write reports/verify.latest.json.",
                 "--static-only    Verify HTML/JS/CSS, DATA JSON, and referenced local image assets on disk without launching a browser.",
                 "--timeout <n>    Timeout in seconds for --headless (default 30, range 5..180).",
-                "--ingest <f|->   Validate and store an analysis telemetry payload (raw report or {report,markdown}) into <webDir>/reports/.",
+                "--ingest <f|->   Validate and store an analysis telemetry report JSON into <webDir>/reports/.",
                 "--live           Start preview server + /api/analysis receiver to save runtime session telemetry.",
                 "--all            Aggregate all saved *.analysis.json telemetry files in <webDir>/reports.",
                 "--no-wait        Exit immediately after printing URL in --live mode."

@@ -204,9 +204,9 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
       errorMsg = "";
       let resolvedPath = "";
       try {
-        resolvedPath = (await rpc.resolveDroppedFile(file)) || file.path || "";
+        resolvedPath = (await rpc.resolveDroppedFile(file)) || "";
       } catch {
-        resolvedPath = file.path || "";
+        resolvedPath = "";
       }
       if (!active || token !== renderToken || stage !== "pick") return;
 

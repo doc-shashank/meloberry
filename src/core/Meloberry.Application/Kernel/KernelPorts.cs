@@ -70,7 +70,7 @@ public sealed record HostMetadata(
     string Version,
     string Runtime,
     string AppName = "Meloberry",
-    string RepositoryUrl = "https://github.com/doc-shashank/meloberry-cli/",
+    string RepositoryUrl = "https://github.com/doc-shashank/meloberry",
     IReadOnlyList<string>? Capabilities = null,
     string? InformationalVersion = null);
 

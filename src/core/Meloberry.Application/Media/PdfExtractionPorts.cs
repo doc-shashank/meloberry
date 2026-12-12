@@ -145,7 +145,6 @@ public sealed record MelomgDefaultsDto(
     int Dpi,
     string Quality,
     int PaddingPx,
-    string NamingMode,
     bool IncludeCaption,
     bool IncludeMetadata,
     bool EmitManifest,

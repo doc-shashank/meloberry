@@ -1166,11 +1166,6 @@ function diffChangedDraftIds(prevDraft, nextDraft) {
       for (const s of comp.orderedItems || []) mark(s.id);
       continue;
     }
-    const prevSelSig = JSON.stringify(prevComp.selections || []);
-    const nextSelSig = JSON.stringify(comp.selections || []);
-    if (prevSelSig !== nextSelSig) {
-      mark(comp.id);
-    }
     const prevSpecs = new Map((prevComp.orderedItems || []).map((s) => [s.id, s]));
     for (const s of comp.orderedItems || []) {
       const prevSpec = prevSpecs.get(s.id);

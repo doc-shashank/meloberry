@@ -12,7 +12,7 @@ internal sealed class FillBlankDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "fuzzy", "caseSensitive", "placeholder", "explanation"
+        "ref", "fuzzy", "caseSensitive", "placeholder"
     };
 
     public override string CanonicalName => "fill-blank";
@@ -38,11 +38,11 @@ internal sealed class FillBlankDirectiveParser : StandardMarkdownDirectiveParser
         var placeholder = string.IsNullOrWhiteSpace(rawPlaceholder) ? null : rawPlaceholder.Trim();
 
         var template = body.MainBody.Trim();
-        var slotsRes = Phase1PayloadRules.ParseFillBlankTemplate(template);
+        var slotsRes = PayloadRules.ParseFillBlankTemplate(template);
         if (!slotsRes.IsSuccess)
             return new Error("Markdown.InvalidFillBlank", $"Invalid ':::fill-blank' at line {openLine} of '{sourceLabel}': {slotsRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -63,7 +63,7 @@ internal sealed class FillBlankDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: explanation,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -73,7 +73,7 @@ internal sealed class AssertionReasonDirectiveParser : StandardMarkdownDirective
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "answer", "scheme", "explanation"
+        "ref", "answer", "scheme"
     };
 
     public override string CanonicalName => "assertion-reason";
@@ -87,17 +87,17 @@ internal sealed class AssertionReasonDirectiveParser : StandardMarkdownDirective
     {
         attrs.TryGetValue("ref", out var refKey);
         if (!attrs.TryGetValue("answer", out var rawAnswer) || string.IsNullOrWhiteSpace(rawAnswer))
-            return new Error("Markdown.InvalidAssertionReason", $"':::assertion-reason' at line {openLine} of '{sourceLabel}' requires an 'answer' attribute ({string.Join(", ", Phase1PayloadRules.AssertionReasonAnswers)}).", ErrorType.Validation, Path: $"markdown:{openLine}");
+            return new Error("Markdown.InvalidAssertionReason", $"':::assertion-reason' at line {openLine} of '{sourceLabel}' requires an 'answer' attribute ({string.Join(", ", PayloadRules.AssertionReasonAnswers)}).", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var answer = Phase1PayloadRules.NormalizeAssertionReasonAnswer(rawAnswer);
-        if (!Phase1PayloadRules.IsValidAssertionReasonAnswer(answer))
-            return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'answer' value '{rawAnswer}' on ':::assertion-reason' at line {openLine} of '{sourceLabel}'. Allowed: {string.Join(", ", Phase1PayloadRules.AssertionReasonAnswers)}.", ErrorType.Validation, Path: $"markdown:{openLine}");
+        var answer = PayloadRules.NormalizeAssertionReasonAnswer(rawAnswer);
+        if (!PayloadRules.IsValidAssertionReasonAnswer(answer))
+            return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'answer' value '{rawAnswer}' on ':::assertion-reason' at line {openLine} of '{sourceLabel}'. Allowed: {string.Join(", ", PayloadRules.AssertionReasonAnswers)}.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
         attrs.TryGetValue("scheme", out var rawScheme);
-        if (!string.IsNullOrWhiteSpace(rawScheme) && !Phase1PayloadRules.IsValidAssertionReasonScheme(rawScheme))
+        if (!string.IsNullOrWhiteSpace(rawScheme) && !PayloadRules.IsValidAssertionReasonScheme(rawScheme))
             return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'scheme' value '{rawScheme}' on ':::assertion-reason' at line {openLine} of '{sourceLabel}'. Use '4opt' or '5opt'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var scheme = Phase1PayloadRules.ResolveAssertionReasonScheme(rawScheme, answer);
+        var scheme = PayloadRules.ResolveAssertionReasonScheme(rawScheme, answer);
         if (answer == "both-false" && scheme == "4opt")
             return new Error("Markdown.InvalidAssertionReason", $"':::assertion-reason' at line {openLine} of '{sourceLabel}' cannot pair answer 'both-false' with scheme '4opt'. Use scheme='5opt' or omit scheme.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -147,7 +147,7 @@ internal sealed class AssertionReasonDirectiveParser : StandardMarkdownDirective
         if (string.IsNullOrWhiteSpace(assertion) || string.IsNullOrWhiteSpace(reason))
             return new Error("Markdown.InvalidAssertionReason", $"':::assertion-reason' at line {openLine} of '{sourceLabel}' requires both non-empty 'A:' and 'R:' statements.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -168,7 +168,7 @@ internal sealed class AssertionReasonDirectiveParser : StandardMarkdownDirective
             ImagePath: null,
             Explanation: explanation,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -178,7 +178,7 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "requireFix", "allowNoError", "noError", "image", "explanation"
+        "ref", "requireFix", "allowNoError", "noError", "image"
     };
 
     public override string CanonicalName => "spot-error";
@@ -216,7 +216,7 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
             imgAttr);
         if (!extractRes.IsSuccess) return extractRes.Error!;
         var (template, imagePath, _) = extractRes.Value;
-        var segsRes = Phase1PayloadRules.ParseSpotErrorTemplate(template);
+        var segsRes = PayloadRules.ParseSpotErrorTemplate(template);
         if (!segsRes.IsSuccess)
             return new Error("Markdown.InvalidSpotError", $"Invalid ':::spot-error' at line {openLine} of '{sourceLabel}': {segsRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -229,7 +229,7 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
         if (!noError && errorCount == 0)
             return new Error("Markdown.InvalidSpotError", $"':::spot-error' at line {openLine} of '{sourceLabel}' must mark at least one error span '[~~wrong~~ -> right]' or set 'noError=true'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -250,7 +250,7 @@ internal sealed class SpotErrorDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: imagePath,
             Explanation: explanation,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -260,7 +260,7 @@ internal sealed class ClassifyDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "title", "explanation"
+        "ref", "title"
     };
 
     public override string CanonicalName => "classify";
@@ -274,10 +274,10 @@ internal sealed class ClassifyDirectiveParser : StandardMarkdownDirectiveParser
         attrs.TryGetValue("ref", out var refKey);
         attrs.TryGetValue("title", out var title);
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
 
-        var parsed = Phase3PayloadRules.ParseClassifyLines(body.MainBody, title, expRes.Value);
+        var parsed = PayloadRules.ParseClassifyLines(body.MainBody, title, expRes.Value);
         if (!parsed.IsSuccess)
             return new Error("Markdown.InvalidClassify", $"Invalid ':::classify' at line {openLine} of '{sourceLabel}': {parsed.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -297,7 +297,7 @@ internal sealed class ClassifyDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: expRes.Value,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(parsed.Value)));
+            PayloadJson: PayloadCodec.Serialize(parsed.Value)));
     }
 }
 
@@ -307,7 +307,7 @@ internal sealed class MatchDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "title", "explanation"
+        "ref", "title"
     };
 
     public override string CanonicalName => "match";
@@ -321,10 +321,10 @@ internal sealed class MatchDirectiveParser : StandardMarkdownDirectiveParser
         attrs.TryGetValue("ref", out var refKey);
         attrs.TryGetValue("title", out var title);
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
 
-        var parsed = Phase3PayloadRules.ParseMatchLines(body.MainBody, title, expRes.Value);
+        var parsed = PayloadRules.ParseMatchLines(body.MainBody, title, expRes.Value);
         if (!parsed.IsSuccess)
             return new Error("Markdown.InvalidMatch", $"Invalid ':::match' at line {openLine} of '{sourceLabel}': {parsed.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -344,7 +344,7 @@ internal sealed class MatchDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: expRes.Value,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(parsed.Value)));
+            PayloadJson: PayloadCodec.Serialize(parsed.Value)));
     }
 }
 
@@ -354,7 +354,7 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "image", "explanation"
+        "ref", "answer", "tolerance", "toleranceMode", "unit", "placeholder", "image"
     };
 
     public override string CanonicalName => "numeric";
@@ -376,7 +376,7 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
             return new Error("Markdown.InvalidDirectiveAttr", $"Invalid numeric 'answer' '{rawAns}' on ':::numeric' at line {openLine} of '{sourceLabel}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
         attrs.TryGetValue("tolerance", out var rawTol);
-        if (!Phase3PayloadRules.TryParseToleranceSpec(rawTol, tolModeAttr, out var tolVal, out var tolMode))
+        if (!PayloadRules.TryParseToleranceSpec(rawTol, tolModeAttr, out var tolVal, out var tolMode))
             return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'tolerance'/'toleranceMode' on ':::numeric' at line {openLine} of '{sourceLabel}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
         string? imgAttr = attrs.TryGetValue("image", out var rawImg) && !string.IsNullOrWhiteSpace(rawImg)
@@ -390,7 +390,7 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
         if (!extractRes.IsSuccess) return extractRes.Error!;
         var (prompt, imagePath, _) = extractRes.Value;
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
 
         var layoutRes = TryResolveLayoutOverrides(body, openLine, sourceLabel);
@@ -419,6 +419,6 @@ internal sealed class NumericDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: expRes.Value,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }

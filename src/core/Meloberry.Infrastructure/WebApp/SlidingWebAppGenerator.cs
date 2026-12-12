@@ -129,7 +129,7 @@ public sealed partial class SlidingWebAppGenerator(
                         !string.IsNullOrWhiteSpace(lc.Text) ? RenderSafeMarkdownHtml(lc.Text) : null,
                         EncodeAssetPath(lc.ImagePath));
                 }
-                foreach (var mdStr in Phase3PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
+                foreach (var mdStr in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
                 {
                     foreach (var parsed in ArticleLinkRules.ExtractMbyLinksFromMarkdown(mdStr))
                     {
@@ -818,7 +818,7 @@ public sealed partial class SlidingWebAppGenerator(
         List<SlideRenderModel> Slides,
         Dictionary<string, LinkCardRenderModel>? LinkCards = null,
         Dictionary<string, SessionPreviewSidecarModel>? ExternalPreviews = null);
-    private sealed record WebGeneratorInfoModel(string ToolName, string Executable, string Version, string Runtime, string GeneratedAtUtc, string AppName = "Meloberry", string RepositoryUrl = "https://github.com/doc-shashank/meloberry-cli/");
+    private sealed record WebGeneratorInfoModel(string ToolName, string Executable, string Version, string Runtime, string GeneratedAtUtc, string AppName = "Meloberry", string RepositoryUrl = "https://github.com/doc-shashank/meloberry");
     internal sealed record LinkCardRenderModel(string Id, string? Title, string? TextHtml, string? ImagePath);
     internal sealed record ArticlePreviewSidecarModel(string Id, string? RefKey, int Index, string Title, string Excerpt);
     internal sealed record SessionPreviewSidecarModel(string SessionId, string Title, string Description, List<ArticlePreviewSidecarModel> Articles);

@@ -14,8 +14,8 @@ public sealed class CalloutSpecDescriptor : IContentSpecDescriptor
 
     public IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block)
     {
-        if (!string.IsNullOrWhiteSpace(block.CalloutTitle))
-            yield return block.CalloutTitle;
+        if (!string.IsNullOrWhiteSpace(block.Title))
+            yield return block.Title;
         if (!string.IsNullOrWhiteSpace(block.TextContent))
             yield return block.TextContent;
     }

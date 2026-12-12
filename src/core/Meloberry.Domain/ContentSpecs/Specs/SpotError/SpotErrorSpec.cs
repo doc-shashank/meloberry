@@ -15,7 +15,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<string>? Corrections);
 
     public sealed record SpotErrorPayload(
-        string Template,
+        string Text,
         IReadOnlyList<SpotErrorSegment> Segments,
         bool RequireFix,
         bool AllowNoError,
@@ -23,7 +23,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Explanation,
         string? ImagePath = null);
 
-    public static partial class Phase1PayloadRules
+    public static partial class PayloadRules
     {
         [GeneratedRegex(@"^~~(?<wrong>.*?)~~\s*->\s*(?<fix>.*)$", RegexOptions.Singleline | RegexOptions.Compiled)]
         private static partial Regex SpotErrorFaultRegex();
@@ -178,7 +178,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.SpotError
         public void CollectQuestionAssets(Question question, List<string> assets)
         {
             if (question is PayloadQuestion pq &&
-                Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var se) &&
+                PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var se) &&
                 !string.IsNullOrWhiteSpace(se?.ImagePath))
             {
                 assets.Add(se.ImagePath);
@@ -190,9 +190,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.SpotError
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(payloadJson, out var se) &&
+            PayloadCodec.TryDeserialize<SpotErrorPayload>(payloadJson, out var se) &&
             se is not null &&
-            !string.IsNullOrWhiteSpace(se.Template) &&
+            !string.IsNullOrWhiteSpace(se.Text) &&
             se.Segments is { Count: > 0 } &&
             se.Segments.All(s => s is not null && s.Text is not null) &&
             isSafeRelativeAssetPath(se.ImagePath);

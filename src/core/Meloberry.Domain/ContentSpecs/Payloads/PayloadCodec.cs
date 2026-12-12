@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Meloberry.Domain.ContentSpecs.Payloads;
 
-public static class Phase1PayloadCodec
+public static class PayloadCodec
 {
     private static readonly JsonSerializerOptions SerializeOptions = new()
     {

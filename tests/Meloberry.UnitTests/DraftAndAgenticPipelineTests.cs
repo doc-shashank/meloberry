@@ -150,7 +150,7 @@ public sealed class DraftAndPresetTests : IDisposable
               "id": "a1",
               "kind": "article",
               "title": "Study Article",
-              "selections": [{ "topic": "text", "enabled": true, "desiredCount": 1 }]
+              "orderedItems": [{ "id": "text_1", "topic": "text", "instanceNumber": 1 }]
             }
           ]
         }
@@ -181,7 +181,6 @@ public sealed class DraftAndPresetTests : IDisposable
             Components:
             [
                 new BlueprintComponent("a1", BlueprintComponentKind.Article, "Notes",
-                    [new BlueprintSelection("text", true, 1), new BlueprintSelection("image", true, 1)],
                     [
                         new BlueprintSpecInstance("text_1", "text", 1, null, new BlueprintContentSource(BlueprintContentMode.MarkdownFile, MarkdownFilePath: notePath)),
                         new BlueprintSpecInstance("image_1", "image", 1, null, new BlueprintContentSource(BlueprintContentMode.ImageFile, ImagePath: imgPath, Caption: "Fig 1"))
@@ -257,10 +256,6 @@ public sealed class DraftAndPresetTests : IDisposable
                   "id": "a1",
                   "kind": "article",
                   "title": "Lesson 1",
-                  "selections": [
-                    { "topic": "text", "enabled": true, "desiredCount": 1 },
-                    { "topic": "image", "enabled": true, "desiredCount": 1 }
-                  ],
                   "orderedItems": [
                     {
                       "id": "text_1",
@@ -348,10 +343,10 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.False(delBuiltIn.IsSuccess);
         Assert.Equal("Preset.BuiltInProtected", delBuiltIn.Error!.Code);
 
-        // 3. Save custom preset lacking OrderedItems -> List normalizes OrderedItems
+        // 3. Save custom preset -> List normalizes OrderedItems
         var customJson = """
         {
-          "formatVersion": 1,
+          "formatVersion": 0,
           "scope": "workflow",
           "name": "Biochem Pathway",
           "description": "Custom preset",
@@ -364,7 +359,10 @@ public sealed class DraftAndPresetTests : IDisposable
                 "id": "q1",
                 "kind": "quiz",
                 "title": "Biochem Quiz",
-                "selections": [{ "topic": "mcq", "enabled": true, "desiredCount": 2 }]
+                "orderedItems": [
+                  { "id": "mcq_1", "topic": "mcq", "instanceNumber": 1 },
+                  { "id": "mcq_2", "topic": "mcq", "instanceNumber": 2 }
+                ]
               }
             ]
           }
@@ -434,7 +432,7 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var p1Json = """
         {
-          "formatVersion": 1,
+          "formatVersion": 0,
           "scope": "workflow",
           "name": "Cardiology Board Review Part 1",
           "description": "First part",
@@ -448,7 +446,7 @@ public sealed class DraftAndPresetTests : IDisposable
         """;
         var p2Json = """
         {
-          "formatVersion": 1,
+          "formatVersion": 0,
           "scope": "workflow",
           "name": "Cardiology Board Review Part 2",
           "description": "Second part",
@@ -485,7 +483,7 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var leakyPresetJson = """
         {
-          "formatVersion": 1,
+          "formatVersion": 0,
           "scope": "workflow",
           "name": "Clinical Template With Content",
           "description": "Should strip rawText/file/image content",
@@ -546,18 +544,18 @@ public sealed class DraftAndPresetTests : IDisposable
         var defaultCallout = Assert.Single(initial.Value.Draft.Components![0].OrderedItems!, i => i.Topic == "callout");
         Assert.Equal("clinical", defaultCallout.Subtype);
 
-        // B7: update-spec --subtype warning and "" synchronize Selections[].Modes with OrderedItems[].Subtype
+        // B7: update-spec --subtype warning and "" update OrderedItems[].Subtype directly
         var updWarning = await mutateDraft.HandleAsync(new MutateDraftCommand(
             "update-spec", WorkspacePath: ws, ComponentId: "a1", SpecId: defaultCallout.Id, Subtype: "warning", HasSubtype: true));
         Assert.True(updWarning.IsSuccess, updWarning.Error?.Description);
-        var calloutSel1 = Assert.Single(updWarning.Value.Draft.Components![0].Selections, s => s.Topic == "callout");
-        Assert.Equal(["warning"], calloutSel1.Modes);
+        var calloutItem1 = Assert.Single(updWarning.Value.Draft.Components![0].OrderedItems!, i => i.Id == defaultCallout.Id);
+        Assert.Equal("warning", calloutItem1.Subtype);
 
         var updClear = await mutateDraft.HandleAsync(new MutateDraftCommand(
             "update-spec", WorkspacePath: ws, ComponentId: "a1", SpecId: defaultCallout.Id, Subtype: "", HasSubtype: true));
         Assert.True(updClear.IsSuccess, updClear.Error?.Description);
-        var calloutSel2 = Assert.Single(updClear.Value.Draft.Components![0].Selections, s => s.Topic == "callout");
-        Assert.True(calloutSel2.Modes is null or { Count: 0 });
+        var calloutItem2 = Assert.Single(updClear.Value.Draft.Components![0].OrderedItems!, i => i.Id == defaultCallout.Id);
+        Assert.Null(calloutItem2.Subtype);
 
         // B8: Image-only link spec passes readiness check and draft finalize
         foreach (var existingItem in updClear.Value.Draft.Components![0].OrderedItems!)
@@ -588,13 +586,15 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.Equal(BlueprintComponentKind.Quiz, kOk.Value);
         Assert.False(DraftEnumParser.ParseOptionalComponentKind("deck").IsSuccess);
 
-        var mOk = DraftEnumParser.ParseOptionalContentMode("markdown-file");
+        var mOk = DraftEnumParser.ParseOptionalContentMode("markdownFile");
         Assert.True(mOk.IsSuccess);
         Assert.Equal(BlueprintContentMode.MarkdownFile, mOk.Value);
+        Assert.False(DraftEnumParser.ParseOptionalContentMode("markdown-file").IsSuccess);
         Assert.False(DraftEnumParser.ParseOptionalContentMode("audio").IsSuccess);
 
         Assert.False(DraftEnumParser.ParseOptionalWorkflowMode("classicPrompt").IsSuccess);
-        var wOk = DraftEnumParser.ParseOptionalWorkflowMode("live_agent");
+        Assert.False(DraftEnumParser.ParseOptionalWorkflowMode("live_agent").IsSuccess);
+        var wOk = DraftEnumParser.ParseOptionalWorkflowMode("liveAgent");
         Assert.True(wOk.IsSuccess);
         Assert.Equal(DraftWorkflowMode.LiveAgent, wOk.Value);
 
@@ -1285,7 +1285,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var badMcq = await specLoader.ParseFragmentAsync("mcq", ":::mcq\nStem?\n- [x] A\n- [ ] B\n> **Explanation:** No.\n:::");
         Assert.False(badMcq.IsSuccess);
         Assert.Equal("Markdown.InvalidMcq", badMcq.Error!.Code);
-        Assert.Contains(":::explanation", badMcq.Error.Hint ?? string.Empty);
 
         var strayFence = await specLoader.LoadFromTextAsync("---\nkind: quiz\n---\n:::mcq\nStem?\n- [x] A\n- [ ] B\n:::explanation\nWhy.\n:::\n:::");
         Assert.False(strayFence.IsSuccess);
@@ -1472,8 +1471,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             WorkingDirectory: ws,
             Components:
             [
-                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz", [], [validRelabel, badSpotError]),
-                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Article", [], [placeholderImgBlock])
+                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz", [validRelabel, badSpotError]),
+                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Article", [placeholderImgBlock])
             ]));
 
         var issues = await validator.ValidateDraftAsync(draft, ws);
@@ -1486,8 +1485,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             AllowPlaceholdersOnFinalize = true,
             Components =
             [
-                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Article", [], [placeholderImgBlock]),
-                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz", [], [validRelabel])
+                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Article", [placeholderImgBlock]),
+                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz", [validRelabel])
             ]
         });
 
@@ -1581,7 +1580,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         var studySrc = Path.Combine(ws, "study_src");
         Directory.CreateDirectory(studySrc);
-        await File.WriteAllTextAsync(Path.Combine(studySrc, "_session.md"), "---\nkind: session\nname: Rich Sync\norder:\n  - 01_article.md\n  - 02_quiz.md\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(studySrc, "_session.md"), "---\nkind: session\ntitle: Rich Sync\norder:\n  - 01_article.md\n  - 02_quiz.md\n---\n");
         await File.WriteAllTextAsync(Path.Combine(studySrc, "01_article.md"),
             "---\nkind: article\ntitle: Rich Article\n---\n\n" +
             ":::table{title=\"Electrolytes\"}\n| Ion | Value |\n| --- | --- |\n| Na+ | 140 |\n:::\n\n" +
@@ -1635,7 +1634,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.False(badKind.IsSuccess);
         Assert.Equal("Cli.InvalidArgs", badKind.Error!.Code);
 
-        // 2. replace preserves Attachments, CopiedFolders, and expands Selections when OrderedItems is []
+        // 2. replace preserves Attachments, CopiedFolders, and OrderedItems metadata
         var replacement = new WorkspaceDraftSnapshot(
             Title: "Replaced Title",
             Attachments: [new DraftSourceAttachment("notes.md", "notes.md", "notes.md")],
@@ -1646,8 +1645,11 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
                     Id: "custom_q",
                     Kind: BlueprintComponentKind.Quiz,
                     Title: "Custom Quiz",
-                    Selections: [new BlueprintSelection("mcq", Enabled: true, DesiredCount: 2, Notes: "Keep note", Modes: ["single"])],
-                    OrderedItems: [])
+                    OrderedItems:
+                    [
+                        new BlueprintSpecInstance("mcq_1", "mcq", 1, Subtype: "single", Notes: "Keep note"),
+                        new BlueprintSpecInstance("mcq_2", "mcq", 2, Subtype: "single")
+                    ])
             ]);
 
         var replaceRes = await batch.HandleAsync(new BatchDraftMutationsCommand(
@@ -1662,7 +1664,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.Single(afterReplace.Value.Draft.CopiedFolders!);
         Assert.Equal("custom_q", afterReplace.Value.Draft.Components![0].Id);
         Assert.Equal(2, afterReplace.Value.Draft.Components[0].OrderedItems!.Count);
-        Assert.Equal("Keep note", afterReplace.Value.Draft.Components[0].Selections[0].Notes);
+        Assert.Equal("Keep note", afterReplace.Value.Draft.Components[0].OrderedItems![0].Notes);
 
         // 3. Pre-cancelled token aborts before touching draft.json
         using var cts = new CancellationTokenSource();
@@ -1709,7 +1711,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Equal(0, TokenEstimator.EstimateTokens(string.Empty));
         Assert.Equal(0, TokenEstimator.EstimateTokens("   \r\n  "));
 
-        var shortEstimate = TokenEstimator.EstimateTokens("mby apply ./study --json");
+        var shortEstimate = TokenEstimator.EstimateTokens("mby build ./study -o ./web --json");
         var longEstimate = TokenEstimator.EstimateTokens(string.Join("\n", Enumerable.Repeat("## Section\nContent block with `table` and `mcq` schema fields.", 12)));
 
         Assert.True(shortEstimate > 0);
@@ -1770,7 +1772,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var specJson = """
         {
           "kind": "session",
-          "name": "Theme Signal Study",
+          "title": "Theme Signal Study",
           "components": [
             {
               "kind": "article",
@@ -1781,7 +1783,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         }
         """;
 
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, specJson, _fx.WorkDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, specJson, _fx.WorkDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
         var wsId = applied.Value.TargetId;
 
@@ -1811,7 +1813,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.True(File.Exists(signalFile));
         Assert.False(File.Exists(signalFile + ".tmp"));
         var signalText = await File.ReadAllTextAsync(signalFile);
-        Assert.Contains("\"version\":1", signalText);
+        Assert.Contains("\"version\":0", signalText);
         Assert.Contains("\"event\":\"webapp_built\"", signalText);
         Assert.Contains($"\"workspaceId\":\"{wsId}\"", signalText);
         Assert.Contains("Theme Signal Study", signalText);
@@ -1832,13 +1834,13 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var specJson = """
         {
           "kind": "session",
-          "name": "Discoverable Session",
+          "title": "Discoverable Session",
           "components": [
             { "kind": "article", "blocks": [{ "kind": "text", "text": "Slide 1" }] }
           ]
         }
         """;
-        var builtRes = await apply.HandleAsync(new ApplySpecCommand(null, null, specJson, _fx.WorkDir, BuildOutDir: webA));
+        var builtRes = await apply.HandleAsync(new ApplySpecCommand(null, specJson, _fx.WorkDir, BuildOutDir: webA));
         Assert.True(builtRes.IsSuccess, builtRes.Error?.Description);
         var wsId = builtRes.Value.TargetId;
 
@@ -1879,13 +1881,10 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
           "weakItemIds": []
         }
         """;
-        var wrappedPayload = $"{{\"report\":{rawReport},\"markdown\":\"# Custom Ingested MD\"}}";
-
-        var ingestWrapped = await analyze.IngestAsync(new IngestAnalysisCommand(webB, InlineJson: wrappedPayload));
-        Assert.True(ingestWrapped.IsSuccess, ingestWrapped.Error?.Description);
-        Assert.True(File.Exists(ingestWrapped.Value.JsonPath));
-        Assert.True(File.Exists(ingestWrapped.Value.MarkdownPath));
-        Assert.Equal("# Custom Ingested MD", await File.ReadAllTextAsync(ingestWrapped.Value.MarkdownPath));
+        var ingestRawB = await analyze.IngestAsync(new IngestAnalysisCommand(webB, InlineJson: rawReport));
+        Assert.True(ingestRawB.IsSuccess, ingestRawB.Error?.Description);
+        Assert.True(File.Exists(ingestRawB.Value.JsonPath));
+        Assert.True(File.Exists(ingestRawB.Value.MarkdownPath));
 
         var ingestRaw = await analyze.IngestAsync(new IngestAnalysisCommand(webA, InlineJson: rawReport));
         Assert.True(ingestRaw.IsSuccess, ingestRaw.Error?.Description);
@@ -1940,12 +1939,11 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             Components:
             [
                 new BlueprintComponent("a1", BlueprintComponentKind.Article, "Filtration",
-                    [new BlueprintSelection("text", true, 1), new BlueprintSelection("callout", true, 1, Modes: ["clinical"])],
                     [
                         new BlueprintSpecInstance("text_1", "text", 1, null, new BlueprintContentSource(BlueprintContentMode.RawText, "Body")),
                         new BlueprintSpecInstance("callout_1", "callout", 1, "clinical", null)
                     ]),
-                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Empty Quiz", [], [])
+                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Empty Quiz", [])
             ]);
 
         var rawJson = JsonSerializer.Serialize(blueprint, jsonOpts);
@@ -2122,7 +2120,6 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             BaseDirectoryOverride: srcDir));
         Assert.True(res.IsSuccess, res.Error?.Description);
         var appliedRes = await apply.HandleAsync(new ApplySpecCommand(
-            null,
             null,
             res.Value.RawJson,
             WorkingDirectory: _fx.WorkDir,

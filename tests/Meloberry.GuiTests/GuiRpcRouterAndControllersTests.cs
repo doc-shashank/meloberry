@@ -1685,8 +1685,8 @@ public sealed class GuiRpcRouterAndControllersTests
             var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
             var applied = await apply.HandleAsync(new ApplySpecCommand(
-                null, null,
-                """{"kind":"quiz","quizType":"mcq","name":"GUI Review Quiz","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5"}]}]}""",
+                null,
+                """{"kind":"quiz","quizType":"mcq","title":"GUI Review Quiz","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5"}]}]}""",
                 WorkingDirectory: fixture.SubDir("ws_gui_rev")));
             Assert.True(applied.IsSuccess, applied.Error?.Description);
 

@@ -111,7 +111,10 @@ public sealed class PresetCliCommand : CliCommand
 
                 case "export":
                 {
-                    var outPath = context.GetOptionValue("out") ?? (context.PositionalArgs.Count >= 2 ? context.PositionalArgs[1] : null);
+                    if (context.PositionalArgs.Count != 1)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset export -o <file.mbypreset> [--workspace dir [--comp id] | --input <file|->] [--save]", context.GlobalOptions.Json);
+
+                    var outPath = context.GetOptionValue("out");
                     if (string.IsNullOrWhiteSpace(outPath))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset export -o <file.mbypreset> [--workspace dir [--comp id] | --input <file|->] [--save]", context.GlobalOptions.Json);
 

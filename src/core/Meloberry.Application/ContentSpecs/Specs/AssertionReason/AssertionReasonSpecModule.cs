@@ -66,9 +66,9 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
         if (!SpecModuleHelpers.TryDeserializePayload<AssertionReasonPayload>(pq, "Assertion-Reason", context, out var p)) return Task.CompletedTask;
         if (string.IsNullOrWhiteSpace(p.Assertion) || string.IsNullOrWhiteSpace(p.Reason))
             context.AddError("Lint.EmptyAssertionOrReason", pq.Id, "Assertion-Reason question requires non-empty Assertion (A) and Reason (R).");
-        if (!Phase1PayloadRules.IsValidAssertionReasonAnswer(p.Answer))
-            context.AddError("Lint.InvalidAssertionReasonAnswer", pq.Id, $"Invalid Assertion-Reason answer '{p.Answer}'. Allowed: {string.Join(", ", Phase1PayloadRules.AssertionReasonAnswers)}.");
-        if (!Phase1PayloadRules.IsValidAssertionReasonScheme(p.Scheme) ||
+        if (!PayloadRules.IsValidAssertionReasonAnswer(p.Answer))
+            context.AddError("Lint.InvalidAssertionReasonAnswer", pq.Id, $"Invalid Assertion-Reason answer '{p.Answer}'. Allowed: {string.Join(", ", PayloadRules.AssertionReasonAnswers)}.");
+        if (!PayloadRules.IsValidAssertionReasonScheme(p.Scheme) ||
             (string.Equals(p.Answer?.Trim(), "both-false", StringComparison.OrdinalIgnoreCase) &&
              string.Equals(p.Scheme?.Trim(), "4opt", StringComparison.OrdinalIgnoreCase)))
         {
@@ -81,7 +81,7 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar);
+        PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (ar is not null)

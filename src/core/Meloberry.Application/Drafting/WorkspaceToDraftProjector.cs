@@ -126,7 +126,6 @@ public static class WorkspaceToDraftProjector
             Id: id,
             Kind: BlueprintComponentKind.Article,
             Title: title,
-            Selections: [],
             OrderedItems: items);
     }
 
@@ -160,7 +159,6 @@ public static class WorkspaceToDraftProjector
             Id: id,
             Kind: BlueprintComponentKind.Quiz,
             Title: title,
-            Selections: [],
             OrderedItems: items);
     }
 
@@ -172,14 +170,14 @@ public static class WorkspaceToDraftProjector
             return mcq.IsMultiCorrect ? "multi" : null;
 
         if (question.Type == QuestionType.Differentiation &&
-            Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff) &&
+            PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff) &&
             !string.IsNullOrWhiteSpace(diff?.Mode))
         {
             return diff.Mode;
         }
 
         if (question.Type == QuestionType.RelabelImage &&
-            Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
+            PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
             !string.IsNullOrWhiteSpace(rel?.Mode))
         {
             return rel.Mode;

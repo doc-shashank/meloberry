@@ -55,8 +55,8 @@ public sealed class MatchSpecModule : IContentSpecModule
         if (!SpecModuleHelpers.TryDeserializePayload<MatchPayload>(pq, "Match", context, out var p)) return Task.CompletedTask;
         if (p.Pairs is null || p.Pairs.Count < 2)
             context.AddError("Lint.InsufficientMatchPairs", pq.Id, $"Match question has {p.Pairs?.Count ?? 0} pair(s); at least 2 are required.");
-        else if (p.Pairs.Count > Phase3PayloadRules.MaxMatchPairs)
-            context.AddWarning("Lint.ExcessiveMatchPairs", pq.Id, $"Match question has {p.Pairs.Count} pairs (recommended max {Phase3PayloadRules.MaxMatchPairs}).");
+        else if (p.Pairs.Count > PayloadRules.MaxMatchPairs)
+            context.AddWarning("Lint.ExcessiveMatchPairs", pq.Id, $"Match question has {p.Pairs.Count} pairs (recommended max {PayloadRules.MaxMatchPairs}).");
         var seenLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenRight = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (p.Pairs is not null)
@@ -83,8 +83,8 @@ public sealed class MatchSpecModule : IContentSpecModule
                 else if (!seenRight.Add(d.Trim()))
                     context.AddError("Lint.DuplicateMatchItem", pq.Id, $"Match distractor '{d.Trim()}' duplicates an existing right-side option.");
             }
-            if ((p.Pairs is { Count: > 0 } && p.Distractors.Count > p.Pairs.Count) || p.Distractors.Count > Phase3PayloadRules.MaxMatchDistractors)
-                context.AddWarning("Lint.ExcessiveMatchDistractors", pq.Id, $"Match question has {p.Distractors.Count} distractors (recommended max {Math.Min(p.Pairs?.Count ?? Phase3PayloadRules.MaxMatchDistractors, Phase3PayloadRules.MaxMatchDistractors)}).");
+            if ((p.Pairs is { Count: > 0 } && p.Distractors.Count > p.Pairs.Count) || p.Distractors.Count > PayloadRules.MaxMatchDistractors)
+                context.AddWarning("Lint.ExcessiveMatchDistractors", pq.Id, $"Match question has {p.Distractors.Count} distractors (recommended max {Math.Min(p.Pairs?.Count ?? PayloadRules.MaxMatchDistractors, PayloadRules.MaxMatchDistractors)}).");
         }
         return Task.CompletedTask;
     }
@@ -93,7 +93,7 @@ public sealed class MatchSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<MatchPayload>(question.PayloadJson, out var mt);
+        PayloadCodec.TryDeserialize<MatchPayload>(question.PayloadJson, out var mt);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (!string.IsNullOrWhiteSpace(mt?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(mt.Title)}\"");

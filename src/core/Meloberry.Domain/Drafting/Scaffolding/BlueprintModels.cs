@@ -15,26 +15,18 @@ public sealed record BlueprintContentSource(
     string? Caption = null,
     string? AltText = null);
 
-public sealed record BlueprintSelection(
-    string Topic,
-    bool Enabled,
-    int? DesiredCount = null,
-    string? Notes = null,
-    IReadOnlyList<string>? Modes = null,
-    IReadOnlyDictionary<string, int>? ModeCounts = null);
-
 public sealed record BlueprintSpecInstance(
     string Id,
     string Topic,
     int InstanceNumber,
     string? Subtype = null,
-    BlueprintContentSource? Content = null);
+    BlueprintContentSource? Content = null,
+    string? Notes = null);
 
 public sealed record BlueprintComponent(
     string Id,
     BlueprintComponentKind Kind,
     string Title,
-    IReadOnlyList<BlueprintSelection> Selections,
     IReadOnlyList<BlueprintSpecInstance>? OrderedItems = null);
 
 public sealed record PromptDraftBlueprint(

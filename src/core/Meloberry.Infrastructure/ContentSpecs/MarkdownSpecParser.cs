@@ -11,7 +11,6 @@ namespace Meloberry.Infrastructure.ContentSpecs;
 
 internal sealed record ParsedMarkdownDocument(
     string? Kind,
-    string? Name,
     string? Description,
     string? Title,
     string? Ref,
@@ -27,12 +26,7 @@ internal static partial class MarkdownSpecParser
 {
     private static readonly HashSet<string> AllowedFrontmatterKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "kind", "title", "ref", "name", "description", "quizType", "layoutOverrides", "order"
-    };
-
-    private static readonly HashSet<string> QuizKindNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "quiz", "mcq", "flashcard", "mixed"
+        "kind", "title", "ref", "description", "quizType", "layoutOverrides", "order"
     };
 
     [GeneratedRegex(@"^#\s+(?<heading>.+?)\s*$", RegexOptions.Compiled)]
@@ -66,7 +60,7 @@ internal static partial class MarkdownSpecParser
             char c = trimmed[i];
             if (c is '\r' or '\n')
                 return false;
-            if (c == ']' && !Phase1PayloadRules.IsEscaped(trimmed, i))
+            if (c == ']' && !PayloadRules.IsEscaped(trimmed, i))
                 return i + 1 < trimmed.Length && trimmed[i + 1] == '(';
         }
         return false;
@@ -138,32 +132,31 @@ internal static partial class MarkdownSpecParser
             }
             else if (hasQuizBody)
             {
-                var qType = ResolveQuizType(doc.Kind, doc.QuizType);
+                var qType = ResolveQuizType(doc.QuizType);
                 comps.Add(new DeclarativeComponentSpec("quiz", title, qType, null, doc.Questions, doc.LayoutOverrides, doc.Ref, assetBaseDir));
             }
 
             bool hasBody = hasArticleBody || hasQuizBody;
             return new DeclarativeApplySpec(
-                "session",
-                doc.Name ?? title,
-                doc.Description,
-                null,
-                null,
-                comps,
-                null,
-                null,
-                hasBody ? null : doc.LayoutOverrides,
-                assetBaseDir,
+                Kind: "session",
+                Title: title,
+                Description: doc.Description,
+                QuizType: null,
+                Components: comps,
+                Blocks: null,
+                Questions: null,
+                LayoutOverrides: hasBody ? null : doc.LayoutOverrides,
+                AssetBaseDirectory: assetBaseDir,
                 Ref: hasBody ? null : doc.Ref,
                 Order: doc.Order);
         }
 
-        bool isExplicitQuiz = !string.IsNullOrWhiteSpace(doc.Kind) && QuizKindNames.Contains(doc.Kind);
+        bool isExplicitQuiz = string.Equals(doc.Kind, "quiz", StringComparison.OrdinalIgnoreCase);
         bool isExplicitArticle = string.Equals(doc.Kind, "article", StringComparison.OrdinalIgnoreCase);
 
         if (!string.IsNullOrWhiteSpace(doc.Kind) && !isExplicitArticle && !isExplicitQuiz)
         {
-            return new Error("Markdown.InvalidFrontmatter", $"Unsupported Markdown frontmatter kind '{doc.Kind}' in '{sourceLabel}'. Use 'article', 'quiz' ('mcq'|'flashcard'|'mixed'), or 'session'.", ErrorType.Validation);
+            return new Error("Markdown.InvalidFrontmatter", $"Unsupported Markdown frontmatter kind '{doc.Kind}' in '{sourceLabel}'. Use 'article', 'quiz', or 'session'.", ErrorType.Validation);
         }
 
         bool isQuizDoc = isExplicitQuiz || (string.IsNullOrWhiteSpace(doc.Kind) && doc.Questions.Count > 0 && doc.Blocks.Count == 0);
@@ -172,12 +165,11 @@ internal static partial class MarkdownSpecParser
             if (doc.Questions.Count == 0)
                 return new Error("Markdown.EmptyBody", $"Markdown quiz '{sourceLabel}' has no question directives (use ':::mcq', ':::flashcard', ':::fill-blank', ':::assertion-reason', ':::spot-error', ':::diff', ':::mechanism', ':::relabel', ':::classify', ':::match', ':::numeric', or ':::case').", ErrorType.Validation);
 
-            var effectiveQuizType = ResolveQuizType(doc.Kind, doc.QuizType);
+            var effectiveQuizType = ResolveQuizType(doc.QuizType);
             return new DeclarativeApplySpec(
                 Kind: "quiz",
-                Name: doc.Name ?? title,
-                Description: doc.Description,
                 Title: title,
+                Description: doc.Description,
                 QuizType: effectiveQuizType,
                 Components: null,
                 Blocks: null,
@@ -193,9 +185,8 @@ internal static partial class MarkdownSpecParser
 
         return new DeclarativeApplySpec(
             Kind: "article",
-            Name: doc.Name,
-            Description: doc.Description,
             Title: title,
+            Description: doc.Description,
             QuizType: null,
             Components: null,
             Blocks: doc.Blocks,
@@ -213,10 +204,10 @@ internal static partial class MarkdownSpecParser
         if (!parsedRes.IsSuccess) return parsedRes.Error!;
         var doc = parsedRes.Value;
 
-        bool isExplicitQuiz = !string.IsNullOrWhiteSpace(doc.Kind) && QuizKindNames.Contains(doc.Kind);
+        bool isExplicitQuiz = string.Equals(doc.Kind, "quiz", StringComparison.OrdinalIgnoreCase);
         bool isExplicitArticle = string.Equals(doc.Kind, "article", StringComparison.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(doc.Kind) && !isExplicitArticle && !isExplicitQuiz)
-            return new Error("Markdown.InvalidFrontmatter", $"Component Markdown file '{Path.GetFileName(filePath)}' must have kind 'article' or 'quiz' ('mcq'|'flashcard'|'mixed'), or omit kind.", ErrorType.Validation);
+            return new Error("Markdown.InvalidFrontmatter", $"Component Markdown file '{Path.GetFileName(filePath)}' must have kind 'article' or 'quiz', or omit kind.", ErrorType.Validation);
 
         var title = !string.IsNullOrWhiteSpace(doc.Title)
             ? doc.Title
@@ -232,7 +223,7 @@ internal static partial class MarkdownSpecParser
             return new DeclarativeComponentSpec(
                 Kind: "quiz",
                 Title: title,
-                QuizType: ResolveQuizType(doc.Kind, doc.QuizType),
+                QuizType: ResolveQuizType(doc.QuizType),
                 Blocks: null,
                 Questions: doc.Questions,
                 LayoutOverrides: doc.LayoutOverrides,
@@ -262,7 +253,6 @@ internal static partial class MarkdownSpecParser
         int bodyStartLine = 0;
 
         string? kind = null;
-        string? name = null;
         string? description = null;
         string? title = null;
         string? refKey = null;
@@ -285,7 +275,7 @@ internal static partial class MarkdownSpecParser
                 return new Error("Markdown.InvalidFrontmatter", $"Unclosed YAML frontmatter starting on line 1 of '{sourceLabel}'. Add closing '---'.", ErrorType.Validation, Path: "frontmatter:1");
 
             var fmRes = ParseFrontmatter(lines, 1, endIdx, sourceLabel,
-                out kind, out name, out description, out title, out refKey, out quizType, out layoutOverrides, out order);
+                out kind, out description, out title, out refKey, out quizType, out layoutOverrides, out order);
             if (!fmRes.IsSuccess) return fmRes.Error!;
             bodyStartLine = endIdx + 1;
         }
@@ -303,14 +293,14 @@ internal static partial class MarkdownSpecParser
                         Path: $"markdown:{i + 1}");
                 }
             }
-            return new ParsedMarkdownDocument(kind, name, description, title, refKey, quizType, layoutOverrides, order, [], []);
+            return new ParsedMarkdownDocument(kind, description, title, refKey, quizType, layoutOverrides, order, [], []);
         }
 
         var bodyRes = ParseBody(lines, bodyStartLine, sourceLabel, kind);
         if (!bodyRes.IsSuccess) return bodyRes.Error!;
 
         return new ParsedMarkdownDocument(
-            kind, name, description, title, refKey, quizType, layoutOverrides, order,
+            kind, description, title, refKey, quizType, layoutOverrides, order,
             bodyRes.Value.Blocks, bodyRes.Value.Questions, bodyRes.Value.ExtractedHeading, bodyRes.Value.Links);
     }
 
@@ -320,7 +310,6 @@ internal static partial class MarkdownSpecParser
         int endLineIdx,
         string sourceLabel,
         out string? kind,
-        out string? name,
         out string? description,
         out string? title,
         out string? refKey,
@@ -328,7 +317,7 @@ internal static partial class MarkdownSpecParser
         out Dictionary<string, string>? layoutOverrides,
         out List<string>? order)
     {
-        kind = null; name = null; description = null; title = null; refKey = null; quizType = null;
+        kind = null; description = null; title = null; refKey = null; quizType = null;
         layoutOverrides = null; order = null;
         string? currentSection = null;
 
@@ -373,7 +362,7 @@ internal static partial class MarkdownSpecParser
                 var suggestion = TextSimilarity.FindClosest(key, AllowedFrontmatterKeys);
                 return new Error(
                     "Markdown.InvalidFrontmatter",
-                    $"Unknown frontmatter key '{key}' at line {lineNum} of '{sourceLabel}'. Allowed keys: kind, title, ref, name, description, quizType, layoutOverrides, order.",
+                    $"Unknown frontmatter key '{key}' at line {lineNum} of '{sourceLabel}'. Allowed keys: kind, title, ref, description, quizType, layoutOverrides, order.",
                     ErrorType.Validation,
                     Path: $"frontmatter:{lineNum}",
                     Hint: suggestion is null ? null : $"Did you mean '{suggestion}'?");
@@ -453,7 +442,6 @@ internal static partial class MarkdownSpecParser
                 case "kind": kind = scalar; break;
                 case "title": title = scalar; break;
                 case "ref": refKey = scalar; break;
-                case "name": name = scalar; break;
                 case "description": description = scalar; break;
                 case "quiztype": quizType = scalar; break;
             }
@@ -474,7 +462,7 @@ internal static partial class MarkdownSpecParser
         string sourceLabel,
         string? frontmatterKind)
     {
-        bool expectQuiz = !string.IsNullOrWhiteSpace(frontmatterKind) && QuizKindNames.Contains(frontmatterKind);
+        bool expectQuiz = string.Equals(frontmatterKind, "quiz", StringComparison.OrdinalIgnoreCase);
         bool expectArticle = string.Equals(frontmatterKind, "article", StringComparison.OrdinalIgnoreCase);
 
         var blocks = new List<DeclarativeArticleBlockSpec>();
@@ -640,15 +628,10 @@ internal static partial class MarkdownSpecParser
         return (blocks, questions, extractedHeading, links.Count > 0 ? links : null);
     }
 
-    private static string ResolveQuizType(string? frontmatterKind, string? frontmatterQuizType)
-    {
-        if (!string.IsNullOrWhiteSpace(frontmatterQuizType))
-            return frontmatterQuizType.Trim().ToLowerInvariant();
-        var k = frontmatterKind?.Trim().ToLowerInvariant();
-        if (k is "mcq" or "flashcard" or "mixed")
-            return k;
-        return "mixed";
-    }
+    private static string ResolveQuizType(string? frontmatterQuizType) =>
+        !string.IsNullOrWhiteSpace(frontmatterQuizType)
+            ? frontmatterQuizType.Trim().ToLowerInvariant()
+            : "mixed";
 
     private static string? ExtractFirstH1(IReadOnlyList<DeclarativeArticleBlockSpec> blocks)
     {

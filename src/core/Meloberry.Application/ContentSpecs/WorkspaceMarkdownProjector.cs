@@ -8,7 +8,7 @@ namespace Meloberry.Application.ContentSpecs;
 
 /// <summary>
 /// Projects persisted sessions, components, blocks, quizzes, and questions back into canonical
-/// Modular Markdown compatible with <c>mby apply</c> round-tripping via <see cref="ContentSpecRegistry"/>.
+/// Modular Markdown compatible with <c>mby build</c> round-tripping via <see cref="ContentSpecRegistry"/>.
 /// </summary>
 public static class WorkspaceMarkdownProjector
 {
@@ -29,7 +29,7 @@ public static class WorkspaceMarkdownProjector
         sb.AppendLine("---");
         sb.AppendLine("kind: session");
         if (!string.IsNullOrWhiteSpace(session.Name))
-            sb.AppendLine($"name: {SpecModuleHelpers.YamlQuote(session.Name)}");
+            sb.AppendLine($"title: {SpecModuleHelpers.YamlQuote(session.Name)}");
         if (!string.IsNullOrWhiteSpace(session.Description))
             SpecModuleHelpers.AppendYamlField(sb, "", "description", session.Description);
         if (order.Count > 0)
@@ -93,7 +93,7 @@ public static class WorkspaceMarkdownProjector
         if (isStandalone)
         {
             if (!string.IsNullOrWhiteSpace(quiz.Name))
-                sb.AppendLine($"name: {SpecModuleHelpers.YamlQuote(quiz.Name)}");
+                sb.AppendLine($"title: {SpecModuleHelpers.YamlQuote(quiz.Name)}");
             if (!string.IsNullOrWhiteSpace(quiz.Description))
                 SpecModuleHelpers.AppendYamlField(sb, "", "description", quiz.Description);
         }

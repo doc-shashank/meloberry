@@ -290,9 +290,8 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             cmd.CommandText = """
                 CREATE TABLE WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
                 CREATE TABLE Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
-                CREATE TABLE ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, CalloutTitle TEXT NULL, PayloadJson TEXT NULL);
-                CREATE TABLE Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, PromptText TEXT NULL, MaxOptions INTEGER NOT NULL, IsMultiCorrect INTEGER NOT NULL, FrontText TEXT NULL, FrontImagePath TEXT NULL, FrontPosition TEXT NULL, BackText TEXT NULL, BackImagePath TEXT NULL, BackPosition TEXT NULL, LayoutOverridesJson TEXT NULL, PromptImagePath TEXT NULL, Explanation TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NULL);
-                CREATE TABLE McqOptions (QuestionId TEXT NOT NULL, OptionIndex INTEGER NOT NULL, OptionText TEXT NULL, ImagePath TEXT NULL, IsCorrect INTEGER NOT NULL, PRIMARY KEY (QuestionId, OptionIndex));
+                CREATE TABLE ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL);
+                CREATE TABLE Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL);
                 INSERT INTO WorkspaceMeta VALUES ('Session_20261120_100000_001', 'session', 'session', 'Component_20261120_100000_002', 'Test Session', 'Full schema DB');
                 INSERT INTO Components VALUES ('Component_20261120_100000_002', 1, 'Article', NULL, '{}', 'Notes', 'notes', NULL);
                 INSERT INTO ArticleBlocks VALUES ('ArtComp_20261120_100000_003', 'Component_20261120_100000_002', 1, 'Text', 'Initial text content', NULL, 'blk', NULL, NULL, NULL, NULL, NULL);
@@ -364,7 +363,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         var srcDir = _fx.SubDir("pkg_src");
         await TestAssets.WritePngAsync(Path.Combine(srcDir, "img.png"));
-        await File.WriteAllTextAsync(Path.Combine(srcDir, "_session.md"), "---\nkind: session\nname: All Components Pack\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "_session.md"), "---\nkind: session\ntitle: All Components Pack\n---\n");
         await File.WriteAllTextAsync(Path.Combine(srcDir, "01-art.md"), """
             ---
             title: Article
@@ -479,7 +478,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             :::
             """);
 
-        var applied = (await apply.HandleAsync(new ApplySpecCommand(null, srcDir, WorkingDirectory: _fx.WorkDir))).Value;
+        var applied = (await apply.HandleAsync(new ApplySpecCommand(srcDir, WorkingDirectory: _fx.WorkDir))).Value;
         var pkgV2 = Path.Combine(_fx.TempRoot, "all_v2.mbypkg");
         Assert.True((await export.HandleAsync(new ExportPackageCommand(applied.TargetId, pkgV2, "android"))).IsSuccess);
 
@@ -498,11 +497,11 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         var loaded = (await repo.FindSessionAsync(applied.TargetId))!.Session;
         var callout = Assert.Single(loaded.Components[0].ArticleBlocks, b => b.Kind == ArticleBlockKind.Callout);
         Assert.Equal(CalloutTone.Pearl, callout.CalloutTone);
-        Assert.Equal("Pearl Title", callout.CalloutTitle);
+        Assert.Equal("Pearl Title", callout.Title);
         Assert.Equal(12, loaded.Components[1].Quiz!.Questions.Count);
 
         // Export simple quiz for v2 null-omission + BOM import check
-        var simple = (await apply.HandleAsync(new ApplySpecCommand(null, null,
+        var simple = (await apply.HandleAsync(new ApplySpecCommand(null,
             """{"kind":"quiz","quizType":"mcq","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5"}]}]}""", _fx.WorkDir))).Value;
         var simplePkg = Path.Combine(_fx.TempRoot, "simple.mbypkg");
         Assert.True((await export.HandleAsync(new ExportPackageCommand(simple.TargetId, simplePkg, "android"))).IsSuccess);
@@ -523,22 +522,14 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         });
         Assert.True((await import.HandleAsync(new ImportPackageCommand(bomPkg, _fx.SubDir("imp_bom")))).IsSuccess);
 
-        // Legacy v1.0 and v2.0 archives are rejected (v0 / packageVersion 0.0 only)
-        var pkgV1 = await WorkspaceTestFixture.WritePackageAsync(
-            Path.Combine(_fx.TempRoot, "v1.mbypkg"), "quiz", "Set_20261120_100100_001",
-            """{"id":"Set_20261120_100100_001","quizType":"Flashcard","name":"Legacy v1","questions":[{"id":"Q_20261120_100100_002","index":1,"questionType":"Flashcard","maxOptions":0,"isMultiCorrect":false,"options":[],"front":{"text":"Front","position":"TextBelowImage"},"back":{"text":"Back","position":"TextBelowImage"}}]}""",
-            packageVersion: "1.0");
-        var impV1 = await import.HandleAsync(new ImportPackageCommand(pkgV1, _fx.SubDir("imp_v1")));
-        Assert.False(impV1.IsSuccess);
-        Assert.Equal("Package.UnsupportedVersion", impV1.Error!.Code);
-
-        var pkgLegacyV2 = await WorkspaceTestFixture.WritePackageAsync(
-            Path.Combine(_fx.TempRoot, "legacy_v2.mbypkg"), "quiz", "Set_20261120_100100_003",
-            """{"id":"Set_20261120_100100_003","quizType":"Flashcard","name":"Legacy v2","questions":[]}""",
-            packageVersion: "2.0");
-        var impLegacyV2 = await import.HandleAsync(new ImportPackageCommand(pkgLegacyV2, _fx.SubDir("imp_legacy_v2")));
-        Assert.False(impLegacyV2.IsSuccess);
-        Assert.Equal("Package.UnsupportedVersion", impLegacyV2.Error!.Code);
+        // Unsupported packageVersion archives are rejected (packageVersion 0.0 only)
+        var pkgBadVer = await WorkspaceTestFixture.WritePackageAsync(
+            Path.Combine(_fx.TempRoot, "bad_ver.mbypkg"), "quiz", "Set_20261120_100100_001",
+            """{"id":"Set_20261120_100100_001","quizType":"Flashcard","questions":[]}""",
+            packageVersion: "9.9");
+        var impBadVer = await import.HandleAsync(new ImportPackageCommand(pkgBadVer, _fx.SubDir("imp_bad_ver")));
+        Assert.False(impBadVer.IsSuccess);
+        Assert.Equal("Package.UnsupportedVersion", impBadVer.Error!.Code);
     }
 
     [Fact]
@@ -552,8 +543,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         var applied = (await apply.HandleAsync(new ApplySpecCommand(
             null,
-            null,
-            """{"kind":"quiz","quizType":"mcq","name":"Meta Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
+            """{"kind":"quiz","quizType":"mcq","title":"Meta Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
             _fx.WorkDir))).Value;
 
         var androidPkg = Path.Combine(_fx.TempRoot, "android_with_layout.mbypkg");
@@ -597,9 +587,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
     public static IEnumerable<object?[]> InvalidPackageCases()
     {
-        yield return ["v3.mbypkg", "3.0", "quiz", "Set_20261120_100200_001", """{"id":"Set_20261120_100200_001","quizType":"Mcq","questions":[]}""", null, null, "Package.UnsupportedVersion"];
-        yield return ["v1_rejected.mbypkg", "1.0", "quiz", "Set_20261120_100200_002", """{"id":"Set_20261120_100200_002","quizType":"Mcq","questions":[]}""", null, null, "Package.UnsupportedVersion"];
-        yield return ["v2_rejected.mbypkg", "2.0", "quiz", "Set_20261120_100200_003", """{"id":"Set_20261120_100200_003","quizType":"Mcq","questions":[]}""", null, null, "Package.UnsupportedVersion"];
+        yield return ["bad_ver.mbypkg", "9.9", "quiz", "Set_20261120_100200_001", """{"id":"Set_20261120_100200_001","quizType":"Mcq","questions":[]}""", null, null, "Package.UnsupportedVersion"];
         yield return ["evil_id.mbypkg", "0.0", "quiz", "../escaped", """{"id":"../escaped","quizType":"Mcq","questions":[]}""", null, null, "Package.InvalidManifest"];
         yield return ["zipslip.mbypkg", "0.0", "quiz", "Set_20261120_000000_001", """{"id":"Set_20261120_000000_001","quizType":"Mcq","questions":[]}""", null, "../../pwn.txt", "Package.Invalid"];
         yield return ["bad_layouts.mbypkg", "0.0", "quiz", "Set_20261120_120000_001", """{"id":"Set_20261120_120000_001","quizType":"Mcq","questions":[]}""", """{"mcq":{"cardMaxWidthPx":"999999"}}""", null, "Layout.OutOfBounds"];
@@ -608,7 +596,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         yield return ["mismatch_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_003", """{"id":"Session_20261124_010000_003","components":[{"id":"Component_20261124_010000_003","index":1,"kind":"Quiz","quiz":{"id":"Component_OTHER","quizType":"Mcq","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["art_with_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_004", """{"id":"Session_20261124_010000_004","components":[{"id":"Component_20261124_010000_004","index":1,"kind":"Article","quiz":{"id":"Component_20261124_010000_004","quizType":"Mcq","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["bad_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_005", """{"id":"Set_20261124_010000_005","quizType":"999","questions":[]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["bad_side_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_006", """{"id":"Set_20261124_010000_006","quizType":"Flashcard","questions":[{"id":"Q_20261124_010000_006","index":1,"questionType":"flashcard","front":{"text":"F","position":"999"},"back":{"text":"B","position":"TextBelowImage"}}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["bad_side_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_006", """{"id":"Set_20261124_010000_006","quizType":"Flashcard","questions":[{"id":"Q_20261124_010000_006","index":1,"questionType":"flashcard","front":{"text":"F","position":"999"},"back":{"text":"B","position":"belowImage"}}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["bad_diff.mbypkg", "0.0", "quiz", "Set_20261124_200000_001", """{"id":"Set_20261124_200000_001","quizType":"Mixed","questions":[{"id":"Q_20261124_200000_001","index":1,"questionType":"diff","payloadJson":"{\"mode\":\"fill\",\"headers\":[\"A\",\"B\"],\"rows\":null}"}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["null_blanks.mbypkg", "0.0", "quiz", "Set_20261124_120000_992", """{"id":"Set_20261124_120000_992","quizType":"Mixed","questions":[{"id":"Q_20261124_120000_992","index":1,"questionType":"fill-blank","payloadJson":"{\"template\":\"Enzyme is {{PFK-1}}.\"}"}]}""", null, null, "Package.InvalidWorkspace"];
     }

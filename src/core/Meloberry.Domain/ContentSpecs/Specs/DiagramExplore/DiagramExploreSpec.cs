@@ -21,13 +21,13 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Title,
         string? Caption,
         IReadOnlyList<DiagramHotspot> Hotspots,
-        string? SourceMasksPath = null);
+        string? MasksPath = null);
 
     public sealed record DiagramHotspotAnnotation(
         string Label,
         string Note);
 
-    public static partial class Phase3PayloadRules
+    public static partial class PayloadRules
     {
         public const int MaxHotspots = 20;
 
@@ -35,10 +35,10 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         private static partial Regex BulletLineRegex();
 
         public static bool HasValidHotspotBounds(DiagramHotspot h) =>
-            Phase2PayloadRules.HasValidNormalizedBox(h.X, h.Y, h.W, h.H);
+            PayloadRules.HasValidNormalizedBox(h.X, h.Y, h.W, h.H);
 
         public static bool HasValidHotspotBounds(double x, double y, double w, double h) =>
-            Phase2PayloadRules.HasValidNormalizedBox(x, y, w, h);
+            PayloadRules.HasValidNormalizedBox(x, y, w, h);
 
         public static Result<IReadOnlyList<DiagramHotspotAnnotation>> ParseDiagramHotspotAnnotations(string? rawBody)
         {
@@ -168,12 +168,12 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             int i = 0;
             while (i < text.Length)
             {
-                if (Phase1PayloadRules.TrySkipInlineCodeSpan(text, i, out int nextCode))
+                if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int nextCode))
                 {
                     i = nextCode;
                     continue;
                 }
-                if (Phase1PayloadRules.TrySkipMathSpan(text, i, out int nextMath))
+                if (PayloadRules.TrySkipMathSpan(text, i, out int nextMath))
                 {
                     i = nextMath;
                     continue;
@@ -212,14 +212,14 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
         }
 
         public static string? TryGetPayloadImagePath(ArticleBlock block) =>
-            Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var dp) &&
+            PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var dp) &&
             !string.IsNullOrWhiteSpace(dp?.ImagePath)
                 ? dp.ImagePath
                 : null;
 
         public IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block)
         {
-            if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var diag) || diag is null)
+            if (!PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var diag) || diag is null)
                 yield break;
 
             if (!string.IsNullOrWhiteSpace(diag.Title)) yield return diag.Title;

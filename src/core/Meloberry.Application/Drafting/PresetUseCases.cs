@@ -69,13 +69,8 @@ internal static class PresetNormalizationHelpers
             IsBuiltIn: isBuiltIn);
     }
 
-    public static BlueprintComponent NormalizeComponent(BlueprintComponent comp)
-    {
-        var items = comp.OrderedItems is { Count: > 0 }
-            ? comp.OrderedItems
-            : SpecOrderExpander.Expand(comp, useGlobalIndexInId: true);
-        return comp with { OrderedItems = items };
-    }
+    public static BlueprintComponent NormalizeComponent(BlueprintComponent comp) =>
+        comp with { OrderedItems = (comp.OrderedItems ?? []).ToList() };
 
     public static BlueprintComponent StripContent(BlueprintComponent comp) =>
         comp with
@@ -143,11 +138,7 @@ public sealed class SavePresetHandler(
             var wrapper = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
             if (wrapper?.Scope != PresetFileScope.Workflow || wrapper.WorkflowPreset is null)
                 return PresetErrors.InvalidFile("Expected an '.mbypreset' workflow preset envelope with 'scope: \"workflow\"' and 'workflowPreset'.");
-            parsed = wrapper.WorkflowPreset with
-            {
-                Name = string.IsNullOrWhiteSpace(wrapper.WorkflowPreset.Name) ? wrapper.Name : wrapper.WorkflowPreset.Name,
-                Description = string.IsNullOrWhiteSpace(wrapper.WorkflowPreset.Description) ? (wrapper.Description ?? string.Empty) : wrapper.WorkflowPreset.Description
-            };
+            parsed = wrapper.WorkflowPreset;
         }
         catch (JsonException ex)
         {
@@ -277,7 +268,7 @@ public sealed class ExportPresetHandler(
                 var compName = !string.IsNullOrWhiteSpace(command.Name) ? command.Name.Trim() : comp.Title;
                 var strippedComp = PresetNormalizationHelpers.StripContent(PresetNormalizationHelpers.NormalizeComponent(comp));
                 presetFile = new MbyPresetFile(
-                    FormatVersion: 1,
+                    FormatVersion: 0,
                     Scope: PresetFileScope.Component,
                     Name: compName,
                     Description: string.IsNullOrWhiteSpace(command.Description) ? null : command.Description.Trim(),
@@ -297,7 +288,7 @@ public sealed class ExportPresetHandler(
                     isBuiltIn: false);
 
                 presetFile = new MbyPresetFile(
-                    FormatVersion: 1,
+                    FormatVersion: 0,
                     Scope: PresetFileScope.Workflow,
                     Name: wfPreset.Name,
                     Description: string.IsNullOrWhiteSpace(wfPreset.Description) ? null : wfPreset.Description,
@@ -352,7 +343,7 @@ public sealed class ExportPresetHandler(
             {
                 if (file.ComponentPreset is null)
                     return PresetErrors.InvalidFile("Component preset requires 'componentPreset'.");
-                return new MbyPresetFile(1, PresetFileScope.Component, name, desc, null, PresetNormalizationHelpers.NormalizeComponent(file.ComponentPreset));
+                return new MbyPresetFile(0, PresetFileScope.Component, name, desc, null, PresetNormalizationHelpers.NormalizeComponent(file.ComponentPreset));
             }
 
             if (file.WorkflowPreset is null)
@@ -361,7 +352,7 @@ public sealed class ExportPresetHandler(
             var wf = PresetNormalizationHelpers.NormalizeWorkflowPreset(
                 file.WorkflowPreset with { Name = name, Description = desc ?? file.WorkflowPreset.Description },
                 isBuiltIn: false);
-            return new MbyPresetFile(1, PresetFileScope.Workflow, wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? null : wf.Description, wf, null);
+            return new MbyPresetFile(0, PresetFileScope.Workflow, wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? null : wf.Description, wf, null);
         }
         catch (JsonException ex)
         {
@@ -403,7 +394,7 @@ public sealed class ApplyPresetHandler(
             if (wf is null)
                 return PresetErrors.NotFound(idOrPath);
 
-            resolvedFile = new MbyPresetFile(1, PresetFileScope.Workflow, wf.Name, wf.Description, wf, null);
+            resolvedFile = new MbyPresetFile(0, PresetFileScope.Workflow, wf.Name, wf.Description, wf, null);
         }
 
         var draft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);

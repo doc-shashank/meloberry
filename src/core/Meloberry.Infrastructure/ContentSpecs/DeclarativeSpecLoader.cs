@@ -20,9 +20,9 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
     private static readonly string[] KnownSchemaKeys =
     [
-        "kind", "name", "description", "title", "quizType", "components", "blocks", "questions",
+        "kind", "description", "title", "quizType", "components", "blocks", "questions",
         "layoutOverrides", "order", "ref", "text", "imagePath", "caption", "alt", "tone",
-        "type", "explanation", "maxOptions", "isMultiCorrect", "options", "index", "isCorrect",
+        "type", "explanation", "maxOptions", "isMultiCorrect", "options", "isCorrect",
         "front", "back", "position",
         "stickyFirstCol", "hideableCols", "headers", "alignments", "rows", "footnote",
         "fuzzy", "caseSensitive", "placeholder", "assertion", "reason", "answer", "scheme",
@@ -105,7 +105,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
             if (!string.IsNullOrWhiteSpace(parsed.Value.Ref))
                 return Task.FromResult(Result<DeclarativeApplySpec>.Failure(new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not '_session.md' session manifests.", ErrorType.Validation)));
 
-            sessionName = parsed.Value.Name ?? parsed.Value.Title;
+            sessionName = parsed.Value.Title;
             sessionDescription = parsed.Value.Description;
             explicitOrder = parsed.Value.Order;
         }
@@ -135,9 +135,8 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
         return Task.FromResult(Result<DeclarativeApplySpec>.Success(new DeclarativeApplySpec(
             Kind: "session",
-            Name: sessionName ?? MarkdownSpecParser.HumanizeFileStem(baseDir) ?? "Study Session",
+            Title: sessionName ?? MarkdownSpecParser.HumanizeFileStem(baseDir) ?? "Study Session",
             Description: sessionDescription,
-            Title: null,
             QuizType: null,
             Components: components,
             Blocks: null,
@@ -191,7 +190,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                 return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not '_session.md' session manifests.", ErrorType.Validation);
             if (!string.IsNullOrWhiteSpace(parsed.Value.Ref))
                 return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not '_session.md' session manifests.", ErrorType.Validation);
-            sessionName = parsed.Value.Name ?? parsed.Value.Title;
+            sessionName = parsed.Value.Title;
             sessionDescription = parsed.Value.Description;
             explicitOrder = parsed.Value.Order;
         }
@@ -209,7 +208,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                 return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not 'session.json' session roots.", ErrorType.Validation);
             if (!string.IsNullOrWhiteSpace(parsed.Value.Ref))
                 return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not 'session.json' session roots.", ErrorType.Validation);
-            sessionName = parsed.Value.Name ?? parsed.Value.Title;
+            sessionName = parsed.Value.Title;
             sessionDescription = parsed.Value.Description;
             explicitOrder = parsed.Value.Order;
             manifestComponents = parsed.Value.Components;
@@ -233,12 +232,14 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         if (discoveredFiles.Count == 0 && manifestComponents is { Count: > 0 })
         {
             return new DeclarativeApplySpec(
-                "session",
-                sessionName ?? MarkdownSpecParser.HumanizeFileStem(fullDir) ?? "Study Session",
-                sessionDescription,
-                null, null,
-                manifestComponents.Select(c => c with { SourceDirectory = fullDir }).ToList(),
-                null, null, null,
+                Kind: "session",
+                Title: sessionName ?? MarkdownSpecParser.HumanizeFileStem(fullDir) ?? "Study Session",
+                Description: sessionDescription,
+                QuizType: null,
+                Components: manifestComponents.Select(c => c with { SourceDirectory = fullDir }).ToList(),
+                Blocks: null,
+                Questions: null,
+                LayoutOverrides: null,
                 AssetBaseDirectory: fullDir);
         }
 
@@ -281,7 +282,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     return new Error("Json.InvalidFieldForType", $"Article JSON '{Path.GetFileName(file)}' cannot specify quiz 'questions[]'.", ErrorType.Validation);
                 components.Add(new DeclarativeComponentSpec(
                     "article",
-                    spec.Title ?? spec.Name ?? MarkdownSpecParser.HumanizeFileStem(file),
+                    spec.Title ?? MarkdownSpecParser.HumanizeFileStem(file),
                     null,
                     spec.Blocks,
                     null,
@@ -290,16 +291,14 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     SourceDirectory: fullDir,
                     Links: spec.Links));
             }
-            else if (spec.Questions is { Count: > 0 } || spec.Kind?.ToLowerInvariant() is "quiz" or "mcq" or "flashcard" or "mixed")
+            else if (spec.Questions is { Count: > 0 } || string.Equals(spec.Kind, "quiz", StringComparison.OrdinalIgnoreCase))
             {
                 if (spec.Blocks is { Count: > 0 })
                     return new Error("Json.InvalidFieldForType", $"Quiz JSON '{Path.GetFileName(file)}' cannot specify article 'blocks[]'.", ErrorType.Validation);
-                var qType = !string.IsNullOrWhiteSpace(spec.QuizType)
-                    ? spec.QuizType
-                    : (spec.Kind?.Equals("quiz", StringComparison.OrdinalIgnoreCase) == false ? spec.Kind : "mixed");
+                var qType = !string.IsNullOrWhiteSpace(spec.QuizType) ? spec.QuizType : "mixed";
                 components.Add(new DeclarativeComponentSpec(
                     "quiz",
-                    spec.Title ?? spec.Name ?? MarkdownSpecParser.HumanizeFileStem(file),
+                    spec.Title ?? MarkdownSpecParser.HumanizeFileStem(file),
                     qType,
                     null,
                     spec.Questions,
@@ -316,9 +315,8 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
         return new DeclarativeApplySpec(
             Kind: "session",
-            Name: sessionName ?? MarkdownSpecParser.HumanizeFileStem(fullDir) ?? "Study Session",
+            Title: sessionName ?? MarkdownSpecParser.HumanizeFileStem(fullDir) ?? "Study Session",
             Description: sessionDescription,
-            Title: null,
             QuizType: null,
             Components: components,
             Blocks: null,
@@ -336,12 +334,8 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
         return trimmed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
-    private static bool IsMarkdownFile(string filePath)
-    {
-        var ext = Path.GetExtension(filePath);
-        return string.Equals(ext, ".md", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(ext, ".markdown", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsMarkdownFile(string filePath) =>
+        string.Equals(Path.GetExtension(filePath), ".md", StringComparison.OrdinalIgnoreCase);
 
     private static int CompareComponentFiles(string nameA, string nameB, IReadOnlyList<string>? explicitOrder)
     {
@@ -360,9 +354,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
     {
         for (int i = 0; i < order.Count; i++)
         {
-            var entry = order[i].Trim();
-            if (string.Equals(fileName, entry, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(Path.GetFileNameWithoutExtension(fileName), entry, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(fileName, order[i].Trim(), StringComparison.OrdinalIgnoreCase))
                 return i;
         }
         return -1;
@@ -441,15 +433,14 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
             if (!rootLinksRes.IsSuccess) return rootLinksRes.Error!;
 
             return new DeclarativeApplySpec(
-                dto.Kind,
-                dto.Name,
-                dto.Description,
-                dto.Title,
-                dto.QuizType,
-                dto.Components is null ? null : components,
-                rootBlocksRes.Value,
-                rootQuestionsRes.Value,
-                dto.LayoutOverrides,
+                Kind: dto.Kind,
+                Title: dto.Title,
+                Description: dto.Description,
+                QuizType: dto.QuizType,
+                Components: dto.Components is null ? null : components,
+                Blocks: rootBlocksRes.Value,
+                Questions: rootQuestionsRes.Value,
+                LayoutOverrides: dto.LayoutOverrides,
                 Ref: dto.Ref,
                 Order: dto.Order,
                 Links: rootLinksRes.Value);
@@ -570,7 +561,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
                 list.Add(new DeclarativeArticleBlockSpec(
                     b.Kind, b.Text, b.ImagePath, b.Ref, b.Caption, b.Alt, b.Tone, b.Title,
-                    PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+                    PayloadJson: PayloadCodec.Serialize(payload)));
                 continue;
             }
 
@@ -620,7 +611,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
                 list.Add(new DeclarativeArticleBlockSpec(
                     "diagram-explore", null, null, b.Ref, b.Caption, b.Alt, null, b.Title,
-                    PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+                    PayloadJson: PayloadCodec.Serialize(payload)));
                 continue;
             }
 
@@ -645,7 +636,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
                 list.Add(new DeclarativeArticleBlockSpec(
                     "reveal", null, null, b.Ref, null, null, null, b.Title,
-                    PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+                    PayloadJson: PayloadCodec.Serialize(payload)));
                 continue;
             }
 
@@ -748,7 +739,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                 return new Error("Json.InvalidQuestion", $"Question '{q.Type}' contains a null option entry.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].options");
 
             var options = (q.Options ?? [])
-                .Select((o, idx) => new JsonMcqOptionSpec(o!.Index > 0 ? o.Index : idx + 1, o.Text, o.ImagePath, o.IsCorrect))
+                .Select((o, idx) => new JsonMcqOptionSpec(idx + 1, o!.Text, o.ImagePath, o.IsCorrect))
                 .ToList();
 
             static JsonFlashcardSideSpec? MapSide(ApplySideDto? s) =>
@@ -776,8 +767,8 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     case QuestionType.FillBlank:
                     {
                         var template = q.Text ?? string.Empty;
-                        var slotsRes = Phase1PayloadRules.ParseFillBlankTemplate(template);
-                        payloadJson = Phase1PayloadCodec.Serialize(new FillBlankPayload(
+                        var slotsRes = PayloadRules.ParseFillBlankTemplate(template);
+                        payloadJson = PayloadCodec.Serialize(new FillBlankPayload(
                             template, slotsRes.IsSuccess ? slotsRes.Value : [],
                             q.Fuzzy ?? true, q.CaseSensitive ?? false,
                             string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
@@ -788,9 +779,9 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     {
                         if (q.Answer is { ValueKind: JsonValueKind.Number })
                             return new Error("Json.InvalidQuestion", "Assertion-Reason 'answer' must be a code string (e.g. 'both-explain').", ErrorType.Validation, Path: $"{pathPrefix}[{i}].answer");
-                        var ans = Phase1PayloadRules.NormalizeAssertionReasonAnswer(AsString(q.Answer));
-                        var sch = Phase1PayloadRules.ResolveAssertionReasonScheme(q.Scheme, ans);
-                        payloadJson = Phase1PayloadCodec.Serialize(new AssertionReasonPayload(
+                        var ans = PayloadRules.NormalizeAssertionReasonAnswer(AsString(q.Answer));
+                        var sch = PayloadRules.ResolveAssertionReasonScheme(q.Scheme, ans);
+                        payloadJson = PayloadCodec.Serialize(new AssertionReasonPayload(
                             q.Assertion?.Trim() ?? string.Empty, q.Reason?.Trim() ?? string.Empty,
                             ans, sch, string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim()));
                         break;
@@ -798,10 +789,10 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     case QuestionType.SpotError:
                     {
                         var template = q.Text ?? string.Empty;
-                        var segsRes = Phase1PayloadRules.ParseSpotErrorTemplate(template);
+                        var segsRes = PayloadRules.ParseSpotErrorTemplate(template);
                         bool noError = q.NoError ?? false;
                         bool allowNoError = q.AllowNoError ?? noError;
-                        payloadJson = Phase1PayloadCodec.Serialize(new SpotErrorPayload(
+                        payloadJson = PayloadCodec.Serialize(new SpotErrorPayload(
                             template, segsRes.IsSuccess ? segsRes.Value : [],
                             q.RequireFix ?? false, allowNoError, noError,
                             string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
@@ -812,9 +803,9 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                     {
                         var tableCheck = TryValidateTableLists(q.Headers, q.Alignments, q.Rows, "Differentiation question", $"{pathPrefix}[{i}]", out var headers, out var alignments, out var rows);
                         if (!tableCheck.IsSuccess) return tableCheck.Error!;
-                        var mode = Phase2PayloadRules.NormalizeDiffMode(q.Mode);
-                        var specialRes = Phase2PayloadRules.ParseDifferentiationTable(mode, headers, rows);
-                        payloadJson = Phase1PayloadCodec.Serialize(new DifferentiationPayload(
+                        var mode = PayloadRules.NormalizeDiffMode(q.Mode);
+                        var specialRes = PayloadRules.ParseDifferentiationTable(mode, headers, rows);
+                        payloadJson = PayloadCodec.Serialize(new DifferentiationPayload(
                             mode, string.IsNullOrWhiteSpace(q.Title) ? null : q.Title.Trim(),
                             q.Bank ?? false, q.Fuzzy ?? true, q.CaseSensitive ?? false, q.AllowNoError ?? false,
                             headers, alignments, rows, specialRes.IsSuccess ? specialRes.Value : [],
@@ -829,7 +820,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                         var steps = (q.Steps ?? [])
                             .Select((s, sIdx) => new MechanismStep(s!.StepId > 0 ? s.StepId : sIdx + 1, s.IsDistractor ? 0 : s.OrderGroup, s.Text?.Trim() ?? string.Empty, s.IsDistractor))
                             .ToList();
-                        payloadJson = Phase1PayloadCodec.Serialize(new MechanismPayload(
+                        payloadJson = PayloadCodec.Serialize(new MechanismPayload(
                             string.IsNullOrWhiteSpace(q.Title) ? null : q.Title.Trim(),
                             steps, string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim()));
                         break;
@@ -870,18 +861,18 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                             }
                         }
 
-                        payloadJson = Phase1PayloadCodec.Serialize(new RelabelImagePayload(
+                        payloadJson = PayloadCodec.Serialize(new RelabelImagePayload(
                             q.ImagePath?.Trim() ?? string.Empty,
                             string.IsNullOrWhiteSpace(q.Prompt) ? null : q.Prompt.Trim(),
-                            string.IsNullOrWhiteSpace(q.Mode) ? "bank" : Phase2PayloadRules.NormalizeRelabelMode(q.Mode),
-                            string.IsNullOrWhiteSpace(q.Style) ? "solid" : Phase2PayloadRules.NormalizeRelabelStyle(q.Style),
+                            string.IsNullOrWhiteSpace(q.Mode) ? "bank" : PayloadRules.NormalizeRelabelMode(q.Mode),
+                            string.IsNullOrWhiteSpace(q.Style) ? "solid" : PayloadRules.NormalizeRelabelStyle(q.Style),
                             boxes,
                             (q.Distractors ?? []).Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).ToList(),
                             q.Fuzzy ?? true,
                             q.CaseSensitive ?? false,
                             string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
-                            SourceMasksPath: masksPath,
-                            IncludeLabels: q.Include?.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList()));
+                            MasksPath: masksPath,
+                            Include: q.Include?.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList()));
                         break;
                     }
                     case QuestionType.Classify:
@@ -912,7 +903,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                                 items.Add(new ClassifyItem(itIdx, bid, it.Text?.Trim() ?? string.Empty));
                             }
                         }
-                        payloadJson = Phase1PayloadCodec.Serialize(new ClassifyPayload(
+                        payloadJson = PayloadCodec.Serialize(new ClassifyPayload(
                             string.IsNullOrWhiteSpace(q.Title) ? null : q.Title.Trim(),
                             buckets, items, string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim()));
                         break;
@@ -925,7 +916,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                             return new Error("Json.InvalidQuestion", $"Match question at '{pathPrefix}[{i}]' contains a null entry in 'distractors'.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].distractors");
                         var pairs = (q.Pairs ?? []).Select((p, pIdx) => new MatchPair(pIdx, p!.Left?.Trim() ?? string.Empty, p.Right?.Trim() ?? string.Empty)).ToList();
                         var distractors = (q.Distractors ?? []).Select(d => d!.Trim()).Where(s => !string.IsNullOrEmpty(s)).ToList();
-                        payloadJson = Phase1PayloadCodec.Serialize(new MatchPayload(
+                        payloadJson = PayloadCodec.Serialize(new MatchPayload(
                             string.IsNullOrWhiteSpace(q.Title) ? null : q.Title.Trim(),
                             pairs, distractors, string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim()));
                         break;
@@ -946,11 +937,11 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                             return new Error("Json.InvalidQuestion", "Numeric question 'answer' must be a finite number.", ErrorType.Validation, Path: $"{pathPrefix}[{i}].answer");
 
                         var rawTolStr = q.Tolerance is { ValueKind: JsonValueKind.String or JsonValueKind.Number } ? AsString(q.Tolerance) : null;
-                        if (!Phase3PayloadRules.TryParseToleranceSpec(rawTolStr, q.ToleranceMode, out var tolVal, out var tolMode))
+                        if (!PayloadRules.TryParseToleranceSpec(rawTolStr, q.ToleranceMode, out var tolVal, out var tolMode))
                             tolVal = -1;
 
                         var promptText = q.Prompt?.Trim() ?? string.Empty;
-                        payloadJson = Phase1PayloadCodec.Serialize(new NumericPayload(
+                        payloadJson = PayloadCodec.Serialize(new NumericPayload(
                             promptText, ansVal, tolVal, tolMode,
                             string.IsNullOrWhiteSpace(q.Unit) ? null : q.Unit.Trim(),
                             string.IsNullOrWhiteSpace(q.Placeholder) ? null : q.Placeholder.Trim(),
@@ -963,7 +954,7 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
                         var subRes = MapQuestions(q.Questions, $"{pathPrefix}[{i}].questions", caseDepth + 1);
                         if (!subRes.IsSuccess) return subRes.Error!;
                         subQuestionSpecs = subRes.Value ?? [];
-                        payloadJson = Phase1PayloadCodec.Serialize(new CaseGroupPayload(
+                        payloadJson = PayloadCodec.Serialize(new CaseGroupPayload(
                             string.IsNullOrWhiteSpace(q.Title) ? null : q.Title.Trim(),
                             q.Stem?.Trim() ?? string.Empty,
                             string.IsNullOrWhiteSpace(q.ImagePath) ? null : q.ImagePath.Trim(),
@@ -1015,7 +1006,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
     {
         public string? Kind { get; set; }
         public string? Ref { get; set; }
-        public string? Name { get; set; }
         public string? Description { get; set; }
         public string? Title { get; set; }
         public string? QuizType { get; set; }
@@ -1118,7 +1108,6 @@ public sealed partial class DeclarativeSpecLoader : IDeclarativeSpecLoader
 
     private sealed class ApplyOptionDto
     {
-        public int Index { get; set; }
         public string? Text { get; set; }
         public string? ImagePath { get; set; }
         public bool IsCorrect { get; set; }

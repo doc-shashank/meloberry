@@ -33,7 +33,7 @@ public sealed class FileBuildSignalWriter(
         var fullWebOut = workingDirectoryProvider?.NormalizeDirectoryPath(request.WebOutputDirectory) ?? Path.GetFullPath(request.WebOutputDirectory);
 
         var entry = new WorkspaceEventLogEntry(
-            Version: 1,
+            Version: 0,
             Id: Guid.NewGuid().ToString("N"),
             Timestamp: DateTimeOffset.UtcNow.ToString("O"),
             Event: "webapp_built",
@@ -69,7 +69,7 @@ public sealed class FileBuildSignalWriter(
 
         var meta = metadataProvider.GetMetadata();
         var entry = new WorkspaceEventLogEntry(
-            Version: 1,
+            Version: 0,
             Id: Guid.NewGuid().ToString("N"),
             Timestamp: DateTimeOffset.UtcNow.ToString("O"),
             Event: "draft_updated",
@@ -105,7 +105,7 @@ public sealed class FileBuildSignalWriter(
 
         var meta = metadataProvider.GetMetadata();
         var entry = new WorkspaceEventLogEntry(
-            Version: 1,
+            Version: 0,
             Id: Guid.NewGuid().ToString("N"),
             Timestamp: DateTimeOffset.UtcNow.ToString("O"),
             Event: "assets_updated",

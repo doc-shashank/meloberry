@@ -35,9 +35,7 @@ public sealed class DraftContentValidator(
         foreach (var comp in draft.ResolveActiveComponents())
         {
             compIdx++;
-            var items = comp.OrderedItems is { Count: > 0 }
-                ? comp.OrderedItems
-                : SpecOrderExpander.Expand(comp);
+            var items = comp.OrderedItems ?? [];
 
             var articleBlocks = new List<ArticleBlock>();
             var linkCards = new List<ArticleLinkCard>();
@@ -310,7 +308,7 @@ public sealed class DraftContentValidator(
             }
             else if (qType == "spot-error" && !string.IsNullOrWhiteSpace(q.PayloadJson))
             {
-                if (Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(q.PayloadJson, out var spot) && spot is not null)
+                if (PayloadCodec.TryDeserialize<SpotErrorPayload>(q.PayloadJson, out var spot) && spot is not null)
                 {
                     int candidateCount = spot.Segments.Count(s => s.IsCandidate);
                     if (candidateCount < 2)
@@ -321,7 +319,7 @@ public sealed class DraftContentValidator(
             {
                 string? relabelImg = q.ImagePath;
                 if (string.IsNullOrWhiteSpace(relabelImg) &&
-                    Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(q.PayloadJson, out var rel))
+                    PayloadCodec.TryDeserialize<RelabelImagePayload>(q.PayloadJson, out var rel))
                 {
                     relabelImg = rel?.ImagePath;
                 }
@@ -341,7 +339,7 @@ public sealed class DraftContentValidator(
             {
                 string? diagImg = b.ImagePath;
                 if (string.IsNullOrWhiteSpace(diagImg) &&
-                    Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var diag))
+                    PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var diag))
                 {
                     diagImg = diag?.ImagePath;
                 }

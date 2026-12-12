@@ -15,10 +15,10 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) || dp is null)
+        if (!PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) || dp is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
-        var mode = Phase2PayloadRules.NormalizeDiffMode(dp.Mode);
+        var mode = PayloadRules.NormalizeDiffMode(dp.Mode);
         var headersList = dp.Headers ?? [];
         var alignmentsList = dp.Alignments ?? [];
         var rowsList = dp.Rows ?? [];
@@ -104,7 +104,7 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
 
     private static string RenderDiffFillCellHtml(string cellText, int slotIdx, WebSpecRenderContext ctx)
     {
-        var spansRes = Phase1PayloadRules.FindFillBlankSpans(cellText);
+        var spansRes = PayloadRules.FindFillBlankSpans(cellText);
         if (!spansRes.IsSuccess || spansRes.Value.Count == 0)
             return ctx.RenderInlineSafeMarkdownHtml(cellText);
         var span = spansRes.Value[0];
@@ -143,7 +143,7 @@ internal sealed class MechanismWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mp) || mp is null)
+        if (!PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mp) || mp is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var steps = (mp.Steps ?? [])
@@ -181,7 +181,7 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) || rel is null)
+        if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) || rel is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var boxes = (rel.Boxes ?? [])
@@ -194,8 +194,8 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
             Relabel: new RelabelRenderModel(
                 ctx.EncodeAssetPath(rel.ImagePath) ?? string.Empty,
                 promptHtml,
-                Phase2PayloadRules.NormalizeRelabelMode(rel.Mode),
-                Phase2PayloadRules.NormalizeRelabelStyle(rel.Style),
+                PayloadRules.NormalizeRelabelMode(rel.Mode),
+                PayloadRules.NormalizeRelabelStyle(rel.Style),
                 rel.Fuzzy,
                 rel.CaseSensitive,
                 boxes,
@@ -222,7 +222,7 @@ internal sealed class CaseWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(question.PayloadJson, out var cs) || cs is null)
+        if (!PayloadCodec.TryDeserialize<CaseGroupPayload>(question.PayloadJson, out var cs) || cs is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var parentExplicitOverrides = ctx.MergeSparseOverrides("mcq", componentOverrides, question.LayoutOverrides);

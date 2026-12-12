@@ -155,7 +155,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         Assert.False(first.Value.AlreadyIngested);
         Assert.Equal(3, first.Value.CardsUpdated);
 
-        // Verify isolated review_schedule.db with WAL mode and user_version = 1
+        // Verify isolated review_schedule.db with WAL mode and user_version = 0
         var reviewDbPath = Path.Combine(appDataDir, "review_schedule.db");
         Assert.True(File.Exists(reviewDbPath));
         await using (var conn = new SqliteConnection($"Data Source={reviewDbPath};Pooling=False"))
@@ -163,7 +163,7 @@ public sealed class SpacedRepetitionTests : IDisposable
             await conn.OpenAsync();
             await using var verCmd = conn.CreateCommand();
             verCmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(1L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
+            Assert.Equal(0L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
 
             await using var modeCmd = conn.CreateCommand();
             modeCmd.CommandText = "PRAGMA journal_mode;";
@@ -228,7 +228,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         await File.WriteAllTextAsync(specJsonBPath, """
             {
               "kind": "session",
-              "name": "Renal Session",
+              "title": "Renal Session",
               "components": [
                 {
                   "kind": "quiz",
@@ -251,12 +251,12 @@ public sealed class SpacedRepetitionTests : IDisposable
         var webA = _fx.SubDir("web_a");
         var webB = _fx.SubDir("web_b");
 
-        var appA = await apply.HandleAsync(new ApplySpecCommand(null, srcDirA, WorkingDirectory: wsADir, BuildOutDir: webA));
+        var appA = await apply.HandleAsync(new ApplySpecCommand(srcDirA, WorkingDirectory: wsADir, BuildOutDir: webA));
         Assert.True(appA.IsSuccess, appA.Error?.Description);
         var wsA = (await repo.FindSessionAsync(appA.Value.TargetId))!;
         var qA = wsA.Session.Components.Single(c => c.Quiz is not null).Quiz!.Questions[0];
 
-        var appB = await apply.HandleAsync(new ApplySpecCommand(null, specJsonBPath, WorkingDirectory: wsBDir, BuildOutDir: webB));
+        var appB = await apply.HandleAsync(new ApplySpecCommand(specJsonBPath, WorkingDirectory: wsBDir, BuildOutDir: webB));
         Assert.True(appB.IsSuccess, appB.Error?.Description);
         var wsB = (await repo.FindSessionAsync(appB.Value.TargetId))!;
         var qB = wsB.Session.Components.Single(c => c.Quiz is not null).Quiz!.Questions[0];
@@ -360,8 +360,8 @@ public sealed class SpacedRepetitionTests : IDisposable
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         var app = await apply.HandleAsync(new ApplySpecCommand(
-            null, null,
-            """{"kind":"quiz","quizType":"mcq","name":"Live Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
+            null,
+            """{"kind":"quiz","quizType":"mcq","title":"Live Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
             WorkingDirectory: _fx.SubDir("ws_live")));
         Assert.True(app.IsSuccess);
         var liveQuiz = (await repo.FindQuizContainerAsync(app.Value.TargetId))!.Quiz;

@@ -41,20 +41,11 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal(verb, doc.RootElement.GetProperty("data").GetProperty("verb").GetString());
     }
 
-    [Theory]
-    [InlineData("apply")]
-    [InlineData("patch")]
-    [InlineData("clone")]
-    [InlineData("rm")]
-    [InlineData("batch")]
-    [InlineData("get")]
-    [InlineData("ls")]
-    [InlineData("asset")]
-    [InlineData("scaffold")]
-    public async Task RemovedLegacyVerbs_ReturnUnknownCommandError(string verb)
+    [Fact]
+    public async Task UnknownVerb_ReturnsUnknownCommandError()
     {
         var c = new TestConsole();
-        var exit = await CliApplicationRunner.ExecuteAsync([verb, "--json"], c, _fx.AppDataDir);
+        var exit = await CliApplicationRunner.ExecuteAsync(["nonexistent-verb", "--json"], c, _fx.AppDataDir);
         Assert.NotEqual(ExitCodes.Success, exit);
         var rawErr = string.IsNullOrWhiteSpace(c.StandardError) ? c.StandardOutput : c.StandardError;
         using var doc = JsonDocument.Parse(rawErr);
@@ -105,7 +96,6 @@ public sealed class CliContractAndHelpTests : IDisposable
         var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "--help"], pdfC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, pdfExit);
         Assert.Contains("--emit-boxes-yaml", pdfC.StandardOutput);
-        Assert.DoesNotContain("--emit-relabel-yaml", pdfC.StandardOutput);
         Assert.Contains("--for", pdfC.StandardOutput);
     }
 

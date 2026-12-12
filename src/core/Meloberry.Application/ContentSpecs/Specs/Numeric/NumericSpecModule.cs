@@ -61,7 +61,7 @@ public sealed class NumericSpecModule : IContentSpecModule
             context.AddError("Lint.InvalidNumericAnswer", pq.Id, "Numeric answer must be a finite number.");
         if (!double.IsFinite(p.Tolerance) || p.Tolerance < 0)
             context.AddError("Lint.InvalidNumericTolerance", pq.Id, $"Numeric tolerance '{p.Tolerance}' must be a finite number >= 0.");
-        if (!Phase3PayloadRules.IsValidToleranceMode(p.ToleranceMode))
+        if (!PayloadRules.IsValidToleranceMode(p.ToleranceMode))
             context.AddError("Lint.InvalidQuestionPayload", pq.Id, $"Invalid toleranceMode '{p.ToleranceMode}'. Use 'absolute' or 'percent'.");
         if (!string.IsNullOrWhiteSpace(p.ImagePath))
             await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
@@ -71,7 +71,7 @@ public sealed class NumericSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<NumericPayload>(question.PayloadJson, out var nm);
+        PayloadCodec.TryDeserialize<NumericPayload>(question.PayloadJson, out var nm);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         attrs.Add(FormattableString.Invariant($"answer={nm?.Answer ?? 0}"));

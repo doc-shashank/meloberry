@@ -66,34 +66,34 @@ internal static class DraftSpecMaterializer
                 else if (bKind == "callout")
                 {
                     ArticleBlock.TryParseCalloutTone(b.Tone, out var tone);
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Callout, b.Text, null, b.Ref, calloutTone: tone, calloutTitle: b.Title));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Callout, b.Text, null, b.Ref, calloutTone: tone, title: b.Title));
                 }
                 else if (bKind == "table")
                 {
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Table, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Table, null, null, b.Ref, title: b.Title, payloadJson: b.PayloadJson));
                 }
                 else if (bKind == "reveal")
                 {
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Reveal, null, null, b.Ref, calloutTitle: b.Title, payloadJson: b.PayloadJson));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.Reveal, null, null, b.Ref, title: b.Title, payloadJson: b.PayloadJson));
                 }
                 else if (bKind == "diagram-explore")
                 {
                     string? payloadJson = b.PayloadJson;
                     string? imgPath = b.ImagePath;
-                    if (Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) && parsedDiag is not null)
+                    if (PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) && parsedDiag is not null)
                     {
                         imgPath = !string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ? parsedDiag.ImagePath : b.ImagePath;
-                        if (!string.IsNullOrWhiteSpace(parsedDiag.SourceMasksPath))
+                        if (!string.IsNullOrWhiteSpace(parsedDiag.MasksPath))
                         {
-                            if (!PathConfinement.TryResolveInside(fullWs, parsedDiag.SourceMasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
+                            if (!PathConfinement.TryResolveInside(fullWs, parsedDiag.MasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
-                                    $"Referenced masks sidecar '{parsedDiag.SourceMasksPath}' was not found.",
+                                    $"Referenced masks sidecar '{parsedDiag.MasksPath}' was not found.",
                                     "Extract or copy the .meta.json file into ./assets/."));
                                 continue;
                             }
                             var rawSidecar = await File.ReadAllTextAsync(sidecarFull, cancellationToken);
-                            var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar);
+                            var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
                             if (!boxesRes.IsSuccess)
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
@@ -103,17 +103,17 @@ internal static class DraftSpecMaterializer
                                 .Where(h => h is not null)
                                 .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
                                 .ToList();
-                            var resolved = Phase3PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+                            var resolved = PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
                             if (!resolved.IsSuccess)
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, resolved.Error!.Code, resolved.Error!.Description, resolved.Error!.Hint));
                                 continue;
                             }
-                            payloadJson = Phase1PayloadCodec.Serialize(parsedDiag with { ImagePath = imgPath ?? string.Empty, Hotspots = resolved.Value, SourceMasksPath = null });
+                            payloadJson = PayloadCodec.Serialize(parsedDiag with { ImagePath = imgPath ?? string.Empty, Hotspots = resolved.Value, MasksPath = null });
                         }
                     }
 
-                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.DiagramExplore, null, imgPath, b.Ref, b.Caption, b.Alt, calloutTitle: b.Title, payloadJson: payloadJson));
+                    articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.DiagramExplore, null, imgPath, b.Ref, b.Caption, b.Alt, title: b.Title, payloadJson: payloadJson));
                 }
             }
         }
@@ -150,42 +150,42 @@ internal static class DraftSpecMaterializer
                 {
                     string payloadJson = q.PayloadJson ?? "{}";
                     if (qType == QuestionType.RelabelImage &&
-                        Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var parsedRel) &&
+                        PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var parsedRel) &&
                         parsedRel is not null &&
-                        !string.IsNullOrWhiteSpace(parsedRel.SourceMasksPath))
+                        !string.IsNullOrWhiteSpace(parsedRel.MasksPath))
                     {
-                        if (!PathConfinement.TryResolveInside(fullWs, parsedRel.SourceMasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
+                        if (!PathConfinement.TryResolveInside(fullWs, parsedRel.MasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
                         {
                             issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
-                                $"Referenced masks sidecar '{parsedRel.SourceMasksPath}' was not found.",
+                                $"Referenced masks sidecar '{parsedRel.MasksPath}' was not found.",
                                 "Extract or copy the .meta.json file into ./assets/."));
                             continue;
                         }
                         var rawSidecar = await File.ReadAllTextAsync(sidecarFull, cancellationToken);
-                        var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar, parsedRel.IncludeLabels);
+                        var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, parsedRel.Include);
                         if (!boxesRes.IsSuccess)
                         {
                             issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
                             continue;
                         }
-                        if (parsedRel.IncludeLabels is { Count: > 0 } && boxesRes.Value.Count == 0)
+                        if (parsedRel.Include is { Count: > 0 } && boxesRes.Value.Count == 0)
                         {
                             issues.Add(new SpecMaterializationIssue(componentId, specId, "Relabel.IncludeMatchedNoBoxes",
-                                $"Relabel 'include' filter matched 0 boxes in sidecar '{parsedRel.SourceMasksPath}'."));
+                                $"Relabel 'include' filter matched 0 boxes in sidecar '{parsedRel.MasksPath}'."));
                             continue;
                         }
                         var imgPath = !string.IsNullOrWhiteSpace(parsedRel.ImagePath) ? parsedRel.ImagePath : (q.ImagePath ?? string.Empty);
-                        payloadJson = Phase1PayloadCodec.Serialize(parsedRel with
+                        payloadJson = PayloadCodec.Serialize(parsedRel with
                         {
                             ImagePath = imgPath,
                             Boxes = boxesRes.Value,
-                            SourceMasksPath = null,
-                            IncludeLabels = null
+                            MasksPath = null,
+                            Include = null
                         });
                     }
                     else if (qType == QuestionType.CaseGroup && q.SubQuestions is { Count: > 0 })
                     {
-                        if (Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var parsedCase) && parsedCase is not null)
+                        if (PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var parsedCase) && parsedCase is not null)
                         {
                             var subs = new List<CaseSubQuestion>(q.SubQuestions.Count);
                             for (int si = 0; si < q.SubQuestions.Count; si++)
@@ -221,7 +221,7 @@ internal static class DraftSpecMaterializer
                                     Flashcard: subFc,
                                     PayloadJson: sq.PayloadJson));
                             }
-                            payloadJson = Phase1PayloadCodec.Serialize(parsedCase with { Questions = subs });
+                            payloadJson = PayloadCodec.Serialize(parsedCase with { Questions = subs });
                         }
                     }
 

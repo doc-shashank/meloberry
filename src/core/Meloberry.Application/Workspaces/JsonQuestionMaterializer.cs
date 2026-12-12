@@ -143,74 +143,49 @@ internal static class JsonQuestionMaterializer
             string? canonicalPayload = null;
             if (qType == QuestionType.FillBlank)
             {
-                FillBlankPayload payload;
-                if (Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(spec.PayloadJson, out var parsed) && parsed is not null)
-                {
-                    var slotsRes = Phase1PayloadRules.ParseFillBlankTemplate(parsed.Template);
-                    var placeholder = string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim();
-                    payload = parsed with { Blanks = slotsRes.IsSuccess ? slotsRes.Value : [], Placeholder = placeholder };
-                }
-                else
-                {
-                    var template = spec.Text ?? string.Empty;
-                    var slotsRes = Phase1PayloadRules.ParseFillBlankTemplate(template);
-                    payload = new FillBlankPayload(template, slotsRes.IsSuccess ? slotsRes.Value : [], Fuzzy: true, CaseSensitive: false, Explanation: spec.Explanation, Placeholder: null);
-                }
-                canonicalPayload = Phase1PayloadCodec.Serialize(payload);
+                if (!PayloadCodec.TryDeserialize<FillBlankPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                    return new Error("Json.InvalidQuestion", "Fill-in-the-blank question requires valid 'text' payload data.", ErrorType.Validation);
+                var slotsRes = PayloadRules.ParseFillBlankTemplate(parsed.Text);
+                var placeholder = string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim();
+                var payload = parsed with { Blanks = slotsRes.IsSuccess ? slotsRes.Value : [], Placeholder = placeholder };
+                canonicalPayload = PayloadCodec.Serialize(payload);
             }
             else if (qType == QuestionType.AssertionReason)
             {
-                if (!Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                if (!PayloadCodec.TryDeserialize<AssertionReasonPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                     return new Error("Json.InvalidQuestion", "Assertion-Reason question requires 'assertion', 'reason', and 'answer'.", ErrorType.Validation);
-                var normalizedAnswer = Phase1PayloadRules.NormalizeAssertionReasonAnswer(parsed.Answer);
-                var resolvedScheme = Phase1PayloadRules.ResolveAssertionReasonScheme(parsed.Scheme, normalizedAnswer);
-                canonicalPayload = Phase1PayloadCodec.Serialize(parsed with { Answer = normalizedAnswer, Scheme = resolvedScheme });
+                var normalizedAnswer = PayloadRules.NormalizeAssertionReasonAnswer(parsed.Answer);
+                var resolvedScheme = PayloadRules.ResolveAssertionReasonScheme(parsed.Scheme, normalizedAnswer);
+                canonicalPayload = PayloadCodec.Serialize(parsed with { Answer = normalizedAnswer, Scheme = resolvedScheme });
             }
             else if (qType == QuestionType.SpotError)
             {
-                SpotErrorPayload payload;
-                if (Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(spec.PayloadJson, out var parsed) && parsed is not null)
+                if (!PayloadCodec.TryDeserialize<SpotErrorPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                    return new Error("Json.InvalidQuestion", "Spot-the-error question requires valid 'text' payload data.", ErrorType.Validation);
+                var segsRes = PayloadRules.ParseSpotErrorTemplate(parsed.Text);
+                string? storedImg = null;
+                if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
                 {
-                    var segsRes = Phase1PayloadRules.ParseSpotErrorTemplate(parsed.Template);
-                    var rawImg = !string.IsNullOrWhiteSpace(parsed.ImagePath) ? parsed.ImagePath : spec.ImagePath;
-                    string? storedImg = null;
-                    if (!string.IsNullOrWhiteSpace(rawImg))
-                    {
-                        var imgCopy = await CopyConfinedImageAsync(
-                            rawImg, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
-                        if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                        storedImg = imgCopy.Value;
-                    }
-                    payload = parsed with { Segments = segsRes.IsSuccess ? segsRes.Value : [], ImagePath = storedImg };
+                    var imgCopy = await CopyConfinedImageAsync(
+                        parsed.ImagePath, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
+                    if (!imgCopy.IsSuccess) return imgCopy.Error!;
+                    storedImg = imgCopy.Value;
                 }
-                else
-                {
-                    var template = spec.Text ?? string.Empty;
-                    var segsRes = Phase1PayloadRules.ParseSpotErrorTemplate(template);
-                    string? storedImg = null;
-                    if (!string.IsNullOrWhiteSpace(spec.ImagePath))
-                    {
-                        var imgCopy = await CopyConfinedImageAsync(
-                            spec.ImagePath, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
-                        if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                        storedImg = imgCopy.Value;
-                    }
-                    payload = new SpotErrorPayload(template, segsRes.IsSuccess ? segsRes.Value : [], RequireFix: false, AllowNoError: false, NoError: false, Explanation: spec.Explanation, ImagePath: storedImg);
-                }
-                canonicalPayload = Phase1PayloadCodec.Serialize(payload);
+                var payload = parsed with { Segments = segsRes.IsSuccess ? segsRes.Value : [], ImagePath = storedImg };
+                canonicalPayload = PayloadCodec.Serialize(payload);
             }
             else if (qType == QuestionType.Differentiation)
             {
-                if (!Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                if (!PayloadCodec.TryDeserialize<DifferentiationPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                     return new Error("Json.InvalidQuestion", "Differentiation question requires 'mode', 'headers', and 'rows'.", ErrorType.Validation);
 
-                var mode = Phase2PayloadRules.NormalizeDiffMode(parsed.Mode);
+                var mode = PayloadRules.NormalizeDiffMode(parsed.Mode);
                 var headers = parsed.Headers ?? [];
                 var rows = parsed.Rows ?? [];
                 var alignments = parsed.Alignments is { Count: > 0 }
                     ? parsed.Alignments
                     : Enumerable.Repeat("left", headers.Count).ToList();
-                var specialRes = Phase2PayloadRules.ParseDifferentiationTable(mode, headers, rows);
+                var specialRes = PayloadRules.ParseDifferentiationTable(mode, headers, rows);
                 var normalized = new DifferentiationPayload(
                     mode,
                     string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
@@ -224,11 +199,11 @@ internal static class JsonQuestionMaterializer
                     specialRes.IsSuccess ? specialRes.Value : [],
                     string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
                     string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim());
-                canonicalPayload = Phase1PayloadCodec.Serialize(normalized);
+                canonicalPayload = PayloadCodec.Serialize(normalized);
             }
             else if (qType == QuestionType.Mechanism)
             {
-                if (!Phase1PayloadCodec.TryDeserialize<MechanismPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                if (!PayloadCodec.TryDeserialize<MechanismPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                     return new Error("Json.InvalidQuestion", "Mechanism question requires a 'steps' array.", ErrorType.Validation);
 
                 var rawSteps = parsed.Steps ?? [];
@@ -248,17 +223,17 @@ internal static class JsonQuestionMaterializer
                     string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                     normalizedSteps,
                     string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim());
-                canonicalPayload = Phase1PayloadCodec.Serialize(normalized);
+                canonicalPayload = PayloadCodec.Serialize(normalized);
             }
             else if (qType == QuestionType.RelabelImage)
             {
-                if (!Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(spec.PayloadJson, out var parsed) || parsed is null)
                     return new Error("Json.InvalidQuestion", "Relabel question requires 'imagePath' and either 'masksPath' or 'boxes'.", ErrorType.Validation);
 
-                var rawImagePath = !string.IsNullOrWhiteSpace(parsed.ImagePath) ? parsed.ImagePath : (spec.ImagePath ?? string.Empty);
+                var rawImagePath = parsed.ImagePath ?? string.Empty;
                 var rawBoxes = parsed.Boxes ?? [];
 
-                if (!string.IsNullOrWhiteSpace(parsed.SourceMasksPath) && rawBoxes.Count > 0)
+                if (!string.IsNullOrWhiteSpace(parsed.MasksPath) && rawBoxes.Count > 0)
                     return new Error("Json.InvalidQuestion", "Specify either 'masksPath' sidecar or inline 'boxes', not both.", ErrorType.Validation);
 
                 string storedImagePath = string.Empty;
@@ -271,17 +246,17 @@ internal static class JsonQuestionMaterializer
                 }
 
                 IReadOnlyList<RelabelBox> resolvedBoxes;
-                if (!string.IsNullOrWhiteSpace(parsed.SourceMasksPath))
+                if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
                 {
-                    var sidecarRes = ResolveConfinedSidecarFile(parsed.SourceMasksPath, jsonBaseDirectory, specRootDirectory, workspaceCwdDirectory);
+                    var sidecarRes = ResolveConfinedSidecarFile(parsed.MasksPath, jsonBaseDirectory, specRootDirectory, workspaceCwdDirectory);
                     if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
 
                     var rawSidecar = await File.ReadAllTextAsync(sidecarRes.Value, cancellationToken);
-                    var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar, parsed.IncludeLabels);
+                    var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, parsed.Include);
                     if (!boxesRes.IsSuccess) return boxesRes.Error!;
 
-                    if (parsed.IncludeLabels is { Count: > 0 } && boxesRes.Value.Count == 0)
-                        return new Error("Relabel.IncludeMatchedNoBoxes", $"Relabel 'include' filter matched 0 boxes in sidecar '{parsed.SourceMasksPath}'.", ErrorType.Validation);
+                    if (parsed.Include is { Count: > 0 } && boxesRes.Value.Count == 0)
+                        return new Error("Relabel.IncludeMatchedNoBoxes", $"Relabel 'include' filter matched 0 boxes in sidecar '{parsed.MasksPath}'.", ErrorType.Validation);
 
                     resolvedBoxes = boxesRes.Value;
                 }
@@ -302,8 +277,8 @@ internal static class JsonQuestionMaterializer
                     resolvedBoxes = normalizedBoxes;
                 }
 
-                var mode = string.IsNullOrWhiteSpace(parsed.Mode) ? "bank" : Phase2PayloadRules.NormalizeRelabelMode(parsed.Mode);
-                var style = string.IsNullOrWhiteSpace(parsed.Style) ? "solid" : Phase2PayloadRules.NormalizeRelabelStyle(parsed.Style);
+                var mode = string.IsNullOrWhiteSpace(parsed.Mode) ? "bank" : PayloadRules.NormalizeRelabelMode(parsed.Mode);
+                var style = string.IsNullOrWhiteSpace(parsed.Style) ? "solid" : PayloadRules.NormalizeRelabelStyle(parsed.Style);
                 var distractors = (parsed.Distractors ?? [])
                     .Where(d => !string.IsNullOrWhiteSpace(d))
                     .Select(d => d.Trim())
@@ -319,13 +294,13 @@ internal static class JsonQuestionMaterializer
                     parsed.Fuzzy,
                     parsed.CaseSensitive,
                     string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
-                    SourceMasksPath: null,
-                    IncludeLabels: null);
-                canonicalPayload = Phase1PayloadCodec.Serialize(normalized);
+                    MasksPath: null,
+                    Include: null);
+                canonicalPayload = PayloadCodec.Serialize(normalized);
             }
             else if (qType == QuestionType.Classify)
             {
-                if (!Phase1PayloadCodec.TryDeserialize<ClassifyPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                if (!PayloadCodec.TryDeserialize<ClassifyPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                     return new Error("Json.InvalidQuestion", "Classify question requires valid 'buckets' and 'items' payload data.", ErrorType.Validation);
 
                 var buckets = (parsed.Buckets ?? [])
@@ -336,7 +311,7 @@ internal static class JsonQuestionMaterializer
                     .Where(it => it is not null)
                     .Select((it, idx) => new ClassifyItem(idx, it.BucketId, it.Text?.Trim() ?? string.Empty))
                     .ToList();
-                canonicalPayload = Phase1PayloadCodec.Serialize(new ClassifyPayload(
+                canonicalPayload = PayloadCodec.Serialize(new ClassifyPayload(
                     string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                     buckets,
                     items,
@@ -344,7 +319,7 @@ internal static class JsonQuestionMaterializer
             }
             else if (qType == QuestionType.Match)
             {
-                if (!Phase1PayloadCodec.TryDeserialize<MatchPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                if (!PayloadCodec.TryDeserialize<MatchPayload>(spec.PayloadJson, out var parsed) || parsed is null)
                     return new Error("Json.InvalidQuestion", "Match question requires valid 'pairs' payload data.", ErrorType.Validation);
 
                 var pairs = (parsed.Pairs ?? [])
@@ -355,7 +330,7 @@ internal static class JsonQuestionMaterializer
                     .Where(d => !string.IsNullOrWhiteSpace(d))
                     .Select(d => d.Trim())
                     .ToList();
-                canonicalPayload = Phase1PayloadCodec.Serialize(new MatchPayload(
+                canonicalPayload = PayloadCodec.Serialize(new MatchPayload(
                     string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                     pairs,
                     distractors,
@@ -364,48 +339,48 @@ internal static class JsonQuestionMaterializer
             else if (qType == QuestionType.Numeric)
             {
                 NumericPayload parsed;
-                if (!Phase1PayloadCodec.TryDeserialize<NumericPayload>(spec.PayloadJson, out var np) || np is null)
+                if (!PayloadCodec.TryDeserialize<NumericPayload>(spec.PayloadJson, out var np) || np is null)
                     return new Error("Json.InvalidQuestion", "Numeric question requires valid 'answer' and prompt payload data.", ErrorType.Validation);
                 parsed = np;
 
-                if (!Phase3PayloadRules.IsValidToleranceMode(parsed.ToleranceMode))
+                if (!PayloadRules.IsValidToleranceMode(parsed.ToleranceMode))
                     return new Error("Json.InvalidQuestion", $"Invalid numeric toleranceMode '{parsed.ToleranceMode}'. Use 'absolute' or 'percent'.", ErrorType.Validation);
 
                 string? storedImg = null;
-                var rawImg = !string.IsNullOrWhiteSpace(parsed.ImagePath) ? parsed.ImagePath : spec.ImagePath;
-                if (!string.IsNullOrWhiteSpace(rawImg))
+                if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
                 {
                     var imgCopy = await CopyConfinedImageAsync(
-                        rawImg, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
+                        parsed.ImagePath, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
                     if (!imgCopy.IsSuccess) return imgCopy.Error!;
                     storedImg = imgCopy.Value;
                 }
 
-                var prompt = !string.IsNullOrWhiteSpace(parsed.Prompt) ? parsed.Prompt.Trim() : (spec.Text ?? string.Empty).Trim();
-                canonicalPayload = Phase1PayloadCodec.Serialize(new NumericPayload(
+                var prompt = (parsed.Prompt ?? string.Empty).Trim();
+                canonicalPayload = PayloadCodec.Serialize(new NumericPayload(
                     prompt,
                     parsed.Answer,
                     parsed.Tolerance,
-                    Phase3PayloadRules.NormalizeToleranceMode(parsed.ToleranceMode),
+                    PayloadRules.NormalizeToleranceMode(parsed.ToleranceMode),
                     string.IsNullOrWhiteSpace(parsed.Unit) ? null : parsed.Unit.Trim(),
                     string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
-                    string.IsNullOrWhiteSpace(parsed.Explanation ?? spec.Explanation) ? null : (parsed.Explanation ?? spec.Explanation)!.Trim(),
+                    string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
                     storedImg));
             }
             else if (qType == QuestionType.CaseGroup)
             {
-                Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(spec.PayloadJson, out var parsed);
-                var title = parsed?.Title;
-                var stem = !string.IsNullOrWhiteSpace(parsed?.Stem) ? parsed!.Stem.Trim() : (spec.Text ?? string.Empty).Trim();
-                var caption = string.IsNullOrWhiteSpace(parsed?.Caption) ? null : parsed!.Caption.Trim();
-                var explanation = string.IsNullOrWhiteSpace(parsed?.Explanation ?? spec.Explanation) ? null : (parsed?.Explanation ?? spec.Explanation)!.Trim();
+                if (!PayloadCodec.TryDeserialize<CaseGroupPayload>(spec.PayloadJson, out var parsed) || parsed is null)
+                    return new Error("Json.InvalidQuestion", "Case question requires valid stem payload data.", ErrorType.Validation);
+
+                var title = parsed.Title;
+                var stem = (parsed.Stem ?? string.Empty).Trim();
+                var caption = string.IsNullOrWhiteSpace(parsed.Caption) ? null : parsed.Caption.Trim();
+                var explanation = string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim();
 
                 string? storedStemImg = null;
-                var rawStemImg = !string.IsNullOrWhiteSpace(parsed?.ImagePath) ? parsed!.ImagePath : spec.ImagePath;
-                if (!string.IsNullOrWhiteSpace(rawStemImg))
+                if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
                 {
                     var imgCopy = await CopyConfinedImageAsync(
-                        rawStemImg, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
+                        parsed.ImagePath, jsonBaseDirectory, storageDirectory, contentInspector, cancellationToken, specRootDirectory, workspaceCwdDirectory);
                     if (!imgCopy.IsSuccess) return imgCopy.Error!;
                     storedStemImg = imgCopy.Value;
                 }
@@ -426,20 +401,8 @@ internal static class JsonQuestionMaterializer
                     if (!subMatRes.IsSuccess) return subMatRes.Error!;
                     subQuestions = subMatRes.Value;
                 }
-                else if (parsed?.Questions is { Count: > 0 })
-                {
-                    for (int sIdx = 0; sIdx < parsed.Questions.Count; sIdx++)
-                    {
-                        var sub = parsed.Questions[sIdx];
-                        if (sub is null)
-                            return new Error("Json.InvalidQuestion", $"Case sub-question at index {sIdx} cannot be null.", ErrorType.Validation);
-                        if (string.Equals(sub.Type?.Trim(), "case", StringComparison.OrdinalIgnoreCase))
-                            return new Error("Case.NestedCaseNotAllowed", "Nested 'case' sub-questions inside ':::case' are not allowed.", ErrorType.Validation);
-                        subQuestions.Add(sub with { Index = sIdx });
-                    }
-                }
 
-                canonicalPayload = Phase1PayloadCodec.Serialize(new CaseGroupPayload(
+                canonicalPayload = PayloadCodec.Serialize(new CaseGroupPayload(
                     string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
                     stem,
                     storedStemImg,

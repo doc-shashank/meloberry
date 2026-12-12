@@ -35,14 +35,7 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
                 if (!readRes.IsSuccess || readRes.Value.Scope != PresetFileScope.Workflow || readRes.Value.WorkflowPreset is null)
                     continue;
 
-                var wf = readRes.Value.WorkflowPreset with
-                {
-                    Name = string.IsNullOrWhiteSpace(readRes.Value.WorkflowPreset.Name) ? readRes.Value.Name : readRes.Value.WorkflowPreset.Name,
-                    Description = string.IsNullOrWhiteSpace(readRes.Value.WorkflowPreset.Description)
-                        ? (readRes.Value.Description ?? string.Empty)
-                        : readRes.Value.WorkflowPreset.Description,
-                    IsBuiltIn = false
-                };
+                var wf = readRes.Value.WorkflowPreset with { IsBuiltIn = false };
 
                 if (!string.IsNullOrWhiteSpace(wf.Id) && seenIds.Add(wf.Id))
                     results.Add(wf);
@@ -101,7 +94,7 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
             }
 
             var fileModel = new MbyPresetFile(
-                FormatVersion: 1,
+                FormatVersion: 0,
                 Scope: PresetFileScope.Workflow,
                 Name: cleanPreset.Name,
                 Description: string.IsNullOrWhiteSpace(cleanPreset.Description) ? null : cleanPreset.Description,
@@ -174,17 +167,23 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
             if (parsed is null)
                 return PresetErrors.InvalidFile("Could not parse '.mbypreset' payload.");
 
-            if (parsed.FormatVersion != 1)
-                return PresetErrors.InvalidFile($"Unsupported formatVersion '{parsed.FormatVersion}'. Expected 1.");
+            if (parsed.FormatVersion != 0)
+                return PresetErrors.InvalidFile($"Unsupported formatVersion '{parsed.FormatVersion}'. Expected 0.");
 
-            if (string.IsNullOrWhiteSpace(parsed.Name))
-                return PresetErrors.InvalidFile("Missing required 'name' field.");
-
-            if (parsed.Scope == PresetFileScope.Workflow && parsed.WorkflowPreset is null)
-                return PresetErrors.InvalidFile("Workflow preset file is missing 'workflowPreset'.");
-
-            if (parsed.Scope == PresetFileScope.Component && parsed.ComponentPreset is null)
-                return PresetErrors.InvalidFile("Component preset file is missing 'componentPreset'.");
+            if (parsed.Scope == PresetFileScope.Workflow)
+            {
+                if (parsed.WorkflowPreset is null)
+                    return PresetErrors.InvalidFile("Workflow preset file is missing 'workflowPreset'.");
+                if (string.IsNullOrWhiteSpace(parsed.WorkflowPreset.Name))
+                    return PresetErrors.InvalidFile("Workflow preset is missing required 'workflowPreset.name'.");
+            }
+            else if (parsed.Scope == PresetFileScope.Component)
+            {
+                if (string.IsNullOrWhiteSpace(parsed.Name))
+                    return PresetErrors.InvalidFile("Component preset file is missing required 'name'.");
+                if (parsed.ComponentPreset is null)
+                    return PresetErrors.InvalidFile("Component preset file is missing 'componentPreset'.");
+            }
 
             return parsed;
         }

@@ -205,11 +205,7 @@ public sealed class SyncDraftFromSourceHandler(
     }
 
     private static bool IsQuizKind(string? kind) =>
-        kind is not null &&
-        (string.Equals(kind, "quiz", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(kind, "mcq", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(kind, "flashcard", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(kind, "mixed", StringComparison.OrdinalIgnoreCase));
+        string.Equals(kind, "quiz", StringComparison.OrdinalIgnoreCase);
 
     private static WorkspaceDraft ProjectSpecToDraft(DeclarativeApplySpec spec, string fullWs)
     {
@@ -219,7 +215,7 @@ public sealed class SyncDraftFromSourceHandler(
         var components = new List<BlueprintComponent>();
         if (isQuiz)
         {
-            components.Add(ProjectQuizComponent("q1", spec.Title ?? spec.Name ?? "Quiz", spec.Questions));
+            components.Add(ProjectQuizComponent("q1", spec.Title ?? "Quiz", spec.Questions));
         }
         else if (spec.Components is { Count: > 0 })
         {
@@ -240,11 +236,11 @@ public sealed class SyncDraftFromSourceHandler(
         }
         else if (spec.Blocks is { Count: > 0 } || spec.Links is { Count: > 0 })
         {
-            components.Add(ProjectArticleComponent("a1", spec.Title ?? spec.Name ?? "Article 1", spec.Blocks, spec.Links));
+            components.Add(ProjectArticleComponent("a1", spec.Title ?? "Article 1", spec.Blocks, spec.Links));
         }
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Title: spec.Title ?? spec.Name ?? "Study Module",
+            Title: spec.Title ?? "Study Module",
             Description: spec.Description,
             WorkingDirectory: fullWs,
             Components: components);
@@ -293,7 +289,7 @@ public sealed class SyncDraftFromSourceHandler(
                     caption: b.Caption,
                     alt: b.Alt,
                     calloutTone: calloutTone,
-                    calloutTitle: b.Title,
+                    title: b.Title,
                     payloadJson: b.PayloadJson);
 
                 if (blockKind == ArticleBlockKind.Image)
@@ -354,7 +350,6 @@ public sealed class SyncDraftFromSourceHandler(
             Id: id,
             Kind: BlueprintComponentKind.Article,
             Title: title,
-            Selections: [],
             OrderedItems: items);
     }
 
@@ -393,7 +388,6 @@ public sealed class SyncDraftFromSourceHandler(
             Id: id,
             Kind: BlueprintComponentKind.Quiz,
             Title: title,
-            Selections: [],
             OrderedItems: items);
     }
 
@@ -459,7 +453,7 @@ public sealed class SyncDraftFromSourceHandler(
         var payloadJson = q.PayloadJson ?? "{}";
         if (qType == QuestionType.CaseGroup &&
             q.SubQuestions is { Count: > 0 } &&
-            Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var casePayload) &&
+            PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var casePayload) &&
             casePayload is not null)
         {
             var subList = new List<CaseSubQuestion>(q.SubQuestions.Count);
@@ -498,7 +492,7 @@ public sealed class SyncDraftFromSourceHandler(
                 }
             }
 
-            payloadJson = Phase1PayloadCodec.Serialize(casePayload with { Questions = subList });
+            payloadJson = PayloadCodec.Serialize(casePayload with { Questions = subList });
         }
 
         return PayloadQuestion.Rehydrate(

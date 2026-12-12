@@ -25,18 +25,15 @@ internal sealed class MarkdownDirectiveParserRegistry
         CaseDirectiveParser.Instance
     ]);
 
-    private readonly Dictionary<string, IMarkdownDirectiveParser> _byAlias;
+    private readonly Dictionary<string, IMarkdownDirectiveParser> _byName;
 
     public MarkdownDirectiveParserRegistry(IEnumerable<IMarkdownDirectiveParser> parsers)
     {
         var list = parsers.ToList();
         All = list;
-        _byAlias = new Dictionary<string, IMarkdownDirectiveParser>(StringComparer.OrdinalIgnoreCase);
+        _byName = new Dictionary<string, IMarkdownDirectiveParser>(StringComparer.OrdinalIgnoreCase);
         foreach (var parser in list)
-        {
-            foreach (var alias in parser.Aliases)
-                _byAlias[alias] = parser;
-        }
+            _byName[parser.CanonicalName] = parser;
     }
 
     public IReadOnlyList<IMarkdownDirectiveParser> All { get; }
@@ -48,6 +45,6 @@ internal sealed class MarkdownDirectiveParserRegistry
             parser = null!;
             return false;
         }
-        return _byAlias.TryGetValue(directiveName.Trim(), out parser!);
+        return _byName.TryGetValue(directiveName.Trim(), out parser!);
     }
 }

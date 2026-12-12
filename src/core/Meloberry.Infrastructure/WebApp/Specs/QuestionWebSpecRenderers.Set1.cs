@@ -92,10 +92,10 @@ internal sealed class FillBlankWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb) || fb is null)
+        if (!PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb) || fb is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
-        var promptHtml = RenderFillBlankPromptHtml(fb.Template, ctx);
+        var promptHtml = RenderFillBlankPromptHtml(fb.Text, ctx);
         var blanks = (fb.Blanks ?? []).Select(b =>
         {
             var answers = (b.Answers ?? []).ToList();
@@ -110,7 +110,7 @@ internal sealed class FillBlankWebSpecRenderer : IWebSpecRenderer
     private static string RenderFillBlankPromptHtml(string template, WebSpecRenderContext ctx)
     {
         if (string.IsNullOrWhiteSpace(template)) return string.Empty;
-        var spansRes = Phase1PayloadRules.FindFillBlankSpans(template);
+        var spansRes = PayloadRules.FindFillBlankSpans(template);
         if (!spansRes.IsSuccess || spansRes.Value.Count == 0)
             return ctx.RenderSafeMarkdownHtml(template);
 
@@ -150,7 +150,7 @@ internal sealed class AssertionReasonWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) || ar is null)
+        if (!PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) || ar is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var expHtml = !string.IsNullOrWhiteSpace(ar.Explanation) ? ctx.RenderSafeMarkdownHtml(ar.Explanation) : null;
@@ -182,7 +182,7 @@ internal sealed class SpotErrorWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se) || se is null)
+        if (!PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se) || se is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var segs = (se.Segments ?? []).Select(s =>
@@ -228,7 +228,7 @@ internal sealed class ClassifyWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<ClassifyPayload>(question.PayloadJson, out var cl) || cl is null)
+        if (!PayloadCodec.TryDeserialize<ClassifyPayload>(question.PayloadJson, out var cl) || cl is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var buckets = (cl.Buckets ?? [])
@@ -273,7 +273,7 @@ internal sealed class MatchWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<MatchPayload>(question.PayloadJson, out var mt) || mt is null)
+        if (!PayloadCodec.TryDeserialize<MatchPayload>(question.PayloadJson, out var mt) || mt is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var pairs = (mt.Pairs ?? [])
@@ -322,7 +322,7 @@ internal sealed class NumericWebSpecRenderer : IWebSpecRenderer
         Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides,
         Dictionary<string, string>? mergedLayout, IReadOnlyDictionary<string, string> fullLayout, WebSpecRenderContext ctx)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<NumericPayload>(question.PayloadJson, out var nm) || nm is null)
+        if (!PayloadCodec.TryDeserialize<NumericPayload>(question.PayloadJson, out var nm) || nm is null)
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var expHtml = !string.IsNullOrWhiteSpace(nm.Explanation) ? ctx.RenderSafeMarkdownHtml(nm.Explanation) : null;
@@ -331,7 +331,7 @@ internal sealed class NumericWebSpecRenderer : IWebSpecRenderer
                 ctx.RenderSafeMarkdownHtml(nm.Prompt),
                 nm.Answer,
                 nm.Tolerance,
-                Phase3PayloadRules.NormalizeToleranceMode(nm.ToleranceMode),
+                PayloadRules.NormalizeToleranceMode(nm.ToleranceMode),
                 nm.Unit,
                 nm.Placeholder,
                 ctx.EncodeAssetPath(nm.ImagePath),

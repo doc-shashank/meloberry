@@ -78,7 +78,7 @@ internal static partial class MarkdownDirectiveFrame
                     char ch = restTrimmed[idx];
                     if (quote != '\0')
                     {
-                        if (ch == quote && !Phase1PayloadRules.IsEscaped(restTrimmed, idx))
+                        if (ch == quote && !PayloadRules.IsEscaped(restTrimmed, idx))
                             quote = '\0';
                     }
                     else if (ch is '"' or '\'')
@@ -367,23 +367,10 @@ internal static partial class MarkdownDirectiveFrame
         return (string.Join('\n', linesOut).Trim(), imagePath, caption);
     }
 
-    public static Result<string?> ResolveExplanation(
-        Dictionary<string, string> attrs,
-        ParsedDirectiveBody body,
-        int openLine,
-        string sourceLabel)
+    public static Result<string?> ResolveExplanation(ParsedDirectiveBody body)
     {
-        bool hasAttr = attrs.TryGetValue("explanation", out var rawAttr) && !string.IsNullOrWhiteSpace(rawAttr);
         bool hasSection = body.SubSections.TryGetValue("explanation", out var rawSec) && !string.IsNullOrWhiteSpace(rawSec);
-        if (hasAttr && hasSection)
-        {
-            return new Error(
-                "Markdown.DuplicateSubSection",
-                $"Directive at line {openLine} of '{sourceLabel}' specifies both explanation=\"...\" attribute and ':::explanation' sub-section. Use only one.",
-                ErrorType.Validation,
-                Path: $"markdown:{openLine}");
-        }
-        return hasSection ? rawSec!.Trim() : (hasAttr ? rawAttr!.Trim() : (string?)null);
+        return hasSection ? rawSec!.Trim() : (string?)null;
     }
 
     public static Result<Dictionary<string, string>?> TryResolveLayoutOverrides(
@@ -525,7 +512,7 @@ internal static partial class MarkdownDirectiveFrame
         int closeBracket = -1;
         for (int i = 2; i < trimmedLine.Length; i++)
         {
-            if (trimmedLine[i] == ']' && !Phase1PayloadRules.IsEscaped(trimmedLine, i))
+            if (trimmedLine[i] == ']' && !PayloadRules.IsEscaped(trimmedLine, i))
             {
                 closeBracket = i;
                 break;
@@ -543,13 +530,13 @@ internal static partial class MarkdownDirectiveFrame
             char ch = trimmedLine[i];
             if (inAngle)
             {
-                if (ch == '>' && !Phase1PayloadRules.IsEscaped(trimmedLine, i))
+                if (ch == '>' && !PayloadRules.IsEscaped(trimmedLine, i))
                     inAngle = false;
                 continue;
             }
             if (activeQuote != '\0')
             {
-                if (ch == activeQuote && !Phase1PayloadRules.IsEscaped(trimmedLine, i))
+                if (ch == activeQuote && !PayloadRules.IsEscaped(trimmedLine, i))
                     activeQuote = '\0';
                 continue;
             }
@@ -563,12 +550,12 @@ internal static partial class MarkdownDirectiveFrame
                 activeQuote = ch;
                 continue;
             }
-            if (ch == '(' && !Phase1PayloadRules.IsEscaped(trimmedLine, i))
+            if (ch == '(' && !PayloadRules.IsEscaped(trimmedLine, i))
             {
                 parenDepth++;
                 continue;
             }
-            if (ch == ')' && !Phase1PayloadRules.IsEscaped(trimmedLine, i))
+            if (ch == ')' && !PayloadRules.IsEscaped(trimmedLine, i))
             {
                 parenDepth--;
                 if (parenDepth == 0)
@@ -602,13 +589,13 @@ internal static partial class MarkdownDirectiveFrame
                     return false;
             }
         }
-        else if ((inner.EndsWith('"') || inner.EndsWith('\'')) && !Phase1PayloadRules.IsEscaped(inner, inner.Length - 1))
+        else if ((inner.EndsWith('"') || inner.EndsWith('\'')) && !PayloadRules.IsEscaped(inner, inner.Length - 1))
         {
             char quote = inner[^1];
             int openQuote = -1;
             for (int idx = 1; idx < inner.Length - 1; idx++)
             {
-                if (inner[idx] == quote && char.IsWhiteSpace(inner[idx - 1]) && !Phase1PayloadRules.IsEscaped(inner, idx))
+                if (inner[idx] == quote && char.IsWhiteSpace(inner[idx - 1]) && !PayloadRules.IsEscaped(inner, idx))
                 {
                     openQuote = idx;
                     break;
@@ -652,7 +639,7 @@ internal static partial class MarkdownDirectiveFrame
         caption = null;
         if (raw.Length < 2) return false;
         char q = raw[0];
-        if ((q == '"' || q == '\'') && raw[^1] == q && !Phase1PayloadRules.IsEscaped(raw, raw.Length - 1))
+        if ((q == '"' || q == '\'') && raw[^1] == q && !PayloadRules.IsEscaped(raw, raw.Length - 1))
         {
             caption = UnescapeQuotedValue(raw[1..^1], q).Trim();
             return true;
@@ -672,7 +659,7 @@ internal static partial class MarkdownDirectiveFrame
             if (activeQuote != '\0')
             {
                 current.Append(c);
-                if (c == activeQuote && !Phase1PayloadRules.IsEscaped(input, i))
+                if (c == activeQuote && !PayloadRules.IsEscaped(input, i))
                     activeQuote = '\0';
             }
             else if (c == '"' || c == '\'')

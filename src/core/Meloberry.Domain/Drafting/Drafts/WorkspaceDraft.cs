@@ -131,9 +131,7 @@ public sealed class WorkspaceDraft
 
         foreach (var comp in active)
         {
-            var items = comp.OrderedItems is { Count: > 0 }
-                ? comp.OrderedItems
-                : SpecOrderExpander.Expand(comp);
+            var items = comp.OrderedItems ?? [];
 
             if (items.Count == 0)
             {
@@ -307,7 +305,7 @@ public sealed class WorkspaceDraft
             : $"Article {_components.Count(c => c.Kind == BlueprintComponentKind.Article) + 1}";
         var resolvedTitle = string.IsNullOrWhiteSpace(title) ? defaultTitle : title.Trim();
 
-        var comp = new BlueprintComponent(id, kind, resolvedTitle, [], []);
+        var comp = new BlueprintComponent(id, kind, resolvedTitle, []);
         _components.Add(comp);
 
         var kindLabel = kind == BlueprintComponentKind.Quiz ? "quiz" : "article";
@@ -395,6 +393,7 @@ public sealed class WorkspaceDraft
 
         var cleanSubtype = string.IsNullOrWhiteSpace(subtype) ? null : subtype.Trim();
         var cleanModes = modes?.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList();
+        var cleanNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
 
         string? firstAddedId = null;
         for (int i = 0; i < quantity; i++)
@@ -410,18 +409,11 @@ public sealed class WorkspaceDraft
                 normalizedTopic,
                 InstanceNumber: 1,
                 Subtype: effectiveSubtype,
-                Content: content));
+                Content: content,
+                Notes: cleanNotes));
         }
 
-        var notesMap = ExtractNotesByTopic(comp);
-        if (!string.IsNullOrWhiteSpace(notes))
-            notesMap[normalizedTopic] = notes.Trim();
-
-        var modesMap = ExtractModesByTopic(comp);
-        if (cleanModes is { Count: > 0 })
-            modesMap[normalizedTopic] = cleanModes;
-
-        _components[compIdx] = RebuildComponent(comp, items, notesMap, modesMap);
+        _components[compIdx] = RebuildComponent(comp, items);
 
         var summary = quantity == 1
             ? $"Added 1 '{normalizedTopic}' item to '{comp.Title}'."
@@ -453,33 +445,20 @@ public sealed class WorkspaceDraft
         {
             var cleanSub = string.IsNullOrWhiteSpace(subtype) ? null : subtype.Trim();
             target = target with { Subtype = cleanSub };
-            items[specIdx] = target;
         }
-
-        var notesMap = ExtractNotesByTopic(comp);
-        if (hasNotes)
-        {
-            if (string.IsNullOrWhiteSpace(notes))
-                notesMap.Remove(target.Topic);
-            else
-                notesMap[target.Topic] = notes.Trim();
-        }
-
-        var modesMap = ExtractModesByTopic(comp);
-        if (hasModes)
+        else if (hasModes)
         {
             var cleanModes = (modes ?? []).Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList();
-            if (cleanModes.Count == 0)
-                modesMap.Remove(target.Topic);
-            else
-                modesMap[target.Topic] = cleanModes;
-        }
-        else if (hasSubtype)
-        {
-            modesMap.Remove(target.Topic);
+            target = target with { Subtype = cleanModes.Count == 0 ? null : string.Join(" ", cleanModes) };
         }
 
-        _components[compIdx] = RebuildComponent(comp, items, notesMap, modesMap);
+        if (hasNotes)
+        {
+            target = target with { Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim() };
+        }
+
+        items[specIdx] = target;
+        _components[compIdx] = RebuildComponent(comp, items);
 
         return new DraftMutationOutcome(
             "update-spec",
@@ -502,7 +481,7 @@ public sealed class WorkspaceDraft
         var removed = items[specIdx];
         items.RemoveAt(specIdx);
 
-        _components[compIdx] = RebuildComponent(comp, items, ExtractNotesByTopic(comp), ExtractModesByTopic(comp));
+        _components[compIdx] = RebuildComponent(comp, items);
 
         return new DraftMutationOutcome(
             "rm-spec",
@@ -531,7 +510,7 @@ public sealed class WorkspaceDraft
             items.Insert(targetIndex, item);
         }
 
-        _components[compIdx] = RebuildComponent(comp, items, ExtractNotesByTopic(comp), ExtractModesByTopic(comp));
+        _components[compIdx] = RebuildComponent(comp, items);
 
         return new DraftMutationOutcome(
             "move-spec",
@@ -560,7 +539,7 @@ public sealed class WorkspaceDraft
         };
         items.Insert(specIdx + 1, clone);
 
-        _components[compIdx] = RebuildComponent(comp, items, ExtractNotesByTopic(comp), ExtractModesByTopic(comp));
+        _components[compIdx] = RebuildComponent(comp, items);
 
         return new DraftMutationOutcome(
             "clone-spec",
@@ -613,8 +592,8 @@ public sealed class WorkspaceDraft
         var movedCopy = moved with { Id = newId };
         dstItems.Insert(insertAt, movedCopy);
 
-        _components[srcIdx] = RebuildComponent(srcComp, srcItems, ExtractNotesByTopic(srcComp), ExtractModesByTopic(srcComp));
-        _components[dstIdx] = RebuildComponent(dstComp, dstItems, ExtractNotesByTopic(dstComp), ExtractModesByTopic(dstComp));
+        _components[srcIdx] = RebuildComponent(srcComp, srcItems);
+        _components[dstIdx] = RebuildComponent(dstComp, dstItems);
 
         return new DraftMutationOutcome(
             "move-spec-to",
@@ -639,7 +618,7 @@ public sealed class WorkspaceDraft
         var item = items[specIdx];
         items[specIdx] = item with { Content = content };
 
-        _components[compIdx] = RebuildComponent(comp, items, ExtractNotesByTopic(comp), ExtractModesByTopic(comp));
+        _components[compIdx] = RebuildComponent(comp, items);
 
         var actionText = content.Mode == BlueprintContentMode.None
             ? $"Cleared content for '{item.Topic}' item in '{comp.Title}'."
@@ -733,31 +712,7 @@ public sealed class WorkspaceDraft
     }
 
     private static List<BlueprintSpecInstance> GetMutableOrderedItems(BlueprintComponent comp) =>
-        comp.OrderedItems is { Count: > 0 }
-            ? comp.OrderedItems.ToList()
-            : SpecOrderExpander.Expand(comp).ToList();
-
-    private static Dictionary<string, string> ExtractNotesByTopic(BlueprintComponent comp)
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var sel in comp.Selections)
-        {
-            if (!string.IsNullOrWhiteSpace(sel.Topic) && !string.IsNullOrWhiteSpace(sel.Notes))
-                map[sel.Topic.Trim().ToLowerInvariant()] = sel.Notes.Trim();
-        }
-        return map;
-    }
-
-    private static Dictionary<string, IReadOnlyList<string>> ExtractModesByTopic(BlueprintComponent comp)
-    {
-        var map = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var sel in comp.Selections)
-        {
-            if (!string.IsNullOrWhiteSpace(sel.Topic) && sel.Modes is { Count: > 0 })
-                map[sel.Topic.Trim().ToLowerInvariant()] = sel.Modes.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList();
-        }
-        return map;
-    }
+        (comp.OrderedItems ?? []).ToList();
 
     private static BlueprintComponent NormalizeComponent(BlueprintComponent comp, int fallbackNumber = 1)
     {
@@ -768,25 +723,17 @@ public sealed class WorkspaceDraft
             ? (comp.Kind == BlueprintComponentKind.Quiz ? $"Quiz {fallbackNumber}" : $"Article {fallbackNumber}")
             : comp.Title.Trim();
 
-        var selections = comp.Selections ?? [];
-        var normalized = comp with { Id = id, Title = title, Selections = selections };
-        var items = normalized.OrderedItems is { Count: > 0 }
-            ? normalized.OrderedItems.ToList()
-            : SpecOrderExpander.Expand(normalized).ToList();
-
-        return RebuildComponent(normalized, items, ExtractNotesByTopic(normalized), ExtractModesByTopic(normalized));
+        var normalized = comp with { Id = id, Title = title };
+        var items = (normalized.OrderedItems ?? []).ToList();
+        return RebuildComponent(normalized, items);
     }
 
     private static BlueprintComponent RebuildComponent(
         BlueprintComponent comp,
-        List<BlueprintSpecInstance> items,
-        Dictionary<string, string> notesByTopic,
-        Dictionary<string, IReadOnlyList<string>> modesByTopic)
+        List<BlueprintSpecInstance> items)
     {
         var renumbered = new List<BlueprintSpecInstance>(items.Count);
         var perTopicCounters = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var topicOrder = new List<string>();
-        var subtypeCountsByTopic = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
         var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var inst in items)
@@ -794,7 +741,6 @@ public sealed class WorkspaceDraft
             var topic = inst.Topic.Trim().ToLowerInvariant();
             int nextNum = perTopicCounters.GetValueOrDefault(topic, 0) + 1;
             perTopicCounters[topic] = nextNum;
-            if (nextNum == 1) topicOrder.Add(topic);
 
             var cleanId = string.IsNullOrWhiteSpace(inst.Id) ? $"{topic}_{nextNum}" : inst.Id.Trim();
             if (!usedIds.Add(cleanId))
@@ -806,50 +752,19 @@ public sealed class WorkspaceDraft
             }
 
             var cleanSubtype = string.IsNullOrWhiteSpace(inst.Subtype) ? null : inst.Subtype.Trim();
-            if (cleanSubtype is not null)
-            {
-                if (!subtypeCountsByTopic.TryGetValue(topic, out var subMap))
-                {
-                    subMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                    subtypeCountsByTopic[topic] = subMap;
-                }
-                subMap[cleanSubtype] = subMap.GetValueOrDefault(cleanSubtype, 0) + 1;
-            }
+            var cleanNotes = string.IsNullOrWhiteSpace(inst.Notes) ? null : inst.Notes.Trim();
 
             renumbered.Add(inst with
             {
                 Id = cleanId,
                 Topic = topic,
                 InstanceNumber = nextNum,
-                Subtype = cleanSubtype
+                Subtype = cleanSubtype,
+                Notes = cleanNotes
             });
         }
 
-        var selections = new List<BlueprintSelection>(topicOrder.Count);
-        foreach (var topic in topicOrder)
-        {
-            notesByTopic.TryGetValue(topic, out var notes);
-            modesByTopic.TryGetValue(topic, out var modes);
-            subtypeCountsByTopic.TryGetValue(topic, out var modeCounts);
-
-            IReadOnlyList<string>? effectiveModes = modes is { Count: > 0 }
-                ? modes
-                : (modeCounts is { Count: > 0 } ? modeCounts.Keys.ToList() : null);
-
-            selections.Add(new BlueprintSelection(
-                Topic: topic,
-                Enabled: true,
-                DesiredCount: perTopicCounters[topic],
-                Notes: notes,
-                Modes: effectiveModes,
-                ModeCounts: modeCounts is { Count: > 0 } ? modeCounts : null));
-        }
-
-        return comp with
-        {
-            Selections = selections,
-            OrderedItems = renumbered
-        };
+        return comp with { OrderedItems = renumbered };
     }
 
     private static string FormatWorkflowLabel(DraftWorkflowMode mode) => DraftDisplayLabels.FormatWorkflowLabel(mode);
