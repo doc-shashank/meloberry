@@ -38,7 +38,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
 
         var callout = ArticleBlock.CreateCallout("ArtComp_2", "Component_1", CalloutTone.Warning, "Never administer IV bolus.", "Boxed Warning").Value;
         Assert.Equal(CalloutTone.Warning, callout.CalloutTone);
-        Assert.Equal("Boxed Warning", callout.CalloutTitle);
+        Assert.Equal("Boxed Warning", callout.Title);
 
         // RefKeyValidator: reserved positional refs, length limit, normalization, auto-slug
         Assert.False(RefKeyValidator.ValidateAndNormalize("c1").IsSuccess);
@@ -95,19 +95,19 @@ public sealed class PayloadAndMarkdownTests : IDisposable
     public void PayloadRules_HandleKatexPipesEscapesOptionalFieldsAndPhase3Formats()
     {
         // Fill-blank KaTeX, pipes, escaped \|, inline code, and unbalanced prose }}
-        var fbRes = Phase1PayloadRules.ParseFillBlankTemplate(
+        var fbRes = PayloadRules.ParseFillBlankTemplate(
             @"The value of $\frac{1}{\sqrt{2}}$ and $\text{P}_{\text{O}_2}$ is {{0.707 | $P(A|B)$ | a\|b}}.");
         Assert.True(fbRes.IsSuccess, fbRes.Error?.Description);
         Assert.Equal(["0.707", "$P(A|B)$", "a|b"], Assert.Single(fbRes.Value).Answers);
 
-        var fbCode = Phase1PayloadRules.ParseFillBlankTemplate("Avoid literal `{{x}}` and enter {{`a | b` | fallback}}.");
+        var fbCode = PayloadRules.ParseFillBlankTemplate("Avoid literal `{{x}}` and enter {{`a | b` | fallback}}.");
         Assert.True(fbCode.IsSuccess);
         Assert.Equal(["`a | b`", "fallback"], Assert.Single(fbCode.Value).Answers);
 
-        Assert.Equal("FillBlank.UnbalancedDelimiters", Phase1PayloadRules.ParseFillBlankTemplate("Prose stray }} and {{ok}}.").Error!.Code);
+        Assert.Equal("FillBlank.UnbalancedDelimiters", PayloadRules.ParseFillBlankTemplate("Prose stray }} and {{ok}}.").Error!.Code);
 
         // Spot-error KaTeX brackets/pipes, \\[, backtick arr[0], and unbalanced ]
-        var seRes = Phase1PayloadRules.ParseSpotErrorTemplate(
+        var seRes = PayloadRules.ParseSpotErrorTemplate(
             @"In [acidosis], $[\text{Ca}^{2+}]$ and [$[\text{H}^+]$] give [~~$\sqrt[3]{8}$~~ -> $\sqrt[2]{4}$ | $P(A|B)$ | a\|b].");
         Assert.True(seRes.IsSuccess, seRes.Error?.Description);
         var candidates = seRes.Value.Where(s => s.IsCandidate).ToList();
@@ -115,15 +115,15 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         Assert.Equal(@"$[\text{H}^+]$", candidates[1].Text);
         Assert.Equal([@"$\sqrt[2]{4}$", "$P(A|B)$", "a|b"], candidates[2].Corrections);
 
-        var seCode = Phase1PayloadRules.ParseSpotErrorTemplate(@"Check `arr[0]` and \\[item] plus [~~bad~~ -> `x | y`].");
+        var seCode = PayloadRules.ParseSpotErrorTemplate(@"Check `arr[0]` and \\[item] plus [~~bad~~ -> `x | y`].");
         Assert.True(seCode.IsSuccess);
         Assert.Equal(2, seCode.Value.Count(s => s.IsCandidate));
         Assert.Contains("`arr[0]`", seCode.Value[0].Text);
 
-        Assert.Equal("SpotError.UnbalancedBrackets", Phase1PayloadRules.ParseSpotErrorTemplate("Stray ] then [one] and [~~two~~ -> three].").Error!.Code);
+        Assert.Equal("SpotError.UnbalancedBrackets", PayloadRules.ParseSpotErrorTemplate("Stray ] then [one] and [~~two~~ -> three].").Error!.Code);
 
         // Markdown table pipe splitting
-        var tblRes = Phase1PayloadRules.ParseMarkdownTable("""
+        var tblRes = PayloadRules.ParseMarkdownTable("""
             | Metric | Formula | Blank | EscapedSlash |
             | :--- | :---: | :--- | ---: |
             | Cond | $P(A|B)$ | {{alpha | beta}} | `a | b` \\|
@@ -132,15 +132,15 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         Assert.Equal(["Cond", "$P(A|B)$", "{{alpha | beta}}", @"`a | b` \\"], tblRes.Value.Rows[0]);
 
         // Optional nullable payload fields default to null when omitted in JSON
-        Assert.True(Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(
-            """{"template":"Enzyme is {{PFK-1}}.","blanks":[{"index":1,"answers":["PFK-1"]}],"fuzzy":true,"caseSensitive":false}""", out var fbMinimal));
+        Assert.True(PayloadCodec.TryDeserialize<FillBlankPayload>(
+            """{"text":"Enzyme is {{PFK-1}}.","blanks":[{"index":1,"answers":["PFK-1"]}],"fuzzy":true,"caseSensitive":false}""", out var fbMinimal));
         Assert.Null(fbMinimal!.Placeholder);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<SpotErrorPayload>(
-            """{"template":"[A] and [~~B~~ -> C].","segments":[{"spanIndex":1,"text":"A","isCandidate":true,"isError":false},{"spanIndex":null,"text":" and ","isCandidate":false,"isError":false},{"spanIndex":2,"text":"B","isCandidate":true,"isError":true,"corrections":["C"]}],"requireFix":false,"allowNoError":false,"noError":false}""", out var seMinimal));
+        Assert.True(PayloadCodec.TryDeserialize<SpotErrorPayload>(
+            """{"text":"[A] and [~~B~~ -> C].","segments":[{"spanIndex":1,"text":"A","isCandidate":true,"isError":false},{"spanIndex":null,"text":" and ","isCandidate":false,"isError":false},{"spanIndex":2,"text":"B","isCandidate":true,"isError":true,"corrections":["C"]}],"requireFix":false,"allowNoError":false,"noError":false}""", out var seMinimal));
         Assert.Null(seMinimal!.ImagePath);
 
         // Phase 3 domain payload parsers
-        var annotations = Phase3PayloadRules.ParseDiagramHotspotAnnotations("""
+        var annotations = PayloadRules.ParseDiagramHotspotAnnotations("""
             - Glomerulus: Filters blood plasma at **high pressure** ($P_{GC}$).
             - Bowman's Capsule: Collects ultrafiltrate; ignores `a:b` colons.
             """);
@@ -150,11 +150,11 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             new RelabelBox(0, "Glomerulus Capillary", [], 0.1, 0.2, 0.2, 0.15),
             new RelabelBox(1, "Bowman's Capsule", [], 0.5, 0.2, 0.2, 0.15)
         ];
-        Assert.Equal(2, Phase3PayloadRules.ResolveHotspotsFromSidecar(sidecarBoxes, annotations.Value).Value.Count);
+        Assert.Equal(2, PayloadRules.ResolveHotspotsFromSidecar(sidecarBoxes, annotations.Value).Value.Count);
         Assert.Equal("DiagramExplore.UnmatchedHotspot",
-            Phase3PayloadRules.ResolveHotspotsFromSidecar(sidecarBoxes, [new DiagramHotspotAnnotation("MissingPart", "Note")]).Error!.Code);
+            PayloadRules.ResolveHotspotsFromSidecar(sidecarBoxes, [new DiagramHotspotAnnotation("MissingPart", "Note")]).Error!.Code);
 
-        var revealSteps = Phase3PayloadRules.ParseRevealSteps("""
+        var revealSteps = PayloadRules.ParseRevealSteps("""
             > Step 1: Observe Input
             ```text
             > Not a header inside code fence
@@ -168,20 +168,20 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         Assert.Equal(2, revealSteps.Value.Count);
         Assert.Contains("> Not a header inside code fence", revealSteps.Value[0].Body);
 
-        var classify = Phase3PayloadRules.ParseClassifyLines("[Beta-Lactams]\n- Penicillin G\n  (IV formulation)\n[Macrolides]\n- Azithromycin");
+        var classify = PayloadRules.ParseClassifyLines("[Beta-Lactams]\n- Penicillin G\n  (IV formulation)\n[Macrolides]\n- Azithromycin");
         Assert.True(classify.IsSuccess);
         Assert.Contains("(IV formulation)", classify.Value.Items[0].Text);
 
-        var match = Phase3PayloadRules.ParseMatchLines("- `Code::Span` :: Target $a::b$\n- Renin :: Converts angiotensinogen\n! ANP (inhibitor)");
+        var match = PayloadRules.ParseMatchLines("- `Code::Span` :: Target $a::b$\n- Renin :: Converts angiotensinogen\n! ANP (inhibitor)");
         Assert.True(match.IsSuccess);
         Assert.Equal("`Code::Span`", match.Value.Pairs[0].Left);
         Assert.Equal("Target $a::b$", match.Value.Pairs[0].Right);
         Assert.Single(match.Value.Distractors);
 
-        Assert.True(Phase3PayloadRules.TryParseToleranceSpec("5%", null, out var pctVal, out var pctMode) && pctVal == 5 && pctMode == "percent");
-        Assert.True(Phase3PayloadRules.TryParseToleranceSpec("2.5", null, out var absVal, out var absMode) && absVal == 2.5 && absMode == "absolute");
-        Assert.False(Phase3PayloadRules.TryParseToleranceSpec("-1", null, out _, out _));
-        Assert.False(Phase3PayloadRules.TryParseToleranceSpec("abc%", null, out _, out _));
+        Assert.True(PayloadRules.TryParseToleranceSpec("5%", null, out var pctVal, out var pctMode) && pctVal == 5 && pctMode == "percent");
+        Assert.True(PayloadRules.TryParseToleranceSpec("2.5", null, out var absVal, out var absMode) && absVal == 2.5 && absMode == "absolute");
+        Assert.False(PayloadRules.TryParseToleranceSpec("-1", null, out _, out _));
+        Assert.False(PayloadRules.TryParseToleranceSpec("abc%", null, out _, out _));
     }
 
     [Fact]
@@ -213,7 +213,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             """);
         // Root sidecar must be ignored by directory loader
         await TestAssets.WriteMelomgMetaAsync(Path.Combine(modDir, "ignored.meta.json"), """{"pixelWidth":100,"pixelHeight":100,"appliedMasks":[]}""");
-        await File.WriteAllTextAsync(Path.Combine(modDir, "_session.md"), "---\nkind: session\nname: Master Session\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(modDir, "_session.md"), "---\nkind: session\ntitle: Master Session\n---\n");
         await File.WriteAllTextAsync(Path.Combine(modDir, "2-notes.md"), """
             ---
             title: Ion Channels
@@ -321,10 +321,12 @@ public sealed class PayloadAndMarkdownTests : IDisposable
 
             :::case{ref="q-case" title="Vignette"}
             Patient stem.
-            ::::mcq{explanation="Exp"}
+            ::::mcq
             Sub Q?
             - [x] Yes
             - [ ] No
+            ::::explanation
+            Exp
             ::::
             ::::numeric{answer=180 tolerance=10 unit="mg"}
             Dose:
@@ -340,7 +342,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             }
             """);
 
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, modDir + Path.DirectorySeparatorChar, WorkingDirectory: _fx.WorkDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(modDir + Path.DirectorySeparatorChar, WorkingDirectory: _fx.WorkDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
         var sess = (await repo.FindSessionAsync(applied.Value.TargetId))!.Session;
         Assert.Equal(3, sess.Components.Count);
@@ -354,8 +356,8 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         var imgBlk = Assert.Single(blocks, b => b.Kind == ArticleBlockKind.Image);
         Assert.Equal("Spaced", imgBlk.Alt);
         Assert.Equal(@"Fig. 2.5 $\Delta G$", imgBlk.Caption);
-        Assert.Equal(@"$\text{Na}^+$ Pump", blocks.Single(b => b.RefKey == "co-pump").CalloutTitle);
-        Assert.Equal(@"$\text{K}^+$ Efflux", blocks.Single(b => b.RefKey == "co-short").CalloutTitle);
+        Assert.Equal(@"$\text{Na}^+$ Pump", blocks.Single(b => b.RefKey == "co-pump").Title);
+        Assert.Equal(@"$\text{K}^+$ Efflux", blocks.Single(b => b.RefKey == "co-short").Title);
 
         var qs = sess.Components[1].Quiz!.Questions;
         var mcq = Assert.IsType<McqQuestion>(qs[0]);
@@ -367,21 +369,21 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         Assert.Equal(MediaPosition.TextAboveImage, fc.Front.Position);
         Assert.Equal("600", fc.LayoutOverrides["flipDurationMs"]);
 
-        Assert.True(Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(qs[2].PayloadJson, out var ar));
+        Assert.True(PayloadCodec.TryDeserialize<AssertionReasonPayload>(qs[2].PayloadJson, out var ar));
         Assert.Contains("a:b ratio is 2:1 in model.", ar!.Assertion);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(qs[5].PayloadJson, out var relFiltered));
+        Assert.True(PayloadCodec.TryDeserialize<RelabelImagePayload>(qs[5].PayloadJson, out var relFiltered));
         Assert.Equal(2, relFiltered!.Boxes.Count);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(qs[6].PayloadJson, out var relInline));
+        Assert.True(PayloadCodec.TryDeserialize<RelabelImagePayload>(qs[6].PayloadJson, out var relInline));
         Assert.Contains("Proximal", relInline!.Boxes[0].Aliases);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(qs[7].PayloadJson, out var cs));
+        Assert.True(PayloadCodec.TryDeserialize<CaseGroupPayload>(qs[7].PayloadJson, out var cs));
         Assert.Equal(2, cs!.Questions.Count);
 
         // 2. session.json explicit order + code-fence heading protection + escaped quote in directive attr
         var orderedDir = _fx.SubDir("ordered_dir");
-        await File.WriteAllTextAsync(Path.Combine(orderedDir, "session.json"), """{"kind":"session","name":"Ordered","order":["second.md","first.md"]}""");
+        await File.WriteAllTextAsync(Path.Combine(orderedDir, "session.json"), """{"kind":"session","title":"Ordered","order":["second.md","first.md"]}""");
         await File.WriteAllTextAsync(Path.Combine(orderedDir, "first.md"), "Plain paragraph.\n\n```bash\n# Not a title\n```\n");
         await File.WriteAllTextAsync(Path.Combine(orderedDir, "second.md"), "# Second Chapter\n\nBody.\n");
-        var ordRes = await apply.HandleAsync(new ApplySpecCommand(null, orderedDir, WorkingDirectory: _fx.WorkDir));
+        var ordRes = await apply.HandleAsync(new ApplySpecCommand(orderedDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(ordRes.IsSuccess, ordRes.Error?.Description);
         var ordSess = (await repo.FindSessionAsync(ordRes.Value.TargetId))!.Session;
         Assert.Equal("Second Chapter", ordSess.Components[0].Title);
@@ -398,7 +400,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             :::
             """);
         Assert.True(escapedAttr.IsSuccess);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(escapedAttr.Value.Blocks![0].PayloadJson, out var escTbl));
+        Assert.True(PayloadCodec.TryDeserialize<TableBlockPayload>(escapedAttr.Value.Blocks![0].PayloadJson, out var escTbl));
         Assert.Equal(@"Loop (""High-Ceiling"") Diuretics $\text{Na}^+$", escTbl!.Title);
 
         var escapedOrder = await loader.LoadFromTextAsync("---\nkind: session\norder: [\"01-a\\\\\", \"02-b\"]\n---\n");
@@ -411,7 +413,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         var tableBlk = ArticleBlock.CreateTable(
             "ArtComp_rt2",
             "Component_rt",
-            Phase1PayloadCodec.Serialize(new TableBlockPayload(katexTitle, @"Caption $\frac{1}{2}$", false, [], ["Ion"], ["left"], [["Na+"]], null)),
+            PayloadCodec.Serialize(new TableBlockPayload(katexTitle, @"Caption $\frac{1}{2}$", false, [], ["Ion"], ["left"], [["Na+"]], null)),
             katexTitle).Value;
         var rtImgBlk = ArticleBlock.CreateImage("ArtComp_rt3", "Component_rt", "assets/fig.png", caption: @"Fig ""1"" $\text{Na}^+$", alt: "Ion fig");
         var projectedDoc = $"---\nkind: article\ntitle: \"RoundTrip\"\n---\n\n" +
@@ -422,17 +424,17 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         Assert.True(reparsedDoc.IsSuccess, reparsedDoc.Error?.Description);
         Assert.Equal(3, reparsedDoc.Value.Blocks!.Count);
         Assert.Equal(katexTitle, reparsedDoc.Value.Blocks[0].Title);
-        Assert.True(Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(reparsedDoc.Value.Blocks[1].PayloadJson, out var rtTbl));
+        Assert.True(PayloadCodec.TryDeserialize<TableBlockPayload>(reparsedDoc.Value.Blocks[1].PayloadJson, out var rtTbl));
         Assert.Equal(katexTitle, rtTbl!.Title);
         Assert.Equal(@"Caption $\frac{1}{2}$", rtTbl.Caption);
         Assert.Equal(@"Fig ""1"" $\text{Na}^+$", reparsedDoc.Value.Blocks[2].Caption);
 
         // 3. Standalone auto-detected Markdown quiz + plain paragraph + inline layoutOverrides
-        var standalone = await apply.HandleAsync(new ApplySpecCommand(null, null, InlineJson: "# Quick Auto Quiz\n\n:::mcq\nForce?\n- [x] Newton\n- [ ] Joule\n:::\n", WorkingDirectory: _fx.WorkDir));
+        var standalone = await apply.HandleAsync(new ApplySpecCommand(null, InlineJson: "# Quick Auto Quiz\n\n:::mcq\nForce?\n- [x] Newton\n- [ ] Joule\n:::\n", WorkingDirectory: _fx.WorkDir));
         Assert.True(standalone.IsSuccess);
         Assert.Equal("quiz", standalone.Value.EntityKind);
 
-        var inlineOv = await apply.HandleAsync(new ApplySpecCommand(null, null, InlineJson: "---\ntitle: Inline\nlayoutOverrides: { cardMaxWidthPx: 880 }\n---\n\nPlain paragraph.\n", WorkingDirectory: _fx.WorkDir));
+        var inlineOv = await apply.HandleAsync(new ApplySpecCommand(null, InlineJson: "---\ntitle: Inline\nlayoutOverrides: { cardMaxWidthPx: 880 }\n---\n\nPlain paragraph.\n", WorkingDirectory: _fx.WorkDir));
         Assert.True(inlineOv.IsSuccess);
 
         // 4. Nested component asset confinement inside specRoot succeeds; escaping fails
@@ -447,22 +449,35 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         var nestedApply = nestedSp.GetRequiredService<ApplySpecHandler>();
 
         stub.NextSpec = new DeclarativeApplySpec(
-            "session", "Nested", null, null, null,
+            Kind: "session",
+            Title: "Nested",
+            Description: null,
+            QuizType: null,
+            Components:
             [
                 new DeclarativeComponentSpec("article", "Intro", null, [new DeclarativeArticleBlockSpec("image", null, "../assets/diagram.png")], null, null, SourceDirectory: nestedSub),
                 new DeclarativeComponentSpec("quiz", "Q", "mixed", null,
                     [new JsonQuestionSpec("relabel", null, null, false, [], null, null, null, null, null, "rel-n",
-                        Phase1PayloadCodec.Serialize(new RelabelImagePayload("../assets/diagram.png", "Nested", "bank", "solid", [], [], true, false, null, SourceMasksPath: "../assets/diagram.meta.json")))],
+                        PayloadCodec.Serialize(new RelabelImagePayload("../assets/diagram.png", "Nested", "bank", "solid", [], [], true, false, null, MasksPath: "../assets/diagram.meta.json")))],
                     null, SourceDirectory: nestedSub)
             ],
-            null, null, null, AssetBaseDirectory: specRoot);
-        Assert.True((await nestedApply.HandleAsync(new ApplySpecCommand(null, null, InlineJson: "stub", WorkingDirectory: _fx.WorkDir))).IsSuccess);
+            Blocks: null,
+            Questions: null,
+            LayoutOverrides: null,
+            AssetBaseDirectory: specRoot);
+        Assert.True((await nestedApply.HandleAsync(new ApplySpecCommand(null, InlineJson: "stub", WorkingDirectory: _fx.WorkDir))).IsSuccess);
 
         stub.NextSpec = new DeclarativeApplySpec(
-            "session", "Escape", null, null, null,
-            [new DeclarativeComponentSpec("article", "Esc", null, [new DeclarativeArticleBlockSpec("image", null, "../../outside.png")], null, null, SourceDirectory: nestedSub)],
-            null, null, null, AssetBaseDirectory: specRoot);
-        var escRes = await nestedApply.HandleAsync(new ApplySpecCommand(null, null, InlineJson: "stub", WorkingDirectory: _fx.WorkDir));
+            Kind: "session",
+            Title: "Escape",
+            Description: null,
+            QuizType: null,
+            Components: [new DeclarativeComponentSpec("article", "Esc", null, [new DeclarativeArticleBlockSpec("image", null, "../../outside.png")], null, null, SourceDirectory: nestedSub)],
+            Blocks: null,
+            Questions: null,
+            LayoutOverrides: null,
+            AssetBaseDirectory: specRoot);
+        var escRes = await nestedApply.HandleAsync(new ApplySpecCommand(null, InlineJson: "stub", WorkingDirectory: _fx.WorkDir));
         Assert.False(escRes.IsSuccess);
         Assert.Equal("Asset.InvalidPath", escRes.Error!.Code);
     }
@@ -476,7 +491,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
 
-        var res = await apply.HandleAsync(new ApplySpecCommand(null, null, InlineJson: inlineText, WorkingDirectory: _fx.WorkDir));
+        var res = await apply.HandleAsync(new ApplySpecCommand(null, InlineJson: inlineText, WorkingDirectory: _fx.WorkDir));
         Assert.False(res.IsSuccess, $"Expected failure '{expectedCode}' but succeeded.");
         Assert.Equal(expectedCode, res.Error!.Code);
         if (expectedHintSubstr is not null)
@@ -540,48 +555,48 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         // Conflict: both masks sidecar & inline boxes (Markdown & JSON)
         var bothMd = Path.Combine(srcDir, "both.md");
         await File.WriteAllTextAsync(bothMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"fig.meta.json\"}\nboxes:\n  - label: \"A\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::\n");
-        Assert.Equal("Markdown.InvalidRelabel", (await apply.HandleAsync(new ApplySpecCommand(null, bothMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("Markdown.InvalidRelabel", (await apply.HandleAsync(new ApplySpecCommand(bothMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         var bothJson = Path.Combine(srcDir, "both.json");
         await File.WriteAllTextAsync(bothJson, """{"kind":"quiz","quizType":"mixed","questions":[{"type":"relabel","imagePath":"fig.png","masksPath":"fig.meta.json","boxes":[{"label":"A","rect":[0.1,0.1,0.2,0.2]}]}]}""");
-        Assert.Equal("Json.InvalidQuestion", (await apply.HandleAsync(new ApplySpecCommand(null, bothJson, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("Json.InvalidQuestion", (await apply.HandleAsync(new ApplySpecCommand(bothJson, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // include matched 0 boxes
         var noMatchMd = Path.Combine(srcDir, "nomatch.md");
         await File.WriteAllTextAsync(noMatchMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"fig.meta.json\"}\ninclude: [\"Missing\"]\n:::\n");
-        Assert.Equal("Relabel.IncludeMatchedNoBoxes", (await apply.HandleAsync(new ApplySpecCommand(null, noMatchMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("Relabel.IncludeMatchedNoBoxes", (await apply.HandleAsync(new ApplySpecCommand(noMatchMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // Unmatched hotspot
         var missHsMd = Path.Combine(srcDir, "miss_hs.md");
         await File.WriteAllTextAsync(missHsMd, "---\nkind: article\n---\n:::diagram-explore{image=\"fig.png\" masks=\"fig.meta.json\"}\n- Missing: Note\n:::\n");
-        Assert.Equal("DiagramExplore.UnmatchedHotspot", (await apply.HandleAsync(new ApplySpecCommand(null, missHsMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("DiagramExplore.UnmatchedHotspot", (await apply.HandleAsync(new ApplySpecCommand(missHsMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // Traversal escapes
         var escImgMd = Path.Combine(srcDir, "esc_img.md");
         await File.WriteAllTextAsync(escImgMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"../secret.png\" masks=\"fig.meta.json\"}\nprompt: Esc\n:::\n");
-        Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(null, escImgMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(escImgMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         var escMaskMd = Path.Combine(srcDir, "esc_mask.md");
         await File.WriteAllTextAsync(escMaskMd, "---\nkind: quiz\nquizType: mixed\n---\n:::relabel{image=\"fig.png\" masks=\"../secret.json\"}\nprompt: Esc\n:::\n");
-        Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(null, escMaskMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(escMaskMd, WorkingDirectory: _fx.WorkDir))).Error!.Code);
         var escJson = Path.Combine(srcDir, "esc.json");
         await File.WriteAllTextAsync(escJson, """{"kind":"quiz","quizType":"mixed","questions":[{"type":"mcq","text":"Q?","options":[{"text":"A","imagePath":"../secret.png","isCorrect":true},{"text":"B"}]}]}""");
-        Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(null, escJson, WorkingDirectory: _fx.WorkDir))).Error!.Code);
+        Assert.Equal("Asset.InvalidPath", (await apply.HandleAsync(new ApplySpecCommand(escJson, WorkingDirectory: _fx.WorkDir))).Error!.Code);
 
         // Directory manifest errors (_session.md + session.json conflict, bad kind, body in _session.md, layoutOverrides in _session.md, mixed blocks/questions)
         var d1 = _fx.SubDir("d_conflict");
-        await File.WriteAllTextAsync(Path.Combine(d1, "session.json"), """{"kind":"session","name":"A"}""");
-        await File.WriteAllTextAsync(Path.Combine(d1, "_session.md"), "---\nname: B\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(d1, "session.json"), """{"kind":"session","title":"A"}""");
+        await File.WriteAllTextAsync(Path.Combine(d1, "_session.md"), "---\ntitle: B\n---\n");
         await File.WriteAllTextAsync(Path.Combine(d1, "01.md"), "Body");
         Assert.Equal("Json.InvalidSpec", (await loader.LoadAsync(d1)).Error!.Code);
 
         var d2 = _fx.SubDir("d_bad_sm");
-        await File.WriteAllTextAsync(Path.Combine(d2, "_session.md"), "---\nkind: quiz\nname: Wrong\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(d2, "_session.md"), "---\nkind: quiz\ntitle: Wrong\n---\n");
         await File.WriteAllTextAsync(Path.Combine(d2, "01.md"), "Body");
         Assert.Equal("Markdown.InvalidFrontmatter", (await loader.LoadAsync(d2)).Error!.Code);
 
         var d3 = _fx.SubDir("d_body_sm");
-        await File.WriteAllTextAsync(Path.Combine(d3, "_session.md"), "---\nkind: session\nname: B\n---\n\nUnexpected body.\n");
+        await File.WriteAllTextAsync(Path.Combine(d3, "_session.md"), "---\nkind: session\ntitle: B\n---\n\nUnexpected body.\n");
         await File.WriteAllTextAsync(Path.Combine(d3, "01.md"), "Body");
         Assert.Equal("Json.InvalidFieldForType", (await loader.LoadAsync(d3)).Error!.Code);
 
@@ -620,7 +635,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
             new("Systemic", "Substring alias match")
         ];
 
-        var res = Phase3PayloadRules.ResolveHotspotsFromSidecar(boxes, annotations);
+        var res = PayloadRules.ResolveHotspotsFromSidecar(boxes, annotations);
         Assert.True(res.IsSuccess, res.Error?.Description);
         Assert.Equal(2, res.Value.Count);
         Assert.Equal("Left Ventricle", res.Value[0].Label);
@@ -639,7 +654,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         using var scope = sp.CreateScope();
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
 
-        var res = await apply.HandleAsync(new ApplySpecCommand(null, null, markdownInput, _fx.WorkDir));
+        var res = await apply.HandleAsync(new ApplySpecCommand(null, markdownInput, _fx.WorkDir));
         Assert.True(res.IsSuccess, $"Expected Markdown input to parse cleanly, got: {res.Error?.Code} - {res.Error?.Description}");
     }
 }
@@ -679,7 +694,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var specJson = """
         {
           "kind": "session",
-          "name": "Assets",
+          "title": "Assets",
           "components": [
             {
               "kind": "article",
@@ -688,7 +703,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
           ]
         }
         """;
-        var wsRes = await apply.HandleAsync(new ApplySpecCommand(null, null, specJson, _fx.WorkDir, AssetBaseDirectoryOverride: srcDir));
+        var wsRes = await apply.HandleAsync(new ApplySpecCommand(null, specJson, _fx.WorkDir, AssetBaseDirectoryOverride: srcDir));
         Assert.True(wsRes.IsSuccess, wsRes.Error?.Description);
         var wsId = wsRes.Value.TargetId;
 
@@ -711,43 +726,45 @@ public sealed class AssetAndScaffoldTests : IDisposable
         // 1. .mbypreset covering ALL 19 content topics -> md + apply + check
         var presetJson = """
         {
-          "formatVersion": 1,
+          "formatVersion": 0,
           "scope": "workflow",
           "name": "All 19 Topics",
           "workflowPreset": {
-            "container": "session",
+            "id": "all-19-topics",
+            "name": "All 19 Topics",
+            "description": "All 19 content types",
             "components": [
               {
                 "id": "a1",
                 "kind": "article",
                 "title": "All Blocks",
-                "selections": [
-                  { "topic": "text", "enabled": true, "desiredCount": 1 },
-                  { "topic": "image", "enabled": true, "desiredCount": 1 },
-                  { "topic": "callout", "enabled": true, "desiredCount": 1, "modes": ["clinical"] },
-                  { "topic": "table", "enabled": true, "desiredCount": 1 },
-                  { "topic": "diagram-explore", "enabled": true, "desiredCount": 1 },
-                  { "topic": "reveal", "enabled": true, "desiredCount": 1 },
-                  { "topic": "link", "enabled": true, "desiredCount": 1 }
+                "orderedItems": [
+                  { "id": "text_1", "topic": "text", "instanceNumber": 1 },
+                  { "id": "image_1", "topic": "image", "instanceNumber": 1 },
+                  { "id": "callout_1", "topic": "callout", "instanceNumber": 1, "subtype": "clinical" },
+                  { "id": "table_1", "topic": "table", "instanceNumber": 1 },
+                  { "id": "diagram-explore_1", "topic": "diagram-explore", "instanceNumber": 1 },
+                  { "id": "reveal_1", "topic": "reveal", "instanceNumber": 1 },
+                  { "id": "link_1", "topic": "link", "instanceNumber": 1 }
                 ]
               },
               {
                 "id": "q1",
                 "kind": "quiz",
                 "title": "All Questions",
-                "selections": [
-                  { "topic": "mcq", "enabled": true, "desiredCount": 1 },
-                  { "topic": "flashcard", "enabled": true, "desiredCount": 1 },
-                  { "topic": "fill-blank", "enabled": true, "desiredCount": 1 },
-                  { "topic": "assertion-reason", "enabled": true, "desiredCount": 1 },
-                  { "topic": "spot-error", "enabled": true, "desiredCount": 1 },
-                  { "topic": "diff", "enabled": true, "desiredCount": 1 },
-                  { "topic": "mechanism", "enabled": true, "desiredCount": 1 },
-                  { "topic": "relabel", "enabled": true, "desiredCount": 1 },
-                  { "topic": "case", "enabled": true, "desiredCount": 1 },
-                  { "topic": "classify", "enabled": true, "desiredCount": 1 },
-                  { "topic": "match", "enabled": true, "desiredCount": 1 },
-                  { "topic": "numeric", "enabled": true, "desiredCount": 1 }
+                "orderedItems": [
+                  { "id": "mcq_1", "topic": "mcq", "instanceNumber": 1 },
+                  { "id": "flashcard_1", "topic": "flashcard", "instanceNumber": 1 },
+                  { "id": "fill-blank_1", "topic": "fill-blank", "instanceNumber": 1 },
+                  { "id": "assertion-reason_1", "topic": "assertion-reason", "instanceNumber": 1 },
+                  { "id": "spot-error_1", "topic": "spot-error", "instanceNumber": 1 },
+                  { "id": "diff_1", "topic": "diff", "instanceNumber": 1 },
+                  { "id": "mechanism_1", "topic": "mechanism", "instanceNumber": 1 },
+                  { "id": "relabel_1", "topic": "relabel", "instanceNumber": 1 },
+                  { "id": "case_1", "topic": "case", "instanceNumber": 1 },
+                  { "id": "classify_1", "topic": "classify", "instanceNumber": 1 },
+                  { "id": "match_1", "topic": "match", "instanceNumber": 1 },
+                  { "id": "numeric_1", "topic": "numeric", "instanceNumber": 1 }
                 ]
               }
             ]
@@ -757,10 +774,10 @@ public sealed class AssetAndScaffoldTests : IDisposable
 
         var mdOutDir = _fx.SubDir("scaffold_all19_md");
         var mdRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
-            InlineJson: presetJson, Format: "md", OutputPath: mdOutDir, StageForApply: true, AllowPlaceholders: true));
+            InlineJson: presetJson, Format: "md", OutputPath: mdOutDir, StageForApply: true, AllowPlaceholders: true, IsPreset: true));
         Assert.True(mdRes.IsSuccess, mdRes.Error?.Description);
         Assert.True(mdRes.Value.RequiresPlaceholderImage);
-        var applied19 = await apply.HandleAsync(new ApplySpecCommand(null, mdRes.Value.ApplySourcePath, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: mdRes.Value.ApplyAssetBaseDirectory));
+        var applied19 = await apply.HandleAsync(new ApplySpecCommand(mdRes.Value.ApplySourcePath, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: mdRes.Value.ApplyAssetBaseDirectory));
         Assert.True(applied19.IsSuccess, applied19.Error?.Description);
         var wsId19 = applied19.Value.TargetId;
 
@@ -770,9 +787,9 @@ public sealed class AssetAndScaffoldTests : IDisposable
 
         // JSON format of same 19-topic preset
         var jsonRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
-            InlineJson: presetJson, Format: "json", StageForApply: true, AllowPlaceholders: true));
+            InlineJson: presetJson, Format: "json", StageForApply: true, AllowPlaceholders: true, IsPreset: true));
         Assert.True(jsonRes.IsSuccess, jsonRes.Error?.Description);
-        var appliedJson19 = await apply.HandleAsync(new ApplySpecCommand(null, null, jsonRes.Value.RawJson, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: jsonRes.Value.ApplyAssetBaseDirectory));
+        var appliedJson19 = await apply.HandleAsync(new ApplySpecCommand(null, jsonRes.Value.RawJson, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: jsonRes.Value.ApplyAssetBaseDirectory));
         Assert.True(appliedJson19.IsSuccess, appliedJson19.Error?.Description);
         var lintJson19 = await lint.HandleAsync(new LintCommand(appliedJson19.Value.TargetId));
         Assert.Equal(0, lintJson19.Value.ErrorCount);
@@ -793,7 +810,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         }
         Assert.True(File.Exists(Path.Combine(exportedMdDir, "_session.md")));
 
-        var reapplied = await apply.HandleAsync(new ApplySpecCommand(null, exportedMdDir, WorkingDirectory: _fx.WorkDir));
+        var reapplied = await apply.HandleAsync(new ApplySpecCommand(exportedMdDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(reapplied.IsSuccess, reapplied.Error?.Description);
         var lintReapplied = await lint.HandleAsync(new LintCommand(reapplied.Value.TargetId));
         Assert.Equal(0, lintReapplied.Value.ErrorCount);
@@ -814,7 +831,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
               "id": "a1",
               "kind": "article",
               "title": "Strict Article",
-              "selections": [{ "topic": "text", "enabled": true, "desiredCount": 1 }],
               "orderedItems": [{ "id": "text_1", "topic": "text", "instanceNumber": 1, "content": { "mode": "None" } }]
             }
           ]
@@ -834,10 +850,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
               "id": "a1",
               "kind": "article",
               "title": "Notes Article",
-              "selections": [
-                { "topic": "text", "enabled": true, "desiredCount": 1 },
-                { "topic": "link", "enabled": true, "desiredCount": 1 }
-              ],
               "orderedItems": [
                 { "id": "text_1", "topic": "text", "instanceNumber": 1, "content": { "mode": "MarkdownFile", "markdownFilePath": "notes/intro.md" } },
                 { "id": "link_1", "topic": "link", "instanceNumber": 1, "content": { "mode": "RawText", "rawText": "Hover definition." } }
@@ -847,7 +859,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
               "id": "q1",
               "kind": "quiz",
               "title": "Quick Quiz",
-              "selections": [{ "topic": "mcq", "enabled": true, "desiredCount": 1 }],
               "orderedItems": [
                 { "id": "mcq_1", "topic": "mcq", "instanceNumber": 1, "subtype": "single", "content": { "mode": "ImageFile", "imagePath": "assets/diag.png", "rawText": "Which structure?\n- [x] Aorta\n- [ ] Vena cava" } }
               ]
@@ -858,7 +869,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var popGen = await scaffold.HandleAsync(new GenerateScaffoldCommand(
             InlineJson: populatedDraftJson, Format: "md", StageForApply: true, AllowPlaceholders: false, BaseDirectoryOverride: draftDir));
         Assert.True(popGen.IsSuccess, popGen.Error?.Description);
-        var popApply = await apply.HandleAsync(new ApplySpecCommand(null, popGen.Value.ApplySourcePath, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: popGen.Value.ApplyAssetBaseDirectory));
+        var popApply = await apply.HandleAsync(new ApplySpecCommand(popGen.Value.ApplySourcePath, WorkingDirectory: _fx.WorkDir, AssetBaseDirectoryOverride: popGen.Value.ApplyAssetBaseDirectory));
         Assert.True(popApply.IsSuccess, popApply.Error?.Description);
         var popLint = await lint.HandleAsync(new LintCommand(popApply.Value.TargetId));
         Assert.True(popLint.IsSuccess);
@@ -891,7 +902,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var specJson = """
         {
           "kind": "session",
-          "name": "Multiline & Table Round-Trip",
+          "title": "Multiline & Table Round-Trip",
           "description": "Line 1 of session description.\n\nLine 3 with details.",
           "components": [
             {
@@ -943,7 +954,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         }
         """;
 
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, specJson, _fx.WorkDir, AssetBaseDirectoryOverride: srcDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, specJson, _fx.WorkDir, AssetBaseDirectoryOverride: srcDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
         var wsId = applied.Value.TargetId;
 
@@ -961,7 +972,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
                 File.Copy(f, Path.Combine(assetsDst1, Path.GetFileName(f)), overwrite: true);
         }
 
-        var reapplied = await apply.HandleAsync(new ApplySpecCommand(null, exportDir, WorkingDirectory: _fx.WorkDir));
+        var reapplied = await apply.HandleAsync(new ApplySpecCommand(exportDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(reapplied.IsSuccess, reapplied.Error?.Description);
         var wsId2 = reapplied.Value.TargetId;
 
@@ -974,11 +985,11 @@ public sealed class AssetAndScaffoldTests : IDisposable
         Assert.Equal("Line 1 of session description.\n\nLine 3 with details.", loaded2!.Session.Description);
 
         var rtDiag = loaded2.Session.Components[0].ArticleBlocks[0];
-        Assert.True(Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(rtDiag.PayloadJson, out var rtDiagPayload));
+        Assert.True(PayloadCodec.TryDeserialize<DiagramExplorePayload>(rtDiag.PayloadJson, out var rtDiagPayload));
         Assert.Equal("Primary systemic artery.\n- Carries oxygenated blood\n- Leaves LV", rtDiagPayload!.Hotspots[0].Note);
 
         var rtTable = loaded2.Session.Components[0].ArticleBlocks[1];
-        Assert.True(Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(rtTable.PayloadJson, out var rtTablePayload));
+        Assert.True(PayloadCodec.TryDeserialize<TableBlockPayload>(rtTable.PayloadJson, out var rtTablePayload));
         Assert.Equal(4, rtTablePayload!.Rows.Count);
         Assert.Equal("a | b", rtTablePayload.Rows[0][1]);
         Assert.Equal("$P(A|B)$", rtTablePayload.Rows[1][1]);
@@ -986,7 +997,7 @@ public sealed class AssetAndScaffoldTests : IDisposable
         Assert.Equal("row line 1<br>row line 2", rtTablePayload.Rows[3][1]);
 
         var rtRel = loaded2.Session.Components[1].Quiz!.Questions[0];
-        Assert.True(Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(rtRel.PayloadJson, out var rtRelPayload));
+        Assert.True(PayloadCodec.TryDeserialize<RelabelImagePayload>(rtRel.PayloadJson, out var rtRelPayload));
         Assert.Equal("Identify the structure.\nFocus on great vessels.", rtRelPayload!.Prompt);
     }
 
@@ -1002,7 +1013,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
                     "q1",
                     BlueprintComponentKind.Quiz,
                     "Diff Quiz",
-                    [new BlueprintSelection("diff", Enabled: true, DesiredCount: 1)],
                     [new BlueprintSpecInstance("diff_1", "diff", 1, Subtype: "bank")])
             ],
             AllowPlaceholders: true);
@@ -1012,22 +1022,15 @@ public sealed class AssetAndScaffoldTests : IDisposable
         var q0 = doc.RootElement.GetProperty("components")[0].GetProperty("questions")[0];
         Assert.True(q0.TryGetProperty("bank", out var bankEl) && bankEl.GetBoolean());
 
-        // 8b. GenerateMarkdown rejects DesiredCount <= 0 with Scaffold.InvalidQty
-        var invalidQtyBlueprint = new NormalizedBlueprint(
-            "Zero Qty Test",
+        // 8b. GenerateMarkdown rejects empty blueprint with Scaffold.EmptyBlueprint
+        var emptyBlueprint = new NormalizedBlueprint(
+            "Empty Blueprint Test",
             null,
-            [
-                new BlueprintComponent(
-                    "a1",
-                    BlueprintComponentKind.Article,
-                    "Article 1",
-                    [new BlueprintSelection("text", Enabled: true, DesiredCount: 0)],
-                    null)
-            ],
+            [],
             AllowPlaceholders: true);
-        var mdRes = ScaffoldGenerator.GenerateMarkdown(invalidQtyBlueprint, new Dictionary<string, string>(), allowPlaceholders: true);
+        var mdRes = ScaffoldGenerator.GenerateMarkdown(emptyBlueprint, new Dictionary<string, string>(), allowPlaceholders: true);
         Assert.False(mdRes.IsSuccess);
-        Assert.Equal("Scaffold.InvalidQty", mdRes.Error!.Code);
+        Assert.Equal("Scaffold.EmptyBlueprint", mdRes.Error!.Code);
 
         // 8c. MarkdownSmartWrapper.TryAddRelativeAsset preserves ../ and leading dot filenames
         var collected = new HashSet<string>(StringComparer.Ordinal);
@@ -1059,7 +1062,6 @@ public sealed class AssetAndScaffoldTests : IDisposable
               "id": "a1",
               "kind": "article",
               "title": "Renal Chapter",
-              "selections": [{ "topic": "text", "enabled": true, "desiredCount": 1 }],
               "orderedItems": [
                 {
                   "id": "text_1",

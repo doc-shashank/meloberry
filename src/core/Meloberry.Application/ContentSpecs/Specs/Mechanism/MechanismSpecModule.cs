@@ -59,7 +59,7 @@ public sealed class MechanismSpecModule : IContentSpecModule
     public Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct)
     {
         if (question is not PayloadQuestion pq) return Task.CompletedTask;
-        if (!Phase1PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var p) || p is null || p.Steps is null || p.Steps.Any(s => s is null))
+        if (!PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var p) || p is null || p.Steps is null || p.Steps.Any(s => s is null))
         {
             context.AddError("Lint.InvalidQuestionPayload", pq.Id, "Mechanism question has invalid or missing steps payload JSON.");
             return Task.CompletedTask;
@@ -91,7 +91,7 @@ public sealed class MechanismSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mech);
+        PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mech);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (!string.IsNullOrWhiteSpace(mech?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(mech.Title)}\"");

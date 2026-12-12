@@ -27,19 +27,10 @@ function loadOrganizeMode() {
   }
 }
 
-function getTopicSelection(comp, topic) {
-  const t = String(topic || "").toLowerCase();
-  return (comp?.selections || []).find((s) => String(s?.topic || "").toLowerCase() === t) || null;
-}
-
-function getSpecModeBadges(comp, spec) {
-  const badges = [];
-  if (spec?.subtype) badges.push(spec.subtype);
-  const sel = getTopicSelection(comp, spec?.topic);
-  for (const m of sel?.modes || []) {
-    if (m && !badges.includes(m)) badges.push(m);
-  }
-  return badges;
+function getSpecModeBadges(spec) {
+  return spec?.subtype
+    ? String(spec.subtype).split(/[\s,]+/).filter(Boolean)
+    : [];
 }
 
 function getSpecSnippet(spec) {
@@ -618,8 +609,7 @@ export function renderOrganizeView(hostEl, options = {}) {
     const def = getTopicDefinition(spec.topic);
     const filled = isSpecFilled(spec);
     const snippet = getSpecSnippet(spec);
-    const sel = getTopicSelection(comp, spec.topic);
-    const modeBadges = getSpecModeBadges(comp, spec);
+    const modeBadges = getSpecModeBadges(spec);
 
     pop.className = `spec-inspector-popover ${kind === "quiz" ? "kind-quiz" : ""}`;
     pop.innerHTML = `
@@ -635,7 +625,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         <span class="pill ${filled ? "pill-ok" : "pill-warn"}">${filled ? "Filled" : "Empty"}</span>
         ${modeBadges.map((b) => `<span class="pill">${esc(b)}</span>`).join("")}
       </div>
-      ${sel?.notes ? `<div class="muted" style="font-size:11.5px;border-left:2px solid var(--accent);padding-left:7px;">${esc(sel.notes)}</div>` : ""}
+      ${spec.notes ? `<div class="muted" style="font-size:11.5px;border-left:2px solid var(--accent);padding-left:7px;">${esc(spec.notes)}</div>` : ""}
       ${snippet ? `<div class="muted" style="font-size:12px;word-break:break-word;">${esc(snippet)}</div>` : `<div class="muted">No content yet. Click Edit Content to author or attach an image.</div>`}
       <div class="row-between gap-6" style="padding-top:6px;border-top:1px solid var(--border);">
         <div class="row gap-6">
@@ -709,9 +699,8 @@ export function renderOrganizeView(hostEl, options = {}) {
     const label = def?.displayName || spec.topic;
     const filled = isSpecFilled(spec);
     const snippet = getSpecSnippet(spec);
-    const sel = getTopicSelection(comp, spec.topic);
-    const modeBadges = getSpecModeBadges(comp, spec);
-    const hasNotes = Boolean(sel?.notes && String(sel.notes).trim());
+    const modeBadges = getSpecModeBadges(spec);
+    const hasNotes = Boolean(spec.notes && String(spec.notes).trim());
     const pulseIdx = pulseIds instanceof Map ? pulseIds.get(spec.id) : (pulseIds.has(spec.id) ? 0 : undefined);
     const touched = pulseIdx !== undefined ? " agent-touched" : "";
     const pulseStyle = pulseIdx !== undefined ? ` style="--pulse-delay:${Math.min(pulseIdx * 75, 1200)}ms"` : "";
@@ -725,7 +714,7 @@ export function renderOrganizeView(hostEl, options = {}) {
             <div class="org-spec-tile-head-row">
               <span class="org-spec-tile-label">${esc(label)} #${spec.instanceNumber ?? 1}</span>
               ${modeBadges.slice(0, 2).map((b) => `<span class="org-spec-tile-sub">${esc(b)}</span>`).join("")}
-              ${hasNotes ? `<span class="has-note-dot" title="${esc(sel.notes)}"></span>` : ""}
+              ${hasNotes ? `<span class="has-note-dot" title="${esc(spec.notes)}"></span>` : ""}
             </div>
             ${snippet ? `<div class="org-spec-tile-snippet">${esc(snippet)}</div>` : ""}
           </div>
@@ -1540,12 +1529,10 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     modal.querySelector("#specContentModalTitle").textContent = `${def?.displayName || spec.topic} #${spec.instanceNumber ?? 1}`;
     modal.querySelector("#specContentTopicBadge").textContent = spec.topic;
 
-    const sel = getTopicSelection(comp, spec.topic);
     selectedModes = new Set();
     const specTokens = spec.subtype
       ? String(spec.subtype).split(/[\s,]+/).filter(Boolean)
       : [];
-    const topicModes = Array.isArray(sel?.modes) ? sel.modes.filter(Boolean) : [];
     const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
 
     if (modeGroups.length > 0) {
@@ -1553,16 +1540,14 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       for (const grp of modeGroups) {
         const optionKeys = new Set((grp?.options || []).map((o) => String(o?.key || "").toLowerCase()));
         if (grp?.multiSelect) {
-          for (const tok of [...specTokens, ...topicModes]) {
+          for (const tok of specTokens) {
             if (optionKeys.has(tok.toLowerCase())) {
               selectedModes.add(tok);
               assignedKeys.add(tok.toLowerCase());
             }
           }
         } else {
-          // Single-select group: prefer the spec's own subtype; fall back to at most one topic mode.
-          const fromSpec = specTokens.find((tok) => optionKeys.has(tok.toLowerCase()));
-          const chosen = fromSpec || topicModes.find((tok) => optionKeys.has(tok.toLowerCase()));
+          const chosen = specTokens.find((tok) => optionKeys.has(tok.toLowerCase()));
           if (chosen) {
             selectedModes.add(chosen);
             assignedKeys.add(chosen.toLowerCase());
@@ -1574,7 +1559,6 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       }
     } else {
       for (const tok of specTokens) selectedModes.add(tok);
-      for (const m of topicModes) selectedModes.add(m);
     }
     initialModesKey = Array.from(selectedModes).sort().join("|");
     renderSubtypeControls(def);

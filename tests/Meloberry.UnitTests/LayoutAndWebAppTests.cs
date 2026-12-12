@@ -118,7 +118,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         // 1. Math only in callout title still bundles KaTeX
-        var titleMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null, null,
+        var titleMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
             "---\ntitle: Title Math\n---\n\n:::callout{tone=\"pearl\" title=\"$\\text{Na}^+$ Channel\"}\nPlain body.\n:::\n", _fx.WorkDir))).Value;
         var titleMathWeb = Path.Combine(_fx.TempRoot, "web_title_math");
         Assert.True((await build.HandleAsync(new BuildWebAppCommand(titleMathApplied.TargetId, titleMathWeb, StaticVerifyOnly: true, ThemeOverride: "paper"))).IsSuccess);
@@ -133,7 +133,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         {
           "kind": "quiz",
           "quizType": "mixed",
-          "name": "Web Security & Math",
+          "title": "Web Security & Math",
           "questions": [
             { "type": "flashcard", "front": { "text": "<script>alert(1)</script> [x](javascript:alert(2)) [svg](data:image/svg+xml,<svg onload=alert(1)>) [xhtml](data:application/xhtml+xml,<html/>)", "imagePath": "diagram..final v2.png" }, "back": { "text": "Back **safe**" } },
             { "type": "fill-blank", "text": "Compute value: {{$\\sqrt{4}$ | 2}}." },
@@ -142,7 +142,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         }
         """);
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("flashcard", "defaultTextPosition", "aboveImage"))).IsSuccess);
-        var applied = (await apply.HandleAsync(new ApplySpecCommand(null, specPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var applied = (await apply.HandleAsync(new ApplySpecCommand(specPath, WorkingDirectory: _fx.WorkDir))).Value;
         await TestAssets.WritePngAsync(Path.Combine(applied.StorageDirectory, "assets", "unused.png"));
 
         var webOut = Path.Combine(_fx.TempRoot, "web_sec");
@@ -168,7 +168,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var corruptStorage = _fx.SubDir("work", "Set_20261124_120000_993");
         Directory.CreateDirectory(Path.Combine(corruptStorage, "assets"));
         var corruptQuiz = Quiz.Rehydrate("Set_20261124_120000_993", QuizType.Mixed, corruptStorage,
-            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Set_20261124_120000_993", 1, QuestionType.FillBlank, """{"template":"Enzyme is {{PFK-1}}."}""")], "Corrupt");
+            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Set_20261124_120000_993", 1, QuestionType.FillBlank, """{"text":"Enzyme is {{PFK-1}}."}""")], "Corrupt");
         await repo.CreateQuizAsync(corruptQuiz);
         Assert.True((await webGen.GenerateForQuizAsync(corruptQuiz, corruptStorage, new Dictionary<string, LayoutProfile>(), Path.Combine(_fx.TempRoot, "corrupt_web"))).IsSuccess);
 
@@ -207,7 +207,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var modDir = _fx.SubDir("cdp_master");
         await TestAssets.WritePngAsync(Path.Combine(modDir, "assets", "heart.png"));
-        await File.WriteAllTextAsync(Path.Combine(modDir, "_session.md"), "---\nkind: session\nname: Master CDP Showcase\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(modDir, "_session.md"), "---\nkind: session\ntitle: Master CDP Showcase\n---\n");
 
         await File.WriteAllTextAsync(Path.Combine(modDir, "01-article.md"), """
             ---
@@ -374,19 +374,23 @@ public sealed class LayoutAndWebAppTests : IDisposable
             :::case{title="Valvular Murmur Case"}
             A 72-year-old presents with systolic murmur radiating to the carotids.
 
-            ::::mcq{explanation="Classic presentation of aortic stenosis."}
+            ::::mcq
             Which lesion is most likely?
             - [x] Aortic stenosis
             - [ ] Mitral regurgitation
+            ::::explanation
+            Classic presentation of aortic stenosis.
             ::::
 
-            ::::numeric{answer=1 tolerance=0.5 unit="cm2" explanation="Severe AS area is < 1.0 cm2."}
+            ::::numeric{answer=1 tolerance=0.5 unit="cm2"}
             Upper valve area threshold ($\text{cm}^2$) for severe AS:
+            ::::explanation
+            Severe AS area is < 1.0 cm2.
             ::::
             :::
             """);
 
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, modDir, WorkingDirectory: _fx.WorkDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(modDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
 
         var webDir = Path.Combine(_fx.TempRoot, "web_master");
@@ -443,7 +447,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 1. Text-only article session (berry theme)
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("article", "themeMode", "berry"))).IsSuccess);
-        var textApplied = (await apply.HandleAsync(new ApplySpecCommand(null, null,
+        var textApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
             "---\ntitle: Plain Notes\n---\n\nJust plain prose without math, images, or links.\n", _fx.WorkDir))).Value;
         var textWeb = Path.Combine(_fx.TempRoot, "web_text_only");
         var textBuilt = await build.HandleAsync(new BuildWebAppCommand(textApplied.TargetId, textWeb, StaticVerifyOnly: true));
@@ -477,11 +481,11 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 1b. Root DATA.profiles deduplicates global profile overrides, static spec fields, & CaseGroup target inheritance
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "2"))).IsSuccess);
-        var dedupRes = await apply.HandleAsync(new ApplySpecCommand(null, null, """
+        var dedupRes = await apply.HandleAsync(new ApplySpecCommand(null, """
             {
               "kind": "quiz",
               "quizType": "mixed",
-              "name": "Dedup Check",
+              "title": "Dedup Check",
               "questions": [
                 {
                   "type": "mcq",
@@ -553,8 +557,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "1"))).IsSuccess);
 
         // 2. Standalone imageless MCQ quiz
-        var mcqApplied = (await apply.HandleAsync(new ApplySpecCommand(null, null,
-            "---\nkind: quiz\nquizType: mcq\nname: Solo MCQ\n---\n\n:::mcq\n2 + 2 = ?\n- [x] 4\n- [ ] 5\n:::\n", _fx.WorkDir))).Value;
+        var mcqApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
+            "---\nkind: quiz\nquizType: mcq\ntitle: Solo MCQ\n---\n\n:::mcq\n2 + 2 = ?\n- [x] 4\n- [ ] 5\n:::\n", _fx.WorkDir))).Value;
         var mcqWeb = Path.Combine(_fx.TempRoot, "web_solo_mcq");
         var mcqBuilt = await build.HandleAsync(new BuildWebAppCommand(mcqApplied.TargetId, mcqWeb, StaticVerifyOnly: true));
         Assert.True(mcqBuilt.IsSuccess && mcqBuilt.Value.Verify?.Passed == true);
@@ -571,11 +575,11 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.js")));
 
         // 3. Transitive case dependencies (Set3 case hosting Set1 mcq + Set2 fill-blank)
-        var caseApplied = (await apply.HandleAsync(new ApplySpecCommand(null, null, """
+        var caseApplied = (await apply.HandleAsync(new ApplySpecCommand(null, """
             ---
             kind: quiz
             quizType: mixed
-            name: Case Transitive Check
+            title: Case Transitive Check
             ---
 
             :::case{title="Clinical Vignette"}
@@ -621,7 +625,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
             ---
             kind: quiz
             quizType: mixed
-            name: Heavy Math + Relabel
+            title: Heavy Math + Relabel
             ---
 
             :::relabel{image="organ.png"}
@@ -631,7 +635,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
                 rect: [0.1, 0.1, 0.3, 0.3]
             :::
             """);
-        var heavyApplied = (await apply.HandleAsync(new ApplySpecCommand(null, heavyMdPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var heavyApplied = (await apply.HandleAsync(new ApplySpecCommand(heavyMdPath, WorkingDirectory: _fx.WorkDir))).Value;
         var reuseWeb = Path.Combine(_fx.TempRoot, "web_reuse");
 
         var firstBuild = await build.HandleAsync(new BuildWebAppCommand(heavyApplied.TargetId, reuseWeb, StaticVerifyOnly: true));
@@ -656,7 +660,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(File.Exists(sentinelReport));
 
         // 5. Selective KaTeX font families (\mathfrak + \mathbb) copied only when used, and pruned when removed
-        var fancyMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null, null,
+        var fancyMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
             "---\ntitle: Fancy Math\n---\n\nLie algebra $\\mathfrak{g} \\subset \\mathbb{R}^n$.\n", _fx.WorkDir))).Value;
         var fancyWeb = Path.Combine(_fx.TempRoot, "web_fancy_math");
         Assert.True((await build.HandleAsync(new BuildWebAppCommand(fancyMathApplied.TargetId, fancyWeb, StaticVerifyOnly: true))).IsSuccess);
@@ -760,7 +764,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var specJson = """
         {
           "kind": "session",
-          "name": "6-Question Pill Test",
+          "title": "6-Question Pill Test",
           "components": [
             {
               "kind": "quiz",
@@ -778,7 +782,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
           ]
         }
         """;
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, specJson, _fx.WorkDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, specJson, _fx.WorkDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
 
         var webOut = Path.Combine(_fx.TempRoot, "web_quiz_pills");
@@ -832,7 +836,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
             Assert.Contains(allSpecs, p => p.TargetType == spec);
 
         // Export .mbypkg with --include-layout, build WebApp, reset DB, then import and verify per-spec overrides survive
-        var ws = await apply.HandleAsync(new ApplySpecCommand(null, null, "---\ntitle: Spec Layout Pkg\n---\n\nHello.\n", _fx.WorkDir));
+        var ws = await apply.HandleAsync(new ApplySpecCommand(null, "---\ntitle: Spec Layout Pkg\n---\n\nHello.\n", _fx.WorkDir));
         Assert.True(ws.IsSuccess);
         var webOut = Path.Combine(_fx.TempRoot, "spec_layouts_web");
         var buildRes = await buildWebApp.HandleAsync(new BuildWebAppCommand(ws.Value.TargetId, webOut));
@@ -907,8 +911,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "cardBorderRadiusPx", "24"))).IsSuccess);
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "showTypeTab", "false"))).IsSuccess);
 
-        var ws = await apply.HandleAsync(new ApplySpecCommand(null, null,
-            "---\nkind: quiz\nquizType: mcq\nname: Custom Style MCQ\n---\n\n:::mcq\n1 + 1 = ?\n- [x] 2\n- [ ] 3\n:::\n", _fx.WorkDir));
+        var ws = await apply.HandleAsync(new ApplySpecCommand(null,
+            "---\nkind: quiz\nquizType: mcq\ntitle: Custom Style MCQ\n---\n\n:::mcq\n1 + 1 = ?\n- [x] 2\n- [ ] 3\n:::\n", _fx.WorkDir));
         Assert.True(ws.IsSuccess);
         var webOut = Path.Combine(_fx.TempRoot, "custom_style_web");
         var built = await buildWebApp.HandleAsync(new BuildWebAppCommand(ws.Value.TargetId, webOut, StaticVerifyOnly: true));
@@ -989,7 +993,6 @@ public sealed class LayoutAndWebAppTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(srcDir, "fig1.png"), pngBytes);
 
         var appliedRes = await apply.HandleAsync(new ApplySpecCommand(
-            null,
             null,
             "---\ntitle: Tier2 Article Override\n---\n\n![Figure](fig1.png)\n",
             WorkingDirectory: _fx.WorkDir,

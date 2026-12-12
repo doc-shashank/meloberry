@@ -17,7 +17,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<string> Distractors,
         string? Explanation);
 
-    public static partial class Phase3PayloadRules
+    public static partial class PayloadRules
     {
         public const int MaxMatchPairs = 12;
         public const int MaxMatchDistractors = 6;
@@ -81,12 +81,12 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             int i = 0;
             while (i + 1 < text.Length)
             {
-                if (Phase1PayloadRules.TrySkipInlineCodeSpan(text, i, out int nextCode))
+                if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int nextCode))
                 {
                     i = nextCode;
                     continue;
                 }
-                if (Phase1PayloadRules.TrySkipMathSpan(text, i, out int nextMath))
+                if (PayloadRules.TrySkipMathSpan(text, i, out int nextMath))
                 {
                     i = nextMath;
                     continue;
@@ -116,7 +116,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Match
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<MatchPayload>(payloadJson, out var mt) &&
+            PayloadCodec.TryDeserialize<MatchPayload>(payloadJson, out var mt) &&
             mt is not null &&
             mt.Pairs is { Count: >= 2 } &&
             mt.Pairs.All(p => p is not null && !string.IsNullOrWhiteSpace(p.Left) && !string.IsNullOrWhiteSpace(p.Right)) &&

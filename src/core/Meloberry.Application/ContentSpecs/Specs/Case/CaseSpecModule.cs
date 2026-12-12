@@ -62,8 +62,8 @@ public sealed class CaseSpecModule : IContentSpecModule
             await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
         if (p.Questions is null || p.Questions.Count < 2)
             context.AddError("Lint.InsufficientCaseQuestions", pq.Id, $"Case question has {p.Questions?.Count ?? 0} sub-question(s); at least 2 are required.");
-        else if (p.Questions.Count > Phase3PayloadRules.MaxCaseQuestions)
-            context.AddWarning("Lint.ExcessiveCaseQuestions", pq.Id, $"Case question has {p.Questions.Count} sub-questions (recommended max {Phase3PayloadRules.MaxCaseQuestions}).");
+        else if (p.Questions.Count > PayloadRules.MaxCaseQuestions)
+            context.AddWarning("Lint.ExcessiveCaseQuestions", pq.Id, $"Case question has {p.Questions.Count} sub-questions (recommended max {PayloadRules.MaxCaseQuestions}).");
         if (p.Questions is not null)
         {
             foreach (var sub in p.Questions)
@@ -95,7 +95,7 @@ public sealed class CaseSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<CaseGroupPayload>(question.PayloadJson, out var cs);
+        PayloadCodec.TryDeserialize<CaseGroupPayload>(question.PayloadJson, out var cs);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (!string.IsNullOrWhiteSpace(cs?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(cs.Title)}\"");

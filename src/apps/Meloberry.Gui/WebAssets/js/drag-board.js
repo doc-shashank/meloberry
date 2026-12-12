@@ -123,7 +123,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
       const siblings = Array.from(parent.children).filter(
         (child) => child.classList.contains(cls) && child !== active.itemEl
       );
-      const targetRef = siblings[active.startIndex] || (active.type === "comp" ? parent.querySelector(":scope > .org-add-comp-slot-wrap, :scope > .org-add-comp-slot") : null);
+      const targetRef = siblings[active.startIndex] || (active.type === "comp" ? parent.querySelector(":scope > .org-add-comp-slot-wrap") : null);
       parent.insertBefore(active.itemEl, targetRef || null);
     }
     syncEmptyHints();
@@ -280,7 +280,7 @@ export function attachDragBoard(boardEl, callbacks = {}) {
     const ghostLeft = clientX - drag.offsetX;
     const ghostWidth = drag.width || drag.itemEl.getBoundingClientRect().width || 300;
     const ghostCenter = ghostLeft + ghostWidth * 0.5;
-    const addSlot = boardEl.querySelector(":scope > .org-add-comp-slot-wrap, :scope > .org-add-comp-slot") || null;
+    const addSlot = boardEl.querySelector(":scope > .org-add-comp-slot-wrap") || null;
 
     let insertBeforeEl = drag.itemEl.nextElementSibling;
     for (let i = 0; i < cards.length; i++) {

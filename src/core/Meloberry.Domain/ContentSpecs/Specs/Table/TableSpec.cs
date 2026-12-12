@@ -17,7 +17,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<IReadOnlyList<string>> Rows,
         string? Footnote);
 
-    public static partial class Phase1PayloadRules
+    public static partial class PayloadRules
     {
         [GeneratedRegex(@"^:?-+:?$", RegexOptions.Compiled)]
         private static partial Regex TableSeparatorCellRegex();
@@ -188,7 +188,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Table
 
         public IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block)
         {
-            if (!Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var tbl) || tbl is null)
+            if (!PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var tbl) || tbl is null)
                 yield break;
 
             if (!string.IsNullOrWhiteSpace(tbl.Title)) yield return tbl.Title;

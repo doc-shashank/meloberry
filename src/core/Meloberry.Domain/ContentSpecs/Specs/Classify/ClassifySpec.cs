@@ -20,7 +20,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         IReadOnlyList<ClassifyItem> Items,
         string? Explanation);
 
-    public static partial class Phase3PayloadRules
+    public static partial class PayloadRules
     {
         public const int MaxClassifyBuckets = 4;
         public const int MaxClassifyItems = 24;
@@ -139,7 +139,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<ClassifyPayload>(payloadJson, out var cl) &&
+            PayloadCodec.TryDeserialize<ClassifyPayload>(payloadJson, out var cl) &&
             cl is not null &&
             cl.Buckets is { Count: >= 2 } &&
             cl.Buckets.All(b => b is not null && !string.IsNullOrWhiteSpace(b.Name)) &&

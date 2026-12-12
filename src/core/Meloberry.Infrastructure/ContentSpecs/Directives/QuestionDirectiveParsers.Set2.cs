@@ -11,7 +11,7 @@ internal sealed class DiffDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "mode", "title", "bank", "fuzzy", "caseSensitive", "allowNoError", "placeholder", "explanation"
+        "ref", "mode", "title", "bank", "fuzzy", "caseSensitive", "allowNoError", "placeholder"
     };
 
     public override string CanonicalName => "diff";
@@ -31,8 +31,8 @@ internal sealed class DiffDirectiveParser : StandardMarkdownDirectiveParser
         if (!attrs.TryGetValue("mode", out var rawMode) || string.IsNullOrWhiteSpace(rawMode))
             return new Error("Markdown.InvalidDirectiveAttr", $"':::diff' at line {openLine} of '{sourceLabel}' requires a 'mode' attribute ('fill', 'spot-wrong', or 'rearrange').", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var mode = Phase2PayloadRules.NormalizeDiffMode(rawMode);
-        if (!Phase2PayloadRules.IsValidDiffMode(mode))
+        var mode = PayloadRules.NormalizeDiffMode(rawMode);
+        if (!PayloadRules.IsValidDiffMode(mode))
             return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'mode' value '{rawMode}' on ':::diff' at line {openLine} of '{sourceLabel}'. Use 'fill', 'spot-wrong', or 'rearrange'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
         var bankRes = TryParseBoolAttr(attrs, "bank", false, ":::diff", openLine, sourceLabel);
@@ -46,12 +46,12 @@ internal sealed class DiffDirectiveParser : StandardMarkdownDirectiveParser
 
         bool bank = bankRes.Value, fuzzy = fuzzyRes.Value, caseSensitive = csRes.Value, allowNoError = aneRes.Value;
 
-        var tableRes = Phase1PayloadRules.ParseMarkdownTable(body.MainBody);
+        var tableRes = PayloadRules.ParseMarkdownTable(body.MainBody);
         if (!tableRes.IsSuccess)
             return new Error("Markdown.InvalidDiff", $"Invalid ':::diff' table at line {openLine} of '{sourceLabel}': {tableRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
         var (headers, alignments, rows) = tableRes.Value;
-        var specialRes = Phase2PayloadRules.ParseDifferentiationTable(mode, headers, rows);
+        var specialRes = PayloadRules.ParseDifferentiationTable(mode, headers, rows);
         if (!specialRes.IsSuccess)
             return new Error("Markdown.InvalidDiff", $"Invalid ':::diff' at line {openLine} of '{sourceLabel}': {specialRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -61,7 +61,7 @@ internal sealed class DiffDirectiveParser : StandardMarkdownDirectiveParser
         if (mode == "spot-wrong" && !allowNoError && specialRes.Value.Count(c => c.IsError) == 0)
             return new Error("Markdown.InvalidDiff", $"':::diff{{mode=\"spot-wrong\"}}' at line {openLine} of '{sourceLabel}' must mark at least one '~~wrong~~ -> correction' cell or set 'allowNoError=true'.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -93,7 +93,7 @@ internal sealed class DiffDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: explanation,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -103,7 +103,7 @@ internal sealed class MechanismDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "title", "explanation"
+        "ref", "title"
     };
 
     public override string CanonicalName => "mechanism";
@@ -118,7 +118,7 @@ internal sealed class MechanismDirectiveParser : StandardMarkdownDirectiveParser
         attrs.TryGetValue("ref", out var refKey);
         attrs.TryGetValue("title", out var title);
 
-        var stepsRes = Phase2PayloadRules.ParseMechanismLines(body.MainBody);
+        var stepsRes = PayloadRules.ParseMechanismLines(body.MainBody);
         if (!stepsRes.IsSuccess)
             return new Error("Markdown.InvalidMechanism", $"Invalid ':::mechanism' at line {openLine} of '{sourceLabel}': {stepsRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -133,7 +133,7 @@ internal sealed class MechanismDirectiveParser : StandardMarkdownDirectiveParser
                 return new Error("Markdown.InvalidMechanism", $"':::mechanism' at line {openLine} of '{sourceLabel}' contains duplicate step text '{step.Text.Trim()}'.", ErrorType.Validation, Path: $"markdown:{openLine}");
         }
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -158,7 +158,7 @@ internal sealed class MechanismDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: explanation,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -168,7 +168,7 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "image", "masks", "mode", "style", "fuzzy", "caseSensitive", "explanation"
+        "ref", "image", "masks", "mode", "style", "fuzzy", "caseSensitive"
     };
 
     public override string CanonicalName => "relabel";
@@ -193,16 +193,16 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
         string mode = "bank";
         if (attrs.TryGetValue("mode", out var rawMode) && !string.IsNullOrWhiteSpace(rawMode))
         {
-            mode = Phase2PayloadRules.NormalizeRelabelMode(rawMode);
-            if (!Phase2PayloadRules.IsValidRelabelMode(mode))
+            mode = PayloadRules.NormalizeRelabelMode(rawMode);
+            if (!PayloadRules.IsValidRelabelMode(mode))
                 return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'mode' value '{rawMode}' on ':::relabel' at line {openLine} of '{sourceLabel}'. Use 'reveal', 'bank', or 'recall'.", ErrorType.Validation, Path: $"markdown:{openLine}");
         }
 
         string style = "solid";
         if (attrs.TryGetValue("style", out var rawStyle) && !string.IsNullOrWhiteSpace(rawStyle))
         {
-            style = Phase2PayloadRules.NormalizeRelabelStyle(rawStyle);
-            if (!Phase2PayloadRules.IsValidRelabelStyle(style))
+            style = PayloadRules.NormalizeRelabelStyle(rawStyle);
+            if (!PayloadRules.IsValidRelabelStyle(style))
                 return new Error("Markdown.InvalidDirectiveAttr", $"Invalid 'style' value '{rawStyle}' on ':::relabel' at line {openLine} of '{sourceLabel}'. Use 'solid', 'blur', 'pixelate', or 'whiteout'.", ErrorType.Validation, Path: $"markdown:{openLine}");
         }
 
@@ -232,7 +232,7 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
             if (!curX.HasValue || !curY.HasValue || !curW.HasValue || !curH.HasValue)
                 return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]' coordinates.", ErrorType.Validation, Path: $"markdown:{openLine}");
             var candidate = new RelabelBox(boxes.Count + 1, curLabel.Trim(), curAliases ?? [], curX.Value, curY.Value, curW.Value, curH.Value);
-            if (!Phase2PayloadRules.ValidateRelabelBox(candidate))
+            if (!PayloadRules.ValidateRelabelBox(candidate))
                 return new Error(
                     "Markdown.InvalidRelabel",
                     $"':::relabel' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds normalized coordinates [{curX.Value}, {curY.Value}, {curW.Value}, {curH.Value}]. Expected normalized 0..1 image fractions with 0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1.",
@@ -404,7 +404,7 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
         if (include is { Count: > 0 } && masksPath is null)
             return new Error("Markdown.InvalidRelabel", $"':::relabel' at line {openLine} of '{sourceLabel}' can only use 'include:' with a 'masks'/'masksPath' sidecar.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -422,8 +422,8 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
             fuzzy,
             caseSensitive,
             explanation,
-            SourceMasksPath: masksPath,
-            IncludeLabels: include);
+            MasksPath: masksPath,
+            Include: include);
 
         return new MarkdownDirectiveResult(Question: new JsonQuestionSpec(
             Type: "relabel",
@@ -437,6 +437,6 @@ internal sealed class RelabelDirectiveParser : StandardMarkdownDirectiveParser
             ImagePath: null,
             Explanation: explanation,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }

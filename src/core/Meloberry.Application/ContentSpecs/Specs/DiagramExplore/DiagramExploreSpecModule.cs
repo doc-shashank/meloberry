@@ -52,7 +52,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
 
     public async Task LintBlockAsync(ArticleBlock block, SpecLintContext context, CancellationToken ct)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var p) || p is null)
+        if (!PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var p) || p is null)
         {
             context.AddError("Lint.InvalidDiagramExplorePayload", block.Id, "Diagram Explorer block has missing or invalid payload JSON.");
             return;
@@ -64,8 +64,8 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
             context.AddError("Lint.EmptyDiagramHotspots", block.Id, "Diagram Explorer block must define at least 1 annotated hotspot.");
             return;
         }
-        if (p.Hotspots.Count > Phase3PayloadRules.MaxHotspots)
-            context.AddWarning("Lint.ExcessiveDiagramHotspots", block.Id, $"Diagram Explorer block has {p.Hotspots.Count} hotspots (recommended max {Phase3PayloadRules.MaxHotspots}).");
+        if (p.Hotspots.Count > PayloadRules.MaxHotspots)
+            context.AddWarning("Lint.ExcessiveDiagramHotspots", block.Id, $"Diagram Explorer block has {p.Hotspots.Count} hotspots (recommended max {PayloadRules.MaxHotspots}).");
         for (int i = 0; i < p.Hotspots.Count; i++)
         {
             var hs = p.Hotspots[i];
@@ -78,7 +78,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
                 context.AddError("Lint.EmptyDiagramHotspotLabel", block.Id, $"Diagram hotspot #{i + 1} has an empty label.");
             if (string.IsNullOrWhiteSpace(hs.Note))
                 context.AddError("Lint.EmptyDiagramHotspotNote", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has an empty annotation note.");
-            if (!Phase3PayloadRules.HasValidHotspotBounds(hs))
+            if (!PayloadRules.HasValidHotspotBounds(hs))
                 context.AddError("Lint.InvalidDiagramHotspotBounds", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has out-of-bounds rect [{hs.X}, {hs.Y}, {hs.W}, {hs.H}]. Coordinates must stay in 0..1 with x+w<=1 and y+h<=1.");
         }
     }
@@ -87,10 +87,10 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
     {
         var attrs = new List<string>();
         if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
-        Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var diag);
+        PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var diag);
         var img = !string.IsNullOrWhiteSpace(block.ImagePath) ? block.ImagePath : (diag?.ImagePath ?? string.Empty);
         attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(img)}\"");
-        var title = diag?.Title ?? block.CalloutTitle;
+        var title = diag?.Title ?? block.Title;
         var caption = diag?.Caption ?? block.Caption;
         if (!string.IsNullOrWhiteSpace(title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(title)}\"");
         if (!string.IsNullOrWhiteSpace(caption)) attrs.Add($"caption=\"{SpecModuleHelpers.EscapeAttr(caption)}\"");

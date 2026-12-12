@@ -36,7 +36,6 @@ internal sealed class MarkdownDirectiveParseContext(
 internal interface IMarkdownDirectiveParser
 {
     string CanonicalName { get; }
-    IReadOnlyList<string> Aliases { get; }
     MarkdownDirectiveCategory Category { get; }
 
     Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext context);
@@ -45,7 +44,6 @@ internal interface IMarkdownDirectiveParser
 internal abstract class StandardMarkdownDirectiveParser : IMarkdownDirectiveParser
 {
     public abstract string CanonicalName { get; }
-    public virtual IReadOnlyList<string> Aliases => [CanonicalName];
     public abstract MarkdownDirectiveCategory Category { get; }
 
     protected virtual string PositionalArgHint => string.Empty;

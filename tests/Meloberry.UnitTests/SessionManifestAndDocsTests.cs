@@ -176,11 +176,11 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         Assert.Equal(@"Path C:\new\test", ok.Draft.Description);
         Assert.Equal("a2", ok.Draft.Components[0].Id);
         Assert.Equal("a1", ok.Draft.Components[1].Id);
-        var textSel = Assert.Single(ok.Draft.Components[0].Selections, s => s.Topic == "text");
-        Assert.Equal("High yield focus", textSel.Notes);
-        Assert.NotNull(textSel.Modes);
-        Assert.Contains("compact", textSel.Modes!);
-        Assert.Contains("visual", textSel.Modes!);
+        var textItem = Assert.Single(ok.Draft.Components[0].OrderedItems!, i => i.Topic == "text");
+        Assert.Equal("High yield focus", textItem.Notes);
+        Assert.NotNull(textItem.Subtype);
+        Assert.Contains("compact", textItem.Subtype);
+        Assert.Contains("visual", textItem.Subtype);
         Assert.Contains("Under-indented second line", ok.Draft.Components[1].OrderedItems![0].Content!.RawText);
 
         // 2. Conflicting content fields, invalid component id, and image-without-raw on mcq
@@ -246,7 +246,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
             WorkingDirectory: ws,
             Components:
             [
-                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Art", [],
+                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Art",
                 [
                     new BlueprintSpecInstance("s_txt", "text", 1, Content: new BlueprintContentSource(
                         BlueprintContentMode.RawText, RawText: "See [missing](mby://card/nonexistent_card).")),
@@ -254,7 +254,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
                         BlueprintContentMode.RawText,
                         RawText: ":::diagram-explore{image=\"assets/fig1.png\"}\nboxes:\n  - label: \"A\"\n    rect: [120, 40, 80, 30]\n    note: \"Pixel coords\"\n:::"))
                 ]),
-                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz", [],
+                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz",
                 [
                     new BlueprintSpecInstance("s_match", "match", 1, Content: new BlueprintContentSource(
                         BlueprintContentMode.RawText,

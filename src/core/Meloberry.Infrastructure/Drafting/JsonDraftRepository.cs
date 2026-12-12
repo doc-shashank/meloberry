@@ -49,10 +49,6 @@ public sealed class JsonDraftRepository : IDraftRepository
                 {
                     throw;
                 }
-                catch (JsonException)
-                {
-                    return WorkspaceDraft.CreateDefault(normWs);
-                }
                 catch (IOException) when (attempt < 3)
                 {
                     await Task.Delay(25, cancellationToken);

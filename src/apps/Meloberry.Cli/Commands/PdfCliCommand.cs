@@ -268,7 +268,7 @@ public sealed class PdfCliCommand : CliCommand
 
             var selectors = context.PositionalArgs.Skip(2).ToList();
             var format = (context.GetOptionValue("format") ?? "png").Trim().ToLowerInvariant();
-            if (format is not ("png" or "jpg" or "jpeg"))
+            if (format is not ("png" or "jpg"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{format}'. Use 'png' or 'jpg'.", context.GlobalOptions.Json);
 
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))

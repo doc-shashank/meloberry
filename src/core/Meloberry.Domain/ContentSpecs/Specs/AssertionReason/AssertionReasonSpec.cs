@@ -11,7 +11,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string Scheme,
         string? Explanation);
 
-    public static partial class Phase1PayloadRules
+    public static partial class PayloadRules
     {
         public static readonly IReadOnlyList<string> AssertionReasonAnswers =
             ["both-explain", "both-no-explain", "a-true-r-false", "a-false-r-true", "both-false"];
@@ -57,7 +57,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<AssertionReasonPayload>(payloadJson, out var ar) &&
+            PayloadCodec.TryDeserialize<AssertionReasonPayload>(payloadJson, out var ar) &&
             ar is not null &&
             ar.Assertion is not null &&
             ar.Reason is not null &&

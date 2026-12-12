@@ -39,11 +39,6 @@ export function createOrganizeCanvasController(hostEl, {
     return { comps, comp };
   };
 
-  const getTopicSelection = (comp, topic) => {
-    const t = String(topic || "").toLowerCase();
-    return (comp?.selections || []).find((s) => String(s?.topic || "").toLowerCase() === t) || null;
-  };
-
   const postToFrame = (msg) => {
     const frame = hostEl.querySelector("#orgCanvasFrame");
     try {
@@ -200,14 +195,10 @@ export function createOrganizeCanvasController(hostEl, {
 
     const specIdx = items.findIndex((s) => s.id === specId);
     const totalSpecs = items.length;
-    const sel = getTopicSelection(comp, spec.topic);
     const modeGroups = Array.isArray(def?.modeGroups) ? def.modeGroups : [];
     const selectedModes = new Set();
     if (spec.subtype) {
       for (const tok of String(spec.subtype).split(/[\s,]+/).filter(Boolean)) selectedModes.add(tok);
-    }
-    for (const m of sel?.modes || []) {
-      if (m) selectedModes.add(m);
     }
     const initialModesKey = Array.from(selectedModes).sort().join("|");
 

@@ -239,13 +239,6 @@ begin
           'Meloberry v{#AppVersion} is already installed on this computer.' + #13#10 + #13#10 +
           'Click Next to repair or reinstall the application files, or use Windows Settings -> Apps to uninstall Meloberry.';
       end;
-    imDowngrade:
-      begin
-        WizardForm.WelcomeLabel1.Caption := 'Downgrade Meloberry to {#AppVersion}';
-        WizardForm.WelcomeLabel2.Caption :=
-          'Warning: A newer version (Meloberry v' + ExistingVersion + ') is currently installed.' + #13#10 + #13#10 +
-          'Continuing (/ALLOWDOWNGRADE) will replace it with v{#AppVersion}.';
-      end;
   end;
 
   PrereqPage := CreateCustomPage(

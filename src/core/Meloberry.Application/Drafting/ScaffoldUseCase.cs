@@ -16,7 +16,8 @@ public sealed record GenerateScaffoldCommand(
     string? OutputPath = null,
     bool StageForApply = false,
     bool AllowPlaceholders = false,
-    string? BaseDirectoryOverride = null);
+    string? BaseDirectoryOverride = null,
+    bool IsPreset = false);
 
 public sealed record GeneratedScaffoldResult(
     string Format,
@@ -42,9 +43,8 @@ public sealed class GenerateScaffoldHandler(
     public async Task<Result<GeneratedScaffoldResult>> HandleAsync(GenerateScaffoldCommand command, CancellationToken cancellationToken = default)
     {
         var format = string.IsNullOrWhiteSpace(command.Format) ? "md" : command.Format.Trim().ToLowerInvariant();
-        if (format is not ("md" or "markdown" or "json"))
+        if (format is not ("md" or "json"))
             return new Error("Cli.InvalidArgs", $"Invalid --format '{command.Format}'. Use 'md' or 'json'.", ErrorType.Validation);
-        if (format == "markdown") format = "md";
 
         string rawInput;
         string baseDir = !string.IsNullOrWhiteSpace(command.BaseDirectoryOverride)
@@ -69,7 +69,12 @@ public sealed class GenerateScaffoldHandler(
         if (string.IsNullOrWhiteSpace(rawInput))
             return new Error("Scaffold.InvalidBlueprint", "Scaffold blueprint JSON cannot be empty.", ErrorType.Validation);
 
-        var normRes = ParseAndNormalizeBlueprint(rawInput, command.AllowPlaceholders);
+        bool isPreset = command.IsPreset ||
+            (!string.IsNullOrWhiteSpace(command.InputFilePath) &&
+             command.InputFilePath.Trim().EndsWith(".mbypreset", StringComparison.OrdinalIgnoreCase));
+        var normRes = isPreset
+            ? ParsePresetBlueprint(rawInput, command.AllowPlaceholders)
+            : ParseDraftBlueprint(rawInput, command.AllowPlaceholders);
         if (!normRes.IsSuccess) return normRes.Error!;
         var blueprint = normRes.Value;
 
@@ -197,42 +202,41 @@ public sealed class GenerateScaffoldHandler(
         }
     }
 
-    private static Result<NormalizedBlueprint> ParseAndNormalizeBlueprint(string rawJson, bool cliAllowPlaceholders)
+    private static Result<NormalizedBlueprint> ParsePresetBlueprint(string rawJson, bool cliAllowPlaceholders)
     {
         try
         {
-            var node = JsonNode.Parse(rawJson, documentOptions: new JsonDocumentOptions
+            var preset = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, ReadOptions);
+            if (preset is null)
+                return new Error("Scaffold.InvalidBlueprint", "Invalid '.mbypreset' blueprint JSON.", ErrorType.Validation);
+
+            if (preset.Scope == PresetFileScope.Component)
             {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
-            });
-            if (node is not JsonObject obj)
-                return new Error("Scaffold.InvalidBlueprint", "Blueprint input must be a JSON object.", ErrorType.Validation);
-
-            bool isPreset = obj.ContainsKey("formatVersion") || obj.ContainsKey("scope") ||
-                            obj.ContainsKey("workflowPreset") || obj.ContainsKey("componentPreset");
-
-            if (isPreset)
-            {
-                var preset = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, ReadOptions);
-                if (preset is null || string.IsNullOrWhiteSpace(preset.Name))
-                    return new Error("Scaffold.InvalidBlueprint", "'.mbypreset' blueprint requires a non-empty 'name'.", ErrorType.Validation);
-
-                if (preset.Scope == PresetFileScope.Component)
-                {
-                    if (preset.ComponentPreset is null)
-                        return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires 'componentPreset'.", ErrorType.Validation);
-                    return new NormalizedBlueprint(preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
-                }
-
-                if (preset.WorkflowPreset is null)
-                    return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires 'workflowPreset'.", ErrorType.Validation);
-
-                var wf = preset.WorkflowPreset;
-                var wfComps = wf.Components ?? [];
-                return new NormalizedBlueprint(string.IsNullOrWhiteSpace(wf.Name) ? preset.Name : wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? preset.Description : wf.Description, wfComps, cliAllowPlaceholders);
+                if (string.IsNullOrWhiteSpace(preset.Name))
+                    return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires a non-empty 'name'.", ErrorType.Validation);
+                if (preset.ComponentPreset is null)
+                    return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires 'componentPreset'.", ErrorType.Validation);
+                return new NormalizedBlueprint(preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
             }
 
+            if (preset.WorkflowPreset is null)
+                return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires 'workflowPreset'.", ErrorType.Validation);
+            if (string.IsNullOrWhiteSpace(preset.WorkflowPreset.Name))
+                return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires a non-empty 'workflowPreset.name'.", ErrorType.Validation);
+
+            var wf = preset.WorkflowPreset;
+            return new NormalizedBlueprint(wf.Name, wf.Description, wf.Components ?? [], cliAllowPlaceholders);
+        }
+        catch (JsonException ex)
+        {
+            return new Error("Json.ParseError", $"Invalid scaffold preset JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
+        }
+    }
+
+    private static Result<NormalizedBlueprint> ParseDraftBlueprint(string rawJson, bool cliAllowPlaceholders)
+    {
+        try
+        {
             var draft = JsonSerializer.Deserialize<PromptDraftBlueprint>(rawJson, ReadOptions);
             if (draft is null)
                 return new Error("Scaffold.InvalidBlueprint", "Invalid PromptDraft blueprint JSON.", ErrorType.Validation);
@@ -305,19 +309,6 @@ public sealed class GenerateScaffoldHandler(
 
                 var trimmed = rawBody.TrimStart('\uFEFF').Trim();
                 var key = $"{comp.Id}:{inst.Id}";
-
-                if (trimmed.StartsWith("{", StringComparison.Ordinal) && !trimmed.StartsWith("{{", StringComparison.Ordinal))
-                {
-                    try
-                    {
-                        if (JsonNode.Parse(trimmed) is JsonObject directObj)
-                        {
-                            result[key] = directObj;
-                            continue;
-                        }
-                    }
-                    catch (JsonException) { }
-                }
 
                 var parsedRes = await specLoader.ParseFragmentAsync(
                     inst.Topic,
@@ -420,170 +411,132 @@ public sealed class GenerateScaffoldHandler(
     private static void MergeBlockPayloadJson(JsonObject target, string blockKind, string? payloadJson)
     {
         if (string.IsNullOrWhiteSpace(payloadJson)) return;
-        try
+        if (JsonNode.Parse(payloadJson) is not JsonObject payloadObj) return;
+        bool isDiagram = string.Equals(blockKind, "diagram-explore", StringComparison.OrdinalIgnoreCase);
+        bool isReveal = string.Equals(blockKind, "reveal", StringComparison.OrdinalIgnoreCase);
+        bool hasMasksPath = isDiagram &&
+            payloadObj.TryGetPropertyValue("masksPath", out var masksNode) &&
+            masksNode is JsonValue mv && mv.TryGetValue<string>(out var masksStr) &&
+            !string.IsNullOrWhiteSpace(masksStr);
+
+        foreach (var kv in payloadObj)
         {
-            if (JsonNode.Parse(payloadJson) is not JsonObject payloadObj) return;
-            bool isDiagram = string.Equals(blockKind, "diagram-explore", StringComparison.OrdinalIgnoreCase);
-            bool isReveal = string.Equals(blockKind, "reveal", StringComparison.OrdinalIgnoreCase);
-            bool hasMasksPath = isDiagram &&
-                payloadObj.TryGetPropertyValue("sourceMasksPath", out var masksNode) &&
-                masksNode is JsonValue mv && mv.TryGetValue<string>(out var masksStr) &&
-                !string.IsNullOrWhiteSpace(masksStr);
+            if (kv.Value is null || target.ContainsKey(kv.Key)) continue;
 
-            foreach (var kv in payloadObj)
+            if (isDiagram && string.Equals(kv.Key, "hotspots", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray hsArr)
             {
-                if (kv.Value is null) continue;
-                var destKey = kv.Key;
-                if (isDiagram && string.Equals(kv.Key, "sourceMasksPath", StringComparison.OrdinalIgnoreCase))
-                    destKey = "masksPath";
-                if (target.ContainsKey(destKey)) continue;
-
-                if (isDiagram && string.Equals(destKey, "hotspots", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray hsArr)
+                var cleaned = new JsonArray();
+                foreach (var item in hsArr)
                 {
-                    var cleaned = new JsonArray();
-                    foreach (var item in hsArr)
+                    if (item is not JsonObject hsObj) continue;
+                    var copy = (JsonObject)hsObj.DeepClone();
+                    copy.Remove("index");
+                    if (hasMasksPath)
                     {
-                        if (item is not JsonObject hsObj) continue;
-                        var copy = (JsonObject)hsObj.DeepClone();
-                        copy.Remove("index");
-                        if (hasMasksPath)
-                        {
-                            copy.Remove("x");
-                            copy.Remove("y");
-                            copy.Remove("w");
-                            copy.Remove("h");
-                            copy.Remove("rect");
-                        }
-                        cleaned.Add(copy);
+                        copy.Remove("x"); copy.Remove("y"); copy.Remove("w"); copy.Remove("h");
                     }
-                    target[destKey] = cleaned;
-                    continue;
-                }
-
-                if (isReveal && string.Equals(destKey, "steps", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray stepArr)
-                {
-                    var cleaned = new JsonArray();
-                    foreach (var item in stepArr)
+                    else if (copy.TryGetPropertyValue("x", out var xn) && copy.TryGetPropertyValue("y", out var yn) &&
+                             copy.TryGetPropertyValue("w", out var wn) && copy.TryGetPropertyValue("h", out var hn))
                     {
-                        if (item is not JsonObject stepObj) continue;
-                        var copy = (JsonObject)stepObj.DeepClone();
-                        copy.Remove("index");
-                        cleaned.Add(copy);
+                        copy["rect"] = new JsonArray(xn!.DeepClone(), yn!.DeepClone(), wn!.DeepClone(), hn!.DeepClone());
+                        copy.Remove("x"); copy.Remove("y"); copy.Remove("w"); copy.Remove("h");
                     }
-                    target[destKey] = cleaned;
-                    continue;
+                    cleaned.Add(copy);
                 }
-
-                target[destKey] = kv.Value.DeepClone();
+                target[kv.Key] = cleaned;
+                continue;
             }
+
+            if (isReveal && string.Equals(kv.Key, "steps", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray stepArr)
+            {
+                var cleaned = new JsonArray();
+                foreach (var item in stepArr)
+                {
+                    if (item is not JsonObject stepObj) continue;
+                    var copy = (JsonObject)stepObj.DeepClone();
+                    copy.Remove("index");
+                    cleaned.Add(copy);
+                }
+                target[kv.Key] = cleaned;
+                continue;
+            }
+
+            target[kv.Key] = kv.Value.DeepClone();
         }
-        catch (JsonException) { }
     }
 
     private static void MergeQuestionPayloadJson(JsonObject target, string questionType, string? payloadJson)
     {
         if (string.IsNullOrWhiteSpace(payloadJson)) return;
-        try
+        if (JsonNode.Parse(payloadJson) is not JsonObject payloadObj) return;
+        var qt = questionType.Trim().ToLowerInvariant();
+        bool hasMasksPath = qt == "relabel" &&
+            payloadObj.TryGetPropertyValue("masksPath", out var masksNode) &&
+            masksNode is JsonValue mv && mv.TryGetValue<string>(out var masksStr) &&
+            !string.IsNullOrWhiteSpace(masksStr);
+
+        foreach (var kv in payloadObj)
         {
-            if (JsonNode.Parse(payloadJson) is not JsonObject payloadObj) return;
-            var qt = questionType.Trim().ToLowerInvariant();
-            bool hasSourceMasks = qt == "relabel" &&
-                payloadObj.TryGetPropertyValue("sourceMasksPath", out var masksNode) &&
-                masksNode is JsonValue mv && mv.TryGetValue<string>(out var masksStr) &&
-                !string.IsNullOrWhiteSpace(masksStr);
+            if (kv.Value is null || target.ContainsKey(kv.Key)) continue;
+            var key = kv.Key;
 
-            foreach (var kv in payloadObj)
+            if ((qt == "fill-blank" && string.Equals(key, "blanks", StringComparison.OrdinalIgnoreCase)) ||
+                (qt == "spot-error" && string.Equals(key, "segments", StringComparison.OrdinalIgnoreCase)) ||
+                (qt == "diff" && string.Equals(key, "specialCells", StringComparison.OrdinalIgnoreCase)) ||
+                (qt == "case" && string.Equals(key, "questions", StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            if (qt == "relabel" && string.Equals(key, "boxes", StringComparison.OrdinalIgnoreCase))
             {
-                if (kv.Value is null) continue;
-                var key = kv.Key;
-
-                if ((qt is "fill-blank" or "spot-error") && string.Equals(key, "template", StringComparison.OrdinalIgnoreCase))
+                if (hasMasksPath) continue;
+                if (kv.Value is JsonArray boxArr)
                 {
-                    if (!target.ContainsKey("text"))
-                        target["text"] = kv.Value.DeepClone();
-                    continue;
-                }
-                if (qt == "fill-blank" && string.Equals(key, "blanks", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (qt == "spot-error" && string.Equals(key, "segments", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (qt == "diff" && string.Equals(key, "specialCells", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (qt == "case" && string.Equals(key, "questions", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (qt == "relabel")
-                {
-                    if (string.Equals(key, "sourceMasksPath", StringComparison.OrdinalIgnoreCase))
+                    var cleaned = new JsonArray();
+                    foreach (var item in boxArr)
                     {
-                        if (!target.ContainsKey("masksPath"))
-                            target["masksPath"] = kv.Value.DeepClone();
-                        continue;
-                    }
-                    if (string.Equals(key, "includeLabels", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (!target.ContainsKey("include"))
-                            target["include"] = kv.Value.DeepClone();
-                        continue;
-                    }
-                    if (string.Equals(key, "boxes", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (hasSourceMasks)
-                            continue;
-                        if (kv.Value is JsonArray boxArr)
+                        if (item is not JsonObject boxObj) continue;
+                        var copy = (JsonObject)boxObj.DeepClone();
+                        copy.Remove("index");
+                        if (copy.TryGetPropertyValue("x", out var xn) && copy.TryGetPropertyValue("y", out var yn) &&
+                            copy.TryGetPropertyValue("w", out var wn) && copy.TryGetPropertyValue("h", out var hn))
                         {
-                            var cleaned = new JsonArray();
-                            foreach (var item in boxArr)
-                            {
-                                if (item is not JsonObject boxObj) continue;
-                                var copy = (JsonObject)boxObj.DeepClone();
-                                copy.Remove("index");
-                                cleaned.Add(copy);
-                            }
-                            if (!target.ContainsKey("boxes"))
-                                target["boxes"] = cleaned;
-                            continue;
+                            copy["rect"] = new JsonArray(xn!.DeepClone(), yn!.DeepClone(), wn!.DeepClone(), hn!.DeepClone());
+                            copy.Remove("x"); copy.Remove("y"); copy.Remove("w"); copy.Remove("h");
                         }
-                    }
-                }
-                if (qt == "classify" && string.Equals(key, "items", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray clsArr)
-                {
-                    var cleaned = new JsonArray();
-                    foreach (var item in clsArr)
-                    {
-                        if (item is not JsonObject itemObj) continue;
-                        var copy = (JsonObject)itemObj.DeepClone();
-                        copy.Remove("itemId");
                         cleaned.Add(copy);
                     }
-                    if (!target.ContainsKey("items"))
-                        target["items"] = cleaned;
+                    target["boxes"] = cleaned;
                     continue;
                 }
-                if (qt == "match" && string.Equals(key, "pairs", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray pairArr)
-                {
-                    var cleaned = new JsonArray();
-                    foreach (var item in pairArr)
-                    {
-                        if (item is not JsonObject pairObj) continue;
-                        var copy = (JsonObject)pairObj.DeepClone();
-                        copy.Remove("pairId");
-                        cleaned.Add(copy);
-                    }
-                    if (!target.ContainsKey("pairs"))
-                        target["pairs"] = cleaned;
-                    continue;
-                }
-
-                if (target.ContainsKey(key)) continue;
-                target[key] = kv.Value.DeepClone();
             }
-        }
-        catch (JsonException) { }
-    }
-}
+            if (qt == "classify" && string.Equals(key, "items", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray clsArr)
+            {
+                var cleaned = new JsonArray();
+                foreach (var item in clsArr)
+                {
+                    if (item is not JsonObject itemObj) continue;
+                    var copy = (JsonObject)itemObj.DeepClone();
+                    copy.Remove("itemId");
+                    cleaned.Add(copy);
+                }
+                target["items"] = cleaned;
+                continue;
+            }
+            if (qt == "match" && string.Equals(key, "pairs", StringComparison.OrdinalIgnoreCase) && kv.Value is JsonArray pairArr)
+            {
+                var cleaned = new JsonArray();
+                foreach (var item in pairArr)
+                {
+                    if (item is not JsonObject pairObj) continue;
+                    var copy = (JsonObject)pairObj.DeepClone();
+                    copy.Remove("pairId");
+                    cleaned.Add(copy);
+                }
+                target["pairs"] = cleaned;
+                continue;
+            }
 
-file static class BlueprintPresetExtensions
-{
-    public static string TitleOrName(this WorkflowPreset wf, string fallback) =>
-        !string.IsNullOrWhiteSpace(wf.Name) ? wf.Name : fallback;
+            target[key] = kv.Value.DeepClone();
+        }
+    }
 }

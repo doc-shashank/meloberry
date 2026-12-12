@@ -10,7 +10,6 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Application.Workspaces;
 
 public sealed record ApplyWorkspaceSpecCommand(
-    string? TargetAddress,
     string? JsonFilePath,
     string? InlineJson = null,
     string? WorkingDirectory = null,
@@ -19,7 +18,6 @@ public sealed record ApplyWorkspaceSpecCommand(
     bool Quiet = false,
     bool Verbose = false,
     string? AssetBaseDirectoryOverride = null,
-    int? InsertAtIndex = null,
     DeclarativeApplySpec? PreParsedSpec = null);
 
 public sealed record AppliedComponentSummary(
@@ -48,17 +46,10 @@ public sealed class WorkspaceApplyHandler(
     IWorkspaceRepository repository,
     IDeclarativeSpecLoader specLoader,
     IContentInspector contentInspector,
-    EntityAddressResolver addressResolver,
     LintHandler lintHandler)
 {
     public async Task<Result<ApplyWorkspaceSpecResponse>> HandleAsync(ApplyWorkspaceSpecCommand command, CancellationToken cancellationToken = default)
     {
-        if (command.InsertAtIndex.HasValue && string.IsNullOrWhiteSpace(command.TargetAddress))
-            return new Error("Cli.InvalidArgs", "Option '--at' requires a target address.", ErrorType.Validation);
-
-        if (command.InsertAtIndex is int requestedAt && requestedAt < 1)
-            return IndexErrors.OutOfIndexBounds(requestedAt, 1, 1);
-
         DeclarativeApplySpec spec;
         if (command.PreParsedSpec is not null)
         {
@@ -99,22 +90,7 @@ public sealed class WorkspaceApplyHandler(
         var addedQuestions = new List<string>();
         bool deferLint = !command.DryRun && command.DeferPostPersistLint;
 
-        if (string.IsNullOrWhiteSpace(command.TargetAddress))
-        {
-            return await CreateNewWorkspaceAsync(spec, command.WorkingDirectory, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, cancellationToken);
-        }
-
-        var resolved = await addressResolver.ResolveAsync(command.TargetAddress, cancellationToken);
-        if (!resolved.IsSuccess) return resolved.Error!;
-        var target = resolved.Value;
-
-        return target.EntityKind switch
-        {
-            "session" => await AppendToSessionAsync(target.Session!, target.StorageDirectory, spec, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, command.InsertAtIndex, cancellationToken),
-            "component" => await AppendToComponentAsync(target.Session!, target.Component!, target.StorageDirectory, spec, command.DryRun, command.Quiet, command.Verbose, jsonDir, cwd, addedBlocks, addedQuestions, command.InsertAtIndex, cancellationToken),
-            "quiz" => await AppendToQuizAsync(target.Quiz!, target.StorageDirectory, spec, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedQuestions, command.InsertAtIndex, cancellationToken),
-            _ => new Error("Apply.UnsupportedTarget", $"Target '{command.TargetAddress}' ({target.EntityKind}) cannot be used with apply. Target a session, component, quiz, or omit target.", ErrorType.Validation)
-        };
+        return await CreateNewWorkspaceAsync(spec, command.WorkingDirectory, command.DryRun, deferLint, command.Quiet, command.Verbose, jsonDir, cwd, addedComponents, addedBlocks, addedQuestions, cancellationToken);
     }
 
     private async Task<Result<ApplyWorkspaceSpecResponse>> CreateNewWorkspaceAsync(
@@ -154,10 +130,10 @@ public sealed class WorkspaceApplyHandler(
             spec = spec with
             {
                 Kind = "session",
-                Name = spec.Name ?? spec.Title ?? "Study Session",
+                Title = spec.Title ?? "Study Session",
                 Components =
                 [
-                    new DeclarativeComponentSpec("article", spec.Title ?? spec.Name, null, spec.Blocks, null, spec.LayoutOverrides, spec.Ref, jsonDir, spec.Links)
+                    new DeclarativeComponentSpec("article", spec.Title, null, spec.Blocks, null, spec.LayoutOverrides, spec.Ref, jsonDir, spec.Links)
                 ],
                 Blocks = null,
                 LayoutOverrides = null,
@@ -167,7 +143,7 @@ public sealed class WorkspaceApplyHandler(
             kind = "session";
         }
 
-        if (kind is "session" or "quiz" or "mcq" or "flashcard" or "mixed")
+        if (kind is "session" or "quiz")
         {
             if (spec.LayoutOverrides is { Count: > 0 })
                 return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not workspace roots.", ErrorType.Validation);
@@ -196,9 +172,9 @@ public sealed class WorkspaceApplyHandler(
 
             try
             {
-                if (!string.IsNullOrWhiteSpace(spec.Name))
+                if (!string.IsNullOrWhiteSpace(spec.Title))
                 {
-                    var nameRes = session.SetName(spec.Name);
+                    var nameRes = session.SetName(spec.Title);
                     if (!nameRes.IsSuccess) { CleanupDirectory(storageDir); return nameRes.Error!; }
                 }
                 if (spec.Description is not null)
@@ -254,14 +230,12 @@ public sealed class WorkspaceApplyHandler(
             }
         }
 
-        if (kind is "quiz" or "mcq" or "flashcard" or "mixed")
+        if (kind == "quiz")
         {
             if (spec.Components is { Count: > 0 } || spec.Blocks is { Count: > 0 })
                 return new Error("Json.InvalidFieldForType", "Quiz JSON cannot include 'components' or article 'blocks'.", ErrorType.Validation);
 
-            var quizType = !string.IsNullOrWhiteSpace(spec.QuizType)
-                ? spec.QuizType
-                : (kind == "quiz" ? "mixed" : kind);
+            var quizType = !string.IsNullOrWhiteSpace(spec.QuizType) ? spec.QuizType : "mixed";
 
             var quizId = idGenerator.NewQuizId();
             var storageDir = dryRun
@@ -279,9 +253,9 @@ public sealed class WorkspaceApplyHandler(
 
             try
             {
-                if (!string.IsNullOrWhiteSpace(spec.Name))
+                if (!string.IsNullOrWhiteSpace(spec.Title))
                 {
-                    var nameRes = quiz.SetName(spec.Name);
+                    var nameRes = quiz.SetName(spec.Title);
                     if (!nameRes.IsSuccess) { CleanupDirectory(storageDir); return nameRes.Error!; }
                 }
                 if (spec.Description is not null)
@@ -331,264 +305,6 @@ public sealed class WorkspaceApplyHandler(
         return new Error("Json.InvalidSpec", $"Unsupported workspace kind '{spec.Kind}'. Use 'session' or 'quiz'.", ErrorType.Validation);
     }
 
-    private async Task<Result<ApplyWorkspaceSpecResponse>> AppendToSessionAsync(
-        StudySession session,
-        string realStorageDir,
-        DeclarativeApplySpec spec,
-        bool dryRun,
-        bool skipPostPersistLint,
-        bool quiet,
-        bool verbose,
-        string jsonDir,
-        string cwd,
-        List<SessionComponent> addedComponents,
-        List<string> addedBlocks,
-        List<string> addedQuestions,
-        int? insertAtIndex,
-        CancellationToken ct)
-    {
-        if (spec.Order is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Top-level 'order' is only supported in directory manifests ('_session.md' or 'session.json').", ErrorType.Validation);
-
-        if (insertAtIndex is int at && (at < 1 || at > session.Components.Count + 1))
-            return IndexErrors.OutOfIndexBounds(at, 1, session.Components.Count + 1);
-
-        var compsToAdd = new List<DeclarativeComponentSpec>();
-        bool isSingleComponentSpec = false;
-        if (spec.Components is { Count: > 0 })
-        {
-            if (spec.Blocks is { Count: > 0 } || spec.Questions is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Cannot mix 'components[]' with root 'blocks' or 'questions'.", ErrorType.Validation);
-            if (spec.LayoutOverrides is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not session roots.", ErrorType.Validation);
-            if (!string.IsNullOrWhiteSpace(spec.Ref))
-                return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not session roots.", ErrorType.Validation);
-            compsToAdd.AddRange(spec.Components);
-        }
-        else if (spec.Blocks is { Count: > 0 } || spec.Questions is { Count: > 0 } ||
-                 (spec.Kind is not null && !string.Equals(spec.Kind, "session", StringComparison.OrdinalIgnoreCase)))
-        {
-            isSingleComponentSpec = true;
-            var singleKind = spec.Kind ?? (spec.Blocks is { Count: > 0 } ? "article" : "quiz");
-            compsToAdd.Add(new DeclarativeComponentSpec(
-                singleKind, spec.Title ?? spec.Name, spec.QuizType, spec.Blocks, spec.Questions, spec.LayoutOverrides, spec.Ref, jsonDir, Links: spec.Links));
-        }
-        else
-        {
-            if (spec.LayoutOverrides is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not session roots.", ErrorType.Validation);
-            if (!string.IsNullOrWhiteSpace(spec.Ref))
-                return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not session roots.", ErrorType.Validation);
-        }
-
-        if (!isSingleComponentSpec)
-        {
-            if (!string.IsNullOrWhiteSpace(spec.Name))
-            {
-                var nameRes = session.SetName(spec.Name);
-                if (!nameRes.IsSuccess) return nameRes.Error!;
-            }
-            if (spec.Description is not null)
-                session.SetDescription(spec.Description);
-        }
-
-        return await ExecuteAppendWithRollbackAsync(
-            realStorageDir,
-            dryRun,
-            skipPostPersistLint,
-            async workingAssetRoot =>
-            {
-                var usedRefs = CollectSessionRefs(session);
-                var reservedExplicitRefs = CollectExplicitSpecRefs(compsToAdd);
-                int? cursor = insertAtIndex;
-                foreach (var compSpec in compsToAdd)
-                {
-                    var res = await AddComponentFromSpecAsync(session, workingAssetRoot, compSpec, jsonDir, cwd, usedRefs, reservedExplicitRefs, addedComponents, addedBlocks, addedQuestions, ct, cursor);
-                    if (!res.IsSuccess) return res.Error!;
-                    if (cursor.HasValue) cursor++;
-                }
-                return Result.Success();
-            },
-            () => repository.SaveSessionAsync(session, ct),
-            assetRoot => lintHandler.LintSessionInMemoryAsync(session, assetRoot, ct),
-            report => new ApplyWorkspaceSpecResponse(
-                session.Id, "session", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
-                Components: MapComponentSummaries(addedComponents),
-                AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
-                AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                Lint: report is null ? null : new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount),
-                InMemorySession: dryRun ? null : session));
-    }
-
-    private async Task<Result<ApplyWorkspaceSpecResponse>> AppendToComponentAsync(
-        StudySession session,
-        SessionComponent comp,
-        string realStorageDir,
-        DeclarativeApplySpec spec,
-        bool dryRun,
-        bool quiet,
-        bool verbose,
-        string jsonDir,
-        string cwd,
-        List<string> addedBlocks,
-        List<string> addedQuestions,
-        int? insertAtIndex,
-        CancellationToken ct)
-    {
-        if (spec.Order is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Top-level 'order' is only supported in directory manifests ('_session.md' or 'session.json').", ErrorType.Validation);
-        if (spec.Components is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Cannot pass 'components[]' when targeting a single Component_*.", ErrorType.Validation);
-
-        int existingCount = comp.Kind == ComponentKind.Article ? comp.ArticleBlocks.Count : comp.Quiz?.Questions.Count ?? 0;
-        if (insertAtIndex is int at && (at < 1 || at > existingCount + 1))
-            return IndexErrors.OutOfIndexBounds(at, 1, existingCount + 1);
-
-        var title = spec.Title ?? spec.Name;
-        if (!string.IsNullOrWhiteSpace(title))
-        {
-            var tRes = comp.SetTitle(title);
-            if (!tRes.IsSuccess) return tRes.Error!;
-        }
-
-        if (!string.IsNullOrWhiteSpace(spec.Ref))
-        {
-            var existingRefs = CollectSessionRefs(session);
-            if (comp.RefKey is not null) existingRefs.Remove(comp.RefKey);
-            var refRes = comp.SetRefKey(spec.Ref);
-            if (!refRes.IsSuccess) return refRes.Error!;
-            if (comp.RefKey is not null && !existingRefs.Add(comp.RefKey))
-                return AddressErrors.DuplicateRef(comp.RefKey);
-        }
-
-        if (spec.LayoutOverrides is not null)
-        {
-            foreach (var (prop, val) in spec.LayoutOverrides)
-            {
-                var lRes = comp.SetLayoutOverride(prop, val);
-                if (!lRes.IsSuccess) return lRes.Error!;
-            }
-        }
-
-        return await ExecuteAppendWithRollbackAsync(
-            realStorageDir,
-            dryRun,
-            skipPostPersistLint: false,
-            async workingAssetRoot =>
-            {
-                var usedRefs = CollectSessionRefs(session);
-                if (comp.Kind == ComponentKind.Article)
-                {
-                    if (spec.Questions is { Count: > 0 })
-                        return new Error("Json.InvalidFieldForType", "Article component cannot accept 'questions[]'.", ErrorType.Validation);
-
-                    var blockRes = await AddBlocksFromSpecsAsync(comp, workingAssetRoot, spec.Blocks ?? [], jsonDir, jsonDir, cwd, usedRefs, addedBlocks, ct, insertAtIndex);
-                    if (!blockRes.IsSuccess) return blockRes.Error!;
-                    var linksRes = await AddLinkCardsFromSpecsAsync(comp, workingAssetRoot, spec.Links ?? [], jsonDir, jsonDir, cwd, ct);
-                    if (!linksRes.IsSuccess) return linksRes.Error!;
-                }
-                else if (comp.Quiz is not null)
-                {
-                    if (spec.Blocks is { Count: > 0 } || spec.Links is { Count: > 0 })
-                        return new Error("Json.InvalidFieldForType", "Quiz component cannot accept article 'blocks[]' or 'links[]'.", ErrorType.Validation);
-
-                    var qRes = await AddQuestionsFromSpecsAsync(comp.Quiz, workingAssetRoot, spec.Questions ?? [], jsonDir, jsonDir, cwd, usedRefs, addedQuestions, ct, insertAtIndex);
-                    if (!qRes.IsSuccess) return qRes.Error!;
-                }
-                return Result.Success();
-            },
-            () => repository.SaveSessionAsync(session, ct),
-            assetRoot => lintHandler.LintSessionInMemoryAsync(session, assetRoot, ct),
-            report => new ApplyWorkspaceSpecResponse(
-                comp.Id, "component", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
-                AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
-                AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                Lint: report is null ? null : new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount),
-                InMemorySession: session));
-    }
-
-    private async Task<Result<ApplyWorkspaceSpecResponse>> AppendToQuizAsync(
-        Quiz quiz,
-        string realStorageDir,
-        DeclarativeApplySpec spec,
-        bool dryRun,
-        bool skipPostPersistLint,
-        bool quiet,
-        bool verbose,
-        string jsonDir,
-        string cwd,
-        List<string> addedQuestions,
-        int? insertAtIndex,
-        CancellationToken ct)
-    {
-        if (spec.Order is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Top-level 'order' is only supported in directory manifests ('_session.md' or 'session.json').", ErrorType.Validation);
-        if (spec.Components is { Count: > 0 } || spec.Blocks is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Standalone quiz cannot accept 'components[]' or article 'blocks[]'.", ErrorType.Validation);
-        if (spec.LayoutOverrides is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on individual questions, not standalone quiz roots.", ErrorType.Validation);
-        if (!string.IsNullOrWhiteSpace(spec.Ref))
-            return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on individual questions, not standalone quiz roots.", ErrorType.Validation);
-
-        if (insertAtIndex is int at && (at < 1 || at > quiz.Questions.Count + 1))
-            return IndexErrors.OutOfIndexBounds(at, 1, quiz.Questions.Count + 1);
-
-        if (!string.IsNullOrWhiteSpace(spec.Name))
-        {
-            var nameRes = quiz.SetName(spec.Name);
-            if (!nameRes.IsSuccess) return nameRes.Error!;
-        }
-        if (spec.Description is not null)
-            quiz.SetDescription(spec.Description);
-
-        return await ExecuteAppendWithRollbackAsync(
-            realStorageDir,
-            dryRun,
-            skipPostPersistLint,
-            workingAssetRoot =>
-            {
-                var usedRefs = quiz.Questions.Where(q => q.RefKey is not null).Select(q => q.RefKey!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                return AddQuestionsFromSpecsAsync(quiz, workingAssetRoot, spec.Questions ?? [], jsonDir, jsonDir, cwd, usedRefs, addedQuestions, ct, insertAtIndex);
-            },
-            () => repository.SaveQuizAsync(quiz, ct),
-            assetRoot => lintHandler.LintQuizInMemoryAsync(quiz, assetRoot, ct),
-            report => new ApplyWorkspaceSpecResponse(
-                quiz.Id, "quiz", realStorageDir, CreatedWorkspace: false, DryRun: dryRun,
-                AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                Lint: report is null ? null : new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount),
-                InMemoryQuiz: dryRun ? null : quiz));
-    }
-
-    private static async Task<Result<ApplyWorkspaceSpecResponse>> ExecuteAppendWithRollbackAsync<TLintReport>(
-        string realStorageDir,
-        bool dryRun,
-        bool skipPostPersistLint,
-        Func<string, Task<Result>> applyMutationsAsync,
-        Func<Task> persistAsync,
-        Func<string, Task<TLintReport>> lintAsync,
-        Func<TLintReport?, ApplyWorkspaceSpecResponse> buildResponse) where TLintReport : class
-    {
-        var workingAssetRoot = dryRun ? CreateDryRunStagingCopy(realStorageDir) : realStorageDir;
-        var existingAssets = dryRun ? null : CaptureExistingAssets(realStorageDir);
-        bool persisted = false;
-        try
-        {
-            var res = await applyMutationsAsync(workingAssetRoot);
-            if (!res.IsSuccess) return res.Error!;
-
-            if (dryRun)
-                return buildResponse(await lintAsync(workingAssetRoot));
-
-            await persistAsync();
-            persisted = true;
-            return buildResponse(skipPostPersistLint ? null : await lintAsync(realStorageDir));
-        }
-        finally
-        {
-            if (dryRun) CleanupDirectory(workingAssetRoot);
-            else if (!persisted && existingAssets is not null) CleanupNewlyAddedAssets(realStorageDir, existingAssets);
-        }
-    }
 
     private async Task<Result> AddComponentFromSpecAsync(
         StudySession session,
@@ -759,10 +475,10 @@ public sealed class WorkspaceApplyHandler(
                     !string.IsNullOrWhiteSpace(b.Alt) || !string.IsNullOrWhiteSpace(b.Tone))
                     return new Error("Json.InvalidFieldForType", "Article table block cannot specify 'text', 'imagePath', 'alt', or 'tone'.", ErrorType.Validation);
 
-                if (!Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var tablePayload) || tablePayload is null)
+                if (!PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var tablePayload) || tablePayload is null)
                     return ArticleErrors.InvalidTablePayload("Table block requires valid 'headers' and 'rows' data.");
 
-                var canonicalJson = Phase1PayloadCodec.Serialize(tablePayload);
+                var canonicalJson = PayloadCodec.Serialize(tablePayload);
                 var res = comp.AddTableBlock(blockId, canonicalJson, tablePayload.Title ?? b.Title, cursor);
                 if (!res.IsSuccess) return res.Error!;
                 created = res.Value;
@@ -772,7 +488,7 @@ public sealed class WorkspaceApplyHandler(
                 if (!string.IsNullOrWhiteSpace(b.Text) || !string.IsNullOrWhiteSpace(b.Tone))
                     return new Error("Json.InvalidFieldForType", "Article diagram-explore block cannot specify 'text' or 'tone'.", ErrorType.Validation);
 
-                if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) || parsedDiag is null)
+                if (!PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) || parsedDiag is null)
                     return ArticleErrors.InvalidDiagramExplorePayload("Diagram Explorer block requires valid payload data.");
 
                 var rawImgPath = !string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ? parsedDiag.ImagePath : b.ImagePath;
@@ -804,7 +520,7 @@ public sealed class WorkspaceApplyHandler(
                     return new Error("Json.InvalidFieldForType", "Article reveal block cannot specify 'text', 'imagePath', 'caption', 'alt', or 'tone'.", ErrorType.Validation);
                 }
 
-                if (!Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var parsedRev) || parsedRev is null)
+                if (!PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var parsedRev) || parsedRev is null)
                     return ArticleErrors.InvalidRevealPayload("Reveal block requires valid steps payload data.");
 
                 var revTitle = parsedRev.Title ?? b.Title;
@@ -812,7 +528,7 @@ public sealed class WorkspaceApplyHandler(
                     .Where(s => s is not null)
                     .Select((s, idx) => new RevealStep(idx, s.Heading?.Trim() ?? string.Empty, s.Body?.Trim() ?? string.Empty))
                     .ToList();
-                var canonicalRev = Phase1PayloadCodec.Serialize(new RevealBlockPayload(
+                var canonicalRev = PayloadCodec.Serialize(new RevealBlockPayload(
                     string.IsNullOrWhiteSpace(revTitle) ? null : revTitle.Trim(),
                     parsedRev.ShowFirst,
                     revSteps));
@@ -902,21 +618,6 @@ public sealed class WorkspaceApplyHandler(
         return reserved;
     }
 
-    internal static HashSet<string> CollectSessionRefs(StudySession session)
-    {
-        var refs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in session.Components)
-        {
-            if (c.RefKey is not null) refs.Add(c.RefKey);
-            foreach (var b in c.ArticleBlocks)
-                if (b.RefKey is not null) refs.Add(b.RefKey);
-            if (c.Quiz is not null)
-                foreach (var q in c.Quiz.Questions)
-                    if (q.RefKey is not null) refs.Add(q.RefKey);
-        }
-        return refs;
-    }
-
     private static List<AppliedComponentSummary> MapComponentSummaries(List<SessionComponent> components) =>
         components.Select(c => new AppliedComponentSummary(
             $"c{c.Index}",
@@ -924,45 +625,6 @@ public sealed class WorkspaceApplyHandler(
             c.RefKey,
             c.Kind == ComponentKind.Article ? "article" : $"quiz:{c.Quiz!.Type.ToString().ToLowerInvariant()}",
             c.Kind == ComponentKind.Article ? c.ArticleBlocks.Count : c.Quiz?.Questions.Count ?? 0)).ToList();
-
-    private static string CreateDryRunStagingCopy(string realStorageDir)
-    {
-        var staging = Path.Combine(Path.GetTempPath(), $"mby_dryrun_{Guid.NewGuid():N}");
-        var stagingAssets = Path.Combine(staging, "assets");
-        Directory.CreateDirectory(stagingAssets);
-        var realAssets = Path.Combine(realStorageDir, "assets");
-        if (Directory.Exists(realAssets))
-        {
-            foreach (var f in Directory.EnumerateFiles(realAssets))
-                File.Copy(f, Path.Combine(stagingAssets, Path.GetFileName(f)), overwrite: true);
-        }
-        return staging;
-    }
-
-    internal static HashSet<string> CaptureExistingAssets(string storageDir)
-    {
-        var assetsDir = Path.Combine(storageDir, "assets");
-        if (!Directory.Exists(assetsDir))
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        return Directory.EnumerateFiles(assetsDir)
-            .Select(Path.GetFileName)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
-    }
-
-    internal static void CleanupNewlyAddedAssets(string storageDir, HashSet<string> existingAssets)
-    {
-        var assetsDir = Path.Combine(storageDir, "assets");
-        if (!Directory.Exists(assetsDir)) return;
-        foreach (var file in Directory.EnumerateFiles(assetsDir))
-        {
-            var name = Path.GetFileName(file);
-            if (!existingAssets.Contains(name))
-            {
-                try { File.Delete(file); } catch { }
-            }
-        }
-    }
 
     private static void CleanupDirectory(string storageDir) =>
         TemporaryWorkspaceCleanup.TryDeleteDirectory(storageDir);

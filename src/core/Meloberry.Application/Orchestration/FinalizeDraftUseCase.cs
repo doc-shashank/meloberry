@@ -198,7 +198,6 @@ public sealed class FinalizeDraftHandler(
             // 3. Apply in-memory spec directly to workspace store
             var applyRes = await applySpecHandler.HandleAsync(
                 new ApplySpecCommand(
-                    TargetAddress: null,
                     JsonFilePath: null,
                     WorkingDirectory: applyWorkDir,
                     AssetBaseDirectoryOverride: assetBaseDir,

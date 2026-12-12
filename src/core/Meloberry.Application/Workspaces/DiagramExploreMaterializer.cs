@@ -16,20 +16,20 @@ internal static class DiagramExploreMaterializer
         CancellationToken ct)
     {
         IReadOnlyList<DiagramHotspot> hotspots = parsed.Hotspots ?? [];
-        if (!string.IsNullOrWhiteSpace(parsed.SourceMasksPath))
+        if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
         {
-            var sidecarRes = JsonQuestionMaterializer.ResolveConfinedSidecarFile(parsed.SourceMasksPath, compAssetDir, specRootDir, cwd);
+            var sidecarRes = JsonQuestionMaterializer.ResolveConfinedSidecarFile(parsed.MasksPath, compAssetDir, specRootDir, cwd);
             if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
 
             var rawSidecar = await File.ReadAllTextAsync(sidecarRes.Value, ct);
-            var boxesRes = Phase2PayloadRules.ParseMaskSidecarJson(rawSidecar);
+            var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
             if (!boxesRes.IsSuccess) return boxesRes.Error!;
 
             var annotations = hotspots
                 .Where(h => h is not null)
                 .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
                 .ToList();
-            var resolvedHotspots = Phase3PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+            var resolvedHotspots = PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
             if (!resolvedHotspots.IsSuccess) return resolvedHotspots.Error!;
             hotspots = resolvedHotspots.Value;
         }
@@ -43,11 +43,11 @@ internal static class DiagramExploreMaterializer
 
         var diagTitle = parsed.Title ?? fallbackTitle;
         var diagCaption = parsed.Caption ?? fallbackCaption;
-        return Phase1PayloadCodec.Serialize(new DiagramExplorePayload(
+        return PayloadCodec.Serialize(new DiagramExplorePayload(
             resolvedImagePath,
             string.IsNullOrWhiteSpace(diagTitle) ? null : diagTitle.Trim(),
             string.IsNullOrWhiteSpace(diagCaption) ? null : diagCaption.Trim(),
             hotspots,
-            SourceMasksPath: null));
+            MasksPath: null));
     }
 }

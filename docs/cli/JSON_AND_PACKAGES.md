@@ -95,7 +95,7 @@ A `.mbypkg` v0 archive (`packageVersion: "0.0"`) is a ZIP archive containing:
 - `layouts.json` (optional; present when `--include-layout` is passed)
 - `assets/*` (content-hashed media referenced by relative paths)
 
-Legacy `1.0` / `2.0` package versions are rejected (`Package.UnsupportedVersion`).
+Any `packageVersion` other than `"0.0"` is rejected (`Package.UnsupportedVersion`).
 
 ---
 

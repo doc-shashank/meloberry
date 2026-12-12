@@ -42,11 +42,9 @@ public sealed class FlashcardSide
         switch ((raw ?? string.Empty).Trim().ToLowerInvariant())
         {
             case "aboveimage":
-            case "textaboveimage":
                 position = MediaPosition.TextAboveImage;
                 return true;
             case "belowimage":
-            case "textbelowimage":
                 position = MediaPosition.TextBelowImage;
                 return true;
             default:

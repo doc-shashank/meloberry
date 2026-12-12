@@ -51,9 +51,8 @@ public sealed record DeclarativeComponentSpec(
 
 public sealed record DeclarativeApplySpec(
     string? Kind,
-    string? Name,
-    string? Description,
     string? Title,
+    string? Description,
     string? QuizType,
     IReadOnlyList<DeclarativeComponentSpec>? Components,
     IReadOnlyList<DeclarativeArticleBlockSpec>? Blocks,

@@ -16,7 +16,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         bool ShowFirst,
         IReadOnlyList<RevealStep> Steps);
 
-    public static partial class Phase3PayloadRules
+    public static partial class PayloadRules
     {
         public const int MaxRevealSteps = 20;
 
@@ -99,7 +99,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Reveal
 
         public IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block)
         {
-            if (!Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var rev) || rev is null)
+            if (!PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var rev) || rev is null)
                 yield break;
 
             if (!string.IsNullOrWhiteSpace(rev.Title)) yield return rev.Title;

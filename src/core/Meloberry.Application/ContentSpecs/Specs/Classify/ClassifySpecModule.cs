@@ -58,8 +58,8 @@ public sealed class ClassifySpecModule : IContentSpecModule
             context.AddError("Lint.InsufficientClassifyBuckets", pq.Id, $"Classify question has {p.Buckets?.Count ?? 0} bucket(s); at least 2 are required.");
             return Task.CompletedTask;
         }
-        if (p.Buckets.Count > Phase3PayloadRules.MaxClassifyBuckets)
-            context.AddWarning("Lint.ExcessiveClassifyBuckets", pq.Id, $"Classify question has {p.Buckets.Count} buckets (recommended max {Phase3PayloadRules.MaxClassifyBuckets}).");
+        if (p.Buckets.Count > PayloadRules.MaxClassifyBuckets)
+            context.AddWarning("Lint.ExcessiveClassifyBuckets", pq.Id, $"Classify question has {p.Buckets.Count} buckets (recommended max {PayloadRules.MaxClassifyBuckets}).");
         var bucketIds = new HashSet<int>();
         var bucketNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var b in p.Buckets)
@@ -79,8 +79,8 @@ public sealed class ClassifySpecModule : IContentSpecModule
             context.AddError("Lint.EmptyClassifyBucket", pq.Id, "Classify question must contain items assigned to its buckets.");
             return Task.CompletedTask;
         }
-        if (p.Items.Count > Phase3PayloadRules.MaxClassifyItems)
-            context.AddWarning("Lint.ExcessiveClassifyItems", pq.Id, $"Classify question has {p.Items.Count} items (recommended max {Phase3PayloadRules.MaxClassifyItems}).");
+        if (p.Items.Count > PayloadRules.MaxClassifyItems)
+            context.AddWarning("Lint.ExcessiveClassifyItems", pq.Id, $"Classify question has {p.Items.Count} items (recommended max {PayloadRules.MaxClassifyItems}).");
         var itemCounts = bucketIds.ToDictionary(id => id, _ => 0);
         var seenItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var it in p.Items)
@@ -109,7 +109,7 @@ public sealed class ClassifySpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<ClassifyPayload>(question.PayloadJson, out var cls);
+        PayloadCodec.TryDeserialize<ClassifyPayload>(question.PayloadJson, out var cls);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (!string.IsNullOrWhiteSpace(cls?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(cls.Title)}\"");

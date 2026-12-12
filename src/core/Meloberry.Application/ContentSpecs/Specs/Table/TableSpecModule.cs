@@ -61,7 +61,7 @@ public sealed class TableSpecModule : IContentSpecModule
 
     public Task LintBlockAsync(ArticleBlock block, SpecLintContext context, CancellationToken ct)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var table) || table is null)
+        if (!PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var table) || table is null)
         {
             context.AddError("Lint.InvalidTablePayload", block.Id, "Article table block has missing or invalid payload JSON.");
             return Task.CompletedTask;
@@ -112,11 +112,11 @@ public sealed class TableSpecModule : IContentSpecModule
     {
         var attrs = new List<string>();
         if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
-        var tbl = Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var parsed) && parsed is not null
+        var tbl = PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var parsed) && parsed is not null
             ? parsed
-            : new TableBlockPayload(block.CalloutTitle, null, false, [], [], [], [], null);
+            : new TableBlockPayload(block.Title, null, false, [], [], [], [], null);
 
-        var title = tbl.Title ?? block.CalloutTitle;
+        var title = tbl.Title ?? block.Title;
         if (!string.IsNullOrWhiteSpace(title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(title)}\"");
         if (!string.IsNullOrWhiteSpace(tbl.Caption)) attrs.Add($"caption=\"{SpecModuleHelpers.EscapeAttr(tbl.Caption)}\"");
         if (tbl.StickyFirstCol) attrs.Add("stickyFirstCol=true");

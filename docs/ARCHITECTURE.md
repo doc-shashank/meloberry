@@ -65,9 +65,9 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 ## 5. Persistence, Transactions & Compilation Pipeline
 
 ### SQLite Schemas & WAL Mode
-* **Workspace DB (`<id>.db`, `PRAGMA user_version = 2`):** Runs in `PRAGMA journal_mode = WAL;` with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `WorkspaceMeta`, `Components`, `ArticleBlocks`, `Questions`, `McqOptions`.
+* **Workspace DB (`<id>.db`):** Runs in `PRAGMA journal_mode = WAL;` with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `WorkspaceMeta`, `Components`, `ArticleBlocks`, `Questions`.
 * **App Settings DB (`<app-data>/app_settings.db`):** Runs with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `LayoutProfiles` (20 targets), `WorkspaceRegistry`, and `EntityIndex` (composite PK `(EntityId, WorkspaceId)`).
-* **Review Schedule DB (`<app-data>/review_schedule.db`, `PRAGMA user_version = 1`):** Dedicated WAL-mode SQLite database (`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`, `Pooling=False`) isolated from `app_settings.db` so study telemetry never bloats `ChainTransactionManager` snapshots. Tables: `IngestedReports` (idempotent `(WorkspaceId, CompletedAtUtc)` deduplication), `ReviewCards`, and `ReviewLog`. Fed automatically by `AnalyzeWebAppHandler` (`--ingest`) and `WebAppAnalysisIngestor` (`/api/analysis`), with `sourceWorkspaceId`/`sourceQuestionId` origin writeback for cross-workspace review decks built via `BuildReviewDeckWorkflow`.
+* **Review Schedule DB (`<app-data>/review_schedule.db`, `PRAGMA user_version = 0`):** Dedicated WAL-mode SQLite database (`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`, `Pooling=False`) isolated from `app_settings.db` so study telemetry never bloats `ChainTransactionManager` snapshots. Tables: `IngestedReports` (idempotent `(WorkspaceId, CompletedAtUtc)` deduplication), `ReviewCards`, and `ReviewLog`. Fed automatically by `AnalyzeWebAppHandler` (`--ingest`) and `WebAppAnalysisIngestor` (`/api/analysis`), with `sourceWorkspaceId`/`sourceQuestionId` origin writeback for cross-workspace review decks built via `BuildReviewDeckWorkflow`.
 
 ### Atomic Transactions & Rollback (`ChainTransactionManager`)
 * Multi-step operations (`batch`, `finalize`, `apply`, `sync`) run inside `IChainTransactionManager.Begin()`.

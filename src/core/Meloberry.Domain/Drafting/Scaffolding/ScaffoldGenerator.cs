@@ -44,13 +44,6 @@ public static class ScaffoldGenerator
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
-        foreach (var comp in active)
-        {
-            var invalidQty = (comp.Selections ?? []).FirstOrDefault(s => s.Enabled && s.DesiredCount is <= 0);
-            if (invalidQty is not null)
-                return new Error("Scaffold.InvalidQty", $"Spec '{invalidQty.Topic}' in '{comp.Title}' has non-positive Qty.", ErrorType.Validation);
-        }
-
         var title = string.IsNullOrWhiteSpace(blueprint.Title) ? "Study Module" : blueprint.Title.Trim();
         var slug = Slugify(title, "study_module");
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -89,7 +82,7 @@ public static class ScaffoldGenerator
         var sb = new StringBuilder();
         sb.AppendLine("---");
         sb.AppendLine("kind: session");
-        sb.AppendLine($"name: {YamlQuote(title)}");
+        sb.AppendLine($"title: {YamlQuote(title)}");
         if (!string.IsNullOrWhiteSpace(blueprint.Description))
             sb.AppendLine($"description: {YamlQuote(blueprint.Description.Trim())}");
         sb.AppendLine("order:");
@@ -120,13 +113,6 @@ public static class ScaffoldGenerator
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
-        foreach (var comp in active)
-        {
-            var missingQty = (comp.Selections ?? []).FirstOrDefault(s => s.Enabled && s.DesiredCount is <= 0);
-            if (missingQty is not null)
-                return new Error("Scaffold.InvalidQty", $"Spec '{missingQty.Topic}' in '{comp.Title}' has non-positive Qty.", ErrorType.Validation);
-        }
-
         var mdFiles = loadedMarkdownFiles ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var title = string.IsNullOrWhiteSpace(blueprint.Title) ? "Draft Study Template" : blueprint.Title.Trim();
         var description = string.IsNullOrWhiteSpace(blueprint.Description) ? null : blueprint.Description.Trim();
@@ -147,7 +133,7 @@ public static class ScaffoldGenerator
         object rootPayload = new Dictionary<string, object?>
         {
             ["kind"] = "session",
-            ["name"] = title,
+            ["title"] = title,
             ["description"] = description,
             ["components"] = builtComponents
         };
@@ -194,7 +180,7 @@ public static class ScaffoldGenerator
         sb.AppendLine("---");
         sb.AppendLine();
 
-        var instances = BuildInstanceSequence(comp, warnings);
+        var instances = BuildInstanceSequence(comp);
         if (instances.Count == 0)
         {
             if (allowPlaceholders)
@@ -435,20 +421,13 @@ public static class ScaffoldGenerator
         HashSet<string> referencedAssets,
         List<string> warnings)
     {
-        var sequence = BuildInstanceSequence(comp, warnings);
+        var sequence = BuildInstanceSequence(comp);
         var blocks = new List<object>();
         var links = new List<object>();
         var linkIds = new List<string>();
-        var selLookup = new Dictionary<string, BlueprintSelection>(StringComparer.OrdinalIgnoreCase);
-        foreach (var s in comp.Selections ?? [])
-        {
-            if (s.Enabled) selLookup[s.Topic] = s;
-        }
 
         foreach (var inst in sequence)
         {
-            selLookup.TryGetValue(inst.Topic, out var sel);
-            var modes = sel?.Modes ?? [];
             int num = inst.InstanceNumber;
             var t = inst.Topic.Trim().ToLowerInvariant();
             var resolvedText = ResolveSpecText(inst, loadedMarkdownFiles);
@@ -523,9 +502,7 @@ public static class ScaffoldGenerator
                 }
                 case "callout":
                 {
-                    var tone = (inst.Subtype is "pearl" or "clinical" or "warning"
-                        ? inst.Subtype
-                        : modes.FirstOrDefault(m => m is "pearl" or "clinical" or "warning")) ?? "pearl";
+                    var tone = inst.Subtype is "pearl" or "clinical" or "warning" ? inst.Subtype : "pearl";
                     blocks.Add(new Dictionary<string, object?>
                     {
                         ["kind"] = "callout",
@@ -533,17 +510,14 @@ public static class ScaffoldGenerator
                         ["title"] = $"Callout {num}",
                         ["text"] = hasText
                             ? resolvedText
-                            : (sel?.Notes is { Length: > 0 } ? sel.Notes : $"Replace with {tone} takeaway.")
+                            : (inst.Notes is { Length: > 0 } ? inst.Notes : $"Replace with {tone} takeaway.")
                     });
                     break;
                 }
                 case "table":
                 {
-                    var hasTableSubtype = !string.IsNullOrWhiteSpace(inst.Subtype);
-                    bool hideable = string.Equals(inst.Subtype, "hideableCols", StringComparison.OrdinalIgnoreCase)
-                        || (!hasTableSubtype && modes.Contains("hideableCols", StringComparer.OrdinalIgnoreCase));
-                    bool sticky = string.Equals(inst.Subtype, "stickyFirstCol", StringComparison.OrdinalIgnoreCase)
-                        || (!hasTableSubtype && modes.Contains("stickyFirstCol", StringComparer.OrdinalIgnoreCase));
+                    bool hideable = HasSubtypeToken(inst.Subtype, "hideableCols");
+                    bool sticky = HasSubtypeToken(inst.Subtype, "stickyFirstCol");
                     var tableObj = new Dictionary<string, object?>
                     {
                         ["kind"] = "table",
@@ -575,8 +549,7 @@ public static class ScaffoldGenerator
                 }
                 case "reveal":
                 {
-                    bool showFirst = string.Equals(inst.Subtype, "showFirst", StringComparison.OrdinalIgnoreCase)
-                        || modes.Contains("showFirst", StringComparer.OrdinalIgnoreCase);
+                    bool showFirst = HasSubtypeToken(inst.Subtype, "showFirst");
                     blocks.Add(new Dictionary<string, object?>
                     {
                         ["kind"] = "reveal",
@@ -592,7 +565,7 @@ public static class ScaffoldGenerator
                         ["kind"] = "text",
                         ["text"] = hasText
                             ? resolvedText
-                            : $"## Section {num}\n\n" + (sel?.Notes is { Length: > 0 } ? sel.Notes : "Replace with study prose.")
+                            : $"## Section {num}\n\n" + (inst.Notes is { Length: > 0 } ? inst.Notes : "Replace with study prose.")
                     });
                     break;
             }
@@ -648,18 +621,11 @@ public static class ScaffoldGenerator
         HashSet<string> referencedAssets,
         List<string> warnings)
     {
-        var sequence = BuildInstanceSequence(comp, warnings);
+        var sequence = BuildInstanceSequence(comp);
         var questions = new List<object>();
-        var selLookup = new Dictionary<string, BlueprintSelection>(StringComparer.OrdinalIgnoreCase);
-        foreach (var s in comp.Selections ?? [])
-        {
-            if (s.Enabled) selLookup[s.Topic] = s;
-        }
 
         foreach (var inst in sequence)
         {
-            selLookup.TryGetValue(inst.Topic, out var sel);
-            var modes = sel?.Modes ?? [];
             int num = inst.InstanceNumber;
             var resolvedText = ResolveSpecText(inst, loadedMarkdownFiles);
             bool hasImage = inst.Content?.Mode == BlueprintContentMode.ImageFile && !string.IsNullOrWhiteSpace(inst.Content.ImagePath);
@@ -685,10 +651,8 @@ public static class ScaffoldGenerator
             {
                 case "flashcard":
                 {
-                    bool isMixed = string.Equals(inst.Subtype, "mixed", StringComparison.OrdinalIgnoreCase)
-                        || (string.IsNullOrWhiteSpace(inst.Subtype) && modes.Contains("mixed", StringComparer.OrdinalIgnoreCase));
-                    bool diagramMode = isMixed ? num % 2 == 0 : !string.Equals(inst.Subtype, "text", StringComparison.OrdinalIgnoreCase)
-                        && (string.Equals(inst.Subtype, "diagram", StringComparison.OrdinalIgnoreCase) || modes.Contains("diagram", StringComparer.OrdinalIgnoreCase));
+                    bool isMixed = HasSubtypeToken(inst.Subtype, "mixed");
+                    bool diagramMode = isMixed ? num % 2 == 0 : HasSubtypeToken(inst.Subtype, "diagram");
                     var img = !string.IsNullOrWhiteSpace(inst.Content?.ImagePath) ? inst.Content.ImagePath.Trim().Replace('\\', '/') : (diagramMode ? "assets/placeholder.png" : null);
                     if (img == "assets/placeholder.png") requiresImage = true;
                     else if (!string.IsNullOrWhiteSpace(img)) MarkdownSmartWrapper.TryAddRelativeAsset(img, referencedAssets);
@@ -705,21 +669,20 @@ public static class ScaffoldGenerator
                 }
                 case "fill-blank":
                 {
-                    bool hasSub = !string.IsNullOrWhiteSpace(inst.Subtype);
                     questions.Add(new Dictionary<string, object?>
                     {
                         ["type"] = "fill-blank",
                         ["text"] = $"Fill-in-the-blank prompt {num}: the target term is {{{{answer}}}}.",
-                        ["fuzzy"] = string.Equals(inst.Subtype, "fuzzy", StringComparison.OrdinalIgnoreCase) || (!hasSub && modes.Contains("fuzzy", StringComparer.OrdinalIgnoreCase)),
-                        ["caseSensitive"] = string.Equals(inst.Subtype, "caseSensitive", StringComparison.OrdinalIgnoreCase) || (!hasSub && modes.Contains("caseSensitive", StringComparer.OrdinalIgnoreCase)),
+                        ["fuzzy"] = HasSubtypeToken(inst.Subtype, "fuzzy"),
+                        ["caseSensitive"] = HasSubtypeToken(inst.Subtype, "caseSensitive"),
                         ["explanation"] = $"Explanation placeholder {num}."
                     });
                     break;
                 }
                 case "assertion-reason":
                 {
-                    bool hasBothFalse = modes.Contains("both-false", StringComparer.OrdinalIgnoreCase) || string.Equals(inst.Subtype, "both-false", StringComparison.OrdinalIgnoreCase);
-                    var scheme = inst.Subtype is "4opt" or "5opt" ? inst.Subtype : (hasBothFalse || modes.Contains("5opt", StringComparer.OrdinalIgnoreCase) ? "5opt" : "4opt");
+                    bool hasBothFalse = HasSubtypeToken(inst.Subtype, "both-false");
+                    var scheme = HasSubtypeToken(inst.Subtype, "5opt") || hasBothFalse ? "5opt" : "4opt";
                     questions.Add(new Dictionary<string, object?>
                     {
                         ["type"] = "assertion-reason",
@@ -733,13 +696,12 @@ public static class ScaffoldGenerator
                 }
                 case "spot-error":
                 {
-                    bool hasSub = !string.IsNullOrWhiteSpace(inst.Subtype);
                     var spot = new Dictionary<string, object?>
                     {
                         ["type"] = "spot-error",
                         ["text"] = $"Statement {num} with [valid span] and [~~incorrect term~~ -> corrected term].",
-                        ["requireFix"] = string.Equals(inst.Subtype, "requireFix", StringComparison.OrdinalIgnoreCase) || (!hasSub && modes.Contains("requireFix", StringComparer.OrdinalIgnoreCase)),
-                        ["allowNoError"] = string.Equals(inst.Subtype, "allowNoError", StringComparison.OrdinalIgnoreCase) || (!hasSub && modes.Contains("allowNoError", StringComparer.OrdinalIgnoreCase)),
+                        ["requireFix"] = HasSubtypeToken(inst.Subtype, "requireFix"),
+                        ["allowNoError"] = HasSubtypeToken(inst.Subtype, "allowNoError"),
                         ["explanation"] = $"Spot-error explanation {num}."
                     };
                     if (!string.IsNullOrWhiteSpace(inst.Content?.ImagePath))
@@ -753,7 +715,7 @@ public static class ScaffoldGenerator
                 }
                 case "diff":
                 {
-                    var diffMode = (inst.Subtype is "fill" or "spot-wrong" or "rearrange" ? inst.Subtype : modes.FirstOrDefault(m => m is "fill" or "spot-wrong" or "rearrange")) ?? "fill";
+                    var diffMode = FirstMatchingSubtypeToken(inst.Subtype, "fill", "spot-wrong", "rearrange") ?? "fill";
                     var cellA = diffMode switch { "spot-wrong" => "~~Incorrect~~ -> Correct", "rearrange" => "Correct Value A", _ => "{{Value A}}" };
                     var cellB = diffMode == "fill" ? "{{Value B}}" : "Value B";
                     var diffObj = new Dictionary<string, object?>
@@ -765,8 +727,7 @@ public static class ScaffoldGenerator
                         ["rows"] = new[] { new[] { "Property 1", cellA, cellB } },
                         ["explanation"] = $"Comparison explanation {num}."
                     };
-                    if (modes.Contains("bank", StringComparer.OrdinalIgnoreCase) ||
-                        string.Equals(inst.Subtype, "bank", StringComparison.OrdinalIgnoreCase))
+                    if (HasSubtypeToken(inst.Subtype, "bank"))
                         diffObj["bank"] = true;
                     questions.Add(diffObj);
                     break;
@@ -778,9 +739,9 @@ public static class ScaffoldGenerator
                         new() { ["orderGroup"] = 1, ["text"] = "Step 1" },
                         new() { ["orderGroup"] = 2, ["text"] = "Step 2A" }
                     };
-                    if (modes.Contains("parallel", StringComparer.OrdinalIgnoreCase) || string.Equals(inst.Subtype, "parallel", StringComparison.OrdinalIgnoreCase))
+                    if (HasSubtypeToken(inst.Subtype, "parallel"))
                         steps.Add(new Dictionary<string, object?> { ["orderGroup"] = 2, ["text"] = "Step 2B (parallel)" });
-                    if (modes.Contains("distractors", StringComparer.OrdinalIgnoreCase) || string.Equals(inst.Subtype, "distractors", StringComparison.OrdinalIgnoreCase))
+                    if (HasSubtypeToken(inst.Subtype, "distractors"))
                         steps.Add(new Dictionary<string, object?> { ["isDistractor"] = true, ["text"] = "Distractor step" });
                     questions.Add(new Dictionary<string, object?>
                     {
@@ -796,8 +757,8 @@ public static class ScaffoldGenerator
                     var img = !string.IsNullOrWhiteSpace(inst.Content?.ImagePath) ? inst.Content.ImagePath.Trim().Replace('\\', '/') : "assets/placeholder.png";
                     if (img == "assets/placeholder.png") requiresImage = true;
                     else MarkdownSmartWrapper.TryAddRelativeAsset(img, referencedAssets);
-                    var relMode = (inst.Subtype is "reveal" or "bank" or "recall" ? inst.Subtype : modes.FirstOrDefault(m => m is "reveal" or "bank" or "recall")) ?? "bank";
-                    var relStyle = (inst.Subtype is "solid" or "blur" or "pixelate" or "whiteout" ? inst.Subtype : modes.FirstOrDefault(m => m is "solid" or "blur" or "pixelate" or "whiteout")) ?? "blur";
+                    var relMode = FirstMatchingSubtypeToken(inst.Subtype, "reveal", "bank", "recall") ?? "bank";
+                    var relStyle = FirstMatchingSubtypeToken(inst.Subtype, "solid", "blur", "pixelate", "whiteout") ?? "blur";
                     questions.Add(new Dictionary<string, object?>
                     {
                         ["type"] = "relabel",
@@ -895,10 +856,8 @@ public static class ScaffoldGenerator
                 }
                 default:
                 {
-                    bool isMixedMcq = string.Equals(inst.Subtype, "mixed", StringComparison.OrdinalIgnoreCase)
-                        || (string.IsNullOrWhiteSpace(inst.Subtype) && modes.Contains("mixed", StringComparer.OrdinalIgnoreCase));
-                    bool multi = isMixedMcq ? num % 2 == 0 : !string.Equals(inst.Subtype, "single", StringComparison.OrdinalIgnoreCase)
-                        && (string.Equals(inst.Subtype, "multi", StringComparison.OrdinalIgnoreCase) || modes.Contains("multi", StringComparer.OrdinalIgnoreCase));
+                    bool isMixedMcq = HasSubtypeToken(inst.Subtype, "mixed");
+                    bool multi = isMixedMcq ? num % 2 == 0 : HasSubtypeToken(inst.Subtype, "multi");
                     var mcqQ = new Dictionary<string, object?>
                     {
                         ["type"] = "mcq",
@@ -1016,103 +975,37 @@ public static class ScaffoldGenerator
         }
     }
 
-    private static List<BlueprintSpecInstance> BuildInstanceSequence(BlueprintComponent comp, List<string> warnings)
+    private static bool HasSubtypeToken(string? subtype, string token) =>
+        !string.IsNullOrWhiteSpace(subtype) &&
+        subtype.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(t => string.Equals(t, token, StringComparison.OrdinalIgnoreCase));
+
+    private static string? FirstMatchingSubtypeToken(string? subtype, params string[] allowed)
     {
-        if (comp.OrderedItems is { Count: > 0 })
+        if (string.IsNullOrWhiteSpace(subtype)) return null;
+        foreach (var tok in subtype.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var enabledSelections = (comp.Selections ?? []).Where(s => s.Enabled).ToList();
-            if (enabledSelections.Count == 0)
-                return comp.OrderedItems.ToList();
-
-            var orderedCountsByTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var inst in comp.OrderedItems)
-                orderedCountsByTopic[inst.Topic] = orderedCountsByTopic.GetValueOrDefault(inst.Topic, 0) + 1;
-
-            var desiredByTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var sel in enabledSelections)
-                desiredByTopic[sel.Topic] = Math.Max(1, Math.Max(sel.DesiredCount ?? 1, orderedCountsByTopic.GetValueOrDefault(sel.Topic, 0)));
-
-            var retained = new List<BlueprintSpecInstance>();
-            var retainedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var trimmedByTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var inst in comp.OrderedItems)
+            foreach (var candidate in allowed)
             {
-                if (!desiredByTopic.TryGetValue(inst.Topic, out var targetQty))
-                    continue;
-
-                var cur = retainedCounts.GetValueOrDefault(inst.Topic, 0);
-                if (cur >= targetQty)
-                {
-                    trimmedByTopic[inst.Topic] = trimmedByTopic.GetValueOrDefault(inst.Topic, 0) + 1;
-                    continue;
-                }
-
-                retainedCounts[inst.Topic] = cur + 1;
-                retained.Add(inst);
+                if (string.Equals(tok, candidate, StringComparison.OrdinalIgnoreCase))
+                    return candidate;
             }
-
-            var appendedByTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var sel in enabledSelections)
-            {
-                var targetQty = desiredByTopic[sel.Topic];
-                var cur = retainedCounts.GetValueOrDefault(sel.Topic, 0);
-                if (cur >= targetQty) continue;
-
-                var missing = targetQty - cur;
-                appendedByTopic[sel.Topic] = missing;
-
-                var remainingQuotas = sel.ModeCounts is { Count: > 0 }
-                    ? new Dictionary<string, int>(sel.ModeCounts, StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                foreach (var existing in retained.Where(r => string.Equals(r.Topic, sel.Topic, StringComparison.OrdinalIgnoreCase)))
-                {
-                    if (!string.IsNullOrWhiteSpace(existing.Subtype)
-                        && remainingQuotas.TryGetValue(existing.Subtype, out var quota)
-                        && quota > 0)
-                    {
-                        remainingQuotas[existing.Subtype] = quota - 1;
-                    }
-                }
-
-                int added = 0;
-                foreach (var kv in remainingQuotas)
-                {
-                    if (kv.Value <= 0 || string.IsNullOrWhiteSpace(kv.Key)) continue;
-                    for (int c = 0; c < kv.Value && added < missing; c++)
-                    {
-                        added++;
-                        retained.Add(new BlueprintSpecInstance($"{sel.Topic}_{cur + added}", sel.Topic, cur + added, kv.Key));
-                    }
-                }
-
-                while (added < missing)
-                {
-                    added++;
-                    retained.Add(new BlueprintSpecInstance($"{sel.Topic}_{cur + added}", sel.Topic, cur + added));
-                }
-            }
-
-            var finalSequence = new List<BlueprintSpecInstance>(retained.Count);
-            var counters = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var inst in retained)
-            {
-                int nextNum = counters.GetValueOrDefault(inst.Topic, 0) + 1;
-                counters[inst.Topic] = nextNum;
-                finalSequence.Add(inst with { InstanceNumber = nextNum });
-            }
-
-            if (trimmedByTopic.Count > 0 || appendedByTopic.Count > 0)
-            {
-                var compLabel = string.IsNullOrWhiteSpace(comp.Title) ? comp.Id : comp.Title.Trim();
-                warnings.Add($"Reconciled organizer sequence in '{compLabel}' to match Qty.");
-            }
-
-            return finalSequence;
         }
+        return null;
+    }
 
-        // Expand directly from Selections
-        return SpecOrderExpander.Expand(comp).ToList();
+    private static List<BlueprintSpecInstance> BuildInstanceSequence(BlueprintComponent comp)
+    {
+        var raw = comp.OrderedItems ?? [];
+        var finalSequence = new List<BlueprintSpecInstance>(raw.Count);
+        var counters = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var inst in raw)
+        {
+            int nextNum = counters.GetValueOrDefault(inst.Topic, 0) + 1;
+            counters[inst.Topic] = nextNum;
+            finalSequence.Add(inst with { InstanceNumber = nextNum });
+        }
+        return finalSequence;
     }
 
     private static bool IsArticleBlockTopic(string topic) => ContentTopicCatalog.IsArticleBlockTopic(topic);

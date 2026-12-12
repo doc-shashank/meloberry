@@ -40,7 +40,7 @@ public sealed class AssemblyHostMetadataProvider(
         var repoUrl = metadataAttrs
             .FirstOrDefault(a => string.Equals(a.Key, "RepositoryUrl", StringComparison.OrdinalIgnoreCase))?.Value;
         if (string.IsNullOrWhiteSpace(repoUrl))
-            repoUrl = "https://github.com/doc-shashank/meloberry-cli/";
+            repoUrl = "https://github.com/doc-shashank/meloberry";
 
         return new HostMetadata(
             ProductName: productName,

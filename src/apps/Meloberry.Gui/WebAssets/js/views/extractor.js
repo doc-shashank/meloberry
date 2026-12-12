@@ -151,7 +151,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
 
       if (discoveredPdfs.length > 0) {
         workspaceScanEmpty = false;
-        const firstPath = discoveredPdfs[0].fullPath || discoveredPdfs[0].path || "";
+        const firstPath = discoveredPdfs[0].fullPath || "";
         if (!pdfPath && firstPath) {
           pdfPath = firstPath;
         }

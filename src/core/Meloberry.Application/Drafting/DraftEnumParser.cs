@@ -15,7 +15,7 @@ public static class DraftEnumParser
             return false;
         }
 
-        switch (NormalizeToken(raw))
+        switch (raw.Trim())
         {
             case "article":
                 value = BlueprintComponentKind.Article;
@@ -47,18 +47,18 @@ public static class DraftEnumParser
             return false;
         }
 
-        switch (NormalizeToken(raw))
+        switch (raw.Trim())
         {
             case "none":
                 value = BlueprintContentMode.None;
                 return true;
-            case "rawtext":
+            case "rawText":
                 value = BlueprintContentMode.RawText;
                 return true;
-            case "markdownfile":
+            case "markdownFile":
                 value = BlueprintContentMode.MarkdownFile;
                 return true;
-            case "imagefile":
+            case "imageFile":
                 value = BlueprintContentMode.ImageFile;
                 return true;
             default:
@@ -85,12 +85,12 @@ public static class DraftEnumParser
             return false;
         }
 
-        switch (NormalizeToken(raw))
+        switch (raw.Trim())
         {
             case "direct":
                 value = DraftWorkflowMode.Direct;
                 return true;
-            case "liveagent":
+            case "liveAgent":
                 value = DraftWorkflowMode.LiveAgent;
                 return true;
             default:
@@ -117,9 +117,9 @@ public static class DraftEnumParser
             return false;
         }
 
-        switch (NormalizeToken(raw))
+        switch (raw.Trim())
         {
-            case "webapp":
+            case "webApp":
                 value = DraftExportTarget.WebApp;
                 return true;
             case "mbypkg":
@@ -143,9 +143,6 @@ public static class DraftEnumParser
             ? Result<DraftExportTarget?>.Success(value)
             : InvalidEnumError("exportTarget", raw, "webApp, mbypkg, both");
     }
-
-    private static string NormalizeToken(string raw) =>
-        raw.Trim().Replace("-", string.Empty).Replace("_", string.Empty).ToLowerInvariant();
 
     private static Error InvalidEnumError(string fieldName, string rawValue, string allowedValues) =>
         new("Draft.InvalidEnumValue", $"Invalid {fieldName} '{rawValue}'. Allowed values: {allowedValues}.", ErrorType.Validation);

@@ -192,7 +192,7 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
       data: {
         prompt: promptLines.join("\n").trim(),
         options,
-        explanation: parsed.subSections.explanation ?? parsed.attrs.explanation ?? ""
+        explanation: parsed.subSections.explanation ?? ""
       }
     };
   }
@@ -201,9 +201,8 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
     const parsed = parseOuterDirective(raw, ["numeric"]);
     if (!parsed.ok) return { ok: false };
     if (parsed.empty) return { ok: true, data: { prompt: "", answer: "", tolerance: "", unit: "", explanation: "" } };
-    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["answer", "tolerance", "unit", "explanation"]))) return { ok: false };
+    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["answer", "tolerance", "unit"]))) return { ok: false };
     if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-    if (parsed.attrs.explanation && Object.hasOwn(parsed.subSections, "explanation")) return { ok: false };
     if (!parsed.attrs.answer) return { ok: false };
 
     return {
@@ -213,7 +212,7 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
         answer: parsed.attrs.answer || "",
         tolerance: parsed.attrs.tolerance || "",
         unit: parsed.attrs.unit || "",
-        explanation: parsed.subSections.explanation ?? parsed.attrs.explanation ?? ""
+        explanation: parsed.subSections.explanation ?? ""
       }
     };
   }
@@ -222,9 +221,8 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
     const parsed = parseOuterDirective(raw, ["assertion-reason"]);
     if (!parsed.ok) return { ok: false };
     if (parsed.empty) return { ok: true, data: { assertion: "", reason: "", answer: "both-explain", explanation: "" } };
-    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["answer", "explanation"]))) return { ok: false };
+    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["answer"]))) return { ok: false };
     if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-    if (parsed.attrs.explanation && Object.hasOwn(parsed.subSections, "explanation")) return { ok: false };
 
     const answer = (parsed.attrs.answer || "").trim().toLowerCase();
     if (!AR_ANSWERS.has(answer)) return { ok: false };
@@ -267,7 +265,7 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
         assertion: aLines.join("\n").trim(),
         reason: rLines.join("\n").trim(),
         answer,
-        explanation: parsed.subSections.explanation ?? parsed.attrs.explanation ?? ""
+        explanation: parsed.subSections.explanation ?? ""
       }
     };
   }
@@ -276,15 +274,14 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
     const parsed = parseOuterDirective(raw, ["fill-blank"]);
     if (!parsed.ok) return { ok: false };
     if (parsed.empty) return { ok: true, data: { prompt: "", explanation: "" } };
-    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["explanation"]))) return { ok: false };
+    if (parsed.positional || Object.keys(parsed.attrs).length > 0) return { ok: false };
     if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-    if (parsed.attrs.explanation && Object.hasOwn(parsed.subSections, "explanation")) return { ok: false };
 
     return {
       ok: true,
       data: {
         prompt: parsed.mainBody,
-        explanation: parsed.subSections.explanation ?? parsed.attrs.explanation ?? ""
+        explanation: parsed.subSections.explanation ?? ""
       }
     };
   }

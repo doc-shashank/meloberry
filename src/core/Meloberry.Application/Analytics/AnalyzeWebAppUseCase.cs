@@ -59,7 +59,6 @@ public sealed class AnalyzeWebAppHandler(
         }
 
         string rawReportJson;
-        string? rawMarkdown = null;
         try
         {
             using var doc = JsonDocument.Parse(rawInput);
@@ -67,31 +66,14 @@ public sealed class AnalyzeWebAppHandler(
             {
                 return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", "Analysis ingest payload must be a JSON object.");
             }
-
-            if (doc.RootElement.TryGetProperty("report", out var reportEl))
-            {
-                if (reportEl.ValueKind != JsonValueKind.Object)
-                {
-                    return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", "Wrapped 'report' property must be a JSON object.");
-                }
-
-                rawReportJson = reportEl.GetRawText();
-                if (doc.RootElement.TryGetProperty("markdown", out var mdEl) && mdEl.ValueKind == JsonValueKind.String)
-                {
-                    rawMarkdown = mdEl.GetString();
-                }
-            }
-            else
-            {
-                rawReportJson = rawInput;
-            }
+            rawReportJson = rawInput;
         }
         catch (JsonException ex)
         {
             return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", $"Invalid analysis JSON: {ex.Message}");
         }
 
-        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, rawReportJson, rawMarkdown, cancellationToken);
+        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, rawReportJson, null, cancellationToken);
         if (!savedRes.IsSuccess) return savedRes.Error!;
 
         if (reviewRecorder is not null)

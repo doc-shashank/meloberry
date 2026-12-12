@@ -8,9 +8,6 @@ namespace Meloberry.Domain.ContentSpecs;
 /// </summary>
 public static partial class MarkdownSmartWrapper
 {
-    private static readonly HashSet<string> ImageCapableDirectiveTopics = new(StringComparer.OrdinalIgnoreCase)
-        { "relabel", "diagram-explore", "mcq", "flashcard", "spot-error", "numeric", "case", "link" };
-
     [GeneratedRegex(@"!\[[^\]]*\]\((?:<([^>\r\n]+)>|([^)\s""]+))(?:\s+""[^""]*"")?\)", RegexOptions.CultureInvariant)]
     private static partial Regex MarkdownImageRegex();
 
@@ -20,10 +17,6 @@ public static partial class MarkdownSmartWrapper
     [GeneratedRegex(@"^\s*(?:image|masks)\s*:\s*""?([^""\r\n]+)""?\s*$",
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex YamlAssetLineRegex();
-
-    [GeneratedRegex(@"^\s*image\s*:\s*""?([^""\r\n]+)""?\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex YamlImageLineRegex();
 
     [GeneratedRegex(@"(?<prefix>\bimage\s*=\s*)(?:""(?<dq>[^""]*)""|'(?<sq>[^']*)'|(?<uq>[^\s}]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExistingImageAttrRegex();
@@ -35,7 +28,7 @@ public static partial class MarkdownSmartWrapper
         [":::explanation", ":::front", ":::back", ":::footnote", ":::layout"];
 
     private static readonly HashSet<string> PlaceholderAssetPathSet = new(StringComparer.OrdinalIgnoreCase)
-        { "assets/placeholder.png", "assets/fig1.png", "assets/figure.png" };
+        { "assets/placeholder.png" };
 
     public static IReadOnlySet<string> PlaceholderAssetPaths => PlaceholderAssetPathSet;
 
@@ -66,11 +59,7 @@ public static partial class MarkdownSmartWrapper
             return WrapWithAttachedImage(t, subtype, content, relImg, caption, alt, out requiresPlaceholderImage, linkId, linkTitle);
         }
 
-        bool looksLikeRawJson = content.StartsWith("{", StringComparison.Ordinal)
-            && !content.StartsWith("{{", StringComparison.Ordinal);
-
         if ((content.StartsWith(":::", StringComparison.Ordinal) && !IsInnerSubDirective(content)) ||
-            looksLikeRawJson ||
             (t == "image" && content.StartsWith("![", StringComparison.Ordinal)))
         {
             return StartsWithOuterDirective(content, t)
@@ -95,27 +84,7 @@ public static partial class MarkdownSmartWrapper
             return $":::link{{id=\"{EscapeAttr(id)}\" title=\"{EscapeAttr(title)}\"}}\n{content}\n:::";
         }
 
-        string? explicitImage = null;
-        if (ImageCapableDirectiveTopics.Contains(t))
-        {
-            var m = YamlImageLineRegex().Match(content);
-            if (m.Success)
-            {
-                explicitImage = m.Groups[1].Value.Trim().Replace('\\', '/');
-                content = YamlImageLineRegex().Replace(content, string.Empty, 1).Trim();
-            }
-        }
-
-        if (t == "flashcard" && !string.IsNullOrWhiteSpace(explicitImage))
-        {
-            var imgLine = $"![]({FormatMarkdownImageTarget(explicitImage)})";
-            var wrappedBody = IsInnerSubDirective(content)
-                ? InjectImageIntoFlashcardFront(content, imgLine)
-                : $":::front\n{imgLine}\n{content}\n:::back\nAnswer";
-            return $":::flashcard\n{wrappedBody}\n:::";
-        }
-
-        var attrs = BuildDefaultDirectiveAttributes(t, subtype, explicitImage, ref requiresPlaceholderImage);
+        var attrs = BuildDefaultDirectiveAttributes(t, subtype, null, ref requiresPlaceholderImage);
         var header = attrs.Count == 0
             ? $":::{t}"
             : $":::{t}{{{string.Join(" ", attrs)}}}";

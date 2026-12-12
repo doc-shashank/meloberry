@@ -71,8 +71,8 @@ public sealed class DiffSpecModule : IContentSpecModule
     {
         if (question is not PayloadQuestion pq) return Task.CompletedTask;
         if (!SpecModuleHelpers.TryDeserializePayload<DifferentiationPayload>(pq, "Differentiation", context, out var p)) return Task.CompletedTask;
-        var mode = Phase2PayloadRules.NormalizeDiffMode(p.Mode);
-        if (!Phase2PayloadRules.IsValidDiffMode(mode))
+        var mode = PayloadRules.NormalizeDiffMode(p.Mode);
+        if (!PayloadRules.IsValidDiffMode(mode))
         {
             context.AddError("Lint.InvalidDiffMode", pq.Id, $"Invalid differentiation mode '{p.Mode}'. Supported modes: 'fill', 'spot-wrong', 'rearrange'.");
             return Task.CompletedTask;
@@ -118,7 +118,7 @@ public sealed class DiffSpecModule : IContentSpecModule
         }
         if (tableInvalid) return Task.CompletedTask;
 
-        var parsed = Phase2PayloadRules.ParseDifferentiationTable(mode, p.Headers, p.Rows);
+        var parsed = PayloadRules.ParseDifferentiationTable(mode, p.Headers, p.Rows);
         if (mode == "fill")
         {
             if (!parsed.IsSuccess || parsed.Value.Count(c => c.IsBlank) == 0)
@@ -144,7 +144,7 @@ public sealed class DiffSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff);
+        PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         attrs.Add($"mode=\"{diff?.Mode ?? "fill"}\"");

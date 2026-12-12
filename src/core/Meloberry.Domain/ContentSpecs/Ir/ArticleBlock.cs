@@ -20,7 +20,7 @@ public sealed class ArticleBlock : IIndexedEntity
         string? caption = null,
         string? alt = null,
         CalloutTone? calloutTone = null,
-        string? calloutTitle = null,
+        string? title = null,
         string? payloadJson = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -36,7 +36,7 @@ public sealed class ArticleBlock : IIndexedEntity
         Caption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
         Alt = string.IsNullOrWhiteSpace(alt) ? null : alt.Trim();
         CalloutTone = calloutTone;
-        CalloutTitle = string.IsNullOrWhiteSpace(calloutTitle) ? null : calloutTitle.Trim();
+        Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         PayloadJson = string.IsNullOrWhiteSpace(payloadJson) ? null : payloadJson.Trim();
     }
 
@@ -75,7 +75,7 @@ public sealed class ArticleBlock : IIndexedEntity
     public string? Caption { get; private set; }
     public string? Alt { get; private set; }
     public CalloutTone? CalloutTone { get; private set; }
-    public string? CalloutTitle { get; private set; }
+    public string? Title { get; private set; }
     public string? PayloadJson { get; private set; }
 
     public static bool TryParseCalloutTone(string? raw, out CalloutTone tone)
@@ -119,12 +119,12 @@ public sealed class ArticleBlock : IIndexedEntity
     public static Result<ArticleBlock> CreateCallout(string id, string componentId, CalloutTone tone, string textContent, string? title = null) =>
         string.IsNullOrWhiteSpace(textContent)
             ? ArticleErrors.EmptyCalloutContent()
-            : new ArticleBlock(id, componentId, 1, ArticleBlockKind.Callout, textContent, null, calloutTone: tone, calloutTitle: title);
+            : new ArticleBlock(id, componentId, 1, ArticleBlockKind.Callout, textContent, null, calloutTone: tone, title: title);
 
     public static Result<ArticleBlock> CreateTable(string id, string componentId, string payloadJson, string? title = null) =>
         string.IsNullOrWhiteSpace(payloadJson)
             ? ArticleErrors.InvalidTablePayload("Table payload JSON cannot be empty.")
-            : new ArticleBlock(id, componentId, 1, ArticleBlockKind.Table, null, null, calloutTitle: title, payloadJson: payloadJson);
+            : new ArticleBlock(id, componentId, 1, ArticleBlockKind.Table, null, null, title: title, payloadJson: payloadJson);
 
     public static Result<ArticleBlock> CreateDiagramExplore(
         string id,
@@ -138,12 +138,12 @@ public sealed class ArticleBlock : IIndexedEntity
             ? ArticleErrors.EmptyImagePath()
             : string.IsNullOrWhiteSpace(payloadJson)
                 ? ArticleErrors.InvalidDiagramExplorePayload("Diagram Explorer payload JSON cannot be empty.")
-                : new ArticleBlock(id, componentId, 1, ArticleBlockKind.DiagramExplore, null, imagePath.Trim(), caption: caption, alt: alt, calloutTitle: title, payloadJson: payloadJson);
+                : new ArticleBlock(id, componentId, 1, ArticleBlockKind.DiagramExplore, null, imagePath.Trim(), caption: caption, alt: alt, title: title, payloadJson: payloadJson);
 
     public static Result<ArticleBlock> CreateReveal(string id, string componentId, string payloadJson, string? title = null) =>
         string.IsNullOrWhiteSpace(payloadJson)
             ? ArticleErrors.InvalidRevealPayload("Reveal block payload JSON cannot be empty.")
-            : new ArticleBlock(id, componentId, 1, ArticleBlockKind.Reveal, null, null, calloutTitle: title, payloadJson: payloadJson);
+            : new ArticleBlock(id, componentId, 1, ArticleBlockKind.Reveal, null, null, title: title, payloadJson: payloadJson);
 
     public static ArticleBlock Rehydrate(
         string id,
@@ -156,9 +156,9 @@ public sealed class ArticleBlock : IIndexedEntity
         string? caption = null,
         string? alt = null,
         CalloutTone? calloutTone = null,
-        string? calloutTitle = null,
+        string? title = null,
         string? payloadJson = null) =>
-        new(id, componentId, index, kind, textContent, imagePath, refKey, caption, alt, calloutTone, calloutTitle, payloadJson);
+        new(id, componentId, index, kind, textContent, imagePath, refKey, caption, alt, calloutTone, title, payloadJson);
 
     public Result SetRefKey(string? refKey)
     {
@@ -208,7 +208,7 @@ public sealed class ArticleBlock : IIndexedEntity
         }
         if (tone.HasValue) CalloutTone = tone.Value;
         if (updateTitle || title is not null)
-            CalloutTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         return Result.Success();
     }
 
@@ -218,7 +218,7 @@ public sealed class ArticleBlock : IIndexedEntity
         if (string.IsNullOrWhiteSpace(payloadJson)) return ArticleErrors.InvalidTablePayload("Table payload JSON cannot be empty.");
         PayloadJson = payloadJson.Trim();
         if (updateTitle || title is not null)
-            CalloutTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         return Result.Success();
     }
 
@@ -238,7 +238,7 @@ public sealed class ArticleBlock : IIndexedEntity
         ImagePath = imagePath.Trim();
         PayloadJson = payloadJson.Trim();
         if (updateTitle || title is not null)
-            CalloutTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         if (updateCaption || caption is not null)
             Caption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
         if (updateAlt || alt is not null)
@@ -252,7 +252,7 @@ public sealed class ArticleBlock : IIndexedEntity
         if (string.IsNullOrWhiteSpace(payloadJson)) return ArticleErrors.InvalidRevealPayload("Reveal block payload JSON cannot be empty.");
         PayloadJson = payloadJson.Trim();
         if (updateTitle || title is not null)
-            CalloutTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         return Result.Success();
     }
 
@@ -274,7 +274,7 @@ public sealed class ArticleBlock : IIndexedEntity
             Caption,
             Alt,
             CalloutTone,
-            CalloutTitle,
+            Title,
             PayloadJson);
 
     void IIndexedEntity.SetIndexInternal(int index)

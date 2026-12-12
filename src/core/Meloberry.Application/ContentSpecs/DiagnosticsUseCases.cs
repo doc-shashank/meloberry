@@ -188,7 +188,7 @@ public sealed class LintHandler(
         foreach (var comp in sessionArticles)
         {
             var localCardIds = comp.LinkCards.Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var mdText in Phase3PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
+            foreach (var mdText in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
             {
                 if (string.IsNullOrWhiteSpace(mdText))
                     continue;

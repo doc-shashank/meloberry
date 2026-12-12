@@ -18,7 +18,6 @@ internal sealed class CalloutDirectiveParser : IMarkdownDirectiveParser
     };
 
     public string CanonicalName => "callout";
-    public IReadOnlyList<string> Aliases => ["callout"];
     public MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.ArticleBlock;
 
     public Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext ctx)
@@ -79,7 +78,7 @@ internal sealed class TableDirectiveParser : StandardMarkdownDirectiveParser
         if (!stickyRes.IsSuccess) return stickyRes.Error!;
         bool stickyFirstCol = stickyRes.Value;
 
-        var tableRes = Phase1PayloadRules.ParseMarkdownTable(body.MainBody);
+        var tableRes = PayloadRules.ParseMarkdownTable(body.MainBody);
         if (!tableRes.IsSuccess)
             return new Error("Markdown.InvalidTable", $"Invalid ':::table' at line {openLine} of '{sourceLabel}': {tableRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -125,7 +124,7 @@ internal sealed class TableDirectiveParser : StandardMarkdownDirectiveParser
             Alt: null,
             Tone: null,
             Title: payload.Title,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -165,7 +164,7 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
             if (body.MainBody.Replace("\r\n", "\n").Split('\n').Any(l => l.TrimStart().StartsWith("boxes:", StringComparison.OrdinalIgnoreCase)))
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' cannot combine 'masks' sidecar with inline 'boxes:'. Use '- Label: Annotation Markdown' bullets instead.", ErrorType.Validation, Path: $"markdown:{openLine}");
 
-            var annRes = Phase3PayloadRules.ParseDiagramHotspotAnnotations(body.MainBody);
+            var annRes = PayloadRules.ParseDiagramHotspotAnnotations(body.MainBody);
             if (!annRes.IsSuccess)
                 return new Error("Markdown.InvalidDiagramExplore", $"Invalid ':::diagram-explore' at line {openLine} of '{sourceLabel}': {annRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -193,7 +192,7 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
             Caption: string.IsNullOrWhiteSpace(caption) ? null : caption.Trim(),
             Alt: string.IsNullOrWhiteSpace(alt) ? null : alt.Trim(),
             Title: string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 
     private static Result<List<DiagramHotspot>> ParseInlineDiagramHotspotsYaml(string rawBody, int openLine, string sourceLabel)
@@ -214,7 +213,7 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'note'.", ErrorType.Validation, Path: $"markdown:{openLine}");
             if (!curX.HasValue || !curY.HasValue || !curW.HasValue || !curH.HasValue)
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]'.", ErrorType.Validation, Path: $"markdown:{openLine}");
-            if (!Phase3PayloadRules.HasValidHotspotBounds(curX.Value, curY.Value, curW.Value, curH.Value))
+            if (!PayloadRules.HasValidHotspotBounds(curX.Value, curY.Value, curW.Value, curH.Value))
                 return new Error(
                     "Markdown.InvalidDiagramExplore",
                     $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds coordinates [{curX.Value}, {curY.Value}, {curW.Value}, {curH.Value}]. Expected normalized 0..1 image fractions with 0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1.",
@@ -320,7 +319,7 @@ internal sealed class RevealDirectiveParser : StandardMarkdownDirectiveParser
         if (!sfRes.IsSuccess) return sfRes.Error!;
         bool showFirst = sfRes.Value;
 
-        var stepsRes = Phase3PayloadRules.ParseRevealSteps(body.MainBody);
+        var stepsRes = PayloadRules.ParseRevealSteps(body.MainBody);
         if (!stepsRes.IsSuccess)
             return new Error("Markdown.InvalidReveal", $"Invalid ':::reveal' at line {openLine} of '{sourceLabel}': {stepsRes.Error!.Description}", ErrorType.Validation, Path: $"markdown:{openLine}");
 
@@ -335,7 +334,7 @@ internal sealed class RevealDirectiveParser : StandardMarkdownDirectiveParser
             null,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
             Title: string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
-            PayloadJson: Phase1PayloadCodec.Serialize(payload)));
+            PayloadJson: PayloadCodec.Serialize(payload)));
     }
 }
 
@@ -349,7 +348,6 @@ internal sealed class LinkDirectiveParser : IMarkdownDirectiveParser
     };
 
     public string CanonicalName => "link";
-    public IReadOnlyList<string> Aliases => ["link"];
     public MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.LinkCard;
 
     public Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext ctx)

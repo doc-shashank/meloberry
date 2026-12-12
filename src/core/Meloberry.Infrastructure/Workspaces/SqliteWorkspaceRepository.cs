@@ -35,7 +35,6 @@ public sealed class SqliteWorkspaceRepository(
                 await using var compCmd = PrepareInsertComponentCommand(conn, tx);
                 await using var blockCmd = PrepareInsertArticleBlockCommand(conn, tx);
                 await using var qCmd = PrepareInsertQuestionCommand(conn, tx);
-                await using var optCmd = PrepareInsertMcqOptionCommand(conn, tx);
 
                 foreach (var comp in session.Components)
                 {
@@ -55,7 +54,7 @@ public sealed class SqliteWorkspaceRepository(
                         foreach (var q in comp.Quiz.Questions)
                         {
                             ownedIds.Add(q.Id);
-                            await ExecuteInsertQuestionAsync(qCmd, optCmd, q, cancellationToken);
+                            await ExecuteInsertQuestionAsync(qCmd, q, cancellationToken);
                         }
                     }
                 }
@@ -82,12 +81,11 @@ public sealed class SqliteWorkspaceRepository(
             async (conn, tx) =>
             {
                 await using var qCmd = PrepareInsertQuestionCommand(conn, tx);
-                await using var optCmd = PrepareInsertMcqOptionCommand(conn, tx);
 
                 foreach (var q in quiz.Questions)
                 {
                     ownedIds.Add(q.Id);
-                    await ExecuteInsertQuestionAsync(qCmd, optCmd, q, cancellationToken);
+                    await ExecuteInsertQuestionAsync(qCmd, q, cancellationToken);
                 }
             }, cancellationToken);
     }
@@ -160,7 +158,7 @@ public sealed class SqliteWorkspaceRepository(
         }
 
         transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
-        var linksJson = component.LinkCards.Count > 0 ? Phase1PayloadCodec.Serialize(component.LinkCards) : null;
+        var linksJson = component.LinkCards.Count > 0 ? PayloadCodec.Serialize(component.LinkCards) : null;
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
@@ -195,7 +193,7 @@ public sealed class SqliteWorkspaceRepository(
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
             await ExecAsync(conn, tx,
-                "UPDATE ArticleBlocks SET SortIndex = $idx, TextContent = $txt, ImagePath = $img, RefKey = $ref, Caption = $cap, Alt = $alt, CalloutTone = $tone, CalloutTitle = $ctitle, PayloadJson = $pj WHERE Id = $id;",
+                "UPDATE ArticleBlocks SET SortIndex = $idx, TextContent = $txt, ImagePath = $img, RefKey = $ref, Caption = $cap, Alt = $alt, CalloutTone = $tone, Title = $title, PayloadJson = $pj WHERE Id = $id;",
                 cancellationToken,
                 ("$id", block.Id),
                 ("$idx", block.Index),
@@ -205,7 +203,7 @@ public sealed class SqliteWorkspaceRepository(
                 ("$cap", block.Caption),
                 ("$alt", block.Alt),
                 ("$tone", toneStr),
-                ("$ctitle", block.CalloutTitle),
+                ("$title", block.Title),
                 ("$pj", block.PayloadJson));
             await tx.CommitAsync(cancellationToken);
         }
@@ -223,8 +221,6 @@ public sealed class SqliteWorkspaceRepository(
         }
 
         transactionManager?.NotifyWorkspaceMutating(owner.StorageDirectory);
-        var mcq = question as McqQuestion;
-        var card = question as FlashcardQuestion;
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
@@ -232,46 +228,16 @@ public sealed class SqliteWorkspaceRepository(
             await ExecAsync(conn, tx, """
                 UPDATE Questions SET
                     SortIndex = $idx,
-                    PromptText = $pt,
-                    MaxOptions = $mo,
-                    IsMultiCorrect = $im,
-                    FrontText = $ft,
-                    FrontImagePath = $fi,
-                    FrontPosition = $fp,
-                    BackText = $bt,
-                    BackImagePath = $bi,
-                    BackPosition = $bp,
                     LayoutOverridesJson = $lj,
-                    PromptImagePath = $pimg,
-                    Explanation = $exp,
                     RefKey = $ref,
                     PayloadJson = $pj
                 WHERE Id = $id;
                 """, cancellationToken,
                 ("$id", question.Id),
                 ("$idx", question.Index),
-                ("$pt", mcq?.Text),
-                ("$mo", mcq?.MaxOptions ?? 0),
-                ("$im", mcq?.IsMultiCorrect == true ? 1 : 0),
-                ("$ft", card?.Front.Text),
-                ("$fi", card?.Front.ImagePath),
-                ("$fp", card is null ? null : FormatSidePosition(card.Front)),
-                ("$bt", card?.Back.Text),
-                ("$bi", card?.Back.ImagePath),
-                ("$bp", card is null ? null : FormatSidePosition(card.Back)),
                 ("$lj", JsonSerializer.Serialize(question.LayoutOverrides)),
-                ("$pimg", mcq?.ImagePath),
-                ("$exp", mcq?.Explanation),
                 ("$ref", question.RefKey),
-                ("$pj", question.PayloadJson));
-
-            if (mcq is not null)
-            {
-                await ExecAsync(conn, tx, "DELETE FROM McqOptions WHERE QuestionId = $qid;", cancellationToken, ("$qid", mcq.Id));
-                await using var optCmd = PrepareInsertMcqOptionCommand(conn, tx);
-                foreach (var opt in mcq.Options)
-                    await ExecuteInsertMcqOptionAsync(optCmd, mcq.Id, opt, cancellationToken);
-            }
+                ("$pj", SerializeQuestionPayload(question)));
 
             await tx.CommitAsync(cancellationToken);
         }
@@ -349,11 +315,12 @@ public sealed class SqliteWorkspaceRepository(
 
     public async Task<IReadOnlyList<WorkspaceListItem>> ListWorkspacesAsync(string? directoryFilter = null, bool includeAll = false, CancellationToken cancellationToken = default)
     {
-        var scanDir = string.IsNullOrWhiteSpace(directoryFilter)
-            ? workingDirectoryProvider.GetCurrentDirectory()
-            : workingDirectoryProvider.NormalizeDirectoryPath(directoryFilter);
+        bool hasExplicitDir = !string.IsNullOrWhiteSpace(directoryFilter);
+        var scanDir = hasExplicitDir
+            ? workingDirectoryProvider.NormalizeDirectoryPath(directoryFilter!)
+            : workingDirectoryProvider.GetCurrentDirectory();
 
-        await ScanDirectoryForWorkspacesAsync(scanDir, cancellationToken);
+        await ScanDirectoryForWorkspacesAsync(scanDir, includeDirectChildren: hasExplicitDir, cancellationToken);
         await appRegistry.EnsureInitializedAsync(cancellationToken);
 
         var rows = new List<RegistryEntry>();
@@ -437,7 +404,7 @@ public sealed class SqliteWorkspaceRepository(
             await EnsureWorkspaceSchemaAsync(conn, ct);
 
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
-            await ExecAsync(conn, tx, "DELETE FROM McqOptions; DELETE FROM Questions; DELETE FROM ArticleBlocks; DELETE FROM Components; DELETE FROM WorkspaceMeta;", ct);
+            await ExecAsync(conn, tx, "DELETE FROM Questions; DELETE FROM ArticleBlocks; DELETE FROM Components; DELETE FROM WorkspaceMeta;", ct);
             await ExecAsync(conn, tx, "INSERT INTO WorkspaceMeta (Id, Kind, SubType, ActiveComponentId, Name, Description) VALUES ($id, $k, $st, $act, $n, $d);",
                 ct, ("$id", id), ("$k", kind), ("$st", subType), ("$act", activeCompId), ("$n", name), ("$d", desc));
 
@@ -453,7 +420,7 @@ public sealed class SqliteWorkspaceRepository(
         var found = await QueryRegistryAsync(id, byEntity, ct);
         if (found is not null && File.Exists(found.DbPath)) return found;
 
-        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), ct);
+        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), includeDirectChildren: false, ct);
         found = await QueryRegistryAsync(id, byEntity, ct);
         return found is not null && File.Exists(found.DbPath) ? found : null;
     }
@@ -480,7 +447,7 @@ public sealed class SqliteWorkspaceRepository(
             : null;
     }
 
-    private async Task ScanDirectoryForWorkspacesAsync(string rootDir, CancellationToken ct)
+    private async Task ScanDirectoryForWorkspacesAsync(string rootDir, bool includeDirectChildren, CancellationToken ct)
     {
         await appRegistry.EnsureInitializedAsync(ct);
         var cachedByDbPath = new Dictionary<string, (string? DbLastWriteUtc, int? ItemCount)>(StringComparer.OrdinalIgnoreCase);
@@ -498,7 +465,9 @@ public sealed class SqliteWorkspaceRepository(
             }
         }
 
-        var dirsToScan = new List<string> { rootDir };
+        var dirsToScan = new List<string>();
+        if (includeDirectChildren)
+            dirsToScan.Add(rootDir);
         var meloberryWorkspaces = Path.Combine(rootDir, ".meloberry", "workspaces");
         if (Directory.Exists(meloberryWorkspaces))
             dirsToScan.Add(meloberryWorkspaces);
@@ -638,7 +607,7 @@ public sealed class SqliteWorkspaceRepository(
     {
         if (string.IsNullOrWhiteSpace(entityId)) return [];
         await appRegistry.EnsureInitializedAsync(cancellationToken);
-        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), cancellationToken);
+        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), includeDirectChildren: false, cancellationToken);
         await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
@@ -683,9 +652,8 @@ public sealed class SqliteWorkspaceRepository(
         await ExecAsync(conn, null, """
             CREATE TABLE IF NOT EXISTS WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
             CREATE TABLE IF NOT EXISTS Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, CalloutTitle TEXT NULL, PayloadJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, PromptText TEXT NULL, MaxOptions INTEGER NOT NULL, IsMultiCorrect INTEGER NOT NULL, FrontText TEXT NULL, FrontImagePath TEXT NULL, FrontPosition TEXT NULL, BackText TEXT NULL, BackImagePath TEXT NULL, BackPosition TEXT NULL, LayoutOverridesJson TEXT NULL, PromptImagePath TEXT NULL, Explanation TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS McqOptions (QuestionId TEXT NOT NULL, OptionIndex INTEGER NOT NULL, OptionText TEXT NULL, ImagePath TEXT NULL, IsCorrect INTEGER NOT NULL, PRIMARY KEY (QuestionId, OptionIndex));
+            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL);
+            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL);
             """, ct);
     }
 
@@ -707,7 +675,7 @@ public sealed class SqliteWorkspaceRepository(
 
     private static Task ExecuteInsertComponentAsync(SqliteCommand cmd, SessionComponent comp, CancellationToken ct)
     {
-        var linksJson = comp.LinkCards.Count > 0 ? Phase1PayloadCodec.Serialize(comp.LinkCards) : null;
+        var linksJson = comp.LinkCards.Count > 0 ? PayloadCodec.Serialize(comp.LinkCards) : null;
         cmd.Parameters["$id"].Value = comp.Id;
         cmd.Parameters["$idx"].Value = comp.Index;
         cmd.Parameters["$kind"].Value = comp.Kind.ToString();
@@ -723,7 +691,7 @@ public sealed class SqliteWorkspaceRepository(
     {
         var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, CalloutTitle, PayloadJson) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $ctitle, $pj);";
+        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $title, $pj);";
         cmd.Parameters.Add("$id", SqliteType.Text);
         cmd.Parameters.Add("$cid", SqliteType.Text);
         cmd.Parameters.Add("$idx", SqliteType.Integer);
@@ -734,7 +702,7 @@ public sealed class SqliteWorkspaceRepository(
         cmd.Parameters.Add("$cap", SqliteType.Text);
         cmd.Parameters.Add("$alt", SqliteType.Text);
         cmd.Parameters.Add("$tone", SqliteType.Text);
-        cmd.Parameters.Add("$ctitle", SqliteType.Text);
+        cmd.Parameters.Add("$title", SqliteType.Text);
         cmd.Parameters.Add("$pj", SqliteType.Text);
         return cmd;
     }
@@ -752,7 +720,7 @@ public sealed class SqliteWorkspaceRepository(
         cmd.Parameters["$cap"].Value = (object?)b.Caption ?? DBNull.Value;
         cmd.Parameters["$alt"].Value = (object?)b.Alt ?? DBNull.Value;
         cmd.Parameters["$tone"].Value = (object?)toneStr ?? DBNull.Value;
-        cmd.Parameters["$ctitle"].Value = (object?)b.CalloutTitle ?? DBNull.Value;
+        cmd.Parameters["$title"].Value = (object?)b.Title ?? DBNull.Value;
         cmd.Parameters["$pj"].Value = (object?)b.PayloadJson ?? DBNull.Value;
         return cmd.ExecuteNonQueryAsync(ct);
     }
@@ -762,95 +730,46 @@ public sealed class SqliteWorkspaceRepository(
         var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, PromptText, MaxOptions, IsMultiCorrect,
-                FrontText, FrontImagePath, FrontPosition, BackText, BackImagePath, BackPosition, LayoutOverridesJson, PromptImagePath, Explanation, RefKey, PayloadJson)
-            VALUES ($id, $cid, $idx, $qt, $pt, $mo, $im, $ft, $fi, $fp, $bt, $bi, $bp, $lj, $pimg, $exp, $ref, $pj);
+            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson)
+            VALUES ($id, $cid, $idx, $qt, $lj, $ref, $pj);
             """;
         cmd.Parameters.Add("$id", SqliteType.Text);
         cmd.Parameters.Add("$cid", SqliteType.Text);
         cmd.Parameters.Add("$idx", SqliteType.Integer);
         cmd.Parameters.Add("$qt", SqliteType.Text);
-        cmd.Parameters.Add("$pt", SqliteType.Text);
-        cmd.Parameters.Add("$mo", SqliteType.Integer);
-        cmd.Parameters.Add("$im", SqliteType.Integer);
-        cmd.Parameters.Add("$ft", SqliteType.Text);
-        cmd.Parameters.Add("$fi", SqliteType.Text);
-        cmd.Parameters.Add("$fp", SqliteType.Text);
-        cmd.Parameters.Add("$bt", SqliteType.Text);
-        cmd.Parameters.Add("$bi", SqliteType.Text);
-        cmd.Parameters.Add("$bp", SqliteType.Text);
         cmd.Parameters.Add("$lj", SqliteType.Text);
-        cmd.Parameters.Add("$pimg", SqliteType.Text);
-        cmd.Parameters.Add("$exp", SqliteType.Text);
         cmd.Parameters.Add("$ref", SqliteType.Text);
         cmd.Parameters.Add("$pj", SqliteType.Text);
         return cmd;
     }
 
-    private static SqliteCommand PrepareInsertMcqOptionCommand(SqliteConnection conn, SqliteTransaction tx)
+    private static Task ExecuteInsertQuestionAsync(SqliteCommand qCmd, Question question, CancellationToken ct)
     {
-        var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO McqOptions (QuestionId, OptionIndex, OptionText, ImagePath, IsCorrect) VALUES ($qid, $idx, $txt, $img, $cor);";
-        cmd.Parameters.Add("$qid", SqliteType.Text);
-        cmd.Parameters.Add("$idx", SqliteType.Integer);
-        cmd.Parameters.Add("$txt", SqliteType.Text);
-        cmd.Parameters.Add("$img", SqliteType.Text);
-        cmd.Parameters.Add("$cor", SqliteType.Integer);
-        return cmd;
-    }
-
-    private static async Task ExecuteInsertQuestionAsync(SqliteCommand qCmd, SqliteCommand optCmd, Question question, CancellationToken ct)
-    {
-        var mcq = question as McqQuestion;
-        var card = question as FlashcardQuestion;
         qCmd.Parameters["$id"].Value = question.Id;
         qCmd.Parameters["$cid"].Value = question.ContainerId;
         qCmd.Parameters["$idx"].Value = question.Index;
         qCmd.Parameters["$qt"].Value = question.Type.ToString();
-        qCmd.Parameters["$pt"].Value = (object?)mcq?.Text ?? DBNull.Value;
-        qCmd.Parameters["$mo"].Value = mcq?.MaxOptions ?? 0;
-        qCmd.Parameters["$im"].Value = mcq?.IsMultiCorrect == true ? 1 : 0;
-        qCmd.Parameters["$ft"].Value = (object?)card?.Front.Text ?? DBNull.Value;
-        qCmd.Parameters["$fi"].Value = (object?)card?.Front.ImagePath ?? DBNull.Value;
-        qCmd.Parameters["$fp"].Value = card is null ? DBNull.Value : FormatSidePosition(card.Front);
-        qCmd.Parameters["$bt"].Value = (object?)card?.Back.Text ?? DBNull.Value;
-        qCmd.Parameters["$bi"].Value = (object?)card?.Back.ImagePath ?? DBNull.Value;
-        qCmd.Parameters["$bp"].Value = card is null ? DBNull.Value : FormatSidePosition(card.Back);
         qCmd.Parameters["$lj"].Value = JsonSerializer.Serialize(question.LayoutOverrides);
-        qCmd.Parameters["$pimg"].Value = (object?)mcq?.ImagePath ?? DBNull.Value;
-        qCmd.Parameters["$exp"].Value = (object?)mcq?.Explanation ?? DBNull.Value;
         qCmd.Parameters["$ref"].Value = (object?)question.RefKey ?? DBNull.Value;
-        qCmd.Parameters["$pj"].Value = (object?)question.PayloadJson ?? DBNull.Value;
-        await qCmd.ExecuteNonQueryAsync(ct);
-
-        if (mcq is not null)
-        {
-            foreach (var opt in mcq.Options)
-                await ExecuteInsertMcqOptionAsync(optCmd, mcq.Id, opt, ct);
-        }
+        qCmd.Parameters["$pj"].Value = SerializeQuestionPayload(question);
+        return qCmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static Task ExecuteInsertMcqOptionAsync(SqliteCommand optCmd, string questionId, McqOption opt, CancellationToken ct)
+    private static string SerializeQuestionPayload(Question question) => question switch
     {
-        optCmd.Parameters["$qid"].Value = questionId;
-        optCmd.Parameters["$idx"].Value = opt.Index;
-        optCmd.Parameters["$txt"].Value = (object?)opt.Text ?? DBNull.Value;
-        optCmd.Parameters["$img"].Value = (object?)opt.ImagePath ?? DBNull.Value;
-        optCmd.Parameters["$cor"].Value = opt.IsCorrect ? 1 : 0;
-        return optCmd.ExecuteNonQueryAsync(ct);
-    }
-
-    private static string FormatSidePosition(FlashcardSide side) =>
-        side.IsPositionExplicit ? $"Explicit:{side.Position}" : side.Position.ToString();
-
-    private static (MediaPosition Pos, bool Explicit) ParseSidePosition(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return (MediaPosition.TextBelowImage, false);
-        bool isExplicit = raw.StartsWith("Explicit:", StringComparison.OrdinalIgnoreCase);
-        var val = isExplicit ? raw["Explicit:".Length..] : raw;
-        return Enum.TryParse<MediaPosition>(val, true, out var pos) ? (pos, isExplicit) : (MediaPosition.TextBelowImage, false);
-    }
+        McqQuestion m => PayloadCodec.Serialize(new PersistedMcqPayload(
+            m.Text,
+            m.MaxOptions,
+            m.IsMultiCorrect,
+            m.ImagePath,
+            m.Explanation,
+            m.Options.Select(o => new PersistedMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList())),
+        FlashcardQuestion f => PayloadCodec.Serialize(new PersistedFlashcardPayload(
+            new PersistedFlashcardSide(f.Front.Text, f.Front.ImagePath, f.Front.Position, f.Front.IsPositionExplicit),
+            new PersistedFlashcardSide(f.Back.Text, f.Back.ImagePath, f.Back.Position, f.Back.IsPositionExplicit))),
+        PayloadQuestion p => p.PayloadJson ?? "{}",
+        _ => throw new InvalidOperationException($"Unsupported question type '{question.GetType().Name}'.")
+    };
 
     private static async Task<StudySession?> LoadSessionFromDbAsync(string dbPath, string storageDirectory, CancellationToken ct)
     {
@@ -881,20 +800,23 @@ public sealed class SqliteWorkspaceRepository(
             {
                 var cid = r.GetString(0);
                 var idx = Math.Max(1, r.GetInt32(1));
-                var kind = Enum.TryParse<ComponentKind>(r.GetString(2), true, out var k) ? k : ComponentKind.Quiz;
+                var rawKind = r.GetString(2);
+                if (!Enum.TryParse<ComponentKind>(rawKind, true, out var kind) || !Enum.IsDefined(kind))
+                    throw new InvalidDataException($"Unsupported persisted component kind '{rawKind}' on component '{cid}'.");
                 var qt = r.IsDBNull(3) ? null : r.GetString(3);
                 var ov = DeserializeOverrides(r.IsDBNull(4) ? null : r.GetString(4));
                 var title = r.IsDBNull(5) ? null : r.GetString(5);
                 var refKey = r.IsDBNull(6) ? null : r.GetString(6);
                 var rawLinks = r.IsDBNull(7) ? null : r.GetString(7);
                 List<ArticleLinkCard>? linkCards = null;
-                if (!string.IsNullOrWhiteSpace(rawLinks) && Phase1PayloadCodec.TryDeserialize<List<ArticleLinkCard>>(rawLinks, out var parsedLinks))
+                if (!string.IsNullOrWhiteSpace(rawLinks) && PayloadCodec.TryDeserialize<List<ArticleLinkCard>>(rawLinks, out var parsedLinks))
                     linkCards = parsedLinks;
 
                 Quiz? quiz = null;
-                if (kind == ComponentKind.Quiz)
+                if (kind == ComponentKind.Quiz && qt is not null)
                 {
-                    var qType = Enum.TryParse<QuizType>(qt, true, out var parsed) ? parsed : QuizType.Mixed;
+                    if (!Enum.TryParse<QuizType>(qt, true, out var qType) || !Enum.IsDefined(qType))
+                        throw new InvalidDataException($"Unsupported persisted quizType '{qt}' on component '{cid}'.");
                     quiz = Quiz.Rehydrate(cid, qType, storageDirectory, questionsByContainer.TryGetValue(cid, out var ql) ? ql : []);
                 }
                 components.Add(SessionComponent.Rehydrate(cid, sessionId, idx, kind, quiz, blocksByComp.TryGetValue(cid, out var bl) ? bl : [], ov, title, refKey, linkCards));
@@ -915,7 +837,9 @@ public sealed class SqliteWorkspaceRepository(
             await using var r = await metaCmd.ExecuteReaderAsync(ct);
             if (!await r.ReadAsync(ct)) return null;
             quizId = r.GetString(0);
-            quizType = Quiz.TryParseQuizType(r.GetString(1), out var parsed) ? parsed : QuizType.Mixed;
+            var rawSubType = r.GetString(1);
+            if (!Quiz.TryParseQuizType(rawSubType, out quizType))
+                throw new InvalidDataException($"Unsupported persisted standalone quiz SubType '{rawSubType}' on workspace '{quizId}'.");
             name = r.IsDBNull(2) ? null : r.GetString(2);
             desc = r.IsDBNull(3) ? null : r.GetString(3);
         }
@@ -927,17 +851,29 @@ public sealed class SqliteWorkspaceRepository(
     {
         var map = new Dictionary<string, List<ArticleBlock>>(StringComparer.Ordinal);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, CalloutTitle, PayloadJson FROM ArticleBlocks ORDER BY SortIndex;";
+        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson FROM ArticleBlocks ORDER BY SortIndex;";
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
             var compId = r.GetString(1);
-            var kind = Enum.TryParse<ArticleBlockKind>(r.GetString(3), true, out var bk) ? bk : ArticleBlockKind.Text;
+            var rawBlockKind = r.GetString(3);
+            if (!Enum.TryParse<ArticleBlockKind>(rawBlockKind, true, out var kind) || !Enum.IsDefined(kind))
+                throw new InvalidDataException($"Unsupported persisted article block kind '{rawBlockKind}' on block '{r.GetString(0)}'.");
             CalloutTone? calloutTone = null;
-            if (!r.IsDBNull(9) && ArticleBlock.TryParseCalloutTone(r.GetString(9), out var parsedTone))
+            if (kind == ArticleBlockKind.Callout)
+            {
+                var rawTone = r.IsDBNull(9) ? null : r.GetString(9);
+                if (!ArticleBlock.TryParseCalloutTone(rawTone, out var parsedTone))
+                    throw new InvalidDataException($"Invalid or missing persisted calloutTone '{rawTone}' on callout block '{r.GetString(0)}'.");
                 calloutTone = parsedTone;
-            else if (kind == ArticleBlockKind.Callout)
-                calloutTone = CalloutTone.Pearl;
+            }
+            else if (!r.IsDBNull(9))
+            {
+                var rawTone = r.GetString(9);
+                if (!ArticleBlock.TryParseCalloutTone(rawTone, out var parsedTone))
+                    throw new InvalidDataException($"Unsupported persisted calloutTone '{rawTone}' on block '{r.GetString(0)}'.");
+                calloutTone = parsedTone;
+            }
 
             var block = ArticleBlock.Rehydrate(
                 r.GetString(0), compId, Math.Max(1, r.GetInt32(2)), kind,
@@ -956,42 +892,30 @@ public sealed class SqliteWorkspaceRepository(
 
     private static async Task<Dictionary<string, List<Question>>> LoadQuestionsAsync(SqliteConnection conn, CancellationToken ct)
     {
-        var optionsByQ = new Dictionary<string, List<McqOption>>(StringComparer.Ordinal);
-        await using (var optCmd = conn.CreateCommand())
-        {
-            optCmd.CommandText = "SELECT QuestionId, OptionIndex, OptionText, ImagePath, IsCorrect FROM McqOptions ORDER BY OptionIndex;";
-            await using var r = await optCmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct))
-            {
-                var qid = r.GetString(0);
-                var opt = McqOption.Create(Math.Max(1, r.GetInt32(1)), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetInt32(4) == 1);
-                (optionsByQ.TryGetValue(qid, out var list) ? list : optionsByQ[qid] = []).Add(opt);
-            }
-        }
-
         var map = new Dictionary<string, List<Question>>(StringComparer.Ordinal);
         await using (var qCmd = conn.CreateCommand())
         {
-            qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, PromptText, MaxOptions, IsMultiCorrect, FrontText, FrontImagePath, FrontPosition, BackText, BackImagePath, BackPosition, LayoutOverridesJson, PromptImagePath, Explanation, RefKey, PayloadJson FROM Questions ORDER BY SortIndex;";
+            qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson FROM Questions ORDER BY SortIndex;";
             await using var r = await qCmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
             {
-                var qid = r.GetString(0); var cid = r.GetString(1); var idx = Math.Max(1, r.GetInt32(2));
-                var qType = Enum.TryParse<QuestionType>(r.GetString(3), true, out var qt) ? qt : QuestionType.Mcq;
-                var ov = DeserializeOverrides(r.IsDBNull(13) ? null : r.GetString(13));
-                var refKey = r.IsDBNull(16) ? null : r.GetString(16);
-                var payloadJson = r.IsDBNull(17) ? null : r.GetString(17);
+                var qid = r.GetString(0);
+                var cid = r.GetString(1);
+                var idx = Math.Max(1, r.GetInt32(2));
+                var rawQType = r.GetString(3);
+                if (!Enum.TryParse<QuestionType>(rawQType, true, out var qType) || !Enum.IsDefined(qType))
+                    throw new InvalidDataException($"Unsupported persisted questionType '{rawQType}' on question '{qid}'.");
+                var ov = DeserializeOverrides(r.IsDBNull(4) ? null : r.GetString(4));
+                var refKey = r.IsDBNull(5) ? null : r.GetString(5);
+                var payloadJson = r.IsDBNull(6) ? "{}" : r.GetString(6);
+
                 Question q = qType switch
                 {
-                    QuestionType.Mcq => McqQuestion.Rehydrate(qid, cid, idx, r.IsDBNull(4) ? string.Empty : r.GetString(4),
-                        r.GetInt32(5), r.GetInt32(6) == 1, optionsByQ.TryGetValue(qid, out var list) ? list : [], ov,
-                        r.IsDBNull(14) ? null : r.GetString(14),
-                        r.IsDBNull(15) ? null : r.GetString(15),
-                        refKey),
-                    QuestionType.Flashcard => RehydrateFlashcardRow(qid, cid, idx, r, ov, refKey),
+                    QuestionType.Mcq => RehydrateMcqRow(qid, cid, idx, payloadJson, ov, refKey),
+                    QuestionType.Flashcard => RehydrateFlashcardRow(qid, cid, idx, payloadJson, ov, refKey),
                     QuestionType.FillBlank or QuestionType.AssertionReason or QuestionType.SpotError or QuestionType.Differentiation or QuestionType.Mechanism or QuestionType.RelabelImage or QuestionType.CaseGroup or QuestionType.Classify or QuestionType.Match or QuestionType.Numeric =>
-                        PayloadQuestion.Rehydrate(qid, cid, idx, qType, payloadJson ?? "{}", ov, refKey),
-                    _ => throw new InvalidOperationException($"Unsupported persisted question type '{qType}' (payload present: {payloadJson is not null}).")
+                        PayloadQuestion.Rehydrate(qid, cid, idx, qType, payloadJson, ov, refKey),
+                    _ => throw new InvalidOperationException($"Unsupported persisted question type '{qType}'.")
                 };
                 (map.TryGetValue(cid, out var qList) ? qList : map[cid] = []).Add(q);
             }
@@ -999,14 +923,25 @@ public sealed class SqliteWorkspaceRepository(
         return map;
     }
 
-    private static FlashcardQuestion RehydrateFlashcardRow(
-        string qid, string cid, int idx, SqliteDataReader r, Dictionary<string, string>? ov, string? refKey)
+    private static McqQuestion RehydrateMcqRow(
+        string qid, string cid, int idx, string payloadJson, Dictionary<string, string>? ov, string? refKey)
     {
-        var (fp, fExp) = ParseSidePosition(r.IsDBNull(9) ? null : r.GetString(9));
-        var (bp, bExp) = ParseSidePosition(r.IsDBNull(12) ? null : r.GetString(12));
+        if (!PayloadCodec.TryDeserialize<PersistedMcqPayload>(payloadJson, out var p) || p is null)
+            throw new InvalidDataException($"Malformed persisted MCQ payload on question '{qid}'.");
+        var opts = (p.Options ?? [])
+            .Select(o => McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect))
+            .ToList();
+        return McqQuestion.Rehydrate(qid, cid, idx, p.Text ?? string.Empty, p.MaxOptions, p.IsMultiCorrect, opts, ov, p.ImagePath, p.Explanation, refKey);
+    }
+
+    private static FlashcardQuestion RehydrateFlashcardRow(
+        string qid, string cid, int idx, string payloadJson, Dictionary<string, string>? ov, string? refKey)
+    {
+        if (!PayloadCodec.TryDeserialize<PersistedFlashcardPayload>(payloadJson, out var p) || p is null)
+            throw new InvalidDataException($"Malformed persisted Flashcard payload on question '{qid}'.");
         return FlashcardQuestion.Rehydrate(qid, cid, idx,
-            FlashcardSide.Rehydrate(r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8), fp, fExp),
-            FlashcardSide.Rehydrate(r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : r.GetString(11), bp, bExp),
+            FlashcardSide.Rehydrate(p.Front.Text, p.Front.ImagePath, p.Front.Position, p.Front.IsPositionExplicit),
+            FlashcardSide.Rehydrate(p.Back.Text, p.Back.ImagePath, p.Back.Position, p.Back.IsPositionExplicit),
             ov, refKey);
     }
 
@@ -1033,4 +968,9 @@ public sealed class SqliteWorkspaceRepository(
         foreach (var (name, val) in parameters) cmd.Parameters.AddWithValue(name, val ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(ct);
     }
+
+    private sealed record PersistedMcqOption(int Index, string? Text, string? ImagePath, bool IsCorrect);
+    private sealed record PersistedMcqPayload(string? Text, int MaxOptions, bool IsMultiCorrect, string? ImagePath, string? Explanation, List<PersistedMcqOption>? Options);
+    private sealed record PersistedFlashcardSide(string? Text, string? ImagePath, MediaPosition Position, bool IsPositionExplicit);
+    private sealed record PersistedFlashcardPayload(PersistedFlashcardSide Front, PersistedFlashcardSide Back);
 }

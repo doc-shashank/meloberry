@@ -36,11 +36,11 @@ public sealed class AddressPatchAndLintTests : IDisposable
         await TestAssets.WritePngAsync(Path.Combine(srcDir, "img.png"));
 
         // 1. Export/build blocked by Lint.Failed, succeed once fixed
-        var mcqApply = (await apply.HandleAsync(new ApplySpecCommand(null, null,
+        var mcqApply = (await apply.HandleAsync(new ApplySpecCommand(null,
             """{"kind":"quiz","quizType":"mcq","questions":[{"type":"mcq","text":"temp","options":[{"text":"3"},{"text":"4"}]}]}""", _fx.WorkDir))).Value;
         Assert.Equal("Lint.Failed", (await export.HandleAsync(new ExportPackageCommand(mcqApply.TargetId))).Error!.Code);
         Assert.Equal("Lint.Failed", (await build.HandleAsync(new BuildWebAppCommand(mcqApply.TargetId))).Error!.Code);
-        var fixedMcqApply = (await apply.HandleAsync(new ApplySpecCommand(null, null,
+        var fixedMcqApply = (await apply.HandleAsync(new ApplySpecCommand(null,
             """{"kind":"quiz","quizType":"mcq","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"3","isCorrect":false},{"text":"4","isCorrect":true}]}]}""", _fx.WorkDir))).Value;
         var fixedLint = (await lint.HandleAsync(new LintCommand(fixedMcqApply.TargetId))).Value;
         Assert.True(fixedLint.IsClean && fixedLint.WarningCount == 1);
@@ -49,7 +49,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var badSpecPath = await WriteTempJsonAsync(srcDir, "broken_all.json", """
         {
           "kind": "session",
-          "name": "Broken All",
+          "title": "Broken All",
           "components": [
             {
               "kind": "article",
@@ -97,7 +97,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         }
         """);
 
-        var badApplied = (await apply.HandleAsync(new ApplySpecCommand(null, badSpecPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var badApplied = (await apply.HandleAsync(new ApplySpecCommand(badSpecPath, WorkingDirectory: _fx.WorkDir))).Value;
         var report = (await lint.HandleAsync(new LintCommand(badApplied.TargetId))).Value;
         Assert.False(report.IsClean);
 
@@ -136,20 +136,20 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var corruptStorage = _fx.SubDir("work", "Set_20261124_120000_993");
         Directory.CreateDirectory(Path.Combine(corruptStorage, "assets"));
         await repo.CreateQuizAsync(Quiz.Rehydrate("Set_20261124_120000_993", QuizType.Mixed, corruptStorage,
-            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Set_20261124_120000_993", 1, QuestionType.FillBlank, """{"template":"Enzyme is {{PFK-1}}."}""")], "Corrupt"));
+            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Set_20261124_120000_993", 1, QuestionType.FillBlank, """{"text":"Enzyme is {{PFK-1}}."}""")], "Corrupt"));
         Assert.Contains((await lint.HandleAsync(new LintCommand("Set_20261124_120000_993"))).Value.Issues, i => i.Code == "Lint.InvalidQuestionPayload");
 
         // 4. Phase 3 Max* lint warnings when density thresholds are exceeded
-        var denseHotspots = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxHotspots + 1).Select(idx => $"{{\"label\":\"H{idx}\",\"note\":\"Note {idx}\",\"rect\":[0.1,0.1,0.1,0.1]}}"));
-        var denseSteps = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxRevealSteps + 1).Select(idx => $"{{\"heading\":\"S{idx}\",\"body\":\"B{idx}\"}}"));
-        var denseBuckets = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxClassifyBuckets + 1).Select(idx => $"\"B{idx}\""));
-        var denseItems = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxClassifyItems + 1).Select(idx => $"{{\"bucket\":\"B{(idx % (Phase3PayloadRules.MaxClassifyBuckets + 1)) + 1}\",\"text\":\"Item {idx}\"}}"));
-        var densePairs = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxMatchPairs + 1).Select(idx => $"{{\"left\":\"L{idx}\",\"right\":\"R{idx}\"}}"));
-        var denseSubQs = string.Join(",", Enumerable.Range(1, Phase3PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"type\":\"numeric\",\"prompt\":\"Q{idx}\",\"answer\":{idx}}}"));
+        var denseHotspots = string.Join(",", Enumerable.Range(1, PayloadRules.MaxHotspots + 1).Select(idx => $"{{\"label\":\"H{idx}\",\"note\":\"Note {idx}\",\"rect\":[0.1,0.1,0.1,0.1]}}"));
+        var denseSteps = string.Join(",", Enumerable.Range(1, PayloadRules.MaxRevealSteps + 1).Select(idx => $"{{\"heading\":\"S{idx}\",\"body\":\"B{idx}\"}}"));
+        var denseBuckets = string.Join(",", Enumerable.Range(1, PayloadRules.MaxClassifyBuckets + 1).Select(idx => $"\"B{idx}\""));
+        var denseItems = string.Join(",", Enumerable.Range(1, PayloadRules.MaxClassifyItems + 1).Select(idx => $"{{\"bucket\":\"B{(idx % (PayloadRules.MaxClassifyBuckets + 1)) + 1}\",\"text\":\"Item {idx}\"}}"));
+        var densePairs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxMatchPairs + 1).Select(idx => $"{{\"left\":\"L{idx}\",\"right\":\"R{idx}\"}}"));
+        var denseSubQs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"type\":\"numeric\",\"prompt\":\"Q{idx}\",\"answer\":{idx}}}"));
         var denseSpecPath = await WriteTempJsonAsync(srcDir, "dense_warnings.json", $$"""
         {
           "kind": "session",
-          "name": "Dense Warnings",
+          "title": "Dense Warnings",
           "components": [
             {
               "kind": "article",
@@ -172,7 +172,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
           ]
         }
         """);
-        var denseApplied = (await apply.HandleAsync(new ApplySpecCommand(null, denseSpecPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var denseApplied = (await apply.HandleAsync(new ApplySpecCommand(denseSpecPath, WorkingDirectory: _fx.WorkDir))).Value;
         var denseReport = (await lint.HandleAsync(new LintCommand(denseApplied.TargetId))).Value;
         Assert.True(denseReport.IsClean);
         foreach (var warnCode in new[]
@@ -193,6 +193,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
     public async Task AddressResolver_ResolvesExternalWorkspaceFolderPath()
     {
         var externalParent = _fx.SubDir("external_unregistered_parent");
+        var externalWorkspaces = Path.Combine(externalParent, ".meloberry", "workspaces");
         string storageDir;
         string sessionId;
 
@@ -202,15 +203,14 @@ public sealed class AddressPatchAndLintTests : IDisposable
             var apply = scope1.ServiceProvider.GetRequiredService<ApplySpecHandler>();
             var applied = await apply.HandleAsync(new ApplySpecCommand(
                 null,
-                null,
-                """{"kind":"session","name":"External","components":[{"kind":"article","ref":"intro","title":"Intro","blocks":[{"kind":"text","ref":"b1","text":"Hello external"}]}]}""",
-                WorkingDirectory: externalParent));
+                """{"kind":"session","title":"External","components":[{"kind":"article","ref":"intro","title":"Intro","blocks":[{"kind":"text","ref":"b1","text":"Hello external"}]}]}""",
+                WorkingDirectory: externalWorkspaces));
             Assert.True(applied.IsSuccess);
             storageDir = applied.Value.StorageDirectory;
             sessionId = applied.Value.TargetId;
         }
 
-        // Resolve using a completely fresh app_settings.db that has never run mby ls
+        // Resolve using a completely fresh app_settings.db without prior discovery
         using var sp2 = _fx.CreateProvider("appdata_fresh_resolver");
         using var scope2 = sp2.CreateScope();
         var resolver = scope2.ServiceProvider.GetRequiredService<EntityAddressResolver>();
@@ -253,7 +253,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
 
         // Fix #6: Duplicate hover link card IDs across two articles in one session
         var dupDir = _fx.SubDir("dup_link_cards");
-        await File.WriteAllTextAsync(Path.Combine(dupDir, "_session.md"), "---\nkind: session\nname: Dup Links\norder:\n  - 01-a.md\n  - 02-b.md\n---\n");
+        await File.WriteAllTextAsync(Path.Combine(dupDir, "_session.md"), "---\nkind: session\ntitle: Dup Links\norder:\n  - 01-a.md\n  - 02-b.md\n---\n");
         await File.WriteAllTextAsync(Path.Combine(dupDir, "01-a.md"), """
             ---
             title: Article A
@@ -274,7 +274,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
             Second body.
             :::
             """);
-        var dupApply = await apply.HandleAsync(new ApplySpecCommand(null, dupDir, WorkingDirectory: _fx.WorkDir));
+        var dupApply = await apply.HandleAsync(new ApplySpecCommand(dupDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(dupApply.IsSuccess, dupApply.Error?.Description);
         var dupLint = await lint.HandleAsync(new LintCommand(dupApply.Value.TargetId));
         Assert.True(dupLint.IsSuccess);
@@ -285,7 +285,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         {
           "kind": "quiz",
           "quizType": "mixed",
-          "name": "Object Classify Apply",
+          "title": "Object Classify Apply",
           "questions": [
             {
               "type": "classify",
@@ -301,14 +301,14 @@ public sealed class AddressPatchAndLintTests : IDisposable
           ]
         }
         """;
-        var objectBucketApplyRes = await apply.HandleAsync(new ApplySpecCommand(null, null, objectBucketApplyJson, _fx.WorkDir));
+        var objectBucketApplyRes = await apply.HandleAsync(new ApplySpecCommand(null, objectBucketApplyJson, _fx.WorkDir));
         Assert.False(objectBucketApplyRes.IsSuccess);
 
         var validClassifyJson = """
         {
           "kind": "quiz",
           "quizType": "mixed",
-          "name": "Valid Classify",
+          "title": "Valid Classify",
           "questions": [
             {
               "type": "classify",
@@ -322,7 +322,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
           ]
         }
         """;
-        var validApplyRes = await apply.HandleAsync(new ApplySpecCommand(null, null, validClassifyJson, _fx.WorkDir));
+        var validApplyRes = await apply.HandleAsync(new ApplySpecCommand(null, validClassifyJson, _fx.WorkDir));
         Assert.True(validApplyRes.IsSuccess, validApplyRes.Error?.Description);
         var quizId = validApplyRes.Value.TargetId;
 
@@ -330,7 +330,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var loadedQuiz = await repo.FindQuizContainerAsync(quizId);
         Assert.NotNull(loadedQuiz);
         var pq = Assert.IsType<PayloadQuestion>(loadedQuiz!.Quiz.Questions[0]);
-        var corruptedPayload = Phase1PayloadCodec.Serialize(new ClassifyPayload(
+        var corruptedPayload = PayloadCodec.Serialize(new ClassifyPayload(
             "Sort Ions",
             [new ClassifyBucket(0, "Cations"), new ClassifyBucket(0, "Anions")],
             [new ClassifyItem(0, 0, "Na+"), new ClassifyItem(1, 0, "Cl-")],
@@ -357,7 +357,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var initialSpec = """
         {
           "kind": "session",
-          "name": "Acid-Base",
+          "title": "Acid-Base",
           "components": [
             {
               "kind": "article",
@@ -369,7 +369,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
           ]
         }
         """;
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, initialSpec, _fx.WorkDir, AssetBaseDirectoryOverride: srcDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, initialSpec, _fx.WorkDir, AssetBaseDirectoryOverride: srcDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
         var wsId = applied.Value.TargetId;
 
@@ -391,7 +391,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         }
         Assert.Contains(mdFiles.Values, content => content.Contains(@"![Graph of [H+\] vs pH]", StringComparison.Ordinal));
 
-        var roundTripped = await apply.HandleAsync(new ApplySpecCommand(null, exportDir, WorkingDirectory: _fx.WorkDir));
+        var roundTripped = await apply.HandleAsync(new ApplySpecCommand(exportDir, WorkingDirectory: _fx.WorkDir));
         Assert.True(roundTripped.IsSuccess, roundTripped.Error?.Description);
 
         var rtSession = await repo.FindSessionAsync(roundTripped.Value.TargetId);
@@ -411,10 +411,10 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
-        var applied = await apply.HandleAsync(new ApplySpecCommand(null, null, """
+        var applied = await apply.HandleAsync(new ApplySpecCommand(null, """
         {
           "kind": "session",
-          "name": "Links & Index",
+          "title": "Links & Index",
           "components": [
             {
               "kind": "article",
@@ -449,8 +449,15 @@ public sealed class AddressPatchAndLintTests : IDisposable
     private sealed class FixedWorkingDirectoryProvider(string currentDir) : IWorkingDirectoryProvider
     {
         public string GetCurrentDirectory() => currentDir;
-        public string NormalizeDirectoryPath(string? explicitPath) =>
-            string.IsNullOrWhiteSpace(explicitPath) ? currentDir : Path.GetFullPath(explicitPath);
+        public string NormalizeDirectoryPath(string? explicitPath)
+        {
+            if (string.IsNullOrWhiteSpace(explicitPath))
+                return currentDir;
+            var trimmed = explicitPath.Trim();
+            return Path.IsPathRooted(trimmed)
+                ? Path.GetFullPath(trimmed)
+                : Path.GetFullPath(Path.Combine(currentDir, trimmed));
+        }
         public bool DirectoryExists(string path) => Directory.Exists(path);
         public bool FileExists(string path) => File.Exists(path);
     }

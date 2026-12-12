@@ -28,14 +28,14 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Core Concepts",
                     [
-                        new BlueprintSelection("text", true, 2),
-                        new BlueprintSelection("callout", true, 1, Modes: ["clinical"]),
-                        new BlueprintSelection("table", true, 1, Modes: ["hideableCols"])
+                        ("text", null), ("text", null),
+                        ("callout", "clinical"),
+                        ("table", "hideableCols")
                     ]),
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Concept Check",
                     [
-                        new BlueprintSelection("mcq", true, 3, ModeCounts: new Dictionary<string, int> { ["single"] = 2, ["multi"] = 1 }),
-                        new BlueprintSelection("flashcard", true, 2, Modes: ["text"])
+                        ("mcq", "single"), ("mcq", "single"), ("mcq", "multi"),
+                        ("flashcard", "text"), ("flashcard", "text")
                     ])
                 ]),
 
@@ -46,18 +46,18 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Anatomy & Mechanism",
                     [
-                        new BlueprintSelection("text", true, 1),
-                        new BlueprintSelection("image", true, 1),
-                        new BlueprintSelection("diagram-explore", true, 1),
-                        new BlueprintSelection("callout", true, 1, Modes: ["pearl"]),
-                        new BlueprintSelection("link", true, 2)
+                        ("text", null),
+                        ("image", null),
+                        ("diagram-explore", null),
+                        ("callout", "pearl"),
+                        ("link", null), ("link", null)
                     ]),
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Clinical Application",
                     [
-                        new BlueprintSelection("case", true, 1),
-                        new BlueprintSelection("relabel", true, 1, Modes: ["reveal"]),
-                        new BlueprintSelection("mcq", true, 2, Modes: ["single"]),
-                        new BlueprintSelection("spot-error", true, 1, Modes: ["requireFix"])
+                        ("case", null),
+                        ("relabel", "reveal"),
+                        ("mcq", "single"), ("mcq", "single"),
+                        ("spot-error", "requireFix")
                     ])
                 ]),
 
@@ -68,16 +68,16 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "High-Yield Summary",
                     [
-                        new BlueprintSelection("reveal", true, 2, Modes: ["showFirst"]),
-                        new BlueprintSelection("table", true, 1, Modes: ["stickyFirstCol"]),
-                        new BlueprintSelection("callout", true, 1, Modes: ["warning"])
+                        ("reveal", "showFirst"), ("reveal", "showFirst"),
+                        ("table", "stickyFirstCol"),
+                        ("callout", "warning")
                     ]),
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Rapid Recall Drill",
                     [
-                        new BlueprintSelection("flashcard", true, 3, Modes: ["text"]),
-                        new BlueprintSelection("fill-blank", true, 2, Modes: ["fuzzy"]),
-                        new BlueprintSelection("match", true, 1),
-                        new BlueprintSelection("diff", true, 1, Modes: ["fill"])
+                        ("flashcard", "text"), ("flashcard", "text"), ("flashcard", "text"),
+                        ("fill-blank", "fuzzy"), ("fill-blank", "fuzzy"),
+                        ("match", null),
+                        ("diff", "fill")
                     ])
                 ]),
 
@@ -89,10 +89,10 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Concept Guide",
                     [
-                        new BlueprintSelection("text", true, 2),
-                        new BlueprintSelection("callout", true, 2, ModeCounts: new Dictionary<string, int> { ["pearl"] = 1, ["clinical"] = 1 }),
-                        new BlueprintSelection("table", true, 1, Modes: ["hideableCols"]),
-                        new BlueprintSelection("reveal", true, 1, Modes: ["showFirst"])
+                        ("text", null), ("text", null),
+                        ("callout", "pearl"), ("callout", "clinical"),
+                        ("table", "hideableCols"),
+                        ("reveal", "showFirst")
                     ])
                 ]),
 
@@ -103,11 +103,11 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Visual Atlas",
                     [
-                        new BlueprintSelection("text", true, 1),
-                        new BlueprintSelection("image", true, 2),
-                        new BlueprintSelection("diagram-explore", true, 2),
-                        new BlueprintSelection("link", true, 2),
-                        new BlueprintSelection("callout", true, 1, Modes: ["clinical"])
+                        ("text", null),
+                        ("image", null), ("image", null),
+                        ("diagram-explore", null), ("diagram-explore", null),
+                        ("link", null), ("link", null),
+                        ("callout", "clinical")
                     ])
                 ]),
 
@@ -118,10 +118,10 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("a1", BlueprintComponentKind.Article, "Clinical Notes",
                     [
-                        new BlueprintSelection("text", true, 2),
-                        new BlueprintSelection("callout", true, 2, ModeCounts: new Dictionary<string, int> { ["clinical"] = 1, ["warning"] = 1 }),
-                        new BlueprintSelection("table", true, 1, Modes: ["stickyFirstCol"]),
-                        new BlueprintSelection("link", true, 2)
+                        ("text", null), ("text", null),
+                        ("callout", "clinical"), ("callout", "warning"),
+                        ("table", "stickyFirstCol"),
+                        ("link", null), ("link", null)
                     ])
                 ]),
 
@@ -133,10 +133,10 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Exam Practice Drill",
                     [
-                        new BlueprintSelection("mcq", true, 4, ModeCounts: new Dictionary<string, int> { ["single"] = 3, ["multi"] = 1 }),
-                        new BlueprintSelection("assertion-reason", true, 2, Modes: ["4opt"]),
-                        new BlueprintSelection("case", true, 1),
-                        new BlueprintSelection("numeric", true, 1)
+                        ("mcq", "single"), ("mcq", "single"), ("mcq", "single"), ("mcq", "multi"),
+                        ("assertion-reason", "4opt"), ("assertion-reason", "4opt"),
+                        ("case", null),
+                        ("numeric", null)
                     ])
                 ]),
 
@@ -147,10 +147,10 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Active Recall Deck",
                     [
-                        new BlueprintSelection("flashcard", true, 4, Modes: ["text"]),
-                        new BlueprintSelection("fill-blank", true, 2, Modes: ["fuzzy"]),
-                        new BlueprintSelection("match", true, 1),
-                        new BlueprintSelection("classify", true, 1)
+                        ("flashcard", "text"), ("flashcard", "text"), ("flashcard", "text"), ("flashcard", "text"),
+                        ("fill-blank", "fuzzy"), ("fill-blank", "fuzzy"),
+                        ("match", null),
+                        ("classify", null)
                     ])
                 ]),
 
@@ -161,10 +161,10 @@ public static class BuiltInPresetsCatalog
                 [
                     CreateComponent("q1", BlueprintComponentKind.Quiz, "Mechanisms & Lab",
                     [
-                        new BlueprintSelection("mechanism", true, 2, Modes: ["parallel"]),
-                        new BlueprintSelection("diff", true, 2, ModeCounts: new Dictionary<string, int> { ["fill"] = 1, ["spot-wrong"] = 1 }),
-                        new BlueprintSelection("relabel", true, 1, Modes: ["bank"]),
-                        new BlueprintSelection("spot-error", true, 1, Modes: ["requireFix"])
+                        ("mechanism", "parallel"), ("mechanism", "parallel"),
+                        ("diff", "fill"), ("diff", "spot-wrong"),
+                        ("relabel", "bank"),
+                        ("spot-error", "requireFix")
                     ])
                 ])
         ];
@@ -188,10 +188,17 @@ public static class BuiltInPresetsCatalog
         string id,
         BlueprintComponentKind kind,
         string title,
-        IReadOnlyList<BlueprintSelection> selections)
+        IReadOnlyList<(string Topic, string? Subtype)> specs)
     {
-        var comp = new BlueprintComponent(id, kind, title, selections);
-        var expanded = SpecOrderExpander.Expand(comp, useGlobalIndexInId: true);
-        return comp with { OrderedItems = expanded };
+        var items = new List<BlueprintSpecInstance>(specs.Count);
+        var perTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < specs.Count; i++)
+        {
+            var (topic, subtype) = specs[i];
+            int num = perTopic.GetValueOrDefault(topic, 0) + 1;
+            perTopic[topic] = num;
+            items.Add(new BlueprintSpecInstance($"{topic}_{i + 1}", topic, num, subtype));
+        }
+        return new BlueprintComponent(id, kind, title, items);
     }
 }

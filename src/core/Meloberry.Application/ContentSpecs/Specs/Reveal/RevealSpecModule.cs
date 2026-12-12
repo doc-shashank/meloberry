@@ -55,7 +55,7 @@ public sealed class RevealSpecModule : IContentSpecModule
 
     public Task LintBlockAsync(ArticleBlock block, SpecLintContext context, CancellationToken ct)
     {
-        if (!Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var p) || p is null)
+        if (!PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var p) || p is null)
         {
             context.AddError("Lint.InvalidRevealPayload", block.Id, "Reveal block has missing or invalid payload JSON.");
             return Task.CompletedTask;
@@ -65,8 +65,8 @@ public sealed class RevealSpecModule : IContentSpecModule
             context.AddError("Lint.EmptyRevealSteps", block.Id, "Reveal block must define at least 1 step card.");
             return Task.CompletedTask;
         }
-        if (p.Steps.Count > Phase3PayloadRules.MaxRevealSteps)
-            context.AddWarning("Lint.ExcessiveRevealSteps", block.Id, $"Reveal block has {p.Steps.Count} steps (recommended max {Phase3PayloadRules.MaxRevealSteps}).");
+        if (p.Steps.Count > PayloadRules.MaxRevealSteps)
+            context.AddWarning("Lint.ExcessiveRevealSteps", block.Id, $"Reveal block has {p.Steps.Count} steps (recommended max {PayloadRules.MaxRevealSteps}).");
         for (int i = 0; i < p.Steps.Count; i++)
         {
             var st = p.Steps[i];
@@ -80,8 +80,8 @@ public sealed class RevealSpecModule : IContentSpecModule
     {
         var attrs = new List<string>();
         if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
-        Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var rev);
-        var title = rev?.Title ?? block.CalloutTitle;
+        PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var rev);
+        var title = rev?.Title ?? block.Title;
         if (!string.IsNullOrWhiteSpace(title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(title)}\"");
         if (rev?.ShowFirst == true) attrs.Add("showFirst=true");
 

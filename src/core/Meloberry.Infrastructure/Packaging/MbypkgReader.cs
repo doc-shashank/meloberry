@@ -365,52 +365,49 @@ internal static class MbypkgReader
                 if (!blockRefRes.IsSuccess) return blockRefRes.Error!;
 
                 CalloutTone? calloutTone = null;
-                if (!string.IsNullOrWhiteSpace(b.CalloutTone) && ArticleBlock.TryParseCalloutTone(b.CalloutTone, out var parsedTone))
+                if (bKind == ArticleBlockKind.Callout)
+                {
+                    if (string.IsNullOrWhiteSpace(b.CalloutTone) || !ArticleBlock.TryParseCalloutTone(b.CalloutTone, out var parsedTone))
+                        return new Error("Package.InvalidWorkspace", $"Invalid or missing calloutTone '{b.CalloutTone}' on callout block '{b.Id}'.", ErrorType.Validation);
                     calloutTone = parsedTone;
-                else if (bKind == ArticleBlockKind.Callout)
-                    calloutTone = CalloutTone.Pearl;
+                }
+                else if (!string.IsNullOrWhiteSpace(b.CalloutTone))
+                {
+                    if (!ArticleBlock.TryParseCalloutTone(b.CalloutTone, out var parsedTone))
+                        return new Error("Package.InvalidWorkspace", $"Unsupported calloutTone '{b.CalloutTone}' on block '{b.Id}'.", ErrorType.Validation);
+                    calloutTone = parsedTone;
+                }
 
                 string? blockPayloadJson = b.PayloadJson;
                 if (bKind == ArticleBlockKind.Table)
                 {
-                    if (!Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var parsedTable) ||
+                    if (!PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var parsedTable) ||
                         parsedTable is null ||
                         parsedTable.Headers is not { Count: > 0 } ||
                         parsedTable.Rows is not { Count: > 0 } ||
-                        parsedTable.Rows.Any(r => r is null))
+                        parsedTable.Rows.Any(r => r is null) ||
+                        parsedTable.Alignments is null ||
+                        parsedTable.Alignments.Count != parsedTable.Headers.Count ||
+                        parsedTable.HideableCols is null)
                     {
                         return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for table block '{b.Id}'.", ErrorType.Validation);
                     }
-
-                    var canonicalAlignments = parsedTable.Alignments is { Count: > 0 }
-                        ? parsedTable.Alignments
-                        : Enumerable.Repeat("left", parsedTable.Headers.Count).ToList();
-                    var canonicalTable = new TableBlockPayload(
-                        parsedTable.Title,
-                        parsedTable.Caption,
-                        parsedTable.StickyFirstCol,
-                        parsedTable.HideableCols ?? [],
-                        parsedTable.Headers,
-                        canonicalAlignments,
-                        parsedTable.Rows,
-                        parsedTable.Footnote);
-                    blockPayloadJson = Phase1PayloadCodec.Serialize(canonicalTable);
                 }
                 else if (bKind == ArticleBlockKind.DiagramExplore)
                 {
-                    if (!Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) ||
+                    if (!PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) ||
                         parsedDiag is null ||
                         string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ||
                         !IsSafeRelativeAssetPath(parsedDiag.ImagePath, storageDir) ||
                         parsedDiag.Hotspots is not { Count: > 0 } ||
-                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !Phase3PayloadRules.HasValidHotspotBounds(h)))
+                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !PayloadRules.HasValidHotspotBounds(h)))
                     {
                         return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for diagram-explore block '{b.Id}'.", ErrorType.Validation);
                     }
                 }
                 else if (bKind == ArticleBlockKind.Reveal)
                 {
-                    if (!Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var parsedRev) ||
+                    if (!PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var parsedRev) ||
                         parsedRev is null ||
                         parsedRev.Steps is not { Count: > 0 } ||
                         parsedRev.Steps.Any(s => s is null || string.IsNullOrWhiteSpace(s.Heading) || string.IsNullOrWhiteSpace(s.Body)))
@@ -420,7 +417,7 @@ internal static class MbypkgReader
                 }
 
                 blocks.Add(ArticleBlock.Rehydrate(b.Id, c.Id, b.Index, bKind, b.TextContent, b.ImagePath,
-                    refKey: blockRefRes.Value, caption: b.Caption, alt: b.Alt, calloutTone: calloutTone, calloutTitle: b.CalloutTitle, payloadJson: blockPayloadJson));
+                    refKey: blockRefRes.Value, caption: b.Caption, alt: b.Alt, calloutTone: calloutTone, title: b.Title, payloadJson: blockPayloadJson));
             }
 
             IReadOnlyList<string> compTargets = kind == ComponentKind.Article
@@ -489,8 +486,11 @@ internal static class MbypkgReader
                     opts.Add(McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect));
                 }
 
+                if (q.MaxOptions is < 2 or > 26)
+                    return new Error("Package.InvalidWorkspace", $"Invalid maxOptions '{q.MaxOptions}' on MCQ question '{q.Id}'. Expected 2..26.", ErrorType.Validation);
+
                 questions.Add(McqQuestion.Rehydrate(q.Id, dto.Id, q.Index, q.PromptText ?? string.Empty,
-                    q.MaxOptions is >= 2 and <= 26 ? q.MaxOptions : McqQuestion.DefaultMaxOptions, q.IsMultiCorrect, opts, ovRes.Value,
+                    q.MaxOptions, q.IsMultiCorrect, opts, ovRes.Value,
                     q.PromptImagePath, q.Explanation, qRefRes.Value));
             }
             else if (parsedQType == QuestionType.Flashcard)

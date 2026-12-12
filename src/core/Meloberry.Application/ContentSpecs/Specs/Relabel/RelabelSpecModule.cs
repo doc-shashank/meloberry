@@ -82,9 +82,9 @@ public sealed class RelabelSpecModule : IContentSpecModule
         if (question is not PayloadQuestion pq) return;
         if (!SpecModuleHelpers.TryDeserializePayload<RelabelImagePayload>(pq, "Relabel", context, out var p)) return;
         await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
-        if (!Phase2PayloadRules.IsValidRelabelMode(p.Mode))
+        if (!PayloadRules.IsValidRelabelMode(p.Mode))
             context.AddError("Lint.InvalidRelabelMode", pq.Id, $"Invalid relabel mode '{p.Mode}'. Supported modes: 'reveal', 'bank', 'recall'.");
-        if (!Phase2PayloadRules.IsValidRelabelStyle(p.Style))
+        if (!PayloadRules.IsValidRelabelStyle(p.Style))
             context.AddError("Lint.InvalidRelabelStyle", pq.Id, $"Invalid relabel style '{p.Style}'. Supported styles: 'solid', 'blur', 'pixelate', 'whiteout'.");
         if (p.Boxes is null || p.Boxes.Count == 0)
         {
@@ -101,7 +101,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
             }
             if (string.IsNullOrWhiteSpace(box.Label))
                 context.AddError("Lint.EmptyRelabelLabel", pq.Id, $"Relabel box #{i + 1} has an empty label.");
-            if (!Phase2PayloadRules.HasValidRelabelBoxBounds(box))
+            if (!PayloadRules.HasValidRelabelBoxBounds(box))
                 context.AddError("Lint.InvalidRelabelBoxBounds", pq.Id, $"Relabel box #{i + 1} ('{box.Label}') has out-of-bounds coordinates [x={box.X}, y={box.Y}, w={box.W}, h={box.H}]. Coordinates must stay within 0..1 with x+w<=1 and y+h<=1.");
         }
     }
@@ -110,7 +110,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel);
+        PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(rel?.ImagePath ?? string.Empty)}\"");

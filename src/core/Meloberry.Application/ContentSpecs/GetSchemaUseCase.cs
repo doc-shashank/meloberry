@@ -48,7 +48,7 @@ public sealed record GetSchemaResponse(
     IReadOnlyList<SchemaLayoutPropertySpec>? LayoutProperties = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, string>? Icons = null,
-    string SchemaVersion = "2.0",
+    string SchemaVersion = "0.0",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? NestedTypes = null);
 
@@ -204,7 +204,7 @@ public sealed class GetSchemaHandler(
             ? BuildNestedTypes(activeTopics, includeAll: requested.Count == 0)
             : null;
         return Task.FromResult(Result<GetSchemaResponse>.Success(
-            new GetSchemaResponse(activeTopics, schemas, layoutProps, icons, SchemaVersion: "2.0", NestedTypes: nestedTypes)));
+            new GetSchemaResponse(activeTopics, schemas, layoutProps, icons, SchemaVersion: "0.0", NestedTypes: nestedTypes)));
     }
 
     private static IReadOnlyList<string>? ExpandGroupToken(string groupToken)
@@ -212,12 +212,12 @@ public sealed class GetSchemaHandler(
         return groupToken switch
         {
             "@content" => TopicCatalog.Where(t => t.Scope == "content").Select(t => t.Topic).ToList(),
-            "@containers" or "@container" => TopicCatalog.Where(t => t.Category == "container").Select(t => t.Topic).ToList(),
-            "@blocks" or "@block" => TopicCatalog.Where(t => t.Category == "block").Select(t => t.Topic).ToList(),
-            "@questions" or "@question" => TopicCatalog.Where(t => t.Category == "question").Select(t => t.Topic).ToList(),
+            "@containers" => TopicCatalog.Where(t => t.Category == "container").Select(t => t.Topic).ToList(),
+            "@blocks" => TopicCatalog.Where(t => t.Category == "block").Select(t => t.Topic).ToList(),
+            "@questions" => TopicCatalog.Where(t => t.Category == "question").Select(t => t.Topic).ToList(),
             "@other" => TopicCatalog.Where(t => t.Scope == "other").Select(t => t.Topic).ToList(),
-            "@formats" or "@format" => TopicCatalog.Where(t => t.Category == "format").Select(t => t.Topic).ToList(),
-            "@workflows" or "@workflow" => TopicCatalog.Where(t => t.Category == "workflow").Select(t => t.Topic).ToList(),
+            "@formats" => TopicCatalog.Where(t => t.Category == "format").Select(t => t.Topic).ToList(),
+            "@workflows" => TopicCatalog.Where(t => t.Category == "workflow").Select(t => t.Topic).ToList(),
             _ => null
         };
     }
@@ -226,24 +226,24 @@ public sealed class GetSchemaHandler(
         new(
             Topic: "session",
             CompactSignature: """
-                // Session root or append
-                { kind:"session", name?:string, description?:string, components:[Article|Quiz] }
-                // Ex: {"kind":"session","name":"Kinematics","components":[{"kind":"article","blocks":[{"kind":"text","text":"# Motion"}]}]}
+                // Session root
+                { kind:"session", title?:string, description?:string, components:[Article|Quiz] }
+                // Ex: {"kind":"session","title":"Kinematics","components":[{"kind":"article","blocks":[{"kind":"text","text":"# Motion"}]}]}
                 """,
             Command: "mby draft sync ./session.yaml [--dry-run] | mby build <src|-> -o <webDir>",
-            Summary: "Study Session spec (creates Session_* or appends components).",
+            Summary: "Study Session spec (creates Session_*).",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 new("kind", "string", false, "Must be 'session' when creating a session.", ["session"]),
-                new("name", "string", false, "Session title."),
+                new("title", "string", false, "Session title."),
                 new("description", "string", false, "Session description."),
                 new("components", "array<component>", false, "Ordered article or quiz components.")
             ],
             Example: new
             {
                 kind = "session",
-                name = "Physics: Kinematics",
+                title = "Physics: Kinematics",
                 description = "Motion and acceleration",
                 components = new object[]
                 {
@@ -294,20 +294,19 @@ public sealed class GetSchemaHandler(
             Topic: "quiz",
             CompactSignature: """
                 // Standalone Quiz (Set_*) or Embedded Quiz Component (ref max 32, auto if omitted on component)
-                { kind:"quiz", ref?:string /* max 32, ^[a-z0-9][a-z0-9_-]{0,31}$ */, quizType?:"mcq"|"flashcard"|"mixed", name?:string, description?:string, title?:string, layoutOverrides?:Record<string,string>, questions:[Mcq|Flashcard|FillBlank|AssertionReason|SpotError|Differentiation|Mechanism|RelabelImage|CaseGroup|Classify|Match|Numeric] }
-                // Ex: {"kind":"quiz","quizType":"mixed","name":"Alg Quiz","questions":[{"type":"flashcard","front":{"text":"O(log n)?"},"back":{"text":"Binary search"}}]}
+                { kind:"quiz", ref?:string /* max 32, ^[a-z0-9][a-z0-9_-]{0,31}$ */, quizType?:"mcq"|"flashcard"|"mixed", title?:string, description?:string, layoutOverrides?:Record<string,string>, questions:[Mcq|Flashcard|FillBlank|AssertionReason|SpotError|Differentiation|Mechanism|RelabelImage|CaseGroup|Classify|Match|Numeric] }
+                // Ex: {"kind":"quiz","quizType":"mixed","title":"Alg Quiz","questions":[{"type":"flashcard","front":{"text":"O(log n)?"},"back":{"text":"Binary search"}}]}
                 """,
             Command: "mby draft sync ./session.yaml | mby draft comp add quiz --title <t>",
             Summary: "Standalone Quiz or embedded Quiz Component.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                new("kind", "string", false, "Use 'quiz' (or 'mcq'|'flashcard'|'mixed').", ["quiz", "mcq", "flashcard", "mixed"]),
+                new("kind", "string", false, "Use 'quiz'.", ["quiz"]),
                 new("ref", "string", false, "Optional slug when embedded component (auto-generated if omitted).", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
                 new("quizType", "string", false, "Question mode.", ["mcq", "flashcard", "mixed"]),
-                new("name", "string", false, "Title for standalone Set_*."),
+                new("title", "string", false, "Quiz or section title."),
                 new("description", "string", false, "Description for standalone Set_*."),
-                new("title", "string", false, "Section title when embedded Component_*."),
                 new("layoutOverrides", "object<string,string>", false, "Bounded layout overrides (component only)."),
                 new("questions", "array<question>", true, "Ordered mcq, flashcard, fill-blank, assertion-reason, spot-error, diff, mechanism, relabel, case, classify, match, or numeric objects.")
             ],
@@ -315,7 +314,7 @@ public sealed class GetSchemaHandler(
             {
                 kind = "quiz",
                 quizType = "mixed",
-                name = "Algorithms Quiz",
+                title = "Algorithms Quiz",
                 questions = new object[]
                 {
                     new { type = "flashcard", front = new { text = "Binary search complexity?" }, back = new { text = "$O(\\log n)$" } }
@@ -349,7 +348,7 @@ public sealed class GetSchemaHandler(
                 //   Classify fence:         :::classify{title?="..."}\n[Bucket A]\n- Item 1\n[Bucket B]\n- Item 2\n:::explanation\n...\n:::
                 //   Match fence:            :::match{title?="..."}\n- Term :: Match\n! Distractor\n:::explanation\n...\n:::
                 //   Numeric fence:          :::numeric{answer=120 tolerance?="5%" unit?="mmHg" placeholder?="..." image?="..."}\nQuestion prompt\n:::explanation\n...\n:::
-                //   Case fence:             :::case{title?="..." caption?="..."}\nShared vignette stem + optional ![img](assets/fig.png)\n::::mcq{explanation?="..."}\n...\n::::\n::::numeric{answer=5}\n...\n::::\n:::
+                //   Case fence:             :::case{title?="..." caption?="..."}\nShared vignette stem + optional ![img](assets/fig.png)\n::::mcq\n...\n::::\n::::numeric{answer=5}\n...\n::::\n:::
                 // Directory / manifest mode: mby draft sync ./session.yaml  or  mby build ./articles/ -o ./web (reads _session.md or session.json + sorted *.md/*.json)
                 """,
             Command: "mby draft sync ./session.yaml [--dry-run]  |  mby build <dir|file.md> -o <webDir>",
@@ -359,9 +358,9 @@ public sealed class GetSchemaHandler(
             [
                 new("title", "string", false, "YAML frontmatter title (falls back to first # Heading or filename stem)."),
                 new("ref", "string", false, "YAML frontmatter ref (auto-slugified from filename/title if omitted).", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
-                new("kind", "string", false, "'article' (default for prose .md), 'quiz' ('mcq'|'flashcard'|'mixed'), or 'session' (in _session.md).", ["article", "quiz", "mcq", "flashcard", "mixed", "session"]),
+                new("kind", "string", false, "'article' (default for prose .md), 'quiz', or 'session' (in _session.md).", ["article", "quiz", "session"]),
                 new("quizType", "string", false, "Quiz mode when kind is 'quiz' (defaults to 'mixed').", ["mcq", "flashcard", "mixed"]),
-                new("name", "string", false, "Session or standalone quiz name in frontmatter."),
+                new("description", "string", false, "Session or standalone quiz description in frontmatter."),
                 new("order", "array<string>", false, "Optional filename order override in _session.md.")
             ],
             Example: new

@@ -25,10 +25,10 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         bool Fuzzy,
         bool CaseSensitive,
         string? Explanation,
-        string? SourceMasksPath = null,
-        IReadOnlyList<string>? IncludeLabels = null);
+        string? MasksPath = null,
+        IReadOnlyList<string>? Include = null);
 
-    public static partial class Phase2PayloadRules
+    public static partial class PayloadRules
     {
         public static readonly IReadOnlyList<string> RelabelModes =
             ["reveal", "bank", "recall"];
@@ -247,7 +247,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
         public void CollectQuestionAssets(Question question, List<string> assets)
         {
             if (question is PayloadQuestion pq &&
-                Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(pq.PayloadJson, out var rel) &&
+                PayloadCodec.TryDeserialize<RelabelImagePayload>(pq.PayloadJson, out var rel) &&
                 !string.IsNullOrWhiteSpace(rel?.ImagePath))
             {
                 assets.Add(rel.ImagePath);
@@ -259,13 +259,13 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var rel) &&
+            PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var rel) &&
             rel is not null &&
             !string.IsNullOrWhiteSpace(rel.ImagePath) &&
             isSafeRelativeAssetPath(rel.ImagePath) &&
-            Phase2PayloadRules.IsValidRelabelMode(rel.Mode) &&
-            Phase2PayloadRules.IsValidRelabelStyle(rel.Style) &&
+            PayloadRules.IsValidRelabelMode(rel.Mode) &&
+            PayloadRules.IsValidRelabelStyle(rel.Style) &&
             rel.Boxes is { Count: >= 1 } &&
-            rel.Boxes.All(b => b is not null && Phase2PayloadRules.ValidateRelabelBox(b));
+            rel.Boxes.All(b => b is not null && PayloadRules.ValidateRelabelBox(b));
     }
 }

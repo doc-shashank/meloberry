@@ -19,8 +19,8 @@ internal sealed class TextWebSpecRenderer : IWebSpecRenderer
             !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
             b.Alt,
             b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
-            b.CalloutTitle,
-            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+            b.Title,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.Title));
 }
 
 internal sealed class ImageWebSpecRenderer : IWebSpecRenderer
@@ -38,8 +38,8 @@ internal sealed class ImageWebSpecRenderer : IWebSpecRenderer
             !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
             b.Alt,
             b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
-            b.CalloutTitle,
-            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+            b.Title,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.Title));
 }
 
 internal sealed class CalloutWebSpecRenderer : IWebSpecRenderer
@@ -57,8 +57,8 @@ internal sealed class CalloutWebSpecRenderer : IWebSpecRenderer
             !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
             b.Alt,
             b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
-            b.CalloutTitle,
-            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+            b.Title,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.Title));
 
     public void ContributeBlockFeatures(ArticleBlockRenderModel block, WebAppFeatureAccumulator features) =>
         features.HasCallout = true;
@@ -73,7 +73,7 @@ internal sealed class TableWebSpecRenderer : IWebSpecRenderer
     public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx)
     {
         TableRenderModel? tableModel = null;
-        if (Phase1PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var p) && p is not null)
+        if (PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var p) && p is not null)
         {
             var headersHtml = (p.Headers ?? []).Select(ctx.RenderInlineSafeMarkdownHtml).ToList();
             var rowsHtml = (p.Rows ?? []).Select(r => (r ?? []).Select(ctx.RenderInlineSafeMarkdownHtml).ToList()).ToList();
@@ -90,9 +90,9 @@ internal sealed class TableWebSpecRenderer : IWebSpecRenderer
         }
         return new ArticleBlockRenderModel(
             b.Id, "table", null, null,
-            Title: b.CalloutTitle,
+            Title: b.Title,
             Table: tableModel,
-            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle));
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.Title));
     }
 
     public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
@@ -118,14 +118,14 @@ internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
     public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx)
     {
         DiagramExploreRenderModel? diagModel = null;
-        if (Phase1PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var dp) && dp is not null)
+        if (PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var dp) && dp is not null)
         {
             var imgPath = ctx.EncodeAssetPath(!string.IsNullOrWhiteSpace(dp.ImagePath) ? dp.ImagePath : b.ImagePath) ?? string.Empty;
             var hotspots = (dp.Hotspots ?? [])
                 .Where(h => h is not null)
                 .Select(h => new DiagramHotspotRenderModel(h.Index, h.Label, ctx.RenderSafeMarkdownHtml(h.Note), h.X, h.Y, h.W, h.H))
                 .ToList();
-            var diagTitle = dp.Title ?? b.CalloutTitle;
+            var diagTitle = dp.Title ?? b.Title;
             diagModel = new DiagramExploreRenderModel(
                 imgPath,
                 diagTitle,
@@ -138,8 +138,8 @@ internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
             b.Id, "diagram-explore", null, ctx.EncodeAssetPath(b.ImagePath),
             CaptionHtml: !string.IsNullOrWhiteSpace(b.Caption) ? ctx.RenderSafeMarkdownHtml(b.Caption) : null,
             Alt: b.Alt,
-            Title: b.CalloutTitle,
-            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle),
+            Title: b.Title,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.Title),
             DiagramExplore: diagModel);
     }
 
@@ -165,13 +165,13 @@ internal sealed class RevealWebSpecRenderer : IWebSpecRenderer
     public ArticleBlockRenderModel BuildArticleBlock(ArticleBlock b, WebSpecRenderContext ctx)
     {
         RevealBlockRenderModel? revModel = null;
-        if (Phase1PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var rp) && rp is not null)
+        if (PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var rp) && rp is not null)
         {
             var steps = (rp.Steps ?? [])
                 .Where(s => s is not null)
                 .Select(s => new RevealStepRenderModel(s.Index, ctx.RenderInlineSafeMarkdownHtml(s.Heading), ctx.RenderSafeMarkdownHtml(s.Body)))
                 .ToList();
-            var revTitle = rp.Title ?? b.CalloutTitle;
+            var revTitle = rp.Title ?? b.Title;
             revModel = new RevealBlockRenderModel(
                 revTitle,
                 ctx.RenderOptionalTitleHtml(revTitle),
@@ -180,8 +180,8 @@ internal sealed class RevealWebSpecRenderer : IWebSpecRenderer
         }
         return new ArticleBlockRenderModel(
             b.Id, "reveal", null, null,
-            Title: b.CalloutTitle,
-            TitleHtml: ctx.RenderOptionalTitleHtml(b.CalloutTitle),
+            Title: b.Title,
+            TitleHtml: ctx.RenderOptionalTitleHtml(b.Title),
             Reveal: revModel);
     }
 

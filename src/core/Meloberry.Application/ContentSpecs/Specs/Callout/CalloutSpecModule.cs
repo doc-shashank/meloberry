@@ -57,7 +57,7 @@ public sealed class CalloutSpecModule : IContentSpecModule
         if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
         var tone = block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : "pearl";
         attrs.Add($"tone=\"{tone}\"");
-        if (!string.IsNullOrWhiteSpace(block.CalloutTitle)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(block.CalloutTitle)}\"");
+        if (!string.IsNullOrWhiteSpace(block.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(block.Title)}\"");
         return $":::callout{{{string.Join(' ', attrs)}}}\n{block.TextContent ?? string.Empty}\n:::";
     }
 }

@@ -30,7 +30,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         string? Explanation,
         string? Placeholder = null);
 
-    public static partial class Phase2PayloadRules
+    public static partial class PayloadRules
     {
         public static readonly IReadOnlyList<string> DiffModes =
             ["fill", "spot-wrong", "rearrange"];
@@ -81,7 +81,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                     for (int c = 0; c < headers.Count; c++)
                     {
                         var cell = rows[r][c] ?? string.Empty;
-                        var spansRes = Phase1PayloadRules.FindFillBlankSpans(cell);
+                        var spansRes = PayloadRules.FindFillBlankSpans(cell);
                         if (!spansRes.IsSuccess)
                             return new Error("Diff.MalformedBlankCell", $"Malformed blank cell at row {r + 1}, column {c + 1}: {spansRes.Error!.Description}", ErrorType.Validation);
 
@@ -91,7 +91,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                         if (spansRes.Value.Count > 1)
                             return new Error("Diff.MalformedBlankCell", $"Cell at row {r + 1}, column {c + 1} contains multiple '{{{{...}}}}' blanks; use at most one blank per table cell.", ErrorType.Validation);
 
-                        var slotRes = Phase1PayloadRules.ParseFillBlankTemplate(cell);
+                        var slotRes = PayloadRules.ParseFillBlankTemplate(cell);
                         if (!slotRes.IsSuccess)
                             return new Error("Diff.MalformedBlankCell", $"Invalid blank cell at row {r + 1}, column {c + 1}: {slotRes.Error!.Description}", ErrorType.Validation);
 
@@ -126,7 +126,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                     if (string.IsNullOrEmpty(wrongText) || string.IsNullOrEmpty(fixRaw))
                         return new Error("Diff.MalformedFaultCell", $"Fault cell at row {r + 1}, column {c + 1} must specify non-empty wrong text and correction.", ErrorType.Validation);
 
-                    var parts = Phase1PayloadRules.SplitPipeAliases(fixRaw);
+                    var parts = PayloadRules.SplitPipeAliases(fixRaw);
                     var corrections = new List<string>(parts.Count);
                     foreach (var p in parts)
                     {
@@ -154,8 +154,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             int i = 0;
             while (i < text.Length)
             {
-                if (Phase1PayloadRules.TrySkipInlineCodeSpan(text, i, out int afterCode)) { i = afterCode; continue; }
-                if (Phase1PayloadRules.TrySkipMathSpan(text, i, out int afterMath)) { i = afterMath; continue; }
+                if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int afterCode)) { i = afterCode; continue; }
+                if (PayloadRules.TrySkipMathSpan(text, i, out int afterMath)) { i = afterMath; continue; }
                 if (i + token.Length <= text.Length && string.CompareOrdinal(text, i, token, 0, token.Length) == 0)
                     return true;
                 i++;
@@ -181,9 +181,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
             Func<string?, bool> isSafeRelativeAssetPath,
             bool allowCaseGroup,
             Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
-            Phase1PayloadCodec.TryDeserialize<DifferentiationPayload>(payloadJson, out var dp) &&
+            PayloadCodec.TryDeserialize<DifferentiationPayload>(payloadJson, out var dp) &&
             dp is not null &&
-            Phase2PayloadRules.IsValidDiffMode(dp.Mode) &&
+            PayloadRules.IsValidDiffMode(dp.Mode) &&
             dp.Headers is { Count: >= 2 } &&
             dp.Headers.All(h => h is not null) &&
             dp.Rows is { Count: >= 1 } &&

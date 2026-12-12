@@ -63,9 +63,16 @@ internal static unsafe partial class NativeMethods
     internal const uint OFN_OVERWRITEPROMPT = 0x00000002;
     internal const uint OFN_NOCHANGEDIR = 0x00000008;
 
-    internal const uint BIF_RETURNONLYFSDIRS = 0x00000001;
-    internal const uint BIF_NEWDIALOGSTYLE = 0x00000040;
-    internal const uint GPFIDL_DEFAULT = 0x0000;
+    private static readonly Guid CLSID_FileOpenDialog = new("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7");
+    private static readonly Guid IID_IFileOpenDialog = new("D57C7288-D4AD-4768-BE02-9D969532D960");
+    private const uint CLSCTX_INPROC_SERVER = 0x1;
+    private const uint COINIT_APARTMENTTHREADED = 0x2;
+    private const uint COINIT_DISABLE_OLE1DDE = 0x4;
+    private const uint FOS_PICKFOLDERS = 0x00000020;
+    private const uint FOS_FORCEFILESYSTEM = 0x00000040;
+    private const uint FOS_PATHMUSTEXIST = 0x00000800;
+    private const uint FOS_NOCHANGEDIR = 0x00000008;
+    private const uint SIGDN_FILESYSPATH = 0x80058000;
 
     internal const int VK_LBUTTON = 0x01;
     internal const int MAX_PATH_EXTENDED = 4096;
@@ -196,19 +203,6 @@ internal static unsafe partial class NativeMethods
         public nint PvReserved;
         public uint DwReserved;
         public uint FlagsEx;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct BROWSEINFOW
-    {
-        public nint HwndOwner;
-        public nint PidlRoot;
-        public char* PszDisplayName;
-        public char* LpszTitle;
-        public uint UlFlags;
-        public nint Lpfn;
-        public nint LParam;
-        public int IImage;
     }
 
     [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
@@ -365,18 +359,14 @@ internal static unsafe partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetSaveFileNameW(OPENFILENAMEW* lpofn);
 
-    [LibraryImport("shell32.dll")]
-    internal static partial nint SHBrowseForFolderW(BROWSEINFOW* lpbi);
-
-    [LibraryImport("shell32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool SHGetPathFromIDListEx(nint pidl, char* pszPath, uint cchPath, uint uOpts);
+    [LibraryImport("ole32.dll")]
+    internal static partial int CoInitializeEx(nint pvReserved, uint dwCoInit);
 
     [LibraryImport("ole32.dll")]
-    internal static partial int OleInitialize(nint pvReserved);
+    internal static partial void CoUninitialize();
 
     [LibraryImport("ole32.dll")]
-    internal static partial void OleUninitialize();
+    internal static partial int CoCreateInstance(in Guid rclsid, nint pUnkOuter, uint dwClsContext, in Guid riid, out nint ppv);
 
     [LibraryImport("ole32.dll")]
     internal static partial void CoTaskMemFree(nint pv);
@@ -476,45 +466,62 @@ internal static unsafe partial class NativeMethods
 
     internal static string? ShowFolderBrowserDialog(nint ownerHwnd, string? title)
     {
-        // BIF_NEWDIALOGSTYLE requires OLE initialization (not just COM STA).
-        int oleHr = OleInitialize(0);
-        bool oleInitialized = oleHr >= 0;
+        int coHr = CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        bool coInitialized = coHr >= 0;
+        nint dialog = 0;
+        nint shellItem = 0;
         try
         {
-            var displayName = new char[260];
-            var pathBuffer = new char[MAX_PATH_EXTENDED];
-            fixed (char* pDisplay = displayName)
-            fixed (char* pTitle = title)
-            fixed (char* pPath = pathBuffer)
+            if (CoCreateInstance(in CLSID_FileOpenDialog, 0, CLSCTX_INPROC_SERVER, in IID_IFileOpenDialog, out dialog) < 0 || dialog == 0)
+                return null;
+
+            void** vtbl = *(void***)dialog;
+            uint options = 0;
+            _ = ((delegate* unmanaged[Stdcall]<nint, uint*, int>)vtbl[10])(dialog, &options);
+            options |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
+            if (((delegate* unmanaged[Stdcall]<nint, uint, int>)vtbl[9])(dialog, options) < 0)
+                return null;
+
+            if (!string.IsNullOrWhiteSpace(title))
             {
-                var bi = new BROWSEINFOW
-                {
-                    HwndOwner = ownerHwnd,
-                    PszDisplayName = pDisplay,
-                    LpszTitle = string.IsNullOrWhiteSpace(title) ? null : pTitle,
-                    UlFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-                };
+                fixed (char* pTitle = title)
+                    _ = ((delegate* unmanaged[Stdcall]<nint, char*, int>)vtbl[17])(dialog, pTitle);
+            }
 
-                nint pidl = SHBrowseForFolderW(&bi);
-                if (pidl == 0)
-                    return null;
+            if (((delegate* unmanaged[Stdcall]<nint, nint, int>)vtbl[3])(dialog, ownerHwnd) < 0)
+                return null;
 
-                try
-                {
-                    return SHGetPathFromIDListEx(pidl, pPath, (uint)pathBuffer.Length, GPFIDL_DEFAULT)
-                        ? new string(pPath)
-                        : null;
-                }
-                finally
-                {
-                    CoTaskMemFree(pidl);
-                }
+            if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)vtbl[20])(dialog, &shellItem) < 0 || shellItem == 0)
+                return null;
+
+            void** itemVtbl = *(void***)shellItem;
+            char* pPath = null;
+            if (((delegate* unmanaged[Stdcall]<nint, uint, char**, int>)itemVtbl[5])(shellItem, SIGDN_FILESYSPATH, &pPath) < 0 || pPath == null)
+                return null;
+
+            try
+            {
+                return new string(pPath);
+            }
+            finally
+            {
+                CoTaskMemFree((nint)pPath);
             }
         }
         finally
         {
-            if (oleInitialized)
-                OleUninitialize();
+            if (shellItem != 0)
+            {
+                void** itemVtbl = *(void***)shellItem;
+                _ = ((delegate* unmanaged[Stdcall]<nint, uint>)itemVtbl[2])(shellItem);
+            }
+            if (dialog != 0)
+            {
+                void** vtbl = *(void***)dialog;
+                _ = ((delegate* unmanaged[Stdcall]<nint, uint>)vtbl[2])(dialog);
+            }
+            if (coInitialized)
+                CoUninitialize();
         }
     }
 

@@ -307,13 +307,13 @@ public sealed class DraftCliCommand : CliCommand
             {
                 case "add":
                 {
-                    if (context.PositionalArgs.Count < 3)
+                    if (context.PositionalArgs.Count != 3)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp add <article|quiz> [--title \"...\"]", context.GlobalOptions.Json);
 
                     if (!DraftEnumParser.TryParseComponentKind(context.PositionalArgs[2], out var kind))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid component kind '{context.PositionalArgs[2]}'. Use 'article' or 'quiz'.", context.GlobalOptions.Json);
 
-                    var title = context.GetOptionValue("title") ?? (context.PositionalArgs.Count >= 4 ? context.PositionalArgs[3] : null);
+                    var title = context.GetOptionValue("title");
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
@@ -323,13 +323,13 @@ public sealed class DraftCliCommand : CliCommand
 
                 case "rename":
                 {
-                    if (context.PositionalArgs.Count < 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp rename <compId> <newTitle> | --title <newTitle>", context.GlobalOptions.Json);
+                    if (context.PositionalArgs.Count != 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp rename <compId> --title <newTitle>", context.GlobalOptions.Json);
 
                     var compId = context.PositionalArgs[2];
-                    var title = context.GetOptionValue("title") ?? (context.PositionalArgs.Count >= 4 ? context.PositionalArgs[3] : null);
+                    var title = context.GetOptionValue("title");
                     if (string.IsNullOrWhiteSpace(title))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Component rename requires a non-empty title (positional arg or --title).", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Component rename requires a non-empty --title.", context.GlobalOptions.Json);
 
                     return await FinishMutateAsync(
                         context,

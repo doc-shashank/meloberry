@@ -59,12 +59,12 @@ public sealed class FillBlankSpecModule : IContentSpecModule
     {
         if (question is not PayloadQuestion pq) return Task.CompletedTask;
         if (!SpecModuleHelpers.TryDeserializePayload<FillBlankPayload>(pq, "Fill-in-the-blank", context, out var p)) return Task.CompletedTask;
-        if (string.IsNullOrWhiteSpace(p.Template))
+        if (string.IsNullOrWhiteSpace(p.Text))
         {
             context.AddError("Lint.EmptyQuestionPrompt", pq.Id, "Fill-in-the-blank prompt text is missing.");
             return Task.CompletedTask;
         }
-        var parsed = Phase1PayloadRules.ParseFillBlankTemplate(p.Template);
+        var parsed = PayloadRules.ParseFillBlankTemplate(p.Text);
         if (!parsed.IsSuccess)
         {
             var code = parsed.Error!.Code switch
@@ -89,7 +89,7 @@ public sealed class FillBlankSpecModule : IContentSpecModule
     {
         var sb = new StringBuilder();
         var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        Phase1PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb);
+        PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb);
         var attrs = new List<string>();
         if (refAttr is not null) attrs.Add(refAttr);
         if (fb is not null)
@@ -99,7 +99,7 @@ public sealed class FillBlankSpecModule : IContentSpecModule
             if (!string.IsNullOrWhiteSpace(fb.Placeholder)) attrs.Add($"placeholder=\"{SpecModuleHelpers.EscapeAttr(fb.Placeholder)}\"");
         }
         sb.AppendLine(attrs.Count == 0 ? $"{fence}fill-blank" : $"{fence}fill-blank{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine(fb?.Template ?? string.Empty);
+        sb.AppendLine(fb?.Text ?? string.Empty);
         SpecModuleHelpers.AppendExplanationAndLayout(sb, fb?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
         sb.Append(fence);
         return sb.ToString();

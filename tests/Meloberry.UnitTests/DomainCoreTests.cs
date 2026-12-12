@@ -245,44 +245,6 @@ public sealed class ReorganizationTests : IDisposable
         Assert.Equal([1, 2, 3, 4], session.Components.Select(c => c.Index).ToArray());
     }
 
-    [Fact]
-    public async Task ApplyAt_InsertsBlockAtRequestedIndex_EndToEnd()
-    {
-        using var sp = _fx.CreateProvider();
-        using var scope = sp.CreateScope();
-        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
-        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
-
-        var initialJson = """
-        {
-          "kind": "session",
-          "name": "Reorg Lab",
-          "components": [
-            {
-              "kind": "article",
-              "ref": "art-a",
-              "title": "Article A",
-              "blocks": [
-                { "kind": "text", "ref": "blk-1", "text": "Block 1" },
-                { "kind": "text", "ref": "blk-2", "text": "Block 2" }
-              ]
-            }
-          ]
-        }
-        """;
-
-        var createRes = await apply.HandleAsync(new ApplySpecCommand(null, null, initialJson, _fx.WorkDir));
-        Assert.True(createRes.IsSuccess);
-        var wsId = createRes.Value.TargetId;
-
-        var appendBlock = """{"blocks":[{"kind":"text","ref":"blk-inserted","text":"Inserted at 2"}]}""";
-        var applyAtRes = await apply.HandleAsync(new ApplySpecCommand($"{wsId}#art-a", null, appendBlock, InsertAtIndex: 2));
-        Assert.True(applyAtRes.IsSuccess);
-
-        var loaded = (await repo.FindSessionAsync(wsId))!.Session;
-        var artA = loaded.Components.Single(c => c.RefKey == "art-a");
-        Assert.Equal(["blk-1", "blk-inserted", "blk-2"], artA.ArticleBlocks.Select(b => b.RefKey!).ToArray());
-    }
 
     [Fact]
     public void CriticalHighRegressions_DomainInvariantsAndScaffolding()
@@ -304,9 +266,9 @@ public sealed class ReorganizationTests : IDisposable
         var quizOverride = quizComp.SetLayoutOverride("bucketColumns", "3");
         Assert.True(quizOverride.IsSuccess, quizOverride.Error?.Description);
 
-        // 3. Phase3Payloads.ResolveHotspotsFromSidecar: blank sidecar label does not wildcard-match
+        // 3. PayloadRules.ResolveHotspotsFromSidecar: blank sidecar label does not wildcard-match
         var blankBox = new Meloberry.Domain.ContentSpecs.Payloads.RelabelBox(0, "", [], 0.1, 0.1, 0.2, 0.2);
-        var matchRes = Meloberry.Domain.ContentSpecs.Payloads.Phase3PayloadRules.ResolveHotspotsFromSidecar(
+        var matchRes = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.ResolveHotspotsFromSidecar(
             [blankBox],
             [new Meloberry.Domain.ContentSpecs.Payloads.DiagramHotspotAnnotation("Aorta", "Main artery")]);
         Assert.False(matchRes.IsSuccess);
@@ -318,14 +280,14 @@ public sealed class ReorganizationTests : IDisposable
         Assert.StartsWith(":::fill-blank", wrapped, StringComparison.Ordinal);
 
         // 5. Plan 2 Domain regressions: currency math spans, :: colon skip, ! match pairs, backtick fence
-        var pipeCells = Meloberry.Domain.ContentSpecs.Payloads.Phase1PayloadRules.SplitPipeRow("| Item | Cost $50 | Discount <$100 |");
+        var pipeCells = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.SplitPipeRow("| Item | Cost $50 | Discount <$100 |");
         Assert.Equal(3, pipeCells.Count);
 
-        var annotations = Meloberry.Domain.ContentSpecs.Payloads.Phase3PayloadRules.ParseDiagramHotspotAnnotations("- std::vector: Dynamic array");
+        var annotations = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.ParseDiagramHotspotAnnotations("- std::vector: Dynamic array");
         Assert.True(annotations.IsSuccess, annotations.Error?.Description);
         Assert.Equal("std::vector", annotations.Value[0].Label);
 
-        var matchPairs = Meloberry.Domain.ContentSpecs.Payloads.Phase3PayloadRules.ParseMatchLines("- !A :: Negation\n- B :: Value\n! Distractor");
+        var matchPairs = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.ParseMatchLines("- !A :: Negation\n- B :: Value\n! Distractor");
         Assert.True(matchPairs.IsSuccess, matchPairs.Error?.Description);
         Assert.Equal(2, matchPairs.Value.Pairs.Count);
         Assert.Single(matchPairs.Value.Distractors);

@@ -128,18 +128,18 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             int i = 0;
             while (i < text.Length)
             {
-                if (Phase1PayloadRules.TrySkipInlineCodeSpan(text, i, out int afterCode))
+                if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int afterCode))
                 {
                     i = afterCode;
                     continue;
                 }
-                if (Phase1PayloadRules.TrySkipMathSpan(text, i, out int afterMath))
+                if (PayloadRules.TrySkipMathSpan(text, i, out int afterMath))
                 {
                     i = afterMath;
                     continue;
                 }
 
-                if (text[i] == '[' && (i == 0 || (text[i - 1] != '!' && !Phase1PayloadRules.IsEscaped(text, i))))
+                if (text[i] == '[' && (i == 0 || (text[i - 1] != '!' && !PayloadRules.IsEscaped(text, i))))
                 {
                     int closeBracket = FindClosingBracket(text, i + 1);
                     if (closeBracket > i && closeBracket + 1 < text.Length && text[closeBracket + 1] == '(')
@@ -226,7 +226,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             int depth = 1;
             for (int j = start; j < text.Length; j++)
             {
-                if (Phase1PayloadRules.TrySkipInlineCodeSpan(text, j, out int afterCode))
+                if (PayloadRules.TrySkipInlineCodeSpan(text, j, out int afterCode))
                 {
                     j = afterCode - 1;
                     continue;

@@ -15,7 +15,7 @@ internal sealed partial class McqDirectiveParser : StandardMarkdownDirectivePars
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "multi", "maxOptions", "image", "explanation"
+        "ref", "multi", "maxOptions", "image"
     };
 
     [GeneratedRegex(@"^-\s*\[(?<mark>[ xX])\]\s*(?<text>.*)$", RegexOptions.Compiled)]
@@ -112,16 +112,11 @@ internal sealed partial class McqDirectiveParser : StandardMarkdownDirectivePars
                 continue;
             }
 
-            var mcqHint = trimmed.StartsWith('>')
-                ? "Use ':::explanation' instead of '> Explanation' inside ':::mcq'. Close the entire ':::mcq' block once with a single ':::'."
-                : null;
-
             return new Error(
                 "Markdown.InvalidMcq",
                 $"Unexpected line '{trimmed}' inside ':::mcq' options at directive line {openLine} of '{sourceLabel}'. Prefix options with '- [ ]' or '- [x]', or indent continuation lines.",
                 ErrorType.Validation,
-                Path: $"markdown:{openLine}",
-                Hint: mcqHint);
+                Path: $"markdown:{openLine}");
         }
 
         var promptText = string.Join('\n', promptLines).Trim();
@@ -148,7 +143,7 @@ internal sealed partial class McqDirectiveParser : StandardMarkdownDirectivePars
                 isCorrect));
         }
 
-        var expRes = ResolveExplanation(attrs, body, openLine, sourceLabel);
+        var expRes = ResolveExplanation(body);
         if (!expRes.IsSuccess) return expRes.Error!;
         string? explanation = expRes.Value;
 
@@ -253,7 +248,7 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
 
     private static readonly HashSet<string> Attrs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ref", "title", "image", "caption", "explanation"
+        "ref", "title", "image", "caption"
     };
 
     private sealed record ParsedCaseBody(
@@ -262,7 +257,6 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
         Dictionary<string, string> SubSections);
 
     public string CanonicalName => "case";
-    public IReadOnlyList<string> Aliases => ["case"];
     public MarkdownDirectiveCategory Category => MarkdownDirectiveCategory.Question;
 
     public Result<MarkdownDirectiveResult> Parse(string[] lines, ref int lineIdx, MarkdownDirectiveParseContext ctx)
@@ -312,7 +306,7 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
             return new Error("Markdown.InvalidCase", $"':::case' at line {ctx.OpenLine} of '{ctx.SourceLabel}' must contain at least one '::::<type>' sub-question.", ErrorType.Validation, Path: $"markdown:{ctx.OpenLine}");
 
         var expBody = new ParsedDirectiveBody(string.Empty, body.SubSections);
-        var expRes = ResolveExplanation(ctx.Attrs, expBody, ctx.OpenLine, ctx.SourceLabel);
+        var expRes = ResolveExplanation(expBody);
         if (!expRes.IsSuccess) return expRes.Error!;
 
         var layoutRes = TryResolveLayoutOverrides(expBody, ctx.OpenLine, ctx.SourceLabel);
@@ -339,7 +333,7 @@ internal sealed class CaseDirectiveParser : IMarkdownDirectiveParser
             ImagePath: null,
             Explanation: expRes.Value,
             Ref: string.IsNullOrWhiteSpace(refKey) ? null : refKey,
-            PayloadJson: Phase1PayloadCodec.Serialize(payload),
+            PayloadJson: PayloadCodec.Serialize(payload),
             SubQuestions: subQuestionSpecs));
     }
 

@@ -517,7 +517,6 @@ public sealed class ProcessMelomgAdapter(
             Dpi: GetInt(data, "dpi") is > 0 and var dpi ? dpi : 150,
             Quality: GetString(data, "quality") ?? "90",
             PaddingPx: GetInt(data, "paddingPx"),
-            NamingMode: GetString(data, "namingMode") ?? "number",
             IncludeCaption: GetBool(data, "includeCaption"),
             IncludeMetadata: GetBool(data, "includeMetadata"),
             EmitManifest: GetBool(data, "emitManifest"),
