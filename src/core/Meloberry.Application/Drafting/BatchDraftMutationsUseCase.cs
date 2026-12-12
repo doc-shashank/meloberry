@@ -64,10 +64,10 @@ public sealed record BatchDraftMutationsResponse(
 public sealed class BatchDraftMutationsHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
-    IBuildSignalWriter? signalWriter = null,
-    ISignalPolicy? signalPolicy = null,
-    IWorkspaceEventBus? eventBus = null,
-    IDraftContentValidator? contentValidator = null)
+    IBuildSignalWriter signalWriter,
+    ISignalPolicy signalPolicy,
+    IWorkspaceEventBus eventBus,
+    IDraftContentValidator contentValidator)
 {
     public async Task<Result<BatchDraftMutationsResponse>> HandleAsync(
         BatchDraftMutationsCommand command,
@@ -101,7 +101,7 @@ public sealed class BatchDraftMutationsHandler(
             dryResults.Add(stepRes.Value);
         }
 
-        if (command.ValidateContent && contentValidator is not null)
+        if (command.ValidateContent)
         {
             var issues = await contentValidator.ValidateDraftAsync(dryClone, fullWs, cancellationToken);
             if (issues.Count > 0)

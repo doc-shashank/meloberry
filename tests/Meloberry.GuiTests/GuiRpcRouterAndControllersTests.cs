@@ -1695,7 +1695,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
             var report = new SessionAnalysisReport(
-                "1.0", quiz.Id, "GUI Review Quiz",
+                "0.0", quiz.Id, "GUI Review Quiz",
                 completedAt.AddMinutes(-1).ToString("O"), completedAt.ToString("O"), 60_000,
                 new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
                 [new SlideAnalysisEntry(1, qId, "mcq", 10_000, 1, 1, [2], [1], false, false, null, null)],

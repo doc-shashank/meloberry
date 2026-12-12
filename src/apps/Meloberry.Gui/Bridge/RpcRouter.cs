@@ -9,7 +9,7 @@ public sealed class RpcRouter : IDisposable
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IWebMessageTransport _transport;
-    private readonly WorkspaceEventBridge? _eventBridge;
+    private readonly WorkspaceEventBridge _eventBridge;
     private readonly Dictionary<string, Type> _methodToController = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
@@ -17,7 +17,7 @@ public sealed class RpcRouter : IDisposable
         IServiceScopeFactory scopeFactory,
         IWebMessageTransport transport,
         IEnumerable<RpcControllerRegistration> registrations,
-        WorkspaceEventBridge? eventBridge = null)
+        WorkspaceEventBridge eventBridge)
     {
         _scopeFactory = scopeFactory;
         _transport = transport;

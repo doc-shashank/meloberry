@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 # Compact AI-agent grammar card (also printed by `mby` or `mby --help`)
 mby prime
 
-# Inspect all 29 spec topics, templates, and SVG icons
+# Inspect all 27 spec topics, templates, and SVG icons
 mby spec --templates --icons --json
 
 # One-shot compile & headless CDP verification from a Markdown directory

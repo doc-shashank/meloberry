@@ -7,8 +7,8 @@ namespace Meloberry.Infrastructure.AgentBridge;
 
 public sealed class FileBuildSignalWriter(
     IHostMetadataProvider metadataProvider,
-    IChainTransactionManager? transactionManager = null,
-    IWorkingDirectoryProvider? workingDirectoryProvider = null) : IBuildSignalWriter
+    IChainTransactionManager transactionManager,
+    IWorkingDirectoryProvider workingDirectoryProvider) : IBuildSignalWriter
 {
     public const string EventsRelativePath = ".meloberry/events.jsonl";
     public const int TrimThresholdLines = 250;
@@ -24,13 +24,13 @@ public sealed class FileBuildSignalWriter(
         ArgumentNullException.ThrowIfNull(request);
 
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
-            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.SignalDirectory.Trim())
             : !string.IsNullOrWhiteSpace(request.StorageDirectory)
                 ? WorkspaceOutputPaths.ResolveDefaultOutputBaseDirectory(request.StorageDirectory, workingDirectoryProvider)
-                : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+                : workingDirectoryProvider.GetCurrentDirectory();
 
         var meta = metadataProvider.GetMetadata();
-        var fullWebOut = workingDirectoryProvider?.NormalizeDirectoryPath(request.WebOutputDirectory) ?? Path.GetFullPath(request.WebOutputDirectory);
+        var fullWebOut = workingDirectoryProvider.NormalizeDirectoryPath(request.WebOutputDirectory);
 
         var entry = new WorkspaceEventLogEntry(
             Version: 0,
@@ -60,11 +60,11 @@ public sealed class FileBuildSignalWriter(
         ArgumentNullException.ThrowIfNull(request);
 
         var effectiveWorkspacePath = !string.IsNullOrWhiteSpace(request.WorkspacePath)
-            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.WorkspacePath.Trim()) ?? Path.GetFullPath(request.WorkspacePath.Trim()))
-            : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.WorkspacePath.Trim())
+            : workingDirectoryProvider.GetCurrentDirectory();
 
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
-            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.SignalDirectory.Trim())
             : effectiveWorkspacePath;
 
         var meta = metadataProvider.GetMetadata();
@@ -96,11 +96,11 @@ public sealed class FileBuildSignalWriter(
         ArgumentNullException.ThrowIfNull(request);
 
         var effectiveWorkspacePath = !string.IsNullOrWhiteSpace(request.WorkspacePath)
-            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.WorkspacePath.Trim()) ?? Path.GetFullPath(request.WorkspacePath.Trim()))
-            : workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory();
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.WorkspacePath.Trim())
+            : workingDirectoryProvider.GetCurrentDirectory();
 
         var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
-            ? (workingDirectoryProvider?.NormalizeDirectoryPath(request.SignalDirectory.Trim()) ?? Path.GetFullPath(request.SignalDirectory.Trim()))
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.SignalDirectory.Trim())
             : effectiveWorkspacePath;
 
         var meta = metadataProvider.GetMetadata();
@@ -135,7 +135,7 @@ public sealed class FileBuildSignalWriter(
         if (!string.IsNullOrWhiteSpace(parentDir))
             Directory.CreateDirectory(parentDir);
 
-        transactionManager?.BackupFileForRollback(targetPath);
+        transactionManager.BackupFileForRollback(targetPath);
 
         var jsonLine = JsonSerializer.Serialize(entry, MeloberryJsonOptions.CompactCamelCaseIgnoreNull) + "\n";
         var lineBytes = new UTF8Encoding(false).GetBytes(jsonLine);

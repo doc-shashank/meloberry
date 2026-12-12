@@ -136,7 +136,11 @@ public sealed class SavePresetHandler(
         try
         {
             var wrapper = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
-            if (wrapper?.Scope != PresetFileScope.Workflow || wrapper.WorkflowPreset is null)
+            if (wrapper is null)
+                return PresetErrors.InvalidFile("Could not parse '.mbypreset' payload.");
+            if (wrapper.FormatVersion != 0)
+                return PresetErrors.InvalidFile($"Unsupported formatVersion '{wrapper.FormatVersion}'. Expected 0.");
+            if (wrapper.Scope != PresetFileScope.Workflow || wrapper.WorkflowPreset is null)
                 return PresetErrors.InvalidFile("Expected an '.mbypreset' workflow preset envelope with 'scope: \"workflow\"' and 'workflowPreset'.");
             parsed = wrapper.WorkflowPreset;
         }
@@ -332,6 +336,8 @@ public sealed class ExportPresetHandler(
         {
             var file = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, DraftValidationHelpers.JsonOptions);
             if (file is null) return PresetErrors.InvalidFile("Input '.mbypreset' JSON cannot be null.");
+            if (file.FormatVersion != 0)
+                return PresetErrors.InvalidFile($"Unsupported formatVersion '{file.FormatVersion}'. Expected 0.");
 
             var name = !string.IsNullOrWhiteSpace(nameOverride) ? nameOverride.Trim() : file.Name;
             if (string.IsNullOrWhiteSpace(name))

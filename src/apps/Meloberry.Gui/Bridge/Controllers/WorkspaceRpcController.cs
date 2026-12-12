@@ -19,7 +19,7 @@ public sealed class WorkspaceRpcController(
     GetToolchainStatusHandler toolchainStatusHandler,
     ReadWorkspaceAgentsContractHandler readAgentsContractHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
-    IWorkspaceSignalWatcher? signalWatcher = null) : IRpcController
+    IWorkspaceSignalWatcher signalWatcher) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -129,7 +129,7 @@ public sealed class WorkspaceRpcController(
                 if (!activeRes.IsSuccess)
                     return Result<object?>.Failure(activeRes.Error!);
 
-                var watched = signalWatcher?.WatchedDirectory;
+                var watched = signalWatcher.WatchedDirectory;
                 return Result<object?>.Success(new
                 {
                     directory = activeRes.Value,

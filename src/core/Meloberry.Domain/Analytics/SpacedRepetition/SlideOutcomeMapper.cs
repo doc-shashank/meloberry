@@ -61,20 +61,10 @@ public static class SlideOutcomeMapper
         if (string.IsNullOrWhiteSpace(rating))
             return null;
 
-        if (string.Equals(rating, "needsReview", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(rating, "again", StringComparison.OrdinalIgnoreCase))
-        {
+        if (string.Equals(rating, "needsReview", StringComparison.OrdinalIgnoreCase))
             return ReviewOutcome.Again;
-        }
 
-        if (string.Equals(rating, "hard", StringComparison.OrdinalIgnoreCase))
-            return ReviewOutcome.Hard;
-
-        if (string.Equals(rating, "easy", StringComparison.OrdinalIgnoreCase))
-            return ReviewOutcome.Easy;
-
-        if (string.Equals(rating, "known", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(rating, "good", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(rating, "known", StringComparison.OrdinalIgnoreCase))
         {
             int flips = slide.FlipCount ?? 0;
             if (flips <= 1 && slide.TimeSpentMs is > 0 and <= 12_000)

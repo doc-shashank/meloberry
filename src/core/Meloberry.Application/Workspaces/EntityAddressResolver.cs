@@ -19,7 +19,7 @@ public sealed record ResolvedEntity(
 
 public sealed partial class EntityAddressResolver(
     IWorkspaceRepository repository,
-    IWorkingDirectoryProvider? workingDirectoryProvider = null)
+    IWorkingDirectoryProvider workingDirectoryProvider)
 {
     [GeneratedRegex(@"^c(?<c>\d+)$", RegexOptions.IgnoreCase)]
     private static partial Regex ComponentPathRegex();
@@ -104,12 +104,9 @@ public sealed partial class EntityAddressResolver(
             if (string.IsNullOrWhiteSpace(cleaned))
                 return false;
 
-            var fullPath = workingDirectoryProvider is not null
-                ? workingDirectoryProvider.NormalizeDirectoryPath(cleaned)
-                : Path.GetFullPath(cleaned);
+            var fullPath = workingDirectoryProvider.NormalizeDirectoryPath(cleaned);
 
-            bool dirExists = workingDirectoryProvider?.DirectoryExists(fullPath) ?? Directory.Exists(fullPath);
-            if (!dirExists)
+            if (!workingDirectoryProvider.DirectoryExists(fullPath))
                 return false;
 
             var dirName = Path.GetFileName(fullPath);
@@ -117,8 +114,7 @@ public sealed partial class EntityAddressResolver(
                 return false;
 
             var dbPath = Path.Combine(fullPath, $"{dirName}.db");
-            bool dbExists = workingDirectoryProvider?.FileExists(dbPath) ?? File.Exists(dbPath);
-            if (!dbExists)
+            if (!workingDirectoryProvider.FileExists(dbPath))
                 return false;
 
             var parent = Path.GetDirectoryName(fullPath);

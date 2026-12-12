@@ -174,7 +174,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 4. SessionAnalysisReport & AnalyzeWebAppHandler multi-run aggregation + Graded labels
         var sampleReport = new SessionAnalysisReport(
-            "1.0", applied.TargetId, "Web Check",
+            "0.0", applied.TargetId, "Web Check",
             "2026-11-24T00:00:00Z", "2026-11-24T00:01:00Z", 60000,
             new SessionAnalysisSummary(2, 1, 1, 1, 100.0, 0, 0, 0, 1),
             [new SlideAnalysisEntry(1, "Question_1", "fill-blank", 15000, 1, 1, null, null, true, true, null, null)],
@@ -688,7 +688,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         await File.WriteAllTextAsync(Path.Combine(mixedReportsDir, "run1_graded.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_110000_001",
           "title": "Mixed Runs",
           "startedAtUtc": "2026-11-29T09:00:00Z",
@@ -701,7 +701,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         """);
         await File.WriteAllTextAsync(Path.Combine(mixedReportsDir, "run2_ungraded.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_110000_001",
           "title": "Mixed Runs",
           "startedAtUtc": "2026-11-29T10:00:00Z",
@@ -723,7 +723,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         await File.WriteAllTextAsync(Path.Combine(ungradedReportsDir, "run1.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_110000_002",
           "title": "Article Only",
           "startedAtUtc": "2026-11-29T09:00:00Z",
@@ -736,7 +736,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         """);
         await File.WriteAllTextAsync(Path.Combine(ungradedReportsDir, "run2.analysis.json"), """
         {
-          "schemaVersion": "1.0",
+          "schemaVersion": "0.0",
           "workspaceId": "Session_20261129_110000_002",
           "title": "Article Only",
           "startedAtUtc": "2026-11-29T10:00:00Z",

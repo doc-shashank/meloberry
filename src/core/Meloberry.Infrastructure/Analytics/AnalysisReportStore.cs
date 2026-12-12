@@ -6,7 +6,7 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Infrastructure.Analytics;
 
-public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirectoryProvider = null) : IAnalysisReportStore
+public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirectoryProvider) : IAnalysisReportStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -17,8 +17,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirect
 
     public async Task<Result<IReadOnlyList<SessionAnalysisReport>>> LoadReportsAsync(string webAppOrReportPath, CancellationToken cancellationToken = default)
     {
-        var fullPath = workingDirectoryProvider?.NormalizeDirectoryPath(webAppOrReportPath.Trim())
-            ?? Path.GetFullPath(webAppOrReportPath.Trim());
+        var fullPath = workingDirectoryProvider.NormalizeDirectoryPath(webAppOrReportPath.Trim());
         if (File.Exists(fullPath))
         {
             var single = await DeserializeReportFileAsync(fullPath, cancellationToken);
@@ -56,7 +55,7 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirect
         catch (JsonException ex) { return AnalysisErrors.InvalidReportFormat("POST /api/analysis", ex.Message); }
 
         if (!IsValidReport(parsed))
-            return AnalysisErrors.InvalidReportFormat("POST /api/analysis", "Missing required workspaceId, summary, or slides fields.");
+            return AnalysisErrors.InvalidReportFormat("POST /api/analysis", "Missing or invalid schemaVersion ('0.0'), workspaceId, summary, or slides fields.");
 
         var reportsDir = Path.Combine(Path.GetFullPath(webAppDirectory), "reports");
         Directory.CreateDirectory(reportsDir);
@@ -77,8 +76,8 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirect
         CancellationToken cancellationToken = default)
     {
         var fullRoot = string.IsNullOrWhiteSpace(directory)
-            ? workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory()
-            : (workingDirectoryProvider?.NormalizeDirectoryPath(directory.Trim()) ?? Path.GetFullPath(directory.Trim()));
+            ? workingDirectoryProvider.GetCurrentDirectory()
+            : workingDirectoryProvider.NormalizeDirectoryPath(directory.Trim());
 
         if (!Directory.Exists(fullRoot))
         {
@@ -150,11 +149,15 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider? workingDirect
             var report = await JsonSerializer.DeserializeAsync<SessionAnalysisReport>(stream, JsonOptions, cancellationToken);
             return IsValidReport(report)
                 ? report!
-                : AnalysisErrors.InvalidReportFormat(filePath, "Missing required workspaceId, summary, or slides fields.");
+                : AnalysisErrors.InvalidReportFormat(filePath, "Missing or invalid schemaVersion ('0.0'), workspaceId, summary, or slides fields.");
         }
         catch (JsonException ex) { return AnalysisErrors.InvalidReportFormat(filePath, ex.Message); }
     }
 
     private static bool IsValidReport(SessionAnalysisReport? r) =>
-        r is not null && !string.IsNullOrWhiteSpace(r.WorkspaceId) && r.Summary is not null && r.Slides is not null;
+        r is not null &&
+        string.Equals(r.SchemaVersion?.Trim(), "0.0", StringComparison.Ordinal) &&
+        !string.IsNullOrWhiteSpace(r.WorkspaceId) &&
+        r.Summary is not null &&
+        r.Slides is not null;
 }

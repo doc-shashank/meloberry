@@ -11,7 +11,7 @@ namespace Meloberry.Infrastructure.Workspaces;
 public sealed class SqliteWorkspaceRepository(
     SqliteAppSettingsStore appRegistry,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    ChainTransactionManager? transactionManager = null) : IWorkspaceRepository
+    ChainTransactionManager transactionManager) : IWorkspaceRepository
 {
     private sealed record RegistryEntry(
         string WorkspaceId,
@@ -109,7 +109,7 @@ public sealed class SqliteWorkspaceRepository(
             return;
         }
 
-        transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
+        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
@@ -132,7 +132,7 @@ public sealed class SqliteWorkspaceRepository(
             return;
         }
 
-        transactionManager?.NotifyWorkspaceMutating(quiz.WorkingDirectory);
+        transactionManager.NotifyWorkspaceMutating(quiz.WorkingDirectory);
         var name = string.IsNullOrWhiteSpace(quiz.Name) ? null : quiz.Name;
         var desc = string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description;
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
@@ -157,7 +157,7 @@ public sealed class SqliteWorkspaceRepository(
             return;
         }
 
-        transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
+        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
         var linksJson = component.LinkCards.Count > 0 ? PayloadCodec.Serialize(component.LinkCards) : null;
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
@@ -186,7 +186,7 @@ public sealed class SqliteWorkspaceRepository(
             return;
         }
 
-        transactionManager?.NotifyWorkspaceMutating(session.WorkingDirectory);
+        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
         string? toneStr = block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : null;
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
@@ -220,7 +220,7 @@ public sealed class SqliteWorkspaceRepository(
             return;
         }
 
-        transactionManager?.NotifyWorkspaceMutating(owner.StorageDirectory);
+        transactionManager.NotifyWorkspaceMutating(owner.StorageDirectory);
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
@@ -393,7 +393,7 @@ public sealed class SqliteWorkspaceRepository(
         string storageDir, string id, string kind, string subType, string? activeCompId, string? name, string? desc,
         int itemCount, List<string> ownedIds, Func<SqliteConnection, SqliteTransaction, Task> writeChildren, CancellationToken ct)
     {
-        transactionManager?.NotifyWorkspaceMutating(storageDir);
+        transactionManager.NotifyWorkspaceMutating(storageDir);
         Directory.CreateDirectory(storageDir);
         Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
         var dbPath = Path.Combine(storageDir, $"{id}.db");
@@ -589,7 +589,7 @@ public sealed class SqliteWorkspaceRepository(
 
     private async Task RemoveWorkspaceFilesAndIndexAsync(string workspaceId, string storageDirectory, CancellationToken ct)
     {
-        transactionManager?.NotifyWorkspaceDeleting(storageDirectory);
+        transactionManager.NotifyWorkspaceDeleting(storageDirectory);
         await appRegistry.EnsureInitializedAsync(ct);
         await using (var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct))
         {

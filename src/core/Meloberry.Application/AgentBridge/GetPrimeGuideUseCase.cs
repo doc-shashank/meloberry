@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.AgentBridge;
@@ -35,17 +36,9 @@ public sealed record GetPrimeGuideResponse(
 public sealed class GetPrimeGuideHandler(
     IHostMetadataProvider metadataProvider,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IDraftRepository? draftRepository = null,
-    IDraftContentValidator? contentValidator = null)
+    IDraftRepository draftRepository,
+    IDraftContentValidator contentValidator)
 {
-    private static readonly IReadOnlyList<string> ImplementedSpecTopics =
-    [
-        "session", "article", "quiz", "text", "image", "mcq", "flashcard", "layouts",
-        "callout", "table", "fill-blank", "assertion-reason", "spot-error",
-        "diff", "mechanism", "relabel", "diagram-explore", "reveal", "case", "classify", "match", "numeric", "link",
-        "markdown", "pkg", "build", "analyze"
-    ];
-
     private static readonly string[] Commands =
         ["prime", "spec", "preset", "pdf", "draft", "check", "build", "pkg", "layout", "analyze", "review", "version"];
 
@@ -86,7 +79,7 @@ public sealed class GetPrimeGuideHandler(
             return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
                 meta.Version,
                 guide,
-                ImplementedSpecTopics,
+                GetSchemaHandler.SupportedTopics,
                 Commands,
                 TokenEstimator.EstimateTokens(guide),
                 guide.Length,
@@ -156,7 +149,7 @@ public sealed class GetPrimeGuideHandler(
         return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
             Version: meta.Version,
             Guide: message,
-            SpecTopics: ImplementedSpecTopics,
+            SpecTopics: GetSchemaHandler.SupportedTopics,
             Commands: Commands,
             ApproximateTokens: TokenEstimator.EstimateTokens(message),
             CharacterCount: message.Length,
@@ -201,7 +194,7 @@ public sealed class GetPrimeGuideHandler(
         return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
             meta.Version,
             markdown,
-            ImplementedSpecTopics,
+            GetSchemaHandler.SupportedTopics,
             Commands,
             TokenEstimator.EstimateTokens(markdown),
             markdown.Length,
@@ -239,10 +232,7 @@ public sealed class GetPrimeGuideHandler(
             else
             {
                 var path = query.BlueprintFilePath!.Trim();
-                bool exists = workingDirectoryProvider is not null
-                    ? workingDirectoryProvider.FileExists(path)
-                    : File.Exists(path);
-                if (!exists)
+                if (!workingDirectoryProvider.FileExists(path))
                     return new Error("Json.FileNotFound", $"Blueprint file '{path}' was not found.", ErrorType.NotFound);
                 rawJson = (await File.ReadAllTextAsync(path, cancellationToken)).TrimStart('\uFEFF');
             }
@@ -272,25 +262,17 @@ public sealed class GetPrimeGuideHandler(
         else
         {
             effectiveWorkspace = NormalizeDir(query.WorkspacePath);
-            bool dirExists = workingDirectoryProvider is not null
-                ? workingDirectoryProvider.DirectoryExists(effectiveWorkspace)
-                : Directory.Exists(effectiveWorkspace);
-            if (!dirExists)
+            if (!workingDirectoryProvider.DirectoryExists(effectiveWorkspace))
                 return DraftErrors.WorkspaceNotFound(effectiveWorkspace);
 
-            draft = draftRepository is not null
-                ? await draftRepository.LoadOrCreateDefaultAsync(effectiveWorkspace, cancellationToken)
-                : WorkspaceDraft.CreateDefault(effectiveWorkspace);
+            draft = await draftRepository.LoadOrCreateDefaultAsync(effectiveWorkspace, cancellationToken);
         }
 
         bool agentsExists = draft.AgentsMdExists;
         if (!string.IsNullOrWhiteSpace(effectiveWorkspace))
         {
             var agentsPath = Path.Combine(effectiveWorkspace, "AGENTS.md");
-            bool existsOnDisk = workingDirectoryProvider is not null
-                ? workingDirectoryProvider.FileExists(agentsPath)
-                : File.Exists(agentsPath);
-            agentsExists = existsOnDisk || draft.AgentsMdExists;
+            agentsExists = workingDirectoryProvider.FileExists(agentsPath) || draft.AgentsMdExists;
         }
 
         var finalSnapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists);
@@ -311,7 +293,7 @@ public sealed class GetPrimeGuideHandler(
         return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
             Version: meta.Version,
             Guide: rendered.Markdown,
-            SpecTopics: ImplementedSpecTopics,
+            SpecTopics: GetSchemaHandler.SupportedTopics,
             Commands: Commands,
             ApproximateTokens: rendered.ApproximateTokens,
             CharacterCount: rendered.CharacterCount,
