@@ -10,12 +10,12 @@ public sealed class PresetCliCommand : CliCommand
     private const string UsageText = "preset <list|apply|export|import|save|rm> [args...] [--workspace dir] [-o file]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "save", "signal", "no-signal"
+        "save", "no-signal"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "comp", "name", "desc", "input", "out", "source", "signal-dir"
+        "workspace", "comp", "name", "desc", "input", "out", "source", "signal-dir", "file"
     };
 
     public PresetCliCommand()
@@ -26,23 +26,25 @@ public sealed class PresetCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'list', 'apply <id|file> [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file>', 'save <file|->', 'rm <id>'.",
+            Prerequisites: "Subcommands: 'list', 'apply (<id> | --file <file.mbypreset>) [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file>', 'save <file|->', 'rm <id>'.",
             OptionsHelp:
             [
                 "--workspace <dir>           Target workspace directory (defaults to CWD).",
                 "--comp <compId>             Component ID when exporting or applying a component-scoped preset.",
+                "--file <file.mbypreset>     Apply a '.mbypreset' file directly instead of looking up a library preset ID.",
                 "--name / --desc <text>      Override preset name or description during 'preset export'.",
                 "--input <file|->            In-memory MbyPresetFile or WorkflowPreset JSON input for 'preset export'.",
                 "-o, --out <file>            Destination '.mbypreset' file path for 'preset export'.",
                 "--save                      Also save exported workflow preset into the app-data preset library.",
-                "--signal / --signal-dir <d> Emit atomic draft_updated signal after 'preset apply'.",
+                "--signal-dir <dir>          Override directory for .meloberry/events.jsonl.",
                 "--no-signal                 Suppress automatic draft_updated signal emission.",
                 "--source <label>            Optional producer source tag for draft_updated signals."
             ],
             Examples:
             [
                 "mby preset list --json",
-                "mby preset apply session-visual-clinical --workspace ./my_ws --signal --json",
+                "mby preset apply session-visual-clinical --workspace ./my_ws --json",
+                "mby preset apply --file ./my_study.mbypreset --workspace ./my_ws --json",
                 "mby preset export --workspace ./my_ws -o ./my_study.mbypreset --save --json",
                 "mby preset export --workspace ./my_ws --comp a1 -o ./article_card.mbypreset --json",
                 "mby preset import ./my_study.mbypreset --json",
@@ -147,23 +149,26 @@ public sealed class PresetCliCommand : CliCommand
 
                 case "apply":
                 {
-                    if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset apply <presetId|file.mbypreset> [--workspace dir] [--comp compId] [--signal]", context.GlobalOptions.Json);
+                    var filePath = context.GetOptionValue("file");
+                    bool hasFile = !string.IsNullOrWhiteSpace(filePath);
+                    string? presetId = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : null;
+                    if ((hasFile && context.PositionalArgs.Count != 1) || (!hasFile && context.PositionalArgs.Count != 2))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset apply (<presetId> | --file <file.mbypreset>) [--workspace dir] [--comp compId] [--no-signal]", context.GlobalOptions.Json);
 
-                    var signalDir = context.GetOptionValue("signal-dir");
-                    bool emitSignal = context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir);
+                    var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
 
                     return await CliCommandHelpers.FinishAsync(
                         context,
                         applyHandler.HandleAsync(
                             new ApplyPresetCommand(
-                                PresetIdOrFilePath: context.PositionalArgs[1],
+                                PresetId: presetId,
+                                FilePath: filePath,
                                 WorkspacePath: context.GetOptionValue("workspace"),
                                 TargetComponentId: context.GetOptionValue("comp"),
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: context.GetOptionValue("source"),
-                                SuppressSignal: context.HasFlag("no-signal")),
+                                SuppressSignal: suppressSignal),
                             context.CancellationToken),
                         r => $"Applied {r.Scope} preset '{r.PresetName}' to {r.WorkspacePath}");
                 }

@@ -14,11 +14,11 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private const string UsageText = "build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--signal|--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "signal", "no-signal", "sync-draft" };
+    private const string UsageText = "build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "no-signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
 
-    [GeneratedRegex(@"^(Session|Set)_\d{8}_\d{6}_\d{3}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^Session_\d{8}_\d{6}_\d{3}$", RegexOptions.Compiled)]
     private static partial Regex StrictWorkspaceIdRegex();
 
     public BuildCliCommand()
@@ -38,9 +38,8 @@ public sealed partial class BuildCliCommand : CliCommand
                 "--ephemeral          For one-shot builds, compile inside a temporary workspace and delete it afterwards.",
                 "--all-themes         Emit all 4 CSS themes (berry, light, dark, paper) and the postMessage theme override bridge.",
                 "--sync-draft         Sync .meloberry/draft.json from the built source/workspace.",
-                "--signal             Append webapp_built event to .meloberry/events.jsonl when build succeeds.",
                 "--no-signal          Suppress .meloberry/events.jsonl event emission.",
-                "--signal-dir <dir>   Target directory for .meloberry/events.jsonl (implies --signal).",
+                "--signal-dir <dir>   Target directory for .meloberry/events.jsonl.",
                 "--timeout <sec>      Headless browser verification timeout in seconds (default 30, range 5..180).",
                 "--preview            Serve built WebApp locally.",
                 "--no-wait            Exit immediately after printing preview URL (useful with --preview)."
@@ -48,7 +47,7 @@ public sealed partial class BuildCliCommand : CliCommand
             Examples:
             [
                 "mby build ./articles/ -o ./study_web --verify --json",
-                "mby build ./articles/ -o ./study_web --ephemeral --all-themes --signal --json",
+                "mby build ./articles/ -o ./study_web --ephemeral --all-themes --json",
                 "mby build Session_2026... -o ./study_web --json"
             ]))
     {
@@ -165,7 +164,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     "Json.FileNotFound",
                     $"Input file or directory '{target}' was not found.",
                     ErrorType.NotFound,
-                    Hint: "Pass an existing spec file/directory, '-' for stdin, or a valid workspace ID (Session_YYYYMMDD_HHMMSS_fff / Set_YYYYMMDD_HHMMSS_fff)."))
+                    Hint: "Pass an existing spec file/directory, '-' for stdin, or a valid workspace ID (Session_YYYYMMDD_HHMMSS_fff)."))
                     .ToExitCode(context.Console, context.GlobalOptions.Json);
             }
 
@@ -177,7 +176,7 @@ public sealed partial class BuildCliCommand : CliCommand
             var trimmed = directoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var dirName = Path.GetFileName(trimmed);
             return !string.IsNullOrWhiteSpace(dirName) &&
-                   (dirName.StartsWith("Session_", StringComparison.Ordinal) || dirName.StartsWith("Set_", StringComparison.Ordinal)) &&
+                   dirName.StartsWith("Session_", StringComparison.Ordinal) &&
                    File.Exists(Path.Combine(trimmed, $"{dirName}.db"));
         }
     }
@@ -259,10 +258,10 @@ public sealed class LayoutCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "layout",
             Usage: "layout <get [target] | set <target> <prop> <val> | reset [target] [prop...] | edit [target] [--no-wait]>",
-            Description: "Reads layout bounds, updates or resets base ('article', 'mcq', 'flashcard') or per-spec (19 content specs) profile properties, or launches the local GUI layout editor.",
+            Description: "Reads layout bounds, updates or resets 'global', base ('article', 'mcq', 'flashcard'), or per-spec (19 content specs) profile properties, or launches the local GUI layout editor.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
-            Prerequisites: "Global layout profiles persist in <app-data>/app_settings.db. Tier-1 base profiles ('article', 'mcq', 'flashcard') provide defaults inherited by Tier-2 per-spec profiles ('text'..'case'). 'themeMode' and 'slideTransitionMs' are deck-global.",
+            Prerequisites: "Layout profiles persist in <app-data>/app_settings.db. Deck-global settings ('themeMode', 'slideTransitionMs') live on the 'global' target. Tier-1 base profiles ('article', 'mcq', 'flashcard') provide defaults inherited by Tier-2 per-spec profiles ('text'..'case').",
             OptionsHelp:
             [
                 "--no-wait   Exit immediately after printing the local GUI editor URL (used with 'layout edit')."

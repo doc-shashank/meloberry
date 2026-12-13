@@ -88,7 +88,7 @@ public sealed class WorkspaceRpcController(
             {
                 var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
                 var query = new GetPrimeGuideQuery(
-                    Format: RpcParams.GetString(parameters, "format") ?? "card",
+                    Format: RpcParams.GetString(parameters, "format") ?? "docs",
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
                     BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),

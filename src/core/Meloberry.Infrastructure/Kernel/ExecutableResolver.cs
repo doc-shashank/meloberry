@@ -25,7 +25,6 @@ internal static class ExecutableResolver
         if (!string.IsNullOrWhiteSpace(parentDir))
         {
             candidateDirs.Add(parentDir);
-            candidateDirs.Add(Path.Combine(parentDir, "app"));
             candidateDirs.Add(Path.Combine(parentDir, appSubdirectory));
         }
 

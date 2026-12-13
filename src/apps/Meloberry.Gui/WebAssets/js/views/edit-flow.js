@@ -280,7 +280,7 @@ export function createEditFlowController(containerEl, { onOpenInViewer, onSteppe
         recordRecentWorkspace(res.workspacePath);
         setState({
           activeWorkspaceDir: res.workspacePath,
-          watchedDirectory: res.watchedDirectory || res.workspacePath,
+          watchedDirectory: res.watchedDirectory,
           liveSyncActive: Boolean(res.liveSyncActive),
           draft: res.draft,
           activation: res.agentsMdPath ? res : null,

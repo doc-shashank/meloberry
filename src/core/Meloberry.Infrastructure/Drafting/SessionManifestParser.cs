@@ -379,7 +379,7 @@ public sealed class SessionManifestParser : ISessionManifestParser
                 return null;
             }
 
-            var relImg = ContentTopicCatalog.NormalizeRelativeAssetPath(Path.GetRelativePath(fullWs, fullImg)) ?? imgPath;
+            var relImg = PathConfinement.NormalizeRelativeAssetPath(Path.GetRelativePath(fullWs, fullImg)) ?? imgPath;
             return new BlueprintContentSource(
                 Mode: BlueprintContentMode.ImageFile,
                 RawText: rs.Raw,
@@ -406,7 +406,7 @@ public sealed class SessionManifestParser : ISessionManifestParser
                 return null;
             }
 
-            var relFile = ContentTopicCatalog.NormalizeRelativeAssetPath(Path.GetRelativePath(fullWs, fullFile)) ?? filePath;
+            var relFile = PathConfinement.NormalizeRelativeAssetPath(Path.GetRelativePath(fullWs, fullFile)) ?? filePath;
             return new BlueprintContentSource(
                 Mode: BlueprintContentMode.MarkdownFile,
                 MarkdownFilePath: relFile);

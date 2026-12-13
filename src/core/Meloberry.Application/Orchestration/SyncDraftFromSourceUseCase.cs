@@ -92,16 +92,6 @@ public sealed class SyncDraftFromSourceHandler(
                     CopyWorkspaceAssetsIfNeeded(sessionCtx.StorageDirectory, fullWs);
                 projected = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, fullWs);
             }
-            else
-            {
-                var quizCtx = await workspaceRepository.FindQuizContainerAsync(target, cancellationToken);
-                if (quizCtx is not null)
-                {
-                    if (!command.DryRun)
-                        CopyWorkspaceAssetsIfNeeded(quizCtx.StorageDirectory, fullWs);
-                    projected = WorkspaceToDraftProjector.ProjectQuiz(quizCtx.Quiz, fullWs);
-                }
-            }
         }
 
         // 2. Otherwise load declarative spec from file/directory
@@ -514,5 +504,5 @@ public sealed class SyncDraftFromSourceHandler(
             : question is not null ? WorkspaceToDraftProjector.InferQuestionSubtype(question) : null;
 
     private static string? NormalizeRelativeAssetPath(string? rawPath) =>
-        ContentTopicCatalog.NormalizeRelativeAssetPath(rawPath);
+        PathConfinement.NormalizeRelativeAssetPath(rawPath);
 }

@@ -21,7 +21,6 @@ public interface IIdGenerator
     string NewSessionId();
     string NewComponentId();
     string NewArticleBlockId();
-    string NewQuizId();
     string NewQuestionId();
 }
 

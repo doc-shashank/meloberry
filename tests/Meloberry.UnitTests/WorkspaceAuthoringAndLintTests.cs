@@ -133,11 +133,13 @@ public sealed class AddressPatchAndLintTests : IDisposable
         await repo.CreateSessionAsync(StudySession.Rehydrate("Session_20261124_000001_001", nullQuizStorage, nullComp.Id, [nullComp], "Null Quiz"));
         Assert.Contains((await lint.HandleAsync(new LintCommand("Session_20261124_000001_001"))).Value.Issues, i => i.Code == "Lint.EmptyComponent");
 
-        var corruptStorage = _fx.SubDir("work", "Set_20261124_120000_993");
+        var corruptStorage = _fx.SubDir("work", "Session_20261124_120000_993");
         Directory.CreateDirectory(Path.Combine(corruptStorage, "assets"));
-        await repo.CreateQuizAsync(Quiz.Rehydrate("Set_20261124_120000_993", QuizType.Mixed, corruptStorage,
-            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Set_20261124_120000_993", 1, QuestionType.FillBlank, """{"text":"Enzyme is {{PFK-1}}."}""")], "Corrupt"));
-        Assert.Contains((await lint.HandleAsync(new LintCommand("Set_20261124_120000_993"))).Value.Issues, i => i.Code == "Lint.InvalidQuestionPayload");
+        var corruptQuiz = Quiz.Rehydrate("Component_20261124_120000_993", QuizType.Mixed, corruptStorage,
+            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Component_20261124_120000_993", 1, QuestionType.FillBlank, """{"text":"Enzyme is {{PFK-1}}."}""")], "Corrupt");
+        var corruptComp = SessionComponent.Rehydrate("Component_20261124_120000_993", "Session_20261124_120000_993", 1, ComponentKind.Quiz, corruptQuiz, [], title: "Corrupt");
+        await repo.CreateSessionAsync(StudySession.Rehydrate("Session_20261124_120000_993", corruptStorage, corruptComp.Id, [corruptComp], "Corrupt"));
+        Assert.Contains((await lint.HandleAsync(new LintCommand("Session_20261124_120000_993"))).Value.Issues, i => i.Code == "Lint.InvalidQuestionPayload");
 
         // 4. Phase 3 Max* lint warnings when density thresholds are exceeded
         var denseHotspots = string.Join(",", Enumerable.Range(1, PayloadRules.MaxHotspots + 1).Select(idx => $"{{\"label\":\"H{idx}\",\"note\":\"Note {idx}\",\"rect\":[0.1,0.1,0.1,0.1]}}"));
@@ -327,16 +329,16 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var quizId = validApplyRes.Value.TargetId;
 
         // Fix #9c: Corrupted DB with duplicate classify bucketId caught by Lint
-        var loadedQuiz = await repo.FindQuizContainerAsync(quizId);
-        Assert.NotNull(loadedQuiz);
-        var pq = Assert.IsType<PayloadQuestion>(loadedQuiz!.Quiz.Questions[0]);
+        var loadedSession = await repo.FindSessionAsync(quizId);
+        Assert.NotNull(loadedSession);
+        var pq = Assert.IsType<PayloadQuestion>(loadedSession!.Session.Components[0].Quiz!.Questions[0]);
         var corruptedPayload = PayloadCodec.Serialize(new ClassifyPayload(
             "Sort Ions",
             [new ClassifyBucket(0, "Cations"), new ClassifyBucket(0, "Anions")],
             [new ClassifyItem(0, 0, "Na+"), new ClassifyItem(1, 0, "Cl-")],
             null));
         Assert.True(pq.SetPayloadJson(corruptedPayload).IsSuccess);
-        await repo.UpdateQuestionAsync(loadedQuiz, pq);
+        await repo.UpdateQuestionAsync(loadedSession.Session, pq);
 
         var corruptLint = await lint.HandleAsync(new LintCommand(quizId));
         Assert.True(corruptLint.IsSuccess);
@@ -433,17 +435,22 @@ public sealed class AddressPatchAndLintTests : IDisposable
         Assert.True(applied.IsSuccess, applied.Error?.Description);
         var wsId = applied.Value.TargetId;
 
-        // Verify FindEntityWorkspaceIdsAsync ignores deleted workspaces whose EntityIndex rows are orphaned
+        // Verify deleted workspaces are cleanly ignored by session lookup and session-scoped addressing
         var sessionCtx = await repo.FindSessionAsync(wsId);
         Assert.NotNull(sessionCtx);
+        var resolver = scope.ServiceProvider.GetRequiredService<EntityAddressResolver>();
         var compId = sessionCtx!.Session.Components[0].Id;
 
-        var wsIdsBeforeDelete = await repo.FindEntityWorkspaceIdsAsync(compId);
-        Assert.Single(wsIdsBeforeDelete);
+        var unscopedRes = await resolver.ResolveAsync(compId);
+        Assert.False(unscopedRes.IsSuccess);
+
+        var scopedBeforeDelete = await resolver.ResolveAsync($"{wsId}#c1");
+        Assert.True(scopedBeforeDelete.IsSuccess, scopedBeforeDelete.Error?.Description);
 
         Directory.Delete(sessionCtx.StorageDirectory, recursive: true);
-        var wsIdsAfterDelete = await repo.FindEntityWorkspaceIdsAsync(compId);
-        Assert.Empty(wsIdsAfterDelete);
+        Assert.Null(await repo.FindSessionAsync(wsId));
+        var scopedAfterDelete = await resolver.ResolveAsync($"{wsId}#c1");
+        Assert.False(scopedAfterDelete.IsSuccess);
     }
 
     private sealed class FixedWorkingDirectoryProvider(string currentDir) : IWorkingDirectoryProvider

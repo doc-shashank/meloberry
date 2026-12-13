@@ -130,7 +130,7 @@ public sealed class MelomgRpcController(
                 var figureId = RpcParams.GetString(parameters, "figureId");
                 if (string.IsNullOrWhiteSpace(figureId)) return RpcParams.MissingParam("figureId");
 
-                var res = await pdfPort.AutoMaskFigureAsync(figureId, cancellationToken);
+                var res = await pdfPort.AutoMaskFigureAsync(figureId, ct: cancellationToken);
                 return RpcParams.Box(res);
             }
 

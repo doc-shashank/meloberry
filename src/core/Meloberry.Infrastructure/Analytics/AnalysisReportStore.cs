@@ -25,13 +25,12 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         }
         if (!Directory.Exists(fullPath)) return AnalysisErrors.WebAppOrReportNotFound(webAppOrReportPath);
 
-        var candidateFiles = new List<string>();
         var reportsDir = Path.Combine(fullPath, "reports");
-        if (Directory.Exists(reportsDir))
-            candidateFiles.AddRange(Directory.EnumerateFiles(reportsDir, "*.analysis.json", SearchOption.TopDirectoryOnly));
-        candidateFiles.AddRange(Directory.EnumerateFiles(fullPath, "*.analysis.json", SearchOption.TopDirectoryOnly));
-
-        var distinctFiles = candidateFiles.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+        var distinctFiles = Directory.Exists(reportsDir)
+            ? Directory.EnumerateFiles(reportsDir, "*.analysis.json", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : [];
         if (distinctFiles.Count == 0) return AnalysisErrors.NoReportsFound(fullPath);
 
         var loaded = new List<SessionAnalysisReport>(distinctFiles.Count);
@@ -107,16 +106,17 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         var discovered = new List<DiscoveredWebAppDto>(candidates.Count);
         foreach (var bundleDir in candidates.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
-            var candidateReportFiles = new List<string>();
             var reportsDir = Path.Combine(bundleDir, "reports");
-            if (Directory.Exists(reportsDir))
-                candidateReportFiles.AddRange(Directory.EnumerateFiles(reportsDir, "*.analysis.json", SearchOption.TopDirectoryOnly));
-            candidateReportFiles.AddRange(Directory.EnumerateFiles(bundleDir, "*.analysis.json", SearchOption.TopDirectoryOnly));
+            var candidateReportFiles = Directory.Exists(reportsDir)
+                ? Directory.EnumerateFiles(reportsDir, "*.analysis.json", SearchOption.TopDirectoryOnly)
+                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                : [];
 
             var reportCount = 0;
             string? latestCompletedAtUtc = null;
 
-            foreach (var rf in candidateReportFiles.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            foreach (var rf in candidateReportFiles)
             {
                 var itemRes = await DeserializeReportFileAsync(rf, cancellationToken);
                 if (!itemRes.IsSuccess)

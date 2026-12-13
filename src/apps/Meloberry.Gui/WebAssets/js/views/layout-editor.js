@@ -76,7 +76,7 @@ export function createLayoutEditorController(containerEl) {
     try {
       const payload = msg.payload || {};
       if (msg.action === "loadAll") {
-        const res = await rpc.call("layout.get", { includeAllSpecs: true });
+        const res = await rpc.call("layout.get");
         const profiles = {};
         for (const prop of res?.properties || []) {
           const target = prop?.targetType;

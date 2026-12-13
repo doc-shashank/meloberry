@@ -233,7 +233,7 @@ internal sealed class ClassifyWebSpecRenderer : IWebSpecRenderer
 
         var buckets = (cl.Buckets ?? [])
             .Where(b => b is not null)
-            .Select(b => new ClassifyBucketRenderModel(b.BucketId, b.Name, ctx.RenderInlineSafeMarkdownHtml(b.Name)))
+            .Select(b => new ClassifyBucketRenderModel(b.BucketId, ctx.RenderInlineSafeMarkdownHtml(b.Name)))
             .ToList();
         var items = (cl.Items ?? [])
             .Where(it => it is not null)

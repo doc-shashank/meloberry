@@ -45,7 +45,7 @@ public static class ScaffoldGenerator
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
         var title = string.IsNullOrWhiteSpace(blueprint.Title) ? "Study Module" : blueprint.Title.Trim();
-        var slug = Slugify(title, "study_module");
+        var slug = RefKeyValidator.Slugify(title, "study_module");
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var referencedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var missingSpecs = new List<ScaffoldMissingContentItem>();
@@ -141,7 +141,7 @@ public static class ScaffoldGenerator
         var rawJson = JsonSerializer.Serialize(rootPayload, JsonOptions);
         return new GeneratedScaffoldOutput(
             "json",
-            Slugify(title, "session"),
+            RefKeyValidator.Slugify(title, "session"),
             rawJson,
             null,
             referencedAssets.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList(),
@@ -1011,7 +1011,4 @@ public static class ScaffoldGenerator
     private static bool IsArticleBlockTopic(string topic) => ContentTopicCatalog.IsArticleBlockTopic(topic);
 
     private static string YamlQuote(string value) => MarkdownSmartWrapper.YamlQuote(value);
-
-    public static string Slugify(string raw, string fallback) =>
-        RefKeyValidator.Slugify(raw, fallback);
 }

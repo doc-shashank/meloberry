@@ -210,10 +210,9 @@ function applySlideLayoutVars(el, l) {
   if (l.linkUnderlineStyle) el.dataset.linkUnderline = String(l.linkUnderlineStyle);
   if (l.tableHeaderPaddingPx) el.style.setProperty('--table-header-padding', l.tableHeaderPaddingPx + 'px');
   if ('calloutHeaderColor' in l) setColorCssVar(el, '--callout-header-color', l.calloutHeaderColor);
-  const effectiveMediaAlign = l.mediaAlign || l.contentAlign;
-  if (effectiveMediaAlign) {
+  if (l.mediaAlign) {
     const alignMap = { left: 'flex-start', center: 'center', right: 'flex-end' };
-    el.style.setProperty('--media-align', alignMap[effectiveMediaAlign] || 'center');
+    el.style.setProperty('--media-align', alignMap[l.mediaAlign] || 'center');
   }
 }
 function applyLinkRootLayoutVars(l, targetEl) {

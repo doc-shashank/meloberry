@@ -12,13 +12,13 @@
     ctx.gradedStateMap.set(slide.id, st);
 
     const itemsById = new Map(cl.items.map(it => [it.itemId, it]));
-    const bucketNameById = new Map(cl.buckets.map(b => [b.bucketId, b.name]));
+    const bucketNameById = new Map(cl.buckets.map(b => [b.bucketId, ctx.htmlToPlainText(b.nameHtml)]));
 
     const body = mk('div', 'mby-card-body');
-    if (cl.titleHtml || cl.title) {
+    if (cl.titleHtml) {
       const titleEl = mk('div', 'mby-diff-title');
-      if (cl.titleHtml) { titleEl.innerHTML = cl.titleHtml; ctx.renderMathIn(titleEl); }
-      else titleEl.textContent = cl.title;
+      titleEl.innerHTML = cl.titleHtml;
+      ctx.renderMathIn(titleEl);
       body.appendChild(titleEl);
     }
 
@@ -81,7 +81,7 @@
     const bucketEntries = cl.buckets.map(b => {
       const box = mk('div', 'mby-classify-bucket');
       const bTitle = mk('div', 'mby-classify-bucket-title');
-      bTitle.innerHTML = b.nameHtml || b.name;
+      bTitle.innerHTML = b.nameHtml;
       ctx.renderMathIn(bTitle);
       box.appendChild(bTitle);
       const itemsRow = mk('div', 'mby-classify-bucket-items');
@@ -154,7 +154,7 @@
   MBY.search['classify'] = (q, parts, ctx) => {
     if (!q.classify) return;
     if (q.classify.titleHtml) parts.push(ctx.htmlToPlainText(q.classify.titleHtml));
-    (q.classify.buckets || []).forEach(b => parts.push(b.name));
+    (q.classify.buckets || []).forEach(b => parts.push(ctx.htmlToPlainText(b.nameHtml)));
     (q.classify.items || []).forEach(it => parts.push(ctx.htmlToPlainText(it.html)));
     if (q.classify.explanationHtml) parts.push(ctx.htmlToPlainText(q.classify.explanationHtml));
   };

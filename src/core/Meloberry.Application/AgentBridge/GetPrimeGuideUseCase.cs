@@ -10,7 +10,7 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Application.AgentBridge;
 
 public sealed record GetPrimeGuideQuery(
-    string Format = "card",
+    string Format = "docs",
     string? WorkspacePath = null,
     string? OutputFilePath = null,
     string? BlueprintFilePath = null,
@@ -48,47 +48,11 @@ public sealed class GetPrimeGuideHandler(
     {
         ArgumentNullException.ThrowIfNull(query);
         var meta = metadataProvider.GetMetadata();
-        var normalizedFormat = (query.Format ?? "card").Trim().ToLowerInvariant();
+        var normalizedFormat = (query.Format ?? "docs").Trim().ToLowerInvariant();
 
-        if (normalizedFormat is "docs")
+        if (normalizedFormat is "" or "docs")
         {
             return await HandleDocsExportAsync(query, meta, cancellationToken);
-        }
-
-        if (normalizedFormat is "" or "card")
-        {
-            var guide = $$"""
-                {{meta.ExecutableName}} v{{meta.Version}} - Study WebApp Compiler (agent:content; mby:layout)
-                Flags:--json|--app-data <d>|--quiet|--verbose | Env:MBY_AGENT=1,MBY_APP_DATA,MBY_SIGNAL,MELOMG_EXE
-                Cmds (12):
-                 prime [--workspace d] [--format docs|card|agents-md|prompt]
-                 spec [t|@grp..] [--templates] [--nested] [--icons]
-                 preset <list|apply|export|import|save|rm> [-o f]
-                 pdf <status|install|index|extract|masks> [--obfuscate-labels] [--emit-boxes-yaml]
-                 draft <get|replace|patch|comp|spec|sync|finalize> [--workspace d] [--dry-run] [--no-signal]
-                 check <addr|--readiness> [--workspace d]
-                 build <t|-> [-o d] [--verify|--static-only] [--all-themes] [--no-signal] [--sync-draft]
-                 pkg <export|import> | layout <get|set|reset|edit> | analyze <d|f> [--headless]
-                 review <status|build|export> [--limit 30] [--workspace id] | version
-                Workflow: python build_study.py (mby_builder.py) -> session.yaml -> mby draft sync ./session.yaml --dry-run -> mby draft sync -> mby draft finalize
-                Exit:0=ok 1=err 2=lint/val 3=notFound 4=conflict 5=unauth
-                """;
-
-            var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, guide, cancellationToken);
-
-            return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
-                meta.Version,
-                guide,
-                GetSchemaHandler.SupportedTopics,
-                Commands,
-                TokenEstimator.EstimateTokens(guide),
-                guide.Length,
-                WrittenPath: writtenPath));
-        }
-
-        if (normalizedFormat is "agents-md")
-        {
-            return await HandleAgentsMdAsync(query, meta, cancellationToken);
         }
 
         if (normalizedFormat is "prompt")
@@ -97,7 +61,17 @@ public sealed class GetPrimeGuideHandler(
         }
 
         return Result<GetPrimeGuideResponse>.Failure(
-            new Error("Prime.InvalidFormat", $"Invalid --format '{query.Format}'. Use 'docs', 'card', 'agents-md', or 'prompt'.", ErrorType.Validation));
+            new Error("Prime.InvalidFormat", $"Invalid --format '{query.Format}'. Use 'docs' or 'prompt'.", ErrorType.Validation));
+    }
+
+    public string RenderAgentsContractPreview(string? workspacePath, IReadOnlyList<string>? extraSections)
+    {
+        var meta = metadataProvider.GetMetadata();
+        return AgentsMdRenderer.Render(new AgentsMdRenderInput(
+            meta.ExecutableName,
+            meta.Version,
+            workspacePath,
+            extraSections));
     }
 
     private async Task<Result<GetPrimeGuideResponse>> HandleDocsExportAsync(
@@ -125,14 +99,9 @@ public sealed class GetPrimeGuideHandler(
             ? Path.Combine(fullWs, "AGENTS.md")
             : Path.GetFullPath(query.OutputFilePath);
 
-        IReadOnlyList<string>? extraSections = query.ExtraSections;
-        if (extraSections is null or { Count: 0 })
-        {
-            var preserved = TryExtractTrailingExtraSections(agentsPath);
-            extraSections = preserved is { Count: > 0 }
-                ? preserved
-                : [AgentsMdRenderer.BuildLiveCliWorkflowSection(query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
-        }
+        IReadOnlyList<string> extraSections = query.ExtraSections is { Count: > 0 }
+            ? query.ExtraSections
+            : [AgentsMdRenderer.BuildLiveCliWorkflowSection(query.IncludeMelomgGuidance, query.MelomgRuntimeReady)];
 
         var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput(
             meta.ExecutableName,
@@ -155,50 +124,6 @@ public sealed class GetPrimeGuideHandler(
             CharacterCount: message.Length,
             WrittenPath: agentsPath,
             ExportedFiles: exported));
-    }
-
-    private static IReadOnlyList<string>? TryExtractTrailingExtraSections(string agentsPath)
-    {
-        if (!File.Exists(agentsPath))
-            return null;
-
-        try
-        {
-            var existing = File.ReadAllText(agentsPath, Encoding.UTF8).Replace("\r\n", "\n", StringComparison.Ordinal);
-            var markerIdx = existing.IndexOf("\n## 5. ", StringComparison.Ordinal);
-            if (markerIdx < 0)
-                return null;
-
-            var tail = existing[(markerIdx + 1)..].Trim();
-            return string.IsNullOrWhiteSpace(tail) ? null : [tail];
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private async Task<Result<GetPrimeGuideResponse>> HandleAgentsMdAsync(
-        GetPrimeGuideQuery query,
-        HostMetadata meta,
-        CancellationToken cancellationToken)
-    {
-        var markdown = AgentsMdRenderer.Render(new AgentsMdRenderInput(
-            meta.ExecutableName,
-            meta.Version,
-            query.WorkspacePath,
-            query.ExtraSections));
-
-        var writtenPath = await TryWriteOutputAsync(query.OutputFilePath, markdown, cancellationToken);
-
-        return Result<GetPrimeGuideResponse>.Success(new GetPrimeGuideResponse(
-            meta.Version,
-            markdown,
-            GetSchemaHandler.SupportedTopics,
-            Commands,
-            TokenEstimator.EstimateTokens(markdown),
-            markdown.Length,
-            writtenPath));
     }
 
     private async Task<Result<GetPrimeGuideResponse>> HandlePromptAsync(

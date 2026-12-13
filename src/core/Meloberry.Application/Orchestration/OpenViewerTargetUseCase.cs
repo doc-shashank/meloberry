@@ -155,24 +155,6 @@ public sealed class OpenViewerTargetHandler(
                     themeOverride: null,
                     cancellationToken: cancellationToken);
             }
-            else if (string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase))
-            {
-                var quizCtx = await workspaceRepository.FindQuizContainerAsync(importedId, cancellationToken);
-                if (quizCtx is null)
-                    return new Error("Viewer.ImportLoadFailed", $"Imported quiz '{importedId}' could not be loaded.", ErrorType.Failure);
-
-                title = string.IsNullOrWhiteSpace(quizCtx.Quiz.Name)
-                    ? Path.GetFileNameWithoutExtension(packagePath)
-                    : quizCtx.Quiz.Name;
-                webRes = await webAppGenerator.GenerateForQuizAsync(
-                    quizCtx.Quiz,
-                    storageDir,
-                    layouts,
-                    webDir,
-                    includeAllThemes: true,
-                    themeOverride: null,
-                    cancellationToken: cancellationToken);
-            }
             else
             {
                 return new Error("Viewer.UnsupportedKind", $"Unsupported package kind '{importedKind}'.", ErrorType.Validation);
@@ -181,8 +163,7 @@ public sealed class OpenViewerTargetHandler(
             // Immediately unregister the temporary imported workspace; static HTML in webDir is self-contained.
             await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                 workspaceRepository,
-                string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
-                string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                importedId,
                 importDir);
             importedId = null;
 
@@ -209,12 +190,11 @@ public sealed class OpenViewerTargetHandler(
         }
         finally
         {
-            if (!string.IsNullOrWhiteSpace(importedId) && !string.IsNullOrWhiteSpace(importedKind))
+            if (!string.IsNullOrWhiteSpace(importedId))
             {
                 await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                     workspaceRepository,
-                    string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
-                    string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                    importedId,
                     tempDirectory: null);
             }
 
@@ -242,19 +222,6 @@ public sealed class OpenViewerTargetHandler(
             merged[target] = Meloberry.Domain.Layouts.LayoutProfile.Rehydrate(target, baseProfile.Values);
         foreach (var (target, importedProfile) in importedLayouts)
             merged[target] = Meloberry.Domain.Layouts.LayoutProfile.Rehydrate(target, importedProfile.Values);
-
-        var baseTheme = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(baseLayouts, "themeMode", "berry");
-        var baseSlideMs = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(baseLayouts, "slideTransitionMs", "380");
-        var resolvedTheme = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(importedLayouts, "themeMode", baseTheme);
-        var resolvedSlideMs = Meloberry.Domain.Layouts.LayoutBoundsCatalog.ResolveDeckGlobalValue(importedLayouts, "slideTransitionMs", baseSlideMs);
-        foreach (var target in Meloberry.Domain.Layouts.LayoutBoundsCatalog.AllValidTargets)
-        {
-            if (merged.TryGetValue(target, out var p))
-            {
-                p.SetProperty("themeMode", resolvedTheme);
-                p.SetProperty("slideTransitionMs", resolvedSlideMs);
-            }
-        }
         return merged;
     }
 

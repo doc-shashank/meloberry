@@ -12,10 +12,10 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class DraftCliCommand : CliCommand
 {
-    private const string UsageText = "draft <get|replace|patch|comp|spec|sync|finalize> [args...] [--workspace dir] [--signal|--no-signal]";
+    private const string UsageText = "draft <get|replace|patch|comp|spec|sync|finalize> [args...] [--workspace dir] [--no-signal]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "verify", "static-only", "signal", "no-signal", "clear", "dry-run", "include-layout"
+        "placeholders", "all-themes", "verify", "static-only", "no-signal", "clear", "dry-run", "include-layout"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -62,7 +62,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--theme <theme>               Override default WebApp theme ('berry', 'light', 'dark', or 'paper') on 'draft finalize'.",
                 "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
-                "--signal / --no-signal        Emit (default) or suppress .meloberry/events.jsonl signal.",
+                "--no-signal                   Suppress automatic .meloberry/events.jsonl signal emission.",
                 "--dry-run                     Validate 'draft sync' (session.yaml / source) in memory without saving or emitting signals.",
                 "--signal-dir <dir>            Override directory for .meloberry/events.jsonl.",
                 "--source <label>              Optional producer source tag for draft_updated signals."
@@ -70,7 +70,7 @@ public sealed class DraftCliCommand : CliCommand
             Examples:
             [
                 "mby draft get --workspace ./my_ws --json",
-                "mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --signal --json",
+                "mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --json",
                 "mby draft comp add quiz --title \"Review Quiz\" --json",
                 "mby draft comp move q1 0 --json",
                 "mby draft spec add a1 callout --subtype clinical --raw \"**Pearl:** ...\" --json",
@@ -118,7 +118,7 @@ public sealed class DraftCliCommand : CliCommand
                 case "replace":
                 {
                     if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft replace <file|-> [--workspace dir] [--signal]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft replace <file|-> [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
 
                     var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
                     if (errExit is not null) return errExit.Value;

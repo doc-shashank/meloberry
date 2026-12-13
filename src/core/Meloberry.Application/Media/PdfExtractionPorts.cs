@@ -189,17 +189,21 @@ public interface IPdfFigureExtractionPort
     bool IsAvailable { get; }
     Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default);
     Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default);
-    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default);
-    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
-        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, ct);
-    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride, bool refresh, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
-        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, onProgress, ct);
-    Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default);
-    Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress, CancellationToken ct = default) =>
-        ExtractFiguresAsync(request, ct);
-    Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default);
-    Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, int paddingPx, CancellationToken ct = default) =>
-        AutoMaskFigureAsync(figureId, ct);
+    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride = null,
+        bool refresh = false,
+        Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default);
+    Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
+        PdfExtractRequest request,
+        Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default);
+    Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
+        string figureId,
+        int paddingPx = 6,
+        CancellationToken ct = default);
 
     Task<Result<MelomgDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<MelomgDefaultsDto>.Failure(new Error(
@@ -246,12 +250,24 @@ public sealed class NullPdfFigureExtractionPort : IPdfFigureExtractionPort
     public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default) =>
         Task.FromResult(Result<PdfRuntimeStatusDto>.Failure(UnavailableError));
 
-    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default) =>
+    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride = null,
+        bool refresh = false,
+        Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default) =>
         Task.FromResult(Result<PdfDocumentSummaryDto>.Failure(UnavailableError));
 
-    public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default) =>
+    public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
+        PdfExtractRequest request,
+        Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default) =>
         Task.FromResult(Result<IReadOnlyList<PdfExtractedFigureDto>>.Failure(UnavailableError));
 
-    public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default) =>
+    public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
+        string figureId,
+        int paddingPx = 6,
+        CancellationToken ct = default) =>
         Task.FromResult(Result<IReadOnlyList<NormalizedMaskBoxDto>>.Failure(UnavailableError));
 }

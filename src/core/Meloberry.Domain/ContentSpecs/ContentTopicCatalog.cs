@@ -32,7 +32,4 @@ public static class ContentTopicCatalog
 
     public static bool IsQuizTopic(string? topic) =>
         !string.IsNullOrWhiteSpace(topic) && QuizTopicSet.Contains(topic.Trim());
-
-    public static string? NormalizeRelativeAssetPath(string? rawPath) =>
-        Meloberry.Domain.Kernel.PathConfinement.NormalizeRelativeAssetPath(rawPath);
 }

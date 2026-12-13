@@ -13,10 +13,10 @@
 
     const optById = new Map(mt.rightPool.map(o => [o.optionId, o]));
     const body = mk('div', 'mby-card-body');
-    if (mt.titleHtml || mt.title) {
+    if (mt.titleHtml) {
       const tEl = mk('div', 'mby-diff-title');
-      if (mt.titleHtml) { tEl.innerHTML = mt.titleHtml; ctx.renderMathIn(tEl); }
-      else tEl.textContent = mt.title;
+      tEl.innerHTML = mt.titleHtml;
+      ctx.renderMathIn(tEl);
       body.appendChild(tEl);
     }
 

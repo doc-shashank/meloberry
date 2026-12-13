@@ -121,7 +121,7 @@ internal static class CliCommandHelpers
     {
         var signalDir = context.GetOptionValue("signal-dir");
         bool suppressSignal = context.HasFlag("no-signal");
-        bool emitSignal = !suppressSignal && (context.HasFlag("signal") || !string.IsNullOrWhiteSpace(signalDir));
+        bool emitSignal = !suppressSignal;
         return (emitSignal, suppressSignal, signalDir);
     }
 }

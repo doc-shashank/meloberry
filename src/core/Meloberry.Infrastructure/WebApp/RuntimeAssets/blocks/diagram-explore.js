@@ -10,10 +10,10 @@
     let showAll = false;
 
     const head = mk('div', 'mby-diagram-head');
-    if (diag.titleHtml || diag.title) {
+    if (diag.titleHtml) {
       const tEl = mk('div', 'mby-diagram-title');
-      if (diag.titleHtml) { tEl.innerHTML = diag.titleHtml; ctx.renderMathIn(tEl); }
-      else tEl.textContent = diag.title;
+      tEl.innerHTML = diag.titleHtml;
+      ctx.renderMathIn(tEl);
       head.appendChild(tEl);
     }
     const nav = mk('div', 'mby-diagram-nav');
@@ -21,7 +21,7 @@
     const nextSpotBtn = mk('button', 'mby-retry-btn is-compact', 'Next'); nextSpotBtn.type = 'button';
     const showAllBtn = mk('button', 'mby-retry-btn is-compact', 'Show All'); showAllBtn.type = 'button';
     const zoomBtn = mk('button', 'mby-retry-btn is-compact', 'Zoom'); zoomBtn.type = 'button';
-    zoomBtn.addEventListener('click', () => ctx.openZoomLightbox(diag.imagePath, diag.alt || diag.title || 'Diagram'));
+    zoomBtn.addEventListener('click', () => ctx.openZoomLightbox(diag.imagePath, diag.alt || (diag.titleHtml ? ctx.htmlToPlainText(diag.titleHtml) : 'Diagram')));
     nav.appendChild(prevSpotBtn); nav.appendChild(nextSpotBtn); nav.appendChild(showAllBtn); nav.appendChild(zoomBtn);
     head.appendChild(nav);
     wrap.appendChild(head);
@@ -100,7 +100,7 @@
   MBY.blocks['diagram-explore'] = buildDiagramExploreBlock;
   MBY.blockSearch['diagram-explore'] = (b, parts, ctx) => {
     if (!b.diagramExplore) return;
-    if (b.diagramExplore.title) parts.push(b.diagramExplore.title);
+    if (b.diagramExplore.titleHtml) parts.push(ctx.htmlToPlainText(b.diagramExplore.titleHtml));
     (b.diagramExplore.hotspots || []).forEach(hs => parts.push(hs.label + ' ' + ctx.htmlToPlainText(hs.noteHtml)));
   };
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

@@ -9,7 +9,7 @@ internal sealed record PackageManifest(
     string Id,
     string ExportedAtUtc,
     List<string> Assets,
-    string TargetPlatform = "desktop");
+    string TargetPlatform);
 
 internal sealed record SessionPackageDto(
     string Id,

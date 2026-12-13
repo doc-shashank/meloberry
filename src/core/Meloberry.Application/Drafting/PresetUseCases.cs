@@ -32,7 +32,8 @@ public sealed record ExportPresetResponse(
     WorkflowPreset? Preset = null);
 
 public sealed record ApplyPresetCommand(
-    string PresetIdOrFilePath,
+    string? PresetId = null,
+    string? FilePath = null,
     string? WorkspacePath = null,
     string? TargetComponentId = null,
     bool EmitSignal = false,
@@ -52,7 +53,7 @@ internal static class PresetNormalizationHelpers
     public static WorkflowPreset NormalizeWorkflowPreset(WorkflowPreset preset, bool isBuiltIn)
     {
         var id = string.IsNullOrWhiteSpace(preset.Id)
-            ? $"custom-{ScaffoldGenerator.Slugify(preset.Name, "preset")}-{Guid.NewGuid().ToString("N")[..6]}"
+            ? $"custom-{RefKeyValidator.Slugify(preset.Name, "preset")}-{Guid.NewGuid().ToString("N")[..6]}"
             : preset.Id.Trim();
         var name = string.IsNullOrWhiteSpace(preset.Name) ? "Untitled Preset" : preset.Name.Trim();
         var desc = (preset.Description ?? string.Empty).Trim();
@@ -377,28 +378,29 @@ public sealed class ApplyPresetHandler(
 {
     public async Task<Result<ApplyPresetResponse>> HandleAsync(ApplyPresetCommand command, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(command.PresetIdOrFilePath))
-            return new Error("Cli.InvalidArgs", "Preset ID or '.mbypreset' file path is required.", ErrorType.Validation);
+        bool hasId = !string.IsNullOrWhiteSpace(command.PresetId);
+        bool hasFile = !string.IsNullOrWhiteSpace(command.FilePath);
+        if (hasId == hasFile)
+            return new Error("Cli.InvalidArgs", "Specify either a preset ID or '--file <file.mbypreset>', not both.", ErrorType.Validation);
 
         var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, command.WorkspacePath);
         if (!wsRes.IsSuccess) return wsRes.Error!;
         var fullWs = wsRes.Value;
 
-        var idOrPath = command.PresetIdOrFilePath.Trim();
-        MbyPresetFile? resolvedFile = null;
-
-        if (workingDirectoryProvider.FileExists(idOrPath))
+        MbyPresetFile resolvedFile;
+        if (hasFile)
         {
-            var fileRes = await presetRepository.ReadPresetFileAsync(idOrPath, cancellationToken);
+            var fileRes = await presetRepository.ReadPresetFileAsync(command.FilePath!.Trim(), cancellationToken);
             if (!fileRes.IsSuccess) return fileRes.Error!;
             resolvedFile = fileRes.Value;
         }
         else
         {
-            var builtIn = BuiltInPresetsCatalog.FindById(idOrPath);
-            var wf = builtIn ?? await presetRepository.FindCustomByIdAsync(idOrPath, cancellationToken);
+            var presetId = command.PresetId!.Trim();
+            var builtIn = BuiltInPresetsCatalog.FindById(presetId);
+            var wf = builtIn ?? await presetRepository.FindCustomByIdAsync(presetId, cancellationToken);
             if (wf is null)
-                return PresetErrors.NotFound(idOrPath);
+                return PresetErrors.NotFound(presetId);
 
             resolvedFile = new MbyPresetFile(0, PresetFileScope.Workflow, wf.Name, wf.Description, wf, null);
         }

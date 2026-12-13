@@ -432,7 +432,7 @@ public sealed class PayloadAndMarkdownTests : IDisposable
         // 3. Standalone auto-detected Markdown quiz + plain paragraph + inline layoutOverrides
         var standalone = await apply.HandleAsync(new ApplySpecCommand(null, InlineJson: "# Quick Auto Quiz\n\n:::mcq\nForce?\n- [x] Newton\n- [ ] Joule\n:::\n", WorkingDirectory: _fx.WorkDir));
         Assert.True(standalone.IsSuccess);
-        Assert.Equal("quiz", standalone.Value.EntityKind);
+        Assert.Equal("session", standalone.Value.EntityKind);
 
         var inlineOv = await apply.HandleAsync(new ApplySpecCommand(null, InlineJson: "---\ntitle: Inline\nlayoutOverrides: { cardMaxWidthPx: 880 }\n---\n\nPlain paragraph.\n", WorkingDirectory: _fx.WorkDir));
         Assert.True(inlineOv.IsSuccess);

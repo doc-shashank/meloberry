@@ -95,13 +95,6 @@ public sealed class OpenPackageForEditingHandler(
                     return new Error("Package.ImportLoadFailed", $"Imported session '{importedId}' could not be loaded.", ErrorType.Failure);
                 projectedDraft = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, workDir);
             }
-            else if (string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase))
-            {
-                var quizCtx = await workspaceRepository.FindQuizContainerAsync(importedId, cancellationToken);
-                if (quizCtx is null)
-                    return new Error("Package.ImportLoadFailed", $"Imported quiz '{importedId}' could not be loaded.", ErrorType.Failure);
-                projectedDraft = WorkspaceToDraftProjector.ProjectQuiz(quizCtx.Quiz, workDir);
-            }
             else
             {
                 return new Error("Package.UnsupportedKind", $"Unsupported imported workspace kind '{importedKind}'.", ErrorType.Validation);
@@ -112,8 +105,7 @@ public sealed class OpenPackageForEditingHandler(
             // Clean up the temporary imported workspace entry before optional activation.
             await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                 workspaceRepository,
-                string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
-                string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                importedId,
                 tempDirectory: null);
             importedId = null;
 
@@ -162,8 +154,7 @@ public sealed class OpenPackageForEditingHandler(
         {
             await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
                 workspaceRepository,
-                string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase) ? importedId : null,
-                string.Equals(importedKind, "quiz", StringComparison.OrdinalIgnoreCase) ? importedId : null,
+                importedId,
                 importStageDir);
         }
     }

@@ -9,7 +9,4 @@ public sealed class WorkspacePackageStoreAdapter(IWorkspaceRepository workspaceR
 {
     public Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default) =>
         workspaceRepository.CreateSessionAsync(session, cancellationToken);
-
-    public Task CreateQuizAsync(Quiz quiz, CancellationToken cancellationToken = default) =>
-        workspaceRepository.CreateQuizAsync(quiz, cancellationToken);
 }

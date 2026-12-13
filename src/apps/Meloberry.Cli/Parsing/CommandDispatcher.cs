@@ -70,11 +70,8 @@ public sealed class CommandDispatcher(
                     return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Unknown option '--{named.Keys.First()}' for 'help'.", globals.Json);
                 if (positional.Count == 0)
                 {
-                    var cardNamed = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["format"] = ["card"]
-                    };
-                    return await InvokeCommandAsync(_commands["prime"], console, globals, positional, cardNamed, cancellationToken);
+                    WriteGlobalHelp(_commands.Values, console, globals.Json);
+                    return ExitCodes.Success;
                 }
 
                 if (!_commands.TryGetValue(positional[0], out var helpTarget))
@@ -82,7 +79,7 @@ public sealed class CommandDispatcher(
                     return CliResultExtensions.WriteValidationError(
                         console,
                         "Cli.UnknownCommand",
-                        $"Unknown command '{positional[0]}'. Run 'mby prime' for supported commands.",
+                        $"Unknown command '{positional[0]}'. Run 'mby help' for supported commands.",
                         globals.Json);
                 }
 
@@ -92,12 +89,10 @@ public sealed class CommandDispatcher(
 
             if (string.IsNullOrWhiteSpace(verb))
             {
-                var primeCmd = _commands["prime"];
-                if (TryValidateCommandOptions(primeCmd, named, console, globals.Json, out var primeOptExit))
-                    return primeOptExit;
-                if (!named.ContainsKey("format"))
-                    named["format"] = ["card"];
-                return await InvokeCommandAsync(primeCmd, console, globals, positional, named, cancellationToken);
+                if (named.Count > 0)
+                    return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Option '--{named.Keys.First()}' requires a command.", globals.Json);
+                WriteGlobalHelp(_commands.Values, console, globals.Json);
+                return ExitCodes.Success;
             }
 
             if (!_commands.TryGetValue(verb, out var cliCommand))
@@ -157,6 +152,38 @@ public sealed class CommandDispatcher(
 
         exitCode = ExitCodes.Success;
         return false;
+    }
+
+    private static void WriteGlobalHelp(IEnumerable<CliCommand> commands, IConsole console, bool json)
+    {
+        var list = commands.ToList();
+        if (json)
+        {
+            var payload = new
+            {
+                usage = "mby <command> [args] [options]",
+                commands = list.Select(c => new
+                {
+                    verb = c.Descriptor.Verb,
+                    usage = c.Descriptor.Usage,
+                    description = c.Descriptor.Description
+                }).ToList()
+            };
+            console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
+            return;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("mby <command> [args] [options]");
+        sb.AppendLine();
+        sb.AppendLine("Global flags: --json | --app-data <dir> | --quiet | --verbose | -h, --help | -v, --version");
+        sb.AppendLine();
+        sb.AppendLine($"Cmds ({list.Count}):");
+        foreach (var cmd in list)
+            sb.AppendLine($"  {cmd.Descriptor.Usage}");
+        sb.AppendLine();
+        sb.AppendLine("Run 'mby help <command>' or 'mby <command> --help' for command details.");
+        console.Out.WriteLine(sb.ToString().TrimEnd());
     }
 
     private static void WriteCommandHelp(CliCommand command, IConsole console, bool json)

@@ -17,12 +17,13 @@ public sealed record LayoutPropertySpec(
 
 public static class LayoutBoundsCatalog
 {
+    public const string GlobalTarget = "global";
     public static readonly IReadOnlyList<string> SupportedTargets = ["mcq", "flashcard", "article"];
     public static readonly IReadOnlyList<string> ArticleSpecTargets = ContentTopicCatalog.ArticleTopics;
     public static readonly IReadOnlyList<string> QuizSpecTargets = ContentTopicCatalog.QuizTopics;
     public static readonly IReadOnlyList<string> AllSpecTargets = ContentTopicCatalog.AllTopics;
-    public static readonly IReadOnlyList<string> AllValidTargets = [.. SupportedTargets, .. ArticleSpecTargets, .. QuizSpecTargets.Where(t => !SupportedTargets.Contains(t, StringComparer.OrdinalIgnoreCase))];
-    public static readonly IReadOnlyList<string> GlobalOnlyProperties = ["themeMode", "slideTransitionMs"];
+    public static readonly IReadOnlyList<string> ProfileTargets = [.. SupportedTargets, .. ArticleSpecTargets, .. QuizSpecTargets.Where(t => !SupportedTargets.Contains(t, StringComparer.OrdinalIgnoreCase))];
+    public static readonly IReadOnlyList<string> AllValidTargets = [GlobalTarget, .. ProfileTargets];
 
     private static readonly IReadOnlyList<string> ArticleAndSpecTargets = ["article", .. ArticleSpecTargets];
     private static readonly IReadOnlyList<string> GradedQuizTargets = [.. QuizSpecTargets.Where(t => !string.Equals(t, "flashcard", StringComparison.OrdinalIgnoreCase))];
@@ -34,15 +35,17 @@ public static class LayoutBoundsCatalog
 
     private static readonly IReadOnlyList<LayoutPropertySpec> AllSpecs =
     [
+        // Deck-global settings
+        new("themeMode", "WebApp color theme", LayoutPropertyType.Enum, null, null, ["berry", "light", "dark", "paper"], "berry", [GlobalTarget]),
+        new("slideTransitionMs", "Horizontal slide animation duration in milliseconds", LayoutPropertyType.Integer, 100, 1200, [], "380", [GlobalTarget]),
+
         // Existing core & per-spec layout properties
-        new("cardMaxWidthPx", "Maximum card container width in pixels", LayoutPropertyType.Integer, 480, 1400, [], "840", AllValidTargets),
-        new("cardPaddingPx", "Inner card padding in pixels", LayoutPropertyType.Integer, 12, 64, [], "32", AllValidTargets),
-        new("promptFontSizePx", "Prompt / heading font size in pixels", LayoutPropertyType.Integer, 14, 42, [], "22", AllValidTargets),
-        new("bodyFontSizePx", "Body / option font size in pixels", LayoutPropertyType.Integer, 12, 28, [], "16", AllValidTargets),
-        new("imageMaxHeightPx", "Maximum rendered image height in pixels", LayoutPropertyType.Integer, 120, 800, [], "360", AllValidTargets),
-        new("slideTransitionMs", "Horizontal slide animation duration in milliseconds", LayoutPropertyType.Integer, 100, 1200, [], "380", AllValidTargets),
-        new("contentAlign", "Horizontal text and content alignment", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "left", AllValidTargets),
-        new("themeMode", "WebApp color theme", LayoutPropertyType.Enum, null, null, ["berry", "light", "dark", "paper"], "berry", AllValidTargets),
+        new("cardMaxWidthPx", "Maximum card container width in pixels", LayoutPropertyType.Integer, 480, 1400, [], "840", ProfileTargets),
+        new("cardPaddingPx", "Inner card padding in pixels", LayoutPropertyType.Integer, 12, 64, [], "32", ProfileTargets),
+        new("promptFontSizePx", "Prompt / heading font size in pixels", LayoutPropertyType.Integer, 14, 42, [], "22", ProfileTargets),
+        new("bodyFontSizePx", "Body / option font size in pixels", LayoutPropertyType.Integer, 12, 28, [], "16", ProfileTargets),
+        new("imageMaxHeightPx", "Maximum rendered image height in pixels", LayoutPropertyType.Integer, 120, 800, [], "360", ProfileTargets),
+        new("contentAlign", "Horizontal text and content alignment", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "left", ProfileTargets),
         new("optionColumns", "Number of columns for MCQ options", LayoutPropertyType.Integer, 1, 2, [], "1", ["mcq", "assertion-reason"]),
         new("optionGapPx", "Vertical/grid gap between MCQ options in pixels", LayoutPropertyType.Integer, 6, 32, [], "12", ["mcq", "assertion-reason"]),
         new("defaultTextPosition", "Default flashcard text vs image stacking", LayoutPropertyType.Enum, null, null, ["belowImage", "aboveImage"], "belowImage", ["flashcard"]),
@@ -58,37 +61,37 @@ public static class LayoutBoundsCatalog
         new("caseStemMaxHeightPx", "Maximum scrollable height of case vignette stem in pixels", LayoutPropertyType.Integer, 160, 640, [], "320", ["case"]),
 
         // Shared Card Frame
-        new("cardBorderRadiusPx", "Card outer corner radius in pixels", LayoutPropertyType.Integer, 0, 32, [], "18", AllValidTargets),
-        new("cardBorderWidthPx", "Card border thickness in pixels", LayoutPropertyType.Integer, 0, 4, [], "1", AllValidTargets),
-        new("cardBgColor", "Card surface background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
-        new("cardBorderColor", "Card border color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
-        new("cardShadow", "Card elevation shadow preset", LayoutPropertyType.Enum, null, null, ["none", "subtle", "elevated"], "none", AllValidTargets),
+        new("cardBorderRadiusPx", "Card outer corner radius in pixels", LayoutPropertyType.Integer, 0, 32, [], "18", ProfileTargets),
+        new("cardBorderWidthPx", "Card border thickness in pixels", LayoutPropertyType.Integer, 0, 4, [], "1", ProfileTargets),
+        new("cardBgColor", "Card surface background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
+        new("cardBorderColor", "Card border color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
+        new("cardShadow", "Card elevation shadow preset", LayoutPropertyType.Enum, null, null, ["none", "subtle", "elevated"], "none", ProfileTargets),
 
         // Shared Type Tab
-        new("showTypeTab", "Show or hide the top card type tab", LayoutPropertyType.Boolean, null, null, [], "true", AllValidTargets),
-        new("typeTabFontSizePx", "Type tab label font size in pixels", LayoutPropertyType.Integer, 9, 16, [], "11", AllValidTargets),
-        new("typeTabTextColor", "Type tab text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
-        new("typeTabBgColor", "Type tab background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
+        new("showTypeTab", "Show or hide the top card type tab", LayoutPropertyType.Boolean, null, null, [], "true", ProfileTargets),
+        new("typeTabFontSizePx", "Type tab label font size in pixels", LayoutPropertyType.Integer, 9, 16, [], "11", ProfileTargets),
+        new("typeTabTextColor", "Type tab text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
+        new("typeTabBgColor", "Type tab background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
 
         // Shared Heading / Prompt Typography
-        new("promptFontFamily", "Heading and prompt font family preset", LayoutPropertyType.Enum, null, null, FontFamilies, "system", AllValidTargets),
-        new("promptFontWeight", "Heading and prompt font weight", LayoutPropertyType.Enum, null, null, ["500", "600", "700", "800"], "700", AllValidTargets),
-        new("promptLineHeight", "Heading and prompt line height", LayoutPropertyType.Enum, null, null, ["1.2", "1.35", "1.45", "1.6", "1.8"], "1.45", AllValidTargets),
-        new("promptTextColor", "Heading and prompt text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
+        new("promptFontFamily", "Heading and prompt font family preset", LayoutPropertyType.Enum, null, null, FontFamilies, "system", ProfileTargets),
+        new("promptFontWeight", "Heading and prompt font weight", LayoutPropertyType.Enum, null, null, ["500", "600", "700", "800"], "700", ProfileTargets),
+        new("promptLineHeight", "Heading and prompt line height", LayoutPropertyType.Enum, null, null, ["1.2", "1.35", "1.45", "1.6", "1.8"], "1.45", ProfileTargets),
+        new("promptTextColor", "Heading and prompt text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
 
         // Shared Body Typography
-        new("bodyFontFamily", "Body text font family preset", LayoutPropertyType.Enum, null, null, FontFamilies, "system", AllValidTargets),
-        new("bodyLineHeight", "Body text line height", LayoutPropertyType.Enum, null, null, ["1.35", "1.5", "1.55", "1.65", "1.8"], "1.55", AllValidTargets),
-        new("bodyTextColor", "Body text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
+        new("bodyFontFamily", "Body text font family preset", LayoutPropertyType.Enum, null, null, FontFamilies, "system", ProfileTargets),
+        new("bodyLineHeight", "Body text line height", LayoutPropertyType.Enum, null, null, ["1.35", "1.5", "1.55", "1.65", "1.8"], "1.55", ProfileTargets),
+        new("bodyTextColor", "Body text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
 
         // Shared Media & Figure
-        new("mediaAlign", "Horizontal alignment of media figures and captions", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "center", AllValidTargets),
-        new("imageBorderRadiusPx", "Rendered image corner radius in pixels", LayoutPropertyType.Integer, 0, 24, [], "12", AllValidTargets),
-        new("figurePaddingPx", "Inner padding of figure containers in pixels", LayoutPropertyType.Integer, 0, 24, [], "10", AllValidTargets),
-        new("figureBorderRadiusPx", "Figure container corner radius in pixels", LayoutPropertyType.Integer, 0, 24, [], "14", AllValidTargets),
-        new("figureBgColor", "Figure container background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
-        new("figcaptionFontSizePx", "Figure caption font size in pixels", LayoutPropertyType.Integer, 11, 18, [], "14", AllValidTargets),
-        new("figcaptionColor", "Figure caption text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", AllValidTargets),
+        new("mediaAlign", "Horizontal alignment of media figures and captions", LayoutPropertyType.Enum, null, null, ["left", "center", "right"], "center", ProfileTargets),
+        new("imageBorderRadiusPx", "Rendered image corner radius in pixels", LayoutPropertyType.Integer, 0, 24, [], "12", ProfileTargets),
+        new("figurePaddingPx", "Inner padding of figure containers in pixels", LayoutPropertyType.Integer, 0, 24, [], "10", ProfileTargets),
+        new("figureBorderRadiusPx", "Figure container corner radius in pixels", LayoutPropertyType.Integer, 0, 24, [], "14", ProfileTargets),
+        new("figureBgColor", "Figure container background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
+        new("figcaptionFontSizePx", "Figure caption font size in pixels", LayoutPropertyType.Integer, 11, 18, [], "14", ProfileTargets),
+        new("figcaptionColor", "Figure caption text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ProfileTargets),
 
         // Shared Graded Action Bar & Explanation
         new("actionBtnRadiusPx", "Action button corner radius in pixels", LayoutPropertyType.Integer, 4, 24, [], "10", GradedQuizTargets),
@@ -268,22 +271,14 @@ public static class LayoutBoundsCatalog
         return "mcq";
     }
 
+    public static bool IsGlobalTarget(string targetType) =>
+        string.Equals(targetType.Trim(), GlobalTarget, StringComparison.OrdinalIgnoreCase);
+
     public static bool IsValidTargetType(string targetType) =>
         AllValidTargets.Contains(targetType.Trim(), StringComparer.OrdinalIgnoreCase);
 
-    public static bool IsGlobalOnlyProperty(string propertyName) =>
-        GlobalOnlyProperties.Contains(propertyName.Trim(), StringComparer.OrdinalIgnoreCase);
-
-    public static Dictionary<string, string> StripGlobalOnlyProperties(IReadOnlyDictionary<string, string> values)
-    {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, val) in values)
-        {
-            if (!IsGlobalOnlyProperty(key))
-                result[key] = val;
-        }
-        return result;
-    }
+    public static bool IsGlobalProperty(string propertyName) =>
+        FindSpec(GlobalTarget, propertyName) is not null;
 
     public static bool IsValidPropertyForTarget(string targetType, string propertyName) =>
         FindSpec(targetType.Trim().ToLowerInvariant(), propertyName) is not null;
@@ -291,22 +286,17 @@ public static class LayoutBoundsCatalog
     public static IReadOnlyList<LayoutPropertySpec> GetSpecsForTarget(string targetType) =>
         AllSpecs.Where(s => s.ApplicableTargets.Contains(targetType.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
 
-    public static string ResolveDeckGlobalValue(
+    public static string GetDeckGlobalValue(
         IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string propertyName,
-        string fallbackValue)
+        string propertyName)
     {
-        string? firstPresent = null;
-        foreach (var target in new[] { "mcq", "article", "flashcard" })
+        if (layouts.TryGetValue(GlobalTarget, out var globalProfile))
         {
-            if (!layouts.TryGetValue(target, out var profile)) continue;
-            var value = profile.GetValue(propertyName);
-            if (string.IsNullOrWhiteSpace(value)) continue;
-            firstPresent ??= value;
-            if (!string.Equals(value, fallbackValue, StringComparison.OrdinalIgnoreCase))
+            var value = globalProfile.GetValue(propertyName);
+            if (!string.IsNullOrWhiteSpace(value))
                 return value;
         }
-        return firstPresent ?? fallbackValue;
+        return FindSpec(GlobalTarget, propertyName)?.DefaultValue ?? string.Empty;
     }
 
     public static Result<(string CanonicalName, string Value)> ValidateAndResolve(string targetType, string propertyName, string rawValue)
@@ -368,31 +358,28 @@ public static class LayoutBoundsCatalog
 
     public static Result<(string CanonicalName, string Value)> ValidateAndResolveForEntityOverride(string targetType, string propertyName, string rawValue)
     {
-        if (IsGlobalOnlyProperty(propertyName))
-        {
-            var canonical = GlobalOnlyProperties.First(p => string.Equals(p, propertyName.Trim(), StringComparison.OrdinalIgnoreCase));
-            return LayoutErrors.EntityGlobalPropertyNotAllowed(canonical);
-        }
+        if (FindSpec(GlobalTarget, propertyName) is { } globalSpec)
+            return LayoutErrors.EntityGlobalPropertyNotAllowed(globalSpec.Name);
         return ValidateAndResolve(targetType, propertyName, rawValue);
     }
 
     public static Result<(string CanonicalName, string Value)> ValidateAndResolveForEntityOverride(IReadOnlyList<string> targetTypes, string propertyName, string rawValue)
     {
-        if (IsGlobalOnlyProperty(propertyName))
-        {
-            var canonical = GlobalOnlyProperties.First(p => string.Equals(p, propertyName.Trim(), StringComparison.OrdinalIgnoreCase));
-            return LayoutErrors.EntityGlobalPropertyNotAllowed(canonical);
-        }
+        if (FindSpec(GlobalTarget, propertyName) is { } globalSpec)
+            return LayoutErrors.EntityGlobalPropertyNotAllowed(globalSpec.Name);
         return ValidateAndResolve(targetTypes, propertyName, rawValue);
     }
 
     public static string GetCanonicalPropertyName(string targetType, string propertyName) =>
         FindSpec(targetType.Trim().ToLowerInvariant(), propertyName)?.Name ?? propertyName;
 
-    private static LayoutPropertySpec? FindSpec(string normalizedTarget, string propertyName) =>
-        AllSpecs.FirstOrDefault(s =>
+    public static LayoutPropertySpec? FindSpec(string targetType, string propertyName)
+    {
+        var normalizedTarget = targetType.Trim().ToLowerInvariant();
+        return AllSpecs.FirstOrDefault(s =>
             string.Equals(s.Name, propertyName.Trim(), StringComparison.OrdinalIgnoreCase) &&
             s.ApplicableTargets.Contains(normalizedTarget, StringComparer.OrdinalIgnoreCase));
+    }
 
     private sealed class CatalogEntityLayoutOverrideValidator : IEntityLayoutOverrideValidator
     {

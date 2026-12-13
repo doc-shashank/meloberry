@@ -67,39 +67,6 @@ public sealed class SqliteWorkspaceRepository(
         if (lookup is not null) await RemoveWorkspaceFilesAndIndexAsync(sessionId, lookup.StorageDirectory, cancellationToken);
     }
 
-    public async Task CreateQuizAsync(Quiz quiz, CancellationToken cancellationToken = default) =>
-        await SaveQuizAsync(quiz, cancellationToken);
-
-    public async Task SaveQuizAsync(Quiz quiz, CancellationToken cancellationToken = default)
-    {
-        var ownedIds = new List<string> { quiz.Id };
-        await SaveWorkspaceCoreAsync(quiz.WorkingDirectory, quiz.Id, "quiz", quiz.Type.ToString().ToLowerInvariant(), null,
-            string.IsNullOrWhiteSpace(quiz.Name) ? null : quiz.Name,
-            string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description,
-            quiz.Questions.Count,
-            ownedIds,
-            async (conn, tx) =>
-            {
-                await using var qCmd = PrepareInsertQuestionCommand(conn, tx);
-
-                foreach (var q in quiz.Questions)
-                {
-                    ownedIds.Add(q.Id);
-                    await ExecuteInsertQuestionAsync(qCmd, q, cancellationToken);
-                }
-            }, cancellationToken);
-    }
-
-    public async Task DeleteQuizAsync(string quizId, CancellationToken cancellationToken = default)
-    {
-        var lookup = await FindQuizContainerAsync(quizId, cancellationToken);
-        if (lookup is not null && lookup.Session is null)
-            await RemoveWorkspaceFilesAndIndexAsync(quizId, lookup.StorageDirectory, cancellationToken);
-    }
-
-    private Task SaveOwnerAsync(QuizOwnerContext owner, CancellationToken cancellationToken = default) =>
-        owner.Session is not null ? SaveSessionAsync(owner.Session, cancellationToken) : SaveQuizAsync(owner.Quiz, cancellationToken);
-
     public async Task UpdateSessionMetadataAsync(StudySession session, CancellationToken cancellationToken = default)
     {
         var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
@@ -121,31 +88,6 @@ public sealed class SqliteWorkspaceRepository(
             await tx.CommitAsync(cancellationToken);
         }
         await RefreshRegistryTimestampAsync(session.Id, dbPath, cancellationToken);
-    }
-
-    public async Task UpdateQuizMetadataAsync(Quiz quiz, CancellationToken cancellationToken = default)
-    {
-        var dbPath = Path.Combine(quiz.WorkingDirectory, $"{quiz.Id}.db");
-        if (!File.Exists(dbPath))
-        {
-            await SaveQuizAsync(quiz, cancellationToken);
-            return;
-        }
-
-        transactionManager.NotifyWorkspaceMutating(quiz.WorkingDirectory);
-        var name = string.IsNullOrWhiteSpace(quiz.Name) ? null : quiz.Name;
-        var desc = string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description;
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
-        {
-            await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
-            await ExecAsync(conn, tx,
-                "UPDATE WorkspaceMeta SET Name = $n, Description = $d WHERE Id = $id;",
-                cancellationToken,
-                ("$id", quiz.Id), ("$n", name), ("$d", desc));
-            await tx.CommitAsync(cancellationToken);
-        }
-        await RefreshRegistryTimestampAsync(quiz.Id, dbPath, cancellationToken);
     }
 
     public async Task UpdateComponentAsync(StudySession session, SessionComponent component, CancellationToken cancellationToken = default)
@@ -210,17 +152,17 @@ public sealed class SqliteWorkspaceRepository(
         await RefreshRegistryTimestampAsync(session.Id, dbPath, cancellationToken);
     }
 
-    public async Task UpdateQuestionAsync(QuizOwnerContext owner, Question question, CancellationToken cancellationToken = default)
+    public async Task UpdateQuestionAsync(StudySession session, Question question, CancellationToken cancellationToken = default)
     {
-        var wsId = owner.Session?.Id ?? owner.Quiz.Id;
-        var dbPath = Path.Combine(owner.StorageDirectory, $"{wsId}.db");
+        var wsId = session.Id;
+        var dbPath = Path.Combine(session.WorkingDirectory, $"{wsId}.db");
         if (!File.Exists(dbPath))
         {
-            await SaveOwnerAsync(owner, cancellationToken);
+            await SaveSessionAsync(session, cancellationToken);
             return;
         }
 
-        transactionManager.NotifyWorkspaceMutating(owner.StorageDirectory);
+        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
         await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
         {
             await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
@@ -246,71 +188,10 @@ public sealed class SqliteWorkspaceRepository(
 
     public async Task<SessionLookupContext?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        var entry = await ResolveEntryAsync(sessionId, byEntity: false, cancellationToken);
+        var entry = await ResolveEntryAsync(sessionId, cancellationToken);
         if (entry is null || !string.Equals(entry.Kind, "session", StringComparison.OrdinalIgnoreCase)) return null;
         var session = await LoadSessionFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
         return session is null ? null : new SessionLookupContext(session, entry.StorageDirectory);
-    }
-
-    public async Task<ComponentLookupContext?> FindComponentAsync(string componentId, CancellationToken cancellationToken = default)
-    {
-        var entry = await ResolveEntryAsync(componentId, byEntity: true, cancellationToken);
-        if (entry is null || !string.Equals(entry.Kind, "session", StringComparison.OrdinalIgnoreCase)) return null;
-        var session = await LoadSessionFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
-        var comp = session?.FindComponent(componentId);
-        return session is null || comp is null ? null : new ComponentLookupContext(session, comp, entry.StorageDirectory);
-    }
-
-    public async Task<ArticleBlockLookupContext?> FindArticleBlockAsync(string artCompId, CancellationToken cancellationToken = default)
-    {
-        var entry = await ResolveEntryAsync(artCompId, byEntity: true, cancellationToken);
-        if (entry is null || !string.Equals(entry.Kind, "session", StringComparison.OrdinalIgnoreCase)) return null;
-        var session = await LoadSessionFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
-        if (session is null) return null;
-
-        foreach (var comp in session.Components.Where(c => c.Kind == ComponentKind.Article))
-        {
-            var block = comp.FindBlock(artCompId);
-            if (block is not null) return new ArticleBlockLookupContext(session, comp, block, entry.StorageDirectory);
-        }
-        return null;
-    }
-
-    public async Task<QuizOwnerContext?> FindQuizContainerAsync(string quizOrComponentId, CancellationToken cancellationToken = default)
-    {
-        if (quizOrComponentId.StartsWith("Component_", StringComparison.Ordinal))
-        {
-            var c = await FindComponentAsync(quizOrComponentId, cancellationToken);
-            return c is not null && c.Component.Kind == ComponentKind.Quiz && c.Component.Quiz is not null
-                ? new QuizOwnerContext(c.Session, c.Component, c.Component.Quiz, c.StorageDirectory) : null;
-        }
-
-        var entry = await ResolveEntryAsync(quizOrComponentId, byEntity: false, cancellationToken);
-        if (entry is null || !string.Equals(entry.Kind, "quiz", StringComparison.OrdinalIgnoreCase)) return null;
-        var quiz = await LoadStandaloneQuizFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
-        return quiz is null ? null : new QuizOwnerContext(null, null, quiz, entry.StorageDirectory);
-    }
-
-    public async Task<QuestionOwnerContext?> FindQuestionOwnerAsync(string questionId, CancellationToken cancellationToken = default)
-    {
-        var entry = await ResolveEntryAsync(questionId, byEntity: true, cancellationToken);
-        if (entry is null) return null;
-
-        if (string.Equals(entry.Kind, "session", StringComparison.OrdinalIgnoreCase))
-        {
-            var session = await LoadSessionFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
-            if (session is null) return null;
-            foreach (var comp in session.Components.Where(c => c.Kind == ComponentKind.Quiz && c.Quiz is not null))
-            {
-                var q = comp.Quiz!.FindQuestion(questionId);
-                if (q is not null) return new QuestionOwnerContext(session, comp, comp.Quiz, q, entry.StorageDirectory);
-            }
-            return null;
-        }
-
-        var quiz = await LoadStandaloneQuizFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
-        var foundQ = quiz?.FindQuestion(questionId);
-        return quiz is not null && foundQ is not null ? new QuestionOwnerContext(null, null, quiz, foundQ, entry.StorageDirectory) : null;
     }
 
     public async Task<IReadOnlyList<WorkspaceListItem>> ListWorkspacesAsync(string? directoryFilter = null, bool includeAll = false, CancellationToken cancellationToken = default)
@@ -414,24 +295,22 @@ public sealed class SqliteWorkspaceRepository(
         await RegisterWorkspaceAsync(id, kind, subType, dbPath, storageDir, itemCount, ownedIds, ct);
     }
 
-    private async Task<RegistryEntry?> ResolveEntryAsync(string id, bool byEntity, CancellationToken ct)
+    private async Task<RegistryEntry?> ResolveEntryAsync(string id, CancellationToken ct)
     {
         await appRegistry.EnsureInitializedAsync(ct);
-        var found = await QueryRegistryAsync(id, byEntity, ct);
+        var found = await QueryRegistryAsync(id, ct);
         if (found is not null && File.Exists(found.DbPath)) return found;
 
         await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), includeDirectChildren: false, ct);
-        found = await QueryRegistryAsync(id, byEntity, ct);
+        found = await QueryRegistryAsync(id, ct);
         return found is not null && File.Exists(found.DbPath) ? found : null;
     }
 
-    private async Task<RegistryEntry?> QueryRegistryAsync(string id, bool byEntity, CancellationToken ct)
+    private async Task<RegistryEntry?> QueryRegistryAsync(string id, CancellationToken ct)
     {
         await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = byEntity
-            ? "SELECT w.WorkspaceId, w.Kind, w.SubType, w.DbPath, w.StorageDirectory, w.ItemCount, w.DbLastWriteUtc FROM EntityIndex e INNER JOIN WorkspaceRegistry w ON w.WorkspaceId = e.WorkspaceId WHERE e.EntityId = $id;"
-            : "SELECT WorkspaceId, Kind, SubType, DbPath, StorageDirectory, ItemCount, DbLastWriteUtc FROM WorkspaceRegistry WHERE WorkspaceId = $id;";
+        cmd.CommandText = "SELECT WorkspaceId, Kind, SubType, DbPath, StorageDirectory, ItemCount, DbLastWriteUtc FROM WorkspaceRegistry WHERE WorkspaceId = $id;";
         cmd.Parameters.AddWithValue("$id", id);
 
         await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -478,7 +357,7 @@ public sealed class SqliteWorkspaceRepository(
             foreach (var subDir in Directory.EnumerateDirectories(scanDir))
             {
                 var dirName = Path.GetFileName(subDir);
-                if (!dirName.StartsWith("Session_", StringComparison.Ordinal) && !dirName.StartsWith("Set_", StringComparison.Ordinal))
+                if (!dirName.StartsWith("Session_", StringComparison.Ordinal))
                     continue;
                 var candidateDb = Path.Combine(subDir, $"{dirName}.db");
                 if (!File.Exists(candidateDb)) continue;
@@ -601,33 +480,6 @@ public sealed class SqliteWorkspaceRepository(
         ChainTransactionManager.ClearPoolForDatabase(Path.Combine(storageDirectory, $"{workspaceId}.db"));
         ChainTransactionManager.ClearPoolsInDirectory(storageDirectory);
         if (Directory.Exists(storageDirectory)) Directory.Delete(storageDirectory, recursive: true);
-    }
-
-    public async Task<IReadOnlyList<string>> FindEntityWorkspaceIdsAsync(string entityId, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(entityId)) return [];
-        await appRegistry.EnsureInitializedAsync(cancellationToken);
-        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), includeDirectChildren: false, cancellationToken);
-        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(cancellationToken);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT DISTINCT e.WorkspaceId, w.DbPath
-            FROM EntityIndex e
-            INNER JOIN WorkspaceRegistry w ON w.WorkspaceId = e.WorkspaceId
-            WHERE e.EntityId = $eid
-            ORDER BY e.WorkspaceId;
-            """;
-        cmd.Parameters.AddWithValue("$eid", entityId);
-        var results = new List<string>();
-        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var wsId = reader.GetString(0);
-            var dbPath = reader.GetString(1);
-            if (!string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath))
-                results.Add(wsId);
-        }
-        return results;
     }
 
     private static async Task<SqliteConnection> OpenConfiguredWorkspaceConnectionAsync(string dbPath, CancellationToken ct)
@@ -823,28 +675,6 @@ public sealed class SqliteWorkspaceRepository(
             }
         }
         return StudySession.Rehydrate(sessionId, storageDirectory, activeId, components, name, desc);
-    }
-
-    private static async Task<Quiz?> LoadStandaloneQuizFromDbAsync(string dbPath, string storageDirectory, CancellationToken ct)
-    {
-        if (!File.Exists(dbPath)) return null;
-        await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
-
-        string quizId; QuizType quizType; string? name, desc;
-        await using (var metaCmd = conn.CreateCommand())
-        {
-            metaCmd.CommandText = "SELECT Id, SubType, Name, Description FROM WorkspaceMeta LIMIT 1;";
-            await using var r = await metaCmd.ExecuteReaderAsync(ct);
-            if (!await r.ReadAsync(ct)) return null;
-            quizId = r.GetString(0);
-            var rawSubType = r.GetString(1);
-            if (!Quiz.TryParseQuizType(rawSubType, out quizType))
-                throw new InvalidDataException($"Unsupported persisted standalone quiz SubType '{rawSubType}' on workspace '{quizId}'.");
-            name = r.IsDBNull(2) ? null : r.GetString(2);
-            desc = r.IsDBNull(3) ? null : r.GetString(3);
-        }
-        var questionsByContainer = await LoadQuestionsAsync(conn, ct);
-        return Quiz.Rehydrate(quizId, quizType, storageDirectory, questionsByContainer.TryGetValue(quizId, out var list) ? list : [], name, desc);
     }
 
     private static async Task<Dictionary<string, List<ArticleBlock>>> LoadArticleBlocksAsync(SqliteConnection conn, CancellationToken ct)

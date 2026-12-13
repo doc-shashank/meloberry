@@ -1,15 +1,19 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, getEffectiveDownloadDirectory } from "../state.js";
 import { hydrateIcons } from "../icons.js";
-import { formatBytes, copyToClipboard } from "../utils.js";
+import { formatBytes, copyToClipboard, normalizePath } from "../utils.js";
+
+const MELOMG_ENGINE_LABELS = {
+  "onnxruntime-directml": "DirectML",
+  "onnxruntime-cpu": "CPU",
+  "managed-fallback": "Fallback",
+  "melomg-cli-missing": "MELOMG Missing"
+};
 
 function formatEngineLabel(status, available) {
   if (!available) return "MELOMG Missing";
-  const raw = String(status?.activeInferenceEngine || "").toLowerCase();
-  if (raw.includes("directml") || raw.includes("dml")) return "DirectML";
-  if (raw.includes("cpu")) return "CPU";
-  if (raw.includes("fallback") || raw.includes("managed")) return "Fallback";
-  return status?.activeInferenceEngine || "Ready";
+  const key = String(status?.activeInferenceEngine || "").trim().toLowerCase();
+  return MELOMG_ENGINE_LABELS[key] || status?.activeInferenceEngine || "Ready";
 }
 
 function computeRelativeAssetPath(filePath, workspaceDir, knownRelPath) {
@@ -39,8 +43,6 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
   let confidence = 0.35;
   let ingestSummary = null;
   let selectedFigureIds = new Set();
-
-  const normPath = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").toLowerCase();
 
   const getFigureKey = (fig, idx) =>
     fig?.figureId || `${fig?.figureNumber || "fig"}#${idx}`;
@@ -116,7 +118,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
         filter: "PDF Documents (*.pdf)|*.pdf"
       });
       if (res?.path) {
-        if (normPath(res.path) !== normPath(pdfPath)) {
+        if (normalizePath(res.path) !== normalizePath(pdfPath)) {
           clearIngestState();
         }
         pdfPath = res.path;
@@ -215,7 +217,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     const confidenceOverride = parseFloat(containerEl.querySelector("#ext-conf")?.value);
     if (Number.isFinite(confidenceOverride)) confidence = confidenceOverride;
 
-    const alreadyLoadedSamePdf = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+    const alreadyLoadedSamePdf = Boolean(ingestSummary && normalizePath(pdfPath) === normalizePath(scannedPdfPath));
     const confChanged = alreadyLoadedSamePdf && scannedConfidence !== null && Math.abs(confidence - scannedConfidence) > 0.001;
     if (alreadyLoadedSamePdf && !confChanged && !forceRefresh) return;
 
@@ -316,7 +318,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     if (!focusedItem) return "";
     const filePath = focusedItem.imagePath || "";
     const imgUrl = previewUrls[filePath];
-    const figBoxes = maskBoxesByFigureId[focusedItem.figureId] || (Array.isArray(focusedItem.masks) ? focusedItem.masks : []);
+    const figBoxes = maskBoxesByFigureId[focusedItem.figureId] || [];
     const maskCount = maskCounts[focusedItem.figureId] ?? figBoxes.length;
     const addedRel = addedRelativePaths[filePath];
     const canAddToWorkspace = Boolean(appState.activeWorkspaceDir && filePath);
@@ -718,7 +720,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     const filteredFigures = getFilteredFigures();
     const showProgress = busy || Boolean(progressText);
     const isFocused = Boolean(getFocusedItem());
-    const alreadyScannedSame = Boolean(ingestSummary && normPath(pdfPath) === normPath(scannedPdfPath));
+    const alreadyScannedSame = Boolean(ingestSummary && normalizePath(pdfPath) === normalizePath(scannedPdfPath));
     const confChanged = alreadyScannedSame && scannedConfidence !== null && Math.abs(confidence - scannedConfidence) > 0.001;
 
     containerEl.innerHTML = `
@@ -785,7 +787,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
                   const full = item.fullPath || "";
                   const rel = item.relativePath || item.fileName || full;
                   const size = formatBytes(item.sizeBytes);
-                  const isSelected = Boolean(pdfPath) && normPath(full) === normPath(pdfPath);
+                  const isSelected = Boolean(pdfPath) && normalizePath(full) === normalizePath(pdfPath);
                   return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(rel)}${size ? ` (${esc(size)})` : ""}</option>`;
                 }).join("")}
               </select>
@@ -933,7 +935,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
 
     containerEl.querySelector("#ext-pdf-path")?.addEventListener("input", (e) => {
       pdfPath = e.target.value.trim();
-      if (ingestSummary && normPath(pdfPath) !== normPath(scannedPdfPath)) {
+      if (ingestSummary && normalizePath(pdfPath) !== normalizePath(scannedPdfPath)) {
         clearIngestState();
         selectFiguresOpen = false;
         const detailsEl = containerEl.querySelector("#ext-select-figures-details");
@@ -956,7 +958,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     containerEl.querySelector("#ext-pdf-dropdown")?.addEventListener("change", (e) => {
       const next = e.target.value;
       if (!next) return;
-      if (normPath(next) !== normPath(pdfPath)) {
+      if (normalizePath(next) !== normalizePath(pdfPath)) {
         clearIngestState();
       }
       pdfPath = next;

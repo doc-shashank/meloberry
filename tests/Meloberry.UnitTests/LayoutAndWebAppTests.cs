@@ -42,29 +42,30 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(failSave.IsSuccess && !failSave.Value.Saved);
         Assert.Equal("1", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("mcq"))).Value.Properties.First(p => p.Property == "optionColumns").CurrentValue);
 
-        // Valid batch saves atomically and syncs globals across all profiles
+        // Valid batch saves atomically across global + component profiles
         var okSave = await saveHandler.HandleAsync(new SaveLayoutProfilesCommand(new Dictionary<string, IReadOnlyDictionary<string, string>>
         {
-            ["mcq"] = new Dictionary<string, string> { ["optionColumns"] = "2", ["themeMode"] = "dark", ["slideTransitionMs"] = "375" },
+            ["global"] = new Dictionary<string, string> { ["themeMode"] = "dark", ["slideTransitionMs"] = "375" },
+            ["mcq"] = new Dictionary<string, string> { ["optionColumns"] = "2" },
             ["article"] = new Dictionary<string, string> { ["blockSpacingPx"] = "28" }
         }));
         Assert.True(okSave.IsSuccess && okSave.Value.Saved);
         var allProps = (await getBounds.HandleAsync(new GetLayoutBoundsQuery(null))).Value.Properties;
         Assert.Equal("2", allProps.First(p => p.TargetType == "mcq" && p.Property == "optionColumns").CurrentValue);
         Assert.Equal("28", allProps.First(p => p.TargetType == "article" && p.Property == "blockSpacingPx").CurrentValue);
-        Assert.All(allProps.Where(p => p.Property == "themeMode"), p => Assert.Equal("dark", p.CurrentValue));
-        Assert.All(allProps.Where(p => p.Property == "slideTransitionMs"), p => Assert.Equal("375", p.CurrentValue));
+        Assert.Equal("dark", allProps.First(p => p.TargetType == "global" && p.Property == "themeMode").CurrentValue);
+        Assert.Equal("375", allProps.First(p => p.TargetType == "global" && p.Property == "slideTransitionMs").CurrentValue);
 
-        // Reset guards + scoped reset preserving globals + full reset
+        // Reset guards + scoped reset preserving globals + full global reset
         Assert.Equal("Layout.EmptyResetKeys", (await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", []))).Error!.Code);
         Assert.Equal("Layout.UnknownProperty", (await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", ["notAProperty"]))).Error!.Code);
         Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", ["optionColumns"]))).IsSuccess);
         var afterScoped = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("mcq"))).Value.Properties;
         Assert.Equal("1", afterScoped.First(p => p.Property == "optionColumns").CurrentValue);
-        Assert.Equal("dark", afterScoped.First(p => p.Property == "themeMode").CurrentValue);
+        Assert.Equal("dark", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("global"))).Value.Properties.First(p => p.Property == "themeMode").CurrentValue);
 
-        Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand("mcq", null))).IsSuccess);
-        Assert.Equal("berry", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("article"))).Value.Properties.First(p => p.Property == "themeMode").CurrentValue);
+        Assert.True((await resetHandler.HandleAsync(new ResetLayoutProfileCommand("global", null))).IsSuccess);
+        Assert.Equal("berry", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("global"))).Value.Properties.First(p => p.Property == "themeMode").CurrentValue);
 
         // LayoutBoundsCatalog checks
         Assert.Equal("Layout.GlobalPropertyOnEntity", LayoutBoundsCatalog.ValidateAndResolveForEntityOverride("mcq", "themeMode", "dark").Error!.Code);
@@ -165,12 +166,14 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("primaryCorrectionHtml", js);
 
         // 3. Corrupted in-DB FillBlank payload does not crash WebAppGenerator
-        var corruptStorage = _fx.SubDir("work", "Set_20261124_120000_993");
+        var corruptStorage = _fx.SubDir("work", "Session_20261124_120000_993");
         Directory.CreateDirectory(Path.Combine(corruptStorage, "assets"));
-        var corruptQuiz = Quiz.Rehydrate("Set_20261124_120000_993", QuizType.Mixed, corruptStorage,
-            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Set_20261124_120000_993", 1, QuestionType.FillBlank, """{"text":"Enzyme is {{PFK-1}}."}""")], "Corrupt");
-        await repo.CreateQuizAsync(corruptQuiz);
-        Assert.True((await webGen.GenerateForQuizAsync(corruptQuiz, corruptStorage, new Dictionary<string, LayoutProfile>(), Path.Combine(_fx.TempRoot, "corrupt_web"))).IsSuccess);
+        var corruptQuiz = Quiz.Rehydrate("Component_20261124_120000_993", QuizType.Mixed, corruptStorage,
+            [PayloadQuestion.Rehydrate("Q_20261124_120000_993", "Component_20261124_120000_993", 1, QuestionType.FillBlank, """{"text":"Enzyme is {{PFK-1}}."}""")], "Corrupt");
+        var corruptComp = SessionComponent.Rehydrate("Component_20261124_120000_993", "Session_20261124_120000_993", 1, ComponentKind.Quiz, corruptQuiz, [], title: "Corrupt");
+        var corruptSession = StudySession.Rehydrate("Session_20261124_120000_993", corruptStorage, corruptComp.Id, [corruptComp], "Corrupt");
+        await repo.CreateSessionAsync(corruptSession);
+        Assert.True((await webGen.GenerateForSessionAsync(corruptSession, corruptStorage, new Dictionary<string, LayoutProfile>(), Path.Combine(_fx.TempRoot, "corrupt_web"))).IsSuccess);
 
         // 4. SessionAnalysisReport & AnalyzeWebAppHandler multi-run aggregation + Graded labels
         var sampleReport = new SessionAnalysisReport(
@@ -446,7 +449,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var setLayout = scope.ServiceProvider.GetRequiredService<SetLayoutPropertyHandler>();
 
         // 1. Text-only article session (berry theme)
-        Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("article", "themeMode", "berry"))).IsSuccess);
+        Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("global", "themeMode", "berry"))).IsSuccess);
         var textApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
             "---\ntitle: Plain Notes\n---\n\nJust plain prose without math, images, or links.\n", _fx.WorkDir))).Value;
         var textWeb = Path.Combine(_fx.TempRoot, "web_text_only");
@@ -569,7 +572,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "questions", "mcq.js")));
         Assert.False(Directory.Exists(Path.Combine(mcqWeb, "components", "blocks")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "media-zoom.js")));
-        Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "quiz-bundle.js")));
+        Assert.True(File.Exists(Path.Combine(mcqWeb, "components", "auxiliary", "quiz-bundle.js")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "components", "questions", "flashcard.js")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.json")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.js")));
@@ -830,8 +833,9 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("numeric", "numericInputWidthPx", "240"))).IsSuccess);
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("case", "caseStemMaxHeightPx", "480"))).IsSuccess);
 
-        // Verify IncludeAllSpecs query returns base + all 19 specs
-        var allSpecs = (await getBounds.HandleAsync(new GetLayoutBoundsQuery(null, IncludeAllSpecs: true))).Value.Properties;
+        // Verify default unbounded query returns global + base + all 19 specs
+        var allSpecs = (await getBounds.HandleAsync(new GetLayoutBoundsQuery(null))).Value.Properties;
+        Assert.Contains(allSpecs, p => p.TargetType == "global");
         foreach (var spec in LayoutBoundsCatalog.AllSpecTargets)
             Assert.Contains(allSpecs, p => p.TargetType == spec);
 

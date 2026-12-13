@@ -11,7 +11,7 @@ public sealed class JsonDraftRepository : IDraftRepository
 {
     public const string DraftRelativePath = ".meloberry/draft.json";
 
-    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.StrictCamelCase;
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

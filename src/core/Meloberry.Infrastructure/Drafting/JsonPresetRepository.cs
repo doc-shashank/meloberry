@@ -12,7 +12,7 @@ namespace Meloberry.Infrastructure.Drafting;
 
 public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPresetRepository
 {
-    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.StrictCamelCase;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 

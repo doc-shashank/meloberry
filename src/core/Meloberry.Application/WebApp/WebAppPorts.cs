@@ -12,11 +12,6 @@ public interface IWebAppGenerator
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null);
-
-    Task<Result<string>> GenerateForQuizAsync(
-        Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null);
 }
 
 public interface IExternalSessionPreviewProvider
@@ -72,13 +67,6 @@ public sealed record CanvasDraftModel(
 
 public interface IDraftCanvasPageBuilder
 {
-    string BuildHtml(
-        CanvasDraftModel draft,
-        IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? activeComponentId,
-        string? activeQuestionSpecId,
-        string? appTheme = null);
-
     Task<string> BuildHtmlAsync(
         CanvasDraftModel draft,
         string workspaceDirectory,
@@ -87,6 +75,5 @@ public interface IDraftCanvasPageBuilder
         string? activeQuestionSpecId,
         string? appTheme = null,
         IAssetUrlResolver? assetUrlResolver = null,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(BuildHtml(draft, layouts, activeComponentId, activeQuestionSpecId, appTheme));
+        CancellationToken cancellationToken = default);
 }

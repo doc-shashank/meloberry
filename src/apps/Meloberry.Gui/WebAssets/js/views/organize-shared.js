@@ -268,7 +268,7 @@ export function renderOrganizeView(hostEl, options = {}) {
         closePopovers();
         try {
           const res = await rpc.call("preset.apply", {
-            presetIdOrFilePath: btn.dataset.applyPreset,
+            presetId: btn.dataset.applyPreset,
             workspacePath: appState.activeWorkspaceDir || undefined
           });
           if (res?.draft) setState({ draft: res.draft, lastPulseIds: new Map() }, "preset-applied");
@@ -961,7 +961,7 @@ export function renderOrganizeView(hostEl, options = {}) {
           onInsertStarter: async (comp, spec) => {
             await ensureSchemaCatalog();
             const def = getTopicDefinition(spec.topic);
-            const starter = def?.markdownStarter || def?.starterTemplate || `## ${spec.topic}\n\nWrite content here.`;
+            const starter = def?.markdownStarter || `## ${spec.topic}\n\nWrite content here.`;
             await mutate({
               op: "set-content",
               componentId: comp.id,
@@ -2055,7 +2055,7 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
       plainText: false
     });
     if (reqId !== activeAgentPromptReqId || modal.classList.contains("hidden")) return;
-    const basePrompt = res?.guide || res?.plainText || "No prompt content returned.";
+    const basePrompt = res?.guide || "No prompt content returned.";
     const pkgNote = sourcePkgPath
       ? `\n\n## Editing Existing .mbypkg Package\n- Source package: \`${sourcePkgPath}\`\n- Re-export & overwrite original package when done:\n  \`mby draft finalize --workspace . --export-target mbypkg --package-out "${sourcePkgPath}" --include-layout --json\`\n`
       : "";

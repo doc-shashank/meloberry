@@ -29,7 +29,7 @@ public sealed class ExportPackageHandler(
             return new Error("Export.InvalidPlatform", $"Invalid export target platform '{command.TargetPlatform}'. Use 'desktop' or 'android'.", ErrorType.Validation);
 
         var resolved = await lintHandler.LintAndResolveWorkspaceAsync(
-            command.Address, "Export.TargetNotFound", $"Export target '{command.Address}' must be a valid Session or Quiz ID.", cancellationToken);
+            command.Address, "Export.TargetNotFound", $"Export target '{command.Address}' must be a valid Session ID.", cancellationToken);
         if (!resolved.IsSuccess) return resolved.Error!;
 
         return await ExportResolvedCoreAsync(resolved.Value, command, platform, cancellationToken);
@@ -37,7 +37,6 @@ public sealed class ExportPackageHandler(
 
     internal async Task<Result<ExportPackageResponse>> ExportResolvedWorkspaceAsync(
         StudySession? session,
-        Quiz? quiz,
         string storageDirectory,
         ExportPackageCommand command,
         LintReportResponse? precomputedLintReport = null,
@@ -47,17 +46,14 @@ public sealed class ExportPackageHandler(
         if (platform is not ("desktop" or "android"))
             return new Error("Export.InvalidPlatform", $"Invalid export target platform '{command.TargetPlatform}'. Use 'desktop' or 'android'.", ErrorType.Validation);
 
-        if (session is null && quiz is null)
-            return new Error("Export.TargetNotFound", $"Export target '{command.Address}' must be a valid Session or Quiz ID.", ErrorType.NotFound);
+        if (session is null)
+            return new Error("Export.TargetNotFound", $"Export target '{command.Address}' must be a valid Session ID.", ErrorType.NotFound);
 
-        var report = precomputedLintReport ?? (session is not null
-            ? await lintHandler.LintSessionInMemoryAsync(session, storageDirectory, cancellationToken)
-            : await lintHandler.LintQuizInMemoryAsync(quiz!, storageDirectory, cancellationToken));
-        var wsId = session?.Id ?? quiz!.Id;
+        var report = precomputedLintReport ?? await lintHandler.LintSessionInMemoryAsync(session, storageDirectory, cancellationToken);
         if (report.ErrorCount > 0)
-            return LintHandler.FailLint(wsId, report);
+            return LintHandler.FailLint(session.Id, report);
 
-        return await ExportResolvedCoreAsync(new ResolvedWorkspaceLint(session, quiz, storageDirectory, report), command, platform, cancellationToken);
+        return await ExportResolvedCoreAsync(new ResolvedWorkspaceLint(session, storageDirectory, report), command, platform, cancellationToken);
     }
 
     private async Task<Result<ExportPackageResponse>> ExportResolvedCoreAsync(
@@ -67,7 +63,7 @@ public sealed class ExportPackageHandler(
         CancellationToken cancellationToken)
     {
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
-        var wsId = ws.Session?.Id ?? ws.Quiz!.Id;
+        var wsId = ws.Session.Id;
 
         List<string>? warnings = null;
         if (!command.IncludeLayout && HasActiveLayoutOverrides(ws, layouts))
@@ -75,9 +71,7 @@ public sealed class ExportPackageHandler(
             warnings = ["Non-default layouts or entity overrides omitted (pass --include-layout to bundle)."];
         }
 
-        var exportRes = ws.Session is not null
-            ? await packageExporter.ExportSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputPath, platform, command.IncludeLayout, cancellationToken)
-            : await packageExporter.ExportQuizAsync(ws.Quiz!, ws.StorageDirectory, layouts, command.OutputPath, platform, command.IncludeLayout, cancellationToken);
+        var exportRes = await packageExporter.ExportSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputPath, platform, command.IncludeLayout, cancellationToken);
 
         return exportRes.IsSuccess
             ? new ExportPackageResponse(wsId, exportRes.Value, ws.Report, platform, command.IncludeLayout, warnings)
@@ -86,10 +80,8 @@ public sealed class ExportPackageHandler(
 
     private static bool HasActiveLayoutOverrides(ResolvedWorkspaceLint ws, IReadOnlyDictionary<string, LayoutProfile> profiles)
     {
-        bool hasEntityOverrides = ws.Session is not null
-            ? ws.Session.Components.Any(c =>
-                c.LayoutOverrides.Count > 0 || (c.Quiz is not null && c.Quiz.Questions.Any(q => q.LayoutOverrides.Count > 0)))
-            : ws.Quiz!.Questions.Any(q => q.LayoutOverrides.Count > 0);
+        bool hasEntityOverrides = ws.Session.Components.Any(c =>
+            c.LayoutOverrides.Count > 0 || (c.Quiz is not null && c.Quiz.Questions.Any(q => q.LayoutOverrides.Count > 0)));
 
         if (hasEntityOverrides) return true;
 

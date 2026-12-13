@@ -143,7 +143,7 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
   const render = () => {
     closeGlossary();
     const greeting = getTimeGreeting();
-    const showMelomgSettings = Boolean(appState.toolchain?.melomgInstalled || appState.melomgAvailable);
+    const showMelomgSettings = Boolean(appState.melomgAvailable);
     const reviewStatus = appState.reviewStatus || { loaded: false, dueCount: 0, totalTrackedCards: 0 };
     const dueCount = Number(reviewStatus.dueCount || 0);
     const trackedCount = Number(reviewStatus.totalTrackedCards || 0);

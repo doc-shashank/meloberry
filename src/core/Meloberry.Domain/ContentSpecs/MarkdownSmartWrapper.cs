@@ -249,7 +249,7 @@ public static partial class MarkdownSmartWrapper
             return;
         }
 
-        var normalized = ContentSpecs.ContentTopicCatalog.NormalizeRelativeAssetPath(trimmed);
+        var normalized = Meloberry.Domain.Kernel.PathConfinement.NormalizeRelativeAssetPath(trimmed);
         if (!string.IsNullOrWhiteSpace(normalized))
             collected.Add(normalized);
     }

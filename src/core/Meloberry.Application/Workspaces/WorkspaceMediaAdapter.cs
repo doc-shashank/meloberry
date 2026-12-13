@@ -12,8 +12,8 @@ public sealed class WorkspaceMediaAdapter(EntityAddressResolver addressResolver)
     {
         var resolved = await addressResolver.ResolveAsync(workspaceAddress, cancellationToken);
         if (!resolved.IsSuccess) return resolved.Error!;
-        if (resolved.Value.EntityKind is not ("session" or "quiz"))
-            return new Error("Asset.InvalidWorkspace", $"Address '{workspaceAddress}' must target a Session_* or Set_* workspace.", ErrorType.Validation);
+        if (resolved.Value.EntityKind != "session")
+            return new Error("Asset.InvalidWorkspace", $"Address '{workspaceAddress}' must target a Session_* workspace.", ErrorType.Validation);
 
         return new ResolvedMediaWorkspace(resolved.Value.WorkspaceId, resolved.Value.StorageDirectory);
     }

@@ -570,7 +570,7 @@ internal static class JsonQuestionMaterializer
             }
         }
 
-        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, workspaceCwdDirectory, out var resolvedPath))
+        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath))
             return new Error("Asset.InvalidPath", $"JSON imagePath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
 
         var copyRes = await contentInspector.CopyAndVerifyImageAsync(resolvedPath, storageDirectory, cancellationToken);
@@ -588,7 +588,7 @@ internal static class JsonQuestionMaterializer
         if (string.IsNullOrWhiteSpace(rawPath))
             return new Error("Asset.InvalidPath", "Relabel masksPath cannot be empty.", ErrorType.Validation);
 
-        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, workspaceCwdDirectory, out var resolvedPath))
+        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath))
             return new Error("Asset.InvalidPath", $"Relabel masksPath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
 
         if (!File.Exists(resolvedPath))

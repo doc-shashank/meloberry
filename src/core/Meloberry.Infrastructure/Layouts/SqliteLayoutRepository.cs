@@ -11,8 +11,12 @@ public sealed class SqliteLayoutRepository(SqliteAppSettingsStore appSettingsSto
     public async Task<IReadOnlyDictionary<string, LayoutProfile>> GetAllProfilesAsync(CancellationToken cancellationToken = default)
     {
         await appSettingsStore.EnsureInitializedAsync(cancellationToken);
-        var profiles = LayoutBoundsCatalog.SupportedTargets.ToDictionary(
-            t => t, t => LayoutProfile.CreateDefault(t).Value, StringComparer.OrdinalIgnoreCase);
+        var profiles = new Dictionary<string, LayoutProfile>(StringComparer.OrdinalIgnoreCase)
+        {
+            [LayoutBoundsCatalog.GlobalTarget] = LayoutProfile.CreateDefault(LayoutBoundsCatalog.GlobalTarget).Value
+        };
+        foreach (var t in LayoutBoundsCatalog.SupportedTargets)
+            profiles[t] = LayoutProfile.CreateDefault(t).Value;
 
         await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
@@ -28,6 +32,9 @@ public sealed class SqliteLayoutRepository(SqliteAppSettingsStore appSettingsSto
                 rawRows[targetType.ToLowerInvariant()] = dict;
         }
 
+        if (rawRows.TryGetValue(LayoutBoundsCatalog.GlobalTarget, out var globalDict))
+            profiles[LayoutBoundsCatalog.GlobalTarget] = LayoutProfile.Rehydrate(LayoutBoundsCatalog.GlobalTarget, globalDict);
+
         // First rehydrate Tier 1 base profiles, then Tier 2 per-spec profiles inheriting from their base.
         foreach (var baseTarget in LayoutBoundsCatalog.SupportedTargets)
         {
@@ -37,7 +44,7 @@ public sealed class SqliteLayoutRepository(SqliteAppSettingsStore appSettingsSto
 
         foreach (var (targetType, dict) in rawRows)
         {
-            if (LayoutBoundsCatalog.IsBaseProfileTarget(targetType))
+            if (LayoutBoundsCatalog.IsGlobalTarget(targetType) || LayoutBoundsCatalog.IsBaseProfileTarget(targetType))
                 continue;
             var baseTarget = LayoutBoundsCatalog.GetBaseProfileForTarget(targetType);
             profiles.TryGetValue(baseTarget, out var baseProfile);

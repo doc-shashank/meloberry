@@ -128,7 +128,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "set", "mcq", "optionColumns", "2", "--json"], setConsole, _appDataDir));
 
         var setThemeConsole = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "set", "mcq", "themeMode", "dark", "--json"], setThemeConsole, _appDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "set", "global", "themeMode", "dark", "--json"], setThemeConsole, _appDataDir));
 
         var resetKeyConsole = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "reset", "mcq", "optionColumns", "--json"], resetKeyConsole, _appDataDir));
@@ -139,6 +139,13 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
         {
             var props = doc.RootElement.GetProperty("data").GetProperty("properties").EnumerateArray().ToList();
             Assert.Equal("1", props.First(p => p.GetProperty("property").GetString() == "optionColumns").GetProperty("currentValue").GetString());
+        }
+
+        var getGlobalAfterScoped = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "get", "global", "--json"], getGlobalAfterScoped, _appDataDir));
+        using (var doc = JsonDocument.Parse(getGlobalAfterScoped.StandardOutput))
+        {
+            var props = doc.RootElement.GetProperty("data").GetProperty("properties").EnumerateArray().ToList();
             Assert.Equal("dark", props.First(p => p.GetProperty("property").GetString() == "themeMode").GetProperty("currentValue").GetString());
         }
 
@@ -146,7 +153,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "reset", "--json"], resetAllConsole, _appDataDir));
 
         var getAfterAll = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "get", "article", "--json"], getAfterAll, _appDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["layout", "get", "global", "--json"], getAfterAll, _appDataDir));
         using (var doc = JsonDocument.Parse(getAfterAll.StandardOutput))
         {
             var props = doc.RootElement.GetProperty("data").GetProperty("properties").EnumerateArray().ToList();
@@ -239,15 +246,15 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
             var afterFailProfiles = await GetProfilesAsync();
             Assert.Equal("1", afterFailProfiles["mcq"]["optionColumns"]);
 
-            // Valid multi-profile save persists atomically and syncs globals
-            var okSave = await PostJsonAsync("/api/layout", """{"profiles":{"mcq":{"optionColumns":"2","themeMode":"paper","slideTransitionMs":"375"},"article":{"blockSpacingPx":"30"}}}""");
+            // Valid multi-profile save persists atomically across global + component profiles
+            var okSave = await PostJsonAsync("/api/layout", """{"profiles":{"global":{"themeMode":"paper","slideTransitionMs":"375"},"mcq":{"optionColumns":"2"},"article":{"blockSpacingPx":"30"}}}""");
             Assert.Equal(HttpStatusCode.OK, okSave.StatusCode);
 
             var afterOkProfiles = await GetProfilesAsync();
             Assert.Equal("2", afterOkProfiles["mcq"]["optionColumns"]);
             Assert.Equal("30", afterOkProfiles["article"]["blockSpacingPx"]);
-            Assert.Equal("paper", afterOkProfiles["article"]["themeMode"]);
-            Assert.Equal("375", afterOkProfiles["flashcard"]["slideTransitionMs"]);
+            Assert.Equal("paper", afterOkProfiles["global"]["themeMode"]);
+            Assert.Equal("375", afterOkProfiles["global"]["slideTransitionMs"]);
 
             // Reset safety: invalid targetType / empty keys / unknown keys must return 400 and NOT wipe saved profiles
             Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout/reset", """{"targetType":123}""")).StatusCode);
@@ -257,7 +264,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
 
             var afterBadResets = await GetProfilesAsync();
             Assert.Equal("2", afterBadResets["mcq"]["optionColumns"]);
-            Assert.Equal("paper", afterBadResets["article"]["themeMode"]);
+            Assert.Equal("paper", afterBadResets["global"]["themeMode"]);
             Assert.Equal("30", afterBadResets["article"]["blockSpacingPx"]);
 
             // Valid scoped key reset resets only optionColumns and preserves paper theme + article blockSpacingPx
@@ -266,7 +273,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
 
             var afterScopedReset = await GetProfilesAsync();
             Assert.Equal("1", afterScopedReset["mcq"]["optionColumns"]);
-            Assert.Equal("paper", afterScopedReset["mcq"]["themeMode"]);
+            Assert.Equal("paper", afterScopedReset["global"]["themeMode"]);
             Assert.Equal("30", afterScopedReset["article"]["blockSpacingPx"]);
         }
         finally

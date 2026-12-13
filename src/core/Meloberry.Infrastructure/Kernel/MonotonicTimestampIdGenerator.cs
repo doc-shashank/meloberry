@@ -13,7 +13,6 @@ public sealed class MonotonicTimestampIdGenerator(MeloberryStorageOptions? optio
     public string NewSessionId() => $"Session_{NextTimestampStamp()}";
     public string NewComponentId() => $"Component_{NextTimestampStamp()}";
     public string NewArticleBlockId() => $"ArtComp_{NextTimestampStamp()}";
-    public string NewQuizId() => $"Set_{NextTimestampStamp()}";
     public string NewQuestionId() => $"Q_{NextTimestampStamp()}";
 
     private string NextTimestampStamp()

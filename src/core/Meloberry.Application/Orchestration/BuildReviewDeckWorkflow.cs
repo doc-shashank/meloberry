@@ -104,7 +104,6 @@ public sealed class BuildReviewDeckWorkflow(
 
             var compileRes = await compileWebAppHandler.CompileResolvedWorkspaceAsync(
                 deck.Session,
-                quiz: null,
                 storageDirectory: deck.StagingDirectory,
                 command: new CompileWebAppCommand(
                     Address: deck.Session.Id,
@@ -161,7 +160,6 @@ public sealed class BuildReviewDeckWorkflow(
             var resolvedOutPath = ResolveExportOutputPath(command.OutputPath, asOf);
             var exportRes = await exportPackageHandler.ExportResolvedWorkspaceAsync(
                 deck.Session,
-                quiz: null,
                 storageDirectory: deck.StagingDirectory,
                 command: new ExportPackageCommand(
                     Address: deck.Session.Id,
@@ -230,7 +228,6 @@ public sealed class BuildReviewDeckWorkflow(
             return new Error("Review.NoDueCards", "No spaced-repetition cards are currently due for review.", ErrorType.NotFound);
 
         var sessionCache = new Dictionary<string, SessionLookupContext?>(StringComparer.Ordinal);
-        var quizCache = new Dictionary<string, QuizOwnerContext?>(StringComparer.Ordinal);
         var resolvedItems = new List<ResolvedReviewQuestion>(Math.Min(limit, queueRes.Value.DueCards.Count));
         var orphans = new List<(string WorkspaceId, string QuestionId)>();
 
@@ -239,7 +236,7 @@ public sealed class BuildReviewDeckWorkflow(
             if (resolvedItems.Count >= limit)
                 break;
 
-            var lookup = await ResolveSourceQuestionAsync(card.WorkspaceId, card.QuestionId, sessionCache, quizCache, cancellationToken);
+            var lookup = await ResolveSourceQuestionAsync(card.WorkspaceId, card.QuestionId, sessionCache, cancellationToken);
             if (lookup is null)
             {
                 orphans.Add((card.WorkspaceId, card.QuestionId));
@@ -289,7 +286,7 @@ public sealed class BuildReviewDeckWorkflow(
             session.SetDescription($"Spaced-repetition review deck ({resolvedItems.Count} due item(s) across {distinctWorkspaces} workspace(s)).");
 
             var compId = idGenerator.NewComponentId();
-            var compRes = session.AddComponent(compId, "mixed");
+            var compRes = session.AddComponent(compId, ComponentKind.Quiz, QuizType.Mixed);
             if (!compRes.IsSuccess)
             {
                 TemporaryWorkspaceCleanup.TryDeleteDirectory(stagingDir);
@@ -372,7 +369,6 @@ public sealed class BuildReviewDeckWorkflow(
         string workspaceId,
         string questionId,
         Dictionary<string, SessionLookupContext?> sessionCache,
-        Dictionary<string, QuizOwnerContext?> quizCache,
         CancellationToken cancellationToken)
     {
         if (!sessionCache.TryGetValue(workspaceId, out var sessionCtx))
@@ -392,20 +388,6 @@ public sealed class BuildReviewDeckWorkflow(
                         return new ResolvedReviewQuestion(workspaceId, questionId, sessionCtx.StorageDirectory, match);
                 }
             }
-            return null;
-        }
-
-        if (!quizCache.TryGetValue(workspaceId, out var quizCtx))
-        {
-            quizCtx = await workspaceRepository.FindQuizContainerAsync(workspaceId, cancellationToken);
-            quizCache[workspaceId] = quizCtx;
-        }
-
-        if (quizCtx is not null)
-        {
-            var match = quizCtx.Quiz.FindQuestion(questionId);
-            if (match is not null)
-                return new ResolvedReviewQuestion(workspaceId, questionId, quizCtx.StorageDirectory, match);
         }
 
         return null;

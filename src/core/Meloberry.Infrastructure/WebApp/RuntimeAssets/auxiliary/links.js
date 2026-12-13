@@ -49,9 +49,8 @@
     for (let i = 0; i < slides.length; i++) {
       const s = slides[i];
       if (s.kind !== 'article') continue;
-      if (s.id && s.id.toLowerCase() === t) return i;
       if (s.refKey && s.refKey.toLowerCase() === t) return i;
-      if (`c${s.componentIndex || (i + 1)}` === t) return i;
+      if (s.id && s.id.toLowerCase() === t) return i;
     }
     return -1;
   }

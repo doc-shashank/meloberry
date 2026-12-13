@@ -98,38 +98,19 @@ internal static class MbypkgReader
             }
         }
 
-        StudySession? importedSession = null;
-        Quiz? importedQuiz = null;
-        if (string.Equals(manifest.Kind, "session", StringComparison.OrdinalIgnoreCase))
-        {
-            var sRes = await ReadBoundedJsonAsync<SessionPackageDto>(workspaceEntry, "workspace.json", "Package.InvalidWorkspace", totalBytesRead, cancellationToken);
-            if (!sRes.IsSuccess) return sRes.Error!;
-            totalBytesRead += sRes.Value.BytesRead;
-            var sDto = sRes.Value.Data;
-            if (!IsSafeSingleSegmentId(sDto.Id) || !string.Equals(sDto.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
-                return new Error("Package.InvalidWorkspace", "Failed to deserialize session workspace.json or workspace ID is invalid.", ErrorType.Validation);
+        if (!string.Equals(manifest.Kind, "session", StringComparison.OrdinalIgnoreCase))
+            return new Error("Package.InvalidManifest", $"Unsupported package kind '{manifest.Kind}'. Only 'session' packages are supported.", ErrorType.Validation);
 
-            var sessionRes = RehydrateSessionSafe(sDto, targetStorageDir);
-            if (!sessionRes.IsSuccess) return sessionRes.Error!;
-            importedSession = sessionRes.Value;
-        }
-        else if (string.Equals(manifest.Kind, "quiz", StringComparison.OrdinalIgnoreCase))
-        {
-            var qRes = await ReadBoundedJsonAsync<QuizPackageDto>(workspaceEntry, "workspace.json", "Package.InvalidWorkspace", totalBytesRead, cancellationToken);
-            if (!qRes.IsSuccess) return qRes.Error!;
-            totalBytesRead += qRes.Value.BytesRead;
-            var qDto = qRes.Value.Data;
-            if (!IsSafeSingleSegmentId(qDto.Id) || !string.Equals(qDto.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
-                return new Error("Package.InvalidWorkspace", "Failed to deserialize quiz workspace.json or workspace ID is invalid.", ErrorType.Validation);
+        var sRes = await ReadBoundedJsonAsync<SessionPackageDto>(workspaceEntry, "workspace.json", "Package.InvalidWorkspace", totalBytesRead, cancellationToken);
+        if (!sRes.IsSuccess) return sRes.Error!;
+        totalBytesRead += sRes.Value.BytesRead;
+        var sDto = sRes.Value.Data;
+        if (!IsSafeSingleSegmentId(sDto.Id) || !string.Equals(sDto.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
+            return new Error("Package.InvalidWorkspace", "Failed to deserialize session workspace.json or workspace ID is invalid.", ErrorType.Validation);
 
-            var quizRes = RehydrateQuizSafe(qDto, targetStorageDir);
-            if (!quizRes.IsSuccess) return quizRes.Error!;
-            importedQuiz = quizRes.Value;
-        }
-        else
-        {
-            return new Error("Package.InvalidManifest", $"Unsupported package kind '{manifest.Kind}'.", ErrorType.Validation);
-        }
+        var sessionRes = RehydrateSessionSafe(sDto, targetStorageDir);
+        if (!sessionRes.IsSuccess) return sessionRes.Error!;
+        var importedSession = sessionRes.Value;
 
         var stagingDir = Path.Combine(destRootFull, $".import_staging_{Guid.NewGuid():N}");
         var stagingAssetsDir = Path.Combine(stagingDir, "assets");
@@ -189,39 +170,14 @@ internal static class MbypkgReader
                 foreach (var (target, importedProfile) in validatedProfileMap)
                     existingProfiles[target] = importedProfile;
 
-                var resolvedTheme = LayoutBoundsCatalog.ResolveDeckGlobalValue(validatedProfileMap, "themeMode", "berry");
-                var resolvedSlideMs = LayoutBoundsCatalog.ResolveDeckGlobalValue(validatedProfileMap, "slideTransitionMs", "380");
-                foreach (var target in LayoutBoundsCatalog.AllValidTargets)
-                {
-                    bool isBase = LayoutBoundsCatalog.IsBaseProfileTarget(target);
-                    if (!existingProfiles.TryGetValue(target, out var p))
-                    {
-                        if (!isBase) continue;
-                        p = LayoutProfile.CreateDefault(target).Value;
-                        existingProfiles[target] = p;
-                    }
-                    p.SetProperty("themeMode", resolvedTheme);
-                    p.SetProperty("slideTransitionMs", resolvedSlideMs);
-                }
-
                 await layoutRepository.SaveProfilesAsync(existingProfiles.Values.ToList(), cancellationToken);
             }
 
             bool includedLayout = layoutsEntry is not null;
 
-            if (importedSession is not null)
-            {
-                await workspaceStore.CreateSessionAsync(importedSession, cancellationToken);
-                return new PackageImportResult(
-                    new ImportedWorkspaceInfo(importedSession.Id, "session", "session", targetStorageDir, importedSession.Components.Count),
-                    targetPlatform,
-                    includedLayout,
-                    validatedProfileMap);
-            }
-
-            await workspaceStore.CreateQuizAsync(importedQuiz!, cancellationToken);
+            await workspaceStore.CreateSessionAsync(importedSession, cancellationToken);
             return new PackageImportResult(
-                new ImportedWorkspaceInfo(importedQuiz!.Id, "quiz", importedQuiz.Type.ToString().ToLowerInvariant(), targetStorageDir, importedQuiz.Questions.Count),
+                new ImportedWorkspaceInfo(importedSession.Id, "session", "session", targetStorageDir, importedSession.Components.Count),
                 targetPlatform,
                 includedLayout,
                 validatedProfileMap);
@@ -400,7 +356,7 @@ internal static class MbypkgReader
                         string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ||
                         !IsSafeRelativeAssetPath(parsedDiag.ImagePath, storageDir) ||
                         parsedDiag.Hotspots is not { Count: > 0 } ||
-                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !PayloadRules.HasValidHotspotBounds(h)))
+                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !PayloadRules.HasValidNormalizedBox(h.X, h.Y, h.W, h.H)))
                     {
                         return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for diagram-explore block '{b.Id}'.", ErrorType.Validation);
                     }

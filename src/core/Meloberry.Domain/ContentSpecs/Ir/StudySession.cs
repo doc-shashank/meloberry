@@ -61,18 +61,18 @@ public sealed class StudySession
         return Result.Success();
     }
 
-    public Result<SessionComponent> AddComponent(string componentId, string rawType, int? targetIndex = null)
+    public Result<SessionComponent> AddComponent(
+        string componentId,
+        ComponentKind kind,
+        QuizType? quizType = null,
+        int? targetIndex = null)
     {
-        var normalized = rawType.Trim().ToLowerInvariant();
-        SessionComponent component;
-        if (normalized == "article")
-            component = SessionComponent.CreateArticle(componentId, Id, 1);
-        else if (normalized == "quiz")
-            component = SessionComponent.CreateQuiz(componentId, Id, 1, QuizType.Mixed, WorkingDirectory);
-        else if (Quiz.TryParseQuizType(normalized, out var quizType))
-            component = SessionComponent.CreateQuiz(componentId, Id, 1, quizType, WorkingDirectory);
-        else
-            return ComponentErrors.InvalidType(rawType);
+        SessionComponent component = kind switch
+        {
+            ComponentKind.Article => SessionComponent.CreateArticle(componentId, Id, 1),
+            ComponentKind.Quiz => SessionComponent.CreateQuiz(componentId, Id, 1, quizType ?? QuizType.Mixed, WorkingDirectory),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported component kind.")
+        };
 
         var insertResult = IndexedListReorderer.InsertAt(_components, component, targetIndex);
         if (!insertResult.IsSuccess) return insertResult.Error!;

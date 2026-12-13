@@ -106,7 +106,7 @@ public sealed class AssetMarkdownTests : IDisposable
     }
 
     [Fact]
-    public async Task DiscoverWebApps_CountsRootAndReportsAnalysisFiles_AndIgnoresMalformedReports()
+    public async Task DiscoverWebApps_ScansReportsDirectoryOnly_AndIgnoresMalformedReports()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -116,7 +116,7 @@ public sealed class AssetMarkdownTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(bundleDir, "index.html"), "<html></html>");
         await File.WriteAllTextAsync(Path.Combine(bundleDir, "app.js"), "console.log('ok');");
 
-        // Valid root-level analysis report
+        // Root-level analysis files are ignored (only reports/*.analysis.json is canonical)
         await File.WriteAllTextAsync(Path.Combine(bundleDir, "root_run.analysis.json"), """
         {
           "schemaVersion": "0.0",
@@ -131,11 +131,10 @@ public sealed class AssetMarkdownTests : IDisposable
         }
         """);
 
-        // Malformed root-level analysis file must be ignored rather than inflating reportCount
-        await File.WriteAllTextAsync(Path.Combine(bundleDir, "corrupt.analysis.json"), "{bad json");
-
         var reportsDir = Path.Combine(bundleDir, "reports");
         Directory.CreateDirectory(reportsDir);
+        // Malformed analysis file in reports/ must be ignored rather than inflating reportCount
+        await File.WriteAllTextAsync(Path.Combine(reportsDir, "corrupt.analysis.json"), "{bad json");
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "sub_run.analysis.json"), """
         {
           "schemaVersion": "0.0",
@@ -153,7 +152,7 @@ public sealed class AssetMarkdownTests : IDisposable
         var discovered = await discover.DiscoverWebAppsAsync(bundleDir);
         Assert.True(discovered.IsSuccess, discovered.Error?.Description);
         var item = Assert.Single(discovered.Value);
-        Assert.Equal(2, item.ReportCount);
+        Assert.Equal(1, item.ReportCount);
         Assert.Equal("2026-11-29T10:15:00Z", item.LatestCompletedAtUtc);
     }
 }
@@ -300,9 +299,9 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         }
 
         // Corrupt extra .db inside storage subdir must not crash workspace listing
-        var corruptDir = Path.Combine(wsRoot, "Set_corrupt_fake");
+        var corruptDir = Path.Combine(wsRoot, "Session_corrupt_fake");
         Directory.CreateDirectory(corruptDir);
-        await File.WriteAllTextAsync(Path.Combine(corruptDir, "Set_corrupt_fake.db"), "not-sqlite");
+        await File.WriteAllTextAsync(Path.Combine(corruptDir, "Session_corrupt_fake.db"), "not-sqlite");
 
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -512,7 +511,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         }
 
         var bomPkg = Path.Combine(_fx.TempRoot, "bom.mbypkg");
-        var bomId = "Set_20261124_120000_991";
+        var bomId = "Session_20261124_120000_991";
         await WorkspaceTestFixture.MutateZipAsync(simplePkg, bomPkg, async zip =>
         {
             var m = (await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "manifest.json")).Replace(simple.TargetId, bomId, StringComparison.Ordinal);
@@ -524,8 +523,8 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         // Unsupported packageVersion archives are rejected (packageVersion 0.0 only)
         var pkgBadVer = await WorkspaceTestFixture.WritePackageAsync(
-            Path.Combine(_fx.TempRoot, "bad_ver.mbypkg"), "quiz", "Set_20261120_100100_001",
-            """{"id":"Set_20261120_100100_001","quizType":"Flashcard","questions":[]}""",
+            Path.Combine(_fx.TempRoot, "bad_ver.mbypkg"), "session", "Session_20261120_100100_001",
+            """{"id":"Session_20261120_100100_001","components":[]}""",
             packageVersion: "9.9");
         var impBadVer = await import.HandleAsync(new ImportPackageCommand(pkgBadVer, _fx.SubDir("imp_bad_ver")));
         Assert.False(impBadVer.IsSuccess);
@@ -587,18 +586,19 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
     public static IEnumerable<object?[]> InvalidPackageCases()
     {
-        yield return ["bad_ver.mbypkg", "9.9", "quiz", "Set_20261120_100200_001", """{"id":"Set_20261120_100200_001","quizType":"Mcq","questions":[]}""", null, null, "Package.UnsupportedVersion"];
-        yield return ["evil_id.mbypkg", "0.0", "quiz", "../escaped", """{"id":"../escaped","quizType":"Mcq","questions":[]}""", null, null, "Package.InvalidManifest"];
-        yield return ["zipslip.mbypkg", "0.0", "quiz", "Set_20261120_000000_001", """{"id":"Set_20261120_000000_001","quizType":"Mcq","questions":[]}""", null, "../../pwn.txt", "Package.Invalid"];
-        yield return ["bad_layouts.mbypkg", "0.0", "quiz", "Set_20261120_120000_001", """{"id":"Set_20261120_120000_001","quizType":"Mcq","questions":[]}""", """{"mcq":{"cardMaxWidthPx":"999999"}}""", null, "Layout.OutOfBounds"];
+        yield return ["bad_ver.mbypkg", "9.9", "session", "Session_20261120_100200_001", """{"id":"Session_20261120_100200_001","components":[]}""", null, null, "Package.UnsupportedVersion"];
+        yield return ["evil_id.mbypkg", "0.0", "session", "../escaped", """{"id":"../escaped","components":[]}""", null, null, "Package.InvalidManifest"];
+        yield return ["legacy_quiz_kind.mbypkg", "0.0", "quiz", "Set_20261120_100200_002", """{"id":"Set_20261120_100200_002","quizType":"Mcq","questions":[]}""", null, null, "Package.InvalidManifest"];
+        yield return ["zipslip.mbypkg", "0.0", "session", "Session_20261120_000000_001", """{"id":"Session_20261120_000000_001","components":[]}""", null, "../../pwn.txt", "Package.Invalid"];
+        yield return ["bad_layouts.mbypkg", "0.0", "session", "Session_20261120_120000_001", """{"id":"Session_20261120_120000_001","components":[]}""", """{"mcq":{"cardMaxWidthPx":"999999"}}""", null, "Layout.OutOfBounds"];
         yield return ["bad_table.mbypkg", "0.0", "session", "Session_20261124_010000_001", """{"id":"Session_20261124_010000_001","components":[{"id":"Component_20261124_010000_001","index":1,"kind":"Article","articleBlocks":[{"id":"ArtComp_20261124_010000_001","index":1,"kind":"Table","payloadJson":"{bad"}]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["null_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_002", """{"id":"Session_20261124_010000_002","components":[{"id":"Component_20261124_010000_002","index":1,"kind":"Quiz","quiz":null,"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["mismatch_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_003", """{"id":"Session_20261124_010000_003","components":[{"id":"Component_20261124_010000_003","index":1,"kind":"Quiz","quiz":{"id":"Component_OTHER","quizType":"Mcq","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
         yield return ["art_with_quiz.mbypkg", "0.0", "session", "Session_20261124_010000_004", """{"id":"Session_20261124_010000_004","components":[{"id":"Component_20261124_010000_004","index":1,"kind":"Article","quiz":{"id":"Component_20261124_010000_004","quizType":"Mcq","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["bad_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_005", """{"id":"Set_20261124_010000_005","quizType":"999","questions":[]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["bad_side_enum.mbypkg", "0.0", "quiz", "Set_20261124_010000_006", """{"id":"Set_20261124_010000_006","quizType":"Flashcard","questions":[{"id":"Q_20261124_010000_006","index":1,"questionType":"flashcard","front":{"text":"F","position":"999"},"back":{"text":"B","position":"belowImage"}}]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["bad_diff.mbypkg", "0.0", "quiz", "Set_20261124_200000_001", """{"id":"Set_20261124_200000_001","quizType":"Mixed","questions":[{"id":"Q_20261124_200000_001","index":1,"questionType":"diff","payloadJson":"{\"mode\":\"fill\",\"headers\":[\"A\",\"B\"],\"rows\":null}"}]}""", null, null, "Package.InvalidWorkspace"];
-        yield return ["null_blanks.mbypkg", "0.0", "quiz", "Set_20261124_120000_992", """{"id":"Set_20261124_120000_992","quizType":"Mixed","questions":[{"id":"Q_20261124_120000_992","index":1,"questionType":"fill-blank","payloadJson":"{\"template\":\"Enzyme is {{PFK-1}}.\"}"}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["bad_enum.mbypkg", "0.0", "session", "Session_20261124_010000_005", """{"id":"Session_20261124_010000_005","components":[{"id":"Component_20261124_010000_005","index":1,"kind":"Quiz","quiz":{"id":"Component_20261124_010000_005","quizType":"999","questions":[]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["bad_side_enum.mbypkg", "0.0", "session", "Session_20261124_010000_006", """{"id":"Session_20261124_010000_006","components":[{"id":"Component_20261124_010000_006","index":1,"kind":"Quiz","quiz":{"id":"Component_20261124_010000_006","quizType":"Flashcard","questions":[{"id":"Q_20261124_010000_006","index":1,"questionType":"flashcard","front":{"text":"F","position":"999"},"back":{"text":"B","position":"belowImage"}}]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["bad_diff.mbypkg", "0.0", "session", "Session_20261124_200000_001", """{"id":"Session_20261124_200000_001","components":[{"id":"Component_20261124_200000_001","index":1,"kind":"Quiz","quiz":{"id":"Component_20261124_200000_001","quizType":"Mixed","questions":[{"id":"Q_20261124_200000_001","index":1,"questionType":"diff","payloadJson":"{\"mode\":\"fill\",\"headers\":[\"A\",\"B\"],\"rows\":null}"}]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
+        yield return ["null_blanks.mbypkg", "0.0", "session", "Session_20261124_120000_992", """{"id":"Session_20261124_120000_992","components":[{"id":"Component_20261124_120000_992","index":1,"kind":"Quiz","quiz":{"id":"Component_20261124_120000_992","quizType":"Mixed","questions":[{"id":"Q_20261124_120000_992","index":1,"questionType":"fill-blank","payloadJson":"{\"template\":\"Enzyme is {{PFK-1}}.\"}"}]},"articleBlocks":[]}]}""", null, null, "Package.InvalidWorkspace"];
     }
 
     [Fact]
@@ -613,7 +613,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         using (var za = ZipFile.Open(nestedPkg, ZipArchiveMode.Create))
         {
             using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
-                await w.WriteAsync($$"""{"packageVersion":"0.0","kind":"session","id":"{{wsId}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/subA/fig.png","assets/subB/fig.png"]}""");
+                await w.WriteAsync($$"""{"packageVersion":"0.0","kind":"session","id":"{{wsId}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/subA/fig.png","assets/subB/fig.png"],"targetPlatform":"desktop"}""");
             using (var w = new StreamWriter(za.CreateEntry("workspace.json").Open()))
                 await w.WriteAsync($$"""
                 {
@@ -655,7 +655,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         using (var za = ZipFile.Open(dupPkg, ZipArchiveMode.Create))
         {
             using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
-                await w.WriteAsync($$"""{"packageVersion":"0.0","kind":"session","id":"{{dupWsId}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/sub/fig.png"]}""");
+                await w.WriteAsync($$"""{"packageVersion":"0.0","kind":"session","id":"{{dupWsId}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/sub/fig.png"],"targetPlatform":"desktop"}""");
             using (var w = new StreamWriter(za.CreateEntry("workspace.json").Open()))
                 await w.WriteAsync($$"""{"id":"{{dupWsId}}","components":[]}""");
 
