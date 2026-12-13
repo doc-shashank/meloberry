@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,24 +10,22 @@ public sealed class MatchSpecModule : IContentSpecModule
     public static MatchSpecModule Instance { get; } = new();
 
     public IContentSpecDescriptor Descriptor => MatchSpecDescriptor.Instance;
-    public string MarkdownHint => "Wrap in `:::match` ... `:::` with `- Left :: Right` pairs.";
-    public string MarkdownStarter => ":::match\n- Receptor A :: Mechanism 1\n- Receptor B :: Mechanism 2\n:::";
+    public string AuthoringHint => "Provide >=2 pairs [{left, right}] with optional distractors[], title, and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "match",
             CompactSignature: """
-                // Question: match (two-column pairing with optional distractor decoys)
-                { type:"match", ref?:string, title?:string, pairs:[{left:string,right:string}], distractors?:string[], explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::match{title?="..."}\n- Left :: Right\n! Distractor\n:::explanation\n...\n:::
+                // Quiz spec: match (two-column pairing with optional distractor decoys)
+                { id?:string, topic:"match", data:{ title?:string, pairs:[{left:string,right:string}], distractors?:string[], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::match{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Two-column matching question with optional unmatched distractors.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("match"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("match"),
                 new("title", "string", false, "Optional prompt/heading."),
                 new("pairs", "array<matchPair>", true, "At least 2 {left, right} pairs."),
                 new("distractors", "array<string>", false, "Optional right-column decoy choices."),
@@ -37,7 +34,6 @@ public sealed class MatchSpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "match",
                 title = "Match Receptors",
                 pairs = new object[]
                 {
@@ -87,23 +83,5 @@ public sealed class MatchSpecModule : IContentSpecModule
                 context.AddWarning("Lint.ExcessiveMatchDistractors", pq.Id, $"Match question has {p.Distractors.Count} distractors (recommended max {Math.Min(p.Pairs?.Count ?? PayloadRules.MaxMatchDistractors, PayloadRules.MaxMatchDistractors)}).");
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<MatchPayload>(question.PayloadJson, out var mt);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (!string.IsNullOrWhiteSpace(mt?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(mt.Title)}\"");
-        sb.AppendLine(attrs.Count == 0 ? $"{fence}match" : $"{fence}match{{{string.Join(' ', attrs)}}}");
-        foreach (var p in mt?.Pairs ?? [])
-            sb.AppendLine($"- {p.Left} :: {p.Right}");
-        foreach (var d in mt?.Distractors ?? [])
-            sb.AppendLine($"! {d}");
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, mt?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

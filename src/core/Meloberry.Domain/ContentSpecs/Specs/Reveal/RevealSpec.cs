@@ -1,8 +1,6 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Payloads
 {
@@ -19,70 +17,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
     public static partial class PayloadRules
     {
         public const int MaxRevealSteps = 20;
-
-        public static Result<IReadOnlyList<RevealStep>> ParseRevealSteps(string? rawBody)
-        {
-            if (string.IsNullOrWhiteSpace(rawBody))
-                return new Error("Reveal.EmptySteps", ":::reveal block must contain at least one '> Step Heading' card.", ErrorType.Validation);
-
-            var lines = rawBody.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            var steps = new List<RevealStep>();
-            string? curHeading = null;
-            var curBody = new StringBuilder();
-            string? activeFence = null;
-
-            void FlushStep()
-            {
-                if (curHeading is null) return;
-                steps.Add(new RevealStep(steps.Count, curHeading.Trim(), curBody.ToString().Trim()));
-                curHeading = null;
-                curBody.Clear();
-            }
-
-            foreach (var rawLine in lines)
-            {
-                var trimmed = rawLine.Trim();
-                if (MarkdownFenceHelper.TryUpdateFenceState(trimmed, ref activeFence))
-                {
-                    if (curHeading is null)
-                        return new Error("Reveal.MissingHeading", "Text or code fences inside :::reveal must appear under a '> Step Heading' line.", ErrorType.Validation);
-                    if (curBody.Length > 0) curBody.Append('\n');
-                    curBody.Append(rawLine.TrimEnd());
-                    continue;
-                }
-
-                if (activeFence is null && rawLine.TrimStart().StartsWith('>'))
-                {
-                    FlushStep();
-                    var heading = rawLine.TrimStart()[1..].Trim();
-                    if (string.IsNullOrWhiteSpace(heading))
-                        return new Error("Reveal.EmptyHeading", "Each '> Step Heading' in :::reveal must have a non-empty heading.", ErrorType.Validation);
-                    curHeading = heading;
-                    continue;
-                }
-
-                if (curHeading is null)
-                {
-                    if (string.IsNullOrWhiteSpace(rawLine)) continue;
-                    return new Error("Reveal.MissingHeading", $"Line '{trimmed}' appears before any '> Step Heading' in :::reveal.", ErrorType.Validation);
-                }
-
-                if (curBody.Length > 0) curBody.Append('\n');
-                curBody.Append(rawLine.TrimEnd());
-            }
-
-            FlushStep();
-            if (steps.Count == 0)
-                return new Error("Reveal.EmptySteps", ":::reveal block must contain at least one '> Step Heading' card.", ErrorType.Validation);
-
-            foreach (var step in steps)
-            {
-                if (string.IsNullOrWhiteSpace(step.Body))
-                    return new Error("Reveal.EmptyStepBody", $"Step '{step.Heading}' inside :::reveal must have non-empty body content.", ErrorType.Validation);
-            }
-
-            return steps;
-        }
     }
 }
 

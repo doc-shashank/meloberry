@@ -362,122 +362,50 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         var srcDir = _fx.SubDir("pkg_src");
         await TestAssets.WritePngAsync(Path.Combine(srcDir, "img.png"));
-        await File.WriteAllTextAsync(Path.Combine(srcDir, "_session.md"), "---\nkind: session\ntitle: All Components Pack\n---\n");
-        await File.WriteAllTextAsync(Path.Combine(srcDir, "01-art.md"), """
-            ---
-            title: Article
-            ---
-
-            ![Diag](img.png "Fig. 1 $\Delta G$")
-
-            :::callout{tone="pearl" title="Pearl Title"}
-            Pearl text.
-            :::
-
-            :::table{title="Tbl" hideableCols="2"}
-            | A | B |
-            |---|---|
-            | 1 | 2 |
-            :::
-
-            :::diagram-explore{image="img.png" title="Expl"}
-            boxes:
-              - label: "Node"
-                rect: [0.1, 0.1, 0.2, 0.2]
-                note: "Important"
-            :::
-
-            :::reveal{title="Rev"}
-            > Step 1
-            Body
-            :::
-
-            :::link{id="c1" title="Card" image="img.png"}
-            Card body
-            :::
-
-            See [Card](mby://card/c1).
-            """);
-        await File.WriteAllTextAsync(Path.Combine(srcDir, "02-quiz.md"), """
-            ---
-            kind: quiz
-            quizType: mixed
-            title: Quiz
-            ---
-
-            :::mcq
-            Q?
-            - [x] A
-            - [ ] B
-            :::
-
-            :::flashcard
-            :::front
-            F
-            :::back
-            B
-            :::
-
-            :::fill-blank
-            Ans {{42}}.
-            :::
-
-            :::assertion-reason{answer="both-explain"}
-            A: A
-            R: R
-            :::
-
-            :::spot-error{image="img.png"}
-            In [a], [~~b~~ -> c].
-            :::
-
-            :::diff{mode="spot-wrong"}
-            | A | B |
-            |---|---|
-            | ~~1~~ -> 2 | 3 |
-            :::
-
-            :::mechanism
-            1. Step 1
-            2. Step 2
-            :::
-
-            :::relabel{image="img.png" mode="bank" style="blur"}
-            boxes:
-              - label: "Node"
-                rect: [0.1, 0.1, 0.2, 0.2]
-            :::
-
-            :::classify
-            [B1]
-            - I1
-            [B2]
-            - I2
-            :::
-
-            :::match
-            - L1 :: R1
-            - L2 :: R2
-            :::
-
-            :::numeric{answer=10 tolerance=1}
-            Num?
-            :::
-
-            :::case
-            Stem.
-            ::::mcq
-            S1?
-            - [x] X
-            - [ ] Y
-            ::::
-            ::::numeric{answer=5 tolerance=1}
-            S2?
-            ::::
-            :::
+        var irPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "All Components Pack",
+              "components": [
+                {
+                  "id": "art_pack",
+                  "kind": "article",
+                  "title": "Article",
+                  "specs": [
+                    { "id": "s_img", "topic": "image", "data": { "imagePath": "img.png", "caption": "Fig. 1 $\\Delta G$", "alt": "Diag" } },
+                    { "id": "s_call", "topic": "callout", "data": { "tone": "pearl", "title": "Pearl Title", "text": "Pearl text." } },
+                    { "id": "s_tbl", "topic": "table", "data": { "title": "Tbl", "hideableCols": [2], "headers": ["A", "B"], "rows": [["1", "2"]] } },
+                    { "id": "s_diag", "topic": "diagram-explore", "data": { "imagePath": "img.png", "title": "Expl", "hotspots": [{ "label": "Node", "rect": [0.1, 0.1, 0.2, 0.2], "note": "Important" }] } },
+                    { "id": "s_rev", "topic": "reveal", "data": { "title": "Rev", "steps": [{ "heading": "Step 1", "body": "Body" }] } },
+                    { "id": "s_lnk", "topic": "link", "data": { "id": "card_ref", "title": "Card", "imagePath": "img.png", "text": "Card body" } },
+                    { "id": "s_txt", "topic": "text", "data": { "text": "See [Card](mby://card/card_ref)." } }
+                  ]
+                },
+                {
+                  "id": "quiz_pack",
+                  "kind": "quiz",
+                  "title": "Quiz",
+                  "specs": [
+                    { "id": "s_mcq", "topic": "mcq", "data": { "text": "Q?", "options": [{ "text": "A", "isCorrect": true }, { "text": "B", "isCorrect": false }] } },
+                    { "id": "s_fc", "topic": "flashcard", "data": { "front": { "text": "F" }, "back": { "text": "B" } } },
+                    { "id": "s_fb", "topic": "fill-blank", "data": { "text": "Ans {{42}}." } },
+                    { "id": "s_ar", "topic": "assertion-reason", "data": { "assertion": "A", "reason": "R", "answer": "both-explain", "scheme": "4opt" } },
+                    { "id": "s_se", "topic": "spot-error", "data": { "imagePath": "img.png", "text": "In [a], [~~b~~ -> c]." } },
+                    { "id": "s_diff", "topic": "diff", "data": { "mode": "spot-wrong", "headers": ["A", "B"], "rows": [["~~1~~ -> 2", "3"]] } },
+                    { "id": "s_mech", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "Step 1" }, { "orderGroup": 2, "text": "Step 2" }] } },
+                    { "id": "s_rel", "topic": "relabel", "data": { "imagePath": "img.png", "mode": "bank", "style": "blur", "boxes": [{ "label": "Node", "rect": [0.1, 0.1, 0.2, 0.2] }] } },
+                    { "id": "s_cls", "topic": "classify", "data": { "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "I1" }, { "bucket": "B2", "text": "I2" }] } },
+                    { "id": "s_mat", "topic": "match", "data": { "pairs": [{ "left": "L1", "right": "R1" }, { "left": "L2", "right": "R2" }] } },
+                    { "id": "s_num", "topic": "numeric", "data": { "prompt": "Num?", "answer": 10, "tolerance": 1, "toleranceMode": "absolute" } },
+                    { "id": "s_case", "topic": "case", "data": { "stem": "Stem.", "questions": [{ "topic": "mcq", "data": { "text": "S1?", "options": [{ "text": "X", "isCorrect": true }, { "text": "Y", "isCorrect": false }] } }, { "topic": "numeric", "data": { "prompt": "S2?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }] } }
+                  ]
+                }
+              ]
+            }
             """);
 
-        var applied = (await apply.HandleAsync(new ApplySpecCommand(srcDir, WorkingDirectory: _fx.WorkDir))).Value;
+        var applied = (await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir))).Value;
         var pkgV2 = Path.Combine(_fx.TempRoot, "all_v2.mbypkg");
         Assert.True((await export.HandleAsync(new ExportPackageCommand(applied.TargetId, pkgV2, "android"))).IsSuccess);
 
@@ -501,7 +429,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         // Export simple quiz for v2 null-omission + BOM import check
         var simple = (await apply.HandleAsync(new ApplySpecCommand(null,
-            """{"kind":"quiz","quizType":"mcq","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5"}]}]}""", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Simple Quiz","components":[{"id":"simple_quiz","kind":"quiz","title":"Simple Quiz","specs":[{"id":"q_add","topic":"mcq","data":{"text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5","isCorrect":false}]}}]}]}""", _fx.WorkDir))).Value;
         var simplePkg = Path.Combine(_fx.TempRoot, "simple.mbypkg");
         Assert.True((await export.HandleAsync(new ExportPackageCommand(simple.TargetId, simplePkg, "android"))).IsSuccess);
         using (var zip = ZipFile.OpenRead(simplePkg))
@@ -542,7 +470,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
 
         var applied = (await apply.HandleAsync(new ApplySpecCommand(
             null,
-            """{"kind":"quiz","quizType":"mcq","title":"Meta Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
+            """{"schemaVersion":"0.0","title":"Meta Quiz","components":[{"id":"meta_quiz","kind":"quiz","title":"Meta Quiz","specs":[{"id":"q_meta","topic":"mcq","data":{"text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3","isCorrect":false}]}}]}]}""",
             _fx.WorkDir))).Value;
 
         var androidPkg = Path.Combine(_fx.TempRoot, "android_with_layout.mbypkg");

@@ -26,7 +26,7 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 | `Kernel` | `Kernel` | Shared primitives (`Result`, `PathConfinement`, `ChainTransactionManager`, `SqliteAppSettingsStore`, `ExecutableResolver`) |
 | `ContentSpecs` | `Kernel`, `ContentSpecs` | 19-spec IR, payloads, registries, schema, linting, spec/Markdown projection, parsers |
 | `Workspaces` | `Kernel`, `ContentSpecs`, `Workspaces`, `Media` | Workspace listing, declarative apply, entity addressing, SQLite workspace persistence |
-| `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media` | Workspace drafts, presets, scaffolding, `session.yaml` manifest parsing, readiness validation |
+| `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media` | Workspace drafts, presets, scaffolding, readiness validation |
 | `Layouts` | `Kernel`, `ContentSpecs`, `Layouts` | 20 layout profiles (Tier-1 + Tier-2), bounds catalog, `LayoutEditorPageBuilder`, SQLite layout store |
 | `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
 | `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v0 (`packageVersion: "0.0"`) reader, writer, export/import handlers |
@@ -42,14 +42,14 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`; 12 question: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`, `case`) are modularized across four registries:
 
 * **Domain (`DomainContentSpecRegistry` / `IContentSpecDescriptor`)**: Canonical spec identity, payload rules, asset collection (`WorkspaceAssetCollector`), Markdown text enumeration, and `.mbypkg` payload validation.
-* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), and Markdown round-trip projection (`WorkspaceMarkdownProjector`).
+* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), and canonical JSON Session IR round-trip projection (`WorkspaceIrProjector`).
 * **Infrastructure WebApp (`WebSpecRendererRegistry` / `IWebSpecRenderer`)**: Slide/block HTML model rendering (`SlidingWebAppGenerator`, `DraftCanvasPageBuilder`) and `WebAppFeatureSet` tree-shaking contributions.
-* **Infrastructure Markdown (`MarkdownDirectiveParserRegistry` / `IMarkdownDirectiveParser`)**: Fenced `:::` / `::::` directive parsing (`MarkdownSpecParser` + `MarkdownDirectiveFrame`).
+* **Infrastructure Session IR (`SessionIrLoader` / `ISessionIrLoader`)**: Strict canonical JSON Session IR (`session.json`, `schemaVersion: "0.0"`) loader with plain Markdown `bodyFile` prose support, disallowed unmapped properties, and multi-error JSON path reporting.
 
 ### Adding a 20th Spec Checklist
 1. **Domain**: Add `Domain/ContentSpecs/Specs/<Name>/` payload record + `IContentSpecDescriptor` and register in `DomainContentSpecRegistry.Default` (plus `ArticleBlockKind` or `QuestionType` enum).
-2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, and Markdown projection) and register in `ContentSpecRegistry.Default`.
-3. **Infrastructure**: Add `IMarkdownDirectiveParser` in `Infrastructure/ContentSpecs/Directives/` (register in `MarkdownDirectiveParserRegistry.Default`), `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
+2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, and IR projection) and register in `ContentSpecRegistry.Default`.
+3. **Infrastructure**: Add parsing in `SessionIrLoader`, `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
 4. **Layouts & Tests**: Add bounds profile in `LayoutBoundsCatalog` and cover round-trip + CDP in `KitchenSinkGoldenIntegrationTests`.
 
 ---
@@ -75,7 +75,7 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 * On rollback, WAL/SHM sidecars are purged, `.db` backups are restored, moved workspace deletions are moved back, and **journaled asset rollback** deletes only newly introduced files/empty directories under `assets/`.
 
 ### In-Memory `FinalizeDraftHandler` Compilation
-* `FinalizeDraftHandler` compiles draft Markdown files **in memory** via `GenerateScaffoldHandler` and parses them directly via `IDeclarativeSpecLoader.LoadFromMarkdownFilesAsync` (staging a lightweight temp overlay only if `assets/placeholder.png` is needed and absent).
+* `FinalizeDraftHandler` compiles canonical Session IR JSON **in memory** via `GenerateScaffoldHandler` and parses it directly via `ISessionIrLoader.LoadJsonAsync` (staging a lightweight temp overlay only if `assets/placeholder.png` is needed and absent).
 * On success, no `.meloberry/build-src/stage_*` directory is written. On failure after scaffold generation, staging files are preserved in `.meloberry/build-src/stage_*` for diagnosis (pruned to retain the 3 most recent failed stages).
 
 ---

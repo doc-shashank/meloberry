@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 
@@ -5,15 +6,12 @@ namespace Meloberry.Domain.Drafting.Scaffolding;
 
 public enum BlueprintComponentKind { Article, Quiz }
 
-public enum BlueprintContentMode { None, RawText, MarkdownFile, ImageFile }
+public enum BlueprintContentMode { None, Data, BodyFile }
 
 public sealed record BlueprintContentSource(
     BlueprintContentMode Mode = BlueprintContentMode.None,
-    string? RawText = null,
-    string? MarkdownFilePath = null,
-    string? ImagePath = null,
-    string? Caption = null,
-    string? AltText = null);
+    JsonElement? Data = null,
+    string? BodyFile = null);
 
 public sealed record BlueprintSpecInstance(
     string Id,
@@ -48,10 +46,8 @@ public sealed record ScaffoldMissingContentItem(
     string Topic);
 
 public sealed record GeneratedScaffoldOutput(
-    string Format,
     string Slug,
-    string? RawJson,
-    IReadOnlyDictionary<string, string>? MarkdownFiles,
+    string RawJson,
     IReadOnlyList<string> ReferencedAssetPaths,
     IReadOnlyList<ScaffoldMissingContentItem> MissingContentSpecs,
     IReadOnlyList<string> PlaceholderSpecsUsed,

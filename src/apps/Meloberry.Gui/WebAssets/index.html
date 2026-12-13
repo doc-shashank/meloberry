@@ -189,13 +189,12 @@
 
         <div id="specContentModeBar" class="row-between wrap gap-8">
           <div class="segmented segmented-inline" id="specContentModeTabs">
-            <button class="seg-btn active" type="button" data-spec-content-mode="rawText">Write Content</button>
-            <button class="seg-btn" type="button" data-spec-content-mode="markdownFile">Link .md File</button>
-            <button class="seg-btn" type="button" data-spec-content-mode="imageFile">Image Attach</button>
+            <button class="seg-btn active" type="button" data-spec-content-mode="data">Structured Data</button>
+            <button class="seg-btn" type="button" data-spec-content-mode="bodyFile">Link .md File</button>
           </div>
           <div class="segmented segmented-inline hidden" id="specEditorViewTabs" role="group" aria-label="Editor view">
             <button class="seg-btn active" type="button" data-spec-editor-view="form">Form</button>
-            <button class="seg-btn" type="button" data-spec-editor-view="source">Source</button>
+            <button class="seg-btn" type="button" data-spec-editor-view="source">JSON</button>
           </div>
         </div>
 
@@ -222,15 +221,15 @@
         <div id="specContentFormPane" class="spec-form-pane hidden"></div>
 
         <div id="specContentRawPane">
-          <textarea id="specContentRawInput" class="textarea spec-content-raw-input" rows="8" placeholder="Write content here or click + Starter for a ready-to-edit template..."></textarea>
+          <textarea id="specContentRawInput" class="textarea spec-content-raw-input" rows="8" placeholder="Write spec JSON data object here or click + Starter for a ready-to-edit template..."></textarea>
         </div>
 
         <div id="specContentFilePane" class="hidden">
           <div class="row gap-8">
-            <input id="specContentFilePath" type="text" class="input" style="flex:1 1 auto;" placeholder="notes/section.md" />
+            <input id="specContentFilePath" type="text" class="input" style="flex:1 1 auto;" placeholder="content/section.md" />
             <button id="btnPickSpecMdFile" class="btn btn-h30 btn-ghost" type="button">Browse .md...</button>
           </div>
-          <p class="muted" style="margin:6px 0 0;">If the file does not start with <code>:::</code>, Finalize smart-wraps it for this spec automatically.</p>
+          <p class="muted" style="margin:6px 0 0;">Plain Markdown prose or GFM pipe table loaded into this spec via <code>bodyFile</code>.</p>
         </div>
 
         <details id="specModalNotesDetails" class="notes-disclosure">

@@ -119,13 +119,23 @@ public sealed class WorkspaceTestFixture : IDisposable
     }
 }
 
-public sealed class StubSpecLoader : IDeclarativeSpecLoader
+public sealed class StubSpecLoader : ISessionIrLoader
 {
     public DeclarativeApplySpec? NextSpec { get; set; }
 
-    public Task<Result<DeclarativeApplySpec>> LoadAsync(string specPath, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Result<DeclarativeApplySpec>.Success(NextSpec!));
+    public Task<SessionIrLoadResult> LoadFileAsync(string sessionJsonPath, string? workspaceDirectory = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SessionIrLoadResult(NextSpec, null, []));
 
-    public Task<Result<DeclarativeApplySpec>> LoadFromTextAsync(string rawText, CancellationToken cancellationToken = default) =>
+    public Task<SessionIrLoadResult> LoadJsonAsync(string rawJson, string baseDirectory, string sourceLabel = "<json>", CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SessionIrLoadResult(NextSpec, null, []));
+
+    public Task<Result<DeclarativeApplySpec>> ParseSpecDataAsync(
+        string topic,
+        System.Text.Json.JsonElement? data,
+        string? bodyFile = null,
+        string? baseDirectory = null,
+        string? refKey = null,
+        Dictionary<string, string>? layoutOverrides = null,
+        CancellationToken cancellationToken = default) =>
         Task.FromResult(Result<DeclarativeApplySpec>.Success(NextSpec!));
 }

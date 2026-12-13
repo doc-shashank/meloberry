@@ -120,7 +120,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 1. Math only in callout title still bundles KaTeX
         var titleMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
-            "---\ntitle: Title Math\n---\n\n:::callout{tone=\"pearl\" title=\"$\\text{Na}^+$ Channel\"}\nPlain body.\n:::\n", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Title Math","components":[{"id":"art_tm","kind":"article","title":"Title Math","specs":[{"id":"s_call","topic":"callout","data":{"tone":"pearl","title":"$\\text{Na}^+$ Channel","text":"Plain body."}}]}]}""", _fx.WorkDir))).Value;
         var titleMathWeb = Path.Combine(_fx.TempRoot, "web_title_math");
         Assert.True((await build.HandleAsync(new BuildWebAppCommand(titleMathApplied.TargetId, titleMathWeb, StaticVerifyOnly: true, ThemeOverride: "paper"))).IsSuccess);
         Assert.True(File.Exists(Path.Combine(titleMathWeb, "katex", "katex.min.js")));
@@ -132,13 +132,19 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var specPath = Path.Combine(srcDir, "spec.json");
         await File.WriteAllTextAsync(specPath, """
         {
-          "kind": "quiz",
-          "quizType": "mixed",
+          "schemaVersion": "0.0",
           "title": "Web Security & Math",
-          "questions": [
-            { "type": "flashcard", "front": { "text": "<script>alert(1)</script> [x](javascript:alert(2)) [svg](data:image/svg+xml,<svg onload=alert(1)>) [xhtml](data:application/xhtml+xml,<html/>)", "imagePath": "diagram..final v2.png" }, "back": { "text": "Back **safe**" } },
-            { "type": "fill-blank", "text": "Compute value: {{$\\sqrt{4}$ | 2}}." },
-            { "type": "spot-error", "requireFix": true, "text": "Given [x is real], result is [~~2~~ -> $\\sqrt{4}$]." }
+          "components": [
+            {
+              "id": "quiz_sec",
+              "kind": "quiz",
+              "title": "Web Security & Math",
+              "specs": [
+                { "id": "s_fc", "topic": "flashcard", "data": { "front": { "text": "<script>alert(1)</script> [x](javascript:alert(2)) [svg](data:image/svg+xml,<svg onload=alert(1)>) [xhtml](data:application/xhtml+xml,<html/>)", "imagePath": "diagram..final v2.png" }, "back": { "text": "Back **safe**" } } },
+                { "id": "s_fb", "topic": "fill-blank", "data": { "text": "Compute value: {{$\\sqrt{4}$ | 2}}." } },
+                { "id": "s_se", "topic": "spot-error", "data": { "requireFix": true, "text": "Given [x is real], result is [~~2~~ -> $\\sqrt{4}$]." } }
+              ]
+            }
           ]
         }
         """);
@@ -210,190 +216,54 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var modDir = _fx.SubDir("cdp_master");
         await TestAssets.WritePngAsync(Path.Combine(modDir, "assets", "heart.png"));
-        await File.WriteAllTextAsync(Path.Combine(modDir, "_session.md"), "---\nkind: session\ntitle: Master CDP Showcase\n---\n");
-
-        await File.WriteAllTextAsync(Path.Combine(modDir, "01-article.md"), """
-            ---
-            title: Master Article Blocks
-            ref: art-master
-            ---
-
-            # Overview
-
-            Normal paragraph with $x^2 + y^2 = z^2$ and [Pearl Card](mby://card/card-1).
-
-            ![Heart Diagram](assets/heart.png "Fig. 1 Cardiac chambers")
-
-            :::callout{tone="pearl" title="Serum $\text{Na}^+$ Note"}
-            Hyponatremia shifts water intracellularly.
-            :::
-
-            :::link{id="card-1" title="Pearl Card"}
-            Quick reference card with $\Delta G$.
-            :::
-
-            :::table{title="Serum $\text{Ca}^{2+}$ Balance" stickyFirstCol=true hideableCols="2,3" caption="Key changes"}
-            | Condition | Serum $\text{K}^+$ | Serum $\text{Ca}^{2+}$ |
-            | :--- | :---: | :---: |
-            | Loop diuretics | Decreased | Decreased |
-            | Thiazides | Decreased | Increased |
-            :::footnote
-            Monitor ECG for U waves.
-            :::
-
-            :::diagram-explore{image="assets/heart.png" title="Chambers"}
-            boxes:
-              - label: "Right Atrium"
-                rect: [0.15, 0.20, 0.22, 0.18]
-                note: "Receives venous return ($\text{SVC}/\text{IVC}$)."
-              - label: "Left Ventricle"
-                rect: [0.55, 0.45, 0.25, 0.22]
-                note: "Pumps oxygenated blood into the aorta."
-            :::
-
-            :::reveal{title="Frank-Starling Check" showFirst=false}
-            > Step 1: Preload Increase
-            Increased end-diastolic volume stretches sarcomeres.
-
-            > Step 2: Stroke Volume
-            $\Delta SV$ increases proportionally.
-            :::
+        var irPath = Path.Combine(modDir, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Master CDP Showcase",
+              "components": [
+                {
+                  "id": "art-master",
+                  "kind": "article",
+                  "title": "Master Article Blocks",
+                  "specs": [
+                    { "id": "s_txt", "topic": "text", "data": { "text": "# Overview\n\nNormal paragraph with $x^2 + y^2 = z^2$ and [Pearl Card](mby://card/card-1)." } },
+                    { "id": "s_img", "topic": "image", "data": { "imagePath": "assets/heart.png", "caption": "Fig. 1 Cardiac chambers", "alt": "Heart Diagram" } },
+                    { "id": "s_call", "topic": "callout", "data": { "tone": "pearl", "title": "Serum $\\text{Na}^+$ Note", "text": "Hyponatremia shifts water intracellularly." } },
+                    { "id": "s_lnk", "topic": "link", "data": { "id": "card-1", "title": "Pearl Card", "text": "Quick reference card with $\\Delta G$." } },
+                    { "id": "s_tbl", "topic": "table", "data": { "title": "Serum $\\text{Ca}^{2+}$ Balance", "stickyFirstCol": true, "hideableCols": [2, 3], "caption": "Key changes", "headers": ["Condition", "Serum $\\text{K}^+$", "Serum $\\text{Ca}^{2+}$"], "alignments": ["left", "center", "center"], "rows": [["Loop diuretics", "Decreased", "Decreased"], ["Thiazides", "Decreased", "Increased"]], "footnote": "Monitor ECG for U waves." } },
+                    { "id": "s_diag", "topic": "diagram-explore", "data": { "imagePath": "assets/heart.png", "title": "Chambers", "hotspots": [{ "label": "Right Atrium", "rect": [0.15, 0.20, 0.22, 0.18], "note": "Receives venous return ($\\text{SVC}/\\text{IVC}$)." }, { "label": "Left Ventricle", "rect": [0.55, 0.45, 0.25, 0.22], "note": "Pumps oxygenated blood into the aorta." }] } },
+                    { "id": "s_rev", "topic": "reveal", "data": { "title": "Frank-Starling Check", "showFirst": false, "steps": [{ "heading": "Step 1: Preload Increase", "body": "Increased end-diastolic volume stretches sarcomeres." }, { "heading": "Step 2: Stroke Volume", "body": "$\\Delta SV$ increases proportionally." }] } }
+                  ]
+                },
+                {
+                  "id": "quiz-master",
+                  "kind": "quiz",
+                  "title": "Master Interactive Quiz",
+                  "specs": [
+                    { "id": "s_mcq1", "topic": "mcq", "data": { "text": "Question 1 prompt?", "options": [{ "text": "Correct 1", "isCorrect": true }, { "text": "Wrong 1", "isCorrect": false }], "explanation": "Q1 explanation text." } },
+                    { "id": "s_mcq2", "topic": "mcq", "data": { "text": "Question 2 prompt?", "options": [{ "text": "Correct 2", "isCorrect": true }, { "text": "Wrong 2", "isCorrect": false }], "explanation": "Q2 explanation text." } },
+                    { "id": "s_fc", "topic": "flashcard", "data": { "front": { "text": "Front term" }, "back": { "text": "Back definition" } } },
+                    { "id": "s_fb", "topic": "fill-blank", "data": { "fuzzy": true, "text": "Formula $\\frac{1}{\\sqrt{2}}$ evaluates to {{0.707 | $\\frac{\\sqrt{2}}{2}$}}." } },
+                    { "id": "s_ar", "topic": "assertion-reason", "data": { "assertion": "Aspirin is avoided in children with viral illness.", "reason": "Aspirin acetylates COX-1 irreversibly.", "answer": "both-no-explain", "scheme": "4opt" } },
+                    { "id": "s_se", "topic": "spot-error", "data": { "requireFix": true, "allowNoError": true, "text": "In [primary hyperparathyroidism], calcium is [elevated] and phosphate is [~~elevated~~ -> decreased]." } },
+                    { "id": "s_diff1", "topic": "diff", "data": { "mode": "spot-wrong", "allowNoError": true, "title": "Gram $\\text{Wall}$", "headers": ["Property", "Gram+", "Gram-"], "rows": [["Outer membrane", "~~Present~~ -> $\\text{Absent}$", "Present"]] } },
+                    { "id": "s_diff2", "topic": "diff", "data": { "mode": "fill", "bank": true, "title": "Acid-Base", "headers": ["Disorder", "Primary"], "rows": [["Respiratory Acidosis", "{{$\\text{PaCO}_2$ rise | High PaCO2}}"]] } },
+                    { "id": "s_diff3", "topic": "diff", "data": { "mode": "rearrange", "title": "Diabetes", "headers": ["Feature", "Type 1", "Type 2"], "rows": [["Onset", "Childhood", "Adulthood"]] } },
+                    { "id": "s_mech", "topic": "mechanism", "data": { "title": "RAAS Pathway", "steps": [{ "orderGroup": 1, "text": "Renin release" }, { "orderGroup": 2, "text": "Angiotensin I formation" }, { "orderGroup": 3, "text": "Efferent vasoconstriction" }, { "orderGroup": 3, "text": "Aldosterone secretion" }, { "orderGroup": 0, "text": "ANP stimulates renin", "isDistractor": true }] } },
+                    { "id": "s_rel1", "topic": "relabel", "data": { "imagePath": "assets/heart.png", "mode": "bank", "style": "blur", "prompt": "Match the labels ($\\text{Na}^+$).", "distractors": ["Collecting duct"], "boxes": [{ "label": "Proximal tubule", "rect": [0.10, 0.15, 0.30, 0.18] }, { "label": "Glomerulus", "rect": [0.55, 0.45, 0.30, 0.18] }], "explanation": "Proximal tubule reabsorbs $\\text{Na}^+$." } },
+                    { "id": "s_rel2", "topic": "relabel", "data": { "imagePath": "assets/heart.png", "mode": "reveal", "style": "whiteout", "prompt": "Tap masks to reveal.", "boxes": [{ "label": "Loop of Henle", "rect": [0.20, 0.30, 0.28, 0.18] }] } },
+                    { "id": "s_cls", "topic": "classify", "data": { "title": "Circuit Classification", "buckets": ["Pulmonary", "Systemic"], "items": [{ "bucket": "Pulmonary", "text": "Right Ventricle" }, { "bucket": "Pulmonary", "text": "Pulmonary Trunk" }, { "bucket": "Systemic", "text": "Left Ventricle" }], "explanation": "Right ventricle pumps to pulmonary trunk." } },
+                    { "id": "s_mat", "topic": "match", "data": { "title": "Valves", "pairs": [{ "left": "Mitral", "right": "Left atrium to left ventricle" }, { "left": "Tricuspid", "right": "Right atrium to right ventricle" }], "distractors": ["Aortic valve"], "explanation": "Mitral is bicuspid." } },
+                    { "id": "s_num", "topic": "numeric", "data": { "prompt": "Estimate resting stroke volume ($\\text{SV}$):", "answer": 70, "tolerance": 10, "toleranceMode": "percent", "unit": "mL", "explanation": "Normal SV is ~70 mL." } },
+                    { "id": "s_case", "topic": "case", "data": { "title": "Valvular Murmur Case", "stem": "A 72-year-old presents with systolic murmur radiating to the carotids.", "questions": [{ "topic": "mcq", "data": { "text": "Which lesion is most likely?", "options": [{ "text": "Aortic stenosis", "isCorrect": true }, { "text": "Mitral regurgitation", "isCorrect": false }], "explanation": "Classic presentation of aortic stenosis." } }, { "topic": "numeric", "data": { "prompt": "Upper valve area threshold ($\\text{cm}^2$) for severe AS:", "answer": 1, "tolerance": 0.5, "toleranceMode": "absolute", "unit": "cm2", "explanation": "Severe AS area is < 1.0 cm2." } }] } }
+                  ]
+                }
+              ]
+            }
             """);
 
-        await File.WriteAllTextAsync(Path.Combine(modDir, "02-quiz.md"), """
-            ---
-            kind: quiz
-            quizType: mixed
-            title: Master Interactive Quiz
-            ref: quiz-master
-            ---
-
-            :::mcq
-            Question 1 prompt?
-            - [x] Correct 1
-            - [ ] Wrong 1
-            :::explanation
-            Q1 explanation text.
-            :::
-
-            :::mcq
-            Question 2 prompt?
-            - [x] Correct 2
-            - [ ] Wrong 2
-            :::explanation
-            Q2 explanation text.
-            :::
-
-            :::flashcard
-            :::front
-            Front term
-            :::back
-            Back definition
-            :::
-
-            :::fill-blank{fuzzy=true}
-            Formula $\frac{1}{\sqrt{2}}$ evaluates to {{0.707 | $\frac{\sqrt{2}}{2}$}}.
-            :::
-
-            :::assertion-reason{answer="both-no-explain"}
-            A: Aspirin is avoided in children with viral illness.
-            R: Aspirin acetylates COX-1 irreversibly.
-            :::
-
-            :::spot-error{requireFix=true allowNoError=true}
-            In [primary hyperparathyroidism], calcium is [elevated] and phosphate is [~~elevated~~ -> decreased].
-            :::
-
-            :::diff{mode="spot-wrong" allowNoError=true title="Gram $\text{Wall}$"}
-            | Property | Gram+ | Gram- |
-            | :--- | :--- | :--- |
-            | Outer membrane | ~~Present~~ -> $\text{Absent}$ | Present |
-            :::
-
-            :::diff{mode="fill" bank=true title="Acid-Base"}
-            | Disorder | Primary |
-            | :--- | :--- |
-            | Respiratory Acidosis | {{$\text{PaCO}_2$ rise | High PaCO2}} |
-            :::
-
-            :::diff{mode="rearrange" title="Diabetes"}
-            | Feature | Type 1 | Type 2 |
-            | :--- | :--- | :--- |
-            | Onset | Childhood | Adulthood |
-            :::
-
-            :::mechanism{title="RAAS Pathway"}
-            1. Renin release
-            2. Angiotensin I formation
-            3a. Efferent vasoconstriction
-            3b. Aldosterone secretion
-            ! ANP stimulates renin
-            :::
-
-            :::relabel{image="assets/heart.png" mode="bank" style="blur"}
-            prompt: Match the labels ($\text{Na}^+$).
-            distractors: ["Collecting duct"]
-            boxes:
-              - label: "Proximal tubule"
-                rect: [0.10, 0.15, 0.30, 0.18]
-              - label: "Glomerulus"
-                rect: [0.55, 0.45, 0.30, 0.18]
-            :::explanation
-            Proximal tubule reabsorbs $\text{Na}^+$.
-            :::
-
-            :::relabel{image="assets/heart.png" mode="reveal" style="whiteout"}
-            prompt: Tap masks to reveal.
-            boxes:
-              - label: "Loop of Henle"
-                rect: [0.20, 0.30, 0.28, 0.18]
-            :::
-
-            :::classify{title="Circuit Classification"}
-            [Pulmonary]
-            - Right Ventricle
-            - Pulmonary Trunk
-
-            [Systemic]
-            - Left Ventricle
-            :::explanation
-            Right ventricle pumps to pulmonary trunk.
-            :::
-
-            :::match{title="Valves"}
-            - Mitral :: Left atrium to left ventricle
-            - Tricuspid :: Right atrium to right ventricle
-            ! Aortic valve
-            :::explanation
-            Mitral is bicuspid.
-            :::
-
-            :::numeric{answer=70 tolerance="10%" unit="mL"}
-            Estimate resting stroke volume ($\text{SV}$):
-            :::explanation
-            Normal SV is ~70 mL.
-            :::
-
-            :::case{title="Valvular Murmur Case"}
-            A 72-year-old presents with systolic murmur radiating to the carotids.
-
-            ::::mcq
-            Which lesion is most likely?
-            - [x] Aortic stenosis
-            - [ ] Mitral regurgitation
-            ::::explanation
-            Classic presentation of aortic stenosis.
-            ::::
-
-            ::::numeric{answer=1 tolerance=0.5 unit="cm2"}
-            Upper valve area threshold ($\text{cm}^2$) for severe AS:
-            ::::explanation
-            Severe AS area is < 1.0 cm2.
-            ::::
-            :::
-            """);
-
-        var applied = await apply.HandleAsync(new ApplySpecCommand(modDir, WorkingDirectory: _fx.WorkDir));
+        var applied = await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir));
         Assert.True(applied.IsSuccess, applied.Error?.Description);
 
         var webDir = Path.Combine(_fx.TempRoot, "web_master");
@@ -451,7 +321,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         // 1. Text-only article session (berry theme)
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("global", "themeMode", "berry"))).IsSuccess);
         var textApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
-            "---\ntitle: Plain Notes\n---\n\nJust plain prose without math, images, or links.\n", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Plain Notes","components":[{"id":"art_plain","kind":"article","title":"Plain Notes","specs":[{"id":"s_txt","topic":"text","data":{"text":"Just plain prose without math, images, or links."}}]}]}""", _fx.WorkDir))).Value;
         var textWeb = Path.Combine(_fx.TempRoot, "web_text_only");
         var textBuilt = await build.HandleAsync(new BuildWebAppCommand(textApplied.TargetId, textWeb, StaticVerifyOnly: true));
         Assert.True(textBuilt.IsSuccess && textBuilt.Value.Verify?.Passed == true);
@@ -486,58 +356,84 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("mcq", "optionColumns", "2"))).IsSuccess);
         var dedupRes = await apply.HandleAsync(new ApplySpecCommand(null, """
             {
-              "kind": "quiz",
-              "quizType": "mixed",
+              "schemaVersion": "0.0",
               "title": "Dedup Check",
-              "questions": [
+              "components": [
                 {
-                  "type": "mcq",
-                  "text": "Q1?",
-                  "options": [
-                    { "text": "A", "isCorrect": true },
-                    { "text": "B", "isCorrect": false }
-                  ]
-                },
-                {
-                  "type": "mcq",
-                  "text": "Q2?",
-                  "layoutOverrides": { "cardMaxWidthPx": "720" },
-                  "options": [
-                    { "text": "C", "isCorrect": true },
-                    { "text": "D", "isCorrect": false }
-                  ]
-                },
-                {
-                  "type": "assertion-reason",
-                  "assertion": "Statement one.",
-                  "reason": "Statement two.",
-                  "answer": "both-explain"
-                },
-                {
-                  "type": "diff",
-                  "mode": "spot-wrong",
-                  "title": "Plain Title",
-                  "headers": ["Col A", "Col B"],
-                  "rows": [["Same", "~~Bad~~ -> Good"]]
-                },
-                {
-                  "type": "case",
-                  "title": "Case Inheritance",
-                  "stem": "Clinical scenario.",
-                  "layoutOverrides": { "cardMaxWidthPx": "760" },
-                  "questions": [
+                  "id": "quiz_dedup",
+                  "kind": "quiz",
+                  "title": "Dedup Check",
+                  "specs": [
                     {
-                      "type": "flashcard",
-                      "front": { "text": "Sub front" },
-                      "back": { "text": "Sub back" }
+                      "id": "s_mcq1",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Q1?",
+                        "options": [
+                          { "text": "A", "isCorrect": true },
+                          { "text": "B", "isCorrect": false }
+                        ]
+                      }
                     },
                     {
-                      "type": "mcq",
-                      "text": "Sub MCQ?",
-                      "options": [
-                        { "text": "Yes", "isCorrect": true },
-                        { "text": "No", "isCorrect": false }
-                      ]
+                      "id": "s_mcq2",
+                      "topic": "mcq",
+                      "layoutOverrides": { "cardMaxWidthPx": "720" },
+                      "data": {
+                        "text": "Q2?",
+                        "options": [
+                          { "text": "C", "isCorrect": true },
+                          { "text": "D", "isCorrect": false }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "s_ar",
+                      "topic": "assertion-reason",
+                      "data": {
+                        "assertion": "Statement one.",
+                        "reason": "Statement two.",
+                        "answer": "both-explain",
+                        "scheme": "4opt"
+                      }
+                    },
+                    {
+                      "id": "s_diff",
+                      "topic": "diff",
+                      "data": {
+                        "mode": "spot-wrong",
+                        "title": "Plain Title",
+                        "headers": ["Col A", "Col B"],
+                        "rows": [["Same", "~~Bad~~ -> Good"]]
+                      }
+                    },
+                    {
+                      "id": "s_case",
+                      "topic": "case",
+                      "layoutOverrides": { "cardMaxWidthPx": "760" },
+                      "data": {
+                        "title": "Case Inheritance",
+                        "stem": "Clinical scenario.",
+                        "questions": [
+                          {
+                            "topic": "flashcard",
+                            "data": {
+                              "front": { "text": "Sub front" },
+                              "back": { "text": "Sub back" }
+                            }
+                          },
+                          {
+                            "topic": "mcq",
+                            "data": {
+                              "text": "Sub MCQ?",
+                              "options": [
+                                { "text": "Yes", "isCorrect": true },
+                                { "text": "No", "isCorrect": false }
+                              ]
+                            }
+                          }
+                        ]
+                      }
                     }
                   ]
                 }
@@ -561,7 +457,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 2. Standalone imageless MCQ quiz
         var mcqApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
-            "---\nkind: quiz\nquizType: mcq\ntitle: Solo MCQ\n---\n\n:::mcq\n2 + 2 = ?\n- [x] 4\n- [ ] 5\n:::\n", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Solo MCQ","components":[{"id":"solo_mcq","kind":"quiz","title":"Solo MCQ","specs":[{"id":"s_mcq","topic":"mcq","data":{"text":"2 + 2 = ?","options":[{"text":"4","isCorrect":true},{"text":"5","isCorrect":false}]}}]}]}""", _fx.WorkDir))).Value;
         var mcqWeb = Path.Combine(_fx.TempRoot, "web_solo_mcq");
         var mcqBuilt = await build.HandleAsync(new BuildWebAppCommand(mcqApplied.TargetId, mcqWeb, StaticVerifyOnly: true));
         Assert.True(mcqBuilt.IsSuccess && mcqBuilt.Value.Verify?.Passed == true);
@@ -579,25 +475,43 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 3. Transitive case dependencies (Set3 case hosting Set1 mcq + Set2 fill-blank)
         var caseApplied = (await apply.HandleAsync(new ApplySpecCommand(null, """
-            ---
-            kind: quiz
-            quizType: mixed
-            title: Case Transitive Check
-            ---
-
-            :::case{title="Clinical Vignette"}
-            A patient presents with acute dyspnea.
-
-            ::::mcq
-            First-line bedside imaging?
-            - [x] Chest radiograph
-            - [ ] MRI brain
-            ::::
-
-            ::::fill-blank
-            Normal arterial pH is approximately {{7.40}}.
-            ::::
-            :::
+            {
+              "schemaVersion": "0.0",
+              "title": "Case Transitive Check",
+              "components": [
+                {
+                  "id": "quiz_case",
+                  "kind": "quiz",
+                  "title": "Case Transitive Check",
+                  "specs": [
+                    {
+                      "id": "s_case",
+                      "topic": "case",
+                      "data": {
+                        "title": "Clinical Vignette",
+                        "stem": "A patient presents with acute dyspnea.",
+                        "questions": [
+                          {
+                            "topic": "mcq",
+                            "data": {
+                              "text": "First-line bedside imaging?",
+                              "options": [
+                                { "text": "Chest radiograph", "isCorrect": true },
+                                { "text": "MRI brain", "isCorrect": false }
+                              ]
+                            }
+                          },
+                          {
+                            "topic": "fill-blank",
+                            "data": { "text": "Normal arterial pH is approximately {{7.40}}." }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """, _fx.WorkDir))).Value;
         var caseWeb = Path.Combine(_fx.TempRoot, "web_case_transitive");
         var caseBuilt = await build.HandleAsync(new BuildWebAppCommand(caseApplied.TargetId, caseWeb, StaticVerifyOnly: true));
@@ -623,22 +537,32 @@ public sealed class LayoutAndWebAppTests : IDisposable
         // 4. Stale file cleanup on rebuild into the same output directory
         var heavyDir = _fx.SubDir("heavy_src");
         await TestAssets.WritePngAsync(Path.Combine(heavyDir, "organ.png"));
-        var heavyMdPath = Path.Combine(heavyDir, "heavy.md");
-        await File.WriteAllTextAsync(heavyMdPath, """
-            ---
-            kind: quiz
-            quizType: mixed
-            title: Heavy Math + Relabel
-            ---
-
-            :::relabel{image="organ.png"}
-            prompt: Identify $\alpha$ structure:
-            boxes:
-              - label: "Cortex"
-                rect: [0.1, 0.1, 0.3, 0.3]
-            :::
+        var heavyJsonPath = Path.Combine(heavyDir, "session.json");
+        await File.WriteAllTextAsync(heavyJsonPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Heavy Math + Relabel",
+              "components": [
+                {
+                  "id": "quiz_heavy",
+                  "kind": "quiz",
+                  "title": "Heavy Math + Relabel",
+                  "specs": [
+                    {
+                      "id": "s_rel",
+                      "topic": "relabel",
+                      "data": {
+                        "imagePath": "organ.png",
+                        "prompt": "Identify $\\alpha$ structure:",
+                        "boxes": [{ "label": "Cortex", "rect": [0.1, 0.1, 0.3, 0.3] }]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """);
-        var heavyApplied = (await apply.HandleAsync(new ApplySpecCommand(heavyMdPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var heavyApplied = (await apply.HandleAsync(new ApplySpecCommand(heavyJsonPath, WorkingDirectory: _fx.WorkDir))).Value;
         var reuseWeb = Path.Combine(_fx.TempRoot, "web_reuse");
 
         var firstBuild = await build.HandleAsync(new BuildWebAppCommand(heavyApplied.TargetId, reuseWeb, StaticVerifyOnly: true));
@@ -664,7 +588,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         // 5. Selective KaTeX font families (\mathfrak + \mathbb) copied only when used, and pruned when removed
         var fancyMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
-            "---\ntitle: Fancy Math\n---\n\nLie algebra $\\mathfrak{g} \\subset \\mathbb{R}^n$.\n", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Fancy Math","components":[{"id":"art_fm","kind":"article","title":"Fancy Math","specs":[{"id":"s_txt","topic":"text","data":{"text":"Lie algebra $\\mathfrak{g} \\subset \\mathbb{R}^n$."}}]}]}""", _fx.WorkDir))).Value;
         var fancyWeb = Path.Combine(_fx.TempRoot, "web_fancy_math");
         Assert.True((await build.HandleAsync(new BuildWebAppCommand(fancyMathApplied.TargetId, fancyWeb, StaticVerifyOnly: true))).IsSuccess);
         Assert.True(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_Fraktur-Regular.woff2")));
@@ -766,20 +690,20 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var specJson = """
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "6-Question Pill Test",
           "components": [
             {
+              "id": "quiz_bundle",
               "kind": "quiz",
-              "quizType": "mixed",
               "title": "Quiz Bundle",
-              "questions": [
-                { "type": "mcq", "text": "Q1?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
-                { "type": "mcq", "text": "Q2?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
-                { "type": "mcq", "text": "Q3?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
-                { "type": "mcq", "text": "Q4?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
-                { "type": "mcq", "text": "Q5?", "options": [{"text":"A","isCorrect":true},{"text":"B"}] },
-                { "type": "numeric", "prompt": "Q6?", "answer": 42, "tolerance": "5%", "unit": "mL" }
+              "specs": [
+                { "id": "s_1", "topic": "mcq", "data": { "text": "Q1?", "options": [{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}] } },
+                { "id": "s_2", "topic": "mcq", "data": { "text": "Q2?", "options": [{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}] } },
+                { "id": "s_3", "topic": "mcq", "data": { "text": "Q3?", "options": [{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}] } },
+                { "id": "s_4", "topic": "mcq", "data": { "text": "Q4?", "options": [{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}] } },
+                { "id": "s_5", "topic": "mcq", "data": { "text": "Q5?", "options": [{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}] } },
+                { "id": "s_6", "topic": "numeric", "data": { "prompt": "Q6?", "answer": 42, "tolerance": 5, "toleranceMode": "percent", "unit": "mL" } }
               ]
             }
           ]
@@ -840,7 +764,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
             Assert.Contains(allSpecs, p => p.TargetType == spec);
 
         // Export .mbypkg with --include-layout, build WebApp, reset DB, then import and verify per-spec overrides survive
-        var ws = await apply.HandleAsync(new ApplySpecCommand(null, "---\ntitle: Spec Layout Pkg\n---\n\nHello.\n", _fx.WorkDir));
+        var ws = await apply.HandleAsync(new ApplySpecCommand(null, """{"schemaVersion":"0.0","title":"Spec Layout Pkg","components":[{"id":"art_sl","kind":"article","title":"Spec Layout Pkg","specs":[{"id":"s_txt","topic":"text","data":{"text":"Hello."}}]}]}""", _fx.WorkDir));
         Assert.True(ws.IsSuccess);
         var webOut = Path.Combine(_fx.TempRoot, "spec_layouts_web");
         var buildRes = await buildWebApp.HandleAsync(new BuildWebAppCommand(ws.Value.TargetId, webOut));
@@ -916,7 +840,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("mcq", "showTypeTab", "false"))).IsSuccess);
 
         var ws = await apply.HandleAsync(new ApplySpecCommand(null,
-            "---\nkind: quiz\nquizType: mcq\ntitle: Custom Style MCQ\n---\n\n:::mcq\n1 + 1 = ?\n- [x] 2\n- [ ] 3\n:::\n", _fx.WorkDir));
+            """{"schemaVersion":"0.0","title":"Custom Style MCQ","components":[{"id":"q_csm","kind":"quiz","title":"Custom Style MCQ","specs":[{"id":"s_mcq","topic":"mcq","data":{"text":"1 + 1 = ?","options":[{"text":"2","isCorrect":true},{"text":"3","isCorrect":false}]}}]}]}""", _fx.WorkDir));
         Assert.True(ws.IsSuccess);
         var webOut = Path.Combine(_fx.TempRoot, "custom_style_web");
         var built = await buildWebApp.HandleAsync(new BuildWebAppCommand(ws.Value.TargetId, webOut, StaticVerifyOnly: true));
@@ -958,8 +882,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
             WorkspacePath: _fx.WorkDir,
             ComponentId: compId,
             SpecId: filledSpecId,
-            ContentMode: Meloberry.Domain.Drafting.Scaffolding.BlueprintContentMode.RawText,
-            RawText: "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall."));
+            ContentMode: Meloberry.Domain.Drafting.Scaffolding.BlueprintContentMode.Data,
+            Data: System.Text.Json.JsonSerializer.SerializeToElement(new { text = "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall." })));
         Assert.True(setFilled.IsSuccess);
 
         var addEmpty = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
@@ -998,7 +922,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         var appliedRes = await apply.HandleAsync(new ApplySpecCommand(
             null,
-            "---\ntitle: Tier2 Article Override\n---\n\n![Figure](fig1.png)\n",
+            """{"schemaVersion":"0.0","title":"Tier2 Article Override","components":[{"id":"art_t2","kind":"article","title":"Tier2 Article Override","specs":[{"id":"s_img","topic":"image","data":{"imagePath":"fig1.png","alt":"Figure"}}]}]}""",
             WorkingDirectory: _fx.WorkDir,
             AssetBaseDirectoryOverride: srcDir));
         Assert.True(appliedRes.IsSuccess, appliedRes.Error?.Description);

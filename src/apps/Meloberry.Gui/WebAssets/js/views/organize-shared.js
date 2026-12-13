@@ -35,12 +35,14 @@ function getSpecModeBadges(spec) {
 
 function getSpecSnippet(spec) {
   const mode = String(spec?.content?.mode || "none").toLowerCase();
-  if (mode === "rawtext") {
-    const line = String(spec?.content?.rawText || "").trim().split(/\r?\n/)[0] || "";
+  if (mode === "bodyfile") return spec?.content?.bodyFile || "";
+  if (mode === "data") {
+    const d = spec?.content?.data;
+    if (!d || typeof d !== "object") return "";
+    const text = d.text || d.prompt || d.title || d.stem || d.assertion || d.imagePath || d.front?.text || "";
+    const line = String(text).trim().split(/\r?\n/)[0] || "";
     return line.slice(0, 54);
   }
-  if (mode === "markdownfile") return spec?.content?.markdownFilePath || "";
-  if (mode === "imagefile") return spec?.content?.imagePath || "";
   return "";
 }
 
@@ -961,13 +963,15 @@ export function renderOrganizeView(hostEl, options = {}) {
           onInsertStarter: async (comp, spec) => {
             await ensureSchemaCatalog();
             const def = getTopicDefinition(spec.topic);
-            const starter = def?.markdownStarter || `## ${spec.topic}\n\nWrite content here.`;
+            const starterObj = def?.starterData && typeof def.starterData === "object"
+              ? def.starterData
+              : { text: `## ${spec.topic}\n\nWrite content here.` };
             await mutate({
               op: "set-content",
               componentId: comp.id,
               specId: spec.id,
-              contentMode: "rawText",
-              rawText: starter
+              contentMode: "data",
+              data: starterObj
             });
           },
           onAddComponent: async (kind) => {
@@ -1183,7 +1187,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
   let activeCompId = compId;
   let activeSpecId = specId;
-  let currentMode = "rawText";
+  let currentMode = "data"; // "data" | "bodyFile" | "none"
   let editorView = "source"; // "form" | "source"
   let formAvailable = false;
   let syntaxOpen = false;
@@ -1318,34 +1322,58 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     banner.innerHTML = `<strong>Syntax issue:</strong> ${esc(message || "Invalid spec syntax.")}${hint ? ` <span class="muted">${esc(hint)}</span>` : ""}`;
   };
 
+  const parseJsonEditorData = () => {
+    const raw = (modal.querySelector("#specContentRawInput")?.value || "").trim();
+    if (!raw) return { ok: true, empty: true, data: null };
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, error: "Spec data must be a JSON object." };
+      }
+      return { ok: true, empty: false, data: parsed };
+    } catch (err) {
+      return { ok: false, error: `Invalid JSON: ${err.message}` };
+    }
+  };
+
+  const applyImagePathToJsonEditor = (newImgPath) => {
+    const parsed = parseJsonEditorData();
+    const base = (parsed.ok && parsed.data) ? parsed.data : {};
+    const next = { ...base };
+    if (newImgPath) next.imagePath = newImgPath;
+    else delete next.imagePath;
+    const ta = modal.querySelector("#specContentRawInput");
+    if (ta) ta.value = JSON.stringify(next, null, 2);
+    if (editorView === "form") mountGuidedFormIfAvailable();
+    scheduleValidation();
+  };
+
   const runLiveValidation = async () => {
     if (closed) return { valid: true };
     const { spec } = getContext();
     if (!spec) return { valid: true };
-    if (currentMode === "markdownFile") {
+    const bodyFile = currentMode === "bodyFile" ? (modal.querySelector("#specContentFilePath")?.value.trim() || "") : "";
+    const parsed = parseJsonEditorData();
+    if (!parsed.ok) {
+      setValidationBanner(false, parsed.error, "Fix JSON syntax before saving.");
+      return { valid: false, error: parsed.error };
+    }
+    if (currentMode === "bodyFile" && !bodyFile) {
       clearValidationBanner();
       return { valid: true };
     }
-    const rawText = modal.querySelector("#specContentRawInput")?.value || "";
-    const imagePath = modal.querySelector("#specContentImagePath")?.value.trim() || "";
-    const caption = modal.querySelector("#specContentImageCaption")?.value.trim() || "";
-    const altText = modal.querySelector("#specContentImageAlt")?.value.trim() || "";
-    if (!rawText.trim() && !imagePath) {
+    if (currentMode === "data" && parsed.empty) {
       clearValidationBanner();
       return { valid: true };
     }
 
     const reqId = ++validateReqId;
-    const nextModesArr = Array.from(selectedModes);
-    const subtype = nextModesArr.length === 1 ? nextModesArr[0] : (spec.subtype || undefined);
     try {
       const res = await rpc.call("draft.spec.validate", {
         topic: spec.topic,
-        rawText,
-        subtype,
-        imagePath: currentMode === "imageFile" ? (imagePath || undefined) : undefined,
-        caption: currentMode === "imageFile" ? (caption || undefined) : undefined,
-        altText: currentMode === "imageFile" ? (altText || undefined) : undefined
+        data: parsed.data || undefined,
+        bodyFile: bodyFile || undefined,
+        workspacePath: appState.activeWorkspaceDir || undefined
       });
       if (closed || reqId !== validateReqId) return { valid: true };
       if (res && res.valid === false) {
@@ -1374,17 +1402,21 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     const topicLower = String(spec.topic || "").toLowerCase();
     const rawVal = modal.querySelector("#specContentRawInput")?.value || "";
-    if (supportsGuidedForm(topicLower) && currentMode === "rawText") {
+    if (supportsGuidedForm(topicLower) && currentMode === "data") {
       const parsed = parseSpecToForm(topicLower, rawVal, spec.subtype || "");
       formAvailable = parsed.ok;
       viewTabs.classList.toggle("hidden", !formAvailable);
       if (formAvailable && editorView === "form") {
-        renderSpecGuidedForm(formPane, topicLower, parsed.data, (serialized) => {
+        renderSpecGuidedForm(formPane, topicLower, parsed.data, (dataObj) => {
           const ta = modal.querySelector("#specContentRawInput");
-          if (ta) ta.value = serialized;
-          // Keep top subtype chips in sync when Callout variant changes in the form.
+          if (ta) ta.value = JSON.stringify(dataObj, null, 2);
+          if (topicLower === "image") {
+            const imgInput = modal.querySelector("#specContentImagePath");
+            if (imgInput) imgInput.value = dataObj.imagePath || "";
+            void syncImagePreview();
+          }
           if (topicLower === "callout") {
-            const vSel = formPane.querySelector("#sf-callout-variant");
+            const vSel = formPane.querySelector("#sf-callout-tone");
             if (vSel?.value) {
               const bar = modal.querySelector("#specModalSubtypeBar");
               if (bar) {
@@ -1413,39 +1445,36 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   const syncModePanes = () => {
     const { spec } = getContext();
     const def = getTopicDefinition(spec?.topic);
-    const isImageTopic = String(spec?.topic || "").toLowerCase() === "image";
-    const supportsImg = isImageTopic || Boolean(def?.supportsImage);
+    const topicLower = String(spec?.topic || "").toLowerCase();
+    const supportsImg = topicLower === "image" || Boolean(def?.supportsImage);
+    const supportsBodyFile = Boolean(def?.supportsBodyFile);
+
+    if (!supportsBodyFile && currentMode === "bodyFile") {
+      currentMode = "data";
+    }
 
     for (const btn of modal.querySelectorAll("#specContentModeTabs .seg-btn")) {
       const m = btn.dataset.specContentMode;
-      if (m === "imageFile") {
-        btn.classList.toggle("hidden", !supportsImg);
-      } else if (m === "rawText") {
-        btn.classList.toggle("hidden", isImageTopic);
+      if (m === "bodyFile") {
+        btn.classList.toggle("hidden", !supportsBodyFile);
       }
       btn.classList.toggle("active", m === currentMode);
     }
 
-    if (isImageTopic && currentMode === "rawText") {
-      currentMode = "imageFile";
-    } else if (!supportsImg && currentMode === "imageFile") {
-      currentMode = "rawText";
-    }
-
     mountGuidedFormIfAvailable();
 
-    const showForm = formAvailable && currentMode === "rawText" && editorView === "form";
-    const keepRawWithImage = Boolean(currentMode === "imageFile" && !isImageTopic && def?.supportsImage);
+    const showForm = formAvailable && currentMode === "data" && editorView === "form";
 
     for (const btn of modal.querySelectorAll("#specEditorViewTabs .seg-btn")) {
       btn.classList.toggle("active", btn.dataset.specEditorView === editorView);
     }
 
     modal.querySelector("#specContentFormPane")?.classList.toggle("hidden", !showForm);
-    modal.querySelector("#specContentRawPane").classList.toggle("hidden", showForm || (currentMode !== "rawText" && !keepRawWithImage));
-    modal.querySelector("#specContentFilePane").classList.toggle("hidden", currentMode !== "markdownFile");
-    modal.querySelector("#specContentImagePane").classList.toggle("hidden", currentMode !== "imageFile");
-    modal.querySelector("#specMelomgDetails").classList.toggle("hidden", currentMode !== "imageFile");
+    modal.querySelector("#specContentRawPane").classList.toggle("hidden", showForm || currentMode !== "data");
+    modal.querySelector("#specContentFilePane").classList.toggle("hidden", currentMode !== "bodyFile");
+    modal.querySelector("#specContentImagePane").classList.toggle("hidden", !supportsImg || currentMode !== "data");
+    modal.querySelector("#specContentImageMetaFields")?.classList.add("hidden");
+    modal.querySelector("#specMelomgDetails").classList.toggle("hidden", !supportsImg || currentMode !== "data");
   };
 
   const renderSubtypeControls = (def) => {
@@ -1486,9 +1515,9 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         for (const sib of bar.querySelectorAll(`[data-modal-group-idx="${gIdx}"]`)) {
           sib.classList.toggle("active", selectedModes.has(sib.dataset.modalModeKey));
         }
-        // Keep Callout guided form variant dropdown in sync with subtype chips.
+        // Keep Callout guided form tone dropdown in sync with subtype chips.
         if (String(def?.topic || "").toLowerCase() === "callout") {
-          const vSel = modal.querySelector("#sf-callout-variant");
+          const vSel = modal.querySelector("#sf-callout-tone");
           if (vSel && ["pearl", "clinical", "warning"].includes(String(key || "").toLowerCase())) {
             vSel.value = key.toLowerCase();
             vSel.dispatchEvent(new Event("change"));
@@ -1506,19 +1535,11 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       return;
     }
     const def = getTopicDefinition(spec.topic);
-    const isImageTopic = String(spec.topic || "").toLowerCase() === "image";
-    const supportsImg = isImageTopic || Boolean(def?.supportsImage);
     const rawMode = String(spec?.content?.mode || "");
-    currentMode = !rawMode || rawMode === "none"
-      ? (isImageTopic ? "imageFile" : "rawText")
-      : rawMode;
-    if (!["rawText", "markdownFile", "imageFile"].includes(currentMode)) {
-      currentMode = isImageTopic ? "imageFile" : "rawText";
-    }
-    if (!supportsImg && currentMode === "imageFile") currentMode = "rawText";
+    currentMode = rawMode === "bodyFile" && def?.supportsBodyFile ? "bodyFile" : "data";
 
-    const rawTextInit = spec?.content?.rawText || "";
-    editorView = (currentMode === "rawText" && supportsGuidedForm(spec.topic) && parseSpecToForm(spec.topic, rawTextInit, spec.subtype || "").ok)
+    const dataInit = spec?.content?.data && typeof spec.content.data === "object" ? spec.content.data : null;
+    editorView = (currentMode === "data" && supportsGuidedForm(spec.topic))
       ? "form"
       : "source";
     clearValidationBanner();
@@ -1574,7 +1595,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       }
     }
 
-    initialNotes = String(sel?.notes || "");
+    initialNotes = String(spec?.notes || "");
     const notesInput = modal.querySelector("#specContentNotesInput");
     const notesDetails = modal.querySelector("#specModalNotesDetails");
     const notesSummary = modal.querySelector("#specModalNotesSummary");
@@ -1584,10 +1605,10 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     const hintBtn = modal.querySelector("#btnToggleSpecSyntax");
     const hintPre = modal.querySelector("#specContentSyntaxHint");
-    if (def?.markdownHint) {
+    if (def?.authoringHint) {
       hintBtn.classList.remove("hidden");
       hintBtn.setAttribute("aria-expanded", String(syntaxOpen));
-      hintPre.textContent = def.markdownHint;
+      hintPre.textContent = def.authoringHint;
       hintPre.classList.toggle("hidden", !syntaxOpen);
     } else {
       hintBtn.classList.add("hidden");
@@ -1595,11 +1616,9 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       hintPre.classList.add("hidden");
     }
 
-    modal.querySelector("#specContentRawInput").value = spec?.content?.rawText || "";
-    modal.querySelector("#specContentFilePath").value = spec?.content?.markdownFilePath || "";
-    modal.querySelector("#specContentImagePath").value = spec?.content?.imagePath || "";
-    modal.querySelector("#specContentImageCaption").value = spec?.content?.caption || "";
-    modal.querySelector("#specContentImageAlt").value = spec?.content?.altText || "";
+    modal.querySelector("#specContentRawInput").value = dataInit ? JSON.stringify(dataInit, null, 2) : "";
+    modal.querySelector("#specContentFilePath").value = spec?.content?.bodyFile || "";
+    modal.querySelector("#specContentImagePath").value = dataInit?.imagePath || "";
 
     modal.querySelector("#specMelomgMissing").classList.toggle("hidden", appState.melomgAvailable);
     modal.querySelector("#specMelomgControls").classList.toggle("hidden", !appState.melomgAvailable);
@@ -1657,11 +1676,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     setSavingState(true);
     try {
-      const rawText = modal.querySelector("#specContentRawInput").value;
-      const mdPath = modal.querySelector("#specContentFilePath").value.trim();
-      const imgPath = modal.querySelector("#specContentImagePath").value.trim();
-      const caption = modal.querySelector("#specContentImageCaption").value.trim();
-      const altText = modal.querySelector("#specContentImageAlt").value.trim();
+      const bodyFile = modal.querySelector("#specContentFilePath").value.trim();
       const nextNotes = modal.querySelector("#specContentNotesInput")?.value.trim() || "";
       const nextModesArr = Array.from(selectedModes);
       const nextModesKey = [...nextModesArr].sort().join("|");
@@ -1694,18 +1709,33 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         initialNotes = nextNotes;
       }
 
+      if (currentMode === "none") {
+        return await mutate({
+          op: "set-content",
+          componentId: activeCompId,
+          specId: activeSpecId,
+          contentMode: "none"
+        });
+      }
+
+      const parsed = parseJsonEditorData();
+      if (!parsed.ok) {
+        setValidationBanner(false, parsed.error, "Fix JSON syntax before saving.");
+        toast("Fix the JSON syntax issue before saving.", "warn");
+        return false;
+      }
+
       let effectiveMode = currentMode;
-      if (effectiveMode === "imageFile" && !imgPath) {
-        effectiveMode = rawText.trim() ? "rawText" : "none";
-      } else if (effectiveMode === "markdownFile" && !mdPath) {
+      if (effectiveMode === "bodyFile" && !bodyFile) {
+        effectiveMode = parsed.data ? "data" : "none";
+      } else if (effectiveMode === "data" && !parsed.data) {
         effectiveMode = "none";
       }
 
-      const includeRawText = effectiveMode === "rawText" || (effectiveMode === "imageFile" && rawText.trim().length > 0);
-      if (effectiveMode !== "none" && effectiveMode !== "markdownFile") {
+      if (effectiveMode !== "none") {
         const check = await runLiveValidation();
         if (!check.valid) {
-          toast("Fix the syntax issue highlighted above before saving.", "warn");
+          toast("Fix the validation issue highlighted above before saving.", "warn");
           return false;
         }
       }
@@ -1715,11 +1745,8 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         componentId: activeCompId,
         specId: activeSpecId,
         contentMode: effectiveMode,
-        rawText: includeRawText ? rawText : undefined,
-        markdownFilePath: effectiveMode === "markdownFile" ? mdPath : undefined,
-        imagePath: effectiveMode === "imageFile" ? imgPath : undefined,
-        caption: effectiveMode === "imageFile" ? caption : undefined,
-        altText: effectiveMode === "imageFile" ? altText : undefined
+        data: parsed.data || undefined,
+        bodyFile: effectiveMode === "bodyFile" ? bodyFile : undefined
       });
     } finally {
       if (!closed) setSavingState(false);
@@ -1803,15 +1830,13 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   modal.querySelector("#btnInsertSpecStarter").onclick = () => {
     const { spec } = getContext();
     const def = getTopicDefinition(spec?.topic);
-    if (def?.markdownStarter) {
-      currentMode = "rawText";
-      modal.querySelector("#specContentRawInput").value = def.markdownStarter;
-      if (supportsGuidedForm(spec?.topic) && parseSpecToForm(spec.topic, def.markdownStarter, spec.subtype || "").ok) {
-        editorView = "form";
-      } else {
-        editorView = "source";
-      }
+    if (def?.starterData && typeof def.starterData === "object") {
+      currentMode = "data";
+      modal.querySelector("#specContentRawInput").value = JSON.stringify(def.starterData, null, 2);
+      modal.querySelector("#specContentImagePath").value = def.starterData.imagePath || "";
+      editorView = supportsGuidedForm(spec?.topic) ? "form" : "source";
       syncModePanes();
+      void syncImagePreview();
       void runLiveValidation();
     } else {
       toast("No starter template available for this topic.", "info");
@@ -1855,6 +1880,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
   };
 
   modal.querySelector("#specContentImagePath").oninput = () => {
+    applyImagePathToJsonEditor(modal.querySelector("#specContentImagePath").value.trim());
     void syncImagePreview();
   };
 
@@ -1869,6 +1895,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       const finalPath = await importOrRelativizeWorkspaceFile(res.path, "image");
       if (closed || activeSpecId !== targetSpecId) return;
       modal.querySelector("#specContentImagePath").value = finalPath;
+      applyImagePathToJsonEditor(finalPath);
       void syncImagePreview();
     } catch (err) {
       toast(err.message, "error");
@@ -1877,6 +1904,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
   modal.querySelector("#btnClearSpecImageFile").onclick = () => {
     modal.querySelector("#specContentImagePath").value = "";
+    applyImagePathToJsonEditor("");
     void syncImagePreview();
   };
 
@@ -1935,6 +1963,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         const attachedPath = await importOrRelativizeWorkspaceFile(first.imagePath, "image");
         if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
         modal.querySelector("#specContentImagePath").value = attachedPath;
+        applyImagePathToJsonEditor(attachedPath);
         void syncImagePreview();
         const mapped = await rpc.call("shell.assets.map", { filePath: resolvePreviewFilePath(attachedPath) });
         if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;

@@ -92,14 +92,10 @@ public sealed class GetDraftCanvasHtmlHandler(
                         : new CanvasSpecContentModel(
                             Mode: s.Content.Mode switch
                             {
-                                BlueprintContentMode.RawText => CanvasContentMode.RawText,
-                                BlueprintContentMode.MarkdownFile => CanvasContentMode.MarkdownFile,
-                                BlueprintContentMode.ImageFile => CanvasContentMode.ImageFile,
+                                BlueprintContentMode.Data => CanvasContentMode.Data,
+                                BlueprintContentMode.BodyFile => CanvasContentMode.BodyFile,
                                 _ => CanvasContentMode.None
                             },
-                            RawText: s.Content.RawText,
-                            MarkdownFilePath: s.Content.MarkdownFilePath,
-                            ImagePath: s.Content.ImagePath,
-                            Caption: s.Content.Caption,
-                            AltText: s.Content.AltText))).ToList())).ToList());
+                            Data: s.Content.Data,
+                            BodyFile: s.Content.BodyFile))).ToList())).ToList());
 }

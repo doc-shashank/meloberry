@@ -36,7 +36,7 @@ public sealed class CliDraftAndPresetTests : IDisposable
 
         var specC = new TestConsole();
         var specExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", "q1", "mcq", "--raw", ":::mcq\nQ?\n- [x] A\n- [ ] B\n:::", "--workspace", ws, "--json"],
+            ["draft", "spec", "add", "q1", "mcq", "--data", """{"text":"Q?","options":[{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}]}""", "--workspace", ws, "--json"],
             specC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, specExit);
 
@@ -58,7 +58,7 @@ public sealed class CliDraftAndPresetTests : IDisposable
         // Adding a content-lint-invalid match question (duplicate right side) causes check --lint to exit 2 and readiness to report isReady=false
         var dupMatchC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", "q1", "match", "--raw", ":::match\n- A :: Dup\n- B :: Dup\n:::", "--workspace", ws, "--json"],
+            ["draft", "spec", "add", "q1", "match", "--data", """{"pairs":[{"left":"A","right":"Dup"},{"left":"B","right":"Dup"}]}""", "--workspace", ws, "--json"],
             dupMatchC, _fx.AppDataDir));
 
         var lintFailC = new TestConsole();

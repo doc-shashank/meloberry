@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -23,24 +22,22 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
             new("both-false", "Include both-false", "assertion-reason-both-false")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::assertion-reason{answer=\"both-explain\"}` ... `:::` with `A:` and `R:` lines.";
-    public string MarkdownStarter => ":::assertion-reason{answer=\"both-explain\"}\nA: Assertion statement.\nR: Reason explaining the assertion.\n:::";
+    public string AuthoringHint => "Provide assertion, reason, answer enum, optional scheme ('4opt'|'5opt'), and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "assertion-reason",
             CompactSignature: """
-                // Question: assertion-reason (auto-generates standard 4- or 5-option choices from canonical answer enum)
-                { type:"assertion-reason", ref?:string, assertion:string, reason:string, answer:"both-explain"|"both-no-explain"|"a-true-r-false"|"a-false-r-true"|"both-false", scheme?:"4opt"|"5opt" /* def: 5opt for both-false, else 4opt; both-false forbids 4opt */, explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::assertion-reason{answer="both-no-explain" scheme?="4opt"|"5opt"}\nA: ...\nR: ...\n:::explanation\n...\n:::
+                // Quiz spec: assertion-reason (auto-generates standard 4- or 5-option choices from canonical answer enum)
+                { id?:string, topic:"assertion-reason", data:{ assertion:string, reason:string, answer:"both-explain"|"both-no-explain"|"a-true-r-false"|"a-false-r-true"|"both-false", scheme?:"4opt"|"5opt", explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::assertion-reason{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Standardized Assertion (A) & Reason (R) question without repetitive option boilerplate.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("assertion-reason"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("assertion-reason"),
                 new("assertion", "string", true, "Assertion (A) statement Markdown/KaTeX."),
                 new("reason", "string", true, "Reason (R) statement Markdown/KaTeX."),
                 new("answer", "string", true, "Canonical answer enum.", ["both-explain", "both-no-explain", "a-true-r-false", "a-false-r-true", "both-false"]),
@@ -50,7 +47,6 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "assertion-reason",
                 assertion = "Aspirin is avoided in children with viral infections.",
                 reason = "Aspirin irreversibly acetylates COX-1 and COX-2.",
                 answer = "both-no-explain",
@@ -75,25 +71,5 @@ public sealed class AssertionReasonSpecModule : IContentSpecModule
             context.AddError("Lint.InvalidAssertionReasonScheme", pq.Id, $"Invalid Assertion-Reason scheme '{p.Scheme}' for answer '{p.Answer}'. Use '5opt' when answer is 'both-false'.");
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (ar is not null)
-        {
-            attrs.Add($"answer=\"{ar.Answer}\"");
-            if (!string.IsNullOrWhiteSpace(ar.Scheme)) attrs.Add($"scheme=\"{ar.Scheme}\"");
-        }
-        sb.AppendLine($"{fence}assertion-reason{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine($"A: {ar?.Assertion ?? string.Empty}");
-        sb.AppendLine($"R: {ar?.Reason ?? string.Empty}");
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, ar?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

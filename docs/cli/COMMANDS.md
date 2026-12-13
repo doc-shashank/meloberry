@@ -10,7 +10,7 @@
 | `spec` | `spec [topic\|@group...] [--templates] [--nested] [--icons]` | Concise high-level spec lookup (exhaustive docs live in `<workspace>/docs/`) |
 | `preset` | `preset <list\|apply\|export\|import\|save\|rm> [args...]` | Manage and apply built-in/custom curriculum starter presets |
 | `pdf` | `pdf <status\|install\|index\|extract\|masks> [args...]` | WinRT-free facade over standalone `melomg.exe`; supports `--obfuscate-labels`, `--emit-boxes-yaml` (`--for relabel\|diagram-explore`), and persists DB for `pdf masks` |
-| `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft sync ./session.yaml --dry-run` runs full content lint and reports all errors at once |
+| `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft sync ./session.json --dry-run` runs strict JSON IR + full content lint and reports all errors at once |
 | `check` | `check <addr> \| check --readiness\|--lint [--workspace d]` | Mandatory lint validation, draft readiness, or full draft lint gate (`--lint` exits `2` on issues) |
 | `build` | `build <target\|-> [-o webDir] [--verify\|--static-only] [--all-themes]` | Compiles standalone offline HTML/CSS/JS Study WebApp |
 | `pkg` | `pkg <export\|import> [args...]` | Portable `.mbypkg` v0 archive export/import (`desktop` / `android`) |
@@ -25,7 +25,7 @@
 - `draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--workspace d]`
 - `draft comp <add|rename|rm|move>` (0-based index for `move`)
 - `draft spec <add|update|rm|move|clone|move-to|set-content>` (0-based index for `move`/`move-to`)
-- `draft sync <session.yaml|src|wsId> [--dry-run] [--workspace d] [--no-signal]`
+- `draft sync <session.json|wsId> [--dry-run] [--workspace d] [--no-signal]`
 - `draft finalize [--workspace d] [--placeholders] [-o webDir] [--all-themes] [--verify] [--static-only]`
 
 ## Exit Codes

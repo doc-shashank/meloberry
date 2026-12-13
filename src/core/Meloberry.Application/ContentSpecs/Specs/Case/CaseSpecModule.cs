@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -12,41 +11,38 @@ public sealed class CaseSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => CaseSpecDescriptor.Instance;
     public bool SupportsImage => true;
-    public string MarkdownHint => "Wrap in `:::case` ... `:::` with vignette stem and 4-colon nested `::::mcq` or `::::numeric` sub-questions.";
-    public string MarkdownStarter => ":::case\nA 55-year-old patient presents with...\n::::mcq\nWhat is the most likely diagnosis?\n- [x] Diagnosis A\n- [ ] Diagnosis B\n::::\n:::";
+    public string AuthoringHint => "Provide shared stem and >=2 non-case sub-questions [{topic, data}].";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "case",
             CompactSignature: """
-                // Question: case (shared clinical/case vignette stem + 2+ nested sub-questions; no nested 'case')
-                { type:"case", ref?:string, title?:string, stem:string, imagePath?:string, caption?:string, questions:[Mcq|Flashcard|FillBlank|AssertionReason|SpotError|Diff|Mechanism|Relabel|Classify|Match|Numeric], explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::case{title?="..." caption?="..."}\nStem Markdown + optional ![alt](img.png)\n::::mcq{explanation?="..."}\n...\n::::\n::::numeric{answer=5}\n...\n::::\n:::
+                // Quiz spec: case (shared vignette stem + 2+ nested sub-questions; no nested 'case')
+                { id?:string, topic:"case", data:{ title?:string, stem:string, imagePath?:string, caption?:string, questions:[{topic:string, data:object}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::case{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Pinned shared vignette/case stem driving multiple linked interactive sub-questions with rolled-up telemetry.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("case"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("case"),
                 new("title", "string", false, "Optional case heading."),
                 new("stem", "string", true, "Shared Markdown/KaTeX vignette stem."),
                 new("imagePath", "string", false, "Optional image attached to the shared stem."),
                 new("caption", "string", false, "Optional caption for the stem image."),
-                new("questions", "array<question>", true, "2 or more non-case sub-questions (inside Markdown use quad-colon fences ::::mcq ... ::::)."),
+                new("questions", "array<caseSubQuestion>", true, "2 or more non-case sub-questions ({topic, data})."),
                 new("explanation", "string", false, "Optional overall case takeaway Markdown/KaTeX."),
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
             Example: new
             {
-                type = "case",
                 title = "Renal Vignette",
                 stem = "A patient presents with hypertension and hypokalemia.",
                 questions = new object[]
                 {
-                    new { type = "mcq", text = "Likely hormone elevated?", options = new object[] { new { text = "Aldosterone", isCorrect = true }, new { text = "ADH", isCorrect = false } } },
-                    new { type = "numeric", prompt = "Normal serum K+ lower bound:", answer = 3.5, tolerance = 0.2, unit = "mEq/L" }
+                    new { topic = "mcq", data = new { text = "Likely hormone elevated?", options = new object[] { new { text = "Aldosterone", isCorrect = true }, new { text = "ADH", isCorrect = false } } } },
+                    new { topic = "numeric", data = new { prompt = "Normal serum K+ lower bound:", answer = 3.5, tolerance = 0.2, toleranceMode = "absolute", unit = "mEq/L" } }
                 }
             },
             Scope: "content",
@@ -89,31 +85,5 @@ public sealed class CaseSpecModule : IContentSpecModule
                 await context.LintNestedQuestionAsync(rehydrated, ct);
             }
         }
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<CaseGroupPayload>(question.PayloadJson, out var cs);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (!string.IsNullOrWhiteSpace(cs?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(cs.Title)}\"");
-        if (!string.IsNullOrWhiteSpace(cs?.ImagePath)) attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(cs.ImagePath)}\"");
-        if (!string.IsNullOrWhiteSpace(cs?.Caption)) attrs.Add($"caption=\"{SpecModuleHelpers.EscapeAttr(cs.Caption)}\"");
-        sb.AppendLine(attrs.Count == 0 ? ":::case" : $":::case{{{string.Join(' ', attrs)}}}");
-        if (!string.IsNullOrWhiteSpace(cs?.Stem)) sb.AppendLine(cs.Stem);
-        foreach (var sub in cs?.Questions ?? [])
-        {
-            if (sub is null) continue;
-            if (Quiz.TryParseQuestionType(sub.Type, out var subType) && subType != QuestionType.CaseGroup)
-            {
-                var domainSub = sub.RehydrateToDomainQuestion(subType, $"{question.Id}_sub{sub.Index}", question.ContainerId);
-                sb.AppendLine(projectNestedQuestion(domainSub, "::::"));
-            }
-        }
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, cs?.Explanation, question.LayoutOverrides, ":::");
-        sb.Append(":::");
-        return sb.ToString();
     }
 }

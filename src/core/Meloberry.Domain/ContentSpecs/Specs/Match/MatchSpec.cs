@@ -1,8 +1,6 @@
-using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Payloads
 {
@@ -21,82 +19,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
     {
         public const int MaxMatchPairs = 12;
         public const int MaxMatchDistractors = 6;
-
-        [GeneratedRegex(@"^\s*!(?:\s+(.*)|\s*)$")]
-        private static partial Regex DistractorLineRegex();
-
-        public static Result<MatchPayload> ParseMatchLines(string? rawBody, string? title = null, string? explanation = null)
-        {
-            if (string.IsNullOrWhiteSpace(rawBody))
-                return new Error("Match.EmptyBody", ":::match requires 'Left :: Right' pair lines.", ErrorType.Validation);
-
-            var lines = rawBody.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            var pairs = new List<MatchPair>();
-            var distractors = new List<string>();
-
-            foreach (var rawLine in lines)
-            {
-                var trimmed = rawLine.Trim();
-                if (string.IsNullOrWhiteSpace(trimmed)) continue;
-
-                var distractorMatch = DistractorLineRegex().Match(trimmed);
-                if (distractorMatch.Success)
-                {
-                    var decoy = distractorMatch.Groups[1].Value.Trim();
-                    if (string.IsNullOrWhiteSpace(decoy))
-                        return new Error("Match.EmptyDistractor", "Distractor line '!' cannot be empty in :::match.", ErrorType.Validation);
-                    distractors.Add(decoy);
-                    continue;
-                }
-
-                var contentLine = trimmed;
-                var bulletMatch = BulletLineRegex().Match(rawLine);
-                if (bulletMatch.Success)
-                    contentLine = bulletMatch.Groups[1].Value.Trim();
-
-                int sepIdx = FindDoubleColonSeparator(contentLine);
-                if (sepIdx <= 0)
-                    return new Error("Match.InvalidLine", $"Line '{trimmed}' must contain 'Left :: Right' or start with '! Distractor'.", ErrorType.Validation);
-
-                var left = contentLine[..sepIdx].Trim();
-                var right = contentLine[(sepIdx + 2)..].Trim();
-                if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
-                    return new Error("Match.EmptySide", $"Both Left and Right sides of '{trimmed}' must be non-empty.", ErrorType.Validation);
-
-                pairs.Add(new MatchPair(pairs.Count, left, right));
-            }
-
-            if (pairs.Count == 0)
-                return new Error("Match.EmptyPairs", ":::match must contain at least one 'Left :: Right' pair.", ErrorType.Validation);
-
-            return new MatchPayload(
-                string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
-                pairs,
-                distractors,
-                string.IsNullOrWhiteSpace(explanation) ? null : explanation.Trim());
-        }
-
-        private static int FindDoubleColonSeparator(string text)
-        {
-            int i = 0;
-            while (i + 1 < text.Length)
-            {
-                if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int nextCode))
-                {
-                    i = nextCode;
-                    continue;
-                }
-                if (PayloadRules.TrySkipMathSpan(text, i, out int nextMath))
-                {
-                    i = nextMath;
-                    continue;
-                }
-                if (text[i] == ':' && text[i + 1] == ':')
-                    return i;
-                i++;
-            }
-            return -1;
-        }
     }
 }
 

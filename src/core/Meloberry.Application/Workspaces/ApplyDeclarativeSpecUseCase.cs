@@ -43,12 +43,13 @@ public sealed class WorkspaceApplyHandler(
     IIdGenerator idGenerator,
     IWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceRepository repository,
-    IDeclarativeSpecLoader specLoader,
+    ISessionIrLoader sessionIrLoader,
     IContentInspector contentInspector,
     LintHandler lintHandler)
 {
     public async Task<Result<ApplyWorkspaceSpecResponse>> HandleAsync(ApplyWorkspaceSpecCommand command, CancellationToken cancellationToken = default)
     {
+        var cwd = workingDirectoryProvider.GetCurrentDirectory();
         DeclarativeApplySpec spec;
         if (command.PreParsedSpec is not null)
         {
@@ -56,13 +57,22 @@ public sealed class WorkspaceApplyHandler(
         }
         else
         {
+            var inlineBaseDir = !string.IsNullOrWhiteSpace(command.AssetBaseDirectoryOverride)
+                ? workingDirectoryProvider.NormalizeDirectoryPath(command.AssetBaseDirectoryOverride)
+                : cwd;
             var loadRes = command.InlineJson is not null
-                ? await specLoader.LoadFromTextAsync(command.InlineJson, cancellationToken)
-                : await specLoader.LoadAsync(command.JsonFilePath ?? string.Empty, cancellationToken);
-            if (!loadRes.IsSuccess) return loadRes.Error!;
-            spec = loadRes.Value;
+                ? await sessionIrLoader.LoadJsonAsync(command.InlineJson, inlineBaseDir, cancellationToken: cancellationToken)
+                : await sessionIrLoader.LoadFileAsync(command.JsonFilePath ?? string.Empty, cancellationToken: cancellationToken);
+            if (!loadRes.IsSuccess)
+            {
+                var first = loadRes.Issues[0];
+                var msg = loadRes.Issues.Count == 1
+                    ? $"{first.Path}: {first.Message}"
+                    : $"{first.Path}: {first.Message} (+{loadRes.Issues.Count - 1} more validation issue(s))";
+                return new Error(first.ErrorCode, msg, ErrorType.Validation, Path: first.Path, Hint: first.Hint);
+            }
+            spec = loadRes.Spec!;
         }
-        var cwd = workingDirectoryProvider.GetCurrentDirectory();
         string jsonDir;
         if (!string.IsNullOrWhiteSpace(command.AssetBaseDirectoryOverride))
         {
@@ -106,164 +116,85 @@ public sealed class WorkspaceApplyHandler(
         List<string> addedQuestions,
         CancellationToken ct)
     {
-        if (spec.Order is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Top-level 'order' is only supported in directory manifests ('_session.md' or 'session.json').", ErrorType.Validation);
-
         var baseDir = string.IsNullOrWhiteSpace(workingDirectory)
             ? Path.Combine(cwd, ".meloberry", "workspaces")
             : workingDirectoryProvider.NormalizeDirectoryPath(workingDirectory);
-        var kind = spec.Kind?.Trim().ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(kind))
+
+        if (spec.Blocks is { Count: > 0 } || spec.Questions is { Count: > 0 })
+            return new Error("Json.InvalidFieldForType", "Session JSON cannot place 'blocks' or 'questions' at root; wrap them inside 'components[]'.", ErrorType.Validation);
+
+        var sessionId = idGenerator.NewSessionId();
+        var storageDir = dryRun
+            ? Path.Combine(Path.GetTempPath(), $"mby_dryrun_{Guid.NewGuid():N}")
+            : Path.Combine(baseDir, sessionId);
+        if (dryRun) Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
+
+        var sessionRes = StudySession.Create(sessionId, storageDir);
+        if (!sessionRes.IsSuccess)
         {
-            if (spec.Components is { Count: > 0 }) kind = "session";
-            else if (spec.Blocks is { Count: > 0 }) kind = "article";
-            else if (spec.Questions is { Count: > 0 }) kind = "quiz";
-            else return new Error("Json.InvalidSpec", "Declarative JSON must specify 'kind' ('session' or 'quiz') or include 'components' / 'questions'.", ErrorType.Validation);
+            if (dryRun) CleanupDirectory(storageDir);
+            return sessionRes.Error!;
         }
+        var session = sessionRes.Value;
 
-        if (kind == "article")
+        try
         {
-            if (spec.Components is { Count: > 0 } || spec.Questions is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Article spec cannot include 'components' or 'questions'.", ErrorType.Validation);
-
-            spec = spec with
+            if (!string.IsNullOrWhiteSpace(spec.Title))
             {
-                Kind = "session",
-                Title = spec.Title ?? "Study Session",
-                Components =
-                [
-                    new DeclarativeComponentSpec("article", spec.Title, null, spec.Blocks, null, spec.LayoutOverrides, spec.Ref, jsonDir, spec.Links)
-                ],
-                Blocks = null,
-                LayoutOverrides = null,
-                Ref = null,
-                Links = null
-            };
-            kind = "session";
-        }
-
-        if (kind is "session" or "quiz")
-        {
-            if (spec.LayoutOverrides is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Top-level 'layoutOverrides' belong on components or individual questions, not workspace roots.", ErrorType.Validation);
-            if (!string.IsNullOrWhiteSpace(spec.Ref))
-                return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not workspace roots.", ErrorType.Validation);
-        }
-
-        if (kind == "quiz")
-        {
-            if (spec.Components is { Count: > 0 } || spec.Blocks is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Quiz JSON cannot include 'components' or article 'blocks'.", ErrorType.Validation);
-
-            var quizTypeStr = !string.IsNullOrWhiteSpace(spec.QuizType) ? spec.QuizType : "mixed";
-            if (!Quiz.TryParseQuizType(quizTypeStr, out _))
-                return QuizErrors.InvalidType(quizTypeStr);
-
-            spec = new DeclarativeApplySpec(
-                Kind: "session",
-                Title: spec.Title,
-                Description: spec.Description,
-                QuizType: null,
-                Components:
-                [
-                    new DeclarativeComponentSpec(
-                        Kind: "quiz",
-                        Title: spec.Title,
-                        QuizType: quizTypeStr,
-                        Blocks: null,
-                        Questions: spec.Questions,
-                        LayoutOverrides: null,
-                        Ref: null,
-                        SourceDirectory: null,
-                        Links: null)
-                ],
-                Blocks: null,
-                Questions: null,
-                LayoutOverrides: null,
-                AssetBaseDirectory: spec.AssetBaseDirectory);
-            kind = "session";
-        }
-
-        if (kind == "session")
-        {
-            if (spec.Blocks is { Count: > 0 } || spec.Questions is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Session JSON cannot place 'blocks' or 'questions' at root; wrap them inside 'components[]'.", ErrorType.Validation);
-
-            var sessionId = idGenerator.NewSessionId();
-            var storageDir = dryRun
-                ? Path.Combine(Path.GetTempPath(), $"mby_dryrun_{Guid.NewGuid():N}")
-                : Path.Combine(baseDir, sessionId);
-            if (dryRun) Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
-
-            var sessionRes = StudySession.Create(sessionId, storageDir);
-            if (!sessionRes.IsSuccess)
-            {
-                if (dryRun) CleanupDirectory(storageDir);
-                return sessionRes.Error!;
+                var nameRes = session.SetName(spec.Title);
+                if (!nameRes.IsSuccess) { CleanupDirectory(storageDir); return nameRes.Error!; }
             }
-            var session = sessionRes.Value;
+            if (spec.Description is not null)
+                session.SetDescription(spec.Description);
 
-            try
+            var usedRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var compsList = spec.Components ?? [];
+            var reservedExplicitRefs = CollectExplicitSpecRefs(compsList);
+            foreach (var compSpec in compsList)
             {
-                if (!string.IsNullOrWhiteSpace(spec.Title))
+                var addCompRes = await AddComponentFromSpecAsync(session, storageDir, compSpec, jsonDir, cwd, usedRefs, reservedExplicitRefs, addedComponents, addedBlocks, addedQuestions, ct);
+                if (!addCompRes.IsSuccess)
                 {
-                    var nameRes = session.SetName(spec.Title);
-                    if (!nameRes.IsSuccess) { CleanupDirectory(storageDir); return nameRes.Error!; }
+                    CleanupDirectory(storageDir);
+                    return addCompRes.Error!;
                 }
-                if (spec.Description is not null)
-                    session.SetDescription(spec.Description);
+            }
 
-                var usedRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var compsList = spec.Components ?? [];
-                var reservedExplicitRefs = CollectExplicitSpecRefs(compsList);
-                foreach (var compSpec in compsList)
-                {
-                    var addCompRes = await AddComponentFromSpecAsync(session, storageDir, compSpec, jsonDir, cwd, usedRefs, reservedExplicitRefs, addedComponents, addedBlocks, addedQuestions, ct);
-                    if (!addCompRes.IsSuccess)
-                    {
-                        CleanupDirectory(storageDir);
-                        return addCompRes.Error!;
-                    }
-                }
-
-                if (dryRun)
-                {
-                    var report = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
-                    return new ApplyWorkspaceSpecResponse(
-                        session.Id, "session", Path.Combine(baseDir, sessionId), CreatedWorkspace: false, DryRun: true,
-                        Components: MapComponentSummaries(addedComponents),
-                        AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
-                        AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                        Lint: new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount));
-                }
-
-                await repository.CreateSessionAsync(session, ct);
-                ApplyLintSummary? lintSummary = null;
-                if (!skipPostPersistLint)
-                {
-                    var createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
-                    lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
-                }
+            if (dryRun)
+            {
+                var report = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
                 return new ApplyWorkspaceSpecResponse(
-                    session.Id, "session", storageDir, CreatedWorkspace: true, DryRun: false,
+                    session.Id, "session", Path.Combine(baseDir, sessionId), CreatedWorkspace: false, DryRun: true,
                     Components: MapComponentSummaries(addedComponents),
                     AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
                     AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                    Lint: lintSummary,
-                    InMemorySession: session);
+                    Lint: new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount));
             }
-            catch
-            {
-                CleanupDirectory(storageDir);
-                throw;
-            }
-            finally
-            {
-                if (dryRun) CleanupDirectory(storageDir);
-            }
-        }
 
-        return new Error("Json.InvalidSpec", $"Unsupported workspace kind '{spec.Kind}'. Use 'session' or 'quiz'.", ErrorType.Validation);
+            await repository.CreateSessionAsync(session, ct);
+            ApplyLintSummary? lintSummary = null;
+            if (!skipPostPersistLint)
+            {
+                var createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
+                lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
+            }
+            return new ApplyWorkspaceSpecResponse(
+                session.Id, "session", storageDir, CreatedWorkspace: true, DryRun: false,
+                Components: MapComponentSummaries(addedComponents),
+                AddedBlockIds: CompactIds(addedBlocks, quiet, verbose),
+                AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
+                Lint: lintSummary,
+                InMemorySession: session);
+        }
+        catch
+        {
+            CleanupDirectory(storageDir);
+            throw;
+        }
+        finally
+        {
+            if (dryRun) CleanupDirectory(storageDir);
+        }
     }
 
 
@@ -477,13 +408,11 @@ public sealed class WorkspaceApplyHandler(
                 if (string.IsNullOrWhiteSpace(imgRes.Value))
                     return new Error("Json.InvalidSpec", "Article diagram-explore block requires a valid 'imagePath'.", ErrorType.Validation);
 
-                var diagTitle = parsedDiag.Title ?? b.Title;
-                var diagCaption = parsedDiag.Caption ?? b.Caption;
                 var canonicalDiagRes = await DiagramExploreMaterializer.MaterializeCanonicalPayloadAsync(
-                    parsedDiag, imgRes.Value, diagTitle, diagCaption, compAssetDir, specRootDir, cwd, ct);
+                    parsedDiag, imgRes.Value, compAssetDir, specRootDir, cwd, ct);
                 if (!canonicalDiagRes.IsSuccess) return canonicalDiagRes.Error!;
 
-                var res = comp.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiagRes.Value, diagTitle, diagCaption, b.Alt, cursor);
+                var res = comp.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiagRes.Value, parsedDiag.Title, parsedDiag.Caption, b.Alt, cursor);
                 if (!res.IsSuccess) return res.Error!;
                 created = res.Value;
             }
@@ -499,7 +428,7 @@ public sealed class WorkspaceApplyHandler(
                 if (!PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var parsedRev) || parsedRev is null)
                     return ArticleErrors.InvalidRevealPayload("Reveal block requires valid steps payload data.");
 
-                var revTitle = parsedRev.Title ?? b.Title;
+                var revTitle = parsedRev.Title;
                 var revSteps = (parsedRev.Steps ?? [])
                     .Where(s => s is not null)
                     .Select((s, idx) => new RevealStep(idx, s.Heading?.Trim() ?? string.Empty, s.Body?.Trim() ?? string.Empty))

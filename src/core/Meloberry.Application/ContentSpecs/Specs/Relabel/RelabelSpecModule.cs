@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -28,32 +27,29 @@ public sealed class RelabelSpecModule : IContentSpecModule
             new("whiteout", "Whiteout", "relabel-whiteout")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::relabel{image=\"assets/fig.png\" mode=\"bank\" style=\"blur\"}` ... `:::` with `prompt:` and `boxes:` (or `masks=\"assets/fig.meta.json\"`).";
-    public string MarkdownStarter => ":::relabel{image=\"assets/placeholder.png\" mode=\"bank\" style=\"blur\"}\nprompt: Identify the labeled structures.\nboxes:\n  - label: \"Structure A\"\n    rect: [0.15, 0.2, 0.25, 0.1]\n:::";
+    public string AuthoringHint => "Provide imagePath + mode/style and either masksPath (.meta.json) or inline boxes [{label, aliases?, rect:[x,y,w,h]}].";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "relabel",
             CompactSignature: """
-                // Question: relabel (single unmasked image + normalized [0..1] overlay boxes via inline YAML/JSON or melomg .meta.json)
-                { type:"relabel", ref?:string, imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect:[x,y,w,h]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::relabel{image="assets/fig.png" masks?="assets/fig.meta.json" mode="bank" style="blur"}\nprompt: ...\ninclude: ["A","B"]\n:::
-                // melomg handoff: extract unmasked PNG with 'melomg extract ... --no-masks' for image=, and pair with a masked-pass '--mask-all --meta' .meta.json sidecar.
+                // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect or melomg .meta.json)
+                { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect:[x,y,w,h]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::relabel{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Interactive image-occlusion and diagram relabeling with reveal, word-bank, and typed recall modes over one unmasked image.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("relabel"),
                 SpecModuleHelpers.RefField,
-                new("imagePath", "string", true, "Relative path to the single unmasked diagram image (Markdown attr: image=)."),
+                SpecModuleHelpers.TopicField("relabel"),
+                new("imagePath", "string", true, "Relative path to the single unmasked diagram image."),
                 new("prompt", "string", false, "Optional prompt/instruction Markdown/KaTeX."),
                 new("mode", "string", false, "Interaction mode (default 'bank').", ["reveal", "bank", "recall"]),
                 new("style", "string", false, "Occlusion box style (default 'solid').", ["solid", "blur", "pixelate", "whiteout"]),
                 new("masksPath", "string", false, "Optional sidecar (melomg --mask-all --meta .meta.json). Mutually exclusive with inline 'boxes'."),
                 new("include", "array<string>", false, "Optional label filter applied to sidecar boxes (case-insensitive exact then substring)."),
-                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h]} where 0<=x,y<1, w,h>0, x+w<=1, y+h<=1). Mutually exclusive with masksPath."),
+                new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h]}). Mutually exclusive with masksPath."),
                 new("distractors", "array<string>", false, "Optional decoy labels added to the shuffled bank in 'bank' mode."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 in 'recall' mode (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact case match in 'recall' mode (default false)."),
@@ -62,7 +58,6 @@ public sealed class RelabelSpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "relabel",
                 imagePath = "assets/nephron.png",
                 prompt = "Identify the nephron segments.",
                 mode = "bank",
@@ -102,42 +97,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
             if (string.IsNullOrWhiteSpace(box.Label))
                 context.AddError("Lint.EmptyRelabelLabel", pq.Id, $"Relabel box #{i + 1} has an empty label.");
             if (!PayloadRules.HasValidRelabelBoxBounds(box))
-                context.AddError("Lint.InvalidRelabelBoxBounds", pq.Id, $"Relabel box #{i + 1} ('{box.Label}') has out-of-bounds coordinates [x={box.X}, y={box.Y}, w={box.W}, h={box.H}]. Coordinates must stay within 0..1 with x+w<=1 and y+h<=1.");
+                context.AddError("Lint.InvalidRelabelBoxBounds", pq.Id, $"Relabel box #{i + 1} ('{box.Label}') has out-of-bounds rect [{string.Join(", ", box.Rect ?? [])}]. Coordinates must stay within 0..1 with x+w<=1 and y+h<=1.");
         }
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(rel?.ImagePath ?? string.Empty)}\"");
-        attrs.Add($"mode=\"{rel?.Mode ?? "bank"}\"");
-        attrs.Add($"style=\"{rel?.Style ?? "solid"}\"");
-        if (rel is not null)
-        {
-            if (!rel.Fuzzy) attrs.Add("fuzzy=false");
-            if (rel.CaseSensitive) attrs.Add("caseSensitive=true");
-        }
-        sb.AppendLine($"{fence}relabel{{{string.Join(' ', attrs)}}}");
-        if (!string.IsNullOrWhiteSpace(rel?.Prompt)) SpecModuleHelpers.AppendYamlField(sb, "", "prompt", rel.Prompt);
-        if (rel?.Distractors is { Count: > 0 })
-        {
-            sb.AppendLine("distractors:");
-            foreach (var d in rel.Distractors) sb.AppendLine($"  - {SpecModuleHelpers.YamlQuote(d)}");
-        }
-        sb.AppendLine("boxes:");
-        foreach (var b in rel?.Boxes ?? [])
-        {
-            sb.AppendLine($"  - label: {SpecModuleHelpers.YamlQuote(b.Label)}");
-            if (b.Aliases is { Count: > 0 })
-                sb.AppendLine($"    aliases: [{string.Join(", ", b.Aliases.Select(SpecModuleHelpers.YamlQuote))}]");
-            sb.AppendLine(FormattableString.Invariant($"    rect: [{b.X:G}, {b.Y:G}, {b.W:G}, {b.H:G}]"));
-        }
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, rel?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

@@ -11,7 +11,7 @@
     const header = mk('div', 'mby-reveal-header');
     const titleEl = mk('div', 'mby-reveal-title');
     if (rev.titleHtml) { titleEl.innerHTML = rev.titleHtml; ctx.renderMathIn(titleEl); }
-    else titleEl.textContent = rev.title || 'Step-by-Step Reveal';
+    else titleEl.textContent = 'Step-by-Step Reveal';
     header.appendChild(titleEl);
 
     const actions = mk('div', 'mby-reveal-actions');
@@ -63,7 +63,7 @@
   MBY.blocks['reveal'] = buildRevealBlock;
   MBY.blockSearch['reveal'] = (b, parts, ctx) => {
     if (!b.reveal) return;
-    if (b.reveal.title) parts.push(b.reveal.title);
+    if (b.reveal.titleHtml) parts.push(ctx.htmlToPlainText(b.reveal.titleHtml));
     (b.reveal.steps || []).forEach(st => parts.push(ctx.htmlToPlainText(st.headingHtml) + ' ' + ctx.htmlToPlainText(st.bodyHtml)));
   };
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

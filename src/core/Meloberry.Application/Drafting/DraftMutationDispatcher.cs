@@ -1,5 +1,5 @@
+using System.Text.Json;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -124,43 +124,48 @@ internal static class DraftMutationDispatcher
         IWorkingDirectoryProvider workingDirectoryProvider,
         string fullWs,
         BlueprintContentMode mode,
-        string? rawText,
-        string? markdownFilePath,
-        string? imagePath,
-        string? caption,
-        string? altText)
+        JsonElement? data,
+        string? bodyFile,
+        bool requireFileExists = true)
     {
         switch (mode)
         {
             case BlueprintContentMode.None:
                 return new BlueprintContentSource(BlueprintContentMode.None);
 
-            case BlueprintContentMode.RawText:
-                return new BlueprintContentSource(
-                    Mode: BlueprintContentMode.RawText,
-                    RawText: rawText ?? string.Empty);
-
-            case BlueprintContentMode.MarkdownFile:
+            case BlueprintContentMode.Data:
             {
-                var mdRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                    workingDirectoryProvider, fullWs, markdownFilePath, isImage: false, requireExists: true);
-                if (!mdRes.IsSuccess) return mdRes.Error!;
+                if (data is not { ValueKind: JsonValueKind.Object })
+                    return DraftErrors.InvalidDraft("Content mode 'data' requires a JSON object in 'data'.");
+
+                var normDataRes = DraftValidationHelpers.NormalizeDataObjectFilePaths(
+                    workingDirectoryProvider, fullWs, data.Value, requireExists: requireFileExists);
+                if (!normDataRes.IsSuccess) return normDataRes.Error!;
+
                 return new BlueprintContentSource(
-                    Mode: BlueprintContentMode.MarkdownFile,
-                    MarkdownFilePath: mdRes.Value);
+                    Mode: BlueprintContentMode.Data,
+                    Data: normDataRes.Value);
             }
 
-            case BlueprintContentMode.ImageFile:
+            case BlueprintContentMode.BodyFile:
             {
-                var imgRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
-                    workingDirectoryProvider, fullWs, imagePath, isImage: true, requireExists: true);
-                if (!imgRes.IsSuccess) return imgRes.Error!;
+                var mdRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
+                    workingDirectoryProvider, fullWs, bodyFile, isImage: false, requireExists: requireFileExists);
+                if (!mdRes.IsSuccess) return mdRes.Error!;
+
+                JsonElement? normalizedMeta = null;
+                if (data is { ValueKind: JsonValueKind.Object })
+                {
+                    var normMetaRes = DraftValidationHelpers.NormalizeDataObjectFilePaths(
+                        workingDirectoryProvider, fullWs, data.Value, requireExists: requireFileExists);
+                    if (!normMetaRes.IsSuccess) return normMetaRes.Error!;
+                    normalizedMeta = normMetaRes.Value;
+                }
+
                 return new BlueprintContentSource(
-                    Mode: BlueprintContentMode.ImageFile,
-                    RawText: string.IsNullOrWhiteSpace(rawText) ? null : rawText,
-                    ImagePath: imgRes.Value,
-                    Caption: string.IsNullOrWhiteSpace(caption) ? null : caption.Trim(),
-                    AltText: string.IsNullOrWhiteSpace(altText) ? null : altText.Trim());
+                    Mode: BlueprintContentMode.BodyFile,
+                    Data: normalizedMeta,
+                    BodyFile: mdRes.Value);
             }
 
             default:

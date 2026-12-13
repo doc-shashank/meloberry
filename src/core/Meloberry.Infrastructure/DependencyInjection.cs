@@ -62,7 +62,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureContentSpecsDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IDeclarativeSpecLoader, DeclarativeSpecLoader>();
+        services.AddSingleton<ISessionIrLoader, SessionIrLoader>();
         services.AddSingleton<ISpecIconProvider, EmbeddedSpecIconProvider>();
         return services;
     }
@@ -75,7 +75,6 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureDraftingDomain(this IServiceCollection services)
     {
-        services.AddSingleton<ISessionManifestParser, SessionManifestParser>();
         services.AddSingleton<IDraftRepository, JsonDraftRepository>();
         services.AddSingleton<IPresetRepository, JsonPresetRepository>();
         services.AddScoped<IDraftContentValidator, DraftContentValidator>();

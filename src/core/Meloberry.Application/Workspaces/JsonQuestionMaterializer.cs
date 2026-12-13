@@ -272,7 +272,7 @@ internal static class JsonQuestionMaterializer
                             .Where(a => !string.IsNullOrWhiteSpace(a))
                             .Select(a => a.Trim())
                             .ToList();
-                        normalizedBoxes.Add(new RelabelBox(idx + 1, b.Label?.Trim() ?? string.Empty, aliases, b.X, b.Y, b.W, b.H));
+                        normalizedBoxes.Add(new RelabelBox(idx + 1, b.Label?.Trim() ?? string.Empty, aliases, b.Rect is { Count: 4 } ? b.Rect.ToArray() : []));
                     }
                     resolvedBoxes = normalizedBoxes;
                 }
@@ -315,7 +315,7 @@ internal static class JsonQuestionMaterializer
                     string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                     buckets,
                     items,
-                    string.IsNullOrWhiteSpace(parsed.Explanation ?? spec.Explanation) ? null : (parsed.Explanation ?? spec.Explanation)!.Trim()));
+                    string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim()));
             }
             else if (qType == QuestionType.Match)
             {
@@ -334,7 +334,7 @@ internal static class JsonQuestionMaterializer
                     string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
                     pairs,
                     distractors,
-                    string.IsNullOrWhiteSpace(parsed.Explanation ?? spec.Explanation) ? null : (parsed.Explanation ?? spec.Explanation)!.Trim()));
+                    string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim()));
             }
             else if (qType == QuestionType.Numeric)
             {

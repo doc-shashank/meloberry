@@ -34,8 +34,7 @@ public interface IContentSpecModule
 
     bool SupportsImage => false;
     IReadOnlyList<SchemaModeGroupSpec> ModeGroups => [];
-    string MarkdownHint { get; }
-    string MarkdownStarter { get; }
+    string AuthoringHint { get; }
 
     SchemaTopicDefinition BuildSchemaDefinition();
 
@@ -44,12 +43,6 @@ public interface IContentSpecModule
 
     Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct) =>
         Task.CompletedTask;
-
-    string ProjectBlockMarkdown(ArticleBlock block) =>
-        throw new NotSupportedException($"Spec '{Topic}' does not support article block Markdown projection.");
-
-    string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion) =>
-        throw new NotSupportedException($"Spec '{Topic}' does not support question Markdown projection.");
 }
 
 public interface IContentSpecRegistry

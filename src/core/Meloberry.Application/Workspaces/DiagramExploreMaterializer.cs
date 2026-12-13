@@ -8,8 +8,6 @@ internal static class DiagramExploreMaterializer
     public static async Task<Result<string>> MaterializeCanonicalPayloadAsync(
         DiagramExplorePayload parsed,
         string resolvedImagePath,
-        string? fallbackTitle,
-        string? fallbackCaption,
         string compAssetDir,
         string specRootDir,
         string cwd,
@@ -37,16 +35,18 @@ internal static class DiagramExploreMaterializer
         {
             hotspots = hotspots
                 .Where(h => h is not null)
-                .Select((h, idx) => new DiagramHotspot(idx, h.Label?.Trim() ?? string.Empty, h.Note?.Trim() ?? string.Empty, h.X, h.Y, h.W, h.H))
+                .Select((h, idx) => new DiagramHotspot(
+                    idx,
+                    h.Label?.Trim() ?? string.Empty,
+                    h.Note?.Trim() ?? string.Empty,
+                    h.Rect is { Count: 4 } ? h.Rect.ToArray() : []))
                 .ToList();
         }
 
-        var diagTitle = parsed.Title ?? fallbackTitle;
-        var diagCaption = parsed.Caption ?? fallbackCaption;
         return PayloadCodec.Serialize(new DiagramExplorePayload(
             resolvedImagePath,
-            string.IsNullOrWhiteSpace(diagTitle) ? null : diagTitle.Trim(),
-            string.IsNullOrWhiteSpace(diagCaption) ? null : diagCaption.Trim(),
+            string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
+            string.IsNullOrWhiteSpace(parsed.Caption) ? null : parsed.Caption.Trim(),
             hotspots,
             MasksPath: null));
     }

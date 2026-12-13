@@ -14,7 +14,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private const string UsageText = "build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
+    private const string UsageText = "build <wsId|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "no-signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
 
@@ -25,11 +25,11 @@ public sealed partial class BuildCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "build",
             Usage: UsageText,
-            Description: "Runs mandatory lint and emits the deterministic study WebApp (supports one-shot JSON, Markdown, directories, or stdin).",
+            Description: "Runs mandatory lint and emits the deterministic study WebApp from a Session_* workspace or canonical session.json (or stdin).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Workspace ID must already exist in CWD or .meloberry/workspaces, or pass a spec file/dir/'-' for one-shot compile (persists workspace DB under .meloberry/workspaces unless --ephemeral is passed).",
+            Prerequisites: "Workspace ID must already exist in CWD or .meloberry/workspaces, or pass a canonical session.json file / '-' for one-shot compile (persists workspace DB under .meloberry/workspaces unless --ephemeral is passed).",
             OptionsHelp:
             [
                 "-o, --out <webDir>   Output WebApp directory (default: <projectRoot>/<id>_web or <workspaceParent>/<id>_web for existing workspaces; ./mby_web for one-shot).",
@@ -46,8 +46,8 @@ public sealed partial class BuildCliCommand : CliCommand
             ],
             Examples:
             [
-                "mby build ./articles/ -o ./study_web --verify --json",
-                "mby build ./articles/ -o ./study_web --ephemeral --all-themes --json",
+                "mby build ./session.json -o ./study_web --verify --json",
+                "mby build ./session.json -o ./study_web --ephemeral --all-themes --json",
                 "mby build Session_2026... -o ./study_web --json"
             ]))
     {

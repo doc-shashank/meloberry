@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
@@ -60,31 +61,69 @@ public sealed record DeclarativeApplySpec(
     Dictionary<string, string>? LayoutOverrides,
     string? AssetBaseDirectory = null,
     string? Ref = null,
-    IReadOnlyList<string>? Order = null,
     IReadOnlyList<DeclarativeLinkCardSpec>? Links = null);
 
-public interface IDeclarativeSpecLoader
+public sealed record SessionIrValidationIssue(
+    string Path,
+    string ErrorCode,
+    string Message,
+    string? Hint = null,
+    string? ComponentId = null,
+    string? SpecId = null);
+
+public sealed record SessionIrValidationErrorData(
+    int TotalIssues,
+    IReadOnlyList<SessionIrValidationIssue> Issues);
+
+public sealed record SessionIrSpecDocument(
+    string Id,
+    string Topic,
+    int InstanceNumber,
+    string? Subtype,
+    string? BodyFile,
+    JsonElement? Data,
+    string? Notes);
+
+public sealed record SessionIrComponentDocument(
+    string Id,
+    string Kind,
+    string Title,
+    IReadOnlyList<SessionIrSpecDocument> Specs);
+
+public sealed record SessionIrDocument(
+    string Title,
+    string? Description,
+    IReadOnlyList<SessionIrComponentDocument> Components);
+
+public sealed record SessionIrLoadResult(
+    DeclarativeApplySpec? Spec,
+    SessionIrDocument? Document,
+    IReadOnlyList<SessionIrValidationIssue> Issues)
 {
-    Task<Result<DeclarativeApplySpec>> LoadAsync(string specPath, CancellationToken cancellationToken = default);
-    Task<Result<DeclarativeApplySpec>> LoadFromTextAsync(string rawText, CancellationToken cancellationToken = default);
+    public bool IsSuccess => Issues.Count == 0 && Spec is not null;
+}
 
-    Task<Result<DeclarativeApplySpec>> LoadFromMarkdownFilesAsync(
-        IReadOnlyDictionary<string, string> markdownFiles,
-        string? assetBaseDirectory,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(Result<DeclarativeApplySpec>.Failure(
-            new Error("SpecLoader.NotSupported", "In-memory multi-file Markdown loading is not supported by this loader.", ErrorType.Failure)));
+public interface ISessionIrLoader
+{
+    Task<SessionIrLoadResult> LoadFileAsync(
+        string sessionJsonPath,
+        string? workspaceDirectory = null,
+        CancellationToken cancellationToken = default);
 
-    Task<Result<DeclarativeApplySpec>> ParseFragmentAsync(
+    Task<SessionIrLoadResult> LoadJsonAsync(
+        string rawJson,
+        string baseDirectory,
+        string sourceLabel = "<json>",
+        CancellationToken cancellationToken = default);
+
+    Task<Result<DeclarativeApplySpec>> ParseSpecDataAsync(
         string topic,
-        string rawFragment,
-        string? subtype = null,
-        string? imagePath = null,
-        string? caption = null,
-        string? alt = null,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(Result<DeclarativeApplySpec>.Failure(
-            new Error("SpecLoader.NotSupported", "Single-fragment Markdown parsing is not supported by this loader.", ErrorType.Failure)));
+        JsonElement? data,
+        string? bodyFile = null,
+        string? baseDirectory = null,
+        string? refKey = null,
+        Dictionary<string, string>? layoutOverrides = null,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ISpecIconProvider { IReadOnlyDictionary<string, string> GetIcons(IEnumerable<string>? topics = null); }

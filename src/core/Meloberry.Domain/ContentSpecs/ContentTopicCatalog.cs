@@ -24,6 +24,12 @@ public static class ContentTopicCatalog
     private static readonly HashSet<string> ArticleBlockTopicSet = new(ArticleBlockTopics, StringComparer.OrdinalIgnoreCase);
     public static readonly IReadOnlySet<string> QuizTopicSet = new HashSet<string>(QuizTopics, StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> BodyFileTopicSet = new(StringComparer.OrdinalIgnoreCase)
+        { "text", "callout", "table", "link", "diff" };
+
+    public static bool SupportsBodyFile(string? topic) =>
+        !string.IsNullOrWhiteSpace(topic) && BodyFileTopicSet.Contains(topic.Trim());
+
     public static bool IsArticleTopic(string? topic) =>
         !string.IsNullOrWhiteSpace(topic) && ArticleTopicSet.Contains(topic.Trim());
 

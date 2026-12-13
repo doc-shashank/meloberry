@@ -1,13 +1,15 @@
 """Meloberry Python Builder SDK (zero-dependency, stdlib-only, Python 3.10+).
 
 Author Meloberry study sessions in typed Python and compile them deterministically
-to `session.yaml` + `generated-specs/*.md`, with instant client-side validation.
+to canonical `session.json` (Session IR schemaVersion "0.0") via `json.dumps`,
+with instant client-side validation.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -24,6 +26,7 @@ _AR_SCHEMES = {"4opt", "5opt"}
 _DIFF_MODES = {"fill", "spot-wrong", "rearrange"}
 _RELABEL_MODES = {"reveal", "bank", "recall"}
 _RELABEL_STYLES = {"solid", "blur", "pixelate", "whiteout"}
+_TOLERANCE_MODES = {"absolute", "percent"}
 
 
 def blank(answer: str, aliases: Sequence[str] | None = None) -> str:
@@ -41,31 +44,6 @@ def error(wrong: str, fix: str | None = None) -> str:
     return f"[~~{wrong.strip()}~~]"
 
 
-def _q(val: str) -> str:
-    escaped = (
-        val.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-    )
-    return f'"{escaped}"'
-
-
-def _attr_str(attrs: dict[str, Any]) -> str:
-    parts: list[str] = []
-    for k, v in attrs.items():
-        if v is None:
-            continue
-        if isinstance(v, bool):
-            parts.append(f"{k}={'true' if v else 'false'}")
-        elif isinstance(v, (int, float)):
-            parts.append(f"{k}={v}")
-        else:
-            parts.append(f"{k}={_q(str(v))}")
-    return "{" + " ".join(parts) + "}" if parts else ""
-
-
 def _validate_slug(slug: str, label: str, errors: list[str]) -> None:
     if not _SLUG_RE.match(slug):
         errors.append(f"{label}: id '{slug}' must match ^[a-z0-9][a-z0-9_-]{{0,31}}$")
@@ -73,16 +51,19 @@ def _validate_slug(slug: str, label: str, errors: list[str]) -> None:
         errors.append(f"{label}: id '{slug}' conflicts with reserved positional syntax (c<n>/q<n>)")
 
 
-def _validate_normalized_rect(rect: Any, ctx: str, errors: list[str]) -> bool:
+def _validate_normalized_rect(rect: Any, ctx: str, errors: list[str]) -> list[float] | None:
     """Validate normalized [0.0..1.0] image-fraction coordinates [x, y, w, h]."""
     if not isinstance(rect, Sequence) or isinstance(rect, (str, bytes)) or len(rect) != 4:
         errors.append(f"{ctx}: 'rect' must be a 4-number sequence [x, y, w, h] of normalized 0..1 image fractions.")
-        return False
+        return None
     try:
         x, y, w, h = (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
     except (TypeError, ValueError):
         errors.append(f"{ctx}: 'rect' values {list(rect)} must be finite numbers in 0..1.")
-        return False
+        return None
+    if not all(math.isfinite(v) for v in (x, y, w, h)):
+        errors.append(f"{ctx}: 'rect' values must be finite numbers.")
+        return None
     if (
         x < 0.0 or y < 0.0 or x >= 1.0 or y >= 1.0
         or w <= 0.0 or h <= 0.0
@@ -92,8 +73,60 @@ def _validate_normalized_rect(rect: Any, ctx: str, errors: list[str]) -> bool:
             f"{ctx}: rect [{x}, {y}, {w}, {h}] is out of bounds. "
             "Use normalized 0..1 image fractions (0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1 — not pixels)."
         )
-        return False
-    return True
+        return None
+    return [x, y, w, h]
+
+
+def _split_gfm_row(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    cells: list[str] = []
+    buf: list[str] = []
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] == "|":
+            buf.append("|")
+            i += 2
+        elif s[i] == "|":
+            cells.append("".join(buf).strip())
+            buf = []
+            i += 1
+        else:
+            buf.append(s[i])
+            i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _parse_gfm_table(markdown: str, ctx: str, errors: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
+    lines = [ln.strip() for ln in markdown.strip().splitlines() if ln.strip()]
+    if len(lines) < 3:
+        errors.append(f"{ctx}: Markdown pipe table requires header, separator, and at least 1 data row.")
+        return [], [], []
+    headers = _split_gfm_row(lines[0])
+    sep_cells = _split_gfm_row(lines[1])
+    if len(sep_cells) != len(headers):
+        errors.append(f"{ctx}: Table separator column count ({len(sep_cells)}) does not match headers ({len(headers)}).")
+        return [], [], []
+    alignments: list[str] = []
+    for cell in sep_cells:
+        c = cell.strip()
+        if c.startswith(":") and c.endswith(":"):
+            alignments.append("center")
+        elif c.endswith(":"):
+            alignments.append("right")
+        else:
+            alignments.append("left")
+    rows: list[list[str]] = []
+    for r_idx, ln in enumerate(lines[2:], start=1):
+        row = _split_gfm_row(ln)
+        if len(row) != len(headers):
+            errors.append(f"{ctx}: Table row {r_idx} has {len(row)} cells, expected {len(headers)}.")
+        rows.append(row)
+    return headers, alignments, rows
 
 
 @dataclass
@@ -101,13 +134,10 @@ class _SpecEntry:
     spec_id: str
     topic: str
     subtype: str | None = None
-    markdown: str | None = None
-    file_path: str | None = None
-    image_path: str | None = None
-    caption: str | None = None
-    alt: str | None = None
-    wrap_header: str | None = None
-    wrap_footer: str | None = None
+    data: dict[str, Any] | None = None
+    body_file: str | None = None
+    layout_overrides: dict[str, str] | None = None
+    notes: str | None = None
     asset_paths: list[str] = field(default_factory=list)
     raw_errors: list[str] = field(default_factory=list)
 
@@ -147,7 +177,8 @@ class Article(_ComponentBase):
             errs.append(f"{self.id}.{sid}: text() requires 'text' or 'file'.")
         elif text and file:
             errs.append(f"{self.id}.{sid}: text() accepts either 'text' or 'file', not both.")
-        self.specs.append(_SpecEntry(sid, "text", markdown=text, file_path=file, raw_errors=errs))
+        data = {"text": text} if text else None
+        self.specs.append(_SpecEntry(sid, "text", data=data, body_file=file, raw_errors=errs))
         return sid
 
     def image(
@@ -160,11 +191,17 @@ class Article(_ComponentBase):
     ) -> str:
         sid = self._next_id("image", id)
         errs: list[str] = []
+        assets: list[str] = []
         if not image_path or not image_path.strip():
             errs.append(f"{self.id}.{sid}: image() requires a workspace-relative 'image_path'.")
-        self.specs.append(
-            _SpecEntry(sid, "image", image_path=image_path, caption=caption, alt=alt, raw_errors=errs)
-        )
+        else:
+            assets.append(image_path.strip())
+        data: dict[str, Any] = {"imagePath": image_path.strip() if image_path else ""}
+        if caption:
+            data["caption"] = caption
+        if alt:
+            data["alt"] = alt
+        self.specs.append(_SpecEntry(sid, "image", data=data, asset_paths=assets, raw_errors=errs))
         return sid
 
     def callout(
@@ -185,35 +222,24 @@ class Article(_ComponentBase):
             errs.append(f"{self.id}.{sid}: callout() requires 'text' or 'file'.")
         elif text and file:
             errs.append(f"{self.id}.{sid}: callout() accepts either 'text' or 'file', not both.")
-        if file and not text:
-            if not title:
-                self.specs.append(_SpecEntry(sid, "callout", subtype=t, file_path=file, raw_errors=errs))
-            else:
-                attrs = _attr_str({"tone": t, "title": title})
-                self.specs.append(
-                    _SpecEntry(
-                        sid,
-                        "callout",
-                        subtype=t,
-                        file_path=file,
-                        wrap_header=f":::callout{attrs}",
-                        wrap_footer=":::",
-                        raw_errors=errs,
-                    )
-                )
-        else:
-            attrs = _attr_str({"tone": t, "title": title})
-            body = text if text is not None else ""
-            md = f":::callout{attrs}\n{body.strip()}\n:::"
-            self.specs.append(_SpecEntry(sid, "callout", subtype=t, markdown=md, raw_errors=errs))
+        data: dict[str, Any] = {"tone": t}
+        if title:
+            data["title"] = title
+        if text:
+            data["text"] = text.strip()
+        self.specs.append(_SpecEntry(sid, "callout", subtype=t, data=data, body_file=file, raw_errors=errs))
         return sid
 
     def table(
         self,
         markdown: str | None = None,
         *,
+        headers: Sequence[str] | None = None,
+        rows: Sequence[Sequence[str]] | None = None,
+        alignments: Sequence[str] | None = None,
         file: str | None = None,
         title: str | None = None,
+        caption: str | None = None,
         hideable_cols: Sequence[int] | None = None,
         sticky_first_col: bool = False,
         footnote: str | None = None,
@@ -221,41 +247,36 @@ class Article(_ComponentBase):
     ) -> str:
         sid = self._next_id("table", id)
         errs: list[str] = []
-        if not markdown and not file:
-            errs.append(f"{self.id}.{sid}: table() requires 'markdown' or 'file'.")
-        elif markdown and file:
-            errs.append(f"{self.id}.{sid}: table() accepts either 'markdown' or 'file', not both.")
-        has_wrapper_opts = bool(title or hideable_cols or sticky_first_col or footnote)
-        if file and not markdown:
-            if not has_wrapper_opts:
-                self.specs.append(_SpecEntry(sid, "table", file_path=file, raw_errors=errs))
-            else:
-                attrs = _attr_str({
-                    "title": title,
-                    "stickyFirstCol": True if sticky_first_col else None,
-                    "hideableCols": ",".join(str(c) for c in hideable_cols) if hideable_cols else None,
-                })
-                fn = f":::footnote\n{footnote.strip()}\n:::" if footnote else ":::"
-                self.specs.append(
-                    _SpecEntry(
-                        sid,
-                        "table",
-                        file_path=file,
-                        wrap_header=f":::table{attrs}",
-                        wrap_footer=fn,
-                        raw_errors=errs,
-                    )
-                )
-        else:
-            attrs = _attr_str({
-                "title": title,
-                "stickyFirstCol": True if sticky_first_col else None,
-                "hideableCols": ",".join(str(c) for c in hideable_cols) if hideable_cols else None,
-            })
-            body = (markdown or "").strip()
-            fn = f"\n:::footnote\n{footnote.strip()}" if footnote else ""
-            md = f":::table{attrs}\n{body}{fn}\n:::"
-            self.specs.append(_SpecEntry(sid, "table", markdown=md, raw_errors=errs))
+        sources = sum(1 for x in (bool(markdown), bool(headers or rows), bool(file)) if x)
+        if sources == 0:
+            errs.append(f"{self.id}.{sid}: table() requires 'markdown', 'headers'+'rows', or 'file'.")
+        elif sources > 1:
+            errs.append(f"{self.id}.{sid}: table() accepts only one of 'markdown', 'headers'+'rows', or 'file'.")
+
+        data: dict[str, Any] = {}
+        if title:
+            data["title"] = title
+        if caption:
+            data["caption"] = caption
+        if sticky_first_col:
+            data["stickyFirstCol"] = True
+        if hideable_cols:
+            data["hideableCols"] = [int(c) for c in hideable_cols]
+        if footnote:
+            data["footnote"] = footnote.strip()
+
+        if markdown:
+            h, a, r = _parse_gfm_table(markdown, f"{self.id}.{sid}", errs)
+            data["headers"] = h
+            data["alignments"] = a
+            data["rows"] = r
+        elif headers is not None or rows is not None:
+            data["headers"] = [str(c) for c in (headers or [])]
+            if alignments:
+                data["alignments"] = [str(a) for a in alignments]
+            data["rows"] = [[str(cell) for cell in row] for row in (rows or [])]
+
+        self.specs.append(_SpecEntry(sid, "table", data=data if data else None, body_file=file, raw_errors=errs))
         return sid
 
     def diagram_explore(
@@ -281,29 +302,36 @@ class Article(_ComponentBase):
             assets.append(masks.strip())
         if bool(masks) == bool(boxes):
             errs.append(f"{self.id}.{sid}: diagram_explore() requires either 'masks' OR 'boxes' (not both/neither).")
-        attrs = _attr_str({"image": image, "masks": masks, "title": title, "caption": caption, "alt": alt})
-        lines = [f":::diagram-explore{attrs}"]
+
+        hotspots: list[dict[str, Any]] = []
         if boxes:
-            lines.append("boxes:")
             for b_idx, b in enumerate(boxes):
                 lbl = str(b.get("label", "")).strip()
                 rect = b.get("rect")
                 note = str(b.get("note", "")).strip()
                 if not lbl:
                     errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] requires a non-empty 'label'.")
-                rect_ok = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
+                parsed_rect = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
                 if not note:
                     errs.append(f"{self.id}.{sid}: diagram_explore() box[{b_idx}] ('{lbl or b_idx}') requires a non-empty 'note'.")
-                lines.append(f"  - label: {_q(lbl)}")
-                if rect_ok:
-                    lines.append(f"    rect: [{rect[0]}, {rect[1]}, {rect[2]}, {rect[3]}]")
-                if note:
-                    lines.append(f"    note: {_q(note)}")
+                entry: dict[str, Any] = {"label": lbl, "note": note}
+                if parsed_rect is not None:
+                    entry["rect"] = parsed_rect
+                hotspots.append(entry)
         elif annotations:
             for k, v in annotations.items():
-                lines.append(f"- {k}: {v}")
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "diagram-explore", markdown="\n".join(lines), asset_paths=assets, raw_errors=errs))
+                hotspots.append({"label": str(k).strip(), "note": str(v).strip()})
+
+        data: dict[str, Any] = {"imagePath": image.strip() if image else "", "hotspots": hotspots}
+        if title:
+            data["title"] = title
+        if caption:
+            data["caption"] = caption
+        if alt:
+            data["alt"] = alt
+        if masks:
+            data["masksPath"] = masks.strip()
+        self.specs.append(_SpecEntry(sid, "diagram-explore", data=data, asset_paths=assets, raw_errors=errs))
         return sid
 
     def reveal(
@@ -318,14 +346,14 @@ class Article(_ComponentBase):
         errs: list[str] = []
         if not steps:
             errs.append(f"{self.id}.{sid}: reveal() requires at least 1 (heading, body) step.")
-        attrs = _attr_str({"title": title, "showFirst": True if show_first else None})
-        lines = [f":::reveal{attrs}"]
-        for heading, body in steps:
-            lines.append(f"> {heading.strip()}")
-            lines.append(body.strip())
-            lines.append("")
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "reveal", markdown="\n".join(lines), raw_errors=errs))
+        data: dict[str, Any] = {
+            "steps": [{"heading": h.strip(), "body": b.strip()} for h, b in steps]
+        }
+        if title:
+            data["title"] = title
+        if show_first:
+            data["showFirst"] = True
+        self.specs.append(_SpecEntry(sid, "reveal", data=data, raw_errors=errs))
         return sid
 
     def link(
@@ -347,28 +375,19 @@ class Article(_ComponentBase):
             errs.append(f"{self.id}.{sid}: link() requires 'text', 'file', or 'image'.")
         elif text and file:
             errs.append(f"{self.id}.{sid}: link() accepts either 'text' or 'file', not both.")
-        attrs = _attr_str({"id": card_id.strip(), "title": title, "image": image})
-        if file and not text:
-            self.specs.append(
-                _SpecEntry(
-                    sid,
-                    "link",
-                    file_path=file,
-                    wrap_header=f":::link{attrs}",
-                    wrap_footer=":::",
-                    asset_paths=assets,
-                    raw_errors=errs,
-                )
-            )
-        else:
-            body = (text or "").strip()
-            md = f":::link{attrs}\n{body}\n:::"
-            self.specs.append(_SpecEntry(sid, "link", markdown=md, asset_paths=assets, raw_errors=errs))
+        data: dict[str, Any] = {"id": card_id.strip()}
+        if title:
+            data["title"] = title
+        if text:
+            data["text"] = text.strip()
+        if image:
+            data["imagePath"] = image.strip()
+        self.specs.append(_SpecEntry(sid, "link", data=data, body_file=file, asset_paths=assets, raw_errors=errs))
         return sid
 
 
 class CaseBuilder:
-    """Fluent builder for nested 4-colon sub-questions inside :::case."""
+    """Fluent builder for nested sub-questions inside a case spec."""
 
     def __init__(self, spec_id: str, comp_id: str, stem: str, title: str | None, image: str | None, caption: str | None, explanation: str | None) -> None:
         self.spec_id = spec_id
@@ -378,7 +397,7 @@ class CaseBuilder:
         self.image = image
         self.caption = caption
         self.explanation = explanation
-        self.sub_blocks: list[str] = []
+        self.sub_questions: list[dict[str, Any]] = []
         self.errors: list[str] = []
 
     def add_mcq(self, prompt: str, options: Sequence[tuple[str, bool]], *, explanation: str | None = None, multi: bool = False) -> CaseBuilder:
@@ -386,51 +405,69 @@ class CaseBuilder:
             self.errors.append(f"{self.comp_id}.{self.spec_id}: case sub-mcq requires 2..26 options.")
         if not any(ok for _, ok in options):
             self.errors.append(f"{self.comp_id}.{self.spec_id}: case sub-mcq requires at least 1 correct option.")
-        attrs = _attr_str({"multi": True if multi else None})
-        lines = [f"::::mcq{attrs}", prompt.strip()]
-        for opt_text, is_correct in options:
-            lines.append(f"- [{'x' if is_correct else ' '}] {opt_text.strip()}")
+        d: dict[str, Any] = {
+            "text": prompt.strip(),
+            "isMultiCorrect": bool(multi),
+            "options": [{"text": opt_text.strip(), "isCorrect": bool(ok)} for opt_text, ok in options],
+        }
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append("::::")
-        self.sub_blocks.append("\n".join(lines))
+            d["explanation"] = explanation.strip()
+        self.sub_questions.append({"topic": "mcq", "data": d})
         return self
 
-    def add_numeric(self, prompt: str, answer: int | float, *, tolerance: str | None = None, unit: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        attrs = _attr_str({"answer": answer, "tolerance": tolerance, "unit": unit})
-        lines = [f"::::numeric{attrs}", prompt.strip()]
+    def add_numeric(
+        self,
+        prompt: str,
+        answer: int | float,
+        *,
+        tolerance: int | float = 0,
+        tolerance_mode: str = "absolute",
+        unit: str | None = None,
+        explanation: str | None = None,
+    ) -> CaseBuilder:
+        if tolerance_mode not in _TOLERANCE_MODES:
+            self.errors.append(f"{self.comp_id}.{self.spec_id}: invalid tolerance_mode '{tolerance_mode}'. Use 'absolute' or 'percent'.")
+        d: dict[str, Any] = {
+            "prompt": prompt.strip(),
+            "answer": float(answer),
+            "tolerance": float(tolerance),
+            "toleranceMode": tolerance_mode,
+        }
+        if unit:
+            d["unit"] = unit
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append("::::")
-        self.sub_blocks.append("\n".join(lines))
+            d["explanation"] = explanation.strip()
+        self.sub_questions.append({"topic": "numeric", "data": d})
         return self
 
     def add_fill_blank(self, text: str, *, fuzzy: bool = True, case_sensitive: bool = False, explanation: str | None = None) -> CaseBuilder:
-        attrs = _attr_str({"fuzzy": fuzzy, "caseSensitive": True if case_sensitive else None})
-        lines = [f"::::fill-blank{attrs}", text.strip()]
+        d: dict[str, Any] = {
+            "text": text.strip(),
+            "fuzzy": bool(fuzzy),
+            "caseSensitive": bool(case_sensitive),
+        }
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append("::::")
-        self.sub_blocks.append("\n".join(lines))
+            d["explanation"] = explanation.strip()
+        self.sub_questions.append({"topic": "fill-blank", "data": d})
         return self
 
-    def render(self) -> tuple[str, list[str]]:
+    def render(self) -> tuple[dict[str, Any], list[str]]:
         errs = list(self.errors)
-        if len(self.sub_blocks) < 2:
+        if len(self.sub_questions) < 2:
             errs.append(f"{self.comp_id}.{self.spec_id}: case() requires at least 2 sub-questions (.add_mcq / .add_numeric / .add_fill_blank).")
-        attrs = _attr_str({"title": self.title, "caption": self.caption})
-        lines = [f":::case{attrs}", self.stem.strip()]
+        d: dict[str, Any] = {
+            "stem": self.stem.strip(),
+            "questions": list(self.sub_questions),
+        }
+        if self.title:
+            d["title"] = self.title
         if self.image:
-            lines.append(f"![Case figure]({self.image})")
-        lines.extend(self.sub_blocks)
+            d["imagePath"] = self.image.strip()
+        if self.caption:
+            d["caption"] = self.caption
         if self.explanation:
-            lines.append(":::explanation")
-            lines.append(self.explanation.strip())
-        lines.append(":::")
-        return "\n".join(lines), errs
+            d["explanation"] = self.explanation.strip()
+        return d, errs
 
 
 class Quiz(_ComponentBase):
@@ -442,8 +479,8 @@ class Quiz(_ComponentBase):
 
     def _finalize_cases(self) -> None:
         for idx, cb in self._cases:
-            md, errs = cb.render()
-            self.specs[idx].markdown = md
+            data, errs = cb.render()
+            self.specs[idx].data = data
             self.specs[idx].raw_errors = list(errs)
             self.specs[idx].asset_paths = [cb.image.strip()] if cb.image and cb.image.strip() else []
 
@@ -465,20 +502,21 @@ class Quiz(_ComponentBase):
             errs.append(f"{self.id}.{sid}: mcq() requires 2..26 options (got {len(options)}).")
         if not any(ok for _, ok in options):
             errs.append(f"{self.id}.{sid}: mcq() requires at least 1 correct option.")
-        attrs = _attr_str({"multi": True if multi else None, "image": image})
-        lines = [f":::mcq{attrs}", prompt.strip()]
-        for opt_text, is_correct in options:
-            lines.append(f"- [{'x' if is_correct else ' '}] {opt_text.strip()}")
+        data: dict[str, Any] = {
+            "text": prompt.strip(),
+            "isMultiCorrect": bool(multi),
+            "options": [{"text": opt_text.strip(), "isCorrect": bool(ok)} for opt_text, ok in options],
+        }
+        if image:
+            data["imagePath"] = image.strip()
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
+            data["explanation"] = explanation.strip()
         self.specs.append(
             _SpecEntry(
                 sid,
                 "mcq",
                 subtype="multi" if multi else "single",
-                markdown="\n".join(lines),
+                data=data,
                 asset_paths=[image.strip()] if image and image.strip() else [],
                 raw_errors=errs,
             )
@@ -501,18 +539,17 @@ class Quiz(_ComponentBase):
             errs.append(f"{self.id}.{sid}: flashcard() requires non-empty front text or front_image.")
         if not back.strip() and not back_image:
             errs.append(f"{self.id}.{sid}: flashcard() requires non-empty back text or back_image.")
-        lines = [":::flashcard", ":::front"]
-        if front_image:
-            lines.append(f"![Front]({front_image})")
+        front_obj: dict[str, Any] = {}
         if front.strip():
-            lines.append(front.strip())
-        lines.append(":::back")
-        if back_image:
-            lines.append(f"![Back]({back_image})")
+            front_obj["text"] = front.strip()
+        if front_image:
+            front_obj["imagePath"] = front_image.strip()
+        back_obj: dict[str, Any] = {}
         if back.strip():
-            lines.append(back.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "flashcard", markdown="\n".join(lines), asset_paths=assets, raw_errors=errs))
+            back_obj["text"] = back.strip()
+        if back_image:
+            back_obj["imagePath"] = back_image.strip()
+        self.specs.append(_SpecEntry(sid, "flashcard", data={"front": front_obj, "back": back_obj}, asset_paths=assets, raw_errors=errs))
         return sid
 
     def fill_blank(
@@ -529,13 +566,16 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if "{{" not in text or "}}" not in text:
             errs.append(f"{self.id}.{sid}: fill_blank() text must contain at least one {{{{answer}}}} token (use blank()).")
-        attrs = _attr_str({"fuzzy": fuzzy, "caseSensitive": True if case_sensitive else None, "placeholder": placeholder})
-        lines = [f":::fill-blank{attrs}", text.strip()]
+        data: dict[str, Any] = {
+            "text": text.strip(),
+            "fuzzy": bool(fuzzy),
+            "caseSensitive": bool(case_sensitive),
+        }
+        if placeholder:
+            data["placeholder"] = placeholder
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "fill-blank", markdown="\n".join(lines), raw_errors=errs))
+            data["explanation"] = explanation.strip()
+        self.specs.append(_SpecEntry(sid, "fill-blank", data=data, raw_errors=errs))
         return sid
 
     def assertion_reason(
@@ -555,13 +595,16 @@ class Quiz(_ComponentBase):
             errs.append(f"{self.id}.{sid}: invalid assertion_reason answer '{answer}'. Allowed: {sorted(_AR_ANSWERS)}.")
         if scheme is not None and scheme not in _AR_SCHEMES:
             errs.append(f"{self.id}.{sid}: invalid scheme '{scheme}'. Allowed: {sorted(_AR_SCHEMES)}.")
-        attrs = _attr_str({"answer": ans, "scheme": scheme})
-        lines = [f":::assertion-reason{attrs}", f"A: {assertion.strip()}", f"R: {reason.strip()}"]
+        resolved_scheme = scheme or ("5opt" if ans == "both-false" else "4opt")
+        data: dict[str, Any] = {
+            "assertion": assertion.strip(),
+            "reason": reason.strip(),
+            "answer": ans,
+            "scheme": resolved_scheme,
+        }
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "assertion-reason", subtype=scheme or ("5opt" if ans == "both-false" else "4opt"), markdown="\n".join(lines), raw_errors=errs))
+            data["explanation"] = explanation.strip()
+        self.specs.append(_SpecEntry(sid, "assertion-reason", subtype=resolved_scheme, data=data, raw_errors=errs))
         return sid
 
     def spot_error(
@@ -579,22 +622,21 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if len(re.findall(r"\[[^\]]+\]", text)) < 2:
             errs.append(f"{self.id}.{sid}: spot_error() requires at least 2 [span] tokens.")
-        attrs = _attr_str({
-            "image": image,
-            "requireFix": True if require_fix else None,
-            "allowNoError": True if allow_no_error else None,
-            "noError": True if no_error else None,
-        })
-        lines = [f":::spot-error{attrs}", text.strip()]
+        data: dict[str, Any] = {
+            "text": text.strip(),
+            "requireFix": bool(require_fix),
+            "allowNoError": bool(allow_no_error or no_error),
+            "noError": bool(no_error),
+        }
+        if image:
+            data["imagePath"] = image.strip()
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
+            data["explanation"] = explanation.strip()
         self.specs.append(
             _SpecEntry(
                 sid,
                 "spot-error",
-                markdown="\n".join(lines),
+                data=data,
                 asset_paths=[image.strip()] if image and image.strip() else [],
                 raw_errors=errs,
             )
@@ -603,13 +645,19 @@ class Quiz(_ComponentBase):
 
     def diff(
         self,
-        table_markdown: str,
+        table_markdown: str | None = None,
         *,
+        headers: Sequence[str] | None = None,
+        rows: Sequence[Sequence[str]] | None = None,
+        alignments: Sequence[str] | None = None,
+        file: str | None = None,
         mode: str = "fill",
         title: str | None = None,
         bank: bool = False,
         fuzzy: bool = True,
+        case_sensitive: bool = False,
         allow_no_error: bool = False,
+        placeholder: str | None = None,
         explanation: str | None = None,
         id: str | None = None,
     ) -> str:
@@ -618,19 +666,35 @@ class Quiz(_ComponentBase):
         m = mode.strip().lower()
         if m not in _DIFF_MODES:
             errs.append(f"{self.id}.{sid}: invalid diff mode '{mode}'. Allowed: {sorted(_DIFF_MODES)}.")
-        attrs = _attr_str({
+
+        data: dict[str, Any] = {
             "mode": m,
-            "title": title,
-            "bank": True if bank else None,
-            "fuzzy": fuzzy,
-            "allowNoError": True if allow_no_error else None,
-        })
-        lines = [f":::diff{attrs}", table_markdown.strip()]
+            "bank": bool(bank),
+            "fuzzy": bool(fuzzy),
+            "caseSensitive": bool(case_sensitive),
+            "allowNoError": bool(allow_no_error),
+        }
+        if title:
+            data["title"] = title
+        if placeholder:
+            data["placeholder"] = placeholder
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "diff", subtype=m, markdown="\n".join(lines), raw_errors=errs))
+            data["explanation"] = explanation.strip()
+
+        if table_markdown:
+            h, a, r = _parse_gfm_table(table_markdown, f"{self.id}.{sid}", errs)
+            data["headers"] = h
+            data["alignments"] = a
+            data["rows"] = r
+        elif headers is not None or rows is not None:
+            data["headers"] = [str(c) for c in (headers or [])]
+            if alignments:
+                data["alignments"] = [str(a) for a in alignments]
+            data["rows"] = [[str(cell) for cell in row] for row in (rows or [])]
+        elif not file:
+            errs.append(f"{self.id}.{sid}: diff() requires 'table_markdown', 'headers'+'rows', or 'file'.")
+
+        self.specs.append(_SpecEntry(sid, "diff", subtype=m, data=data, body_file=file, raw_errors=errs))
         return sid
 
     def mechanism(
@@ -646,19 +710,23 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if len(steps) < 2:
             errs.append(f"{self.id}.{sid}: mechanism() requires at least 2 steps.")
-        attrs = _attr_str({"title": title})
-        lines = [f":::mechanism{attrs}"]
+        step_objs: list[dict[str, Any]] = []
         for idx, step in enumerate(steps, start=1):
             s = step.strip()
-            lines.append(s if re.match(r"^[0-9]+[a-z]?\.\s+", s) else f"{idx}. {s}")
+            m = re.match(r"^([0-9]+)[a-z]?\.\s+(.*)$", s)
+            if m:
+                step_objs.append({"orderGroup": int(m.group(1)), "text": m.group(2).strip()})
+            else:
+                step_objs.append({"orderGroup": idx, "text": s})
         if distractors:
             for d in distractors:
-                lines.append(f"! {d.strip()}")
+                step_objs.append({"text": d.strip(), "isDistractor": True})
+        data: dict[str, Any] = {"steps": step_objs}
+        if title:
+            data["title"] = title
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "mechanism", markdown="\n".join(lines), raw_errors=errs))
+            data["explanation"] = explanation.strip()
+        self.specs.append(_SpecEntry(sid, "mechanism", data=data, raw_errors=errs))
         return sid
 
     def relabel(
@@ -696,37 +764,40 @@ class Quiz(_ComponentBase):
             errs.append(f"{self.id}.{sid}: relabel() requires either 'masks' OR 'boxes' (not both/neither).")
         if include and not masks:
             errs.append(f"{self.id}.{sid}: relabel() 'include' can only be used with 'masks'.")
-        attrs = _attr_str({
-            "image": image,
-            "masks": masks,
+
+        data: dict[str, Any] = {
+            "imagePath": image.strip() if image else "",
             "mode": m,
             "style": st,
-            "fuzzy": fuzzy,
-            "caseSensitive": True if case_sensitive else None,
-        })
-        lines = [f":::relabel{attrs}"]
+            "fuzzy": bool(fuzzy),
+            "caseSensitive": bool(case_sensitive),
+        }
         if prompt:
-            lines.append(f"prompt: {prompt.strip()}")
-        if include:
-            lines.append("include: [" + ", ".join(_q(x) for x in include) + "]")
+            data["prompt"] = prompt.strip()
+        if masks:
+            data["masksPath"] = masks.strip()
+            if include:
+                data["include"] = [str(x).strip() for x in include]
         if distractors:
-            lines.append("distractors: [" + ", ".join(_q(x) for x in distractors) + "]")
+            data["distractors"] = [str(x).strip() for x in distractors]
         if boxes:
-            lines.append("boxes:")
+            box_objs: list[dict[str, Any]] = []
             for b_idx, b in enumerate(boxes):
                 lbl = str(b.get("label", "")).strip()
                 rect = b.get("rect")
                 if not lbl:
                     errs.append(f"{self.id}.{sid}: relabel() box[{b_idx}] requires a non-empty 'label'.")
-                rect_ok = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
-                lines.append(f"  - label: {_q(lbl)}")
-                if rect_ok:
-                    lines.append(f"    rect: [{rect[0]}, {rect[1]}, {rect[2]}, {rect[3]}]")
+                parsed_rect = _validate_normalized_rect(rect, f"{self.id}.{sid} box[{b_idx}] ('{lbl or b_idx}')", errs)
+                entry: dict[str, Any] = {"label": lbl}
+                if b.get("aliases"):
+                    entry["aliases"] = [str(a).strip() for a in b["aliases"] if str(a).strip()]
+                if parsed_rect is not None:
+                    entry["rect"] = parsed_rect
+                box_objs.append(entry)
+            data["boxes"] = box_objs
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "relabel", subtype=m, markdown="\n".join(lines), asset_paths=assets, raw_errors=errs))
+            data["explanation"] = explanation.strip()
+        self.specs.append(_SpecEntry(sid, "relabel", subtype=m, data=data, asset_paths=assets, raw_errors=errs))
         return sid
 
     def case(
@@ -757,17 +828,17 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if len(buckets) < 2:
             errs.append(f"{self.id}.{sid}: classify() requires at least 2 buckets.")
-        attrs = _attr_str({"title": title})
-        lines = [f":::classify{attrs}"]
+        bucket_names = [b.strip() for b in buckets.keys()]
+        item_objs: list[dict[str, str]] = []
         for bname, items in buckets.items():
-            lines.append(f"[{bname.strip()}]")
             for it in items:
-                lines.append(f"- {it.strip()}")
+                item_objs.append({"bucket": bname.strip(), "text": it.strip()})
+        data: dict[str, Any] = {"buckets": bucket_names, "items": item_objs}
+        if title:
+            data["title"] = title
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "classify", markdown="\n".join(lines), raw_errors=errs))
+            data["explanation"] = explanation.strip()
+        self.specs.append(_SpecEntry(sid, "classify", data=data, raw_errors=errs))
         return sid
 
     def match(
@@ -783,18 +854,16 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if len(pairs) < 2:
             errs.append(f"{self.id}.{sid}: match() requires at least 2 pairs.")
-        attrs = _attr_str({"title": title})
-        lines = [f":::match{attrs}"]
-        for left, right in pairs:
-            lines.append(f"- {left.strip()} :: {right.strip()}")
+        data: dict[str, Any] = {
+            "pairs": [{"left": left.strip(), "right": right.strip()} for left, right in pairs]
+        }
         if distractors:
-            for d in distractors:
-                lines.append(f"! {d.strip()}")
+            data["distractors"] = [d.strip() for d in distractors]
+        if title:
+            data["title"] = title
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
-        self.specs.append(_SpecEntry(sid, "match", markdown="\n".join(lines), raw_errors=errs))
+            data["explanation"] = explanation.strip()
+        self.specs.append(_SpecEntry(sid, "match", data=data, raw_errors=errs))
         return sid
 
     def numeric(
@@ -802,7 +871,8 @@ class Quiz(_ComponentBase):
         prompt: str,
         answer: int | float,
         *,
-        tolerance: str | None = None,
+        tolerance: int | float = 0,
+        tolerance_mode: str = "absolute",
         unit: str | None = None,
         placeholder: str | None = None,
         image: str | None = None,
@@ -813,23 +883,29 @@ class Quiz(_ComponentBase):
         errs: list[str] = []
         if not prompt.strip() and not image:
             errs.append(f"{self.id}.{sid}: numeric() requires a non-empty prompt or image.")
-        attrs = _attr_str({
-            "answer": answer,
-            "tolerance": tolerance,
-            "unit": unit,
-            "placeholder": placeholder,
-            "image": image,
-        })
-        lines = [f":::numeric{attrs}", prompt.strip()]
+        if tolerance_mode not in _TOLERANCE_MODES:
+            errs.append(f"{self.id}.{sid}: invalid tolerance_mode '{tolerance_mode}'. Use 'absolute' or 'percent'.")
+        if not math.isfinite(float(tolerance)) or float(tolerance) < 0:
+            errs.append(f"{self.id}.{sid}: numeric() tolerance must be a finite number >= 0.")
+        data: dict[str, Any] = {
+            "prompt": prompt.strip(),
+            "answer": float(answer),
+            "tolerance": float(tolerance),
+            "toleranceMode": tolerance_mode,
+        }
+        if unit:
+            data["unit"] = unit
+        if placeholder:
+            data["placeholder"] = placeholder
+        if image:
+            data["imagePath"] = image.strip()
         if explanation:
-            lines.append(":::explanation")
-            lines.append(explanation.strip())
-        lines.append(":::")
+            data["explanation"] = explanation.strip()
         self.specs.append(
             _SpecEntry(
                 sid,
                 "numeric",
-                markdown="\n".join(lines),
+                data=data,
                 asset_paths=[image.strip()] if image and image.strip() else [],
                 raw_errors=errs,
             )
@@ -838,7 +914,7 @@ class Quiz(_ComponentBase):
 
 
 class Session:
-    """Root Meloberry Study Session builder."""
+    """Root Meloberry Study Session builder (emits canonical Session IR v0.0 JSON)."""
 
     def __init__(self, title: str, *, description: str | None = None, workspace: str | Path = ".") -> None:
         self.title = title
@@ -884,74 +960,69 @@ class Session:
                     errors.append(f"Duplicate spec id '{sp.spec_id}' in component '{comp.id}'.")
                 seen_specs.add(sp.spec_id)
                 errors.extend(sp.raw_errors)
-                if sp.file_path and not (self.workspace / sp.file_path).exists():
-                    errors.append(f"{comp.id}.{sp.spec_id}: referenced file '{sp.file_path}' does not exist.")
-                if sp.image_path and not (self.workspace / sp.image_path).exists():
-                    errors.append(f"{comp.id}.{sp.spec_id}: referenced image '{sp.image_path}' does not exist.")
+                if sp.body_file and not (self.workspace / sp.body_file).exists():
+                    errors.append(f"{comp.id}.{sp.spec_id}: referenced bodyFile '{sp.body_file}' does not exist.")
                 for asset_rel in sp.asset_paths:
                     if not (self.workspace / asset_rel).exists():
                         errors.append(f"{comp.id}.{sp.spec_id}: referenced asset '{asset_rel}' does not exist.")
         return errors
 
-    def write(self, manifest_path: str | Path = "session.yaml", *, specs_dir: str = "generated-specs") -> Path:
+    def to_dict(self) -> dict[str, Any]:
         errs = self.validate()
         if errs:
             raise ValueError("Meloberry SDK validation failed:\n" + "\n".join(f"  - {e}" for e in errs))
 
-        out_manifest = self.workspace / manifest_path
-        yaml_lines = [f"title: {_q(self.title)}"]
-        if self.description:
-            yaml_lines.append(f"description: {_q(self.description)}")
-        yaml_lines.append("components:")
-
+        comp_dicts: list[dict[str, Any]] = []
         for comp in self.components:
-            yaml_lines.append(f"  - kind: {comp.kind}")
-            yaml_lines.append(f"    id: {_q(comp.id)}")
-            yaml_lines.append(f"    title: {_q(comp.title)}")
-            yaml_lines.append("    specs:")
+            spec_dicts: list[dict[str, Any]] = []
             for sp in comp.specs:
-                yaml_lines.append(f"      - id: {_q(sp.spec_id)}")
-                yaml_lines.append(f"        topic: {sp.topic}")
+                spec_obj: dict[str, Any] = {
+                    "id": sp.spec_id,
+                    "topic": sp.topic,
+                }
                 if sp.subtype:
-                    yaml_lines.append(f"        subtype: {_q(sp.subtype)}")
-                if sp.image_path:
-                    yaml_lines.append(f"        image: {_q(sp.image_path)}")
-                    if sp.caption:
-                        yaml_lines.append(f"        caption: {_q(sp.caption)}")
-                    if sp.alt:
-                        yaml_lines.append(f"        alt: {_q(sp.alt)}")
-                elif sp.file_path and sp.wrap_header is not None:
-                    raw_body = (self.workspace / sp.file_path).read_text(encoding="utf-8-sig").strip()
-                    if raw_body.startswith(f":::{sp.topic}"):
-                        rendered_md = raw_body
-                    else:
-                        rendered_md = f"{sp.wrap_header}\n{raw_body}\n{sp.wrap_footer or ':::'}"
-                    rel_md = f"{specs_dir}/{comp.id}/{sp.spec_id}.md"
-                    full_md = self.workspace / rel_md
-                    full_md.parent.mkdir(parents=True, exist_ok=True)
-                    full_md.write_text(rendered_md.rstrip() + "\n", encoding="utf-8")
-                    yaml_lines.append(f"        file: {_q(rel_md)}")
-                elif sp.file_path and sp.markdown is None:
-                    yaml_lines.append(f"        file: {_q(sp.file_path)}")
-                elif sp.markdown is not None:
-                    rel_md = f"{specs_dir}/{comp.id}/{sp.spec_id}.md"
-                    full_md = self.workspace / rel_md
-                    full_md.parent.mkdir(parents=True, exist_ok=True)
-                    full_md.write_text(sp.markdown.rstrip() + "\n", encoding="utf-8")
-                    yaml_lines.append(f"        file: {_q(rel_md)}")
+                    spec_obj["subtype"] = sp.subtype
+                if sp.notes:
+                    spec_obj["notes"] = sp.notes
+                if sp.body_file:
+                    spec_obj["bodyFile"] = sp.body_file.replace("\\", "/")
+                if sp.data is not None:
+                    spec_obj["data"] = sp.data
+                if sp.layout_overrides:
+                    spec_obj["layoutOverrides"] = sp.layout_overrides
+                spec_dicts.append(spec_obj)
 
-        out_manifest.parent.mkdir(parents=True, exist_ok=True)
-        out_manifest.write_text("\n".join(yaml_lines) + "\n", encoding="utf-8")
-        return out_manifest
+            comp_dicts.append({
+                "id": comp.id,
+                "kind": comp.kind,
+                "title": comp.title,
+                "specs": spec_dicts,
+            })
+
+        root: dict[str, Any] = {
+            "schemaVersion": "0.0",
+            "title": self.title,
+        }
+        if self.description:
+            root["description"] = self.description
+        root["components"] = comp_dicts
+        return root
+
+    def write(self, session_path: str | Path = "session.json") -> Path:
+        payload = self.to_dict()
+        out_path = self.workspace / session_path
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return out_path
 
     def sync(
         self,
-        manifest_path: str | Path = "session.yaml",
+        session_path: str | Path = "session.json",
         *,
         dry_run: bool = False,
         mby: str = "mby",
     ) -> dict[str, Any]:
-        written = self.write(manifest_path)
+        written = self.write(session_path)
         cmd = [mby, "draft", "sync", str(written), "--workspace", str(self.workspace), "--json"]
         if dry_run:
             cmd.append("--dry-run")

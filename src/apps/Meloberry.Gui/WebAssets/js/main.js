@@ -351,7 +351,7 @@ function updateChrome() {
     wsDot.classList.toggle("ready", hasWorkspace);
   }
 
-  const agentsMdPath = appState.activation?.agentsMdPath || (appState.draft?.agentsMdExists && wsDir ? `${wsDir}\\AGENTS.md` : "");
+  const agentsMdPath = appState.activation?.agentsMdPath || "";
   const hasAgents = Boolean(agentsMdPath);
   const agentsBadge = $("wsAgentsBadge");
   const inspectAgentsBtn = $("btnMenuInspectAgents");
@@ -1151,11 +1151,8 @@ function diffChangedDraftIds(prevDraft, nextDraft) {
       s?.subtype || "",
       s?.notes || "",
       c.mode || "",
-      c.rawText || "",
-      c.markdownFilePath || "",
-      c.imagePath || "",
-      c.caption || "",
-      c.altText || ""
+      c.bodyFile || "",
+      c.data || null
     ]);
   };
 

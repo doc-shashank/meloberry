@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -12,27 +11,25 @@ public sealed class NumericSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => NumericSpecDescriptor.Instance;
     public bool SupportsImage => true;
-    public string MarkdownHint => "Wrap in `:::numeric{answer=42 tolerance=\"5%\" unit=\"mL\"}` ... `:::`.";
-    public string MarkdownStarter => ":::numeric{answer=42 tolerance=\"5%\" unit=\"units\"}\nCalculate the expected value.\n:::";
+    public string AuthoringHint => "Provide prompt, finite numeric answer, optional numeric tolerance + toleranceMode ('absolute'|'percent'), and unit.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "numeric",
             CompactSignature: """
-                // Question: numeric (quantitative free-recall with absolute or percentage tolerance)
-                { type:"numeric", ref?:string, prompt:string, answer:number, tolerance?:number|string /* e.g. 5 or "5%" */, toleranceMode?:"absolute"|"percent", unit?:string, placeholder?:string, imagePath?:string, explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::numeric{answer=125 tolerance="5%" unit="mL/min" placeholder?="..." image?="..."}\nPrompt...\n:::explanation\n...\n:::
+                // Quiz spec: numeric (quantitative free-recall with absolute or percentage tolerance)
+                { id?:string, topic:"numeric", data:{ prompt:string, answer:number, tolerance?:number, toleranceMode?:"absolute"|"percent", unit?:string, placeholder?:string, imagePath?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::numeric{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Quantitative calculation question graded against an absolute or percentage tolerance range.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("numeric"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("numeric"),
                 new("prompt", "string", true, "Question prompt."),
                 new("answer", "number", true, "Exact finite numeric answer."),
-                new("tolerance", "number|string", false, "Non-negative tolerance (number or 'X%' percentage; default 0)."),
+                new("tolerance", "number", false, "Non-negative numeric tolerance (default 0)."),
                 new("toleranceMode", "string", false, "Tolerance interpretation (default 'absolute').", ["absolute", "percent"]),
                 new("unit", "string", false, "Optional displayed unit badge."),
                 new("placeholder", "string", false, "Optional input placeholder."),
@@ -42,10 +39,10 @@ public sealed class NumericSpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "numeric",
                 prompt = "Calculate MAP for BP 120/80 mmHg.",
                 answer = 93.3,
-                tolerance = "5%",
+                tolerance = 5,
+                toleranceMode = "percent",
                 unit = "mmHg"
             },
             Scope: "content",
@@ -65,34 +62,5 @@ public sealed class NumericSpecModule : IContentSpecModule
             context.AddError("Lint.InvalidQuestionPayload", pq.Id, $"Invalid toleranceMode '{p.ToleranceMode}'. Use 'absolute' or 'percent'.");
         if (!string.IsNullOrWhiteSpace(p.ImagePath))
             await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<NumericPayload>(question.PayloadJson, out var nm);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        attrs.Add(FormattableString.Invariant($"answer={nm?.Answer ?? 0}"));
-        if (nm is not null)
-        {
-            if (nm.Tolerance > 0)
-            {
-                var tolStr = string.Equals(nm.ToleranceMode, "percent", StringComparison.OrdinalIgnoreCase)
-                    ? FormattableString.Invariant($"{nm.Tolerance}%")
-                    : FormattableString.Invariant($"{nm.Tolerance}");
-                attrs.Add($"tolerance=\"{tolStr}\"");
-            }
-            if (!string.IsNullOrWhiteSpace(nm.ToleranceMode)) attrs.Add($"toleranceMode=\"{nm.ToleranceMode}\"");
-            if (!string.IsNullOrWhiteSpace(nm.Unit)) attrs.Add($"unit=\"{SpecModuleHelpers.EscapeAttr(nm.Unit)}\"");
-            if (!string.IsNullOrWhiteSpace(nm.Placeholder)) attrs.Add($"placeholder=\"{SpecModuleHelpers.EscapeAttr(nm.Placeholder)}\"");
-            if (!string.IsNullOrWhiteSpace(nm.ImagePath)) attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(nm.ImagePath)}\"");
-        }
-        sb.AppendLine($"{fence}numeric{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine(nm?.Prompt ?? string.Empty);
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, nm?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

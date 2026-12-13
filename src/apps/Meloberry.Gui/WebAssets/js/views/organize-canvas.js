@@ -183,15 +183,13 @@ export function createOrganizeCanvasController(hostEl, {
     const def = getTopicDefinition(spec.topic);
     const topicLower = String(spec.topic || "").toLowerCase();
     const mode = String(spec.content?.mode || "none").toLowerCase();
-    const isLinkedMd = mode === "markdownfile";
+    const isLinkedMd = mode === "bodyfile";
     const isImageTopic = topicLower === "image";
     const supportsImg = isImageTopic || Boolean(def?.supportsImage);
-    const isImageFile = mode === "imagefile";
-    let rawText = (mode === "rawtext" || isImageFile) ? (spec.content?.rawText || "") : "";
-    let imagePath = isImageFile ? (spec.content?.imagePath || "") : "";
-    let caption = isImageFile ? (spec.content?.caption || "") : "";
-    let altText = isImageFile ? (spec.content?.altText || "") : "";
-    const linkedMdPath = isLinkedMd ? (spec.content?.markdownFilePath || "") : "";
+    let dataObj = (spec.content?.data && typeof spec.content.data === "object") ? structuredClone(spec.content.data) : null;
+    let jsonText = dataObj ? JSON.stringify(dataObj, null, 2) : "";
+    let imagePath = String(dataObj?.imagePath || "");
+    const linkedMdPath = isLinkedMd ? (spec.content?.bodyFile || "") : "";
 
     const specIdx = items.findIndex((s) => s.id === specId);
     const totalSpecs = items.length;
@@ -202,8 +200,8 @@ export function createOrganizeCanvasController(hostEl, {
     }
     const initialModesKey = Array.from(selectedModes).sort().join("|");
 
-    const parsedForm = (!isLinkedMd && !isImageTopic && supportsGuidedForm(topicLower))
-      ? parseSpecToForm(topicLower, rawText, spec.subtype || "")
+    const parsedForm = (!isLinkedMd && supportsGuidedForm(topicLower))
+      ? parseSpecToForm(topicLower, dataObj, spec.subtype || "")
       : { ok: false };
     let quickView = parsedForm.ok ? "form" : "source";
 
@@ -215,10 +213,10 @@ export function createOrganizeCanvasController(hostEl, {
             <span class="pill">${esc(mode === "none" ? "empty" : mode)}</span>
           </div>
           <div class="row gap-4">
-            ${parsedForm.ok && !isLinkedMd && !isImageTopic ? `
-              <button type="button" class="btn btn-xs btn-ghost" id="cvPopToggleView">${quickView === "form" ? "Source" : "Form"}</button>
+            ${parsedForm.ok && !isLinkedMd ? `
+              <button type="button" class="btn btn-xs btn-ghost" id="cvPopToggleView">${quickView === "form" ? "JSON" : "Form"}</button>
             ` : ""}
-            ${!isLinkedMd && !isImageTopic ? '<button type="button" class="btn btn-xs btn-ghost" id="cvPopStarter" title="Insert starter template">+ Starter</button>' : ""}
+            ${!isLinkedMd ? '<button type="button" class="btn btn-xs btn-ghost" id="cvPopStarter" title="Insert starter template">+ Starter</button>' : ""}
             <button type="button" class="btn btn-xs btn-ghost" id="cvPopFullEditor">Full Editor</button>
             <button type="button" class="btn btn-xs btn-ghost" id="cvPopClose" aria-label="Close">&times;</button>
           </div>
@@ -236,21 +234,12 @@ export function createOrganizeCanvasController(hostEl, {
 
           ${isLinkedMd ? `
             <div class="muted" style="font-size:12px;line-height:1.45;">
-              <div><strong>Linked Markdown File</strong></div>
+              <div><strong>Linked Markdown File (bodyFile)</strong></div>
               <div class="mono" style="word-break:break-all;margin-top:4px;">${esc(linkedMdPath || "(attached file)")}</div>
-              <div style="margin-top:6px;">Use Full Editor to change the linked file or switch to inline authoring.</div>
-            </div>
-          ` : isImageTopic ? `
-            <div class="row gap-6">
-              <input id="cvPopImagePath" type="text" class="input input-sm" style="flex:1 1 auto;" value="${esc(imagePath)}" placeholder="assets/diagram.png" />
-              <button type="button" class="btn btn-xs btn-ghost" id="cvPopBrowseImg">Browse</button>
-            </div>
-            <div class="form-grid">
-              <label class="field"><span>Caption</span><input id="cvPopCaption" type="text" class="input input-sm" value="${esc(caption)}" placeholder="Figure caption..." /></label>
-              <label class="field"><span>Alt Text</span><input id="cvPopAlt" type="text" class="input input-sm" value="${esc(altText)}" placeholder="Short description..." /></label>
+              <div style="margin-top:6px;">Use Full Editor to change the linked file or switch to structured data.</div>
             </div>
           ` : `
-            ${supportsImg ? `
+            ${supportsImg && !isImageTopic ? `
               <div class="row gap-6">
                 <input id="cvPopImagePath" type="text" class="input input-sm" style="flex:1 1 auto;" value="${esc(imagePath)}" placeholder="Optional image path (assets/diagram.png)..." />
                 <button type="button" class="btn btn-xs btn-ghost" id="cvPopBrowseImg">Browse</button>
@@ -258,9 +247,9 @@ export function createOrganizeCanvasController(hostEl, {
             ` : ""}
             ${quickView === "form" && parsedForm.ok
               ? `<div id="cvPopFormHost"></div>`
-              : `<textarea id="cvPopTextarea" class="textarea" rows="5" placeholder="Write Markdown or content for this ${esc(spec.topic)}...">${esc(rawText)}</textarea>`}
+              : `<textarea id="cvPopTextarea" class="textarea" rows="6" placeholder="Write spec JSON data for ${esc(spec.topic)}...">${esc(jsonText)}</textarea>`}
           `}
-          ${sel?.notes ? `<div class="muted" style="font-size:11px;">Note: ${esc(sel.notes)}</div>` : ""}
+          ${spec?.notes ? `<div class="muted" style="font-size:11px;">Note: ${esc(spec.notes)}</div>` : ""}
         </div>
         <div class="org-canvas-pop-foot">
           <div class="row gap-4">
@@ -277,8 +266,10 @@ export function createOrganizeCanvasController(hostEl, {
 
       const formHost = pop.querySelector("#cvPopFormHost");
       if (formHost && parsedForm.ok) {
-        renderSpecGuidedForm(formHost, topicLower, parsedForm.data, (serialized) => {
-          rawText = serialized;
+        renderSpecGuidedForm(formHost, topicLower, parsedForm.data, (updatedData) => {
+          dataObj = updatedData;
+          if (imagePath && !isImageTopic) dataObj.imagePath = imagePath;
+          jsonText = JSON.stringify(dataObj, null, 2);
         });
       }
 
@@ -302,16 +293,16 @@ export function createOrganizeCanvasController(hostEl, {
 
       pop.querySelector("#cvPopToggleView")?.addEventListener("click", () => {
         const ta = pop.querySelector("#cvPopTextarea");
-        if (ta) rawText = ta.value;
+        if (ta) jsonText = ta.value;
         if (quickView === "form") {
           quickView = "source";
         } else {
-          const reparsed = parseSpecToForm(topicLower, rawText, spec.subtype || "");
+          const reparsed = parseSpecToForm(topicLower, jsonText, spec.subtype || "");
           if (reparsed.ok) {
             parsedForm.data = reparsed.data;
             quickView = "form";
           } else {
-            toast("Could not parse custom syntax into Form view.", "info");
+            toast("Invalid JSON cannot be loaded into Form view.", "info");
             return;
           }
         }
@@ -336,6 +327,10 @@ export function createOrganizeCanvasController(hostEl, {
             if (added?.relativeAssetPath) finalPath = added.relativeAssetPath;
           }
           imagePath = finalPath;
+          if (dataObj) {
+            dataObj.imagePath = finalPath;
+            jsonText = JSON.stringify(dataObj, null, 2);
+          }
           const imgEl = pop.querySelector("#cvPopImagePath");
           if (imgEl) imgEl.value = finalPath;
         } catch (err) {
@@ -345,13 +340,35 @@ export function createOrganizeCanvasController(hostEl, {
 
       const textarea = pop.querySelector("#cvPopTextarea");
       const doSave = async () => {
-        if (textarea) rawText = textarea.value;
+        if (textarea) {
+          jsonText = textarea.value;
+          const trimmed = jsonText.trim();
+          if (!trimmed) {
+            dataObj = null;
+          } else {
+            try {
+              const parsed = JSON.parse(trimmed);
+              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                toast("Spec data must be a JSON object.", "warn");
+                return;
+              }
+              dataObj = parsed;
+            } catch (err) {
+              toast(`Invalid JSON: ${err.message}`, "warn");
+              return;
+            }
+          }
+        }
         const imgInput = pop.querySelector("#cvPopImagePath");
-        if (imgInput) imagePath = imgInput.value.trim();
-        const capInput = pop.querySelector("#cvPopCaption");
-        if (capInput) caption = capInput.value.trim();
-        const altInput = pop.querySelector("#cvPopAlt");
-        if (altInput) altText = altInput.value.trim();
+        if (imgInput) {
+          imagePath = imgInput.value.trim();
+          if (dataObj) {
+            if (imagePath) dataObj.imagePath = imagePath;
+            else delete dataObj.imagePath;
+          } else if (imagePath) {
+            dataObj = { imagePath };
+          }
+        }
 
         const nextModesArr = Array.from(selectedModes);
         const nextModesKey = [...nextModesArr].sort().join("|");
@@ -362,30 +379,18 @@ export function createOrganizeCanvasController(hostEl, {
             specId: spec.id,
             subtype: nextModesArr.length === 1 ? nextModesArr[0] : "",
             modes: nextModesArr,
-            notes: sel?.notes || ""
+            notes: spec?.notes || ""
           });
         }
 
-        if (isImageTopic || (supportsImg && imagePath)) {
-          await mutate({
-            op: "set-content",
-            componentId: comp.id,
-            specId: spec.id,
-            contentMode: imagePath ? "imageFile" : (rawText.trim() ? "rawText" : "none"),
-            imagePath: imagePath || undefined,
-            caption: caption || undefined,
-            altText: altText || undefined,
-            rawText: rawText.trim() ? rawText : undefined
-          });
-        } else {
-          await mutate({
-            op: "set-content",
-            componentId: comp.id,
-            specId: spec.id,
-            contentMode: rawText.trim() ? "rawText" : "none",
-            rawText
-          });
-        }
+        const hasData = Boolean(dataObj && Object.keys(dataObj).length > 0);
+        await mutate({
+          op: "set-content",
+          componentId: comp.id,
+          specId: spec.id,
+          contentMode: hasData ? "data" : "none",
+          data: hasData ? dataObj : undefined
+        });
         closePopover();
       };
 

@@ -20,17 +20,32 @@ public sealed class CliReviewTests : IDisposable
     public async Task ReviewStatusBuildAndExport_WorkEndToEndViaCli()
     {
         var srcDir = _fx.SubDir("study_src");
-        await File.WriteAllTextAsync(Path.Combine(srcDir, "01_quiz.md"), """
-            ---
-            kind: quiz
-            quizType: mixed
-            title: Neuro Quiz
-            ---
-            :::mcq
-            Which cranial nerve mediates the corneal reflex afferent limb?
-            - [x] CN V1 (Ophthalmic division of trigeminal)
-            - [ ] CN VII (Facial)
-            :::
+        var irPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Neuro Quiz",
+              "components": [
+                {
+                  "id": "neuro_quiz",
+                  "kind": "quiz",
+                  "title": "Neuro Quiz",
+                  "specs": [
+                    {
+                      "id": "corneal_reflex",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Which cranial nerve mediates the corneal reflex afferent limb?",
+                        "options": [
+                          { "text": "CN V1 (Ophthalmic division of trigeminal)", "isCorrect": true },
+                          { "text": "CN VII (Facial)", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """);
 
         var webOut = _fx.SubDir("study_web");
@@ -39,7 +54,7 @@ public sealed class CliReviewTests : IDisposable
         // 1. Build a persisted workspace + WebApp
         var buildC = new TestConsole();
         var buildExit = await CliApplicationRunner.ExecuteAsync(
-            ["build", srcDir, "-o", webOut, "--json"], buildC, _fx.AppDataDir);
+            ["build", irPath, "-o", webOut, "--json"], buildC, _fx.AppDataDir);
         Assert.True(buildExit == ExitCodes.Success, $"build failed: {buildC.StandardOutput}\n{buildC.StandardError}");
 
         string workspaceId;

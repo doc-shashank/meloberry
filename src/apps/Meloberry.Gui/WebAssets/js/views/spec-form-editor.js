@@ -1,6 +1,15 @@
 import { esc } from "../rpc.js";
 
-const FORM_TOPICS = new Set(["callout", "flashcard", "mcq", "numeric", "assertion-reason", "fill-blank"]);
+const FORM_TOPICS = new Set([
+  "text",
+  "image",
+  "callout",
+  "flashcard",
+  "mcq",
+  "numeric",
+  "assertion-reason",
+  "fill-blank"
+]);
 const CALLOUT_TONES = new Set(["pearl", "clinical", "warning"]);
 const AR_ANSWERS = new Set(["both-explain", "both-no-explain", "a-true-r-false", "a-false-r-true", "both-false"]);
 
@@ -8,280 +17,147 @@ export function supportsGuidedForm(topic) {
   return FORM_TOPICS.has(String(topic || "").toLowerCase());
 }
 
-function escapeAttr(val) {
-  return `"${String(val ?? "").replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-}
-
-function unescapeQuoted(val, quoteChar) {
-  return val
-    .replaceAll(`\\${quoteChar}`, quoteChar)
-    .replaceAll("\\\\", "\\");
-}
-
-function parseAttrsBlock(rawAttrs) {
-  const attrs = {};
-  const re = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s}"']+))/g;
-  let cursor = 0;
-  let m;
-  while ((m = re.exec(rawAttrs)) !== null) {
-    if (rawAttrs.slice(cursor, m.index).trim()) return null;
-    cursor = m.index + m[0].length;
-    const key = m[1].toLowerCase();
-    if (Object.hasOwn(attrs, key)) return null;
-    attrs[key] = m[2] !== undefined
-      ? unescapeQuoted(m[2], '"')
-      : (m[3] !== undefined ? unescapeQuoted(m[3], "'") : m[4]);
-  }
-  if (rawAttrs.slice(cursor).trim()) return null;
-  return attrs;
-}
-
-function parseOuterDirective(raw, allowedNames) {
-  const text = String(raw || "").trim();
-  if (!text) return { ok: true, empty: true, name: allowedNames[0], attrs: {}, mainBody: "", subSections: {} };
-
-  const lines = text.replaceAll("\r\n", "\n").split("\n");
-  const first = lines[0].trim();
-  const last = lines[lines.length - 1].trim();
-  if (lines.length < 2 || last !== ":::") return { ok: false };
-
-  const openMatch = first.match(/^:::\s*([a-zA-Z_][a-zA-Z0-9_-]*)(.*)$/);
-  if (!openMatch) return { ok: false };
-
-  const name = openMatch[1].toLowerCase();
-  if (!allowedNames.includes(name)) return { ok: false };
-
-  const rest = openMatch[2].trim();
-  let attrs = {};
-  let positional = "";
-  if (rest) {
-    if (rest.startsWith("{")) {
-      if (!rest.endsWith("}")) return { ok: false };
-      const parsedAttrs = parseAttrsBlock(rest.slice(1, -1));
-      if (!parsedAttrs) return { ok: false };
-      attrs = parsedAttrs;
-    } else if (!openMatch[2].startsWith(" ") && !openMatch[2].startsWith("\t")) {
+function coerceDataObject(input) {
+  if (input === null || input === undefined) return { ok: true, empty: true, obj: {} };
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (!trimmed) return { ok: true, empty: true, obj: {} };
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+      return { ok: true, empty: Object.keys(parsed).length === 0, obj: parsed };
+    } catch {
       return { ok: false };
-    } else if (rest.includes("{") || rest.includes("}")) {
-      return { ok: false };
-    } else {
-      positional = rest.replace(/^["']|["']$/g, "");
     }
   }
-
-  const innerLines = lines.slice(1, -1);
-  const mainLines = [];
-  const subSections = {};
-  let activeSub = null;
-  let inCodeFence = false;
-
-  for (const line of innerLines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("```")) {
-      inCodeFence = !inCodeFence;
-    }
-    if (!inCodeFence) {
-      if (trimmed === ":::") return { ok: false };
-      const subMatch = trimmed.match(/^:::\s*([a-zA-Z_][a-zA-Z0-9_-]*)\s*$/);
-      if (subMatch) {
-        const subName = subMatch[1].toLowerCase();
-        if (Object.hasOwn(subSections, subName)) return { ok: false };
-        activeSub = [];
-        subSections[subName] = activeSub;
-        continue;
-      }
-    }
-    if (activeSub) activeSub.push(line);
-    else mainLines.push(line);
+  if (typeof input === "object" && !Array.isArray(input)) {
+    return { ok: true, empty: Object.keys(input).length === 0, obj: input };
   }
-
-  const normalizedSubs = {};
-  for (const [k, v] of Object.entries(subSections)) {
-    normalizedSubs[k] = v.join("\n").trim();
-  }
-
-  return {
-    ok: true,
-    empty: false,
-    name,
-    attrs,
-    positional,
-    mainBody: mainLines.join("\n").trim(),
-    subSections: normalizedSubs
-  };
+  return { ok: false };
 }
 
-function hasOnlyKeys(obj, allowed) {
-  return Object.keys(obj).every((k) => allowed.has(k));
-}
-
-export function parseSpecToForm(topic, rawText, subtype = "") {
+export function parseSpecToForm(topic, dataOrJson, subtype = "") {
   const t = String(topic || "").toLowerCase();
-  const raw = String(rawText || "").trim();
+  if (!FORM_TOPICS.has(t)) return { ok: false };
 
-  if (t === "callout") {
-    const parsed = parseOuterDirective(raw, ["callout"]);
-    if (!parsed.ok) return { ok: false };
-    if (parsed.empty) {
-      const defTone = CALLOUT_TONES.has(String(subtype || "").toLowerCase()) ? String(subtype).toLowerCase() : "pearl";
-      return { ok: true, data: { tone: defTone, title: "", body: "" } };
-    }
-    if (Object.keys(parsed.subSections).length > 0) return { ok: false };
-    if (parsed.positional) return { ok: false };
-    if (!hasOnlyKeys(parsed.attrs, new Set(["tone", "title"]))) return { ok: false };
+  const coerced = coerceDataObject(dataOrJson);
+  if (!coerced.ok) return { ok: false };
+  const obj = coerced.obj;
 
-    const tone = (parsed.attrs.tone || "pearl").toLowerCase();
-    const title = parsed.attrs.title || "";
-    if (!CALLOUT_TONES.has(tone)) return { ok: false };
-    return { ok: true, data: { tone, title, body: parsed.mainBody } };
-  }
-
-  if (t === "flashcard") {
-    const parsed = parseOuterDirective(raw, ["flashcard"]);
-    if (!parsed.ok) return { ok: false };
-    if (parsed.empty) return { ok: true, data: { front: "", back: "" } };
-    if (parsed.positional || Object.keys(parsed.attrs).length > 0) return { ok: false };
-    if (!hasOnlyKeys(parsed.subSections, new Set(["front", "back"]))) return { ok: false };
-    if (parsed.mainBody) return { ok: false };
-    if (!Object.hasOwn(parsed.subSections, "front") || !Object.hasOwn(parsed.subSections, "back")) return { ok: false };
-    return { ok: true, data: { front: parsed.subSections.front, back: parsed.subSections.back } };
-  }
-
-  if (t === "mcq") {
-    const parsed = parseOuterDirective(raw, ["mcq"]);
-    if (!parsed.ok) return { ok: false };
-    if (parsed.empty) {
-      return {
-        ok: true,
-        data: {
-          prompt: "",
-          options: [
-            { text: "", correct: true },
-            { text: "", correct: false },
-            { text: "", correct: false },
-            { text: "", correct: false }
-          ],
-          explanation: ""
-        }
-      };
-    }
-    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["multi", "explanation"]))) return { ok: false };
-    if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-    if (parsed.attrs.explanation && Object.hasOwn(parsed.subSections, "explanation")) return { ok: false };
-
-    const lines = parsed.mainBody.split("\n");
-    const promptLines = [];
-    const options = [];
-    let inOptions = false;
-    for (const line of lines) {
-      const optM = line.match(/^\s*-\s*\[([ xX])\]\s*(.*)$/);
-      if (optM) {
-        inOptions = true;
-        options.push({ correct: optM[1].toLowerCase() === "x", text: optM[2].trim() });
-        continue;
-      }
-      if (!inOptions) {
-        promptLines.push(line);
-      } else if (line.trim()) {
-        return { ok: false };
-      }
-    }
-    if (options.length === 0) return { ok: false };
+  if (t === "text") {
     return {
       ok: true,
       data: {
-        prompt: promptLines.join("\n").trim(),
+        text: typeof obj.text === "string" ? obj.text : ""
+      }
+    };
+  }
+
+  if (t === "image") {
+    return {
+      ok: true,
+      data: {
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        caption: typeof obj.caption === "string" ? obj.caption : "",
+        alt: typeof obj.alt === "string" ? obj.alt : ""
+      }
+    };
+  }
+
+  if (t === "callout") {
+    const rawTone = String(obj.tone || subtype || "pearl").toLowerCase();
+    const tone = CALLOUT_TONES.has(rawTone) ? rawTone : "pearl";
+    return {
+      ok: true,
+      data: {
+        tone,
+        title: typeof obj.title === "string" ? obj.title : "",
+        text: typeof obj.text === "string" ? obj.text : ""
+      }
+    };
+  }
+
+  if (t === "flashcard") {
+    const frontObj = obj.front && typeof obj.front === "object" ? obj.front : {};
+    const backObj = obj.back && typeof obj.back === "object" ? obj.back : {};
+    if (frontObj.imagePath || backObj.imagePath) {
+      // Keep image-bearing flashcards editable cleanly in JSON view so imagePath/position aren't lost.
+      return { ok: false };
+    }
+    return {
+      ok: true,
+      data: {
+        front: typeof frontObj.text === "string" ? frontObj.text : "",
+        back: typeof backObj.text === "string" ? backObj.text : ""
+      }
+    };
+  }
+
+  if (t === "mcq") {
+    const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+    if (rawOpts.some((o) => o && typeof o === "object" && o.imagePath)) {
+      return { ok: false };
+    }
+    const options = rawOpts.length > 0
+      ? rawOpts.map((o) => ({
+          text: typeof o?.text === "string" ? o.text : "",
+          isCorrect: Boolean(o?.isCorrect)
+        }))
+      : [
+          { text: "", isCorrect: true },
+          { text: "", isCorrect: false },
+          { text: "", isCorrect: false },
+          { text: "", isCorrect: false }
+        ];
+    return {
+      ok: true,
+      data: {
+        text: typeof obj.text === "string" ? obj.text : "",
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
         options,
-        explanation: parsed.subSections.explanation ?? ""
+        explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
   }
 
   if (t === "numeric") {
-    const parsed = parseOuterDirective(raw, ["numeric"]);
-    if (!parsed.ok) return { ok: false };
-    if (parsed.empty) return { ok: true, data: { prompt: "", answer: "", tolerance: "", unit: "", explanation: "" } };
-    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["answer", "tolerance", "unit"]))) return { ok: false };
-    if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-    if (!parsed.attrs.answer) return { ok: false };
-
+    const tolMode = String(obj.toleranceMode || "absolute").toLowerCase() === "percent" ? "percent" : "absolute";
     return {
       ok: true,
       data: {
-        prompt: parsed.mainBody,
-        answer: parsed.attrs.answer || "",
-        tolerance: parsed.attrs.tolerance || "",
-        unit: parsed.attrs.unit || "",
-        explanation: parsed.subSections.explanation ?? ""
+        prompt: typeof obj.prompt === "string" ? obj.prompt : "",
+        answer: obj.answer !== undefined && obj.answer !== null ? String(obj.answer) : "",
+        tolerance: obj.tolerance !== undefined && obj.tolerance !== null ? String(obj.tolerance) : "0",
+        toleranceMode: tolMode,
+        unit: typeof obj.unit === "string" ? obj.unit : "",
+        imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
   }
 
   if (t === "assertion-reason") {
-    const parsed = parseOuterDirective(raw, ["assertion-reason"]);
-    if (!parsed.ok) return { ok: false };
-    if (parsed.empty) return { ok: true, data: { assertion: "", reason: "", answer: "both-explain", explanation: "" } };
-    if (parsed.positional || !hasOnlyKeys(parsed.attrs, new Set(["answer"]))) return { ok: false };
-    if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-
-    const answer = (parsed.attrs.answer || "").trim().toLowerCase();
-    if (!AR_ANSWERS.has(answer)) return { ok: false };
-
-    const aLines = [];
-    const rLines = [];
-    let activePart = null;
-    let seenA = false;
-    let seenR = false;
-    for (const rawLine of parsed.mainBody.split("\n")) {
-      const trimmed = rawLine.trim();
-      if (/^A:(?:\s|$)/i.test(trimmed)) {
-        if (seenA) return { ok: false };
-        seenA = true;
-        activePart = "A";
-        aLines.push(trimmed.slice(2).trim());
-        continue;
-      }
-      if (/^R:(?:\s|$)/i.test(trimmed)) {
-        if (seenR) return { ok: false };
-        seenR = true;
-        activePart = "R";
-        rLines.push(trimmed.slice(2).trim());
-        continue;
-      }
-      if (!trimmed) {
-        if (activePart === "A") aLines.push("");
-        else if (activePart === "R") rLines.push("");
-        continue;
-      }
-      if (activePart === "A") aLines.push(trimmed);
-      else if (activePart === "R") rLines.push(trimmed);
-      else return { ok: false };
-    }
-    if (!seenA || !seenR) return { ok: false };
-
+    const rawAns = String(obj.answer || "both-explain").toLowerCase();
+    const answer = AR_ANSWERS.has(rawAns) ? rawAns : "both-explain";
     return {
       ok: true,
       data: {
-        assertion: aLines.join("\n").trim(),
-        reason: rLines.join("\n").trim(),
+        assertion: typeof obj.assertion === "string" ? obj.assertion : "",
+        reason: typeof obj.reason === "string" ? obj.reason : "",
         answer,
-        explanation: parsed.subSections.explanation ?? ""
+        explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
   }
 
   if (t === "fill-blank") {
-    const parsed = parseOuterDirective(raw, ["fill-blank"]);
-    if (!parsed.ok) return { ok: false };
-    if (parsed.empty) return { ok: true, data: { prompt: "", explanation: "" } };
-    if (parsed.positional || Object.keys(parsed.attrs).length > 0) return { ok: false };
-    if (!hasOnlyKeys(parsed.subSections, new Set(["explanation"]))) return { ok: false };
-
     return {
       ok: true,
       data: {
-        prompt: parsed.mainBody,
-        explanation: parsed.subSections.explanation ?? ""
+        text: typeof obj.text === "string" ? obj.text : "",
+        fuzzy: obj.fuzzy !== false,
+        caseSensitive: Boolean(obj.caseSensitive),
+        explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
   }
@@ -292,71 +168,87 @@ export function parseSpecToForm(topic, rawText, subtype = "") {
 export function serializeFormToSpec(topic, data) {
   const t = String(topic || "").toLowerCase();
 
+  if (t === "text") {
+    return { text: String(data.text || "") };
+  }
+
+  if (t === "image") {
+    const out = { imagePath: String(data.imagePath || "").trim() };
+    if (data.caption?.trim()) out.caption = data.caption.trim();
+    if (data.alt?.trim()) out.alt = data.alt.trim();
+    return out;
+  }
+
   if (t === "callout") {
-    const attrs = [`tone=${escapeAttr(data.tone || "pearl")}`];
-    if (data.title?.trim()) attrs.push(`title=${escapeAttr(data.title.trim())}`);
-    return `:::callout{${attrs.join(" ")}}\n${(data.body || "").trim()}\n:::`;
+    const out = {
+      tone: CALLOUT_TONES.has(data.tone) ? data.tone : "pearl",
+      text: String(data.text || "")
+    };
+    if (data.title?.trim()) out.title = data.title.trim();
+    return out;
   }
 
   if (t === "flashcard") {
-    return `:::flashcard\n:::front\n${(data.front || "").trim()}\n:::back\n${(data.back || "").trim()}\n:::`;
+    return {
+      front: { text: String(data.front || "") },
+      back: { text: String(data.back || "") }
+    };
   }
 
   if (t === "mcq") {
-    const opts = data.options || [];
-    const correctCount = opts.filter((o) => o.correct).length;
-    const header = correctCount > 1 ? ":::mcq{multi=true}" : ":::mcq";
-    const lines = [header, (data.prompt || "").trim()];
-    for (const opt of opts) {
-      lines.push(`- [${opt.correct ? "x" : " "}] ${(opt.text || "").trim()}`);
-    }
-    if (data.explanation?.trim()) {
-      lines.push(":::explanation", data.explanation.trim());
-    }
-    lines.push(":::");
-    return lines.join("\n");
+    const opts = (data.options || []).map((o) => ({
+      text: String(o.text || ""),
+      isCorrect: Boolean(o.isCorrect)
+    }));
+    const correctCount = opts.filter((o) => o.isCorrect).length;
+    const out = {
+      text: String(data.text || ""),
+      isMultiCorrect: correctCount > 1,
+      options: opts
+    };
+    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
+    if (data.explanation?.trim()) out.explanation = data.explanation.trim();
+    return out;
   }
 
   if (t === "numeric") {
-    const attrs = [];
-    const ans = String(data.answer ?? "").trim();
-    if (ans) attrs.push(`answer=${/^[+-]?\d+(?:\.\d+)?$/.test(ans) ? ans : escapeAttr(ans)}`);
-    const tol = String(data.tolerance ?? "").trim();
-    if (tol) attrs.push(`tolerance=${/^[+-]?\d+(?:\.\d+)?$/.test(tol) ? tol : escapeAttr(tol)}`);
-    if (data.unit?.trim()) attrs.push(`unit=${escapeAttr(data.unit.trim())}`);
-    const header = attrs.length > 0 ? `:::numeric{${attrs.join(" ")}}` : ":::numeric";
-    const lines = [header, (data.prompt || "").trim()];
-    if (data.explanation?.trim()) {
-      lines.push(":::explanation", data.explanation.trim());
-    }
-    lines.push(":::");
-    return lines.join("\n");
+    const parsedAns = Number(String(data.answer ?? "").trim());
+    const parsedTol = Number(String(data.tolerance ?? "").trim());
+    const out = {
+      prompt: String(data.prompt || ""),
+      answer: Number.isFinite(parsedAns) ? parsedAns : 0,
+      tolerance: Number.isFinite(parsedTol) && parsedTol >= 0 ? parsedTol : 0,
+      toleranceMode: data.toleranceMode === "percent" ? "percent" : "absolute"
+    };
+    if (data.unit?.trim()) out.unit = data.unit.trim();
+    if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
+    if (data.explanation?.trim()) out.explanation = data.explanation.trim();
+    return out;
   }
 
   if (t === "assertion-reason") {
     const answer = AR_ANSWERS.has(data.answer) ? data.answer : "both-explain";
-    const lines = [
-      `:::assertion-reason{answer=${escapeAttr(answer)}}`,
-      `A: ${(data.assertion || "").trim()}`,
-      `R: ${(data.reason || "").trim()}`
-    ];
-    if (data.explanation?.trim()) {
-      lines.push(":::explanation", data.explanation.trim());
-    }
-    lines.push(":::");
-    return lines.join("\n");
+    const out = {
+      assertion: String(data.assertion || ""),
+      reason: String(data.reason || ""),
+      answer,
+      scheme: answer === "both-false" ? "5opt" : "4opt"
+    };
+    if (data.explanation?.trim()) out.explanation = data.explanation.trim();
+    return out;
   }
 
   if (t === "fill-blank") {
-    const lines = [":::fill-blank", (data.prompt || "").trim()];
-    if (data.explanation?.trim()) {
-      lines.push(":::explanation", data.explanation.trim());
-    }
-    lines.push(":::");
-    return lines.join("\n");
+    const out = {
+      text: String(data.text || ""),
+      fuzzy: data.fuzzy !== false,
+      caseSensitive: Boolean(data.caseSensitive)
+    };
+    if (data.explanation?.trim()) out.explanation = data.explanation.trim();
+    return out;
   }
 
-  return "";
+  return {};
 }
 
 export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
@@ -364,6 +256,40 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
   const state = structuredClone(data);
 
   const emit = () => onChange?.(serializeFormToSpec(t, state));
+
+  if (t === "text") {
+    hostEl.innerHTML = `
+      <label class="field">
+        <span>Prose Content (Markdown &amp; KaTeX supported)</span>
+        <textarea class="textarea" id="sf-text-body" rows="7" placeholder="## Heading&#10;&#10;Write explanation...">${esc(state.text || "")}</textarea>
+      </label>
+    `;
+    hostEl.querySelector("#sf-text-body").oninput = (e) => { state.text = e.target.value; emit(); };
+    return;
+  }
+
+  if (t === "image") {
+    hostEl.innerHTML = `
+      <label class="field">
+        <span>Workspace Image Path</span>
+        <input class="input" type="text" id="sf-img-path" value="${esc(state.imagePath || "")}" placeholder="assets/fig_1.png" />
+      </label>
+      <div class="form-grid mt-8">
+        <label class="field">
+          <span>Caption (optional)</span>
+          <input class="input" type="text" id="sf-img-caption" value="${esc(state.caption || "")}" placeholder="Figure 1: ..." />
+        </label>
+        <label class="field">
+          <span>Alt Text (optional)</span>
+          <input class="input" type="text" id="sf-img-alt" value="${esc(state.alt || "")}" placeholder="Short accessibility description" />
+        </label>
+      </div>
+    `;
+    hostEl.querySelector("#sf-img-path").oninput = (e) => { state.imagePath = e.target.value; emit(); };
+    hostEl.querySelector("#sf-img-caption").oninput = (e) => { state.caption = e.target.value; emit(); };
+    hostEl.querySelector("#sf-img-alt").oninput = (e) => { state.alt = e.target.value; emit(); };
+    return;
+  }
 
   if (t === "callout") {
     hostEl.innerHTML = `
@@ -383,12 +309,12 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
       </div>
       <label class="field mt-8">
         <span>Callout Body (Markdown &amp; KaTeX supported)</span>
-        <textarea class="textarea" id="sf-callout-body" rows="5" placeholder="Write key insight...">${esc(state.body || "")}</textarea>
+        <textarea class="textarea" id="sf-callout-body" rows="5" placeholder="Write key insight...">${esc(state.text || "")}</textarea>
       </label>
     `;
     hostEl.querySelector("#sf-callout-tone").onchange = (e) => { state.tone = e.target.value; emit(); };
     hostEl.querySelector("#sf-callout-title").oninput = (e) => { state.title = e.target.value; emit(); };
-    hostEl.querySelector("#sf-callout-body").oninput = (e) => { state.body = e.target.value; emit(); };
+    hostEl.querySelector("#sf-callout-body").oninput = (e) => { state.text = e.target.value; emit(); };
     return;
   }
 
@@ -413,7 +339,7 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
       hostEl.innerHTML = `
         <label class="field">
           <span>Question Stem</span>
-          <textarea class="textarea" id="sf-mcq-prompt" rows="3" placeholder="Enter question prompt...">${esc(state.prompt || "")}</textarea>
+          <textarea class="textarea" id="sf-mcq-prompt" rows="3" placeholder="Enter question prompt...">${esc(state.text || "")}</textarea>
         </label>
         <div class="field mt-8">
           <div class="row-between">
@@ -423,7 +349,7 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
           <div class="spec-form-opt-list">
             ${(state.options || []).map((opt, idx) => `
               <div class="row gap-6">
-                <input type="checkbox" data-sf-opt-correct="${idx}" ${opt.correct ? "checked" : ""} title="Mark correct" />
+                <input type="checkbox" data-sf-opt-correct="${idx}" ${opt.isCorrect ? "checked" : ""} title="Mark correct" />
                 <input class="input input-sm" style="flex:1 1 auto;" type="text" data-sf-opt-text="${idx}" value="${esc(opt.text || "")}" placeholder="Option ${idx + 1}" />
                 ${state.options.length > 2 ? `<button type="button" class="btn btn-xs btn-ghost" data-sf-opt-rm="${idx}" title="Remove">&times;</button>` : ""}
               </div>
@@ -435,15 +361,15 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
           <textarea class="textarea" id="sf-mcq-exp" rows="2" placeholder="Why is the answer correct?">${esc(state.explanation || "")}</textarea>
         </label>
       `;
-      hostEl.querySelector("#sf-mcq-prompt").oninput = (e) => { state.prompt = e.target.value; emit(); };
+      hostEl.querySelector("#sf-mcq-prompt").oninput = (e) => { state.text = e.target.value; emit(); };
       hostEl.querySelector("#sf-mcq-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
       hostEl.querySelector("#sf-mcq-add-opt").onclick = () => {
-        state.options.push({ text: "", correct: false });
+        state.options.push({ text: "", isCorrect: false });
         paintMcq();
         emit();
       };
       for (const cb of hostEl.querySelectorAll("[data-sf-opt-correct]")) {
-        cb.onchange = () => { state.options[Number(cb.dataset.sfOptCorrect)].correct = cb.checked; emit(); };
+        cb.onchange = () => { state.options[Number(cb.dataset.sfOptCorrect)].isCorrect = cb.checked; emit(); };
       }
       for (const inp of hostEl.querySelectorAll("[data-sf-opt-text]")) {
         inp.oninput = () => { state.options[Number(inp.dataset.sfOptText)].text = inp.value; emit(); };
@@ -469,11 +395,18 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
       <div class="form-grid mt-8">
         <label class="field">
           <span>Answer</span>
-          <input class="input" type="text" id="sf-num-ans" value="${esc(state.answer || "")}" placeholder="e.g. 120" />
+          <input class="input" type="number" step="any" id="sf-num-ans" value="${esc(state.answer ?? "")}" placeholder="e.g. 120" />
         </label>
         <label class="field">
-          <span>Tolerance (± optional)</span>
-          <input class="input" type="text" id="sf-num-tol" value="${esc(state.tolerance || "")}" placeholder="e.g. 2 or 5%" />
+          <span>Tolerance (&ge; 0)</span>
+          <input class="input" type="number" step="any" min="0" id="sf-num-tol" value="${esc(state.tolerance ?? "0")}" placeholder="e.g. 2" />
+        </label>
+        <label class="field">
+          <span>Tolerance Mode</span>
+          <select class="select select-h30 full-width" id="sf-num-tol-mode">
+            <option value="absolute" ${state.toleranceMode !== "percent" ? "selected" : ""}>Absolute (&plusmn;value)</option>
+            <option value="percent" ${state.toleranceMode === "percent" ? "selected" : ""}>Percent (&plusmn;%)</option>
+          </select>
         </label>
         <label class="field">
           <span>Unit (optional)</span>
@@ -488,6 +421,7 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
     hostEl.querySelector("#sf-num-prompt").oninput = (e) => { state.prompt = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-ans").oninput = (e) => { state.answer = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-tol").oninput = (e) => { state.tolerance = e.target.value; emit(); };
+    hostEl.querySelector("#sf-num-tol-mode").onchange = (e) => { state.toleranceMode = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-unit").oninput = (e) => { state.unit = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
     return;
@@ -529,14 +463,20 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
     hostEl.innerHTML = `
       <label class="field">
         <span>Prompt (wrap blanks in <code>{{answer}}</code> or <code>{{ans1 | ans2}}</code>)</span>
-        <textarea class="textarea" id="sf-fb-prompt" rows="4" placeholder="The {{mitral | bicuspid}} valve separates the left atrium and left ventricle.">${esc(state.prompt || "")}</textarea>
+        <textarea class="textarea" id="sf-fb-prompt" rows="4" placeholder="The {{mitral | bicuspid}} valve separates the left atrium and left ventricle.">${esc(state.text || "")}</textarea>
       </label>
+      <div class="row gap-12 mt-8">
+        <label class="row gap-6"><input type="checkbox" id="sf-fb-fuzzy" ${state.fuzzy !== false ? "checked" : ""} /> <span>Fuzzy matching</span></label>
+        <label class="row gap-6"><input type="checkbox" id="sf-fb-cs" ${state.caseSensitive ? "checked" : ""} /> <span>Case-sensitive</span></label>
+      </div>
       <label class="field mt-8">
         <span>Explanation (optional)</span>
         <textarea class="textarea" id="sf-fb-exp" rows="2">${esc(state.explanation || "")}</textarea>
       </label>
     `;
-    hostEl.querySelector("#sf-fb-prompt").oninput = (e) => { state.prompt = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fb-prompt").oninput = (e) => { state.text = e.target.value; emit(); };
+    hostEl.querySelector("#sf-fb-fuzzy").onchange = (e) => { state.fuzzy = e.target.checked; emit(); };
+    hostEl.querySelector("#sf-fb-cs").onchange = (e) => { state.caseSensitive = e.target.checked; emit(); };
     hostEl.querySelector("#sf-fb-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
   }
 }
