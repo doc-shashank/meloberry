@@ -49,13 +49,13 @@ public sealed class DomainAndOrderingTests
     public void OutOfIndexBounds_ReturnedForComponentsQuestionsBlocksAndOptions()
     {
         var session = StudySession.Create("Session_1", "C:\\temp\\Session_1").Value;
-        Assert.Equal("Index.OutOfIndexBounds", session.AddComponent("Component_1", "article", 2).Error!.Code);
+        Assert.Equal("Index.OutOfIndexBounds", session.AddComponent("Component_1", ComponentKind.Article, targetIndex: 2).Error!.Code);
 
-        var comp = session.AddComponent("Component_1", "article").Value;
+        var comp = session.AddComponent("Component_1", ComponentKind.Article).Value;
         Assert.Equal("Index.OutOfIndexBounds", comp.AddTextBlock("ArtComp_1", "Hello", 0).Error!.Code);
         Assert.Equal("Index.OutOfIndexBounds", comp.AddTextBlock("ArtComp_1", "Hello", 2).Error!.Code);
 
-        var mcqComp = session.AddComponent("Component_2", "mcq").Value;
+        var mcqComp = session.AddComponent("Component_2", ComponentKind.Quiz, QuizType.Mcq).Value;
         var q = (McqQuestion)mcqComp.Quiz!.InsertQuestion(McqQuestion.CreateNew("Q_1", mcqComp.Quiz.Id, 1)).Value;
         Assert.Equal(4, q.MaxOptions);
         Assert.Equal("Index.OutOfIndexBounds", q.SetOption(5, "Out of bounds", null).Error!.Code);
@@ -141,23 +141,20 @@ public sealed class MonotonicIdGeneratorTests
             var sId = generator.NewSessionId();
             var cId = generator.NewComponentId();
             var aId = generator.NewArticleBlockId();
-            var qzId = generator.NewQuizId();
             var qId = generator.NewQuestionId();
 
             Assert.StartsWith("Session_", sId);
             Assert.StartsWith("Component_", cId);
             Assert.StartsWith("ArtComp_", aId);
-            Assert.StartsWith("Set_", qzId);
             Assert.StartsWith("Q_", qId);
 
             Assert.True(ids.Add(sId));
             Assert.True(ids.Add(cId));
             Assert.True(ids.Add(aId));
-            Assert.True(ids.Add(qzId));
             Assert.True(ids.Add(qId));
         }
 
-        Assert.Equal(1000, ids.Count);
+        Assert.Equal(800, ids.Count);
     }
 
     [Fact]
@@ -204,10 +201,10 @@ public sealed class ReorganizationTests : IDisposable
     public void DomainTransferBlockAndQuestion_EnforceTypeSafetyBoundsAndExactOrder()
     {
         var session = StudySession.Create("Session_1", "C:\\temp\\Session_1").Value;
-        var art1 = session.AddComponent("Component_1", "article").Value;
-        var art2 = session.AddComponent("Component_2", "article").Value;
-        var qzMcq = session.AddComponent("Component_3", "mcq").Value;
-        var qzMixed = session.AddComponent("Component_4", "mixed").Value;
+        var art1 = session.AddComponent("Component_1", ComponentKind.Article).Value;
+        var art2 = session.AddComponent("Component_2", ComponentKind.Article).Value;
+        var qzMcq = session.AddComponent("Component_3", ComponentKind.Quiz, QuizType.Mcq).Value;
+        var qzMixed = session.AddComponent("Component_4", ComponentKind.Quiz, QuizType.Mixed).Value;
 
         var b1 = art1.AddTextBlock("ArtComp_1", "One").Value;
         var b2 = art1.AddTextBlock("ArtComp_2", "Two").Value;
@@ -251,8 +248,8 @@ public sealed class ReorganizationTests : IDisposable
     {
         // 1. IndexedListReorderer: null ID returns Reorder.UnknownId without mutating indices
         var session = StudySession.Create("Session_reorder_test", "C:\\temp\\Session_reorder_test").Value;
-        var c1 = session.AddComponent("Component_1", "article").Value;
-        var c2 = session.AddComponent("Component_2", "article").Value;
+        var c1 = session.AddComponent("Component_1", ComponentKind.Article).Value;
+        var c2 = session.AddComponent("Component_2", ComponentKind.Article).Value;
         var nullRes = session.ReorderComponentsExact(["Component_2", null!]);
         Assert.False(nullRes.IsSuccess);
         Assert.Equal("Reorder.UnknownId", nullRes.Error!.Code);
@@ -262,7 +259,7 @@ public sealed class ReorganizationTests : IDisposable
         // 2. SessionComponent: Tier-2 per-spec overrides accepted on Article & Quiz
         var artOverride = c1.SetLayoutOverride("hotspotPinSizePx", "30");
         Assert.True(artOverride.IsSuccess, artOverride.Error?.Description);
-        var quizComp = session.AddComponent("Component_3", "mixed").Value;
+        var quizComp = session.AddComponent("Component_3", ComponentKind.Quiz, QuizType.Mixed).Value;
         var quizOverride = quizComp.SetLayoutOverride("bucketColumns", "3");
         Assert.True(quizOverride.IsSuccess, quizOverride.Error?.Description);
 

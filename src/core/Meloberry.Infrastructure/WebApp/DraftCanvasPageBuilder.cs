@@ -26,16 +26,6 @@ public sealed class DraftCanvasPageBuilder(
 {
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
-    public string BuildHtml(
-        CanvasDraftModel draft,
-        IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? activeComponentId,
-        string? activeQuestionSpecId,
-        string? appTheme = null) =>
-        BuildHtmlAsync(draft, draft.WorkingDirectory ?? string.Empty, layouts, activeComponentId, activeQuestionSpecId, appTheme)
-            .GetAwaiter()
-            .GetResult();
-
     public async Task<string> BuildHtmlAsync(
         CanvasDraftModel draft,
         string workspaceDirectory,
@@ -66,7 +56,7 @@ public sealed class DraftCanvasPageBuilder(
                     rawPath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     return rawPath;
 
-                var normalized = ContentTopicCatalog.NormalizeRelativeAssetPath(rawPath) ?? rawPath.Trim();
+                var normalized = PathConfinement.NormalizeRelativeAssetPath(rawPath) ?? rawPath.Trim();
                 if (PathConfinement.TryResolveInsideAllowingAbsolute(fullWs, normalized, out var fullPath) &&
                     File.Exists(fullPath))
                 {

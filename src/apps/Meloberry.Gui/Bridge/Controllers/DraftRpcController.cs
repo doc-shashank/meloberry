@@ -189,10 +189,13 @@ public sealed class DraftRpcController(
 
             case "preset.apply":
             {
-                var presetIdOrPath = RpcParams.GetString(parameters, "presetIdOrFilePath");
-                if (string.IsNullOrWhiteSpace(presetIdOrPath)) return RpcParams.MissingParam("presetIdOrFilePath");
+                var presetId = RpcParams.GetString(parameters, "presetId");
+                var filePath = RpcParams.GetString(parameters, "filePath");
+                if (string.IsNullOrWhiteSpace(presetId) && string.IsNullOrWhiteSpace(filePath))
+                    return RpcParams.MissingParam("presetId");
                 var command = new ApplyPresetCommand(
-                    PresetIdOrFilePath: presetIdOrPath,
+                    PresetId: presetId,
+                    FilePath: filePath,
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),

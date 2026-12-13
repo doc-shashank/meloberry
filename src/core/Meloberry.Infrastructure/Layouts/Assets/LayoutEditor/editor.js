@@ -443,14 +443,13 @@
       window.addEventListener('beforeunload', e => { if (isDirty) { e.preventDefault(); e.returnValue = ''; } });
     }
 
-    function isGlobalProp(k) { return k === 'themeMode' || k === 'slideTransitionMs'; }
     function hasProfileChanges(p) {
       const keys = new Set([...Object.keys(valuesByProfile[p] || {}), ...Object.keys(savedValuesByProfile[p] || {})]);
-      return Array.from(keys).some(k => !isGlobalProp(k) && String(valuesByProfile[p]?.[k] ?? '') !== String(savedValuesByProfile[p]?.[k] ?? ''));
+      return Array.from(keys).some(k => String(valuesByProfile[p]?.[k] ?? '') !== String(savedValuesByProfile[p]?.[k] ?? ''));
     }
     function hasProfileNonDefault(p) {
       const specs = specsByProfile[p] || {};
-      return Object.keys(specs).some(k => !isGlobalProp(k) && String(valuesByProfile[p]?.[k] ?? specs[k].defaultValue) !== String(specs[k].defaultValue));
+      return Object.keys(specs).some(k => String(valuesByProfile[p]?.[k] ?? specs[k].defaultValue) !== String(specs[k].defaultValue));
     }
     function hasUnsavedChanges() {
       return allProfileKeys.some(p => {
@@ -482,22 +481,11 @@
       resolveTargetProfiles(comp).forEach(p => { if (specsByProfile[p]?.[key]) valuesByProfile[p][key] = val; });
       syncDirtyState();
     }
-    function resolveDeckGlobalValue(prop, fallback) {
-      let firstPresent = null;
-      for (const target of ['mcq', 'article', 'flashcard']) {
-        const v = valuesByProfile[target]?.[prop];
-        if (v === undefined || v === null || String(v).trim() === '') continue;
-        const s = String(v);
-        if (firstPresent === null) firstPresent = s;
-        if (s.toLowerCase() !== fallback.toLowerCase()) return s;
-      }
-      return firstPresent ?? fallback;
-    }
     function syncGlobalControlsUi() {
       const theme = TRANSPORT_MODE === 'bridge'
         ? (document.documentElement.getAttribute('data-app-theme') || 'berry')
-        : resolveDeckGlobalValue('themeMode', 'berry');
-      const slideMs = resolveDeckGlobalValue('slideTransitionMs', '380');
+        : (valuesByProfile.global?.themeMode || 'berry');
+      const slideMs = valuesByProfile.global?.slideTransitionMs || '380';
       previewStageEl.setAttribute('data-theme', theme);
       document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('active', b.dataset.themeVal === theme));
       globalSlideRange.value = slideMs; globalSlideNum.value = slideMs; globalSlideVal.textContent = 'ms';
@@ -1392,14 +1380,16 @@
     }
 
     document.querySelectorAll('#themeSeg button').forEach(btn => btn.addEventListener('click', () => {
-      allProfileKeys.forEach(p => { if (valuesByProfile[p]) valuesByProfile[p].themeMode = btn.dataset.themeVal; });
+      if (!valuesByProfile.global) valuesByProfile.global = {};
+      valuesByProfile.global.themeMode = btn.dataset.themeVal;
       syncDirtyState(); syncGlobalControlsUi();
     }));
     function applyGlobalSlideInput(raw) {
       const p = parseInt(raw, 10);
       if (Number.isNaN(p)) { globalSlideNum.value = globalSlideRange.value; return; }
       const norm = String(Math.max(100, Math.min(1200, p)));
-      allProfileKeys.forEach(prof => { if (valuesByProfile[prof]) valuesByProfile[prof].slideTransitionMs = norm; });
+      if (!valuesByProfile.global) valuesByProfile.global = {};
+      valuesByProfile.global.slideTransitionMs = norm;
       syncDirtyState(); syncGlobalControlsUi();
     }
     globalSlideRange.addEventListener('input', () => applyGlobalSlideInput(globalSlideRange.value));
@@ -1416,26 +1406,15 @@
 
     function buildChangedProfilesPayload() {
       const changed = {};
-      const globalChanged = {};
-      ['themeMode', 'slideTransitionMs'].forEach(gk => {
-        const cur = resolveDeckGlobalValue(gk, gk === 'themeMode' ? 'berry' : '380');
-        const sav = savedValuesByProfile.mcq?.[gk] ?? savedValuesByProfile.article?.[gk] ?? '';
-        if (String(cur) !== String(sav)) globalChanged[gk] = String(cur);
-      });
       allProfileKeys.forEach(p => {
         const diff = {};
         const curMap = valuesByProfile[p] || {};
         const savMap = savedValuesByProfile[p] || {};
         Object.keys(curMap).forEach(k => {
-          if (isGlobalProp(k)) return;
           if (String(curMap[k] ?? '') !== String(savMap[k] ?? '')) diff[k] = String(curMap[k]);
         });
         if (Object.keys(diff).length > 0) changed[p] = diff;
       });
-      if (Object.keys(globalChanged).length > 0) {
-        const hostTarget = allProfileKeys.includes('mcq') ? 'mcq' : allProfileKeys[0];
-        if (hostTarget) changed[hostTarget] = { ...(changed[hostTarget] || {}), ...globalChanged };
-      }
       return changed;
     }
 
@@ -1478,7 +1457,7 @@
         for (const t of targets) {
           const keys = (comp.id === 'image' && imageScope === 'all')
             ? ['imageMaxHeightPx', 'mediaAlign']
-            : Object.keys(specsByProfile[t] || {}).filter(k => !isGlobalProp(k));
+            : Object.keys(specsByProfile[t] || {});
           if (keys.length === 0) continue;
           const data = await layoutApi.resetTarget(t, keys);
           if (!data || data._httpStatus || !data.reset) {

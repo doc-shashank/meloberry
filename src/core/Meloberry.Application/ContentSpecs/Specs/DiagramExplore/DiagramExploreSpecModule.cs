@@ -78,7 +78,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
                 context.AddError("Lint.EmptyDiagramHotspotLabel", block.Id, $"Diagram hotspot #{i + 1} has an empty label.");
             if (string.IsNullOrWhiteSpace(hs.Note))
                 context.AddError("Lint.EmptyDiagramHotspotNote", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has an empty annotation note.");
-            if (!PayloadRules.HasValidHotspotBounds(hs))
+            if (!PayloadRules.HasValidNormalizedBox(hs.X, hs.Y, hs.W, hs.H))
                 context.AddError("Lint.InvalidDiagramHotspotBounds", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has out-of-bounds rect [{hs.X}, {hs.Y}, {hs.W}, {hs.H}]. Coordinates must stay in 0..1 with x+w<=1 and y+h<=1.");
         }
     }

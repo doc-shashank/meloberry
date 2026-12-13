@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meloberry.Application.Layouts;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -26,9 +27,7 @@ public sealed class LayoutRpcController(
         {
             case "layout.get":
                 return RpcParams.Box(await getLayoutBoundsHandler.HandleAsync(
-                    new GetLayoutBoundsQuery(
-                        RpcParams.GetString(parameters, "targetType"),
-                        RpcParams.GetBool(parameters, "includeAllSpecs")),
+                    new GetLayoutBoundsQuery(RpcParams.GetString(parameters, "targetType")),
                     cancellationToken));
 
             case "layout.set":
@@ -57,14 +56,20 @@ public sealed class LayoutRpcController(
                 foreach (var targetProp in profilesEl.EnumerateObject())
                 {
                     if (targetProp.Value.ValueKind != JsonValueKind.Object)
-                        continue;
+                        return new Error("Rpc.InvalidParams", $"Profile '{targetProp.Name}' must be a JSON object.", ErrorType.Validation);
 
                     var propMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var kv in targetProp.Value.EnumerateObject())
                     {
-                        propMap[kv.Name] = kv.Value.ValueKind == JsonValueKind.String
-                            ? kv.Value.GetString() ?? string.Empty
-                            : kv.Value.GetRawText();
+                        var spec = LayoutBoundsCatalog.FindSpec(targetProp.Name, kv.Name);
+                        if (kv.Value.ValueKind == JsonValueKind.String)
+                            propMap[kv.Name] = kv.Value.GetString() ?? string.Empty;
+                        else if (spec?.ValueType == LayoutPropertyType.Integer && kv.Value.ValueKind == JsonValueKind.Number)
+                            propMap[kv.Name] = kv.Value.GetRawText();
+                        else if (spec?.ValueType == LayoutPropertyType.Boolean && kv.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                            propMap[kv.Name] = kv.Value.ValueKind == JsonValueKind.True ? "true" : "false";
+                        else
+                            return new Error("Rpc.InvalidParams", $"{targetProp.Name}.{kv.Name}: Value has incompatible JSON type '{kv.Value.ValueKind}'.", ErrorType.Validation);
                     }
                     profiles[targetProp.Name] = propMap;
                 }

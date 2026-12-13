@@ -37,28 +37,6 @@ public sealed class MbypkgExporter(
             workingDirectoryProvider,
             cancellationToken);
 
-    public Task<Result<string>> ExportQuizAsync(
-        Quiz quiz,
-        string storageDirectory,
-        IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputPath,
-        string targetPlatform = "desktop",
-        bool includeLayouts = false,
-        CancellationToken cancellationToken = default) =>
-        MbypkgWriter.WritePackageAsync(
-            quiz.Id,
-            "quiz",
-            storageDirectory,
-            MbypkgWriter.MapQuizToDto(quiz, includeLayouts),
-            layouts,
-            WorkspaceAssetCollector.CollectQuizAssets(quiz),
-            outputPath,
-            targetPlatform,
-            includeLayouts,
-            transactionManager,
-            workingDirectoryProvider,
-            cancellationToken);
-
     public Task<Result<PackageImportResult>> ImportPackageAsync(
         string packagePath,
         string destinationDirectory,

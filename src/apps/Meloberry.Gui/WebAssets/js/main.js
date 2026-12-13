@@ -351,7 +351,8 @@ function updateChrome() {
     wsDot.classList.toggle("ready", hasWorkspace);
   }
 
-  const hasAgents = Boolean(appState.activation?.agentsMdPath || appState.draft?.agentsMdExists);
+  const agentsMdPath = appState.activation?.agentsMdPath || (appState.draft?.agentsMdExists && wsDir ? `${wsDir}\\AGENTS.md` : "");
+  const hasAgents = Boolean(agentsMdPath);
   const agentsBadge = $("wsAgentsBadge");
   const inspectAgentsBtn = $("btnMenuInspectAgents");
   const openAgentsFolderBtn = $("btnMenuOpenAgentsFolder");
@@ -364,7 +365,7 @@ function updateChrome() {
   if (openAgentsFolderBtn) openAgentsFolderBtn.disabled = !hasAgents || !hasWorkspace;
   if (metricsEl) {
     metricsEl.textContent = hasAgents
-      ? (appState.activation?.agentsMdPath || (wsDir ? `${wsDir}\\AGENTS.md` : "Preview exported workspace contract"))
+      ? agentsMdPath
       : "Activate an agentic workspace first";
   }
 
@@ -501,7 +502,7 @@ function openSettingsModal() {
   const cliPath = tc.cliPath || "";
   const activeWs = appState.activeWorkspaceDir || "";
   const productMetaText = meta?.productName
-    ? `${meta.productName} · ${meta.runtime || meta.runtimeDescription || ".NET Desktop"}`
+    ? `${meta.productName} · ${meta.runtime || ".NET Desktop"}`
     : "";
 
   body.innerHTML = `

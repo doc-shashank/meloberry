@@ -139,7 +139,6 @@ public sealed class DraftAndPresetTests : IDisposable
         // Standard .meloberry/draft.json load on read
         var draftJson = """
         {
-          "container": "session",
           "title": "Study Session",
           "workflowMode": "liveAgent",
           "sourceText": "Raw source notes",
@@ -248,7 +247,6 @@ public sealed class DraftAndPresetTests : IDisposable
             // Hand-edited draft.json containing rooted-inside-workspace paths
             var handEditedDraft = $$"""
             {
-              "container": "session",
               "title": "Hand Edited Module",
               "workflowMode": "direct",
               "components": [
@@ -387,7 +385,7 @@ public sealed class DraftAndPresetTests : IDisposable
 
         // 5. Export from workspace (workflow + component) -> import -> apply + kind mismatch check
         var ws = _fx.SubDir("preset_ws");
-        var seedPreset = await applyPreset.HandleAsync(new ApplyPresetCommand("session-standard-study", WorkspacePath: ws));
+        var seedPreset = await applyPreset.HandleAsync(new ApplyPresetCommand(PresetId: "session-standard-study", WorkspacePath: ws));
         Assert.True(seedPreset.IsSuccess, seedPreset.Error?.Description);
         var extWfFile = Path.Combine(_fx.WorkDir, "exported_wf.mbypreset");
         var expWs = await exportPreset.HandleAsync(new ExportPresetCommand(extWfFile, WorkspacePath: ws, Name: "Exported From WS"));
@@ -403,16 +401,16 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.Equal(PresetFileScope.Component, expComp.Value.Scope);
 
         // Apply component preset to quiz component -> ComponentKindMismatch
-        var wrongKind = await applyPreset.HandleAsync(new ApplyPresetCommand(compFile, WorkspacePath: ws, TargetComponentId: "q1"));
+        var wrongKind = await applyPreset.HandleAsync(new ApplyPresetCommand(FilePath: compFile, WorkspacePath: ws, TargetComponentId: "q1"));
         Assert.False(wrongKind.IsSuccess);
         Assert.Equal("Preset.ComponentKindMismatch", wrongKind.Error!.Code);
 
         // Apply component preset to article component -> succeeds
-        var okComp = await applyPreset.HandleAsync(new ApplyPresetCommand(compFile, WorkspacePath: ws, TargetComponentId: "a1"));
+        var okComp = await applyPreset.HandleAsync(new ApplyPresetCommand(FilePath: compFile, WorkspacePath: ws, TargetComponentId: "a1"));
         Assert.True(okComp.IsSuccess, okComp.Error?.Description);
 
         // Apply built-in workflow preset
-        var okWf = await applyPreset.HandleAsync(new ApplyPresetCommand("quiz-exam-drill", WorkspacePath: ws));
+        var okWf = await applyPreset.HandleAsync(new ApplyPresetCommand(PresetId: "quiz-exam-drill", WorkspacePath: ws));
         Assert.True(okWf.IsSuccess, okWf.Error?.Description);
         Assert.NotEmpty(okWf.Value.Draft.Components!);
 
@@ -537,7 +535,7 @@ public sealed class DraftAndPresetTests : IDisposable
         var applyPreset = scope.ServiceProvider.GetRequiredService<ApplyPresetHandler>();
         var ws = _fx.SubDir("draft_mode_and_link");
         await TestAssets.WritePngAsync(Path.Combine(ws, "card_fig.png"));
-        Assert.True((await applyPreset.HandleAsync(new ApplyPresetCommand("session-standard-study", WorkspacePath: ws))).IsSuccess);
+        Assert.True((await applyPreset.HandleAsync(new ApplyPresetCommand(PresetId: "session-standard-study", WorkspacePath: ws))).IsSuccess);
 
         var initial = await getDraft.HandleAsync(new GetDraftQuery(ws));
         Assert.True(initial.IsSuccess, initial.Error?.Description);
@@ -790,12 +788,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         var siblingCliMby = Path.Combine(cliDir, "mby.exe");
         File.WriteAllText(siblingCliMby, "cli");
         Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
-
-        var appDir = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
-        var appMby = Path.Combine(appDir, "mby.exe");
-        File.WriteAllText(appMby, "app");
-        // ../app takes precedence over sibling ../CLI in ExecutableResolver
-        Assert.Equal(appMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var envMby = Path.Combine(_fx.SubDir("env_bin"), "mby.exe");
         File.WriteAllText(envMby, "env");
@@ -1341,13 +1333,12 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         using var scope = sp.CreateScope();
         var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
 
-        var res = await prime.HandleAsync(new GetPrimeGuideQuery(Format: "agents-md"));
+        var agentsMd = prime.RenderAgentsContractPreview(_fx.WorkDir, null);
 
-        Assert.True(res.IsSuccess, res.Error?.Description);
-        Assert.True(res.Value.Guide.Length < 16000, $"Expected compact AGENTS.md (<16KB), got {res.Value.Guide.Length} chars");
-        Assert.Contains("mby_builder.py", res.Value.Guide);
-        Assert.Contains("./docs/INDEX.md", res.Value.Guide);
-        Assert.DoesNotContain("<details><summary>Example JSON</summary>", res.Value.Guide);
+        Assert.True(agentsMd.Length < 16000, $"Expected compact AGENTS.md (<16KB), got {agentsMd.Length} chars");
+        Assert.Contains("mby_builder.py", agentsMd);
+        Assert.Contains("./docs/INDEX.md", agentsMd);
+        Assert.DoesNotContain("<details><summary>Example JSON</summary>", agentsMd);
     }
 
     [Fact]
@@ -1719,40 +1710,35 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
     }
 
     [Fact]
-    public async Task PrimeHandler_CardFormat_StaysWithinCrlfBudget_And_AgentsMdFormat_GeneratesTargetedPlaybook()
+    public async Task PrimeHandler_DefaultsToDocsExport_RejectsRemovedFormats_And_GeneratesTargetedPlaybook()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var handler = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
 
-        var cardResult = await handler.HandleAsync(new GetPrimeGuideQuery());
-        Assert.True(cardResult.IsSuccess, cardResult.Error?.Description);
-        var crlfCard = cardResult.Value.Guide.Replace("\r\n", "\n").Replace("\n", "\r\n");
-        Assert.True(crlfCard.Length < 1550, $"Default prime card CRLF length was {crlfCard.Length} (>= 1550).");
-        Assert.Contains("link", cardResult.Value.SpecTopics);
-        Assert.Contains("prime", cardResult.Value.Commands);
-        Assert.Contains("draft", cardResult.Value.Commands);
-        Assert.Contains("build", cardResult.Value.Commands);
-        Assert.Contains("review", cardResult.Value.Commands);
-        Assert.Equal(12, cardResult.Value.Commands.Count);
-        Assert.True(cardResult.Value.ApproximateTokens > 0);
+        Assert.Equal("Prime.InvalidFormat", (await handler.HandleAsync(new GetPrimeGuideQuery(Format: "card"))).Error!.Code);
+        Assert.Equal("Prime.InvalidFormat", (await handler.HandleAsync(new GetPrimeGuideQuery(Format: "agents-md"))).Error!.Code);
 
         var outFile = Path.Combine(_fx.WorkDir, "AGENTS.generated.md");
-        var agentsResult = await handler.HandleAsync(new GetPrimeGuideQuery(
-            Format: "agents-md",
+        var docsResult = await handler.HandleAsync(new GetPrimeGuideQuery(
             WorkspacePath: _fx.WorkDir,
             OutputFilePath: outFile));
 
-        Assert.True(agentsResult.IsSuccess, agentsResult.Error?.Description);
-        Assert.Equal(outFile, agentsResult.Value.WrittenPath);
+        Assert.True(docsResult.IsSuccess, docsResult.Error?.Description);
+        Assert.Equal(outFile, docsResult.Value.WrittenPath);
         Assert.True(File.Exists(outFile));
-        Assert.DoesNotContain("patch", agentsResult.Value.SpecTopics);
-        Assert.DoesNotContain("batch", agentsResult.Value.SpecTopics);
-        Assert.True(agentsResult.Value.ApproximateTokens > 20);
-        Assert.Equal(agentsResult.Value.Guide.Length, agentsResult.Value.CharacterCount);
+        Assert.Contains("link", docsResult.Value.SpecTopics);
+        Assert.Contains("prime", docsResult.Value.Commands);
+        Assert.Contains("draft", docsResult.Value.Commands);
+        Assert.Contains("build", docsResult.Value.Commands);
+        Assert.Contains("review", docsResult.Value.Commands);
+        Assert.Equal(12, docsResult.Value.Commands.Count);
+        Assert.DoesNotContain("patch", docsResult.Value.SpecTopics);
+        Assert.DoesNotContain("batch", docsResult.Value.SpecTopics);
+        Assert.True(docsResult.Value.ApproximateTokens > 0);
+        Assert.Equal(docsResult.Value.Guide.Length, docsResult.Value.CharacterCount);
 
         var text = await File.ReadAllTextAsync(outFile);
-        Assert.Equal(agentsResult.Value.Guide, text);
         Assert.Contains("mby", text);
         Assert.Contains(_fx.WorkDir, text);
         Assert.Contains("Study Session", text);

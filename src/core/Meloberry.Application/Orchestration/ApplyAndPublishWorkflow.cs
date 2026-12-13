@@ -44,7 +44,6 @@ public sealed record ApplySpecResponse(
     string? PackagePath = null,
     WebAppVerificationReport? Verify = null,
     [property: JsonIgnore] StudySession? InMemorySession = null,
-    [property: JsonIgnore] Quiz? InMemoryQuiz = null,
     string? SignalPath = null);
 
 public sealed class ApplySpecHandler(
@@ -63,7 +62,7 @@ public sealed class ApplySpecHandler(
         if ((command.IncludeAllThemes || command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory)) &&
             string.IsNullOrWhiteSpace(command.BuildOutDir))
         {
-            return new Error("Cli.InvalidArgs", "Options '--all-themes', '--signal', and '--signal-dir' require '--build <webDir>'.", ErrorType.Validation);
+            return new Error("Cli.InvalidArgs", "Options '--all-themes' and '--signal-dir' require '--build <webDir>'.", ErrorType.Validation);
         }
 
         var cwd = workingDirectoryProvider.GetCurrentDirectory();
@@ -104,7 +103,7 @@ public sealed class ApplySpecHandler(
             LintReportResponse? cachedLintReport = null;
             WebAppVerificationReport? verifyReport = null;
 
-            var ownerWorkspaceId = res.InMemorySession?.Id ?? res.InMemoryQuiz?.Id ?? res.TargetId;
+            var ownerWorkspaceId = res.InMemorySession?.Id ?? res.TargetId;
 
             if (!string.IsNullOrWhiteSpace(command.BuildOutDir))
             {
@@ -120,10 +119,9 @@ public sealed class ApplySpecHandler(
                     EmitSignal: command.EmitSignal,
                     SignalDirectory: command.SignalDirectory,
                     SuppressSignal: command.SuppressSignal);
-                var buildRes = (res.InMemorySession is not null || res.InMemoryQuiz is not null)
+                var buildRes = res.InMemorySession is not null
                     ? await buildWebHandler.BuildResolvedWorkspaceAsync(
                         res.InMemorySession,
-                        res.InMemoryQuiz,
                         res.StorageDirectory,
                         buildCmd,
                         includeLintReport: !string.IsNullOrWhiteSpace(command.ExportSpec),
@@ -143,10 +141,9 @@ public sealed class ApplySpecHandler(
                 var platform = colonIdx >= 0 ? command.ExportSpec[..colonIdx] : command.ExportSpec;
                 var outPath = colonIdx >= 0 && colonIdx + 1 < command.ExportSpec.Length ? command.ExportSpec[(colonIdx + 1)..] : null;
                 var expCmd = new ExportPackageCommand(ownerWorkspaceId, outPath, platform);
-                var expRes = (res.InMemorySession is not null || res.InMemoryQuiz is not null)
+                var expRes = res.InMemorySession is not null
                     ? await exportHandler.ExportResolvedWorkspaceAsync(
                         res.InMemorySession,
-                        res.InMemoryQuiz,
                         res.StorageDirectory,
                         expCmd,
                         cachedLintReport,
@@ -197,7 +194,6 @@ public sealed class ApplySpecHandler(
                 PackagePath: pkgOut,
                 Verify: verifyReport,
                 InMemorySession: null,
-                InMemoryQuiz: null,
                 SignalPath: signalOut);
         }
         finally
@@ -206,10 +202,7 @@ public sealed class ApplySpecHandler(
             {
                 try
                 {
-                    if (string.Equals(res.EntityKind, "session", StringComparison.OrdinalIgnoreCase))
-                        await repository.DeleteSessionAsync(res.TargetId, CancellationToken.None);
-                    else if (string.Equals(res.EntityKind, "quiz", StringComparison.OrdinalIgnoreCase))
-                        await repository.DeleteQuizAsync(res.TargetId, CancellationToken.None);
+                    await repository.DeleteSessionAsync(res.TargetId, CancellationToken.None);
                 }
                 catch { }
                 if (ephemeralRoot is not null) TemporaryWorkspaceCleanup.TryDeleteDirectory(ephemeralRoot);
@@ -228,6 +221,5 @@ public sealed class ApplySpecHandler(
             AddedBlockIds: res.AddedBlockIds,
             AddedQuestionIds: res.AddedQuestionIds,
             Lint: res.Lint,
-            InMemorySession: res.InMemorySession,
-            InMemoryQuiz: res.InMemoryQuiz);
+            InMemorySession: res.InMemorySession);
 }

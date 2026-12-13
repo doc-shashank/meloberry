@@ -52,7 +52,7 @@
       stmtEl.appendChild(chipWrap);
     });
 
-    if (se.allowNoError || se.noError) {
+    if (se.allowNoError) {
       noErrorBtn = mk('button', 'mby-no-error-btn' + (st.pickedNoError ? ' selected' : ''), 'No error in this statement');
       noErrorBtn.type = 'button';
       noErrorBtn.addEventListener('click', () => {

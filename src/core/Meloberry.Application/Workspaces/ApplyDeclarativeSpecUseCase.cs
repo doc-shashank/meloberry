@@ -37,8 +37,7 @@ public sealed record ApplyWorkspaceSpecResponse(
     IReadOnlyList<string>? AddedBlockIds = null,
     IReadOnlyList<string>? AddedQuestionIds = null,
     ApplyLintSummary? Lint = null,
-    [property: JsonIgnore] StudySession? InMemorySession = null,
-    [property: JsonIgnore] Quiz? InMemoryQuiz = null);
+    [property: JsonIgnore] StudySession? InMemorySession = null);
 
 public sealed class WorkspaceApplyHandler(
     IIdGenerator idGenerator,
@@ -151,6 +150,40 @@ public sealed class WorkspaceApplyHandler(
                 return new Error("Json.InvalidFieldForType", "Top-level 'ref' belongs on components, blocks, or questions, not workspace roots.", ErrorType.Validation);
         }
 
+        if (kind == "quiz")
+        {
+            if (spec.Components is { Count: > 0 } || spec.Blocks is { Count: > 0 })
+                return new Error("Json.InvalidFieldForType", "Quiz JSON cannot include 'components' or article 'blocks'.", ErrorType.Validation);
+
+            var quizTypeStr = !string.IsNullOrWhiteSpace(spec.QuizType) ? spec.QuizType : "mixed";
+            if (!Quiz.TryParseQuizType(quizTypeStr, out _))
+                return QuizErrors.InvalidType(quizTypeStr);
+
+            spec = new DeclarativeApplySpec(
+                Kind: "session",
+                Title: spec.Title,
+                Description: spec.Description,
+                QuizType: null,
+                Components:
+                [
+                    new DeclarativeComponentSpec(
+                        Kind: "quiz",
+                        Title: spec.Title,
+                        QuizType: quizTypeStr,
+                        Blocks: null,
+                        Questions: spec.Questions,
+                        LayoutOverrides: null,
+                        Ref: null,
+                        SourceDirectory: null,
+                        Links: null)
+                ],
+                Blocks: null,
+                Questions: null,
+                LayoutOverrides: null,
+                AssetBaseDirectory: spec.AssetBaseDirectory);
+            kind = "session";
+        }
+
         if (kind == "session")
         {
             if (spec.Blocks is { Count: > 0 } || spec.Questions is { Count: > 0 })
@@ -230,78 +263,6 @@ public sealed class WorkspaceApplyHandler(
             }
         }
 
-        if (kind == "quiz")
-        {
-            if (spec.Components is { Count: > 0 } || spec.Blocks is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Quiz JSON cannot include 'components' or article 'blocks'.", ErrorType.Validation);
-
-            var quizType = !string.IsNullOrWhiteSpace(spec.QuizType) ? spec.QuizType : "mixed";
-
-            var quizId = idGenerator.NewQuizId();
-            var storageDir = dryRun
-                ? Path.Combine(Path.GetTempPath(), $"mby_dryrun_{Guid.NewGuid():N}")
-                : Path.Combine(baseDir, quizId);
-            if (dryRun) Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
-
-            var quizRes = Quiz.Create(quizId, quizType, storageDir);
-            if (!quizRes.IsSuccess)
-            {
-                if (dryRun) CleanupDirectory(storageDir);
-                return quizRes.Error!;
-            }
-            var quiz = quizRes.Value;
-
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(spec.Title))
-                {
-                    var nameRes = quiz.SetName(spec.Title);
-                    if (!nameRes.IsSuccess) { CleanupDirectory(storageDir); return nameRes.Error!; }
-                }
-                if (spec.Description is not null)
-                    quiz.SetDescription(spec.Description);
-
-                var usedRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var qRes = await AddQuestionsFromSpecsAsync(quiz, storageDir, spec.Questions ?? [], jsonDir, jsonDir, cwd, usedRefs, addedQuestions, ct);
-                if (!qRes.IsSuccess)
-                {
-                    CleanupDirectory(storageDir);
-                    return qRes.Error!;
-                }
-
-                if (dryRun)
-                {
-                    var report = await lintHandler.LintQuizInMemoryAsync(quiz, storageDir, ct);
-                    return new ApplyWorkspaceSpecResponse(
-                        quiz.Id, "quiz", Path.Combine(baseDir, quizId), CreatedWorkspace: false, DryRun: true,
-                        AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                        Lint: new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount));
-                }
-
-                await repository.CreateQuizAsync(quiz, ct);
-                ApplyLintSummary? lintSummary = null;
-                if (!skipPostPersistLint)
-                {
-                    var createdReport = await lintHandler.LintQuizInMemoryAsync(quiz, storageDir, ct);
-                    lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
-                }
-                return new ApplyWorkspaceSpecResponse(
-                    quiz.Id, "quiz", storageDir, CreatedWorkspace: true, DryRun: false,
-                    AddedQuestionIds: CompactIds(addedQuestions, quiet, verbose),
-                    Lint: lintSummary,
-                    InMemoryQuiz: quiz);
-            }
-            catch
-            {
-                CleanupDirectory(storageDir);
-                throw;
-            }
-            finally
-            {
-                if (dryRun) CleanupDirectory(storageDir);
-            }
-        }
-
         return new Error("Json.InvalidSpec", $"Unsupported workspace kind '{spec.Kind}'. Use 'session' or 'quiz'.", ErrorType.Validation);
     }
 
@@ -321,11 +282,26 @@ public sealed class WorkspaceApplyHandler(
         int? insertAtIndex = null)
     {
         var rawKind = compSpec.Kind?.Trim().ToLowerInvariant() ?? string.Empty;
-        var effectiveType = rawKind == "quiz"
-            ? (string.IsNullOrWhiteSpace(compSpec.QuizType) ? "mixed" : compSpec.QuizType)
-            : rawKind;
+        ComponentKind kind;
+        QuizType? quizType = null;
+        if (rawKind == "article")
+        {
+            kind = ComponentKind.Article;
+        }
+        else if (rawKind == "quiz")
+        {
+            kind = ComponentKind.Quiz;
+            var rawQuizType = string.IsNullOrWhiteSpace(compSpec.QuizType) ? "mixed" : compSpec.QuizType;
+            if (!Quiz.TryParseQuizType(rawQuizType, out var parsedQuizType))
+                return ComponentErrors.InvalidType(rawQuizType);
+            quizType = parsedQuizType;
+        }
+        else
+        {
+            return ComponentErrors.InvalidType(compSpec.Kind ?? string.Empty);
+        }
 
-        var addRes = session.AddComponent(idGenerator.NewComponentId(), effectiveType, insertAtIndex);
+        var addRes = session.AddComponent(idGenerator.NewComponentId(), kind, quizType, insertAtIndex);
         if (!addRes.IsSuccess) return addRes.Error!;
         var comp = addRes.Value;
 

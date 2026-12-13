@@ -54,7 +54,7 @@ public sealed class WorkspaceTestFixture : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(pkgPath)!);
         using var za = ZipFile.Open(pkgPath, ZipArchiveMode.Create);
         using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
-            await w.WriteAsync($$"""{"packageVersion":"{{packageVersion}}","kind":"{{kind}}","id":"{{id}}","exportedAtUtc":"2026-01-01T00:00:00Z","assets":[]}""");
+            await w.WriteAsync($$"""{"packageVersion":"{{packageVersion}}","kind":"{{kind}}","id":"{{id}}","exportedAtUtc":"2026-01-01T00:00:00Z","assets":[],"targetPlatform":"desktop"}""");
         using (var w = new StreamWriter(za.CreateEntry("workspace.json").Open()))
             await w.WriteAsync(workspaceJson);
         if (layoutsJson is not null)

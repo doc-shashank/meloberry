@@ -16,7 +16,6 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 | `Session_<YYYYMMDD_HHMMSS_fff>` | Study Session | `<dir>/<id>/<id>.db` + `assets/` |
 | `Component_<YYYYMMDD_HHMMSS_fff>` | Session Component (`article` \| `quiz`) | `Components` table (links stored in `Components.LinksJson`) |
 | `ArtComp_<YYYYMMDD_HHMMSS_fff>` | Article Block (`text` \| `image` \| `callout` \| `table` \| `diagram-explore` \| `reveal`) | `ArticleBlocks` table |
-| `Set_<YYYYMMDD_HHMMSS_fff>` | Standalone Quiz (`mcq` \| `flashcard` \| `mixed`) | `<dir>/<id>/<id>.db` + `assets/` |
 | `Q_<YYYYMMDD_HHMMSS_fff>` | Question (`mcq` \| `flashcard` \| `fill-blank` \| `assertion-reason` \| `spot-error` \| `diff` \| `mechanism` \| `relabel` \| `case` \| `classify` \| `match` \| `numeric`) | `Questions` table (`PayloadJson`) |
 
 Unless `-o` is specified, new workspace DB folders default under `.meloberry/workspaces/<id>/`. Component `ref` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) are deterministically auto-generated from `title`/filename if omitted.
@@ -31,7 +30,6 @@ Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg ex
 - `<sessionId>#c<n>` — 1-based component in session
 - `<sessionId>#c<n>.b<m>` — 1-based block in article component
 - `<sessionId>#c<n>.q<m>` — 1-based question in quiz component
-- `<setId>#q<m>` — 1-based question in standalone quiz (`Set_*` only; use `<sessionId>#c<n>.q<m>` inside sessions)
 - `<wsId>#<ref>` — entity with matching `ref` slug (`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 ## Global Flags & Environment Variables

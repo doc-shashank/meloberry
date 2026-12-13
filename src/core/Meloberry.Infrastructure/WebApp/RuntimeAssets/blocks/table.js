@@ -12,11 +12,11 @@
     const hideableSet = new Set(t.hideableCols || []);
     const tdByCol = new Map();
 
-    if (t.title || t.titleHtml) {
+    if (t.titleHtml) {
       const toolbar = mk('div', 'mby-table-toolbar');
       const titleEl = mk('div', 'mby-table-title');
-      if (t.titleHtml) { titleEl.innerHTML = t.titleHtml; ctx.renderMathIn(titleEl); }
-      else { titleEl.textContent = t.title || 'Table'; }
+      titleEl.innerHTML = t.titleHtml;
+      ctx.renderMathIn(titleEl);
       toolbar.appendChild(titleEl);
       wrap.appendChild(toolbar);
     }
@@ -114,7 +114,7 @@
   MBY.blocks['table'] = buildNativeTableBlock;
   MBY.blockSearch['table'] = (b, parts, ctx) => {
     if (!b.table) return;
-    if (b.table.title) parts.push(b.table.title);
+    if (b.table.titleHtml) parts.push(ctx.htmlToPlainText(b.table.titleHtml));
     (b.table.headersHtml || []).forEach(h => parts.push(ctx.htmlToPlainText(h)));
     (b.table.rowsHtml || []).forEach(r => r.forEach(c => parts.push(ctx.htmlToPlainText(c))));
     if (b.table.captionHtml) parts.push(ctx.htmlToPlainText(b.table.captionHtml));

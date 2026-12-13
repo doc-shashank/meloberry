@@ -34,12 +34,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         [GeneratedRegex(@"^\s*[-*]\s+(.+)$")]
         private static partial Regex BulletLineRegex();
 
-        public static bool HasValidHotspotBounds(DiagramHotspot h) =>
-            PayloadRules.HasValidNormalizedBox(h.X, h.Y, h.W, h.H);
-
-        public static bool HasValidHotspotBounds(double x, double y, double w, double h) =>
-            PayloadRules.HasValidNormalizedBox(x, y, w, h);
-
         public static Result<IReadOnlyList<DiagramHotspotAnnotation>> ParseDiagramHotspotAnnotations(string? rawBody)
         {
             if (string.IsNullOrWhiteSpace(rawBody))

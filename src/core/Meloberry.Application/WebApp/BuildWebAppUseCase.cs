@@ -41,7 +41,7 @@ public sealed class CompileWebAppHandler(
         CancellationToken cancellationToken = default)
     {
         var resolved = await lintHandler.LintAndResolveWorkspaceAsync(
-            command.Address, "BuildWeb.TargetNotFound", $"Target '{command.Address}' must be a valid Session or Quiz ID.", cancellationToken);
+            command.Address, "BuildWeb.TargetNotFound", $"Target '{command.Address}' must be a valid Session ID.", cancellationToken);
         if (!resolved.IsSuccess) return resolved.Error!;
 
         return await CompileResolvedCoreAsync(resolved.Value, command, forceIncludeLintReport: false, cancellationToken);
@@ -49,24 +49,20 @@ public sealed class CompileWebAppHandler(
 
     internal async Task<Result<CompileWebAppResponse>> CompileResolvedWorkspaceAsync(
         StudySession? session,
-        Quiz? quiz,
         string storageDirectory,
         CompileWebAppCommand command,
         bool includeLintReport = false,
         CancellationToken cancellationToken = default)
     {
-        if (session is null && quiz is null)
-            return new Error("BuildWeb.TargetNotFound", $"Target '{command.Address}' must be a valid Session or Quiz ID.", ErrorType.NotFound);
+        if (session is null)
+            return new Error("BuildWeb.TargetNotFound", $"Target '{command.Address}' must be a valid Session ID.", ErrorType.NotFound);
 
-        var report = session is not null
-            ? await lintHandler.LintSessionInMemoryAsync(session, storageDirectory, cancellationToken)
-            : await lintHandler.LintQuizInMemoryAsync(quiz!, storageDirectory, cancellationToken);
-        var wsId = session?.Id ?? quiz!.Id;
+        var report = await lintHandler.LintSessionInMemoryAsync(session, storageDirectory, cancellationToken);
         if (report.ErrorCount > 0)
-            return LintHandler.FailLint(wsId, report);
+            return LintHandler.FailLint(session.Id, report);
 
         return await CompileResolvedCoreAsync(
-            new ResolvedWorkspaceLint(session, quiz, storageDirectory, report),
+            new ResolvedWorkspaceLint(session, storageDirectory, report),
             command,
             includeLintReport,
             cancellationToken);
@@ -79,19 +75,15 @@ public sealed class CompileWebAppHandler(
         CancellationToken cancellationToken)
     {
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
-        var wsId = ws.Session?.Id ?? ws.Quiz!.Id;
-        var webRes = ws.Session is not null
-            ? await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken, command.SlideOrigins)
-            : await webAppGenerator.GenerateForQuizAsync(ws.Quiz!, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken, command.SlideOrigins);
+        var wsId = ws.Session.Id;
+        var webRes = await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken, command.SlideOrigins);
 
         if (!webRes.IsSuccess) return webRes.Error!;
         var webDir = Path.GetDirectoryName(webRes.Value) ?? webRes.Value;
         var lintSummary = new ApplyLintSummary(ws.Report.IsClean, ws.Report.ErrorCount, ws.Report.WarningCount);
         LintReportResponse? detailedLint = (command.Verbose || forceIncludeLintReport) ? ws.Report : null;
 
-        var title = ws.Session is not null
-            ? (string.IsNullOrWhiteSpace(ws.Session.Name) ? ws.Session.Id : ws.Session.Name)
-            : (string.IsNullOrWhiteSpace(ws.Quiz!.Name) ? ws.Quiz.Id : ws.Quiz.Name);
+        var title = string.IsNullOrWhiteSpace(ws.Session.Name) ? ws.Session.Id : ws.Session.Name;
 
         string? signalPath = null;
         bool shouldEmitSignal = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || signalPolicy?.IsAutoSignalEnabled == true);

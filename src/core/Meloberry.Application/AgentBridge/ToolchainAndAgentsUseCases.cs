@@ -102,20 +102,14 @@ public sealed class ReadWorkspaceAgentsContractHandler(
         bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
         bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
 
-        var fallback = await getPrimeGuideHandler.HandleAsync(
-            new GetPrimeGuideQuery(
-                Format: "agents-md",
-                WorkspacePath: wsDir,
-                ExtraSections: [AgentsMdRenderer.BuildLiveCliWorkflowSection(melomgInstalled, melomgRuntimeReady)],
-                IncludeMelomgGuidance: melomgInstalled,
-                MelomgRuntimeReady: melomgRuntimeReady),
-            cancellationToken);
-        if (!fallback.IsSuccess) return fallback.Error!;
+        var contentPreview = getPrimeGuideHandler.RenderAgentsContractPreview(
+            wsDir,
+            [AgentsMdRenderer.BuildLiveCliWorkflowSection(melomgInstalled, melomgRuntimeReady)]);
 
         return Result<ReadWorkspaceAgentsContractResponse>.Success(
             new ReadWorkspaceAgentsContractResponse(
                 Exists: false,
                 Path: string.IsNullOrWhiteSpace(wsDir) ? null : Path.Combine(wsDir, "AGENTS.md"),
-                Content: fallback.Value.Guide));
+                Content: contentPreview));
     }
 }

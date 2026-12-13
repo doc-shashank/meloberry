@@ -11,7 +11,7 @@ public sealed record LintIssue(string Severity, string Code, string TargetId, st
 public sealed record LintReportResponse(string TargetId, bool IsClean, int ErrorCount, int WarningCount, IReadOnlyList<LintIssue> Issues);
 public sealed record ApplyLintSummary(bool IsClean, int Errors, int Warnings);
 
-internal sealed record ResolvedWorkspaceLint(StudySession? Session, Quiz? Quiz, string StorageDirectory, LintReportResponse Report);
+internal sealed record ResolvedWorkspaceLint(StudySession Session, string StorageDirectory, LintReportResponse Report);
 
 public sealed class LintHandler(
     IWorkspaceEntityLintResolver entityResolver,
@@ -75,17 +75,7 @@ public sealed class LintHandler(
             var report = BuildReport(entity.Session.Id, issues);
             return report.ErrorCount > 0
                 ? FailLint(entity.Session.Id, report)
-                : new ResolvedWorkspaceLint(entity.Session, null, entity.StorageDirectory, report);
-        }
-
-        if (entity.EntityKind == "quiz" && entity.Quiz is not null)
-        {
-            CheckAssetDirectory(entity.StorageDirectory, entity.Quiz.Id, issues);
-            await LintQuizAsync(entity.Quiz, entity.StorageDirectory, issues, verifiedAssets, cancellationToken);
-            var report = BuildReport(entity.Quiz.Id, issues);
-            return report.ErrorCount > 0
-                ? FailLint(entity.Quiz.Id, report)
-                : new ResolvedWorkspaceLint(null, entity.Quiz, entity.StorageDirectory, report);
+                : new ResolvedWorkspaceLint(entity.Session, entity.StorageDirectory, report);
         }
 
         return new Error(notFoundCode, notFoundMessage, ErrorType.NotFound);
@@ -102,15 +92,6 @@ public sealed class LintHandler(
         var verifiedAssets = new Dictionary<string, Result>(StringComparer.OrdinalIgnoreCase);
         await LintSessionAsync(session, storageDirectory, issues, verifiedAssets, ct, checkAssetDirectory, allowPlaceholderImages);
         return BuildReport(session.Id, issues);
-    }
-
-    internal async Task<LintReportResponse> LintQuizInMemoryAsync(Quiz quiz, string storageDirectory, CancellationToken ct)
-    {
-        var issues = new List<LintIssue>();
-        var verifiedAssets = new Dictionary<string, Result>(StringComparer.OrdinalIgnoreCase);
-        CheckAssetDirectory(storageDirectory, quiz.Id, issues);
-        await LintQuizAsync(quiz, storageDirectory, issues, verifiedAssets, ct);
-        return BuildReport(quiz.Id, issues);
     }
 
     internal static Error FailLint(string targetId, LintReportResponse report)

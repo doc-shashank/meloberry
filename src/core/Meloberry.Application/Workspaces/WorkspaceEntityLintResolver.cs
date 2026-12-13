@@ -6,7 +6,7 @@ namespace Meloberry.Application.Workspaces;
 
 public sealed class WorkspaceEntityLintResolver(
     EntityAddressResolver addressResolver,
-    IWorkspaceRepository? workspaceRepository = null) : IWorkspaceEntityLintResolver
+    IWorkspaceRepository workspaceRepository) : IWorkspaceEntityLintResolver
 {
     public async Task<Result<ResolvedLintEntity>> ResolveEntityAsync(
         string address,
@@ -31,9 +31,6 @@ public sealed class WorkspaceEntityLintResolver(
 
     public async Task<StudySession?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        if (workspaceRepository is null)
-            return null;
-
         var lookup = await workspaceRepository.FindSessionAsync(sessionId, cancellationToken);
         return lookup?.Session;
     }

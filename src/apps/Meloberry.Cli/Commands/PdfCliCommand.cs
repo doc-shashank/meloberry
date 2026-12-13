@@ -202,7 +202,7 @@ public sealed class PdfCliCommand : CliCommand
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var ingestRes = await pdfExtraction.IngestPdfAsync(fullPdf, workspace, confidence, context.CancellationToken);
+            var ingestRes = await pdfExtraction.IngestPdfAsync(fullPdf, workspace, confidence, ct: context.CancellationToken);
             if (!ingestRes.IsSuccess)
                 return ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -383,7 +383,7 @@ public sealed class PdfCliCommand : CliCommand
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var res = await pdfExtraction.AutoMaskFigureAsync(context.PositionalArgs[1].Trim(), context.CancellationToken);
+            var res = await pdfExtraction.AutoMaskFigureAsync(context.PositionalArgs[1].Trim(), ct: context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 

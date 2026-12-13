@@ -291,12 +291,12 @@ public sealed class GetSchemaHandler(
         new(
             Topic: "quiz",
             CompactSignature: """
-                // Standalone Quiz (Set_*) or Embedded Quiz Component (ref max 32, auto if omitted on component)
+                // Embedded Quiz Component inside a StudySession (ref max 32, auto if omitted)
                 { kind:"quiz", ref?:string /* max 32, ^[a-z0-9][a-z0-9_-]{0,31}$ */, quizType?:"mcq"|"flashcard"|"mixed", title?:string, description?:string, layoutOverrides?:Record<string,string>, questions:[Mcq|Flashcard|FillBlank|AssertionReason|SpotError|Differentiation|Mechanism|RelabelImage|CaseGroup|Classify|Match|Numeric] }
                 // Ex: {"kind":"quiz","quizType":"mixed","title":"Alg Quiz","questions":[{"type":"flashcard","front":{"text":"O(log n)?"},"back":{"text":"Binary search"}}]}
                 """,
             Command: "mby draft sync ./session.yaml | mby draft comp add quiz --title <t>",
-            Summary: "Standalone Quiz or embedded Quiz Component.",
+            Summary: "Quiz Component inside a StudySession.",
             DisallowUnmappedProperties: true,
             Fields:
             [
@@ -304,7 +304,7 @@ public sealed class GetSchemaHandler(
                 new("ref", "string", false, "Optional slug when embedded component (auto-generated if omitted).", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
                 new("quizType", "string", false, "Question mode.", ["mcq", "flashcard", "mixed"]),
                 new("title", "string", false, "Quiz or section title."),
-                new("description", "string", false, "Description for standalone Set_*."),
+                new("description", "string", false, "Optional quiz description."),
                 new("layoutOverrides", "object<string,string>", false, "Bounded layout overrides (component only)."),
                 new("questions", "array<question>", true, "Ordered mcq, flashcard, fill-blank, assertion-reason, spot-error, diff, mechanism, relabel, case, classify, match, or numeric objects.")
             ],
@@ -422,18 +422,17 @@ public sealed class GetSchemaHandler(
                 // Compile Study WebApp from Workspace ID, JSON, Markdown file, or Directory
                 // mby build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
                 """,
-            Command: "mby build <addr|spec|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--signal|--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Command: "mby build <addr|spec|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
             Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (+ search index), optionally emits all themes, syncs draft, or runs --verify CDP / --static-only check.",
             DisallowUnmappedProperties: false,
             Fields:
             [
-                new("target", "string", true, "Existing Session_*/Set_* ID (or workspace DB folder), spec file, Markdown directory, or '-'."),
+                new("target", "string", true, "Existing Session_* ID (or workspace DB folder), spec file, Markdown directory, or '-'."),
                 new("-o", "string", false, "Output web directory (defaults to <projectRoot>/<id>_web or <workspaceParent>/<id>_web for existing workspaces; ./mby_web for one-shot builds)."),
                 new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
                 new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
                 new("--ephemeral", "boolean", false, "For one-shot builds, compile inside a temporary workspace and delete it afterwards."),
                 new("--all-themes", "boolean", false, "Emit all 4 CSS themes (berry, light, dark, paper) and postMessage theme bridge."),
-                new("--signal", "boolean", false, "Append webapp_built event to .meloberry/events.jsonl (default for build)."),
                 new("--no-signal", "boolean", false, "Suppress .meloberry/events.jsonl event emission."),
                 new("--signal-dir", "string", false, "Override directory for .meloberry/events.jsonl."),
                 new("--sync-draft", "boolean", false, "Sync .meloberry/draft.json from the built source/workspace."),

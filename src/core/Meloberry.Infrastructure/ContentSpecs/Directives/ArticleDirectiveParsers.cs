@@ -213,7 +213,7 @@ internal sealed class DiagramExploreDirectiveParser : StandardMarkdownDirectiveP
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'note'.", ErrorType.Validation, Path: $"markdown:{openLine}");
             if (!curX.HasValue || !curY.HasValue || !curW.HasValue || !curH.HasValue)
                 return new Error("Markdown.InvalidDiagramExplore", $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' is missing 'rect: [x, y, w, h]'.", ErrorType.Validation, Path: $"markdown:{openLine}");
-            if (!PayloadRules.HasValidHotspotBounds(curX.Value, curY.Value, curW.Value, curH.Value))
+            if (!PayloadRules.HasValidNormalizedBox(curX.Value, curY.Value, curW.Value, curH.Value))
                 return new Error(
                     "Markdown.InvalidDiagramExplore",
                     $"':::diagram-explore' at line {openLine} of '{sourceLabel}' box '{curLabel}' has out-of-bounds coordinates [{curX.Value}, {curY.Value}, {curW.Value}, {curH.Value}]. Expected normalized 0..1 image fractions with 0 <= x,y < 1, w,h > 0, x+w <= 1, y+h <= 1.",

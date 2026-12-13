@@ -147,27 +147,12 @@ public sealed class ProcessMelomgAdapter(
         return ParseRuntimeStatus(exec.Value);
     }
 
-    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
-        string pdfPath,
-        string workspaceDirectory,
-        double? confidenceOverride = null,
-        CancellationToken ct = default) =>
-        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh: false, onProgress: null, ct);
-
-    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
-        string pdfPath,
-        string workspaceDirectory,
-        double? confidenceOverride,
-        Action<PdfProgressDto>? onProgress,
-        CancellationToken ct = default) =>
-        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh: false, onProgress, ct);
-
     public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
         string pdfPath,
         string workspaceDirectory,
-        double? confidenceOverride,
-        bool refresh,
-        Action<PdfProgressDto>? onProgress,
+        double? confidenceOverride = null,
+        bool refresh = false,
+        Action<PdfProgressDto>? onProgress = null,
         CancellationToken ct = default)
     {
         var exe = ResolveExecutablePath();
@@ -262,14 +247,9 @@ public sealed class ProcessMelomgAdapter(
             SuspectPages: suspectPages);
     }
 
-    public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
-        PdfExtractRequest request,
-        CancellationToken ct = default) =>
-        ExtractFiguresAsync(request, onProgress: null, ct);
-
     public async Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
         PdfExtractRequest request,
-        Action<PdfProgressDto>? onProgress,
+        Action<PdfProgressDto>? onProgress = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -420,14 +400,9 @@ public sealed class ProcessMelomgAdapter(
         }
     }
 
-    public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
-        string figureId,
-        CancellationToken ct = default) =>
-        AutoMaskFigureAsync(figureId, paddingPx: 6, ct);
-
     public async Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
         string figureId,
-        int paddingPx,
+        int paddingPx = 6,
         CancellationToken ct = default)
     {
         var exe = ResolveExecutablePath();
@@ -441,7 +416,7 @@ public sealed class ProcessMelomgAdapter(
 
         var fig = getExec.Value;
         double fx = 0, fy = 0, fw = 0, fh = 0;
-        if ((TryGetProp(fig, "boundingBoxPts", out var fbox) || TryGetProp(fig, "boundingBox", out fbox)) &&
+        if (TryGetProp(fig, "boundingBoxPts", out var fbox) &&
             fbox.ValueKind == JsonValueKind.Object)
         {
             fx = GetDouble(fbox, "x");
@@ -470,7 +445,7 @@ public sealed class ProcessMelomgAdapter(
         {
             foreach (var m in masksEl.EnumerateArray())
             {
-                if (!TryGetProp(m, "boundingBoxPts", out var mbox) && !TryGetProp(m, "boundingBox", out mbox))
+                if (!TryGetProp(m, "boundingBoxPts", out var mbox))
                     continue;
                 double nx = Clamp01((GetDouble(mbox, "x") - fx) / fw);
                 double ny = Clamp01((GetDouble(mbox, "y") - fy) / fh);
@@ -624,7 +599,6 @@ public sealed class ProcessMelomgAdapter(
     }
 
     private const string MelomgRegistryDiscoverySubKey = @"Software\Quartz Technologies\Melomg";
-    private const string MelomgInnoUninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D71F4A92-9E30-4B18-8E55-6A12C489E303}_is1";
     private static readonly nint HkeyCurrentUser = new(unchecked((int)0x80000001));
     private static readonly nint HkeyLocalMachine = new(unchecked((int)0x80000002));
     private const uint RrfRtRegSz = 0x00000002u;
@@ -645,20 +619,8 @@ public sealed class ProcessMelomgAdapter(
         string? configuredPath,
         string? baseDirectory = null,
         string? envExecutable = null,
-        string? pathVariable = null) =>
-        ResolveExecutablePath(
-            configuredPath,
-            baseDirectory,
-            envExecutable,
-            pathVariable,
-            registryInstallDirectories: null);
-
-    public static string? ResolveExecutablePath(
-        string? configuredPath,
-        string? baseDirectory,
-        string? envExecutable,
-        string? pathVariable,
-        IReadOnlyList<string>? registryInstallDirectories)
+        string? pathVariable = null,
+        IReadOnlyList<string>? registryInstallDirectories = null)
     {
         // 1. Explicit configured path, MELOMG_EXE, and local/sibling MELOMG directories (before registry & PATH).
         var found = ExecutableResolver.Resolve(
@@ -673,7 +635,7 @@ public sealed class ProcessMelomgAdapter(
         if (found is not null)
             return found;
 
-        // 2. Windows registry discovery (Software\Quartz Technologies\Melomg -> InstallDir, then Inno Uninstall InstallLocation).
+        // 2. Windows registry discovery (Software\Quartz Technologies\Melomg -> InstallDir).
         var candidateRegDirs = registryInstallDirectories ?? QueryWindowsRegistryInstallDirectories();
         foreach (var rawDir in candidateRegDirs)
         {
@@ -707,11 +669,9 @@ public sealed class ProcessMelomgAdapter(
 
     private static IReadOnlyList<string> QueryWindowsRegistryInstallDirectories()
     {
-        var dirs = new List<string>(4);
+        var dirs = new List<string>(2);
         AddIfPresent(dirs, TryReadRegistryString(HkeyCurrentUser, MelomgRegistryDiscoverySubKey, "InstallDir"));
         AddIfPresent(dirs, TryReadRegistryString(HkeyLocalMachine, MelomgRegistryDiscoverySubKey, "InstallDir"));
-        AddIfPresent(dirs, TryReadRegistryString(HkeyCurrentUser, MelomgInnoUninstallSubKey, "InstallLocation"));
-        AddIfPresent(dirs, TryReadRegistryString(HkeyLocalMachine, MelomgInnoUninstallSubKey, "InstallLocation"));
         return dirs;
     }
 
@@ -842,32 +802,10 @@ public sealed class ProcessMelomgAdapter(
 
     public static Result<JsonElement> ParseMelomgEnvelope(string stdout, string stderr, int exitCode)
     {
-        static string? ExtractEnvelopeLine(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return null;
-            var trimmed = raw.Trim();
-            if (!trimmed.Contains('\n')) return trimmed;
+        string? rawEnvelope = !string.IsNullOrWhiteSpace(stdout)
+            ? stdout.Trim()
+            : ExtractTrailingStderrEnvelope(stderr);
 
-            var lines = trimmed.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            for (int i = lines.Length - 1; i >= 0; i--)
-            {
-                var line = lines[i];
-                if (!line.StartsWith('{')) continue;
-                try
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                        (TryGetProp(doc.RootElement, "success", out _) || TryGetProp(doc.RootElement, "error", out _)))
-                    {
-                        return line;
-                    }
-                }
-                catch { }
-            }
-            return trimmed;
-        }
-
-        var rawEnvelope = ExtractEnvelopeLine(stdout) ?? ExtractEnvelopeLine(stderr);
         if (string.IsNullOrWhiteSpace(rawEnvelope))
         {
             return new Error(
@@ -880,6 +818,9 @@ public sealed class ProcessMelomgAdapter(
         {
             using var doc = JsonDocument.Parse(rawEnvelope);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new Error("Melomg.UnexpectedResponse", $"Unexpected non-object JSON response from melomg (exit {exitCode}).", ErrorType.Failure);
+
             bool ok = TryGetProp(root, "success", out var succEl) && succEl.ValueKind == JsonValueKind.True;
             if (ok && TryGetProp(root, "data", out var dataEl))
                 return dataEl.Clone();
@@ -907,6 +848,13 @@ public sealed class ProcessMelomgAdapter(
         }
     }
 
+    private static string? ExtractTrailingStderrEnvelope(string stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return null;
+        var lines = stderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.Length > 0 ? lines[^1] : null;
+    }
+
     private static PdfRuntimeStatusDto ParseRuntimeStatus(JsonElement el) =>
         new(
             IsInstalled: GetBool(el, "isInstalled"),
@@ -930,16 +878,7 @@ public sealed class ProcessMelomgAdapter(
     private static bool TryGetProp(JsonElement obj, string name, out JsonElement value)
     {
         if (obj.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var prop in obj.EnumerateObject())
-            {
-                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = prop.Value;
-                    return true;
-                }
-            }
-        }
+            return obj.TryGetProperty(name, out value);
         value = default;
         return false;
     }

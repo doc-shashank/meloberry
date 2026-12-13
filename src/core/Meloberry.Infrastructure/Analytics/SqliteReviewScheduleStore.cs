@@ -263,7 +263,6 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
                     SourceSessionWorkspaceId TEXT NULL
                 );
                 CREATE INDEX IF NOT EXISTS IX_ReviewLog_Card ON ReviewLog(WorkspaceId, QuestionId);
-                PRAGMA user_version = 0;
                 """;
             await cmd.ExecuteNonQueryAsync(cancellationToken);
             _initialized = true;

@@ -188,8 +188,8 @@ export function createViewerController(containerEl) {
           <div class="chained-submenu-scroll">
             ${discovered.map((d) => `
               <div class="submenu-item-row">
-                <button type="button" class="submenu-link" data-vw-disc="${esc(d.directoryPath || d.path)}">
-                  ${esc(d.title || d.name || d.directoryPath)}
+                <button type="button" class="submenu-link" data-vw-disc="${esc(d.path)}">
+                  ${esc(d.name || d.path)}
                 </button>
               </div>
             `).join("")}

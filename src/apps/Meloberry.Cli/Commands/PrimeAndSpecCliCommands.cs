@@ -22,15 +22,15 @@ public sealed class PrimeCliCommand : CliCommand
     public PrimeCliCommand()
         : base(new CommandDescriptor(
             Verb: "prime",
-            Usage: "prime [--workspace dir] [--format docs|card|agents-md|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--plain-text] [-o file]",
-            Description: "Exports full specification docs + mby_builder.py to the active workspace and updates AGENTS.md links (or prints compact card/prompt).",
+            Usage: "prime [--workspace dir] [--format docs|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--plain-text] [-o file]",
+            Description: "Exports full specification docs + mby_builder.py + AGENTS.md to the active workspace (or prints a compact prompt).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Exports docs/SDK in 'docs' mode; stateless for 'card'/'agents-md'; 'prompt' reads from --blueprint <file|-> or --workspace draft.",
+            Prerequisites: "Exports docs/SDK + AGENTS.md in 'docs' mode; 'prompt' reads from --blueprint <file|-> or --workspace draft.",
             OptionsHelp:
             [
-                "--format <mode>           Output format: 'docs' (default), 'card', 'agents-md', or 'prompt'.",
+                "--format <mode>           Output format: 'docs' (default) or 'prompt'.",
                 "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct' or 'liveAgent'.",
                 "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
                 "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
@@ -41,7 +41,7 @@ public sealed class PrimeCliCommand : CliCommand
             [
                 "mby prime",
                 "mby prime --json",
-                "mby prime --format agents-md -o ./AGENTS.md --json",
+                "mby prime --workspace ./my_ws --json",
                 "mby prime --format prompt --workspace ./my_ws --mode liveAgent --json",
                 "mby prime --format prompt --blueprint - --plain-text"
             ]))
@@ -53,7 +53,7 @@ public sealed class PrimeCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count > 0)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|card|agents-md|prompt'");
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|prompt'");
 
             var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
             if (errExit is not null) return errExit.Value;

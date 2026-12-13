@@ -103,14 +103,14 @@ public sealed class GuiRpcRouterAndControllersTests
                 true, provider, provider, "1.20.1", "C:\\temp\\runtime", "pretrained", "C:\\temp\\pretrained.onnx", includeModel, "C:\\temp\\pretrained.onnx", 1024)));
         }
 
-        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default) =>
+        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, bool refresh = false, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default) =>
             Task.FromResult(Result<PdfDocumentSummaryDto>.Success(new PdfDocumentSummaryDto(
                 "Doc_stub", "Stub PDF", workspaceDirectory, pdfPath, 1, 0, "builtin", confidenceOverride ?? 0.35, "managed-fallback", [])));
 
-        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default) =>
+        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default) =>
             Task.FromResult(Result<IReadOnlyList<PdfExtractedFigureDto>>.Success([]));
 
-        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default) =>
+        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, int paddingPx = 6, CancellationToken ct = default) =>
             Task.FromResult(Result<IReadOnlyList<NormalizedMaskBoxDto>>.Success([]));
     }
 
@@ -129,7 +129,7 @@ public sealed class GuiRpcRouterAndControllersTests
             return GetRuntimeStatusAsync(ct);
         }
 
-        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default) =>
+        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, bool refresh = false, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default) =>
             Task.FromResult(Result<PdfDocumentSummaryDto>.Success(new PdfDocumentSummaryDto(
                 DocumentId: "Doc_detailed",
                 Title: Path.GetFileNameWithoutExtension(pdfPath),
@@ -146,7 +146,7 @@ public sealed class GuiRpcRouterAndControllersTests
                     new PdfDocumentFigureOutlineDto(1, "fig_unnumbered", null, 5, "chart", "fig_unnumbered", "Ventricular volume loop")
                 ])));
 
-        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default)
+        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default)
         {
             LastExtractRequest = request;
             var targetDir = string.IsNullOrWhiteSpace(request.OutputDirectory) ? outputDir : request.OutputDirectory!;
@@ -168,7 +168,7 @@ public sealed class GuiRpcRouterAndControllersTests
             ]));
         }
 
-        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default) =>
+        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, int paddingPx = 6, CancellationToken ct = default) =>
             Task.FromResult(Result<IReadOnlyList<NormalizedMaskBoxDto>>.Success(
             [
                 new NormalizedMaskBoxDto(0, 0.1, 0.2, 0.3, 0.15, "Aorta", "solid")
@@ -239,7 +239,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(canvasResp.GetProperty("ok").GetBoolean(), canvasResp.GetRawText());
             Assert.Contains("data-app-theme=\"paper\"", canvasResp.GetProperty("data").GetProperty("html").GetString());
 
-            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "card" });
+            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "prompt", workspacePath = fixture.WorkDir });
             Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
             Assert.Matches(@"^\d+\.\d+\.\d+", primeResp.GetProperty("data").GetProperty("version").GetString() ?? "");
         }
@@ -300,7 +300,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Equal("classify", editorHtml.GetProperty("data").GetProperty("initialComponent").GetString());
             Assert.Contains("TRANSPORT_MODE = \"bridge\"", editorHtml.GetProperty("data").GetProperty("html").GetString());
 
-            var layoutGetAll = await CallRpcAsync(router, "layout.get", new { includeAllSpecs = true });
+            var layoutGetAll = await CallRpcAsync(router, "layout.get", new { });
             Assert.True(layoutGetAll.GetProperty("ok").GetBoolean(), layoutGetAll.GetRawText());
             Assert.Contains(layoutGetAll.GetProperty("data").GetProperty("properties").EnumerateArray(),
                 p => p.GetProperty("targetType").GetString() == "diagram-explore");
@@ -553,7 +553,7 @@ public sealed class GuiRpcRouterAndControllersTests
             while (transport.PostedEvents.TryDequeue(out _)) { }
 
             // Invoke standalone CLI externally to add an Article component with --signal
-            var addCompExit = await RunExeAsync(projectDir, cliExe, $"draft comp add article --title \"Agent Article\" --workspace \"{projectDir}\" --signal --json");
+            var addCompExit = await RunExeAsync(projectDir, cliExe, $"draft comp add article --title \"Agent Article\" --workspace \"{projectDir}\" --json");
             Assert.True(addCompExit.ExitCode == 0, $"CLI failed ({addCompExit.ExitCode}): {addCompExit.StdOut}\n{addCompExit.StdErr}");
 
             // Wait for FileSystemWorkspaceSignalWatcher -> IWorkspaceEventBus -> transport
@@ -575,7 +575,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var agentCompId = agentComp.GetProperty("id").GetString()!;
 
             // Invoke standalone CLI externally to add a spec with content
-            var addSpecExit = await RunExeAsync(projectDir, cliExe, $"draft spec add {agentCompId} text --raw \"Live agent note.\" --workspace \"{projectDir}\" --signal --json");
+            var addSpecExit = await RunExeAsync(projectDir, cliExe, $"draft spec add {agentCompId} text --raw \"Live agent note.\" --workspace \"{projectDir}\" --json");
             Assert.True(addSpecExit.ExitCode == 0, $"CLI spec add failed ({addSpecExit.ExitCode}): {addSpecExit.StdOut}\n{addSpecExit.StdErr}");
 
             // Reorder components (move Agent Article to index 0)
@@ -1422,10 +1422,10 @@ public sealed class GuiRpcRouterAndControllersTests
         public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default) =>
             GetRuntimeStatusAsync(ct);
 
-        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, CancellationToken ct = default) =>
+        public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, bool refresh = false, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default) =>
             Task.FromResult(Result<PdfDocumentSummaryDto>.Success(new PdfDocumentSummaryDto("Doc_1", "Book", workspaceRoot, pdfPath, 1, 1, "heuristic-fallback", 0.35, "managed-fallback", [])));
 
-        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, CancellationToken ct = default)
+        public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default)
         {
             LastExtractRequest = request;
             IReadOnlyList<PdfExtractedFigureDto> list =
@@ -1435,7 +1435,7 @@ public sealed class GuiRpcRouterAndControllersTests
             return Task.FromResult(Result<IReadOnlyList<PdfExtractedFigureDto>>.Success(list));
         }
 
-        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, CancellationToken ct = default) =>
+        public Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(string figureId, int paddingPx = 6, CancellationToken ct = default) =>
             Task.FromResult(Result<IReadOnlyList<NormalizedMaskBoxDto>>.Success(Array.Empty<NormalizedMaskBoxDto>()));
 
         public Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>
@@ -1690,12 +1690,12 @@ public sealed class GuiRpcRouterAndControllersTests
                 WorkingDirectory: fixture.SubDir("ws_gui_rev")));
             Assert.True(applied.IsSuccess, applied.Error?.Description);
 
-            var quiz = (await repo.FindQuizContainerAsync(applied.Value.TargetId))!.Quiz;
-            var qId = quiz.Questions[0].Id;
+            var session = (await repo.FindSessionAsync(applied.Value.TargetId))!.Session;
+            var qId = session.Components[0].Quiz!.Questions[0].Id;
 
             var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
             var report = new SessionAnalysisReport(
-                "0.0", quiz.Id, "GUI Review Quiz",
+                "0.0", session.Id, "GUI Review Quiz",
                 completedAt.AddMinutes(-1).ToString("O"), completedAt.ToString("O"), 60_000,
                 new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
                 [new SlideAnalysisEntry(1, qId, "mcq", 10_000, 1, 1, [2], [1], false, false, null, null)],

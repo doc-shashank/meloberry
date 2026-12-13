@@ -11,5 +11,5 @@ public static class LayoutErrors
         "Layout.GlobalPropertyOnEntity",
         $"Layout property '{property}' is deck-global and cannot be set as a per-component or per-question layoutOverride.",
         ErrorType.Validation,
-        Hint: $"Configure '{property}' globally in layout settings for 'article', 'mcq', or 'flashcard'.");
+        Hint: $"Configure '{property}' on the 'global' layout target.");
 }

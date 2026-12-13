@@ -173,21 +173,10 @@ public sealed partial class SlidingWebAppGenerator(
             WorkspaceAssetCollector.CollectSessionAssets(session), outputDirectory,
             linkCards.Count > 0 ? linkCards : null,
             externalPreviews.Count > 0 ? externalPreviews : null,
-            isSession: true,
+            emitPreviewSidecar: slides.Any(s => s.Kind == "article"),
             includeAllThemes,
             themeOverride,
             cancellationToken);
-    }
-
-    public Task<Result<string>> GenerateForQuizAsync(
-        Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null)
-    {
-        var title = string.IsNullOrWhiteSpace(quiz.Name) ? "Meloberry Quiz" : quiz.Name;
-        var desc = string.IsNullOrWhiteSpace(quiz.Description) ? $"Standalone quiz ({quiz.Questions.Count} questions)" : quiz.Description;
-        return WriteWebAppBundleAsync(quiz.Id, title, desc, storageDirectory,
-            quiz.Questions.Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, null), slideOrigins)).ToList(), layouts, WorkspaceAssetCollector.CollectQuizAssets(quiz), outputDirectory, null, null, isSession: false, includeAllThemes, themeOverride, cancellationToken);
     }
 
     private static SlideRenderModel ApplySlideOrigin(
@@ -265,13 +254,13 @@ public sealed partial class SlidingWebAppGenerator(
         foreach (var target in LayoutBoundsCatalog.SupportedTargets)
         {
             var profile = layouts.TryGetValue(target, out var p) ? p : LayoutProfile.CreateDefault(target).Value;
-            map[target] = LayoutBoundsCatalog.StripGlobalOnlyProperties(profile.Values);
+            map[target] = new Dictionary<string, string>(profile.Values, StringComparer.OrdinalIgnoreCase);
         }
         foreach (var (target, profile) in layouts)
         {
-            if (LayoutBoundsCatalog.IsBaseProfileTarget(target) || !LayoutBoundsCatalog.IsValidTargetType(target))
+            if (LayoutBoundsCatalog.IsGlobalTarget(target) || LayoutBoundsCatalog.IsBaseProfileTarget(target) || !LayoutBoundsCatalog.IsValidTargetType(target))
                 continue;
-            map[target.ToLowerInvariant()] = LayoutBoundsCatalog.StripGlobalOnlyProperties(profile.Values);
+            map[target.ToLowerInvariant()] = new Dictionary<string, string>(profile.Values, StringComparer.OrdinalIgnoreCase);
         }
         return map;
     }
@@ -284,7 +273,7 @@ public sealed partial class SlidingWebAppGenerator(
         if (source is null) return;
         foreach (var kv in source)
         {
-            if (LayoutBoundsCatalog.IsValidPropertyForTarget(targetType, kv.Key) && !LayoutBoundsCatalog.IsGlobalOnlyProperty(kv.Key))
+            if (LayoutBoundsCatalog.IsValidPropertyForTarget(targetType, kv.Key) && !LayoutBoundsCatalog.IsGlobalProperty(kv.Key))
                 destination[LayoutBoundsCatalog.GetCanonicalPropertyName(targetType, kv.Key)] = kv.Value;
         }
     }
@@ -321,7 +310,7 @@ public sealed partial class SlidingWebAppGenerator(
 
         foreach (var (rawKey, val) in componentOverrides)
         {
-            if (LayoutBoundsCatalog.IsGlobalOnlyProperty(rawKey) ||
+            if (LayoutBoundsCatalog.IsGlobalProperty(rawKey) ||
                 string.Equals(rawKey, "defaultTextPosition", StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -389,7 +378,7 @@ public sealed partial class SlidingWebAppGenerator(
         var pruned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, val) in merged)
         {
-            if (LayoutBoundsCatalog.IsGlobalOnlyProperty(key) ||
+            if (LayoutBoundsCatalog.IsGlobalProperty(key) ||
                 string.Equals(key, "defaultTextPosition", StringComparison.OrdinalIgnoreCase))
                 continue;
             if (string.Equals(val, baseProfile.GetValue(key), StringComparison.OrdinalIgnoreCase))
@@ -404,7 +393,7 @@ public sealed partial class SlidingWebAppGenerator(
         IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyList<string> referencedAssets, string? outputDirectory,
         Dictionary<string, LinkCardRenderModel>? linkCards,
         Dictionary<string, SessionPreviewSidecarModel>? externalPreviews,
-        bool isSession,
+        bool emitPreviewSidecar,
         bool includeAllThemes,
         string? themeOverride,
         CancellationToken cancellationToken)
@@ -455,8 +444,8 @@ public sealed partial class SlidingWebAppGenerator(
         var normalizedOverride = themeOverride?.Trim().ToLowerInvariant() is "berry" or "light" or "dark" or "paper"
             ? themeOverride.Trim().ToLowerInvariant()
             : null;
-        var globalTheme = normalizedOverride ?? LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "themeMode", "berry");
-        var slideMs = LayoutBoundsCatalog.ResolveDeckGlobalValue(layouts, "slideTransitionMs", "380");
+        var globalTheme = normalizedOverride ?? LayoutBoundsCatalog.GetDeckGlobalValue(layouts, "themeMode");
+        var slideMs = LayoutBoundsCatalog.GetDeckGlobalValue(layouts, "slideTransitionMs");
         var profiles = BuildProfilesMap(layouts);
         var toolMeta = metadataProvider.GetMetadata();
         var generatorInfo = new WebGeneratorInfoModel(toolMeta.ProductName, toolMeta.ExecutableName, toolMeta.Version, toolMeta.Runtime, DateTimeOffset.UtcNow.ToString("O"), toolMeta.AppName, toolMeta.RepositoryUrl);
@@ -497,7 +486,7 @@ public sealed partial class SlidingWebAppGenerator(
 
         var previewJsonPath = Path.Combine(outDir, "preview-index.json");
         var previewJsPath = Path.Combine(outDir, "preview-index.js");
-        if (isSession)
+        if (emitPreviewSidecar)
         {
             var sidecarJson = JsonSerializer.Serialize(BuildSessionPreviewSidecar(id, title, description, slides), JsonOptions);
             await File.WriteAllTextAsync(previewJsonPath, sidecarJson, cancellationToken);
@@ -919,7 +908,7 @@ public sealed partial class SlidingWebAppGenerator(
     internal sealed record DiagramExploreRenderModel(string ImagePath, string? Title, string? TitleHtml, string? CaptionHtml, string? Alt, List<DiagramHotspotRenderModel> Hotspots);
     internal sealed record RevealStepRenderModel(int Index, string HeadingHtml, string BodyHtml);
     internal sealed record RevealBlockRenderModel(string? Title, string? TitleHtml, bool ShowFirst, List<RevealStepRenderModel> Steps);
-    internal sealed record ClassifyBucketRenderModel(int BucketId, string Name, string NameHtml);
+    internal sealed record ClassifyBucketRenderModel(int BucketId, string NameHtml);
     internal sealed record ClassifyItemRenderModel(int ItemId, int BucketId, string Html);
     internal sealed record ClassifyRenderModel(string? Title, string? TitleHtml, List<ClassifyBucketRenderModel> Buckets, List<ClassifyItemRenderModel> Items, string? ExplanationHtml);
     internal sealed record MatchPairRenderModel(int PairId, string LeftHtml, string RightHtml);

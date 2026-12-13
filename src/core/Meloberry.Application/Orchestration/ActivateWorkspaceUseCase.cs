@@ -120,20 +120,6 @@ public sealed class ActivateWorkspaceHandler(
 
         if (command.WriteAgentsMd)
         {
-            // Export full specification docs + mby_builder.py into the active workspace
-            var docFiles = WorkspaceDocsRenderer.RenderAll();
-            var exportedList = new List<string>(docFiles.Count);
-            foreach (var (relPath, content) in docFiles)
-            {
-                var targetFile = Path.Combine(fullWs, relPath.Replace('/', Path.DirectorySeparatorChar));
-                var parent = Path.GetDirectoryName(targetFile);
-                if (!string.IsNullOrWhiteSpace(parent))
-                    Directory.CreateDirectory(parent);
-                await File.WriteAllTextAsync(targetFile, content, new UTF8Encoding(false), cancellationToken);
-                exportedList.Add(relPath);
-            }
-            exportedDocPaths = exportedList;
-
             var extraSections = new List<string>
             {
                 BuildLiveCliWorkflowSection(command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
@@ -145,7 +131,7 @@ public sealed class ActivateWorkspaceHandler(
 
             var primeRes = await primeGuideHandler.HandleAsync(
                 new GetPrimeGuideQuery(
-                    Format: "agents-md",
+                    Format: "docs",
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
                     ExtraSections: extraSections,
@@ -156,6 +142,9 @@ public sealed class ActivateWorkspaceHandler(
             if (!primeRes.IsSuccess)
                 return primeRes.Error!;
 
+            exportedDocPaths = primeRes.Value.ExportedFiles?
+                .Where(p => !string.Equals(p, "AGENTS.md", StringComparison.OrdinalIgnoreCase))
+                .ToList();
             writtenAgentsPath = primeRes.Value.WrittenPath ?? agentsMdPath;
             agentsExists = true;
         }

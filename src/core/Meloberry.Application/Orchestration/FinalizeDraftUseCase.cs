@@ -86,7 +86,7 @@ public sealed class FinalizeDraftHandler(
             normalizedDraft.ToSnapshot(),
             DraftValidationHelpers.JsonOptions);
 
-        var slug = ScaffoldGenerator.Slugify(normalizedDraft.Title, "study_module");
+        var slug = RefKeyValidator.Slugify(normalizedDraft.Title, "study_module");
         string resolvedWebOut;
         if (!string.IsNullOrWhiteSpace(command.OutputDirectory))
         {

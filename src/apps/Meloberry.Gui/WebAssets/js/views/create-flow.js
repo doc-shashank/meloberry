@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../rpc.js";
 import { appState, setState, subscribe, ensureSchemaCatalog, recordRecentWorkspace, addNotification, isDraftReadyForFinalize } from "../state.js";
 import { hydrateIcons } from "../icons.js";
+import { normalizePath } from "../utils.js";
 import { renderOrganizeView, renderFinalizeView, openAgentPromptModal } from "./organize-shared.js";
 import { renderToolchainBannerHtml, bindToolchainBannerEvents } from "./toolchain-banner.js";
 import { createSlidingPager } from "../nav-transition.js";
@@ -24,8 +25,6 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
   let cleanupStage = null;
   let slideDir = null;
   const pager = createSlidingPager(containerEl);
-
-  const normDir = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
 
   const syncInputsFromState = () => {
     if (appState.lastEditPackagePath) return;
@@ -213,7 +212,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
               Build manually (skip AGENTS.md)
             </label>
             <div class="row gap-8">
-              ${appState.draft && !appState.lastEditPackagePath && dirInput && normDir(dirInput) === normDir(appState.activeWorkspaceDir) ? `
+              ${appState.draft && !appState.lastEditPackagePath && dirInput && normalizePath(dirInput) === normalizePath(appState.activeWorkspaceDir) ? `
                 <button class="btn btn-h32 btn-ghost" type="button" id="setup-continue-org" ${busy ? "disabled" : ""}>
                   Continue to Organize &rarr;
                 </button>
@@ -266,8 +265,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         const res = await rpc.call("shell.dialog.openFolder", { title: "Select Project Directory" });
         if (!active || token !== renderToken || stage !== "setup") return;
         if (res?.path) {
-          const norm = (p) => String(p || "").trim().replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
-          const changed = norm(res.path) !== norm(appState.activeWorkspaceDir);
+          const changed = normalizePath(res.path) !== normalizePath(appState.activeWorkspaceDir);
           if (changed && onSwitchWorkspaceDirectory) {
             const switched = await onSwitchWorkspaceDirectory(res.path);
             if (!active || token !== renderToken || stage !== "setup") return;
@@ -323,7 +321,7 @@ export function createCreateFlowController(containerEl, { onOpenInViewer, onStep
         recordRecentWorkspace(res.workspacePath);
         setState({
           activeWorkspaceDir: res.workspacePath,
-          watchedDirectory: res.watchedDirectory || res.workspacePath,
+          watchedDirectory: res.watchedDirectory,
           liveSyncActive: Boolean(res.liveSyncActive),
           draft: res.draft,
           activation: res,

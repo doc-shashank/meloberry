@@ -4,11 +4,12 @@ using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Drafting;
 
 /// <summary>
-/// Reverse-projects persisted domain workspaces (<see cref="StudySession"/> or standalone <see cref="Quiz"/>)
+/// Reverse-projects persisted <see cref="StudySession"/> workspaces
 /// into an editable <see cref="WorkspaceDraft"/> using canonical Markdown projection.
 /// </summary>
 public static class WorkspaceToDraftProjector
@@ -43,23 +44,6 @@ public static class WorkspaceToDraftProjector
             WorkflowMode: DraftWorkflowMode.Direct,
             WorkingDirectory: workingDirectory,
             Components: components);
-
-        return WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: workingDirectory);
-    }
-
-    public static WorkspaceDraft ProjectQuiz(Quiz quiz, string workingDirectory)
-    {
-        ArgumentNullException.ThrowIfNull(quiz);
-
-        var title = string.IsNullOrWhiteSpace(quiz.Name) ? "Study Quiz" : quiz.Name.Trim();
-        var comp = ProjectQuizComponent(quiz, "q1", title, fallbackNumber: 1);
-
-        var snapshot = new WorkspaceDraftSnapshot(
-            Title: title,
-            Description: string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description.Trim(),
-            WorkflowMode: DraftWorkflowMode.Direct,
-            WorkingDirectory: workingDirectory,
-            Components: [comp]);
 
         return WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: workingDirectory);
     }
@@ -187,5 +171,5 @@ public static class WorkspaceToDraftProjector
     }
 
     private static string? NormalizeRelativeAssetPath(string? rawPath) =>
-        ContentTopicCatalog.NormalizeRelativeAssetPath(rawPath);
+        PathConfinement.NormalizeRelativeAssetPath(rawPath);
 }

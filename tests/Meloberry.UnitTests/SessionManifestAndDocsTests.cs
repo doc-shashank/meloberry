@@ -228,7 +228,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
 
         var agentsMd = await File.ReadAllTextAsync(Path.Combine(ws, "AGENTS.md"));
         Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
-        Assert.Contains("## 6. Editing Existing `.mbypkg` Package", agentsMd);
+        Assert.DoesNotContain("## 6. Editing Existing `.mbypkg` Package", agentsMd);
     }
 
     [Fact]
@@ -273,7 +273,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         Assert.Contains("not pixel", boundsIssue.Hint, StringComparison.OrdinalIgnoreCase);
 
         // N3: Slugify truncates cleanly on word boundary up to 48 chars
-        var slug = ScaffoldGenerator.Slugify("Hemostasis and Thrombosis Coagulation Cascade Clinical Review", "study_module");
+        var slug = RefKeyValidator.Slugify("Hemostasis and Thrombosis Coagulation Cascade Clinical Review", "study_module");
         Assert.True(slug.Length <= 48, $"Slug too long: {slug}");
         Assert.Equal("hemostasis_and_thrombosis_coagulation_cascade", slug);
     }

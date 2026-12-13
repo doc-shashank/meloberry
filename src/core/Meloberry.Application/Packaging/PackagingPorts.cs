@@ -20,17 +20,12 @@ public sealed record PackageImportResult(
 public interface IPackageWorkspaceStore
 {
     Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default);
-    Task CreateQuizAsync(Quiz quiz, CancellationToken cancellationToken = default);
 }
 
 public interface IPackageExporter
 {
     Task<Result<string>> ExportSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputPath, string targetPlatform = "desktop", bool includeLayouts = false, CancellationToken cancellationToken = default);
-
-    Task<Result<string>> ExportQuizAsync(
-        Quiz quiz, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? outputPath, string targetPlatform = "desktop", bool includeLayouts = false, CancellationToken cancellationToken = default);
 
     Task<Result<PackageImportResult>> ImportPackageAsync(

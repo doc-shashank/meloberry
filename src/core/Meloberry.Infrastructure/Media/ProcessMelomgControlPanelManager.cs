@@ -123,17 +123,11 @@ public sealed class ProcessMelomgControlPanelManager(
                     var parsed = ProcessMelomgAdapter.ParseMelomgEnvelope(trimmed, string.Empty, 0);
                     if (parsed.IsSuccess)
                     {
-                        if (parsed.Value.ValueKind == JsonValueKind.Object)
+                        if (parsed.Value.ValueKind == JsonValueKind.Object &&
+                            parsed.Value.TryGetProperty("url", out var urlEl) &&
+                            urlEl.ValueKind == JsonValueKind.String)
                         {
-                            foreach (var prop in parsed.Value.EnumerateObject())
-                            {
-                                if (string.Equals(prop.Name, "url", StringComparison.OrdinalIgnoreCase) &&
-                                    prop.Value.ValueKind == JsonValueKind.String)
-                                {
-                                    url = prop.Value.GetString();
-                                    break;
-                                }
-                            }
+                            url = urlEl.GetString();
                         }
                         if (!string.IsNullOrWhiteSpace(url))
                             break;

@@ -364,8 +364,8 @@ public sealed class SpacedRepetitionTests : IDisposable
             """{"kind":"quiz","quizType":"mcq","title":"Live Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
             WorkingDirectory: _fx.SubDir("ws_live")));
         Assert.True(app.IsSuccess);
-        var liveQuiz = (await repo.FindQuizContainerAsync(app.Value.TargetId))!.Quiz;
-        var liveQ = liveQuiz.Questions[0];
+        var liveSession = (await repo.FindSessionAsync(app.Value.TargetId))!.Session;
+        var liveQ = liveSession.Components[0].Quiz!.Questions[0];
 
         var t0 = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
         var report = new SessionAnalysisReport(
@@ -374,7 +374,7 @@ public sealed class SpacedRepetitionTests : IDisposable
             [
                 new SlideAnalysisEntry(1, "Q_orphan_1", "mcq", 10_000, 1, 1, [2], [1], false, false, null, null),
                 new SlideAnalysisEntry(2, "Q_live_ref", "mcq", 10_000, 1, 1, [2], [1], false, false, null, null,
-                    SourceWorkspaceId: liveQuiz.Id, SourceQuestionId: liveQ.Id)
+                    SourceWorkspaceId: liveSession.Id, SourceQuestionId: liveQ.Id)
             ],
             ["Q_orphan_1", "Q_live_ref"]);
         Assert.True((await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(report))).IsSuccess);

@@ -122,7 +122,6 @@ public sealed class HttpLocalWebHost(
             return Task.FromResult(Result<ILocalWebServerHandle>.Failure(targetRes.Error!));
 
         var initialComponent = targetRes.Value.InitialComponent;
-        var defaultProfile = targetRes.Value.DefaultProfile;
         var toolMeta = metadataProvider.GetMetadata();
         var csrfToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         var (listener, prefix) = StartHttpListenerWithRetry();
@@ -172,7 +171,7 @@ public sealed class HttpLocalWebHost(
                         {
                             using var scope = scopeFactory.CreateScope();
                             var handler = scope.ServiceProvider.GetRequiredService<GetLayoutBoundsHandler>();
-                            var res = await handler.HandleAsync(new GetLayoutBoundsQuery(null, IncludeAllSpecs: true), linkedCts.Token);
+                            var res = await handler.HandleAsync(new GetLayoutBoundsQuery(null), linkedCts.Token);
                             if (!res.IsSuccess)
                             {
                                 await TryWriteJsonAsync(ctx.Response, 400, res.Error, linkedCts.Token);
@@ -195,7 +194,7 @@ public sealed class HttpLocalWebHost(
                                 return false;
                             }
 
-                            await HandleLayoutSaveAsync(ctx, defaultProfile, linkedCts.Token);
+                            await HandleLayoutSaveAsync(ctx, linkedCts.Token);
                             return false;
                         }
 
@@ -263,7 +262,12 @@ public sealed class HttpLocalWebHost(
                 return false;
             }
 
-            reportElement = doc.RootElement.TryGetProperty("report", out var rEl) ? rEl.GetRawText() : body;
+            if (!doc.RootElement.TryGetProperty("report", out var rEl) || rEl.ValueKind != JsonValueKind.Object)
+            {
+                await TryWriteJsonAsync(ctx.Response, 400, new { saved = false, error = "Request body must contain a 'report' JSON object." }, cancellationToken);
+                return false;
+            }
+            reportElement = rEl.GetRawText();
             if (doc.RootElement.TryGetProperty("markdown", out var mEl))
             {
                 if (mEl.ValueKind == JsonValueKind.String)
@@ -301,7 +305,7 @@ public sealed class HttpLocalWebHost(
         return exitAfterFirstAnalysis;
     }
 
-    private async Task HandleLayoutSaveAsync(HttpListenerContext ctx, string defaultProfile, CancellationToken cancellationToken)
+    private async Task HandleLayoutSaveAsync(HttpListenerContext ctx, CancellationToken cancellationToken)
     {
         var (tooLarge, body) = await ReadRequestBodyBoundedAsync(ctx.Request, MaxLayoutRequestBodyBytes, cancellationToken);
         if (tooLarge)
@@ -327,60 +331,29 @@ public sealed class HttpLocalWebHost(
             {
                 errors.Add("Request body must be a JSON object.");
             }
-            else if (root.TryGetProperty("profiles", out var profilesEl))
+            else if (!root.TryGetProperty("profiles", out var profilesEl) || profilesEl.ValueKind != JsonValueKind.Object)
             {
-                if (profilesEl.ValueKind != JsonValueKind.Object)
-                {
-                    errors.Add("Field 'profiles' must be a JSON object.");
-                }
-                else
-                {
-                    foreach (var profileProp in profilesEl.EnumerateObject())
-                    {
-                        if (profileProp.Value.ValueKind != JsonValueKind.Object)
-                        {
-                            errors.Add($"Profile '{profileProp.Name}' must be a JSON object.");
-                            continue;
-                        }
-
-                        var propMap = ExtractScalarPropertyMap(profileProp.Name, profileProp.Value, errors);
-                        if (propMap.Count == 0 && errors.Count == 0)
-                            errors.Add($"Profile '{profileProp.Name}' must contain at least one property update.");
-                        else
-                            parsedProfiles[profileProp.Name] = propMap;
-                    }
-
-                    if (parsedProfiles.Count == 0 && errors.Count == 0)
-                        errors.Add("Field 'profiles' must contain at least one profile update.");
-                }
-            }
-            else if (root.TryGetProperty("targetType", out var targetEl) || root.TryGetProperty("values", out _))
-            {
-                if (targetEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(targetEl.GetString()))
-                {
-                    errors.Add("Field 'targetType' must be a non-empty string.");
-                }
-                else if (!root.TryGetProperty("values", out var valuesEl) || valuesEl.ValueKind != JsonValueKind.Object)
-                {
-                    errors.Add("Field 'values' must be a JSON object.");
-                }
-                else
-                {
-                    var targetName = targetEl.GetString()!;
-                    var propMap = ExtractScalarPropertyMap(targetName, valuesEl, errors);
-                    if (propMap.Count == 0 && errors.Count == 0)
-                        errors.Add("Field 'values' must contain at least one property update.");
-                    else
-                        parsedProfiles[targetName] = propMap;
-                }
+                errors.Add("Request body must contain a 'profiles' JSON object.");
             }
             else
             {
-                var propMap = ExtractScalarPropertyMap(defaultProfile, root, errors);
-                if (propMap.Count == 0 && errors.Count == 0)
-                    errors.Add("Request object must contain at least one property update.");
-                else
-                    parsedProfiles[defaultProfile] = propMap;
+                foreach (var profileProp in profilesEl.EnumerateObject())
+                {
+                    if (profileProp.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        errors.Add($"Profile '{profileProp.Name}' must be a JSON object.");
+                        continue;
+                    }
+
+                    var propMap = ExtractScalarPropertyMap(profileProp.Name, profileProp.Value, errors);
+                    if (propMap.Count == 0 && errors.Count == 0)
+                        errors.Add($"Profile '{profileProp.Name}' must contain at least one property update.");
+                    else
+                        parsedProfiles[profileProp.Name] = propMap;
+                }
+
+                if (parsedProfiles.Count == 0 && errors.Count == 0)
+                    errors.Add("Field 'profiles' must contain at least one profile update.");
             }
         }
         catch (JsonException ex)
@@ -422,16 +395,23 @@ public sealed class HttpLocalWebHost(
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var prop in objEl.EnumerateObject())
         {
+            var spec = LayoutBoundsCatalog.FindSpec(targetLabel, prop.Name);
             if (prop.Value.ValueKind == JsonValueKind.String)
+            {
                 map[prop.Name] = prop.Value.GetString() ?? string.Empty;
-            else if (prop.Value.ValueKind == JsonValueKind.Number)
+            }
+            else if (spec?.ValueType == LayoutPropertyType.Integer && prop.Value.ValueKind == JsonValueKind.Number)
+            {
                 map[prop.Name] = prop.Value.GetRawText();
-            else if (prop.Value.ValueKind == JsonValueKind.True)
-                map[prop.Name] = "true";
-            else if (prop.Value.ValueKind == JsonValueKind.False)
-                map[prop.Name] = "false";
+            }
+            else if (spec?.ValueType == LayoutPropertyType.Boolean && prop.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                map[prop.Name] = prop.Value.ValueKind == JsonValueKind.True ? "true" : "false";
+            }
             else
-                errors.Add($"{targetLabel}.{prop.Name}: Value must be a string, number, or boolean.");
+            {
+                errors.Add($"{targetLabel}.{prop.Name}: Value has incompatible JSON type '{prop.Value.ValueKind}'.");
+            }
         }
         return map;
     }

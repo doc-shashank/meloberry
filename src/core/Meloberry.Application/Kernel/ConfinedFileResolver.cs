@@ -8,7 +8,6 @@ public static class ConfinedFileResolver
         string rawPath,
         string componentBaseDir,
         string? specRootDir,
-        string? cwdDir,
         out string resolvedPath)
     {
         resolvedPath = string.Empty;
@@ -27,8 +26,6 @@ public static class ConfinedFileResolver
         {
             if (!string.IsNullOrWhiteSpace(specRootDir) && PathConfinement.TryResolveInside(specRootDir, rawPath, out var rootFallback) && File.Exists(rootFallback))
                 resolvedPath = rootFallback;
-            else if (!string.IsNullOrWhiteSpace(cwdDir) && PathConfinement.TryResolveInside(cwdDir, rawPath, out var cwdFallback) && File.Exists(cwdFallback))
-                resolvedPath = cwdFallback;
         }
 
         return true;

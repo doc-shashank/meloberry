@@ -51,7 +51,6 @@ public sealed class BuildWebAppHandler(
 
     internal async Task<Result<BuildWebAppResponse>> BuildResolvedWorkspaceAsync(
         StudySession? session,
-        Quiz? quiz,
         string storageDirectory,
         BuildWebAppCommand command,
         bool includeLintReport = false,
@@ -59,7 +58,6 @@ public sealed class BuildWebAppHandler(
     {
         var compileRes = await compileHandler.CompileResolvedWorkspaceAsync(
             session,
-            quiz,
             storageDirectory,
             ToCompileCommand(command),
             includeLintReport,

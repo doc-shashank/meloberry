@@ -72,7 +72,7 @@ public sealed class DraftContentValidator(
 
                 if (!string.IsNullOrWhiteSpace(content.ImagePath))
                 {
-                    var normalizedImg = ContentTopicCatalog.NormalizeRelativeAssetPath(content.ImagePath) ?? string.Empty;
+                    var normalizedImg = PathConfinement.NormalizeRelativeAssetPath(content.ImagePath) ?? string.Empty;
                     bool isAllowedPlaceholder = draft.AllowPlaceholdersOnFinalize && MarkdownSmartWrapper.IsPlaceholderAssetPath(normalizedImg);
 
                     if (!isAllowedPlaceholder)
