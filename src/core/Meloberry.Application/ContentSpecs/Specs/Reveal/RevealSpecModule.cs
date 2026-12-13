@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -18,31 +17,28 @@ public sealed class RevealSpecModule : IContentSpecModule
             new("showFirst", "Show first", "reveal-showFirst")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::reveal` ... `:::` and separate progressive cards with `> Step Title` lines.";
-    public string MarkdownStarter => ":::reveal\n> Step 1: Trigger\nInitial physiological stimulus.\n\n> Step 2: Response\nDownstream compensatory mechanism.\n:::";
+    public string AuthoringHint => "Provide ordered steps [{heading, body}] with optional title and showFirst.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "reveal",
             CompactSignature: """
-                // Article block: reveal (progressive step-through / Socratic active-recall cards inside an article)
-                { kind:"reveal", ref?:string, title?:string, showFirst?:bool, steps:[{heading:string,body:string}] }
-                // Markdown: :::reveal{title?="..." showFirst?=false}\n> Step 1 Title\nStep 1 body\n> Step 2 Title\nStep 2 body\n:::
+                // Article spec: reveal (progressive step-through cards inside an article)
+                { id?:string, topic:"reveal", data:{ title?:string, showFirst?:bool, steps:[{heading:string,body:string}] } }
                 """,
-            Command: "Inside article.blocks[] or :::reveal{...} in Markdown",
+            Command: "Inside article.specs[]",
             Summary: "Sequential progressive disclosure cards inside articles for active-recall pacing.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.KindField("reveal"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("reveal"),
                 new("title", "string", false, "Optional header title."),
                 new("showFirst", "boolean", false, "Reveal the first step immediately on load (default false)."),
                 new("steps", "array<revealStep>", true, "Non-empty ordered list of {heading, body} steps.")
             ],
             Example: new
             {
-                kind = "reveal",
                 title = "Derive Ohm's Law",
                 showFirst = false,
                 steps = new[]
@@ -74,25 +70,5 @@ public sealed class RevealSpecModule : IContentSpecModule
                 context.AddError("Lint.EmptyRevealStep", block.Id, $"Reveal step #{i + 1} must have both a non-empty heading and body.");
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectBlockMarkdown(ArticleBlock block)
-    {
-        var attrs = new List<string>();
-        if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
-        PayloadCodec.TryDeserialize<RevealBlockPayload>(block.PayloadJson, out var rev);
-        var title = rev?.Title ?? block.Title;
-        if (!string.IsNullOrWhiteSpace(title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(title)}\"");
-        if (rev?.ShowFirst == true) attrs.Add("showFirst=true");
-
-        var sb = new StringBuilder();
-        sb.AppendLine(attrs.Count == 0 ? ":::reveal" : $":::reveal{{{string.Join(' ', attrs)}}}");
-        foreach (var st in rev?.Steps ?? [])
-        {
-            sb.AppendLine($"> {st.Heading}");
-            sb.AppendLine(st.Body);
-        }
-        sb.Append(":::");
-        return sb.ToString();
     }
 }

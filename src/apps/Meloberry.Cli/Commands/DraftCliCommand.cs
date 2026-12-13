@@ -22,7 +22,7 @@ public sealed class DraftCliCommand : CliCommand
     {
         "workspace", "title", "desc", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
-        "raw", "file", "image", "caption", "alt", "source", "out", "out-parent", "timeout", "signal-dir",
+        "data", "body-file", "source", "out", "out-parent", "timeout", "signal-dir",
         "export-target", "package-out", "target-platform", "theme"
     };
 
@@ -34,7 +34,7 @@ public sealed class DraftCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <src|wsId|session.yaml> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
+            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
             OptionsHelp:
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
@@ -47,10 +47,8 @@ public sealed class DraftCliCommand : CliCommand
                 "--subtype <str>               Spec subtype on 'spec add'/'update' (pass \"\" to clear).",
                 "--modes <csv>                 Comma-separated modes on 'spec add'/'update' (pass \"\" to clear).",
                 "--notes <str>                 Topic notes on 'spec add'/'update' (pass \"\" to clear).",
-                "--raw <text|->                Inline raw Markdown text (or '-' to read stdin) on 'spec add'/'set-content'.",
-                "--file <relPath>              Workspace-confined Markdown file (.md/.markdown) on 'spec add'/'set-content'.",
-                "--image <relPath>             Workspace-confined image file (can be combined with --raw, --caption, --alt).",
-                "--caption / --alt <text>      Optional caption and alt text for image content.",
+                "--data <json|->               Structured spec JSON object (or '-' to read stdin) on 'spec add'/'set-content'.",
+                "--body-file <relPath>         Workspace-confined plain Markdown file (.md/.markdown) for text/callout/table/link/diff.",
                 "--clear                       Clear content back to None on 'draft spec set-content'.",
                 "--placeholders                Allow placeholders during 'draft finalize'.",
                 "-o, --out <webDir>            Explicit WebApp output directory on 'draft finalize'.",
@@ -63,7 +61,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
                 "--no-signal                   Suppress automatic .meloberry/events.jsonl signal emission.",
-                "--dry-run                     Validate 'draft sync' (session.yaml / source) in memory without saving or emitting signals.",
+                "--dry-run                     Validate 'draft sync' (session.json) in memory without saving or emitting signals.",
                 "--signal-dir <dir>            Override directory for .meloberry/events.jsonl.",
                 "--source <label>              Optional producer source tag for draft_updated signals."
             ],
@@ -73,8 +71,9 @@ public sealed class DraftCliCommand : CliCommand
                 "mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --json",
                 "mby draft comp add quiz --title \"Review Quiz\" --json",
                 "mby draft comp move q1 0 --json",
-                "mby draft spec add a1 callout --subtype clinical --raw \"**Pearl:** ...\" --json",
-                "mby draft spec set-content a1 image_1 --image assets/fig.png --caption \"Fig 1\" --json",
+                "mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json",
+                "mby draft spec set-content a1 text_1 --body-file content/01_intro.md --json",
+                "mby draft sync ./session.json --dry-run --workspace ./my_ws --json",
                 "mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"
             ]))
     {
@@ -143,7 +142,7 @@ public sealed class DraftCliCommand : CliCommand
                 case "sync":
                 {
                     if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <src|wsId|session.yaml> [--dry-run] [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <session.json|wsId> [--dry-run] [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
 
                     return await CliCommandHelpers.FinishAsync(
                         context,
@@ -384,7 +383,7 @@ public sealed class DraftCliCommand : CliCommand
                 case "add":
                 {
                     if (context.PositionalArgs.Count < 4)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec add <compId> <topic> [--qty n] [--subtype s] [--modes csv] [--notes s] [--raw text|-] [--file path] [--image path]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec add <compId> <topic> [--qty n] [--subtype s] [--modes csv] [--notes s] [--data json|-] [--body-file path]", context.GlobalOptions.Json);
 
                     var compId = context.PositionalArgs[2];
                     var topic = context.PositionalArgs[3];
@@ -394,7 +393,7 @@ public sealed class DraftCliCommand : CliCommand
                     if (rawQty is not null && (!int.TryParse(rawQty, out qty) || qty is < 1 or > 50))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --qty '{rawQty}'. Expected integer 1..50.", context.GlobalOptions.Json);
 
-                    var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context);
+                    var (contentMode, dataEl, bodyFile, contentErr) = await ResolveContentOptionsAsync(context);
                     if (contentErr is not null) return contentErr.Value;
 
                     var hasModes = context.NamedOptions.ContainsKey("modes");
@@ -416,11 +415,8 @@ public sealed class DraftCliCommand : CliCommand
                                 Modes: modes,
                                 HasModes: hasModes,
                                 ContentMode: contentMode,
-                                RawText: rawText,
-                                MarkdownFilePath: mdFile,
-                                ImagePath: imgPath,
-                                Caption: context.GetOptionValue("caption"),
-                                AltText: context.GetOptionValue("alt"),
+                                Data: dataEl,
+                                BodyFile: bodyFile,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source,
@@ -527,12 +523,12 @@ public sealed class DraftCliCommand : CliCommand
                 {
                     if (context.PositionalArgs.Count is < 4 or > 5 ||
                         (context.PositionalArgs.Count == 5 && !string.Equals(context.PositionalArgs[4], "-", StringComparison.Ordinal)))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec set-content <compId> <specId> [--clear | --raw text|- | --file path | --image path [--raw text|-] [--caption c] [--alt a]]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec set-content <compId> <specId> [--clear | --data json|- | --body-file path]", context.GlobalOptions.Json);
 
-                    var (contentMode, rawText, mdFile, imgPath, contentErr) = await ResolveContentOptionsAsync(context);
+                    var (contentMode, dataEl, bodyFile, contentErr) = await ResolveContentOptionsAsync(context);
                     if (contentErr is not null) return contentErr.Value;
                     if (!contentMode.HasValue)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify --clear, --raw <text|->, --file <path>, or --image <path>.", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify --clear, --data <json|->, or --body-file <path>.", context.GlobalOptions.Json);
 
                     return await FinishMutateAsync(
                         context,
@@ -543,11 +539,8 @@ public sealed class DraftCliCommand : CliCommand
                                 ComponentId: context.PositionalArgs[2],
                                 SpecId: context.PositionalArgs[3],
                                 ContentMode: contentMode.Value,
-                                RawText: rawText,
-                                MarkdownFilePath: mdFile,
-                                ImagePath: imgPath,
-                                Caption: context.GetOptionValue("caption"),
-                                AltText: context.GetOptionValue("alt"),
+                                Data: dataEl,
+                                BodyFile: bodyFile,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source,
@@ -560,61 +553,59 @@ public sealed class DraftCliCommand : CliCommand
             }
         }
 
-        private static async Task<(BlueprintContentMode? Mode, string? RawText, string? MdFile, string? ImagePath, int? ErrorExit)> ResolveContentOptionsAsync(
+        private static async Task<(BlueprintContentMode? Mode, JsonElement? Data, string? BodyFile, int? ErrorExit)> ResolveContentOptionsAsync(
             CliInvocationContext context)
         {
             bool hasClear = context.HasFlag("clear");
-            bool hasRaw = context.NamedOptions.ContainsKey("raw");
-            bool hasFile = context.NamedOptions.ContainsKey("file");
-            bool hasImage = context.NamedOptions.ContainsKey("image");
+            bool hasData = context.NamedOptions.ContainsKey("data");
+            bool hasBodyFile = context.NamedOptions.ContainsKey("body-file");
             bool hasPositionalDash = context.PositionalArgs.Count == 5 && string.Equals(context.PositionalArgs[4], "-", StringComparison.Ordinal);
 
             if (hasClear)
             {
-                if (hasRaw || hasFile || hasImage || hasPositionalDash)
+                if (hasData || hasBodyFile || hasPositionalDash)
                 {
-                    int err = CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--clear' cannot be combined with '--raw', '--file', or '--image'.", context.GlobalOptions.Json);
-                    return (null, null, null, null, err);
+                    int err = CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--clear' cannot be combined with '--data' or '--body-file'.", context.GlobalOptions.Json);
+                    return (null, null, null, err);
                 }
-                return (BlueprintContentMode.None, null, null, null, null);
+                return (BlueprintContentMode.None, null, null, null);
             }
 
-            if (hasFile && (hasImage || hasRaw || hasPositionalDash))
+            JsonElement? parsedData = null;
+            if (hasData || hasPositionalDash)
             {
-                int err = CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--file' cannot be combined with '--image' or '--raw'.", context.GlobalOptions.Json);
-                return (null, null, null, null, err);
-            }
-
-            string? rawText = null;
-            if (hasRaw)
-            {
-                var rawOpt = context.GetOptionValue("raw") ?? string.Empty;
-                rawText = string.Equals(rawOpt, "-", StringComparison.Ordinal)
+                var rawOpt = hasData ? (context.GetOptionValue("data") ?? string.Empty) : "-";
+                var rawJson = string.Equals(rawOpt, "-", StringComparison.Ordinal)
                     ? (await context.Console.In.ReadToEndAsync(context.CancellationToken)).TrimStart('\uFEFF')
                     : rawOpt;
-            }
-            else if (hasPositionalDash)
-            {
-                rawText = (await context.Console.In.ReadToEndAsync(context.CancellationToken)).TrimStart('\uFEFF');
-            }
-
-            if (hasImage)
-            {
-                // ImageFile mode preserves optional --raw text alongside --image, --caption, --alt
-                return (BlueprintContentMode.ImageFile, rawText, null, context.GetOptionValue("image"), null);
-            }
-
-            if (hasFile)
-            {
-                return (BlueprintContentMode.MarkdownFile, null, context.GetOptionValue("file"), null, null);
-            }
-
-            if (hasRaw || hasPositionalDash)
-            {
-                return (BlueprintContentMode.RawText, rawText ?? string.Empty, null, null, null);
+                try
+                {
+                    using var doc = JsonDocument.Parse(rawJson);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        int err = CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--data' must be a JSON object.", context.GlobalOptions.Json);
+                        return (null, null, null, err);
+                    }
+                    parsedData = doc.RootElement.Clone();
+                }
+                catch (JsonException ex)
+                {
+                    int err = CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid JSON for '--data': {ex.Message}", context.GlobalOptions.Json);
+                    return (null, null, null, err);
+                }
             }
 
-            return (null, null, null, null, null);
+            if (hasBodyFile)
+            {
+                return (BlueprintContentMode.BodyFile, parsedData, context.GetOptionValue("body-file"), null);
+            }
+
+            if (parsedData is not null)
+            {
+                return (BlueprintContentMode.Data, parsedData, null, null);
+            }
+
+            return (null, null, null, null);
         }
 
         private static IReadOnlyList<string> ParseModes(IReadOnlyList<string> values)

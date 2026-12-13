@@ -35,62 +35,40 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var srcDir = _fx.SubDir("lint_src");
         await TestAssets.WritePngAsync(Path.Combine(srcDir, "img.png"));
 
-        // 1. Export/build blocked by Lint.Failed, succeed once fixed
+        // 1. Export/build blocked by Lint.Failed (e.g. broken native link), succeed once fixed
         var mcqApply = (await apply.HandleAsync(new ApplySpecCommand(null,
-            """{"kind":"quiz","quizType":"mcq","questions":[{"type":"mcq","text":"temp","options":[{"text":"3"},{"text":"4"}]}]}""", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Broken Link","components":[{"id":"art_bad","kind":"article","title":"Art","specs":[{"id":"s_txt","topic":"text","data":{"text":"See [missing](mby://card/nope)."}}]}]}""", _fx.WorkDir))).Value;
         Assert.Equal("Lint.Failed", (await export.HandleAsync(new ExportPackageCommand(mcqApply.TargetId))).Error!.Code);
         Assert.Equal("Lint.Failed", (await build.HandleAsync(new BuildWebAppCommand(mcqApply.TargetId))).Error!.Code);
         var fixedMcqApply = (await apply.HandleAsync(new ApplySpecCommand(null,
-            """{"kind":"quiz","quizType":"mcq","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"3","isCorrect":false},{"text":"4","isCorrect":true}]}]}""", _fx.WorkDir))).Value;
+            """{"schemaVersion":"0.0","title":"Good Quiz","components":[{"id":"q_good","kind":"quiz","title":"Quiz","specs":[{"id":"s_mcq","topic":"mcq","data":{"text":"2+2?","options":[{"text":"3","isCorrect":false},{"text":"4","isCorrect":true}]}}]}]}""", _fx.WorkDir))).Value;
         var fixedLint = (await lint.HandleAsync(new LintCommand(fixedMcqApply.TargetId))).Value;
         Assert.True(fixedLint.IsClean && fixedLint.WarningCount == 1);
 
-        // 2. Comprehensive invalid session exercising every lint code across Phase 1-3 + native links
+        // 2. Session with lint-level errors (unresolved links, duplicate classify/match items, excessive distractors, insufficient case sub-questions)
         var badSpecPath = await WriteTempJsonAsync(srcDir, "broken_all.json", """
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "Broken All",
           "components": [
             {
+              "id": "bad_art",
               "kind": "article",
               "title": "Bad Article",
-              "blocks": [
-                { "kind": "text", "text": "Bad [c](mby://card/missing), [a](mby://article/nope), [s](mby://session/Session_Future_001)." },
-                { "kind": "table", "headers": ["  ", ""], "alignments": ["diagonal"], "hideableCols": [1, 1, 5], "rows": [["a", "b"]] },
-                { "kind": "diagram-explore", "imagePath": "img.png", "hotspots": [{ "label": "Out", "note": "", "rect": [0.85, 0.2, 0.3, 0.1] }] },
-                { "kind": "reveal", "steps": [] }
+              "specs": [
+                { "id": "s_links", "topic": "text", "data": { "text": "Bad [c](mby://card/missing), [a](mby://article/nope), [s](mby://session/Session_Future_001)." } },
+                { "id": "s_img", "topic": "image", "data": { "imagePath": "img.png", "alt": "Diag" } }
               ]
             },
             {
+              "id": "bad_quiz",
               "kind": "quiz",
-              "quizType": "mixed",
               "title": "Bad Quiz",
-              "questions": [
-                { "type": "fill-blank", "text": "No blanks." },
-                { "type": "fill-blank", "text": "Unbalanced {{blank" },
-                { "type": "fill-blank", "text": "Empty {{ | }} blank." },
-                { "type": "assertion-reason", "assertion": "A", "reason": "", "answer": "both-explain" },
-                { "type": "assertion-reason", "assertion": "A", "reason": "R", "answer": "maybe" },
-                { "type": "assertion-reason", "assertion": "A", "reason": "R", "answer": "both-false", "scheme": "4opt" },
-                { "type": "spot-error", "text": "Only [~~one~~ -> two]." },
-                { "type": "spot-error", "text": "Two [clean] [spans]." },
-                { "type": "spot-error", "noError": true, "allowNoError": false, "text": "In [valid] and [~~bad~~ -> good]." },
-                { "type": "spot-error", "text": "Empty [valid] and [~~bad~~ -> ]." },
-                { "type": "diff", "mode": "bogus", "headers": ["A", "B"], "rows": [["1", "2"]] },
-                { "type": "diff", "mode": "fill", "headers": ["A", "B"], "rows": [["1", "2"]] },
-                { "type": "diff", "mode": "spot-wrong", "allowNoError": false, "headers": ["A", "B"], "rows": [["1", "2"]] },
-                { "type": "diff", "mode": "rearrange", "headers": ["Feature", "OnlyOne"], "rows": [["X", "Y"]] },
-                { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "Only one" }, { "isDistractor": true, "text": "Decoy" }] },
-                { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "Same" }, { "orderGroup": 2, "text": "same" }] },
-                { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "Valid" }, { "orderGroup": 2, "text": "   " }] },
-                { "type": "mechanism", "steps": [{ "orderGroup": 1, "text": "O1" }, { "orderGroup": 2, "text": "O2" }, { "isDistractor": true, "text": "D1" }, { "isDistractor": true, "text": "D2" }, { "isDistractor": true, "text": "D3" }] },
-                { "type": "relabel", "imagePath": "img.png", "mode": "bad", "style": "neon", "boxes": [{ "label": "Out", "rect": [0.8, 0.2, 0.5, 0.1] }, { "label": "   ", "rect": [0.1, 0.1, 0.2, 0.1] }] },
-                { "type": "relabel", "imagePath": "img.png", "mode": "bank", "style": "solid", "boxes": [] },
-                { "type": "classify", "buckets": ["OnlyOne"], "items": [{ "bucket": "OnlyOne", "text": "Solo" }] },
-                { "type": "classify", "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "Dup" }, { "bucket": "B2", "text": "Dup" }] },
-                { "type": "match", "pairs": [{ "left": "Only1", "right": "R1" }], "distractors": ["D1", "D2"] },
-                { "type": "numeric", "prompt": "", "answer": 10, "tolerance": -1 },
-                { "type": "case", "stem": "Short", "questions": [{ "type": "numeric", "prompt": "", "answer": 5, "tolerance": 1 }] }
+              "specs": [
+                { "id": "s_mech_dup", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "Same" }, { "orderGroup": 2, "text": "same" }] } },
+                { "id": "s_mech_dist", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "O1" }, { "orderGroup": 2, "text": "O2" }, { "isDistractor": true, "text": "D1" }, { "isDistractor": true, "text": "D2" }, { "isDistractor": true, "text": "D3" }] } },
+                { "id": "s_cls_dup", "topic": "classify", "data": { "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "Dup" }, { "bucket": "B2", "text": "Dup" }] } },
+                { "id": "s_case_short", "topic": "case", "data": { "stem": "Short", "questions": [{ "topic": "numeric", "data": { "prompt": "Q?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }] } }
               ]
             }
           ]
@@ -104,22 +82,12 @@ public sealed class AddressPatchAndLintTests : IDisposable
         foreach (var code in new[]
         {
             "Lint.MissingLinkCard", "Lint.UnresolvedArticleLink", "Lint.UnresolvedSessionLink",
-            "Lint.InvalidTablePayload", "Lint.InvalidTableHideableCol",
-            "Lint.InvalidDiagramHotspotBounds", "Lint.EmptyDiagramHotspotNote", "Lint.EmptyRevealSteps",
-            "Lint.NoFillBlanks", "Lint.UnbalancedBlankDelimiters", "Lint.EmptyBlankAnswer",
-            "Lint.EmptyAssertionOrReason", "Lint.InvalidAssertionReasonAnswer", "Lint.InvalidAssertionReasonScheme",
-            "Lint.InsufficientSpotErrorSpans", "Lint.SpotErrorMissingFault", "Lint.SpotErrorConflictingNoError", "Lint.SpotErrorEmptyCorrection",
-            "Lint.InvalidDiffMode", "Lint.DiffMissingBlanks", "Lint.DiffMissingFaults", "Lint.InvalidDiffTable",
-            "Lint.InsufficientMechanismSteps", "Lint.DuplicateMechanismStep", "Lint.EmptyMechanismStep", "Lint.ExcessiveMechanismDistractors",
-            "Lint.InvalidRelabelMode", "Lint.InvalidRelabelStyle", "Lint.InvalidRelabelBoxBounds", "Lint.EmptyRelabelLabel", "Lint.EmptyRelabelBoxes",
-            "Lint.InsufficientClassifyBuckets", "Lint.DuplicateClassifyItem",
-            "Lint.InsufficientMatchPairs", "Lint.ExcessiveMatchDistractors",
-            "Lint.InvalidNumericTolerance", "Lint.InsufficientCaseQuestions"
+            "Lint.DuplicateMechanismStep", "Lint.ExcessiveMechanismDistractors",
+            "Lint.DuplicateClassifyItem", "Lint.InsufficientCaseQuestions"
         })
         {
             Assert.Contains(report.Issues, i => i.Code == code);
         }
-        Assert.Contains(report.Issues, i => i.TargetId.Contains(":sub-0"));
 
         // 3. Broken image file on disk + null Quiz component + corrupt in-DB FillBlank payload
         foreach (var file in Directory.GetFiles(Path.Combine(badApplied.StorageDirectory, "assets")))
@@ -147,28 +115,29 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var denseBuckets = string.Join(",", Enumerable.Range(1, PayloadRules.MaxClassifyBuckets + 1).Select(idx => $"\"B{idx}\""));
         var denseItems = string.Join(",", Enumerable.Range(1, PayloadRules.MaxClassifyItems + 1).Select(idx => $"{{\"bucket\":\"B{(idx % (PayloadRules.MaxClassifyBuckets + 1)) + 1}\",\"text\":\"Item {idx}\"}}"));
         var densePairs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxMatchPairs + 1).Select(idx => $"{{\"left\":\"L{idx}\",\"right\":\"R{idx}\"}}"));
-        var denseSubQs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"type\":\"numeric\",\"prompt\":\"Q{idx}\",\"answer\":{idx}}}"));
+        var denseSubQs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"topic\":\"numeric\",\"data\":{{\"prompt\":\"Q{idx}\",\"answer\":{idx},\"tolerance\":0,\"toleranceMode\":\"absolute\"}}}}"));
         var denseSpecPath = await WriteTempJsonAsync(srcDir, "dense_warnings.json", $$"""
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "Dense Warnings",
           "components": [
             {
+              "id": "dense_art",
               "kind": "article",
               "title": "Dense Article",
-              "blocks": [
-                { "kind": "diagram-explore", "imagePath": "img.png", "hotspots": [{{denseHotspots}}] },
-                { "kind": "reveal", "steps": [{{denseSteps}}] }
+              "specs": [
+                { "id": "s_diag", "topic": "diagram-explore", "data": { "imagePath": "img.png", "hotspots": [{{denseHotspots}}] } },
+                { "id": "s_rev", "topic": "reveal", "data": { "steps": [{{denseSteps}}] } }
               ]
             },
             {
+              "id": "dense_quiz",
               "kind": "quiz",
-              "quizType": "mixed",
               "title": "Dense Quiz",
-              "questions": [
-                { "type": "classify", "buckets": [{{denseBuckets}}], "items": [{{denseItems}}] },
-                { "type": "match", "pairs": [{{densePairs}}] },
-                { "type": "case", "stem": "Dense stem.", "questions": [{{denseSubQs}}] }
+              "specs": [
+                { "id": "s_cls", "topic": "classify", "data": { "buckets": [{{denseBuckets}}], "items": [{{denseItems}}] } },
+                { "id": "s_mat", "topic": "match", "data": { "pairs": [{{densePairs}}] } },
+                { "id": "s_case", "topic": "case", "data": { "stem": "Dense stem.", "questions": [{{denseSubQs}}] } }
               ]
             }
           ]
@@ -205,7 +174,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
             var apply = scope1.ServiceProvider.GetRequiredService<ApplySpecHandler>();
             var applied = await apply.HandleAsync(new ApplySpecCommand(
                 null,
-                """{"kind":"session","title":"External","components":[{"kind":"article","ref":"intro","title":"Intro","blocks":[{"kind":"text","ref":"b1","text":"Hello external"}]}]}""",
+                """{"schemaVersion":"0.0","title":"External","components":[{"id":"intro","kind":"article","title":"Intro","specs":[{"id":"b_intro","topic":"text","data":{"text":"Hello external"}}]}]}""",
                 WorkingDirectory: externalWorkspaces));
             Assert.True(applied.IsSuccess);
             storageDir = applied.Value.StorageDirectory;
@@ -227,7 +196,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         Assert.Equal("articleBlock", subRes.Value.EntityKind);
         Assert.Equal("Hello external", subRes.Value.ArticleBlock?.TextContent);
 
-        var refRes = await resolver.ResolveAsync($"{storageDir}#b1");
+        var refRes = await resolver.ResolveAsync($"{storageDir}#b_intro");
         Assert.True(refRes.IsSuccess, refRes.Error?.Description);
         Assert.Equal("articleBlock", refRes.Value.EntityKind);
 
@@ -255,28 +224,34 @@ public sealed class AddressPatchAndLintTests : IDisposable
 
         // Fix #6: Duplicate hover link card IDs across two articles in one session
         var dupDir = _fx.SubDir("dup_link_cards");
-        await File.WriteAllTextAsync(Path.Combine(dupDir, "_session.md"), "---\nkind: session\ntitle: Dup Links\norder:\n  - 01-a.md\n  - 02-b.md\n---\n");
-        await File.WriteAllTextAsync(Path.Combine(dupDir, "01-a.md"), """
-            ---
-            title: Article A
-            ---
-            See [note](mby://card/dup-note).
-
-            :::link{id="dup-note" title="First"}
-            First body.
-            :::
+        var dupIrPath = Path.Combine(dupDir, "session.json");
+        await File.WriteAllTextAsync(dupIrPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Dup Links",
+              "components": [
+                {
+                  "id": "art_a",
+                  "kind": "article",
+                  "title": "Article A",
+                  "specs": [
+                    { "id": "t_a", "topic": "text", "data": { "text": "See [note](mby://card/dup-note)." } },
+                    { "id": "l_a", "topic": "link", "data": { "id": "dup-note", "title": "First", "text": "First body." } }
+                  ]
+                },
+                {
+                  "id": "art_b",
+                  "kind": "article",
+                  "title": "Article B",
+                  "specs": [
+                    { "id": "t_b", "topic": "text", "data": { "text": "See [note](mby://card/dup-note)." } },
+                    { "id": "l_b", "topic": "link", "data": { "id": "dup-note", "title": "Second", "text": "Second body." } }
+                  ]
+                }
+              ]
+            }
             """);
-        await File.WriteAllTextAsync(Path.Combine(dupDir, "02-b.md"), """
-            ---
-            title: Article B
-            ---
-            See [note](mby://card/dup-note).
-
-            :::link{id="dup-note" title="Second"}
-            Second body.
-            :::
-            """);
-        var dupApply = await apply.HandleAsync(new ApplySpecCommand(dupDir, WorkingDirectory: _fx.WorkDir));
+        var dupApply = await apply.HandleAsync(new ApplySpecCommand(dupIrPath, WorkingDirectory: _fx.WorkDir));
         Assert.True(dupApply.IsSuccess, dupApply.Error?.Description);
         var dupLint = await lint.HandleAsync(new LintCommand(dupApply.Value.TargetId));
         Assert.True(dupLint.IsSuccess);
@@ -285,19 +260,28 @@ public sealed class AddressPatchAndLintTests : IDisposable
         // Non-canonical object classify buckets / bucketId rejected on apply
         var objectBucketApplyJson = """
         {
-          "kind": "quiz",
-          "quizType": "mixed",
+          "schemaVersion": "0.0",
           "title": "Object Classify Apply",
-          "questions": [
+          "components": [
             {
-              "type": "classify",
-              "title": "Sort Ions",
-              "buckets": [
-                { "bucketId": 0, "name": "Cations" },
-                { "bucketId": 1, "name": "Anions" }
-              ],
-              "items": [
-                { "text": "Na+", "bucketId": 0 }
+              "id": "quiz_bad_cls",
+              "kind": "quiz",
+              "title": "Object Classify Apply",
+              "specs": [
+                {
+                  "id": "s_bad_cls",
+                  "topic": "classify",
+                  "data": {
+                    "title": "Sort Ions",
+                    "buckets": [
+                      { "bucketId": 0, "name": "Cations" },
+                      { "bucketId": 1, "name": "Anions" }
+                    ],
+                    "items": [
+                      { "text": "Na+", "bucketId": 0 }
+                    ]
+                  }
+                }
               ]
             }
           ]
@@ -308,17 +292,26 @@ public sealed class AddressPatchAndLintTests : IDisposable
 
         var validClassifyJson = """
         {
-          "kind": "quiz",
-          "quizType": "mixed",
+          "schemaVersion": "0.0",
           "title": "Valid Classify",
-          "questions": [
+          "components": [
             {
-              "type": "classify",
-              "title": "Sort Ions",
-              "buckets": ["Cations", "Anions"],
-              "items": [
-                { "text": "Na+", "bucket": "Cations" },
-                { "text": "Cl-", "bucket": "Anions" }
+              "id": "quiz_cls",
+              "kind": "quiz",
+              "title": "Valid Classify",
+              "specs": [
+                {
+                  "id": "s_cls",
+                  "topic": "classify",
+                  "data": {
+                    "title": "Sort Ions",
+                    "buckets": ["Cations", "Anions"],
+                    "items": [
+                      { "text": "Na+", "bucket": "Cations" },
+                      { "text": "Cl-", "bucket": "Anions" }
+                    ]
+                  }
+                }
               ]
             }
           ]
@@ -358,14 +351,15 @@ public sealed class AddressPatchAndLintTests : IDisposable
 
         var initialSpec = """
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "Acid-Base",
           "components": [
             {
+              "id": "art_ab",
               "kind": "article",
               "title": "Acid-Base",
-              "blocks": [
-                { "kind": "image", "imagePath": "ph_curve.png", "alt": "Graph of [H+] vs pH" }
+              "specs": [
+                { "id": "img_ph", "topic": "image", "data": { "imagePath": "ph_curve.png", "alt": "Graph of [H+] vs pH" } }
               ]
             }
           ]
@@ -378,11 +372,11 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var wsRecord = await repo.FindSessionAsync(wsId);
         Assert.NotNull(wsRecord);
 
-        // B10: Markdown projection -> apply round-trips image alt containing [H+]
-        var exportDir = _fx.SubDir("md_alt_roundtrip_export");
-        var mdFiles = WorkspaceMarkdownProjector.ProjectSessionToFiles(wsRecord!.Session);
-        foreach (var (name, content) in mdFiles)
-            await File.WriteAllTextAsync(Path.Combine(exportDir, name), content);
+        // B10: JSON Session IR projection -> apply round-trips image alt containing [H+]
+        var exportDir = _fx.SubDir("ir_alt_roundtrip_export");
+        var irJson = WorkspaceIrProjector.ProjectSessionToIrJson(wsRecord!.Session);
+        var irPath = Path.Combine(exportDir, "session.json");
+        await File.WriteAllTextAsync(irPath, irJson);
         var assetsSrc = Path.Combine(wsRecord.StorageDirectory, "assets");
         if (Directory.Exists(assetsSrc))
         {
@@ -391,9 +385,9 @@ public sealed class AddressPatchAndLintTests : IDisposable
             foreach (var f in Directory.GetFiles(assetsSrc))
                 File.Copy(f, Path.Combine(assetsDst, Path.GetFileName(f)), overwrite: true);
         }
-        Assert.Contains(mdFiles.Values, content => content.Contains(@"![Graph of [H+\] vs pH]", StringComparison.Ordinal));
+        Assert.Contains("Graph of [H+] vs pH", irJson, StringComparison.Ordinal);
 
-        var roundTripped = await apply.HandleAsync(new ApplySpecCommand(exportDir, WorkingDirectory: _fx.WorkDir));
+        var roundTripped = await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir));
         Assert.True(roundTripped.IsSuccess, roundTripped.Error?.Description);
 
         var rtSession = await repo.FindSessionAsync(roundTripped.Value.TargetId);
@@ -415,18 +409,17 @@ public sealed class AddressPatchAndLintTests : IDisposable
 
         var applied = await apply.HandleAsync(new ApplySpecCommand(null, """
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "Links & Index",
           "components": [
             {
+              "id": "art_idx",
               "kind": "article",
               "title": "Art",
-              "blocks": [
-                { "kind": "text", "text": "See [card](mby://card/c1)." },
-                { "kind": "diagram-explore", "imagePath": "cwd_diagram.png", "hotspots": [ { "label": "Node", "note": "N", "rect": [0.1, 0.1, 0.2, 0.2] } ] }
-              ],
-              "links": [
-                { "id": "c1", "title": "Old", "text": "Old body" }
+              "specs": [
+                { "id": "s_txt", "topic": "text", "data": { "text": "See [card](mby://card/card_old)." } },
+                { "id": "s_diag", "topic": "diagram-explore", "data": { "imagePath": "cwd_diagram.png", "hotspots": [ { "label": "Node", "note": "N", "rect": [0.1, 0.1, 0.2, 0.2] } ] } },
+                { "id": "s_lnk", "topic": "link", "data": { "id": "card_old", "title": "Old", "text": "Old body" } }
               ]
             }
           ]

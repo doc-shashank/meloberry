@@ -1,4 +1,3 @@
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -52,14 +51,11 @@ public static class DraftEnumParser
             case "none":
                 value = BlueprintContentMode.None;
                 return true;
-            case "rawText":
-                value = BlueprintContentMode.RawText;
+            case "data":
+                value = BlueprintContentMode.Data;
                 return true;
-            case "markdownFile":
-                value = BlueprintContentMode.MarkdownFile;
-                return true;
-            case "imageFile":
-                value = BlueprintContentMode.ImageFile;
+            case "bodyFile":
+                value = BlueprintContentMode.BodyFile;
                 return true;
             default:
                 value = default;
@@ -74,7 +70,7 @@ public static class DraftEnumParser
 
         return TryParseContentMode(raw, out var value)
             ? Result<BlueprintContentMode?>.Success(value)
-            : InvalidEnumError("contentMode", raw, "none, rawText, markdownFile, imageFile");
+            : InvalidEnumError("contentMode", raw, "none, data, bodyFile");
     }
 
     public static bool TryParseWorkflowMode(string? raw, out DraftWorkflowMode value)

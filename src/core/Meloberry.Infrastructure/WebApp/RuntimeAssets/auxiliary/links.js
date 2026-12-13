@@ -15,19 +15,19 @@
     const s = meta.slide;
     const parts = [];
     (s.articleBlocks || []).forEach(b => {
-      if (b.title) parts.push(b.title);
+      if (b.titleHtml) parts.push(plain(b.titleHtml));
       if (b.textHtml) parts.push(plain(b.textHtml));
       if (b.table) {
-        if (b.table.title) parts.push(b.table.title);
+        if (b.table.titleHtml) parts.push(plain(b.table.titleHtml));
         (b.table.headersHtml || []).forEach(h => parts.push(plain(h)));
         (b.table.rowsHtml || []).forEach(r => r.forEach(c => parts.push(plain(c))));
       }
       if (b.diagramExplore) {
-        if (b.diagramExplore.title) parts.push(b.diagramExplore.title);
+        if (b.diagramExplore.titleHtml) parts.push(plain(b.diagramExplore.titleHtml));
         (b.diagramExplore.hotspots || []).forEach(hs => parts.push(hs.label + ': ' + plain(hs.noteHtml)));
       }
       if (b.reveal) {
-        if (b.reveal.title) parts.push(b.reveal.title);
+        if (b.reveal.titleHtml) parts.push(plain(b.reveal.titleHtml));
         (b.reveal.steps || []).forEach(st => parts.push(plain(st.headingHtml) + ' ' + plain(st.bodyHtml)));
       }
     });

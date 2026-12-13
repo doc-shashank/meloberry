@@ -185,8 +185,8 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
             return new SlideRenderModel(question.Id, Kind, mergedLayout, null, null, null, null);
 
         var boxes = (rel.Boxes ?? [])
-            .Where(b => b is not null)
-            .Select(b => new RelabelBoxRenderModel(b.Index, b.Label, (b.Aliases ?? []).ToList(), b.X, b.Y, b.W, b.H))
+            .Where(b => b is not null && b.Rect is { Count: 4 })
+            .Select(b => new RelabelBoxRenderModel(b.Index, b.Label, (b.Aliases ?? []).ToList(), b.Rect[0], b.Rect[1], b.Rect[2], b.Rect[3]))
             .ToList();
         var promptHtml = !string.IsNullOrWhiteSpace(rel.Prompt) ? ctx.RenderSafeMarkdownHtml(rel.Prompt) : null;
         var expHtml = !string.IsNullOrWhiteSpace(rel.Explanation) ? ctx.RenderSafeMarkdownHtml(rel.Explanation) : null;

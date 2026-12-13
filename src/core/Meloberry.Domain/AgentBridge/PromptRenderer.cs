@@ -154,7 +154,7 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
-        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.yaml`, then sync atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
+        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then sync atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
         sb.AppendLine();
         sb.AppendLine($"1. **Inspect workspace & docs**: Run `{cmd} draft get --workspace . --json` and read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
         if (melomgAvailable && draft.UseMelomgForPdfs)
@@ -162,14 +162,14 @@ public static partial class PromptRenderer
             var runtimeNote = melomgRuntimeReady
                 ? string.Empty
                 : $" *(Run `{cmd} pdf install` first if the ONNX runtime/model has not been downloaded yet.)*";
-            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json` (add `--obfuscate-labels --emit-boxes-yaml` for `relabel`; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
-            sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
-            sb.AppendLine($"4. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.yaml --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.yaml --workspace . --json`.");
+            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json` (add `--obfuscate-labels --emit-boxes-json` for `relabel`; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
+            sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
+            sb.AppendLine($"4. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.json --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.json --workspace . --json`.");
         }
         else
         {
-            sb.AppendLine($"2. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
-            sb.AppendLine($"3. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.yaml --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.yaml --workspace . --json`.");
+            sb.AppendLine($"2. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
+            sb.AppendLine($"3. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.json --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.json --workspace . --json`.");
         }
         var checkStep = melomgAvailable && draft.UseMelomgForPdfs ? 5 : 4;
         var finalizeStep = checkStep + 1;
@@ -199,7 +199,7 @@ public static partial class PromptRenderer
         {
             sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{FormatSession()}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
         }
-        sb.AppendLine("- **Markdown Fence Rules**: Wrap each block/question in `:::<topic>{attrs}` ... `:::`. Sub-sections (`:::explanation`, `:::front`, `:::back`, `:::footnote`, `:::layout`) are inline dividers closed once by a single trailing `:::`. Never use `> Explanation:` inside `:::mcq`.");
+        sb.AppendLine("- **Canonical Session IR**: Emit strict JSON (`schemaVersion: \"0.0\"`) via `./mby_builder.py` -> `./session.json` (run `mby spec --schema --json` for the machine-readable JSON Schema). Use plain `./content/*.md` files via `bodyFile` for long prose or GFM pipe tables.");
         sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (`assets/...`).");
         sb.AppendLine();
     }

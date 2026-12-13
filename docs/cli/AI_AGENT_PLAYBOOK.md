@@ -27,13 +27,13 @@ mby draft get --workspace . --json
 mby preset list --json
 
 # 2. Write long prose/tables in ./content/*.md and wire components in ./build_study.py
-python build_study.py   # emits ./session.yaml + ./generated-specs/*.md
+python build_study.py   # emits ./session.json (canonical JSON Session IR)
 
 # 3. Pre-flight dry-run (collects ALL structural + content errors in one pass)
-mby draft sync ./session.yaml --dry-run --workspace . --json
+mby draft sync ./session.json --dry-run --workspace . --json
 
 # 4. Apply & sync live to Meloberry Studio (.meloberry/draft.json + events.jsonl)
-mby draft sync ./session.yaml --workspace . --json
+mby draft sync ./session.json --workspace . --json
 
 # 5. Verify full lint & compile WebApp + all 4 themes + headless CDP verification
 mby check --lint --workspace . --json

@@ -18,28 +18,35 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
     [Fact]
     public async Task SessionYaml_DryRunMultiError_ThenValidSync_AndFinalizeStaticOnly_WorksEndToEnd()
     {
-        var ws = _fx.SubDir("yaml_e2e_ws");
+        var ws = _fx.SubDir("json_e2e_ws");
         var contentDir = Path.Combine(ws, "content");
         Directory.CreateDirectory(contentDir);
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await File.WriteAllTextAsync(Path.Combine(contentDir, "intro.md"), "## Hemostasis\n\nPrimary platelet plug formation.");
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q1.md"), ":::mcq\nPlatelet adhesion receptor?\n- [x] GpIb\n- [ ] GpIa\n:::explanation\nGpIb binds vWF.\n:::");
 
         // 1. Dry-run with 2 scope errors -> returns BOTH errors at once and does not save draft
-        var badYamlPath = Path.Combine(ws, "bad.yaml");
-        await File.WriteAllTextAsync(badYamlPath, """
-            title: "Bad Session"
-            components:
-              - kind: article
-                id: a1
-                title: "Article 1"
-                specs:
-                  - { id: m1, topic: mechanism, file: content/intro.md }
-                  - { id: d1, topic: diff, file: content/intro.md }
+        var badJsonPath = Path.Combine(ws, "bad.json");
+        await File.WriteAllTextAsync(badJsonPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Bad Session",
+              "components": [
+                {
+                  "kind": "article",
+                  "id": "a1",
+                  "title": "Article 1",
+                  "specs": [
+                    { "id": "m1", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "A" }, { "orderGroup": 2, "text": "B" }] } },
+                    { "id": "d1", "topic": "diff", "data": { "mode": "fill", "headers": ["F", "A"], "rows": [["X", "{{Y}}"]] } }
+                  ]
+                }
+              ]
+            }
             """);
 
         var dryBadC = new TestConsole();
         var dryBadExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", badYamlPath, "--dry-run", "--workspace", ws, "--json"],
+            ["draft", "sync", badJsonPath, "--dry-run", "--workspace", ws, "--json"],
             dryBadC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.ValidationError, dryBadExit);
         var rawBad = string.IsNullOrWhiteSpace(dryBadC.StandardError) ? dryBadC.StandardOutput : dryBadC.StandardError;
@@ -55,41 +62,62 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         // Text-mode dry-run must also list all issues and hints on stderr
         var dryBadTextC = new TestConsole();
         var dryBadTextExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", badYamlPath, "--dry-run", "--workspace", ws],
+            ["draft", "sync", badJsonPath, "--dry-run", "--workspace", ws],
             dryBadTextC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.ValidationError, dryBadTextExit);
         Assert.Contains("a1.m1", dryBadTextC.StandardError);
         Assert.Contains("a1.d1", dryBadTextC.StandardError);
         Assert.Contains("Hint:", dryBadTextC.StandardError);
 
-        // 2. Valid session.yaml -> dry-run passes without emitting events.jsonl, then real sync + finalize succeeds
-        var validYamlPath = Path.Combine(ws, "session.yaml");
-        await File.WriteAllTextAsync(validYamlPath, """
-            title: "Hemostasis Module"
-            description: "Primary & secondary hemostasis"
-            components:
-              - kind: article
-                id: art_hemo
-                title: "Primary Hemostasis"
-                specs:
-                  - { id: intro_block, topic: text, file: content/intro.md }
-              - kind: quiz
-                id: quiz_hemo
-                title: "Concept Check"
-                specs:
-                  - { id: q_gp1b, topic: mcq, file: content/q1.md }
+        // 2. Valid session.json -> dry-run passes without emitting events.jsonl, then real sync + finalize succeeds
+        var validJsonPath = Path.Combine(ws, "session.json");
+        await File.WriteAllTextAsync(validJsonPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Hemostasis Module",
+              "description": "Primary & secondary hemostasis",
+              "components": [
+                {
+                  "kind": "article",
+                  "id": "art_hemo",
+                  "title": "Primary Hemostasis",
+                  "specs": [
+                    { "id": "intro_block", "topic": "text", "bodyFile": "content/intro.md" }
+                  ]
+                },
+                {
+                  "kind": "quiz",
+                  "id": "quiz_hemo",
+                  "title": "Concept Check",
+                  "specs": [
+                    {
+                      "id": "q_gp1b",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Platelet adhesion receptor?",
+                        "options": [
+                          { "text": "GpIb", "isCorrect": true },
+                          { "text": "GpIa", "isCorrect": false }
+                        ],
+                        "explanation": "GpIb binds vWF."
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """);
 
         var dryOkC = new TestConsole();
         var dryOkExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", validYamlPath, "--dry-run", "--workspace", ws, "--json"],
+            ["draft", "sync", validJsonPath, "--dry-run", "--workspace", ws, "--json"],
             dryOkC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, dryOkExit);
         Assert.False(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var syncC = new TestConsole();
         var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", validYamlPath, "--workspace", ws, "--json"],
+            ["draft", "sync", validJsonPath, "--workspace", ws, "--json"],
             syncC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, syncExit);
         Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
@@ -123,6 +151,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
 
         var contentDir = Path.Combine(ws, "content");
         Directory.CreateDirectory(contentDir);
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await File.WriteAllTextAsync(Path.Combine(contentDir, "intro.md"), "## Overview\n\nAll 19 specs smoke test.");
         await File.WriteAllTextAsync(Path.Combine(contentDir, "file_table.md"), "| Col1 | Col2 |\n| --- | --- |\n| X | Y |");
         await File.WriteAllTextAsync(Path.Combine(contentDir, "file_callout.md"), "Callout loaded from file.");
@@ -176,15 +205,15 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 q.relabel("assets/fig1.png", boxes=[{"label": "Part A", "rect": [0.1, 0.1, 0.2, 0.2]}], prompt="Label:", mode="bank", style="blur", id="q_rel")
                 cb = q.case("A 40-year-old patient presents...", title="Case 1", id="q_case") \
                     .add_mcq("Likely diagnosis?", [("Dx A", True), ("Dx B", False)]) \
-                    .add_numeric("Expected value?", answer=100, tolerance="5%", unit="mg/dL")
+                    .add_numeric("Expected value?", answer=100, tolerance=5, tolerance_mode="percent", unit="mg/dL")
                 # Validate once, then append another sub-question to ensure CaseBuilder stays mutable
                 assert s.validate() == []
                 cb.add_fill_blank(f"Key marker: {blank('troponin')}.")
                 q.classify({"Group A": ["Item 1"], "Group B": ["Item 2"]}, id="q_cls")
                 q.match([("Term 1", "Def 1"), ("Term 2", "Def 2")], distractors=["Extra"], id="q_match")
-                q.numeric("Compute 2+2:", answer=4, tolerance="0", unit="units", id="q_num")
+                q.numeric("Compute 2+2:", answer=4, tolerance=0, tolerance_mode="absolute", unit="units", id="q_num")
 
-            s.write("session.yaml")
+            s.write("session.json")
             """);
 
         var psi = new ProcessStartInfo
@@ -203,7 +232,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         await proc.WaitForExitAsync();
         Assert.True(proc.ExitCode == 0, $"python build_study.py failed ({proc.ExitCode}): {stdout}\n{stderr}");
 
-        var manifestPath = Path.Combine(ws, "session.yaml");
+        var manifestPath = Path.Combine(ws, "session.json");
         Assert.True(File.Exists(manifestPath));
 
         var dryC = new TestConsole();

@@ -1,5 +1,5 @@
+using System.Text.Json;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -30,11 +30,8 @@ public sealed record DraftBatchStep(
     string? Notes = null,
     bool HasNotes = false,
     int? Index = null,
-    string? RawMarkdown = null,
-    string? FilePath = null,
-    string? ImagePath = null,
-    string? Caption = null,
-    string? Alt = null,
+    JsonElement? Data = null,
+    string? BodyFile = null,
     bool ClearContent = false,
     WorkspaceDraftSnapshot? ReplacementDraft = null);
 
@@ -84,7 +81,6 @@ public sealed class BatchDraftMutationsHandler(
 
         var liveDraft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
 
-        // Phase 1: Dry-run all steps against an in-memory clone before touching disk or GUI.
         var dryClone = WorkspaceDraft.Rehydrate(liveDraft.ToSnapshot(), workingDirectoryOverride: fullWs);
         var dryResults = new List<BatchDraftStepResult>(command.Steps.Count);
         for (int i = 0; i < command.Steps.Count; i++)
@@ -114,7 +110,6 @@ public sealed class BatchDraftMutationsHandler(
             }
         }
 
-        // Phase 2: Atomic single-save commit + single event emission.
         await draftRepository.SaveAsync(fullWs, dryClone, cancellationToken);
 
         var changedIds = new List<string>();
@@ -130,7 +125,7 @@ public sealed class BatchDraftMutationsHandler(
         var lastOutcome = dryResults[^1];
         var batchSummary = $"Applied {dryResults.Count} batch step(s).";
 
-        var signalPath = await DraftSignalPublisher.PublishAsync(
+        await DraftSignalPublisher.PublishAsync(
             signalWriter,
             signalPolicy,
             eventBus,
@@ -272,33 +267,22 @@ public sealed class BatchDraftMutationsHandler(
         if (step.ClearContent)
             return new BlueprintContentSource(BlueprintContentMode.None);
 
-        if (!string.IsNullOrWhiteSpace(step.ImagePath))
+        if (!string.IsNullOrWhiteSpace(step.BodyFile))
         {
             var res = DraftMutationDispatcher.BuildValidatedContent(
-                workingDirectoryProvider, fullWs, BlueprintContentMode.ImageFile,
-                step.RawMarkdown, null, step.ImagePath, step.Caption, step.Alt);
+                workingDirectoryProvider, fullWs, BlueprintContentMode.BodyFile, step.Data, step.BodyFile);
             return res.IsSuccess ? (BlueprintContentSource?)res.Value : res.Error!;
         }
 
-        if (!string.IsNullOrWhiteSpace(step.FilePath))
+        if (step.Data is { ValueKind: JsonValueKind.Object })
         {
             var res = DraftMutationDispatcher.BuildValidatedContent(
-                workingDirectoryProvider, fullWs, BlueprintContentMode.MarkdownFile,
-                null, step.FilePath, null, null, null);
+                workingDirectoryProvider, fullWs, BlueprintContentMode.Data, step.Data, null);
             return res.IsSuccess ? (BlueprintContentSource?)res.Value : res.Error!;
-        }
-
-        if (step.RawMarkdown is not null)
-        {
-            return new BlueprintContentSource(
-                Mode: BlueprintContentMode.RawText,
-                RawText: step.RawMarkdown);
         }
 
         if (requireContentSource)
-        {
-            return new Error("Cli.InvalidArgs", "'set-content' requires rawMarkdown, filePath, imagePath, or clearContent=true.", ErrorType.Validation);
-        }
+            return new Error("Cli.InvalidArgs", "'set-content' requires data, bodyFile, or clearContent=true.", ErrorType.Validation);
 
         return (BlueprintContentSource?)null;
     }

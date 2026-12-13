@@ -1,5 +1,3 @@
-using System.Text;
-using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Mcq;
@@ -21,35 +19,32 @@ public sealed class McqSpecModule : IContentSpecModule
             new("mixed", "Mixed", "mcq-mixed")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::mcq` (add `{multi=true}` for multi-correct) ... `:::`. Use `- [x]`/`- [ ]` options and `:::explanation` (never `> Explanation`); close once with `:::`.";
-    public string MarkdownStarter => ":::mcq\nWhich mechanism best explains this finding?\n- [x] Correct option\n- [ ] Distractor A\n- [ ] Distractor B\n- [ ] Distractor C\n:::explanation\nBrief rationale.\n:::";
+    public string AuthoringHint => "Provide prompt text, 2..26 options [{text, imagePath?, isCorrect}], optional isMultiCorrect and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "mcq",
             CompactSignature: """
-                // Question: mcq (ref max 32 ^[a-z0-9][a-z0-9_-]*$; options: 2..26, >=1 isCorrect)
-                { type:"mcq", ref?:string, text:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool}], layoutOverrides?:Record<string,string> }
-                // Ex: {"type":"mcq","text":"Prime?","options":[{"text":"2","isCorrect":true},{"text":"4","isCorrect":false}]}
+                // Quiz spec: mcq (options: 2..26, >=1 isCorrect)
+                { id?:string, topic:"mcq", data:{ text:string, imagePath?:string, explanation?:string, isMultiCorrect?:bool, maxOptions?:2..26, options:[{index?:int,text?:string,imagePath?:string,isCorrect?:bool}] }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[]",
+            Command: "Inside quiz.specs[]",
             Summary: "MCQ question with optional image & explanation.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("mcq"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("mcq"),
                 new("text", "string", true, "Prompt Markdown."),
                 new("imagePath", "string", false, "Optional prompt image."),
                 new("explanation", "string", false, "Optional explanation Markdown."),
                 new("isMultiCorrect", "boolean", false, "Multiple correct answers (default false)."),
-                new("maxOptions", "integer", false, "Option slot cap (2..26, default 4; auto-expands up to 26 when omitted and >4 options provided; Markdown auto-sizes).", null, null, null, 2, 26),
-                new("options", "array<mcqOption>", true, "2..26 options with text/imagePath + isCorrect (enforced by check/build/pkg; >=2 enforced on patch)."),
+                new("maxOptions", "integer", false, "Option slot cap (2..26, default 4; auto-expands up to 26 when omitted and >4 options provided).", null, null, null, 2, 26),
+                new("options", "array<mcqOption>", true, "2..26 options with text/imagePath + isCorrect."),
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
             Example: new
             {
-                type = "mcq",
                 text = "Which are prime?",
                 isMultiCorrect = true,
                 explanation = "2 and 3 are prime.",
@@ -88,38 +83,5 @@ public sealed class McqSpecModule : IContentSpecModule
             if (!string.IsNullOrWhiteSpace(opt.ImagePath))
                 await context.CheckImageAssetAsync(opt.ImagePath, $"{mcq.Id}:option-{opt.Index}", ct);
         }
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        if (question is not McqQuestion mcq) return string.Empty;
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (mcq.IsMultiCorrect) attrs.Add("multi=true");
-        if (mcq.MaxOptions != McqQuestion.DefaultMaxOptions) attrs.Add($"maxOptions={mcq.MaxOptions}");
-        if (!string.IsNullOrWhiteSpace(mcq.ImagePath)) attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(mcq.ImagePath)}\"");
-
-        sb.AppendLine(attrs.Count == 0 ? $"{fence}mcq" : $"{fence}mcq{{{string.Join(' ', attrs)}}}");
-        if (!string.IsNullOrWhiteSpace(mcq.Text)) sb.AppendLine(mcq.Text);
-        foreach (var opt in mcq.Options)
-        {
-            var mark = opt.IsCorrect ? "x" : " ";
-            var imgPart = !string.IsNullOrWhiteSpace(opt.ImagePath)
-                ? $"![]({MarkdownSmartWrapper.FormatMarkdownImageTarget(opt.ImagePath)})"
-                : string.Empty;
-            var txtPart = opt.Text ?? string.Empty;
-            var lineBody = string.IsNullOrEmpty(imgPart)
-                ? txtPart
-                : (string.IsNullOrEmpty(txtPart) ? imgPart : $"{imgPart} {txtPart}");
-            var optLines = lineBody.Replace("\r\n", "\n").Split('\n');
-            sb.AppendLine($"- [{mark}] {optLines[0]}");
-            for (int k = 1; k < optLines.Length; k++)
-                sb.AppendLine($"  {optLines[k]}");
-        }
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, mcq.Explanation, fence == ":::" ? mcq.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

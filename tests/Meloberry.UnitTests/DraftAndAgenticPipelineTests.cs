@@ -94,18 +94,16 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.True(addSpec.IsSuccess);
         var specId = addSpec.Value.TargetSpecId!;
 
-        // Empty component check vs non-image ImageFile missing RawText
-        var imgOnlyOnMcq = draft.SetSpecContent("q1", "mcq_1", new BlueprintContentSource(
-            Mode: BlueprintContentMode.ImageFile,
-            ImagePath: "assets/fig.png",
-            RawText: null));
-        Assert.True(imgOnlyOnMcq.IsSuccess);
+        // Empty Data object fails readiness
+        var emptyDataMcq = draft.SetSpecContent("q1", "mcq_1", new BlueprintContentSource(
+            Mode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { })));
+        Assert.True(emptyDataMcq.IsSuccess);
 
         var readiness = draft.EvaluateReadiness();
         Assert.False(readiness.IsReady);
         var mcqItem = readiness.Components.Single(c => c.ComponentId == "q1").Specs.Single(s => s.SpecId == "mcq_1");
         Assert.False(mcqItem.IsFilled);
-        Assert.Contains("body text", mcqItem.Reason, StringComparison.OrdinalIgnoreCase);
 
         // Update subtype to empty clears it while omitting leaves it intact
         var keepSub = draft.UpdateSpec(appId, specId, null, hasSubtype: false, null, hasNotes: false, null, hasModes: false);
@@ -181,8 +179,8 @@ public sealed class DraftAndPresetTests : IDisposable
             [
                 new BlueprintComponent("a1", BlueprintComponentKind.Article, "Notes",
                     [
-                        new BlueprintSpecInstance("text_1", "text", 1, null, new BlueprintContentSource(BlueprintContentMode.MarkdownFile, MarkdownFilePath: notePath)),
-                        new BlueprintSpecInstance("image_1", "image", 1, null, new BlueprintContentSource(BlueprintContentMode.ImageFile, ImagePath: imgPath, Caption: "Fig 1"))
+                        new BlueprintSpecInstance("text_1", "text", 1, null, new BlueprintContentSource(BlueprintContentMode.BodyFile, BodyFile: notePath)),
+                        new BlueprintSpecInstance("image_1", "image", 1, null, new BlueprintContentSource(BlueprintContentMode.Data, Data: JsonSerializer.SerializeToElement(new { imagePath = imgPath, caption = "Fig 1" })))
                     ])
             ]),
             new JsonSerializerOptions
@@ -198,20 +196,20 @@ public sealed class DraftAndPresetTests : IDisposable
 
         var draftJsonOnDisk = await File.ReadAllTextAsync(Path.Combine(metaDir, "draft.json"));
         Assert.Contains("\"direct\"", draftJsonOnDisk);
-        Assert.Contains("\"markdownFile\"", draftJsonOnDisk);
-        Assert.Contains("\"imageFile\"", draftJsonOnDisk);
+        Assert.Contains("\"bodyFile\"", draftJsonOnDisk);
+        Assert.Contains("\"data\"", draftJsonOnDisk);
         Assert.DoesNotContain("\"Session\"", draftJsonOnDisk);
 
         var items = replaced.Value.Draft.Components![0].OrderedItems!;
-        Assert.Equal("notes/intro.md", items[0].Content!.MarkdownFilePath);
-        Assert.Equal("assets/fig.png", items[1].Content!.ImagePath);
+        Assert.Equal("notes/intro.md", items[0].Content!.BodyFile);
+        Assert.Equal("assets/fig.png", items[1].Content!.Data!.Value.GetProperty("imagePath").GetString());
 
         // Reject escaping path and bad extension on add-spec & set-content
         var outsideFile = Path.Combine(_fx.WorkDir, "escape.md");
         await File.WriteAllTextAsync(outsideFile, "# Outside");
         var escapeAdd = await mutateDraft.HandleAsync(new MutateDraftCommand(
             Op: "add-spec", WorkspacePath: ws, ComponentId: "a1", Topic: "text",
-            ContentMode: BlueprintContentMode.MarkdownFile, MarkdownFilePath: outsideFile));
+            ContentMode: BlueprintContentMode.BodyFile, BodyFile: outsideFile));
         Assert.False(escapeAdd.IsSuccess);
         Assert.Equal("Draft.InvalidPath", escapeAdd.Error!.Code);
 
@@ -219,7 +217,7 @@ public sealed class DraftAndPresetTests : IDisposable
         await File.WriteAllTextAsync(badExtPath, "plain");
         var badExtSet = await mutateDraft.HandleAsync(new MutateDraftCommand(
             Op: "set-content", WorkspacePath: ws, ComponentId: "a1", SpecId: "text_1",
-            ContentMode: BlueprintContentMode.MarkdownFile, MarkdownFilePath: "notes/bad.txt"));
+            ContentMode: BlueprintContentMode.BodyFile, BodyFile: "notes/bad.txt"));
         Assert.False(badExtSet.IsSuccess);
         Assert.Equal("Draft.InvalidExtension", badExtSet.Error!.Code);
     }
@@ -259,13 +257,13 @@ public sealed class DraftAndPresetTests : IDisposable
                       "id": "text_1",
                       "topic": "text",
                       "instanceNumber": 1,
-                      "content": { "mode": "markdownFile", "markdownFilePath": {{JsonSerializer.Serialize(absMd)}} }
+                      "content": { "mode": "bodyFile", "bodyFile": {{JsonSerializer.Serialize(absMd)}} }
                     },
                     {
                       "id": "image_1",
                       "topic": "image",
                       "instanceNumber": 1,
-                      "content": { "mode": "imageFile", "imagePath": {{JsonSerializer.Serialize(absImg)}}, "caption": "Diagram 1" }
+                      "content": { "mode": "data", "data": { "imagePath": {{JsonSerializer.Serialize(absImg)}}, "caption": "Diagram 1" } }
                     }
                   ]
                 }
@@ -499,13 +497,13 @@ public sealed class DraftAndPresetTests : IDisposable
                     "id": "s1",
                     "topic": "text",
                     "instanceNumber": 1,
-                    "content": { "mode": "rawText", "rawText": "Secret workspace notes" }
+                    "content": { "mode": "data", "data": { "text": "Secret workspace notes" } }
                   },
                   {
                     "id": "s2",
                     "topic": "image",
                     "instanceNumber": 1,
-                    "content": { "mode": "imageFile", "imagePath": "assets/private.png", "caption": "Fig 1" }
+                    "content": { "mode": "data", "data": { "imagePath": "assets/private.png", "caption": "Fig 1" } }
                   }
                 ]
               }
@@ -560,13 +558,22 @@ public sealed class DraftAndPresetTests : IDisposable
             await mutateDraft.HandleAsync(new MutateDraftCommand("rm-spec", WorkspacePath: ws, ComponentId: "a1", SpecId: existingItem.Id));
         await mutateDraft.HandleAsync(new MutateDraftCommand("rm-comp", WorkspacePath: ws, ComponentId: "q1"));
 
+        var addedText = await mutateDraft.HandleAsync(new MutateDraftCommand(
+            "add-spec",
+            WorkspacePath: ws,
+            ComponentId: "a1",
+            Topic: "text",
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { text = "See [Card Fig](mby://card/card_fig)." })));
+        Assert.True(addedText.IsSuccess, addedText.Error?.Description);
+
         var addedLink = await mutateDraft.HandleAsync(new MutateDraftCommand(
             "add-spec",
             WorkspacePath: ws,
             ComponentId: "a1",
             Topic: "link",
-            ContentMode: BlueprintContentMode.ImageFile,
-            ImagePath: "card_fig.png"));
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { id = "card_fig", title = "Card Fig", imagePath = "card_fig.png" })));
         Assert.True(addedLink.IsSuccess, addedLink.Error?.Description);
 
         var readiness = WorkspaceDraft.Rehydrate(addedLink.Value.Draft, ws).EvaluateReadiness();
@@ -584,10 +591,10 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.Equal(BlueprintComponentKind.Quiz, kOk.Value);
         Assert.False(DraftEnumParser.ParseOptionalComponentKind("deck").IsSuccess);
 
-        var mOk = DraftEnumParser.ParseOptionalContentMode("markdownFile");
+        var mOk = DraftEnumParser.ParseOptionalContentMode("bodyFile");
         Assert.True(mOk.IsSuccess);
-        Assert.Equal(BlueprintContentMode.MarkdownFile, mOk.Value);
-        Assert.False(DraftEnumParser.ParseOptionalContentMode("markdown-file").IsSuccess);
+        Assert.Equal(BlueprintContentMode.BodyFile, mOk.Value);
+        Assert.False(DraftEnumParser.ParseOptionalContentMode("markdownFile").IsSuccess);
         Assert.False(DraftEnumParser.ParseOptionalContentMode("audio").IsSuccess);
 
         Assert.False(DraftEnumParser.ParseOptionalWorkflowMode("classicPrompt").IsSuccess);
@@ -745,7 +752,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Contains("mby", agentsMd);
         Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
         Assert.Contains("events.jsonl", agentsMd);
-        Assert.Contains("draft sync ./session.yaml", agentsMd);
+        Assert.Contains("draft sync ./session.json", agentsMd);
         Assert.True(File.Exists(Path.Combine(ws, "mby_builder.py")));
         Assert.True(File.Exists(Path.Combine(ws, "docs", "INDEX.md")));
         Assert.True(File.Exists(Path.Combine(ws, "docs", "python-sdk.md")));
@@ -984,9 +991,10 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         var articleItems = comps[0].OrderedItems!;
         Assert.Equal(["text", "callout", "image"], articleItems.Select(i => i.Topic).ToArray());
-        Assert.Equal(BlueprintContentMode.ImageFile, articleItems[2].Content?.Mode);
-        Assert.False(string.IsNullOrWhiteSpace(articleItems[2].Content?.ImagePath));
-        Assert.True(File.Exists(Path.Combine(editWs, articleItems[2].Content!.ImagePath!.Replace('/', Path.DirectorySeparatorChar))));
+        Assert.Equal(BlueprintContentMode.Data, articleItems[2].Content?.Mode);
+        var projectedImgPath = articleItems[2].Content?.Data?.GetProperty("imagePath").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(projectedImgPath));
+        Assert.True(File.Exists(Path.Combine(editWs, projectedImgPath!.Replace('/', Path.DirectorySeparatorChar))));
 
         var quizItems = comps[1].OrderedItems!;
         Assert.Equal(["mcq", "flashcard"], quizItems.Select(i => i.Topic).ToArray());
@@ -997,8 +1005,8 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             WorkspacePath: editWs,
             ComponentId: comps[0].Id,
             Topic: "text",
-            ContentMode: BlueprintContentMode.RawText,
-            RawText: "Added after reopening package for edit."));
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { text = "Added after reopening package for edit." })));
         Assert.True(addExtra.IsSuccess, addExtra.Error?.Description);
 
         var moveQuizFirst = await mutate.HandleAsync(new MutateDraftCommand(
@@ -1025,7 +1033,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.Equal(BlueprintComponentKind.Quiz, openV2.Value.Draft.Components![0].Kind);
         Assert.Equal(BlueprintComponentKind.Article, openV2.Value.Draft.Components![1].Kind);
         Assert.Equal(4, openV2.Value.Draft.Components![1].OrderedItems!.Count);
-        Assert.Contains("Added after reopening package for edit.", openV2.Value.Draft.Components![1].OrderedItems![3].Content?.RawText);
+        Assert.Contains("Added after reopening package for edit.", openV2.Value.Draft.Components![1].OrderedItems![3].Content?.Data?.GetProperty("text").GetString());
     }
 
     [Fact]
@@ -1142,8 +1150,8 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             WorkspacePath: ws,
             ComponentId: artId,
             Topic: "text",
-            ContentMode: BlueprintContentMode.RawText,
-            RawText: "Cardiac output equals heart rate multiplied by stroke volume."))).IsSuccess);
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { text = "Cardiac output equals heart rate multiplied by stroke volume." })))).IsSuccess);
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
             Op: "add-spec",
@@ -1151,18 +1159,16 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             ComponentId: artId,
             Topic: "callout",
             Subtype: "clinical",
-            ContentMode: BlueprintContentMode.RawText,
-            RawText: "Preload increases stroke volume via the Frank-Starling mechanism."))).IsSuccess);
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { tone = "clinical", text = "Preload increases stroke volume via the Frank-Starling mechanism." })))).IsSuccess);
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
             Op: "add-spec",
             WorkspacePath: ws,
             ComponentId: artId,
             Topic: "image",
-            ContentMode: BlueprintContentMode.ImageFile,
-            ImagePath: "assets/heart.png",
-            Caption: "Pressure-volume loop",
-            AltText: "PV loop diagram"))).IsSuccess);
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { imagePath = "assets/heart.png", caption = "Pressure-volume loop", alt = "PV loop diagram" })))).IsSuccess);
 
         var addQuiz = await mutate.HandleAsync(new MutateDraftCommand(
             Op: "add-comp",
@@ -1177,27 +1183,29 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
             WorkspacePath: ws,
             ComponentId: quizId,
             Topic: "mcq",
-            ContentMode: BlueprintContentMode.RawText,
-            RawText: """
-                Which variable directly determines preload?
-                - [x] End-diastolic volume
-                - [ ] Systemic vascular resistance
-                :::explanation
-                Preload reflects ventricular wall stretch at the end of diastole.
-                """))).IsSuccess);
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new
+            {
+                text = "Which variable directly determines preload?",
+                options = new[]
+                {
+                    new { text = "End-diastolic volume", isCorrect = true },
+                    new { text = "Systemic vascular resistance", isCorrect = false }
+                },
+                explanation = "Preload reflects ventricular wall stretch at the end of diastole."
+            })))).IsSuccess);
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
             Op: "add-spec",
             WorkspacePath: ws,
             ComponentId: quizId,
             Topic: "flashcard",
-            ContentMode: BlueprintContentMode.RawText,
-            RawText: """
-                :::front
-                Formula for Mean Arterial Pressure (MAP)?
-                :::back
-                MAP = DBP + 1/3 (SBP - DBP)
-                """))).IsSuccess);
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new
+            {
+                front = new { text = "Formula for Mean Arterial Pressure (MAP)?" },
+                back = new { text = "MAP = DBP + 1/3 (SBP - DBP)" }
+            })))).IsSuccess);
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
@@ -1225,7 +1233,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var schemaHandler = scope.ServiceProvider.GetRequiredService<GetSchemaHandler>();
-        var specLoader = scope.ServiceProvider.GetRequiredService<IDeclarativeSpecLoader>();
+        var irLoader = scope.ServiceProvider.GetRequiredService<ISessionIrLoader>();
 
         var schemaRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["@content"], IncludeTemplates: true));
         Assert.True(schemaRes.IsSuccess, schemaRes.Error?.Description);
@@ -1236,52 +1244,12 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         foreach (var def in contentSchemas)
         {
-            Assert.False(string.IsNullOrWhiteSpace(def.MarkdownHint), $"Missing MarkdownHint for '{def.Topic}'");
-            Assert.False(string.IsNullOrWhiteSpace(def.MarkdownStarter), $"Missing MarkdownStarter for '{def.Topic}'");
+            Assert.False(string.IsNullOrWhiteSpace(def.AuthoringHint), $"Missing AuthoringHint for '{def.Topic}'");
+            Assert.NotNull(def.StarterData);
 
-            var wrapped = MarkdownSmartWrapper.SmartWrapSingleFragment(
-                def.Topic, subtype: null, def.MarkdownStarter!, imagePath: null, caption: null, alt: null, out _);
-            var parsed = await specLoader.ParseFragmentAsync(def.Topic, wrapped);
+            var parsed = await irLoader.ParseSpecDataAsync(def.Topic, def.StarterData);
             Assert.True(parsed.IsSuccess, $"Topic '{def.Topic}' starter failed to parse: {parsed.Error?.Code} - {parsed.Error?.Description}");
         }
-    }
-
-    [Fact]
-    public void MarkdownSmartWrapper_AvoidsDoubleFence_ReconcilesSubtype_AndReplacesPlaceholderImage()
-    {
-        // 1. Unwrapped fragment with :::explanation and single trailing ::: should NOT get double :::
-        var unwrappedMcq = "Which ion?\n- [x] Na+\n- [ ] K+\n:::explanation\nRapid influx.\n:::";
-        var wrappedMcq = MarkdownSmartWrapper.SmartWrapSingleFragment("mcq", "multi", unwrappedMcq, null, null, null, out _);
-        Assert.StartsWith(":::mcq{multi=true}", wrappedMcq);
-        Assert.False(wrappedMcq.EndsWith(":::\n:::"), $"Double closing fence detected:\n{wrappedMcq}");
-
-        // 2. Pre-fenced :::mcq without {multi=true} reconciles draft subtype "multi"
-        var preFenced = ":::mcq\nPick two:\n- [x] A\n- [x] B\n- [ ] C\n:::";
-        var reconciled = MarkdownSmartWrapper.SmartWrapSingleFragment("mcq", "multi", preFenced, null, null, null, out _);
-        Assert.StartsWith(":::mcq{multi=true}", reconciled);
-
-        // 3. Pre-fenced :::diagram-explore with placeholder image replaces placeholder when real image is attached
-        var preFencedDiagram = ":::diagram-explore{image=\"assets/placeholder.png\"}\nboxes:\n  - label: \"A\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::";
-        var withRealImg = MarkdownSmartWrapper.SmartWrapSingleFragment("diagram-explore", null, preFencedDiagram, "assets/heart.png", null, null, out _);
-        Assert.Contains("image=\"assets/heart.png\"", withRealImg);
-        Assert.DoesNotContain("assets/placeholder.png", withRealImg);
-    }
-
-    [Fact]
-    public async Task MarkdownSpecParser_ProvidesActionableHintsForMcqBlockquoteAndStrayFence()
-    {
-        using var sp = _fx.CreateProvider();
-        using var scope = sp.CreateScope();
-        var specLoader = scope.ServiceProvider.GetRequiredService<IDeclarativeSpecLoader>();
-
-        var badMcq = await specLoader.ParseFragmentAsync("mcq", ":::mcq\nStem?\n- [x] A\n- [ ] B\n> **Explanation:** No.\n:::");
-        Assert.False(badMcq.IsSuccess);
-        Assert.Equal("Markdown.InvalidMcq", badMcq.Error!.Code);
-
-        var strayFence = await specLoader.LoadFromTextAsync("---\nkind: quiz\n---\n:::mcq\nStem?\n- [x] A\n- [ ] B\n:::explanation\nWhy.\n:::\n:::");
-        Assert.False(strayFence.IsSuccess);
-        Assert.Equal("Markdown.UnexpectedContentInQuiz", strayFence.Error!.Code);
-        Assert.Contains("inline dividers", strayFence.Error.Hint ?? string.Empty);
     }
 
     [Fact]
@@ -1306,8 +1274,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             WorkspacePath: ws,
             ComponentId: qCompId,
             Topic: "mcq",
-            ContentMode: BlueprintContentMode.RawText,
-            RawText: ":::mcq\nStem?\n- [x] A\n- [ ] B\n> **Explanation:** Invalid blockquote\n:::"));
+            ContentMode: BlueprintContentMode.Data,
+            Data: JsonSerializer.SerializeToElement(new { text = "Stem?", options = new[] { new { text = "Only one", isCorrect = true } } })));
         Assert.True(addBad.IsSuccess, addBad.Error?.Description);
 
         var readyRes = await readiness.HandleAsync(new CheckDraftReadinessQuery(ws));
@@ -1316,7 +1284,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.Equal(1, readyRes.Value.InvalidSpecs);
         var badSpec = readyRes.Value.Components.First(c => c.ComponentId == qCompId).Specs.Single(s => s.SpecId == addBad.Value.TargetSpecId);
         Assert.False(badSpec.IsValid);
-        Assert.Equal("Markdown.InvalidMcq", badSpec.ValidationErrorCode);
+        Assert.False(string.IsNullOrWhiteSpace(badSpec.ValidationErrorCode));
 
         var finRes = await finalize.HandleAsync(new FinalizeDraftCommand(ws, AllowPlaceholders: true));
         Assert.False(finRes.IsSuccess);
@@ -1352,6 +1320,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var sync = scope.ServiceProvider.GetRequiredService<SyncDraftFromSourceHandler>();
 
         var ws = _fx.SubDir("batch_sync_ws");
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "Initial"));
 
         // 1. Failing batch rolls back atomically (draft remains untouched)
@@ -1361,7 +1330,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             [
                 new DraftBatchStep("patch-meta", Title: "Should Not Persist"),
                 new DraftBatchStep("add-comp", Kind: "quiz", Title: "Bad Quiz"),
-                new DraftBatchStep("add-spec", ComponentId: "$prev.compId", Topic: "mcq", RawMarkdown: ":::mcq\nOnly one option\n- [x] A\n:::")
+                new DraftBatchStep("add-spec", ComponentId: "$prev.compId", Topic: "mcq", Data: JsonSerializer.SerializeToElement(new { text = "Only one", options = new[] { new { text = "A", isCorrect = true } } }))
             ]));
         Assert.False(badBatch.IsSuccess);
         var afterFail = await getDraft.HandleAsync(new GetDraftQuery(ws));
@@ -1375,18 +1344,31 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             [
                 new DraftBatchStep("patch-meta", Title: "Batch Title"),
                 new DraftBatchStep("add-comp", Kind: "quiz", Title: "Quiz 1"),
-                new DraftBatchStep("add-spec", ComponentId: "$prev.compId", Topic: "mcq", RawMarkdown: ":::mcq\nQ1?\n- [x] Yes\n- [ ] No\n:::explanation\nBecause.\n:::")
+                new DraftBatchStep("add-spec", ComponentId: "$prev.compId", Topic: "mcq", Data: JsonSerializer.SerializeToElement(new { text = "Q1?", options = new[] { new { text = "Yes", isCorrect = true }, new { text = "No", isCorrect = false } }, explanation = "Because." }))
             ]));
         Assert.True(goodBatch.IsSuccess, goodBatch.Error?.Description);
         Assert.Equal(3, goodBatch.Value.StepsApplied);
 
-        // 3. SyncDraftFromSource projects ./study_src/ while preserving WorkflowMode
-        var studySrc = Path.Combine(ws, "study_src");
-        Directory.CreateDirectory(studySrc);
-        await File.WriteAllTextAsync(Path.Combine(studySrc, "_session.md"), "---\ntitle: Synced Title\ndescription: Synced desc\n---\n");
-        await File.WriteAllTextAsync(Path.Combine(studySrc, "01_intro.md"), "# Intro\n\nHello synced world.\n");
+        // 3. SyncDraftFromSource projects ./session.json while preserving WorkflowMode
+        await File.WriteAllTextAsync(Path.Combine(ws, "session.json"), """
+            {
+              "schemaVersion": "0.0",
+              "title": "Synced Title",
+              "description": "Synced desc",
+              "components": [
+                {
+                  "id": "intro_1",
+                  "kind": "article",
+                  "title": "Intro",
+                  "specs": [
+                    { "id": "txt_1", "topic": "text", "data": { "text": "# Intro\n\nHello synced world." } }
+                  ]
+                }
+              ]
+            }
+            """);
 
-        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand("./study_src", ws));
+        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand("./session.json", ws));
         Assert.True(syncRes.IsSuccess, syncRes.Error?.Description);
         Assert.Equal("Synced Title", syncRes.Value.Draft.Title);
         Assert.Single(syncRes.Value.Draft.Components!);
@@ -1435,8 +1417,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             InstanceNumber: 1,
             Subtype: null,
             Content: new BlueprintContentSource(
-                Mode: BlueprintContentMode.RawText,
-                RawText: ":::relabel{image=\"assets/fig.png\"}\nboxes:\n  - label: \"Aorta\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::"));
+                Mode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { imagePath = "assets/fig.png", boxes = new[] { new { label = "Aorta", rect = new[] { 0.1, 0.1, 0.2, 0.2 } } } })));
 
         var placeholderImgBlock = new BlueprintSpecInstance(
             Id: "image_1",
@@ -1444,8 +1426,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             InstanceNumber: 1,
             Subtype: null,
             Content: new BlueprintContentSource(
-                Mode: BlueprintContentMode.ImageFile,
-                ImagePath: "assets/placeholder.png"));
+                Mode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { imagePath = "assets/placeholder.png" })));
 
         var badSpotError = new BlueprintSpecInstance(
             Id: "spot-error_1",
@@ -1453,8 +1435,8 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             InstanceNumber: 1,
             Subtype: null,
             Content: new BlueprintContentSource(
-                Mode: BlueprintContentMode.RawText,
-                RawText: ":::spot-error\nOnly [~~one~~ -> fix] candidate.\n:::"));
+                Mode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "Only [~~one~~ -> fix] candidate." })));
 
         var draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
             Title: "Validator Test",
@@ -1569,41 +1551,57 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "Initial"));
         await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "fig.png"));
 
-        var studySrc = Path.Combine(ws, "study_src");
-        Directory.CreateDirectory(studySrc);
-        await File.WriteAllTextAsync(Path.Combine(studySrc, "_session.md"), "---\nkind: session\ntitle: Rich Sync\norder:\n  - 01_article.md\n  - 02_quiz.md\n---\n");
-        await File.WriteAllTextAsync(Path.Combine(studySrc, "01_article.md"),
-            "---\nkind: article\ntitle: Rich Article\n---\n\n" +
-            ":::table{title=\"Electrolytes\"}\n| Ion | Value |\n| --- | --- |\n| Na+ | 140 |\n:::\n\n" +
-            ":::diagram-explore{image=\"assets/fig.png\"}\nboxes:\n  - label: \"Valve\"\n    note: \"Mitral\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::\n\n" +
-            ":::reveal{title=\"Steps\"}\n> Step 1\nBody 1\n:::\n\n" +
-            ":::link{id=\"card1\" title=\"Ref\"}\nSee details\n:::\n");
-        await File.WriteAllTextAsync(Path.Combine(studySrc, "02_quiz.md"),
-            "---\nkind: quiz\ntitle: Rich Quiz\n---\n\n" +
-            ":::mcq{image=\"assets/fig.png\"}\nPick one\n- [x] A\n- [ ] B\n:::\n\n" +
-            ":::flashcard\n:::front\n![](assets/fig.png)\nFront text\n:::back\nBack text\n:::\n\n" +
-            ":::relabel{image=\"assets/fig.png\"}\nboxes:\n  - label: \"Aorta\"\n    rect: [0.1, 0.2, 0.3, 0.4]\n:::\n\n" +
-            ":::spot-error\nThe [~~left~~ -> right] [ventricle] pumps.\n:::\n\n" +
-            ":::case{title=\"Case 1\"}\nPatient stem.\n::::mcq\nSub Q?\n- [x] Yes\n- [ ] No\n::::\n:::\n");
+        var irPath = Path.Combine(ws, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Rich Sync",
+              "components": [
+                {
+                  "id": "art_rich",
+                  "kind": "article",
+                  "title": "Rich Article",
+                  "specs": [
+                    { "id": "s_tbl", "topic": "table", "data": { "title": "Electrolytes", "headers": ["Ion", "Value"], "rows": [["Na+", "140"]] } },
+                    { "id": "s_diag", "topic": "diagram-explore", "data": { "imagePath": "assets/fig.png", "hotspots": [{ "label": "Valve", "note": "Mitral", "rect": [0.1, 0.1, 0.2, 0.2] }] } },
+                    { "id": "s_rev", "topic": "reveal", "data": { "title": "Steps", "steps": [{ "heading": "Step 1", "body": "Body 1" }] } },
+                    { "id": "s_lnk", "topic": "link", "data": { "id": "card1", "title": "Ref", "text": "See details" } }
+                  ]
+                },
+                {
+                  "id": "quiz_rich",
+                  "kind": "quiz",
+                  "title": "Rich Quiz",
+                  "specs": [
+                    { "id": "s_mcq", "topic": "mcq", "data": { "imagePath": "assets/fig.png", "text": "Pick one", "options": [{ "text": "A", "isCorrect": true }, { "text": "B", "isCorrect": false }] } },
+                    { "id": "s_fc", "topic": "flashcard", "data": { "front": { "imagePath": "assets/fig.png", "text": "Front text" }, "back": { "text": "Back text" } } },
+                    { "id": "s_rel", "topic": "relabel", "data": { "imagePath": "assets/fig.png", "boxes": [{ "label": "Aorta", "rect": [0.1, 0.2, 0.3, 0.4] }] } },
+                    { "id": "s_se", "topic": "spot-error", "data": { "text": "The [~~left~~ -> right] [ventricle] pumps." } },
+                    { "id": "s_case", "topic": "case", "data": { "title": "Case 1", "stem": "Patient stem.", "questions": [{ "topic": "mcq", "data": { "text": "Sub Q?", "options": [{ "text": "Yes", "isCorrect": true }, { "text": "No", "isCorrect": false }] } }, { "topic": "numeric", "data": { "prompt": "Value?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }] } }
+                  ]
+                }
+              ]
+            }
+            """);
 
-        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand("./study_src", ws));
+        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand("./session.json", ws));
         Assert.True(syncRes.IsSuccess, syncRes.Error?.Description);
 
         var comps = syncRes.Value.Draft.Components!;
         Assert.Equal(2, comps.Count);
 
         var artItems = comps[0].OrderedItems!;
-        Assert.Contains(artItems, i => i.Topic == "table" && i.Content!.RawText!.Contains("Electrolytes"));
-        Assert.Contains(artItems, i => i.Topic == "diagram-explore" && i.Content!.RawText!.Contains("Valve"));
-        Assert.Contains(artItems, i => i.Topic == "reveal" && i.Content!.RawText!.Contains("Step 1"));
-        Assert.Contains(artItems, i => i.Topic == "link" && i.Content!.RawText!.Contains("id=\"card1\""));
+        Assert.Contains(artItems, i => i.Topic == "table" && i.Content!.Data!.Value.GetRawText().Contains("Electrolytes"));
+        Assert.Contains(artItems, i => i.Topic == "diagram-explore" && i.Content!.Data!.Value.GetRawText().Contains("Valve"));
+        Assert.Contains(artItems, i => i.Topic == "reveal" && i.Content!.Data!.Value.GetRawText().Contains("Step 1"));
+        Assert.Contains(artItems, i => i.Topic == "link" && i.Content!.Data!.Value.GetRawText().Contains("card1"));
 
         var quizItems = comps[1].OrderedItems!;
-        Assert.Contains(quizItems, i => i.Topic == "mcq" && i.Content!.RawText!.Contains("image=\"assets/fig.png\""));
-        Assert.Contains(quizItems, i => i.Topic == "flashcard" && i.Content!.RawText!.Contains("assets/fig.png"));
-        Assert.Contains(quizItems, i => i.Topic == "relabel" && i.Content!.RawText!.Contains("Aorta"));
-        Assert.Contains(quizItems, i => i.Topic == "spot-error" && i.Content!.RawText!.Contains("[~~left~~ -> right]"));
-        Assert.Contains(quizItems, i => i.Topic == "case" && i.Content!.RawText!.Contains("::::mcq"));
+        Assert.Contains(quizItems, i => i.Topic == "mcq" && i.Content!.Data!.Value.GetRawText().Contains("assets/fig.png"));
+        Assert.Contains(quizItems, i => i.Topic == "flashcard" && i.Content!.Data!.Value.GetRawText().Contains("assets/fig.png"));
+        Assert.Contains(quizItems, i => i.Topic == "relabel" && i.Content!.Data!.Value.GetRawText().Contains("Aorta"));
+        Assert.Contains(quizItems, i => i.Topic == "spot-error" && i.Content!.Data!.Value.GetRawText().Contains("[~~left~~ -> right]"));
+        Assert.Contains(quizItems, i => i.Topic == "case" && i.Content!.Data!.Value.GetRawText().Contains("Sub Q?"));
     }
 
     [Fact]
@@ -1675,19 +1673,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.Equal("Replaced Title", afterCancel.Value.Draft.Title);
     }
 
-    [Fact]
-    public void MarkdownSmartWrapper_HandlesUnquotedAndSingleQuotedImageAttributes()
-    {
-        var unquoted = ":::relabel{image=assets/fig.png}\nboxes:\n  - label: \"A\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::";
-        var wrappedUnquoted = MarkdownSmartWrapper.SmartWrapSingleFragment("relabel", null, unquoted, "assets/other.png", null, null, out _);
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(wrappedUnquoted, @"\bimage="));
-        Assert.Contains("image=assets/fig.png", wrappedUnquoted);
-
-        var singleQuoted = ":::relabel{image='assets/placeholder.png'}\nboxes:\n  - label: \"A\"\n    rect: [0.1, 0.1, 0.2, 0.2]\n:::";
-        var wrappedSingle = MarkdownSmartWrapper.SmartWrapSingleFragment("relabel", null, singleQuoted, "assets/real.png", null, null, out _);
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(wrappedSingle, @"\bimage="));
-        Assert.Contains("image=\"assets/real.png\"", wrappedSingle);
-    }
 }
 
 public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
@@ -1757,13 +1742,14 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
 
         var specJson = """
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "Theme Signal Study",
           "components": [
             {
+              "id": "art_intro",
               "kind": "article",
               "title": "Intro",
-              "blocks": [{ "kind": "text", "text": "Hello Meloberry" }]
+              "specs": [{ "id": "s_txt", "topic": "text", "data": { "text": "Hello Meloberry" } }]
             }
           ]
         }
@@ -1819,10 +1805,10 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var webA = Path.Combine(scanDir, "alpha_web");
         var specJson = """
         {
-          "kind": "session",
+          "schemaVersion": "0.0",
           "title": "Discoverable Session",
           "components": [
-            { "kind": "article", "blocks": [{ "kind": "text", "text": "Slide 1" }] }
+            { "id": "art_disc", "kind": "article", "title": "Intro", "specs": [{ "id": "s_txt", "topic": "text", "data": { "text": "Slide 1" } }] }
           ]
         }
         """;
@@ -1926,7 +1912,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             [
                 new BlueprintComponent("a1", BlueprintComponentKind.Article, "Filtration",
                     [
-                        new BlueprintSpecInstance("text_1", "text", 1, null, new BlueprintContentSource(BlueprintContentMode.RawText, "Body")),
+                        new BlueprintSpecInstance("text_1", "text", 1, null, new BlueprintContentSource(BlueprintContentMode.Data, JsonSerializer.SerializeToElement(new { text = "Body" }))),
                         new BlueprintSpecInstance("callout_1", "callout", 1, "clinical", null)
                     ]),
                 new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Empty Quiz", [])
@@ -1959,7 +1945,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             MelomgRuntimeReady: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
         Assert.Contains("Meloberry Live Agent Task", live.Value.Guide);
-        Assert.Contains("mby draft sync ./session.yaml --dry-run", live.Value.Guide);
+        Assert.Contains("mby draft sync ./session.json --dry-run", live.Value.Guide);
         Assert.Contains("mby check --readiness", live.Value.Guide);
         Assert.Contains("mby pdf install", live.Value.Guide);
         Assert.Contains("mby", live.Value.Guide);
@@ -2065,8 +2051,12 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
                   "id": "diag_1",
                   "topic": "diagram-explore",
                   "content": {
-                    "mode": "rawText",
-                    "rawText": ":::diagram-explore{image=\"assets/heart.png\" masks=\"assets/heart.meta.json\"}\n- Aorta: Main systemic artery.\n:::"
+                    "mode": "data",
+                    "data": {
+                      "imagePath": "assets/heart.png",
+                      "masksPath": "assets/heart.meta.json",
+                      "hotspots": [{ "label": "Aorta", "note": "Main systemic artery." }]
+                    }
                   }
                 }
               ]
@@ -2079,17 +2069,17 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
                 {
                   "id": "fb_1",
                   "topic": "fill-blank",
-                  "content": { "mode": "rawText", "rawText": "The {{mitral}} valve separates LA and LV." }
+                  "content": { "mode": "data", "data": { "text": "The {{mitral}} valve separates LA and LV." } }
                 },
                 {
                   "id": "se_1",
                   "topic": "spot-error",
-                  "content": { "mode": "rawText", "rawText": "The [aorta] carries [~~deoxygenated~~ -> oxygenated] blood." }
+                  "content": { "mode": "data", "data": { "text": "The [aorta] carries [~~deoxygenated~~ -> oxygenated] blood." } }
                 },
                 {
                   "id": "rel_1",
                   "topic": "relabel",
-                  "content": { "mode": "rawText", "rawText": ":::relabel{image=\"assets/heart.png\" masks=\"assets/heart.meta.json\"}\nprompt: Label the aorta\ninclude: Aorta\n:::" }
+                  "content": { "mode": "data", "data": { "imagePath": "assets/heart.png", "masksPath": "assets/heart.meta.json", "prompt": "Label the aorta", "include": ["Aorta"] } }
                 }
               ]
             }
@@ -2100,16 +2090,14 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         var jsonOut = Path.Combine(_fx.TempRoot, "scaffold_out", "study.json");
         var res = await scaffold.HandleAsync(new GenerateScaffoldCommand(
             InlineJson: blueprint,
-            Format: "json",
             OutputPath: jsonOut,
-            StageForApply: true,
             BaseDirectoryOverride: srcDir));
         Assert.True(res.IsSuccess, res.Error?.Description);
         var appliedRes = await apply.HandleAsync(new ApplySpecCommand(
             null,
             res.Value.RawJson,
             WorkingDirectory: _fx.WorkDir,
-            AssetBaseDirectoryOverride: res.Value.ApplyAssetBaseDirectory));
+            AssetBaseDirectoryOverride: Path.GetDirectoryName(jsonOut)));
         Assert.True(appliedRes.IsSuccess, appliedRes.Error?.Description);
         Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.png")));
         Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jsonOut)!, "assets", "heart.meta.json")));
@@ -2126,17 +2114,13 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         {
             var mdRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
                 InlineJson: blueprint,
-                Format: "md",
-                OutputPath: mdOutDir,
-                StageForApply: false,
+                OutputPath: Path.Combine(mdOutDir, "session.json"),
                 BaseDirectoryOverride: srcDir));
             Assert.True(mdRes.IsSuccess, mdRes.Error?.Description);
 
             var jRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
                 InlineJson: blueprint,
-                Format: "json",
                 OutputPath: jsonOut,
-                StageForApply: false,
                 BaseDirectoryOverride: srcDir));
             Assert.True(jRes.IsSuccess, jRes.Error?.Description);
 

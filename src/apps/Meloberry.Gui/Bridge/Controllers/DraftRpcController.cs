@@ -19,7 +19,7 @@ public sealed class DraftRpcController(
     SavePresetHandler savePresetHandler,
     DeletePresetHandler deletePresetHandler,
     ApplyPresetHandler applyPresetHandler,
-    IDeclarativeSpecLoader specLoader) : IRpcController
+    ISessionIrLoader sessionIrLoader) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -67,6 +67,10 @@ public sealed class DraftRpcController(
                 var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
                 if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
 
+                JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
+                    ? dataEl.Clone()
+                    : null;
+
                 var command = new MutateDraftCommand(
                     Op: op,
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
@@ -93,11 +97,8 @@ public sealed class DraftRpcController(
                     Modes: RpcParams.GetStringList(parameters, "modes"),
                     HasModes: RpcParams.TryGetProperty(parameters, "modes", out _),
                     ContentMode: contentModeRes.Value,
-                    RawText: RpcParams.GetString(parameters, "rawText"),
-                    MarkdownFilePath: RpcParams.GetString(parameters, "markdownFilePath"),
-                    ImagePath: RpcParams.GetString(parameters, "imagePath"),
-                    Caption: RpcParams.GetString(parameters, "caption"),
-                    AltText: RpcParams.GetString(parameters, "altText"),
+                    Data: data,
+                    BodyFile: RpcParams.GetString(parameters, "bodyFile"),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     Source: "gui");
                 return RpcParams.Box(await mutateDraftHandler.HandleAsync(command, cancellationToken));
@@ -109,23 +110,21 @@ public sealed class DraftRpcController(
                 if (string.IsNullOrWhiteSpace(topic))
                     return RpcParams.MissingParam("topic");
 
-                var rawText = RpcParams.GetString(parameters, "rawText") ?? string.Empty;
-                var subtype = RpcParams.GetString(parameters, "subtype");
-                var imagePath = RpcParams.GetString(parameters, "imagePath");
-                var caption = RpcParams.GetString(parameters, "caption");
-                var altText = RpcParams.GetString(parameters, "altText");
+                JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
+                    ? dataEl.Clone()
+                    : null;
+                var bodyFile = RpcParams.GetString(parameters, "bodyFile");
+                var workspacePath = RpcParams.GetString(parameters, "workspacePath");
 
-                if (string.IsNullOrWhiteSpace(rawText) && string.IsNullOrWhiteSpace(imagePath))
+                if (data is null && string.IsNullOrWhiteSpace(bodyFile))
                     return Result<object?>.Success(new { valid = true, isEmpty = true });
 
-                var parseRes = await specLoader.ParseFragmentAsync(
+                var parseRes = await sessionIrLoader.ParseSpecDataAsync(
                     topic,
-                    rawText,
-                    subtype,
-                    imagePath,
-                    caption,
-                    altText,
-                    cancellationToken);
+                    data,
+                    bodyFile,
+                    workspacePath,
+                    cancellationToken: cancellationToken);
 
                 return parseRes.IsSuccess
                     ? Result<object?>.Success(new { valid = true })

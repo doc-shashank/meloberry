@@ -1,16 +1,14 @@
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
-using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Drafting;
 
 /// <summary>
-/// Reverse-projects persisted <see cref="StudySession"/> workspaces
-/// into an editable <see cref="WorkspaceDraft"/> using canonical Markdown projection.
+/// Reverse-projects persisted <see cref="StudySession"/> workspaces into an editable
+/// <see cref="WorkspaceDraft"/> storing canonical typed JSON spec payloads.
 /// </summary>
 public static class WorkspaceToDraftProjector
 {
@@ -29,12 +27,12 @@ public static class WorkspaceToDraftProjector
             if (comp.Kind == ComponentKind.Article)
             {
                 articleNum++;
-                components.Add(ProjectArticleComponent(comp, $"a{articleNum}", articleNum));
+                components.Add(ProjectArticleComponent(comp, comp.RefKey ?? $"a{articleNum}", articleNum));
             }
             else if (comp.Kind == ComponentKind.Quiz && comp.Quiz is not null)
             {
                 quizNum++;
-                components.Add(ProjectQuizComponent(comp.Quiz, $"q{quizNum}", comp.Title, quizNum));
+                components.Add(ProjectQuizComponent(comp.Quiz, comp.RefKey ?? $"q{quizNum}", comp.Title, quizNum));
             }
         }
 
@@ -63,29 +61,13 @@ public static class WorkspaceToDraftProjector
                 ? (block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : "pearl")
                 : null;
 
-            BlueprintContentSource content;
-            if (block.Kind == ArticleBlockKind.Image)
-            {
-                content = new BlueprintContentSource(
-                    Mode: BlueprintContentMode.ImageFile,
-                    ImagePath: NormalizeRelativeAssetPath(block.ImagePath),
-                    Caption: string.IsNullOrWhiteSpace(block.Caption) ? null : block.Caption.Trim(),
-                    AltText: string.IsNullOrWhiteSpace(block.Alt) ? null : block.Alt.Trim());
-            }
-            else
-            {
-                var markdown = WorkspaceMarkdownProjector.ProjectBlockToMarkdown(block);
-                content = new BlueprintContentSource(
-                    Mode: BlueprintContentMode.RawText,
-                    RawText: markdown);
-            }
-
+            var dataEl = WorkspaceIrProjector.ToJsonElement(WorkspaceIrProjector.ProjectBlockToDataObject(block));
             items.Add(new BlueprintSpecInstance(
-                Id: $"{topic}_{num}",
+                Id: !string.IsNullOrWhiteSpace(block.RefKey) ? block.RefKey : $"{topic}_{num}",
                 Topic: topic,
                 InstanceNumber: num,
                 Subtype: subtype,
-                Content: content));
+                Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: dataEl)));
         }
 
         foreach (var link in comp.LinkCards)
@@ -94,15 +76,13 @@ public static class WorkspaceToDraftProjector
             int num = perTopicCounts.GetValueOrDefault(topic, 0) + 1;
             perTopicCounts[topic] = num;
 
-            var markdown = WorkspaceMarkdownProjector.ProjectLinkCardToMarkdown(link);
+            var dataEl = WorkspaceIrProjector.ToJsonElement(WorkspaceIrProjector.ProjectLinkCardToDataObject(link));
             items.Add(new BlueprintSpecInstance(
-                Id: $"{topic}_{num}",
+                Id: !string.IsNullOrWhiteSpace(link.Id) ? link.Id : $"{topic}_{num}",
                 Topic: topic,
                 InstanceNumber: num,
                 Subtype: null,
-                Content: new BlueprintContentSource(
-                    Mode: BlueprintContentMode.RawText,
-                    RawText: markdown)));
+                Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: dataEl)));
         }
 
         var title = string.IsNullOrWhiteSpace(comp.Title) ? $"Article {fallbackNumber}" : comp.Title.Trim();
@@ -124,15 +104,13 @@ public static class WorkspaceToDraftProjector
             int num = perTopicCounts.GetValueOrDefault(topic, 0) + 1;
             perTopicCounts[topic] = num;
 
-            var markdown = WorkspaceMarkdownProjector.ProjectQuestionToMarkdown(q);
+            var dataEl = WorkspaceIrProjector.ToJsonElement(WorkspaceIrProjector.ProjectQuestionToDataObject(q));
             items.Add(new BlueprintSpecInstance(
-                Id: $"{topic}_{num}",
+                Id: !string.IsNullOrWhiteSpace(q.RefKey) ? q.RefKey : $"{topic}_{num}",
                 Topic: topic,
                 InstanceNumber: num,
                 Subtype: InferQuestionSubtype(q),
-                Content: new BlueprintContentSource(
-                    Mode: BlueprintContentMode.RawText,
-                    RawText: markdown)));
+                Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: dataEl)));
         }
 
         var title = !string.IsNullOrWhiteSpace(componentTitle)
@@ -146,30 +124,32 @@ public static class WorkspaceToDraftProjector
             OrderedItems: items);
     }
 
-    private static string MapBlockKindToTopic(ArticleBlockKind kind) => ArticleBlock.ToWireString(kind);
+    private static string MapBlockKindToTopic(ArticleBlockKind kind) => kind switch
+    {
+        ArticleBlockKind.Image => "image",
+        ArticleBlockKind.Callout => "callout",
+        ArticleBlockKind.Table => "table",
+        ArticleBlockKind.DiagramExplore => "diagram-explore",
+        ArticleBlockKind.Reveal => "reveal",
+        _ => "text"
+    };
 
-    internal static string? InferQuestionSubtype(Question question)
+    private static string? InferQuestionSubtype(Question question)
     {
         if (question is McqQuestion mcq)
-            return mcq.IsMultiCorrect ? "multi" : null;
-
+            return mcq.IsMultiCorrect ? "multi" : "single";
         if (question.Type == QuestionType.Differentiation &&
-            PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff) &&
-            !string.IsNullOrWhiteSpace(diff?.Mode))
-        {
-            return diff.Mode;
-        }
-
+            PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) &&
+            !string.IsNullOrWhiteSpace(dp?.Mode))
+            return dp.Mode;
         if (question.Type == QuestionType.RelabelImage &&
             PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
             !string.IsNullOrWhiteSpace(rel?.Mode))
-        {
             return rel.Mode;
-        }
-
+        if (question.Type == QuestionType.AssertionReason &&
+            PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) &&
+            !string.IsNullOrWhiteSpace(ar?.Scheme))
+            return ar.Scheme;
         return null;
     }
-
-    private static string? NormalizeRelativeAssetPath(string? rawPath) =>
-        PathConfinement.NormalizeRelativeAssetPath(rawPath);
 }

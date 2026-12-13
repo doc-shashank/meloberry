@@ -10,7 +10,7 @@
     const tone = b.tone || 'pearl';
     const hdr = mk('div', 'mby-callout-header');
     if (b.titleHtml) { hdr.innerHTML = b.titleHtml; ctx.renderMathIn(hdr); }
-    else { hdr.textContent = b.title || calloutDefaultTitle(tone); }
+    else { hdr.textContent = calloutDefaultTitle(tone); }
     const body = mk('div', 'mby-callout-body');
     body.innerHTML = b.textHtml;
     ctx.renderMathIn(body);
@@ -21,7 +21,7 @@
   };
 
   MBY.blockSearch['callout'] = (b, parts, ctx) => {
-    if (b.title) parts.push(b.title);
+    if (b.titleHtml) parts.push(ctx.htmlToPlainText(b.titleHtml));
     if (b.textHtml) parts.push(ctx.htmlToPlainText(b.textHtml));
   };
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

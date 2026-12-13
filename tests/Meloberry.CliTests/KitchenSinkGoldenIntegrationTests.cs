@@ -37,8 +37,8 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         var ws = _fx.SubDir("kitchen_ws");
         await SeedKitchenSinkWorkspaceAsync(ws);
 
-        // 1. Sync declarative session.yaml covering all 19 content specs (7 article + 12 quiz) + KaTeX + hover links + images
-        var manifestPath = Path.Combine(ws, "session.yaml");
+        // 1. Sync declarative session.json covering all 19 content specs (7 article + 12 quiz) + KaTeX + hover links + images
+        var manifestPath = Path.Combine(ws, "session.json");
         var syncC = new TestConsole();
         var syncExit = await CliApplicationRunner.ExecuteAsync(
             ["draft", "sync", manifestPath, "--workspace", ws, "--json"],
@@ -155,33 +155,31 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
                 Assert.True(data.GetProperty("includedLayout").GetBoolean());
             }
 
-            // Project imported workspace to Markdown and verify round-trip parseability
+            // Project imported workspace to canonical JSON Session IR and verify round-trip parseability
             using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
             using var scope = sp.CreateScope();
             var resolver = scope.ServiceProvider.GetRequiredService<EntityAddressResolver>();
-            var specLoader = scope.ServiceProvider.GetRequiredService<IDeclarativeSpecLoader>();
+            var irLoader = scope.ServiceProvider.GetRequiredService<ISessionIrLoader>();
 
             var importedStorageDir = Path.Combine(importDest, importedId);
             var resolvedRes = await resolver.ResolveAsync(importedStorageDir);
             Assert.True(resolvedRes.IsSuccess, resolvedRes.Error?.Description);
             Assert.NotNull(resolvedRes.Value.Session);
 
-            var mdFiles = WorkspaceMarkdownProjector.ProjectSessionToFiles(resolvedRes.Value.Session!);
-            Assert.True(mdFiles.Count >= 3);
-            var combinedMd = string.Join("\n", mdFiles.Values);
-            Assert.Contains("vwf_card", combinedMd, StringComparison.Ordinal);
+            var projectedJson = WorkspaceIrProjector.ProjectSessionToIrJson(resolvedRes.Value.Session!);
+            Assert.Contains("vwf_card", projectedJson, StringComparison.Ordinal);
 
-            var mdRoundTripDir = _fx.SubDir("md_roundtrip");
-            foreach (var (relName, content) in mdFiles)
-                await File.WriteAllTextAsync(Path.Combine(mdRoundTripDir, relName), content);
+            var irRoundTripDir = _fx.SubDir("ir_roundtrip");
+            var irPath = Path.Combine(irRoundTripDir, "session.json");
+            await File.WriteAllTextAsync(irPath, projectedJson);
 
-            var reloadedRes = await specLoader.LoadAsync(mdRoundTripDir);
-            Assert.True(reloadedRes.IsSuccess, $"Markdown round-trip reload failed: {reloadedRes.Error?.Description}");
-            Assert.NotNull(reloadedRes.Value.Components);
-            Assert.Equal(2, reloadedRes.Value.Components!.Count);
-            Assert.Equal(6, reloadedRes.Value.Components[0].Blocks!.Count);
-            Assert.Single(reloadedRes.Value.Components[0].Links!);
-            Assert.Equal(12, reloadedRes.Value.Components[1].Questions!.Count);
+            var reloadedRes = await irLoader.LoadFileAsync(irPath);
+            Assert.True(reloadedRes.IsSuccess, $"JSON Session IR round-trip reload failed: {string.Join("; ", reloadedRes.Issues.Select(i => $"{i.Path}: {i.Message}"))}");
+            Assert.NotNull(reloadedRes.Spec?.Components);
+            Assert.Equal(2, reloadedRes.Spec!.Components!.Count);
+            Assert.Equal(6, reloadedRes.Spec.Components[0].Blocks!.Count);
+            Assert.Single(reloadedRes.Spec.Components[0].Links!);
+            Assert.Equal(12, reloadedRes.Spec.Components[1].Questions!.Count);
         }
 
         // 6. Smoke-check LayoutEditorPageBuilder (HTTP + HostBridge) and DraftCanvasPageBuilder (all 7 blocks + all 12 quiz specs)
@@ -341,7 +339,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
 
         await TestAssets.WritePngAsync(Path.Combine(assetsDir, "fig_hemo.png"));
 
-        // 7 Article specs
+        // Plain Markdown prose bodyFile for the text block
         await File.WriteAllTextAsync(Path.Combine(contentDir, "art_text.md"),
             """
             ## Primary Hemostasis
@@ -353,222 +351,260 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             $$
             """);
 
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_callout.md"),
-            """
-            :::callout{tone="clinical" title="Clinical Pearl"}
-            Bernard-Soulier syndrome lacks **GpIb**, impairing adhesion to vWF.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_table.md"),
-            """
-            :::table{title="Platelet Receptors" stickyFirstCol=true hideableCols="2"}
-            | Receptor | Ligand |
-            | --- | --- |
-            | GpIb | vWF |
-            | GpIIb/IIIa | Fibrinogen |
-            :::footnote
-            Key receptors in primary hemostasis.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_diagram.md"),
-            """
-            :::diagram-explore{image="assets/fig_hemo.png" title="Platelet Diagram" caption="Endothelial interface" alt="Hemostasis diagram"}
-            boxes:
-              - label: GpIb
-                rect: [0.1, 0.1, 0.25, 0.25]
-                note: Binds von Willebrand factor on exposed collagen.
-              - label: GpIIb/IIIa
-                rect: [0.55, 0.45, 0.3, 0.25]
-                note: Cross-links adjacent platelets via fibrinogen.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_reveal.md"),
-            """
-            :::reveal{title="Activation Cascade" showFirst=true}
-            > Step 1: Adhesion
-            GpIb binds vWF on subendothelial collagen.
-            > Step 2: Aggregation
-            GpIIb/IIIa links platelets via fibrinogen.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "art_link.md"),
-            """
-            :::link{id="vwf_card" title="von Willebrand Factor"}
-            Multimeric glycoprotein bridging subendothelial collagen and platelet **GpIb**.
-            :::
-            """);
-
-        // 12 Quiz specs
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_mcq.md"),
-            """
-            :::mcq{multi=true}
-            Select true statements about primary hemostasis:
-            - [x] GpIb binds vWF
-            - [x] GpIIb/IIIa binds fibrinogen
-            - [ ] Factor VIII cleaves fibrin
-            :::explanation
-            Both GpIb and GpIIb/IIIa mediate primary plug formation.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_flashcard.md"),
-            """
-            :::flashcard{frontPosition="belowImage"}
-            :::front
-            Primary hemostasis defect with giant platelets?
-            :::back
-            **Bernard-Soulier syndrome** (GpIb deficiency).
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_fill_blank.md"),
-            """
-            :::fill-blank{fuzzy=true}
-            Adhesion requires {{vWF | von Willebrand factor}} and energy $\Delta G < 0$.
-            :::explanation
-            vWF links collagen to GpIb.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_ar.md"),
-            """
-            :::assertion-reason{answer="both-explain" scheme="4opt"}
-            A: Aspirin prolongs bleeding time.
-            R: Aspirin irreversibly acetylates platelet COX-1, blocking TXA2 synthesis.
-            :::explanation
-            Loss of TXA2 impairs platelet aggregation.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_spot_error.md"),
-            """
-            :::spot-error{requireFix=true allowNoError=true}
-            In [primary hemostasis], [GpIb] binds [~~fibrinogen~~ -> vWF] on exposed collagen.
-            :::explanation
-            GpIb binds vWF; GpIIb/IIIa binds fibrinogen.
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_diff.md"),
-            """
-            :::diff{mode="fill" title="Primary vs Secondary Hemostasis"}
-            | Feature | Primary | Secondary |
-            | --- | --- | --- |
-            | Key Cell/Protein | {{Platelets}} | {{Fibrin}} |
-            | Main Test | {{Bleeding time}} | {{PT/aPTT}} |
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_mechanism.md"),
-            """
-            :::mechanism{title="Coagulation Sequence"}
-            1. Endothelial injury exposes tissue factor
-            2a. Factor VIIa activates Factor X
-            2b. Platelet surface provides phospholipid
-            3. Thrombin converts fibrinogen to fibrin
-            ! Plasmin dissolves the clot immediately
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_relabel.md"),
-            """
-            :::relabel{image="assets/fig_hemo.png" mode="bank" style="blur"}
-            prompt: Label the highlighted hemostasis structures:
-            distractors:
-              - Factor XII
-            boxes:
-              - label: GpIb
-                rect: [0.1, 0.1, 0.25, 0.25]
-              - label: Fibrinogen
-                rect: [0.55, 0.45, 0.3, 0.25]
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_case.md"),
-            """
-            :::case{title="Mucocutaneous Bleeding Vignette"}
-            A 16-year-old presents with epistaxis, prolonged bleeding time, and abnormal ristocetin cofactor assay.
-
-            ::::mcq
-            Most likely diagnosis?
-            - [x] von Willebrand disease
-            - [ ] Hemophilia A
-            ::::
-
-            ::::numeric{answer=150 tolerance="5%" unit="x10^9/L"}
-            Lower limit of normal platelet count?
-            ::::
-
-            ::::fill-blank
-            The deficient bridge glycoprotein is {{vWF | von Willebrand factor}}.
-            ::::
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_classify.md"),
-            """
-            :::classify{title="Coagulation Pathways"}
-            [Intrinsic]
-            - Factor XII
-            - Factor XI
-            [Extrinsic]
-            - Factor VII
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_match.md"),
-            """
-            :::match{title="Receptors and Roles"}
-            - GpIb :: Platelet adhesion
-            - GpIIb/IIIa :: Platelet aggregation
-            ! Plasminogen activation
-            :::
-            """);
-
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q_numeric.md"),
-            """
-            :::numeric{answer=9 tolerance="10%" unit="min"}
-            Upper limit of normal bleeding time in minutes?
-            :::
-            """);
-
-        var manifest = """
-            title: "Kitchen Sink All 19 Specs"
-            description: "Golden verification fixture covering all 7 article blocks and all 12 quiz question types."
-            components:
-              - kind: article
-                id: art_ks
-                title: "All 7 Article Specs"
-                specs:
-                  - { id: ks_text, topic: text, file: content/art_text.md }
-                  - { id: ks_image, topic: image, image: assets/fig_hemo.png, caption: "Hemostasis Fig", alt: "Hemostasis diagram" }
-                  - { id: ks_callout, topic: callout, file: content/art_callout.md }
-                  - { id: ks_table, topic: table, file: content/art_table.md }
-                  - { id: ks_diag, topic: diagram-explore, file: content/art_diagram.md }
-                  - { id: ks_reveal, topic: reveal, file: content/art_reveal.md }
-                  - { id: ks_link, topic: link, file: content/art_link.md }
-              - kind: quiz
-                id: quiz_ks
-                title: "All 12 Quiz Specs"
-                specs:
-                  - { id: ks_mcq, topic: mcq, file: content/q_mcq.md }
-                  - { id: ks_fc, topic: flashcard, file: content/q_flashcard.md }
-                  - { id: ks_fb, topic: fill-blank, file: content/q_fill_blank.md }
-                  - { id: ks_ar, topic: assertion-reason, file: content/q_ar.md }
-                  - { id: ks_se, topic: spot-error, file: content/q_spot_error.md }
-                  - { id: ks_diff, topic: diff, file: content/q_diff.md }
-                  - { id: ks_mech, topic: mechanism, file: content/q_mechanism.md }
-                  - { id: ks_rel, topic: relabel, file: content/q_relabel.md }
-                  - { id: ks_case, topic: case, file: content/q_case.md }
-                  - { id: ks_cls, topic: classify, file: content/q_classify.md }
-                  - { id: ks_match, topic: match, file: content/q_match.md }
-                  - { id: ks_num, topic: numeric, file: content/q_numeric.md }
+        var sessionJson = """
+            {
+              "schemaVersion": "0.0",
+              "title": "Kitchen Sink All 19 Specs",
+              "description": "Golden verification fixture covering all 7 article blocks and all 12 quiz question types.",
+              "components": [
+                {
+                  "kind": "article",
+                  "id": "art_ks",
+                  "title": "All 7 Article Specs",
+                  "specs": [
+                    { "id": "ks_text", "topic": "text", "bodyFile": "content/art_text.md" },
+                    {
+                      "id": "ks_image",
+                      "topic": "image",
+                      "data": { "imagePath": "assets/fig_hemo.png", "caption": "Hemostasis Fig", "alt": "Hemostasis diagram" }
+                    },
+                    {
+                      "id": "ks_callout",
+                      "topic": "callout",
+                      "data": {
+                        "tone": "clinical",
+                        "title": "Clinical Pearl",
+                        "text": "Bernard-Soulier syndrome lacks **GpIb**, impairing adhesion to vWF."
+                      }
+                    },
+                    {
+                      "id": "ks_table",
+                      "topic": "table",
+                      "data": {
+                        "title": "Platelet Receptors",
+                        "stickyFirstCol": true,
+                        "hideableCols": [2],
+                        "headers": ["Receptor", "Ligand"],
+                        "alignments": ["left", "left"],
+                        "rows": [["GpIb", "vWF"], ["GpIIb/IIIa", "Fibrinogen"]],
+                        "footnote": "Key receptors in primary hemostasis."
+                      }
+                    },
+                    {
+                      "id": "ks_diag",
+                      "topic": "diagram-explore",
+                      "data": {
+                        "imagePath": "assets/fig_hemo.png",
+                        "title": "Platelet Diagram",
+                        "caption": "Endothelial interface",
+                        "alt": "Hemostasis diagram",
+                        "hotspots": [
+                          { "label": "GpIb", "rect": [0.1, 0.1, 0.25, 0.25], "note": "Binds von Willebrand factor on exposed collagen." },
+                          { "label": "GpIIb/IIIa", "rect": [0.55, 0.45, 0.3, 0.25], "note": "Cross-links adjacent platelets via fibrinogen." }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_reveal",
+                      "topic": "reveal",
+                      "data": {
+                        "title": "Activation Cascade",
+                        "showFirst": true,
+                        "steps": [
+                          { "heading": "Step 1: Adhesion", "body": "GpIb binds vWF on subendothelial collagen." },
+                          { "heading": "Step 2: Aggregation", "body": "GpIIb/IIIa links platelets via fibrinogen." }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_link",
+                      "topic": "link",
+                      "data": {
+                        "id": "vwf_card",
+                        "title": "von Willebrand Factor",
+                        "text": "Multimeric glycoprotein bridging subendothelial collagen and platelet **GpIb**."
+                      }
+                    }
+                  ]
+                },
+                {
+                  "kind": "quiz",
+                  "id": "quiz_ks",
+                  "title": "All 12 Quiz Specs",
+                  "specs": [
+                    {
+                      "id": "ks_mcq",
+                      "topic": "mcq",
+                      "data": {
+                        "isMultiCorrect": true,
+                        "text": "Select true statements about primary hemostasis:",
+                        "options": [
+                          { "text": "GpIb binds vWF", "isCorrect": true },
+                          { "text": "GpIIb/IIIa binds fibrinogen", "isCorrect": true },
+                          { "text": "Factor VIII cleaves fibrin", "isCorrect": false }
+                        ],
+                        "explanation": "Both GpIb and GpIIb/IIIa mediate primary plug formation."
+                      }
+                    },
+                    {
+                      "id": "ks_fc",
+                      "topic": "flashcard",
+                      "data": {
+                        "front": { "text": "Primary hemostasis defect with giant platelets?", "position": "belowImage" },
+                        "back": { "text": "**Bernard-Soulier syndrome** (GpIb deficiency)." }
+                      }
+                    },
+                    {
+                      "id": "ks_fb",
+                      "topic": "fill-blank",
+                      "data": {
+                        "fuzzy": true,
+                        "text": "Adhesion requires {{vWF | von Willebrand factor}} and energy $\\Delta G < 0$.",
+                        "explanation": "vWF links collagen to GpIb."
+                      }
+                    },
+                    {
+                      "id": "ks_ar",
+                      "topic": "assertion-reason",
+                      "data": {
+                        "answer": "both-explain",
+                        "scheme": "4opt",
+                        "assertion": "Aspirin prolongs bleeding time.",
+                        "reason": "Aspirin irreversibly acetylates platelet COX-1, blocking TXA2 synthesis.",
+                        "explanation": "Loss of TXA2 impairs platelet aggregation."
+                      }
+                    },
+                    {
+                      "id": "ks_se",
+                      "topic": "spot-error",
+                      "data": {
+                        "requireFix": true,
+                        "allowNoError": true,
+                        "text": "In [primary hemostasis], [GpIb] binds [~~fibrinogen~~ -> vWF] on exposed collagen.",
+                        "explanation": "GpIb binds vWF; GpIIb/IIIa binds fibrinogen."
+                      }
+                    },
+                    {
+                      "id": "ks_diff",
+                      "topic": "diff",
+                      "data": {
+                        "mode": "fill",
+                        "title": "Primary vs Secondary Hemostasis",
+                        "headers": ["Feature", "Primary", "Secondary"],
+                        "alignments": ["left", "left", "left"],
+                        "rows": [
+                          ["Key Cell/Protein", "{{Platelets}}", "{{Fibrin}}"],
+                          ["Main Test", "{{Bleeding time}}", "{{PT/aPTT}}"]
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_mech",
+                      "topic": "mechanism",
+                      "data": {
+                        "title": "Coagulation Sequence",
+                        "steps": [
+                          { "orderGroup": 1, "text": "Endothelial injury exposes tissue factor", "isDistractor": false },
+                          { "orderGroup": 2, "text": "Factor VIIa activates Factor X", "isDistractor": false },
+                          { "orderGroup": 2, "text": "Platelet surface provides phospholipid", "isDistractor": false },
+                          { "orderGroup": 3, "text": "Thrombin converts fibrinogen to fibrin", "isDistractor": false },
+                          { "orderGroup": 0, "text": "Plasmin dissolves the clot immediately", "isDistractor": true }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_rel",
+                      "topic": "relabel",
+                      "data": {
+                        "imagePath": "assets/fig_hemo.png",
+                        "mode": "bank",
+                        "style": "blur",
+                        "prompt": "Label the highlighted hemostasis structures:",
+                        "distractors": ["Factor XII"],
+                        "boxes": [
+                          { "label": "GpIb", "rect": [0.1, 0.1, 0.25, 0.25] },
+                          { "label": "Fibrinogen", "rect": [0.55, 0.45, 0.3, 0.25] }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_case",
+                      "topic": "case",
+                      "data": {
+                        "title": "Mucocutaneous Bleeding Vignette",
+                        "stem": "A 16-year-old presents with epistaxis, prolonged bleeding time, and abnormal ristocetin cofactor assay.",
+                        "questions": [
+                          {
+                            "topic": "mcq",
+                            "data": {
+                              "text": "Most likely diagnosis?",
+                              "options": [
+                                { "text": "von Willebrand disease", "isCorrect": true },
+                                { "text": "Hemophilia A", "isCorrect": false }
+                              ]
+                            }
+                          },
+                          {
+                            "topic": "numeric",
+                            "data": {
+                              "prompt": "Lower limit of normal platelet count?",
+                              "answer": 150,
+                              "tolerance": 5,
+                              "toleranceMode": "percent",
+                              "unit": "x10^9/L"
+                            }
+                          },
+                          {
+                            "topic": "fill-blank",
+                            "data": {
+                              "text": "The deficient bridge glycoprotein is {{vWF | von Willebrand factor}}."
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_cls",
+                      "topic": "classify",
+                      "data": {
+                        "title": "Coagulation Pathways",
+                        "buckets": ["Intrinsic", "Extrinsic"],
+                        "items": [
+                          { "bucket": "Intrinsic", "text": "Factor XII" },
+                          { "bucket": "Intrinsic", "text": "Factor XI" },
+                          { "bucket": "Extrinsic", "text": "Factor VII" }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_match",
+                      "topic": "match",
+                      "data": {
+                        "title": "Receptors and Roles",
+                        "pairs": [
+                          { "left": "GpIb", "right": "Platelet adhesion" },
+                          { "left": "GpIIb/IIIa", "right": "Platelet aggregation" }
+                        ],
+                        "distractors": ["Plasminogen activation"]
+                      }
+                    },
+                    {
+                      "id": "ks_num",
+                      "topic": "numeric",
+                      "data": {
+                        "prompt": "Upper limit of normal bleeding time in minutes?",
+                        "answer": 9,
+                        "tolerance": 10,
+                        "toleranceMode": "percent",
+                        "unit": "min"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """;
 
-        await File.WriteAllTextAsync(Path.Combine(ws, "session.yaml"), manifest);
+        await File.WriteAllTextAsync(Path.Combine(ws, "session.json"), sessionJson);
     }
 }

@@ -50,7 +50,7 @@ public sealed class FinalizeDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
     GenerateScaffoldHandler generateScaffoldHandler,
-    IDeclarativeSpecLoader specLoader,
+    ISessionIrLoader sessionIrLoader,
     ApplySpecHandler applySpecHandler,
     BuildWebAppHandler buildWebAppHandler,
     IChainTransactionManager transactionManager,
@@ -69,7 +69,6 @@ public sealed class FinalizeDraftHandler(
         var loadedDraft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
         var snapshot = loadedDraft.ToSnapshot() with { WorkingDirectory = fullWs };
 
-        // Pre-validate and normalize all referenced MarkdownFilePath and ImagePath values to workspace-relative forward-slash paths
         var activeIds = loadedDraft.ResolveActiveComponents()
             .Select(c => c.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -152,14 +151,12 @@ public sealed class FinalizeDraftHandler(
         {
             using var tx = transactionManager.Begin();
 
-            // 1. Compile draft into in-memory Markdown files without writing a temp stage_* folder on disk
+            // 1. Compile draft into canonical Session IR JSON in memory
             var scaffoldRes = await generateScaffoldHandler.HandleAsync(
                 new GenerateScaffoldCommand(
                     InputFilePath: null,
                     InlineJson: blueprintJson,
-                    Format: "md",
                     OutputPath: null,
-                    StageForApply: false,
                     AllowPlaceholders: effectiveAllowPlaceholders,
                     BaseDirectoryOverride: fullWs),
                 cancellationToken);
@@ -168,8 +165,8 @@ public sealed class FinalizeDraftHandler(
                 return scaffoldRes.Error!;
 
             generatedScaffold = scaffoldRes.Value;
-            if (generatedScaffold.MarkdownFiles is not { Count: > 0 })
-                return new Error("Draft.FinalizeFailed", "In-memory scaffold produced no Markdown files.", ErrorType.Failure);
+            if (string.IsNullOrWhiteSpace(generatedScaffold.RawJson))
+                return new Error("Draft.FinalizeFailed", "In-memory scaffold produced empty Session IR JSON.", ErrorType.Failure);
 
             // Only create a lightweight temp asset overlay when placeholder.png is needed and missing in workspace
             string assetBaseDir = fullWs;
@@ -186,14 +183,18 @@ public sealed class FinalizeDraftHandler(
                 assetBaseDir = tempAssetOverlayDir;
             }
 
-            // 2. Parse Markdown bundle directly in-memory into DeclarativeApplySpec
-            var parsedSpecRes = await specLoader.LoadFromMarkdownFilesAsync(
-                generatedScaffold.MarkdownFiles,
+            // 2. Parse canonical Session IR JSON directly in memory
+            var irLoadRes = await sessionIrLoader.LoadJsonAsync(
+                generatedScaffold.RawJson,
                 assetBaseDir,
+                sourceLabel: "draft-session.json",
                 cancellationToken);
 
-            if (!parsedSpecRes.IsSuccess)
-                return AttachStageHint(parsedSpecRes.Error!, stageDir);
+            if (!irLoadRes.IsSuccess)
+            {
+                var first = irLoadRes.Issues[0];
+                return AttachStageHint(new Error(first.ErrorCode, $"{first.Path}: {first.Message}", ErrorType.Validation, Path: first.Path, Hint: first.Hint), stageDir);
+            }
 
             // 3. Apply in-memory spec directly to workspace store
             var applyRes = await applySpecHandler.HandleAsync(
@@ -201,7 +202,7 @@ public sealed class FinalizeDraftHandler(
                     JsonFilePath: null,
                     WorkingDirectory: applyWorkDir,
                     AssetBaseDirectoryOverride: assetBaseDir,
-                    PreParsedSpec: parsedSpecRes.Value),
+                    PreParsedSpec: irLoadRes.Spec),
                 cancellationToken);
 
             if (!applyRes.IsSuccess)
@@ -291,8 +292,7 @@ public sealed class FinalizeDraftHandler(
         {
             TemporaryWorkspaceCleanup.TryDeleteDirectory(tempAssetOverlayDir);
 
-            // Preserve failed staging files on disk ONLY when finalization fails after scaffold generation
-            if (!succeeded && generatedScaffold?.MarkdownFiles is { Count: > 0 })
+            if (!succeeded && !string.IsNullOrWhiteSpace(generatedScaffold?.RawJson))
             {
                 TryWriteFailedStage(stageDir, fullWs, generatedScaffold);
                 PruneOldFailedStages(Path.GetDirectoryName(stageDir), maxKeep: 3);
@@ -335,8 +335,7 @@ public sealed class FinalizeDraftHandler(
         try
         {
             Directory.CreateDirectory(stageDir);
-            foreach (var (fileName, content) in scaffold.MarkdownFiles!)
-                File.WriteAllText(Path.Combine(stageDir, fileName), content);
+            File.WriteAllText(Path.Combine(stageDir, "session.json"), scaffold.RawJson);
 
             if (scaffold.RequiresPlaceholderImage)
             {
@@ -359,10 +358,7 @@ public sealed class FinalizeDraftHandler(
                 }
             }
         }
-        catch
-        {
-            // Best-effort failure-stage preservation for user/agent inspection.
-        }
+        catch { }
     }
 
     private static Error AttachStageHint(Error err, string stageDir)

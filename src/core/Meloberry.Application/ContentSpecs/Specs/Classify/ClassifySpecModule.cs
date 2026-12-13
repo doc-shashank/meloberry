@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,24 +10,22 @@ public sealed class ClassifySpecModule : IContentSpecModule
     public static ClassifySpecModule Instance { get; } = new();
 
     public IContentSpecDescriptor Descriptor => ClassifySpecDescriptor.Instance;
-    public string MarkdownHint => "Wrap in `:::classify` ... `:::` and group items under `[Bucket Name]` headings.";
-    public string MarkdownStarter => ":::classify\n[Category A]\n- Item 1\n- Item 2\n[Category B]\n- Item 3\n:::";
+    public string AuthoringHint => "Provide 2..4 buckets[] and items [{bucket, text}] with optional title and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "classify",
             CompactSignature: """
-                // Question: classify (sort shuffled chips into 2-4 named category buckets)
-                { type:"classify", ref?:string, title?:string, buckets:string[], items:[{bucket:string,text:string}], explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::classify{title?="..."}\n[Bucket A]\n- Item 1\n[Bucket B]\n- Item 2\n:::explanation\n...\n:::
+                // Quiz spec: classify (sort shuffled chips into 2-4 named category buckets)
+                { id?:string, topic:"classify", data:{ title?:string, buckets:string[], items:[{bucket:string,text:string}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::classify{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Interactive multi-bucket classification / grouping drill with click-to-sort and drag-and-drop.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("classify"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("classify"),
                 new("title", "string", false, "Optional prompt/heading."),
                 new("buckets", "array<string>", true, "2 to 4 bucket names."),
                 new("items", "array<classifyItem>", true, "Items mapped via bucket name."),
@@ -37,7 +34,6 @@ public sealed class ClassifySpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "classify",
                 title = "Sort Diuretics",
                 buckets = new[] { "Loop", "Thiazide" },
                 items = new object[]
@@ -103,25 +99,5 @@ public sealed class ClassifySpecModule : IContentSpecModule
                 context.AddError("Lint.EmptyClassifyBucket", pq.Id, $"Classify bucket '{b.Name}' has 0 items assigned.");
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<ClassifyPayload>(question.PayloadJson, out var cls);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (!string.IsNullOrWhiteSpace(cls?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(cls.Title)}\"");
-        sb.AppendLine(attrs.Count == 0 ? $"{fence}classify" : $"{fence}classify{{{string.Join(' ', attrs)}}}");
-        foreach (var b in cls?.Buckets ?? [])
-        {
-            sb.AppendLine($"[{b.Name}]");
-            foreach (var it in (cls?.Items ?? []).Where(x => x.BucketId == b.BucketId))
-                sb.AppendLine($"- {it.Text}");
-        }
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, cls?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

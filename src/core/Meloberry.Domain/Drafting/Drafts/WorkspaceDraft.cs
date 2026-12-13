@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Presets;
@@ -665,19 +666,41 @@ public sealed class WorkspaceDraft
 
         return mode switch
         {
-            BlueprintContentMode.RawText => !string.IsNullOrWhiteSpace(content?.RawText)
+            BlueprintContentMode.BodyFile => !string.IsNullOrWhiteSpace(content?.BodyFile)
                 ? (true, null)
-                : (false, "Raw text content is empty."),
-            BlueprintContentMode.MarkdownFile => !string.IsNullOrWhiteSpace(content?.MarkdownFilePath)
-                ? (true, null)
-                : (false, "Markdown file path is empty."),
-            BlueprintContentMode.ImageFile when string.IsNullOrWhiteSpace(content?.ImagePath) =>
-                (false, "Image file path is empty."),
-            BlueprintContentMode.ImageFile when topicLower is not ("image" or "link") && string.IsNullOrWhiteSpace(content.RawText) =>
-                (false, $"Attached image on '{topicLower}' requires accompanying Markdown body text."),
-            BlueprintContentMode.ImageFile => (true, null),
+                : (false, "Body Markdown file path is empty."),
+            BlueprintContentMode.Data => EvaluateJsonDataReadiness(topicLower, content?.Data),
             _ => (false, "No content provided.")
         };
+    }
+
+    private static (bool IsFilled, string? Reason) EvaluateJsonDataReadiness(string topicLower, JsonElement? data)
+    {
+        if (data is not { ValueKind: JsonValueKind.Object } obj)
+            return (false, "Structured spec data object is missing.");
+
+        if (!obj.EnumerateObject().Any())
+            return (false, "Structured spec data object is empty.");
+
+        if (topicLower == "image")
+        {
+            return obj.TryGetProperty("imagePath", out var imgEl) &&
+                   imgEl.ValueKind == JsonValueKind.String &&
+                   !string.IsNullOrWhiteSpace(imgEl.GetString())
+                ? (true, null)
+                : (false, "Image spec requires a non-empty 'imagePath'.");
+        }
+
+        if (topicLower == "text")
+        {
+            return obj.TryGetProperty("text", out var txtEl) &&
+                   txtEl.ValueKind == JsonValueKind.String &&
+                   !string.IsNullOrWhiteSpace(txtEl.GetString())
+                ? (true, null)
+                : (false, "Text spec requires a non-empty 'text' field.");
+        }
+
+        return (true, null);
     }
 
     public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind) => kind switch

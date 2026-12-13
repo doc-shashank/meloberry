@@ -21,7 +21,7 @@ namespace Meloberry.Infrastructure.WebApp;
 /// and the real 19-spec <see cref="WebComponentCatalog"/> renderers.
 /// </summary>
 public sealed class DraftCanvasPageBuilder(
-    IDeclarativeSpecLoader specLoader,
+    ISessionIrLoader sessionIrLoader,
     ISpecIconProvider specIconProvider) : IDraftCanvasPageBuilder
 {
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
@@ -808,11 +808,11 @@ body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { displa
     {
         var iconSvg = icons.TryGetValue(spec.Topic, out var svg) ? svg : string.Empty;
         var mode = spec.Content?.Mode ?? CanvasContentMode.None;
+        bool hasDataObj = spec.Content?.Data is { ValueKind: JsonValueKind.Object } dObj && dObj.EnumerateObject().Any();
         bool isEmpty = mode switch
         {
-            CanvasContentMode.RawText => string.IsNullOrWhiteSpace(spec.Content?.RawText),
-            CanvasContentMode.MarkdownFile => string.IsNullOrWhiteSpace(spec.Content?.MarkdownFilePath),
-            CanvasContentMode.ImageFile => string.IsNullOrWhiteSpace(spec.Content?.ImagePath) && string.IsNullOrWhiteSpace(spec.Content?.RawText),
+            CanvasContentMode.Data => !hasDataObj,
+            CanvasContentMode.BodyFile => string.IsNullOrWhiteSpace(spec.Content?.BodyFile),
             _ => true
         };
 
@@ -826,11 +826,14 @@ body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { displa
                 IsEmpty: true);
         }
 
-        string rawBody = string.Empty;
         string? linkedFilePath = null;
-        if (mode == CanvasContentMode.MarkdownFile)
+        string mathProbe = spec.Content?.Data is { ValueKind: JsonValueKind.Object } probeData
+            ? probeData.GetRawText()
+            : string.Empty;
+
+        if (mode == CanvasContentMode.BodyFile)
         {
-            linkedFilePath = spec.Content!.MarkdownFilePath;
+            linkedFilePath = spec.Content!.BodyFile;
             if (string.IsNullOrWhiteSpace(fullWs) ||
                 !PathConfinement.TryResolveInside(fullWs, linkedFilePath, out var fullFile) ||
                 !File.Exists(fullFile))
@@ -845,25 +848,20 @@ body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { displa
                     ErrorMessage: $"Linked Markdown file '{linkedFilePath}' was not found.",
                     ErrorHint: "Check that the file exists inside the active workspace.");
             }
-            rawBody = await File.ReadAllTextAsync(fullFile, cancellationToken);
-        }
-        else
-        {
-            rawBody = spec.Content?.RawText ?? string.Empty;
+            mathProbe += "\n" + await File.ReadAllTextAsync(fullFile, cancellationToken);
         }
 
-        bool containsMath = rawBody.Contains('$', StringComparison.Ordinal) ||
-                            rawBody.Contains(@"\(", StringComparison.Ordinal) ||
-                            rawBody.Contains(@"\[", StringComparison.Ordinal);
+        bool containsMath = mathProbe.Contains('$', StringComparison.Ordinal) ||
+                            mathProbe.Contains(@"\(", StringComparison.Ordinal) ||
+                            mathProbe.Contains(@"\[", StringComparison.Ordinal);
 
-        var parseRes = await specLoader.ParseFragmentAsync(
+        var parseRes = await sessionIrLoader.ParseSpecDataAsync(
             spec.Topic,
-            rawBody,
-            spec.Subtype,
-            spec.Content?.ImagePath,
-            spec.Content?.Caption,
-            spec.Content?.AltText,
-            cancellationToken);
+            spec.Content?.Data,
+            linkedFilePath,
+            string.IsNullOrWhiteSpace(fullWs) ? null : fullWs,
+            spec.Id,
+            cancellationToken: cancellationToken);
 
         if (!parseRes.IsSuccess)
         {

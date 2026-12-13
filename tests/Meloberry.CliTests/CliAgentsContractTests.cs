@@ -76,28 +76,48 @@ public sealed partial class CliAgentsContractTests : IDisposable
         var ws = _fx.SubDir("finalize_pkg_ws");
         var contentDir = Path.Combine(ws, "content");
         Directory.CreateDirectory(contentDir);
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await File.WriteAllTextAsync(Path.Combine(contentDir, "intro.md"), "## Cardiac Output\n\n$CO = HR \\times SV$.");
-        await File.WriteAllTextAsync(Path.Combine(contentDir, "q1.md"), ":::mcq\nStroke volume increases with:\n- [x] Increased preload\n- [ ] Decreased contractility\n:::");
 
-        var yamlPath = Path.Combine(ws, "session.yaml");
-        await File.WriteAllTextAsync(yamlPath, """
-            title: "Hemodynamics Package Test"
-            components:
-              - kind: article
-                id: art_hemo
-                title: "Hemodynamics"
-                specs:
-                  - { id: s_intro, topic: text, file: content/intro.md }
-              - kind: quiz
-                id: quiz_hemo
-                title: "Quiz"
-                specs:
-                  - { id: q_sv, topic: mcq, file: content/q1.md }
+        var jsonPath = Path.Combine(ws, "session.json");
+        await File.WriteAllTextAsync(jsonPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Hemodynamics Package Test",
+              "components": [
+                {
+                  "kind": "article",
+                  "id": "art_hemo",
+                  "title": "Hemodynamics",
+                  "specs": [
+                    { "id": "s_intro", "topic": "text", "bodyFile": "content/intro.md" }
+                  ]
+                },
+                {
+                  "kind": "quiz",
+                  "id": "quiz_hemo",
+                  "title": "Quiz",
+                  "specs": [
+                    {
+                      "id": "q_sv",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Stroke volume increases with:",
+                        "options": [
+                          { "text": "Increased preload", "isCorrect": true },
+                          { "text": "Decreased contractility", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """);
 
         var syncC = new TestConsole();
         var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", yamlPath, "--workspace", ws, "--json"],
+            ["draft", "sync", jsonPath, "--workspace", ws, "--json"],
             syncC, _fx.AppDataDir);
         Assert.True(syncExit == ExitCodes.Success, $"sync failed: {syncC.StandardOutput}\n{syncC.StandardError}");
 

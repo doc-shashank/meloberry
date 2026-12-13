@@ -1,6 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -45,11 +45,8 @@ public sealed record MutateDraftCommand(
     IReadOnlyList<string>? Modes = null,
     bool HasModes = false,
     BlueprintContentMode? ContentMode = null,
-    string? RawText = null,
-    string? MarkdownFilePath = null,
-    string? ImagePath = null,
-    string? Caption = null,
-    string? AltText = null,
+    JsonElement? Data = null,
+    string? BodyFile = null,
     bool EmitSignal = false,
     string? SignalDirectory = null,
     string? Source = null,
@@ -66,7 +63,7 @@ public sealed record MutateDraftResponse(
 
 internal static class DraftValidationHelpers
 {
-    public static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.LenientCamelCase;
+    public static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.StrictCamelCase;
 
     private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -116,6 +113,75 @@ internal static class DraftValidationHelpers
         return rel;
     }
 
+    public static Result<JsonElement> NormalizeDataObjectFilePaths(
+        IWorkingDirectoryProvider wd,
+        string fullWs,
+        JsonElement data,
+        bool requireExists)
+    {
+        var node = JsonNode.Parse(data.GetRawText());
+        if (node is not JsonObject rootObj)
+            return DraftErrors.InvalidDraft("Spec content 'data' must be a JSON object.");
+
+        var normRes = NormalizeNodePathsRecursive(wd, fullWs, rootObj, requireExists);
+        if (!normRes.IsSuccess) return normRes.Error!;
+
+        using var doc = JsonDocument.Parse(rootObj.ToJsonString());
+        return doc.RootElement.Clone();
+    }
+
+    private static Result NormalizeNodePathsRecursive(
+        IWorkingDirectoryProvider wd,
+        string fullWs,
+        JsonNode? node,
+        bool requireExists)
+    {
+        if (node is JsonObject obj)
+        {
+            var keys = obj.Select(kv => kv.Key).ToList();
+            foreach (var key in keys)
+            {
+                var child = obj[key];
+                if (key == "imagePath" && child is JsonValue jv && jv.TryGetValue<string>(out var rawImg) && !string.IsNullOrWhiteSpace(rawImg))
+                {
+                    if (PathConfinement.IsPlaceholderAssetPath(rawImg))
+                    {
+                        obj[key] = PathConfinement.PlaceholderAssetPath;
+                        continue;
+                    }
+                    var imgRes = ValidateAndNormalizeWorkspaceFile(wd, fullWs, rawImg, isImage: true, requireExists: requireExists);
+                    if (!imgRes.IsSuccess) return imgRes.Error!;
+                    obj[key] = imgRes.Value;
+                }
+                else if (key == "masksPath" && child is JsonValue mv && mv.TryGetValue<string>(out var rawMask) && !string.IsNullOrWhiteSpace(rawMask))
+                {
+                    if (!PathConfinement.TryResolveInsideAllowingAbsolute(fullWs, rawMask, out var resolvedMask))
+                        return DraftErrors.InvalidPath(rawMask, "Masks sidecar path escapes the active workspace directory.");
+                    if (!resolvedMask.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                        return DraftErrors.InvalidExtension(rawMask, ".meta.json or .json");
+                    if (requireExists && !wd.FileExists(resolvedMask))
+                        return DraftErrors.FileNotFound(rawMask);
+                    obj[key] = Path.GetRelativePath(fullWs, resolvedMask).Replace('\\', '/');
+                }
+                else
+                {
+                    var sub = NormalizeNodePathsRecursive(wd, fullWs, child, requireExists);
+                    if (!sub.IsSuccess) return sub.Error!;
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+            {
+                var sub = NormalizeNodePathsRecursive(wd, fullWs, item, requireExists);
+                if (!sub.IsSuccess) return sub.Error!;
+            }
+        }
+
+        return Result.Success();
+    }
+
     public static Result<WorkspaceDraftSnapshot> NormalizeSnapshotFilePaths(
         IWorkingDirectoryProvider wd,
         string fullWs,
@@ -140,45 +206,37 @@ internal static class DraftValidationHelpers
             foreach (var inst in comp.OrderedItems)
             {
                 var content = inst.Content;
-                if (content is null)
+                if (content is null || !shouldValidate)
                 {
                     updatedItems.Add(inst);
                     continue;
                 }
 
-                string? normalizedMd = content.MarkdownFilePath;
-                string? normalizedImg = content.ImagePath;
+                string? normalizedBody = content.BodyFile;
+                JsonElement? normalizedData = content.Data;
 
-                if (shouldValidate && content.Mode == BlueprintContentMode.MarkdownFile && !string.IsNullOrWhiteSpace(content.MarkdownFilePath))
+                if (content.Mode == BlueprintContentMode.BodyFile && !string.IsNullOrWhiteSpace(content.BodyFile))
                 {
-                    var mdRes = ValidateAndNormalizeWorkspaceFile(wd, fullWs, content.MarkdownFilePath, isImage: false, requireExists: requireExists);
+                    var mdRes = ValidateAndNormalizeWorkspaceFile(wd, fullWs, content.BodyFile, isImage: false, requireExists: requireExists);
                     if (!mdRes.IsSuccess) return mdRes.Error!;
-                    normalizedMd = mdRes.Value;
+                    normalizedBody = mdRes.Value;
                 }
 
-                if (shouldValidate && content.Mode == BlueprintContentMode.ImageFile && !string.IsNullOrWhiteSpace(content.ImagePath))
+                if (content.Data is { ValueKind: JsonValueKind.Object } dataObj)
                 {
-                    var imgRes = ValidateAndNormalizeWorkspaceFile(wd, fullWs, content.ImagePath, isImage: true, requireExists: requireExists);
-                    if (!imgRes.IsSuccess) return imgRes.Error!;
-                    normalizedImg = imgRes.Value;
+                    var dataRes = NormalizeDataObjectFilePaths(wd, fullWs, dataObj, requireExists: requireExists);
+                    if (!dataRes.IsSuccess) return dataRes.Error!;
+                    normalizedData = dataRes.Value;
                 }
 
-                if (!string.Equals(normalizedMd, content.MarkdownFilePath, StringComparison.Ordinal) ||
-                    !string.Equals(normalizedImg, content.ImagePath, StringComparison.Ordinal))
+                updatedItems.Add(inst with
                 {
-                    updatedItems.Add(inst with
+                    Content = content with
                     {
-                        Content = content with
-                        {
-                            MarkdownFilePath = normalizedMd,
-                            ImagePath = normalizedImg
-                        }
-                    });
-                }
-                else
-                {
-                    updatedItems.Add(inst);
-                }
+                        BodyFile = normalizedBody,
+                        Data = normalizedData
+                    }
+                });
             }
 
             updatedComponents.Add(comp with { OrderedItems = updatedItems });
@@ -309,11 +367,8 @@ public sealed class MutateDraftHandler(
                     workingDirectoryProvider,
                     fullWs,
                     mode,
-                    command.RawText,
-                    command.MarkdownFilePath,
-                    command.ImagePath,
-                    command.Caption,
-                    command.AltText);
+                    command.Data,
+                    command.BodyFile);
                 if (!contentRes.IsSuccess) return contentRes.Error!;
                 content = contentRes.Value;
             }
@@ -336,7 +391,7 @@ public sealed class MutateDraftHandler(
             TargetIndex: command.TargetIndex,
             SpecId: command.SpecId,
             Topic: command.Topic,
-            Quantity: command.Quantity,
+            Quantity: command.Quantity <= 0 ? 1 : command.Quantity,
             Subtype: command.Subtype,
             HasSubtype: command.HasSubtype,
             Notes: command.Notes,
@@ -345,8 +400,10 @@ public sealed class MutateDraftHandler(
             HasModes: command.HasModes,
             Content: content));
 
-        if (!outcomeRes.IsSuccess) return outcomeRes.Error!;
+        if (!outcomeRes.IsSuccess)
+            return outcomeRes.Error!;
 
+        var outcome = outcomeRes.Value;
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
         var signalPath = await DraftSignalPublisher.PublishAsync(
@@ -354,10 +411,10 @@ public sealed class MutateDraftHandler(
             signalPolicy,
             eventBus,
             fullWs,
-            op: outcomeRes.Value.Op,
-            summary: outcomeRes.Value.Summary,
-            targetComponentId: outcomeRes.Value.TargetComponentId,
-            targetSpecId: outcomeRes.Value.TargetSpecId,
+            op: outcome.Op,
+            summary: outcome.Summary,
+            targetComponentId: outcome.TargetComponentId,
+            targetSpecId: outcome.TargetSpecId,
             source: command.Source,
             emitSignal: command.EmitSignal,
             suppressSignal: command.SuppressSignal,
@@ -365,15 +422,14 @@ public sealed class MutateDraftHandler(
             cancellationToken: cancellationToken);
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
-        var snapshot = outcomeRes.Value.Draft with { WorkingDirectory = fullWs, AgentsMdExists = agentsExists };
-
+        var finalSnap = outcome.Draft with { WorkingDirectory = fullWs, AgentsMdExists = agentsExists };
         return new MutateDraftResponse(
             fullWs,
-            outcomeRes.Value.Op,
-            outcomeRes.Value.Summary,
-            outcomeRes.Value.TargetComponentId,
-            outcomeRes.Value.TargetSpecId,
-            snapshot,
+            outcome.Op,
+            outcome.Summary,
+            outcome.TargetComponentId,
+            outcome.TargetSpecId,
+            finalSnap,
             signalPath);
     }
 }

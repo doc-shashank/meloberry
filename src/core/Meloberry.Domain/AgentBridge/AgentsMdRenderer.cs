@@ -20,7 +20,7 @@ public static class AgentsMdRenderer
         var sb = new StringBuilder();
         sb.AppendLine("# AGENTS.md — Meloberry Workspace Contract");
         sb.AppendLine();
-        sb.AppendLine($"Generated natively by **{input.ExecutableName} v{input.Version}**. Read the exported specification docs in `./docs/` and author study sessions using `./mby_builder.py` -> `./session.yaml`.");
+        sb.AppendLine($"Generated natively by **{input.ExecutableName} v{input.Version}**. Read the exported specification docs in `./docs/` and author study sessions using `./mby_builder.py` -> `./session.json`.");
         sb.AppendLine();
 
         AppendToolsetSection(sb, input, Cmd);
@@ -76,9 +76,9 @@ public static class AgentsMdRenderer
         sb.AppendLine();
         sb.AppendLine($"- **Target Container**: {FormatContainerLabel()}");
         sb.AppendLine($"- **Refresh Docs / SDK (if missing)**: `{cmd} prime --workspace . --json`");
-        sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit `./session.yaml` + `./generated-specs/*.md`.");
-        sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.yaml --dry-run --workspace . --json`");
-        sb.AppendLine($"- **Apply & Live Studio Sync**: `{cmd} draft sync ./session.yaml --workspace . --json`");
+        sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit canonical `./session.json` (`schemaVersion: \"0.0\"`).");
+        sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json`");
+        sb.AppendLine($"- **Apply & Live Studio Sync**: `{cmd} draft sync ./session.json --workspace . --json`");
         sb.AppendLine($"- **Readiness & Finalize**: `{cmd} check --readiness --workspace . --json` -> `{cmd} draft finalize --workspace . --all-themes --verify --json`");
         sb.AppendLine($"- **Headless QA**: `{cmd} analyze ./dist_web --headless --json`");
         sb.AppendLine();
@@ -93,7 +93,7 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.PythonSdkDocPath}`](./{WorkspaceDocsRenderer.PythonSdkDocPath}) — Complete `mby_builder.py` Python SDK API & examples");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`](./{WorkspaceDocsRenderer.ArticleBlocksDocPath}) — Exhaustive reference for all 7 article blocks");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`](./{WorkspaceDocsRenderer.QuizQuestionsDocPath}) — Exhaustive reference for all 12 quiz questions");
-        sb.AppendLine($"- Quick terminal lookup: `{cmd} spec <topic>`");
+        sb.AppendLine($"- Quick terminal lookup: `{cmd} spec <topic>` or `{cmd} spec --schema --json` (Draft 2020-12 JSON Schema)");
         sb.AppendLine();
     }
 
@@ -119,8 +119,8 @@ public static class AgentsMdRenderer
 
         - **Primary CLI (`{{Cmd}}`)** (CWD/workspace-scoped):
           - `{{Cmd}} draft get --workspace . --json`
-          - `{{Cmd}} draft sync ./session.yaml --dry-run --workspace . --json`
-          - `{{Cmd}} draft sync ./session.yaml --workspace . --json`
+          - `{{Cmd}} draft sync ./session.json --dry-run --workspace . --json`
+          - `{{Cmd}} draft sync ./session.json --workspace . --json`
           - `{{Cmd}} check --readiness --workspace . --json`
           - `{{Cmd}} draft finalize --workspace . --all-themes --verify --json`
         - **Live Studio Sync**: `{{Cmd}} draft` and `{{Cmd}} pdf extract` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
@@ -134,7 +134,7 @@ public static class AgentsMdRenderer
 
         - **Source Package**: `{{sourcePackagePath}}`
         - This workspace was unpacked from an existing `.mbypkg` archive into `.meloberry/draft.json` and `./assets/`.
-        - Inspect and edit the draft using `{{Cmd}} draft get --workspace . --json` and `{{Cmd}} draft sync ./session.yaml --workspace . --json` (or `{{Cmd}} draft comp` / `{{Cmd}} draft spec`).
+        - Inspect and edit the draft using `{{Cmd}} draft get --workspace . --json` and `{{Cmd}} draft sync ./session.json --workspace . --json` (or `{{Cmd}} draft comp` / `{{Cmd}} draft spec`).
         - **Re-export & overwrite the original `.mbypkg`**:
           - `{{Cmd}} draft finalize --workspace . --export-target mbypkg --package-out "{{sourcePackagePath}}" --include-layout --json`
         - **Export to a new `.mbypkg` + WebApp** (without overwriting the original):

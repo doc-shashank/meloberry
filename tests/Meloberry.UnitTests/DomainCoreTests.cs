@@ -264,30 +264,21 @@ public sealed class ReorganizationTests : IDisposable
         Assert.True(quizOverride.IsSuccess, quizOverride.Error?.Description);
 
         // 3. PayloadRules.ResolveHotspotsFromSidecar: blank sidecar label does not wildcard-match
-        var blankBox = new Meloberry.Domain.ContentSpecs.Payloads.RelabelBox(0, "", [], 0.1, 0.1, 0.2, 0.2);
+        var blankBox = new Meloberry.Domain.ContentSpecs.Payloads.RelabelBox(0, "", [], [0.1, 0.1, 0.2, 0.2]);
         var matchRes = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.ResolveHotspotsFromSidecar(
             [blankBox],
             [new Meloberry.Domain.ContentSpecs.Payloads.DiagramHotspotAnnotation("Aorta", "Main artery")]);
         Assert.False(matchRes.IsSuccess);
         Assert.Equal("DiagramExplore.UnmatchedHotspot", matchRes.Error!.Code);
 
-        // 4. MarkdownSmartWrapper: {{blank}} template is not treated as raw JSON
-        var wrapped = Meloberry.Domain.ContentSpecs.MarkdownSmartWrapper.SmartWrapSingleFragment(
-            "fill-blank", null, "{{Mitral}} valve separates LA and LV.", null, null, null, out _);
-        Assert.StartsWith(":::fill-blank", wrapped, StringComparison.Ordinal);
+        // 4. ContentSpecStarterFactory: fill-blank starter emits canonical inline {{blank}} template
+        bool dummyPh = false;
+        var starter = Meloberry.Domain.ContentSpecs.ContentSpecStarterFactory.BuildPlaceholderData("fill-blank", null, "fb_1", ref dummyPh);
+        Assert.Contains("{{", starter["text"]!.GetValue<string>(), StringComparison.Ordinal);
 
-        // 5. Plan 2 Domain regressions: currency math spans, :: colon skip, ! match pairs, backtick fence
+        // 5. Plan 2 Domain regressions: currency math spans & backtick fence
         var pipeCells = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.SplitPipeRow("| Item | Cost $50 | Discount <$100 |");
         Assert.Equal(3, pipeCells.Count);
-
-        var annotations = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.ParseDiagramHotspotAnnotations("- std::vector: Dynamic array");
-        Assert.True(annotations.IsSuccess, annotations.Error?.Description);
-        Assert.Equal("std::vector", annotations.Value[0].Label);
-
-        var matchPairs = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.ParseMatchLines("- !A :: Negation\n- B :: Value\n! Distractor");
-        Assert.True(matchPairs.IsSuccess, matchPairs.Error?.Description);
-        Assert.Equal(2, matchPairs.Value.Pairs.Count);
-        Assert.Single(matchPairs.Value.Distractors);
 
         Assert.False(Meloberry.Domain.Kernel.MarkdownFenceHelper.TryOpenCodeFence("```inline code```", out _));
         Assert.True(Meloberry.Domain.Kernel.MarkdownFenceHelper.TryOpenCodeFence("```csharp", out _));

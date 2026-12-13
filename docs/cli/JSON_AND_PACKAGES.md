@@ -39,7 +39,7 @@
 
 - **Single-File & Directory Mode:** `01_article.md`, `02_quiz.md` (or `session.json` + Markdown files) with YAML frontmatter (`type`, `title`, `ref`, `subtype`, `image`, `caption`, `alt`, etc.).
 - **Inline Dividers:** Use `---` inside a multi-question or multi-block Markdown file to separate items cleanly.
-- **4-Colon Nested `:::case` Blocks:** Inside a `:::case` vignette block, nest sub-questions using 4 colons (`::::mcq`, `::::fill-blank`, `::::numeric`, etc., closed with `::::`).
+- **Nested `case` Sub-Questions:** Inside a `case` spec's `data.questions` array, nest sub-question objects (`{ "topic": "mcq", "data": { ... } }`, `fill-blank`, `numeric`, etc.).
 
 ---
 
@@ -108,7 +108,7 @@ Any `packageVersion` other than `"0.0"` is rejected (`Package.UnsupportedVersion
 | `Json.FileNotFound` / `Json.ParseError` | `3` / `2` | Missing JSON file or malformed JSON |
 | `Draft.WorkspaceNotFound` / `Draft.NotFound` | `3` | Workspace or `.meloberry/draft.json` missing |
 | `Lint.Failed` | `2` | Mandatory lint gate failed on `check`, `build`, `draft finalize`, or `pkg export` |
-| `Manifest.*` | `2` / `3` | Declarative `session.yaml` manifest syntax, unknown key, duplicate ID, conflicting content, or missing file |
+| `Json.*` | `2` / `3` | Canonical `session.json` IR syntax, unknown property, invalid type, bad `schemaVersion`, or missing `bodyFile` |
 | `Address.NotFound` / `Address.DuplicateRef` | `3` / `4` | Unresolved `#path`/`#ref` or duplicate `ref` slug |
 | `Layout.InvalidTargetType` / `Layout.UnknownProperty` / `Layout.OutOfBounds` / `Layout.GlobalPropertyOnEntity` | `2` | Unknown layout target, invalid/global property, or out-of-bounds value |
 | `Package.TargetExists` | `4` | Export/import target already exists |

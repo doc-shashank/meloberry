@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -19,34 +18,31 @@ public sealed class FillBlankSpecModule : IContentSpecModule
             new("caseSensitive", "Case-sensitive", "fill-blank-caseSensitive")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::fill-blank` ... `:::` and mark answers with `{{primary | alias}}`.";
-    public string MarkdownStarter => ":::fill-blank\nDepolarization is driven by rapid influx of {{sodium | Na+}} ions.\n:::";
+    public string AuthoringHint => "Mark inline blanks inside data.text using {{primary | alias}}.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "fill-blank",
             CompactSignature: """
-                // Question: fill-blank (free recall with {{primary | alias}} slots, fuzzy/Greek matching & self-grade override)
-                { type:"fill-blank", ref?:string, text:string, fuzzy?:bool, caseSensitive?:bool, placeholder?:string, explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::fill-blank{fuzzy=true caseSensitive=false placeholder?="..."}\nEnzyme is {{phosphofructokinase-1 | PFK-1}}.\n:::explanation\n...\n:::
+                // Quiz spec: fill-blank (free recall with {{primary | alias}} slots)
+                { id?:string, topic:"fill-blank", data:{ text:string, fuzzy?:bool, caseSensitive?:bool, placeholder?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::fill-blank{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Free-recall fill-in-the-blank question with aliases, Greek/fuzzy tolerance, and self-grade override.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("fill-blank"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("fill-blank"),
                 new("text", "string", true, "Prompt containing >=1 '{{primary | alias}}' blank slot."),
                 new("fuzzy", "boolean", false, "Allow Levenshtein distance <= 1 for answers >= 6 chars (default true)."),
                 new("caseSensitive", "boolean", false, "Require exact letter case match (default false)."),
-                new("placeholder", "string", false, "Optional blank input placeholder text (empty by default)."),
+                new("placeholder", "string", false, "Optional blank input placeholder text."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
             Example: new
             {
-                type = "fill-blank",
                 text = "Rate-limiting enzyme of glycolysis is {{phosphofructokinase-1 | PFK-1}}.",
                 fuzzy = true,
                 caseSensitive = false,
@@ -83,25 +79,5 @@ public sealed class FillBlankSpecModule : IContentSpecModule
             context.AddError("Lint.InvalidQuestionPayload", pq.Id, "Fill-in-the-blank question has missing or out-of-sync blanks array in payload JSON.");
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<FillBlankPayload>(question.PayloadJson, out var fb);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (fb is not null)
-        {
-            attrs.Add($"fuzzy={(fb.Fuzzy ? "true" : "false")}");
-            attrs.Add($"caseSensitive={(fb.CaseSensitive ? "true" : "false")}");
-            if (!string.IsNullOrWhiteSpace(fb.Placeholder)) attrs.Add($"placeholder=\"{SpecModuleHelpers.EscapeAttr(fb.Placeholder)}\"");
-        }
-        sb.AppendLine(attrs.Count == 0 ? $"{fence}fill-blank" : $"{fence}fill-blank{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine(fb?.Text ?? string.Empty);
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, fb?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

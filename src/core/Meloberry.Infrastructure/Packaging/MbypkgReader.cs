@@ -356,7 +356,7 @@ internal static class MbypkgReader
                         string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ||
                         !IsSafeRelativeAssetPath(parsedDiag.ImagePath, storageDir) ||
                         parsedDiag.Hotspots is not { Count: > 0 } ||
-                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !PayloadRules.HasValidNormalizedBox(h.X, h.Y, h.W, h.H)))
+                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !PayloadRules.HasValidNormalizedRect(h.Rect)))
                     {
                         return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for diagram-explore block '{b.Id}'.", ErrorType.Validation);
                     }

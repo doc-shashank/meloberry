@@ -1,6 +1,8 @@
 using System.Text;
+using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Layouts;
@@ -81,23 +83,24 @@ public sealed class SpecCliCommand : CliCommand
     public SpecCliCommand()
         : base(new CommandDescriptor(
             Verb: "spec",
-            Usage: "spec [type|@group...] [--icons] [--nested] [--templates]",
-            Description: "Prints compact schemas for implemented specs (Session & Quiz Content Specs vs. Other Specs) and layout bounds.",
+            Usage: "spec [type|@group...] [--icons] [--nested] [--templates] [--schema]",
+            Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 19 Content Specs) and layout bounds.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "icons", "nested", "templates" },
+            AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "icons", "nested", "templates", "schema" },
             Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit to print all.",
             OptionsHelp:
             [
                 "--icons      Include embedded SVG spec/subtype icons in JSON output.",
                 "--nested     Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",
-                "--templates  Include markdownHint and markdownStarter authoring templates on content topics."
+                "--templates  Include authoringHint and typed JSON starterData templates on content topics.",
+                "--schema     Emit strict JSON Schema (Draft 2020-12) for canonical session.json (schemaVersion '0.0')."
             ],
             Examples:
             [
+                "mby spec --schema --json",
                 "mby spec @questions --json",
                 "mby spec --icons --templates --json",
                 "mby spec relabel --nested --json",
-                "mby spec @content @other --json",
                 "mby spec mcq flashcard layouts --json"
             ]))
     {
@@ -113,12 +116,16 @@ public sealed class SpecCliCommand : CliCommand
                         context.PositionalArgs,
                         context.HasFlag("icons"),
                         context.HasFlag("nested"),
-                        context.HasFlag("templates")),
+                        context.HasFlag("templates"),
+                        context.HasFlag("schema")),
                     context.CancellationToken),
                 FormatSpec);
 
         private static string FormatSpec(GetSchemaResponse res)
         {
+            if (res.SessionIrJsonSchema is { ValueKind: JsonValueKind.Object } schemaEl)
+                return JsonSerializer.Serialize(schemaEl, MeloberryJsonOptions.IndentedCamelCase);
+
             var sb = new StringBuilder();
             foreach (var s in res.Schemas)
             {
@@ -128,10 +135,10 @@ public sealed class SpecCliCommand : CliCommand
                         ? "quiz-only"
                         : s.Category;
                 sb.AppendLine($"[{s.Topic}] ({scopeLabel}) {s.Summary}");
-                if (!string.IsNullOrWhiteSpace(s.MarkdownHint))
-                    sb.AppendLine($"  Hint: {s.MarkdownHint}");
-                if (!string.IsNullOrWhiteSpace(s.MarkdownStarter))
-                    sb.AppendLine(s.MarkdownStarter.TrimEnd());
+                if (!string.IsNullOrWhiteSpace(s.AuthoringHint))
+                    sb.AppendLine($"  Hint: {s.AuthoringHint}");
+                if (s.StarterData is { ValueKind: JsonValueKind.Object } starterEl)
+                    sb.AppendLine(JsonSerializer.Serialize(starterEl, MeloberryJsonOptions.IndentedCamelCase));
                 else
                     sb.AppendLine(s.CompactSignature.TrimEnd());
                 sb.AppendLine();
@@ -164,7 +171,7 @@ public sealed class SpecCliCommand : CliCommand
                 }
             }
 
-            sb.AppendLine("SDK vocabulary mapping: JSON 'ref' -> SDK 'id=' | JSON 'imagePath' -> SDK 'image=' | JSON 'hotspots' -> SDK 'boxes=' | rect=[x,y,w,h] uses normalized 0..1 image fractions.");
+            sb.AppendLine("Canonical IR: session.json (schemaVersion: \"0.0\") | Run 'mby spec --schema --json' for Draft 2020-12 JSON Schema.");
             sb.AppendLine("Exhaustive reference (subtypes, enums, good/bad practices): ./docs/python-sdk.md, ./docs/article-blocks.md, ./docs/quiz-questions.md");
             return sb.ToString().TrimEnd();
         }

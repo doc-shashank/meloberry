@@ -111,6 +111,12 @@ public static class PathConfinement
                normalized.StartsWith("..\\", StringComparison.Ordinal);
     }
 
+    public const string PlaceholderAssetPath = "assets/placeholder.png";
+
+    public static bool IsPlaceholderAssetPath(string? relPath) =>
+        !string.IsNullOrWhiteSpace(relPath) &&
+        string.Equals(NormalizeRelativeAssetPath(relPath), PlaceholderAssetPath, StringComparison.OrdinalIgnoreCase);
+
     public static string? NormalizeRelativeAssetPath(string? rawPath)
     {
         if (string.IsNullOrWhiteSpace(rawPath))

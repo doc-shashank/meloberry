@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
@@ -8,7 +10,8 @@ public sealed record GetSchemaQuery(
     IReadOnlyList<string>? Topics = null,
     bool IncludeIcons = false,
     bool IncludeNested = false,
-    bool IncludeTemplates = false);
+    bool IncludeTemplates = false,
+    bool IncludeJsonSchema = false);
 
 public sealed record SchemaModeOptionSpec(
     string Key,
@@ -38,9 +41,11 @@ public sealed record SchemaTopicDefinition(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     bool? SupportsImage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? MarkdownHint = null,
+    bool? SupportsBodyFile = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? MarkdownStarter = null);
+    string? AuthoringHint = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    JsonElement? StarterData = null);
 
 public sealed record GetSchemaResponse(
     IReadOnlyList<string> RequestedTopics,
@@ -50,7 +55,9 @@ public sealed record GetSchemaResponse(
     IReadOnlyDictionary<string, string>? Icons = null,
     string SchemaVersion = "0.0",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? NestedTypes = null);
+    IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? NestedTypes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    JsonElement? SessionIrJsonSchema = null);
 
 public sealed record SchemaLayoutPropertySpec(
     string Name,
@@ -71,7 +78,7 @@ public sealed class GetSchemaHandler(
         ["session"] = "Study Session",
         ["article"] = "Study Article",
         ["quiz"] = "Practice Quiz",
-        ["markdown"] = "Markdown Format",
+        ["session-ir"] = "Canonical Session IR",
         ["layouts"] = "Layout Properties",
         ["pkg"] = "Package Export/Import",
         ["build"] = "WebApp Build",
@@ -104,7 +111,7 @@ public sealed class GetSchemaHandler(
         new("classify", "content", "question"),
         new("match", "content", "question"),
         new("numeric", "content", "question"),
-        new("markdown", "other", "format"),
+        new("session-ir", "other", "format"),
         new("layouts", "other", "format"),
         new("pkg", "other", "workflow"),
         new("build", "other", "workflow"),
@@ -122,7 +129,7 @@ public sealed class GetSchemaHandler(
         ["session"] = BuildSessionSchema,
         ["article"] = BuildArticleSchema,
         ["quiz"] = BuildQuizSchema,
-        ["markdown"] = BuildMarkdownSchema,
+        ["session-ir"] = BuildSessionIrSchema,
         ["analyze"] = BuildAnalyzeSchema,
         ["pkg"] = BuildPkgSchema,
         ["build"] = BuildBuildSchema,
@@ -176,13 +183,22 @@ public sealed class GetSchemaHandler(
             if (specRegistry.TryGetByTopic(t, out var module))
             {
                 var def = module.BuildSchemaDefinition();
+                JsonElement? starterData = null;
+                if (query.IncludeTemplates)
+                {
+                    bool dummyPh = false;
+                    var starterNode = ContentSpecStarterFactory.BuildPlaceholderData(t, null, $"{t}_1", ref dummyPh);
+                    starterData = WorkspaceIrProjector.ToJsonElement(starterNode);
+                }
+
                 def = def with
                 {
                     DisplayName = def.DisplayName ?? module.DisplayName,
                     ModeGroups = module.ModeGroups,
                     SupportsImage = module.SupportsImage,
-                    MarkdownHint = query.IncludeTemplates ? module.MarkdownHint : null,
-                    MarkdownStarter = query.IncludeTemplates ? module.MarkdownStarter : null
+                    SupportsBodyFile = ContentTopicCatalog.SupportsBodyFile(t),
+                    AuthoringHint = query.IncludeTemplates ? module.AuthoringHint : null,
+                    StarterData = starterData
                 };
                 schemas.Add(def);
             }
@@ -201,13 +217,106 @@ public sealed class GetSchemaHandler(
         IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? nestedTypes = query.IncludeNested
             ? BuildNestedTypes(activeTopics, includeAll: requested.Count == 0)
             : null;
+        JsonElement? sessionIrJsonSchema = query.IncludeJsonSchema
+            ? BuildStrictSessionIrJsonSchema()
+            : null;
+
         return Task.FromResult(Result<GetSchemaResponse>.Success(
-            new GetSchemaResponse(activeTopics, schemas, layoutProps, icons, SchemaVersion: "0.0", NestedTypes: nestedTypes)));
+            new GetSchemaResponse(
+                activeTopics,
+                schemas,
+                layoutProps,
+                icons,
+                SchemaVersion: "0.0",
+                NestedTypes: nestedTypes,
+                SessionIrJsonSchema: sessionIrJsonSchema)));
     }
 
-    private static IReadOnlyList<string>? ExpandGroupToken(string groupToken)
+    public static JsonElement BuildStrictSessionIrJsonSchema()
     {
-        return groupToken switch
+        var schema = new JsonObject
+        {
+            ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
+            ["$id"] = "https://meloberry.local/schemas/session-ir-0.0.schema.json",
+            ["title"] = "Meloberry Canonical Session IR v0.0",
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["required"] = new JsonArray("schemaVersion", "title", "components"),
+            ["properties"] = new JsonObject
+            {
+                ["schemaVersion"] = new JsonObject { ["const"] = "0.0" },
+                ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
+                ["description"] = new JsonObject { ["type"] = "string" },
+                ["components"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["minItems"] = 1,
+                    ["items"] = new JsonObject { ["$ref"] = "#/$defs/component" }
+                }
+            },
+            ["$defs"] = new JsonObject
+            {
+                ["slug"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["pattern"] = RefKeyValidator.Pattern,
+                    ["maxLength"] = RefKeyValidator.MaxLength
+                },
+                ["layoutOverrides"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = new JsonObject { ["type"] = "string" }
+                },
+                ["normalizedRect"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["minItems"] = 4,
+                    ["maxItems"] = 4,
+                    ["items"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 1 }
+                },
+                ["component"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["required"] = new JsonArray("kind", "title", "specs"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
+                        ["kind"] = new JsonObject { ["enum"] = new JsonArray("article", "quiz") },
+                        ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
+                        ["quizType"] = new JsonObject { ["enum"] = new JsonArray("mcq", "flashcard", "mixed") },
+                        ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" },
+                        ["specs"] = new JsonObject
+                        {
+                            ["type"] = "array",
+                            ["items"] = new JsonObject { ["$ref"] = "#/$defs/spec" }
+                        }
+                    }
+                },
+                ["spec"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["required"] = new JsonArray("topic"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
+                        ["topic"] = new JsonObject { ["enum"] = new JsonArray(ContentTopicCatalog.AllTopics.Select(t => (JsonNode)t).ToArray()) },
+                        ["subtype"] = new JsonObject { ["type"] = "string" },
+                        ["notes"] = new JsonObject { ["type"] = "string" },
+                        ["bodyFile"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
+                        ["data"] = new JsonObject { ["type"] = "object" },
+                        ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" }
+                    }
+                }
+            }
+        };
+
+        return WorkspaceIrProjector.ToJsonElement(schema);
+    }
+
+    private static IReadOnlyList<string>? ExpandGroupToken(string groupToken) =>
+        groupToken switch
         {
             "@content" => TopicCatalog.Where(t => t.Scope == "content").Select(t => t.Topic).ToList(),
             "@containers" => TopicCatalog.Where(t => t.Category == "container").Select(t => t.Topic).ToList(),
@@ -218,35 +327,33 @@ public sealed class GetSchemaHandler(
             "@workflows" => TopicCatalog.Where(t => t.Category == "workflow").Select(t => t.Topic).ToList(),
             _ => null
         };
-    }
 
     private static SchemaTopicDefinition BuildSessionSchema() =>
         new(
             Topic: "session",
             CompactSignature: """
-                // Session root
-                { kind:"session", title?:string, description?:string, components:[Article|Quiz] }
-                // Ex: {"kind":"session","title":"Kinematics","components":[{"kind":"article","blocks":[{"kind":"text","text":"# Motion"}]}]}
+                // Canonical Session IR root (schemaVersion: "0.0")
+                { schemaVersion:"0.0", title:string, description?:string, components:[{ id?:slug, kind:"article"|"quiz", title:string, quizType?:"mcq"|"flashcard"|"mixed", layoutOverrides?:Record<string,string>, specs:[Spec] }] }
                 """,
-            Command: "mby draft sync ./session.yaml [--dry-run] | mby build <src|-> -o <webDir>",
-            Summary: "Study Session spec (creates Session_*).",
+            Command: "mby draft sync ./session.json [--dry-run] | mby build ./session.json -o <webDir>",
+            Summary: "Canonical Study Session IR root (creates Session_*).",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                new("kind", "string", false, "Must be 'session' when creating a session.", ["session"]),
-                new("title", "string", false, "Session title."),
-                new("description", "string", false, "Session description."),
-                new("components", "array<component>", false, "Ordered article or quiz components.")
+                new("schemaVersion", "string", true, "Must be '0.0'.", ["0.0"]),
+                new("title", "string", true, "Non-empty session title."),
+                new("description", "string", false, "Optional session description."),
+                new("components", "array<component>", true, "Non-empty ordered list of article or quiz components.")
             ],
             Example: new
             {
-                kind = "session",
+                schemaVersion = "0.0",
                 title = "Physics: Kinematics",
                 description = "Motion and acceleration",
                 components = new object[]
                 {
-                    new { kind = "article", title = "Equations", blocks = new object[] { new { kind = "text", text = "# Kinematics\n\n$$v = u + at$$" } } },
-                    new { kind = "quiz", title = "Check", quizType = "mixed", questions = new object[] { new { type = "mcq", text = "SI unit of force?", options = new object[] { new { text = "N", isCorrect = true }, new { text = "J", isCorrect = false } } } } }
+                    new { id = "equations", kind = "article", title = "Equations", specs = new object[] { new { id = "intro", topic = "text", data = new { text = "# Kinematics\n\n$$v = u + at$$" } } } },
+                    new { id = "check", kind = "quiz", title = "Check", specs = new object[] { new { id = "q1", topic = "mcq", data = new { text = "SI unit of force?", options = new object[] { new { text = "N", isCorrect = true }, new { text = "J", isCorrect = false } } } } } }
                 }
             },
             Scope: "content",
@@ -256,33 +363,26 @@ public sealed class GetSchemaHandler(
         new(
             Topic: "article",
             CompactSignature: """
-                // Article component (ref auto-slugified from title if omitted; max 32, ^[a-z0-9][a-z0-9_-]{0,31}$)
-                { kind:"article", ref?:string, title?:string, layoutOverrides?:Record<string,string>, blocks:[TextBlock|ImageBlock|CalloutBlock|TableBlock|DiagramExploreBlock|RevealBlock], links?:[{id:string,title?:string,text?:string,imagePath?:string}] }
-                // Ex: {"kind":"article","ref":"core-laws","title":"Basics","blocks":[{"kind":"text","text":"## Law\n$$F=ma$$"}]}
+                // Article component inside session.components[]
+                { id?:slug, kind:"article", title:string, layoutOverrides?:Record<string,string>, specs:[text|image|callout|table|diagram-explore|reveal|link] }
                 """,
-            Command: "mby draft sync ./session.yaml | mby draft comp add article --title <t>",
-            Summary: "Article component with ordered text/image/callout/table/diagram-explore/reveal blocks and optional hover link cards.",
+            Command: "Inside session.components[]",
+            Summary: "Article component containing ordered article-only specs (text, image, callout, table, diagram-explore, reveal, link).",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                new("kind", "string", true, "Use 'article'.", ["article"]),
-                new("ref", "string", false, "Optional workspace-unique slug (auto-generated from title if omitted).", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
-                new("title", "string", false, "Section title."),
+                new("id", "string", false, "Optional slug.", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
+                new("kind", "string", true, "Must be 'article'.", ["article"]),
+                new("title", "string", true, "Non-empty article title."),
                 new("layoutOverrides", "object<string,string>", false, "Bounded article layout overrides."),
-                new("blocks", "array<block>", true, "Ordered text, image, callout, table, diagram-explore, or reveal blocks."),
-                new("links", "array<linkCard>", false, "Optional hover link cards referenced via [text](mby://card/<id>).")
+                new("specs", "array<spec>", true, "Ordered article-only specs.")
             ],
             Example: new
             {
+                id = "overview",
                 kind = "article",
-                @ref = "core-laws",
-                title = "Core Formulas",
-                blocks = new object[]
-                {
-                    new { kind = "text", text = "## Newton's Second Law\n\n$$F = ma$$" },
-                    new { kind = "image", imagePath = "images/force.png", caption = "Fig. 1: Force diagram", alt = "Force vector diagram" },
-                    new { kind = "callout", tone = "pearl", title = "Key Rule", text = "SI unit of force is Newton (N)." }
-                }
+                title = "Overview",
+                specs = new object[] { new { id = "intro", topic = "text", bodyFile = "content/intro.md" } }
             },
             Scope: "content",
             Category: "container");
@@ -291,80 +391,59 @@ public sealed class GetSchemaHandler(
         new(
             Topic: "quiz",
             CompactSignature: """
-                // Embedded Quiz Component inside a StudySession (ref max 32, auto if omitted)
-                { kind:"quiz", ref?:string /* max 32, ^[a-z0-9][a-z0-9_-]{0,31}$ */, quizType?:"mcq"|"flashcard"|"mixed", title?:string, description?:string, layoutOverrides?:Record<string,string>, questions:[Mcq|Flashcard|FillBlank|AssertionReason|SpotError|Differentiation|Mechanism|RelabelImage|CaseGroup|Classify|Match|Numeric] }
-                // Ex: {"kind":"quiz","quizType":"mixed","title":"Alg Quiz","questions":[{"type":"flashcard","front":{"text":"O(log n)?"},"back":{"text":"Binary search"}}]}
+                // Quiz component inside session.components[]
+                { id?:slug, kind:"quiz", title:string, quizType?:"mcq"|"flashcard"|"mixed", layoutOverrides?:Record<string,string>, specs:[mcq|flashcard|fill-blank|assertion-reason|spot-error|diff|mechanism|relabel|case|classify|match|numeric] }
                 """,
-            Command: "mby draft sync ./session.yaml | mby draft comp add quiz --title <t>",
-            Summary: "Quiz Component inside a StudySession.",
+            Command: "Inside session.components[]",
+            Summary: "Quiz component containing ordered quiz-only question specs.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                new("kind", "string", false, "Use 'quiz'.", ["quiz"]),
-                new("ref", "string", false, "Optional slug when embedded component (auto-generated if omitted).", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
-                new("quizType", "string", false, "Question mode.", ["mcq", "flashcard", "mixed"]),
-                new("title", "string", false, "Quiz or section title."),
-                new("description", "string", false, "Optional quiz description."),
-                new("layoutOverrides", "object<string,string>", false, "Bounded layout overrides (component only)."),
-                new("questions", "array<question>", true, "Ordered mcq, flashcard, fill-blank, assertion-reason, spot-error, diff, mechanism, relabel, case, classify, match, or numeric objects.")
+                new("id", "string", false, "Optional slug.", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
+                new("kind", "string", true, "Must be 'quiz'.", ["quiz"]),
+                new("title", "string", true, "Non-empty quiz title."),
+                new("quizType", "string", false, "Quiz mode (default 'mixed').", ["mcq", "flashcard", "mixed"]),
+                new("layoutOverrides", "object<string,string>", false, "Bounded quiz layout overrides."),
+                new("specs", "array<spec>", true, "Ordered quiz-only specs.")
             ],
             Example: new
             {
+                id = "recall-drill",
                 kind = "quiz",
-                quizType = "mixed",
-                title = "Algorithms Quiz",
-                questions = new object[]
+                title = "Recall Drill",
+                specs = new object[]
                 {
-                    new { type = "flashcard", front = new { text = "Binary search complexity?" }, back = new { text = "$O(\\log n)$" } }
+                    new { id = "q1", topic = "numeric", data = new { prompt = "Half-life (h)?", answer = 4.5, tolerance = 10, toleranceMode = "percent", unit = "h" } }
                 }
             },
             Scope: "content",
             Category: "container");
 
-
-    private static SchemaTopicDefinition BuildMarkdownSchema() =>
+    private static SchemaTopicDefinition BuildSessionIrSchema() =>
         new(
-            Topic: "markdown",
+            Topic: "session-ir",
             CompactSignature: """
-                // Markdown article, quiz, or modular directory input (replaces verbose JSON escaping)
-                // Article frontmatter: ---\nkind: article\ntitle: "Cell Injury"\nref: cell-injury\n---
-                //   Standalone image: ![alt](assets/fig_2.1.png "Caption") -> ImageBlock (stored as assets/<stem>_<hash8>.<ext>)
-                //   Callout fence:    :::callout{ref?="slug" tone="clinical" title="Clinical Note"}\n...\n:::
-                //   Table fence:      :::table{title="..." stickyFirstCol=true hideableCols="2,3" /* 1-based */}\n| A | B |\n| --- | --- |\n| 1 | 2 |\n:::footnote\n...\n:::
-                //   Native links:     :::link{id="slug" title?="..." image?="assets/fig.png"}\nCard Markdown\n:::  with [text](mby://card/slug), [art](mby://article/ref), or [ext](mby://session/Session_Id/ref)
-                // Quiz frontmatter: ---\nkind: quiz\nquizType: mixed\ntitle: "Chapter Review"\n---
-                //   MCQ fence:              :::mcq{ref?="slug" multi?=false maxOptions?=auto image?="path"}\nPrompt\n- [x] Right\n- [ ] Wrong\n:::explanation\n...\n:::
-                //   Flashcard fence:        :::flashcard{ref?="slug" frontPosition?="belowImage"}\n:::front\n...\n:::back\n...\n:::
-                //   Fill-blank fence:       :::fill-blank{fuzzy?=true caseSensitive?=false placeholder?="..."}\nText with {{primary | alias}}.\n:::explanation\n...\n:::
-                //   Assertion-Reason fence: :::assertion-reason{answer="both-explain" scheme?="4opt"|"5opt" /* def: 5opt for both-false, else 4opt */}\nA: ...\nR: ...\n:::explanation\n...\n:::
-                //   Spot-error fence:       :::spot-error{image?="assets/fig.png" requireFix?=false allowNoError?=false noError?=false}\nIn [span], x is [~~wrong~~ -> right].\n:::explanation\n...\n:::
-                //   Diff fence:             :::diff{mode="fill"|"spot-wrong"|"rearrange" title?="..." bank?=false fuzzy?=true allowNoError?=false}\n| Feature | A | B |\n|---|---|---|\n| Row | {{ans | alias}} | ~~bad~~ -> fix \| alt |\n:::explanation\n...\n:::
-                //   Mechanism fence:        :::mechanism{title?="..."}\n1. Step one\n2a. Parallel A\n2b. Parallel B\n! Decoy step\n:::explanation\n...\n:::
-                //   Relabel fence:          :::relabel{image="assets/fig.png" masks?="assets/fig.meta.json" mode?="reveal"|"bank"|"recall" style?="solid"|"blur"|"pixelate"|"whiteout"}\nprompt: ...\nboxes:\n  - label: "A"\n    rect: [0.1, 0.2, 0.2, 0.1]\n:::explanation\n...\n:::
-                //   Diagram-Explore fence:  :::diagram-explore{image="assets/fig.png" masks?="assets/fig.meta.json" title?="..." caption?="..."}\n- LabelA: Annotation Markdown\n:::  (or inline YAML boxes: [{label,rect,note}])
-                //   Reveal fence:           :::reveal{title?="..." showFirst?=false}\n> Step 1 Heading\nStep 1 body\n:::
-                //   Classify fence:         :::classify{title?="..."}\n[Bucket A]\n- Item 1\n[Bucket B]\n- Item 2\n:::explanation\n...\n:::
-                //   Match fence:            :::match{title?="..."}\n- Term :: Match\n! Distractor\n:::explanation\n...\n:::
-                //   Numeric fence:          :::numeric{answer=120 tolerance?="5%" unit?="mmHg" placeholder?="..." image?="..."}\nQuestion prompt\n:::explanation\n...\n:::
-                //   Case fence:             :::case{title?="..." caption?="..."}\nShared vignette stem + optional ![img](assets/fig.png)\n::::mcq\n...\n::::\n::::numeric{answer=5}\n...\n::::\n:::
-                // Directory / manifest mode: mby draft sync ./session.yaml  or  mby build ./articles/ -o ./web (reads _session.md or session.json + sorted *.md/*.json)
+                // Canonical JSON Session IR (schemaVersion: "0.0") + plain .md prose via bodyFile
+                // Strict JSON: no unmapped keys, no comments, no trailing commas; inline {{primary | alias}} and [~~wrong~~ -> fix]
                 """,
-            Command: "mby draft sync ./session.yaml [--dry-run]  |  mby build <dir|file.md> -o <webDir>",
-            Summary: "Author articles and quizzes in clean Markdown + frontmatter or modular directories.",
-            DisallowUnmappedProperties: false,
+            Command: "mby draft sync ./session.json [--dry-run] | mby build ./session.json -o <webDir>",
+            Summary: "Single strict JSON Session IR authoring format with optional plain .md bodyFile references for prose and GFM pipe tables.",
+            DisallowUnmappedProperties: true,
             Fields:
             [
-                new("title", "string", false, "YAML frontmatter title (falls back to first # Heading or filename stem)."),
-                new("ref", "string", false, "YAML frontmatter ref (auto-slugified from filename/title if omitted).", null, RefKeyValidator.MaxLength, RefKeyValidator.Pattern),
-                new("kind", "string", false, "'article' (default for prose .md), 'quiz', or 'session' (in _session.md).", ["article", "quiz", "session"]),
-                new("quizType", "string", false, "Quiz mode when kind is 'quiz' (defaults to 'mixed').", ["mcq", "flashcard", "mixed"]),
-                new("description", "string", false, "Session or standalone quiz description in frontmatter."),
-                new("order", "array<string>", false, "Optional filename order override in _session.md.")
+                new("schemaVersion", "string", true, "Must be '0.0'.", ["0.0"]),
+                new("title", "string", true, "Explicit non-empty session title."),
+                new("description", "string", false, "Optional session description."),
+                new("components", "array<component>", true, "Ordered article and quiz components, each with explicit kind, title, and specs[].")
             ],
             Example: new
             {
-                article = "---\ntitle: Cellular Responses\n---\n\n![Necrosis](assets/fig_2.1.png \"Fig. 2.1\")\n\n:::table{title=\"Necrosis vs Apoptosis\" stickyFirstCol=true hideableCols=\"2,3\"}\n| Feature | Necrosis | Apoptosis |\n| --- | --- | --- |\n| Energy | Passive | ATP-dependent |\n:::",
-                quiz = "---\nkind: quiz\nquizType: mixed\ntitle: Quick Check\n---\n\n:::fill-blank{fuzzy=true}\nRate-limiting enzyme of glycolysis: {{phosphofructokinase-1 | PFK-1}}.\n:::\n\n:::assertion-reason{answer=\"both-no-explain\"}\nA: Aspirin is avoided in pediatric viral illness.\nR: Aspirin acetylates COX-1 irreversibly.\n:::\n\n:::spot-error{allowNoError=true}\nIn [hyperparathyroidism], calcium is [high] and phosphate is [~~high~~ -> low].\n:::"
+                schemaVersion = "0.0",
+                title = "Autonomic Pharmacology",
+                components = new object[]
+                {
+                    new { id = "overview", kind = "article", title = "Overview", specs = new object[] { new { id = "intro", topic = "text", bodyFile = "content/intro.md" } } }
+                }
             },
             Scope: "other",
             Category: "format");
@@ -402,13 +481,13 @@ public sealed class GetSchemaHandler(
                 // Import: mby pkg import <file.mbypkg> [destDir]
                 """,
             Command: "mby pkg export <wsId> <desktop|android> [outPath] [--include-layout] | mby pkg import <file.mbypkg> [destDir]",
-            Summary: "Mandatory lint runs before export; default export writes <wsId>.mbypkg into the workspace's project root (for .meloberry/workspaces) or parent directory.",
+            Summary: "Mandatory lint runs before export; default export writes <wsId>.mbypkg into the workspace's project root or parent directory.",
             DisallowUnmappedProperties: false,
             Fields:
             [
                 new("targetPlatform", "string", true, "Target package consumer.", ["desktop", "android"]),
                 new("--include-layout", "boolean", false, "Bundle non-default global/entity layout overrides."),
-                new("outputPath", "string", false, "Optional .mbypkg file path, existing directory, or directory path ending with '/' or '\\' (non-existent paths without a trailing separator are treated as a file stem and receive '.mbypkg'; omitted defaults to <projectRoot>/<wsId>.mbypkg for .meloberry/workspaces, else <workspaceParent>/<wsId>.mbypkg)."),
+                new("outputPath", "string", false, "Optional .mbypkg output file path or directory."),
                 new("destDir", "string", false, "Optional import destination directory (defaults to CWD).")
             ],
             Example: new { exportCmd = "mby pkg export Session_123 android ./chapter2.mbypkg --json" },
@@ -419,16 +498,16 @@ public sealed class GetSchemaHandler(
         new(
             Topic: "build",
             CompactSignature: """
-                // Compile Study WebApp from Workspace ID, JSON, Markdown file, or Directory
-                // mby build <addr|spec.json|article.md|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
+                // Compile Study WebApp from Workspace ID or Canonical session.json (or '-' stdin)
+                // mby build <addr|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
                 """,
-            Command: "mby build <addr|spec|dir|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Command: "mby build <addr|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
             Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (+ search index), optionally emits all themes, syncs draft, or runs --verify CDP / --static-only check.",
             DisallowUnmappedProperties: false,
             Fields:
             [
-                new("target", "string", true, "Existing Session_* ID (or workspace DB folder), spec file, Markdown directory, or '-'."),
-                new("-o", "string", false, "Output web directory (defaults to <projectRoot>/<id>_web or <workspaceParent>/<id>_web for existing workspaces; ./mby_web for one-shot builds)."),
+                new("target", "string", true, "Existing Session_* ID (or workspace DB folder), session.json file, or '-'."),
+                new("-o", "string", false, "Output web directory."),
                 new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
                 new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
                 new("--ephemeral", "boolean", false, "For one-shot builds, compile inside a temporary workspace and delete it afterwards."),
@@ -440,10 +519,9 @@ public sealed class GetSchemaHandler(
                 new("--preview", "boolean", false, "Open interactive local preview server."),
                 new("--no-wait", "boolean", false, "Exit immediately after printing preview URL (with --preview).")
             ],
-            Example: new { buildCmd = "mby build ./articles/ -o ./study_web --verify --json" },
+            Example: new { buildCmd = "mby build ./session.json -o ./study_web --verify --json" },
             Scope: "other",
             Category: "workflow");
-
 
     private static IReadOnlyList<SchemaLayoutPropertySpec> BuildLayoutSpecs() =>
         EntityLayoutValidationRegistry.GetAllLayoutPropertyDescriptors()
@@ -468,7 +546,8 @@ public sealed class GetSchemaHandler(
         ["reveal"] = ["revealStep"],
         ["mechanism"] = ["mechanismStep"],
         ["classify"] = ["classifyItem"],
-        ["match"] = ["matchPair"]
+        ["match"] = ["matchPair"],
+        ["case"] = ["caseSubQuestion"]
     };
 
     private static readonly Dictionary<string, IReadOnlyList<TopicFieldSpec>> AllNestedTypes = new(StringComparer.Ordinal)
@@ -526,6 +605,11 @@ public sealed class GetSchemaHandler(
             new("title", "string", false, "Optional hover card header title."),
             new("text", "string", false, "Hover card Markdown/KaTeX body text."),
             new("imagePath", "string", false, "Optional hover card image path.")
+        ],
+        ["caseSubQuestion"] =
+        [
+            new("topic", "string", true, "Non-case quiz topic (mcq, flashcard, fill-blank, assertion-reason, spot-error, diff, mechanism, relabel, classify, match, numeric)."),
+            new("data", "object", true, "Typed payload object matching the sub-question topic schema.")
         ]
     };
 

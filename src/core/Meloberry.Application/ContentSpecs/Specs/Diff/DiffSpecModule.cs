@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -24,24 +23,22 @@ public sealed class DiffSpecModule : IContentSpecModule
             new("bank", "Word bank", "diff-bank")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::diff{mode=\"fill|spot-wrong|rearrange\"}` ... `:::` around a Markdown pipe table.";
-    public string MarkdownStarter => ":::diff{mode=\"fill\"}\n| Property | Type A | Type B |\n| --- | --- | --- |\n| Onset | {{Acute}} | {{Chronic}} |\n:::";
+    public string AuthoringHint => "Set mode ('fill'|'spot-wrong'|'rearrange') with headers/rows arrays (or a GFM pipe table bodyFile).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "diff",
             CompactSignature: """
-                // Question: diff (comparative table drill: mode="fill" | "spot-wrong" | "rearrange")
-                { type:"diff", ref?:string, mode:"fill"|"spot-wrong"|"rearrange", title?:string, bank?:bool, fuzzy?:bool, caseSensitive?:bool, allowNoError?:bool, placeholder?:string, headers:string[], alignments?:("left"|"center"|"right")[], rows:string[][], explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::diff{mode="spot-wrong" title="..." placeholder?="..."}\n| Prop | A | B |\n|---|---|---|\n| X | ~~wrong~~ -> fix \| alias | {{fix | alias}} |\n:::
+                // Quiz spec: diff (comparative table drill: mode="fill" | "spot-wrong" | "rearrange")
+                { id?:string, topic:"diff", bodyFile?:"content/*.md", data:{ mode:"fill"|"spot-wrong"|"rearrange", title?:string, bank?:bool, fuzzy?:bool, caseSensitive?:bool, allowNoError?:bool, placeholder?:string, headers?:string[], alignments?:("left"|"center"|"right")[], rows?:string[][], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::diff{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Comparative differentiation table supporting fill-blanks (with optional bank), spot-wrong cells, and row-wise rearrange.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("diff"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("diff"),
                 new("mode", "string", true, "Interaction mode.", ["fill", "spot-wrong", "rearrange"]),
                 new("title", "string", false, "Optional table prompt/header title (Markdown/KaTeX supported)."),
                 new("bank", "boolean", false, "Show clickable shuffled word bank in 'fill' mode (default false)."),
@@ -49,15 +46,14 @@ public sealed class DiffSpecModule : IContentSpecModule
                 new("caseSensitive", "boolean", false, "Require exact case match in 'fill' mode (default false)."),
                 new("allowNoError", "boolean", false, "Display 'No error in table' option in 'spot-wrong' mode (default false)."),
                 new("placeholder", "string", false, "Optional blank input placeholder text in 'fill' mode."),
-                new("headers", "array<string>", true, ">=2 column headers (>=3 for 'rearrange': col 0 feature + >=2 entities)."),
+                new("headers", "array<string>", true, ">=2 column headers (>=3 for 'rearrange'; or provide GFM pipe table via bodyFile)."),
                 new("alignments", "array<string>", false, "Optional per-column alignment ('left' | 'center' | 'right'); length must match headers.length."),
-                new("rows", "array<array<string>>", true, ">=1 row; mark 'fill' blanks with '{{ans | alias}}' and 'spot-wrong' faults with '~~wrong~~ -> fix \\| alias'."),
+                new("rows", "array<array<string>>", true, ">=1 row; mark 'fill' blanks with '{{ans | alias}}' and 'spot-wrong' faults with '~~wrong~~ -> fix | alias'."),
                 SpecModuleHelpers.ExplanationField,
                 SpecModuleHelpers.McqLayoutOverridesField
             ],
             Example: new
             {
-                type = "diff",
                 mode = "spot-wrong",
                 title = "Gram-Positive vs Gram-Negative",
                 headers = new[] { "Property", "Gram-Positive", "Gram-Negative" },
@@ -138,29 +134,5 @@ public sealed class DiffSpecModule : IContentSpecModule
                 context.AddError("Lint.InvalidQuestionPayload", pq.Id, "Differentiation 'spot-wrong' question has missing or out-of-sync specialCells in payload JSON.");
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var diff);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        attrs.Add($"mode=\"{diff?.Mode ?? "fill"}\"");
-        if (diff is not null)
-        {
-            if (!string.IsNullOrWhiteSpace(diff.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(diff.Title)}\"");
-            if (diff.Bank) attrs.Add("bank=true");
-            if (!diff.Fuzzy) attrs.Add("fuzzy=false");
-            if (diff.CaseSensitive) attrs.Add("caseSensitive=true");
-            if (diff.AllowNoError) attrs.Add("allowNoError=true");
-            if (!string.IsNullOrWhiteSpace(diff.Placeholder)) attrs.Add($"placeholder=\"{SpecModuleHelpers.EscapeAttr(diff.Placeholder)}\"");
-        }
-        sb.AppendLine($"{fence}diff{{{string.Join(' ', attrs)}}}");
-        SpecModuleHelpers.AppendMarkdownTable(sb, diff?.Headers ?? [], diff?.Alignments ?? [], diff?.Rows ?? []);
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, diff?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

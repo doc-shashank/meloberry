@@ -122,15 +122,14 @@ internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
         {
             var imgPath = ctx.EncodeAssetPath(!string.IsNullOrWhiteSpace(dp.ImagePath) ? dp.ImagePath : b.ImagePath) ?? string.Empty;
             var hotspots = (dp.Hotspots ?? [])
-                .Where(h => h is not null)
-                .Select(h => new DiagramHotspotRenderModel(h.Index, h.Label, ctx.RenderSafeMarkdownHtml(h.Note), h.X, h.Y, h.W, h.H))
+                .Where(h => h is not null && h.Rect is { Count: 4 })
+                .Select(h => new DiagramHotspotRenderModel(h.Index, h.Label, ctx.RenderSafeMarkdownHtml(h.Note), h.Rect[0], h.Rect[1], h.Rect[2], h.Rect[3]))
                 .ToList();
-            var diagTitle = dp.Title ?? b.Title;
             diagModel = new DiagramExploreRenderModel(
                 imgPath,
-                diagTitle,
-                ctx.RenderOptionalTitleHtml(diagTitle),
-                !string.IsNullOrWhiteSpace(dp.Caption ?? b.Caption) ? ctx.RenderSafeMarkdownHtml((dp.Caption ?? b.Caption)!) : null,
+                dp.Title,
+                ctx.RenderOptionalTitleHtml(dp.Title),
+                !string.IsNullOrWhiteSpace(dp.Caption) ? ctx.RenderSafeMarkdownHtml(dp.Caption) : null,
                 b.Alt,
                 hotspots);
         }
@@ -171,10 +170,9 @@ internal sealed class RevealWebSpecRenderer : IWebSpecRenderer
                 .Where(s => s is not null)
                 .Select(s => new RevealStepRenderModel(s.Index, ctx.RenderInlineSafeMarkdownHtml(s.Heading), ctx.RenderSafeMarkdownHtml(s.Body)))
                 .ToList();
-            var revTitle = rp.Title ?? b.Title;
             revModel = new RevealBlockRenderModel(
-                revTitle,
-                ctx.RenderOptionalTitleHtml(revTitle),
+                rp.Title,
+                ctx.RenderOptionalTitleHtml(rp.Title),
                 rp.ShowFirst,
                 steps);
         }

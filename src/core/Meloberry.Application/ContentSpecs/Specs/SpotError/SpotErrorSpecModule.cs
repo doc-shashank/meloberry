@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -20,24 +19,22 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
             new("allowNoError", "Allow no-error", "spot-error-allowNoError")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::spot-error` ... `:::` with >=2 spans (`[valid span]` and `[~~wrong~~ -> correction]`).";
-    public string MarkdownStarter => ":::spot-error\nThe [left ventricle] pumps blood into the [~~pulmonary artery~~ -> aorta].\n:::";
+    public string AuthoringHint => "Mark >=2 candidate spans in data.text with [valid] and faulty spans with [~~wrong~~ -> correction].";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "spot-error",
             CompactSignature: """
-                // Question: spot-error (tappable [span] chips with [~~wrong~~ -> correction | alias] error spans)
-                { type:"spot-error", ref?:string, text:string, imagePath?:string, requireFix?:bool, allowNoError?:bool, noError?:bool, explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::spot-error{image?="assets/fig.png" requireFix=false allowNoError=true}\nIn [condition], calcium is [high] and phosphate is [~~high~~ -> low].\n:::explanation\n...\n:::
+                // Quiz spec: spot-error (tappable [span] chips with [~~wrong~~ -> correction | alias] error spans)
+                { id?:string, topic:"spot-error", data:{ text:string, imagePath?:string, requireFix?:bool, allowNoError?:bool, noError?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::spot-error{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Identify incorrect segment(s) in a statement, with optional image, correction input, and 'No error' trap.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("spot-error"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("spot-error"),
                 new("text", "string", true, "Statement with >=2 '[span]' segments; mark faulty spans as '[~~wrong~~ -> fix | alias]'."),
                 new("imagePath", "string", false, "Optional prompt diagram image path."),
                 new("requireFix", "boolean", false, "Require typing the correction for tapped error span(s) (default false)."),
@@ -48,7 +45,6 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "spot-error",
                 text = "In [primary hyperparathyroidism], serum calcium is [elevated] and phosphate is [~~elevated~~ -> decreased | low].",
                 requireFix = false,
                 allowNoError = true,
@@ -96,26 +92,5 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
             context.AddError("Lint.SpotErrorMissingFault", pq.Id, "Spot-the-error question has no error span marked with '[~~wrong~~ -> right]' and 'noError' is false.");
         if (!string.IsNullOrWhiteSpace(p.ImagePath))
             await context.CheckImageAssetAsync(p.ImagePath, $"{pq.Id}:image", ct);
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<SpotErrorPayload>(question.PayloadJson, out var se);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (se is not null)
-        {
-            if (!string.IsNullOrWhiteSpace(se.ImagePath)) attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(se.ImagePath)}\"");
-            if (se.RequireFix) attrs.Add("requireFix=true");
-            if (se.AllowNoError) attrs.Add("allowNoError=true");
-            if (se.NoError) attrs.Add("noError=true");
-        }
-        sb.AppendLine(attrs.Count == 0 ? $"{fence}spot-error" : $"{fence}spot-error{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine(se?.Text ?? string.Empty);
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, se?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

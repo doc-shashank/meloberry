@@ -9,25 +9,23 @@ public sealed class LinkSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => LinkSpecDescriptor.Instance;
     public bool SupportsImage => true;
-    public string MarkdownHint => "Wrap in `:::link{id=\"card-1\" title=\"Title\"}` ... `:::`; reference via `[text](mby://card/card-1)`.";
-    public string MarkdownStarter => ":::link{id=\"card-1\" title=\"Reference\"}\nConcise definition or clinical note shown on hover.\n:::";
+    public string AuthoringHint => "Define {id, title?, text?, imagePath?} (or bodyFile); reference inline via [label](mby://card/<id>).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "link",
             CompactSignature: """
-                // Article hover link card (inside article.links[] or :::link{id="slug" title?="..." image?="path"} in Markdown)
-                { id:string, title?:string, text?:string, imagePath?:string }
-                // Inline reference: [label](mby://card/<id>)
+                // Article spec: link (hover definition card referenced via [label](mby://card/<id>))
+                { id?:string, topic:"link", bodyFile?:"content/*.md", data:{ id:string, title?:string, text?:string, imagePath?:string } }
                 """,
-            Command: "Inside article.links[] or :::link{id=\"slug\"} in Markdown",
-            Summary: "Article hover link card referenced inline via [text](mby://card/<id>) or :::link blocks.",
+            Command: "Inside article.specs[]",
+            Summary: "Article hover link card referenced inline via [text](mby://card/<id>).",
             DisallowUnmappedProperties: true,
             Fields:
             [
                 new("id", "string", true, "Unique link card slug referenced via [text](mby://card/<id>)."),
                 new("title", "string", false, "Optional hover card header title."),
-                new("text", "string", false, "Hover card Markdown/KaTeX body text."),
+                new("text", "string", false, "Hover card Markdown/KaTeX body text (or use spec.bodyFile)."),
                 new("imagePath", "string", false, "Optional hover card image path.")
             ],
             Example: new

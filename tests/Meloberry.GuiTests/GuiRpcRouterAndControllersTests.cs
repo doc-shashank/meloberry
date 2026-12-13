@@ -575,7 +575,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var agentCompId = agentComp.GetProperty("id").GetString()!;
 
             // Invoke standalone CLI externally to add a spec with content
-            var addSpecExit = await RunExeAsync(projectDir, cliExe, $"draft spec add {agentCompId} text --raw \"Live agent note.\" --workspace \"{projectDir}\" --json");
+            var addSpecExit = await RunExeAsync(projectDir, cliExe, $"draft spec add {agentCompId} text --data \"{{\\\"text\\\":\\\"Live agent note.\\\"}} \" --workspace \"{projectDir}\" --json");
             Assert.True(addSpecExit.ExitCode == 0, $"CLI spec add failed ({addSpecExit.ExitCode}): {addSpecExit.StdOut}\n{addSpecExit.StdErr}");
 
             // Reorder components (move Agent Article to index 0)
@@ -648,10 +648,8 @@ public sealed class GuiRpcRouterAndControllersTests
                 workspacePath = projectDir,
                 componentId = comp1Id,
                 specId = imgSpecId,
-                contentMode = "imageFile",
-                imagePath = "assets/diagram.png",
-                caption = "Cardiac Diagram",
-                altText = "Cardiac Diagram"
+                contentMode = "data",
+                data = new { imagePath = "assets/diagram.png", caption = "Cardiac Diagram", alt = "Cardiac Diagram" }
             });
             Assert.True(setImg.GetProperty("ok").GetBoolean(), setImg.GetRawText());
 
@@ -681,8 +679,8 @@ public sealed class GuiRpcRouterAndControllersTests
                 workspacePath = projectDir,
                 componentId = comp2Id,
                 specId = textSpecId,
-                contentMode = "rawText",
-                rawText = "Second article body."
+                contentMode = "data",
+                data = new { text = "Second article body." }
             });
             Assert.True(setText.GetProperty("ok").GetBoolean(), setText.GetRawText());
 
@@ -725,7 +723,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Equal(2, editComps.GetArrayLength());
             var projectedImgSpec = editComps[0].GetProperty("orderedItems").EnumerateArray()
                 .First(s => s.GetProperty("topic").GetString() == "image");
-            var projectedImgRel = projectedImgSpec.GetProperty("content").GetProperty("imagePath").GetString()!;
+            var projectedImgRel = projectedImgSpec.GetProperty("content").GetProperty("data").GetProperty("imagePath").GetString()!;
             Assert.StartsWith("assets/diagram", projectedImgRel, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(editDir, projectedImgRel.Replace('/', Path.DirectorySeparatorChar))));
             var editComp2Id = editComps.EnumerateArray()
@@ -758,8 +756,8 @@ public sealed class GuiRpcRouterAndControllersTests
                 workspacePath = editDir,
                 componentId = editComp2Id,
                 specId = calloutId,
-                contentMode = "rawText",
-                rawText = "Important clinical pearl."
+                contentMode = "data",
+                data = new { tone = "pearl", text = "Important clinical pearl." }
             });
             Assert.True(setCallout.GetProperty("ok").GetBoolean(), setCallout.GetRawText());
 
@@ -789,10 +787,10 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Contains(
                 verifyComps[0].GetProperty("orderedItems").EnumerateArray(),
                 s => s.GetProperty("topic").GetString() == "callout" &&
-                     (s.GetProperty("content").GetProperty("rawText").GetString() ?? "").Contains("Important clinical pearl.", StringComparison.Ordinal));
+                     (s.GetProperty("content").GetProperty("data").GetProperty("text").GetString() ?? "").Contains("Important clinical pearl.", StringComparison.Ordinal));
             var verifyImgSpec = verifyComps[1].GetProperty("orderedItems").EnumerateArray()
                 .First(s => s.GetProperty("topic").GetString() == "image");
-            var verifyImgRel = verifyImgSpec.GetProperty("content").GetProperty("imagePath").GetString()!;
+            var verifyImgRel = verifyImgSpec.GetProperty("content").GetProperty("data").GetProperty("imagePath").GetString()!;
             Assert.StartsWith("assets/diagram", verifyImgRel, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(verifyDir, verifyImgRel.Replace('/', Path.DirectorySeparatorChar))));
 
@@ -824,13 +822,17 @@ public sealed class GuiRpcRouterAndControllersTests
 
             // Create two valid .mbypkg files to verify temp cleanup on switch and close
             var p1Dir = fixture.SubDir("p6_src1");
-            await CallRpcAsync(router, "workflow.activate", new { workspacePath = p1Dir, container = "session", title = "Pkg One", ensureDefaultComponent = true });
+            var act1 = await CallRpcAsync(router, "workflow.activate", new { workspacePath = p1Dir, container = "session", title = "Pkg One", ensureDefaultComponent = true });
+            var c1Id = act1.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+            await CallRpcAsync(router, "draft.mutate", new { workspacePath = p1Dir, op = "add-spec", componentId = c1Id, topic = "text" });
             var pkg1 = Path.Combine(fixture.WorkDir, "pkg1.mbypkg");
             var fin1 = await CallRpcAsync(router, "draft.finalize", new { workspacePath = p1Dir, exportTarget = "mbypkg", packageOutputPath = pkg1, allowPlaceholders = true });
             Assert.True(fin1.GetProperty("ok").GetBoolean(), fin1.GetRawText());
 
             var p2Dir = fixture.SubDir("p6_src2");
-            await CallRpcAsync(router, "workflow.activate", new { workspacePath = p2Dir, container = "session", title = "Pkg Two", ensureDefaultComponent = true });
+            var act2 = await CallRpcAsync(router, "workflow.activate", new { workspacePath = p2Dir, container = "session", title = "Pkg Two", ensureDefaultComponent = true });
+            var c2Id = act2.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+            await CallRpcAsync(router, "draft.mutate", new { workspacePath = p2Dir, op = "add-spec", componentId = c2Id, topic = "text" });
             var pkg2 = Path.Combine(fixture.WorkDir, "pkg2.mbypkg");
             var fin2 = await CallRpcAsync(router, "draft.finalize", new { workspacePath = p2Dir, exportTarget = "mbypkg", packageOutputPath = pkg2, allowPlaceholders = true });
             Assert.True(fin2.GetProperty("ok").GetBoolean(), fin2.GetRawText());
@@ -1103,6 +1105,8 @@ public sealed class GuiRpcRouterAndControllersTests
             var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", ensureDefaultComponent = true });
             Assert.True(activate.GetProperty("ok").GetBoolean(), activate.GetRawText());
             Assert.False(activate.GetProperty("data").GetProperty("liveSyncActive").GetBoolean());
+            var defCompId = activate.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+            await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-spec", componentId = defCompId, topic = "text" });
 
             var finalize = await CallRpcAsync(router, "draft.finalize", new
             {
@@ -1639,8 +1643,9 @@ public sealed class GuiRpcRouterAndControllersTests
                 op = "add-spec",
                 componentId = artId,
                 topic = "callout",
-                contentMode = "markdownFile",
-                markdownFilePath = "notes/pearl.md"
+                contentMode = "bodyFile",
+                bodyFile = "notes/pearl.md",
+                data = new { tone = "clinical", title = "Clinical Note" }
             });
             Assert.True(addCallout.GetProperty("ok").GetBoolean(), addCallout.GetRawText());
 
@@ -1650,9 +1655,8 @@ public sealed class GuiRpcRouterAndControllersTests
                 op = "add-spec",
                 componentId = artId,
                 topic = "image",
-                contentMode = "imageFile",
-                imagePath = "assets/heart.png",
-                caption = "Figure 1"
+                contentMode = "data",
+                data = new { imagePath = "assets/heart.png", caption = "Figure 1" }
             });
             Assert.True(addImg.GetProperty("ok").GetBoolean(), addImg.GetRawText());
 
@@ -1686,7 +1690,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var applied = await apply.HandleAsync(new ApplySpecCommand(
                 null,
-                """{"kind":"quiz","quizType":"mcq","title":"GUI Review Quiz","questions":[{"type":"mcq","text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5"}]}]}""",
+                """{"schemaVersion":"0.0","title":"GUI Review Quiz","components":[{"id":"quiz_1","kind":"quiz","title":"GUI Review Quiz","specs":[{"id":"mcq_1","topic":"mcq","data":{"text":"2+2?","options":[{"text":"4","isCorrect":true},{"text":"5","isCorrect":false}]}}]}]}""",
                 WorkingDirectory: fixture.SubDir("ws_gui_rev")));
             Assert.True(applied.IsSuccess, applied.Error?.Description);
 

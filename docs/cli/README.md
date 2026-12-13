@@ -1,6 +1,6 @@
 # Meloberry CLI (`mby` v0.4.0)
 
-Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents author content via the workspace Python SDK (`mby_builder.py` → `session.yaml`), Markdown (`.md` + frontmatter), or modular directories; `mby` owns themes, bounded layout profiles, lint validation, and rendering.
+Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents author content via the workspace Python SDK (`mby_builder.py` → `session.json`) or directly as canonical JSON Session IR (`schemaVersion: "0.0"`) with plain `.md` `bodyFile` prose; `mby` owns themes, bounded layout profiles, lint validation, and rendering.
 
 ## Docs
 

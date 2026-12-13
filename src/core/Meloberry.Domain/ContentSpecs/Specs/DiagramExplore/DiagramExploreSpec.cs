@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,10 +9,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         int Index,
         string Label,
         string Note,
-        double X,
-        double Y,
-        double W,
-        double H);
+        IReadOnlyList<double> Rect);
 
     public sealed record DiagramExplorePayload(
         string ImagePath,
@@ -30,91 +25,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
     public static partial class PayloadRules
     {
         public const int MaxHotspots = 20;
-
-        [GeneratedRegex(@"^\s*[-*]\s+(.+)$")]
-        private static partial Regex BulletLineRegex();
-
-        public static Result<IReadOnlyList<DiagramHotspotAnnotation>> ParseDiagramHotspotAnnotations(string? rawBody)
-        {
-            if (string.IsNullOrWhiteSpace(rawBody))
-                return new Error("DiagramExplore.EmptyHotspots", "Diagram Explorer hotspot list cannot be empty.", ErrorType.Validation);
-
-            var lines = rawBody.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            var list = new List<DiagramHotspotAnnotation>();
-            string? curLabel = null;
-            var curNote = new StringBuilder();
-            string? activeFence = null;
-
-            void FlushCurrent()
-            {
-                if (curLabel is null) return;
-                list.Add(new DiagramHotspotAnnotation(curLabel.Trim(), curNote.ToString().Trim()));
-                curLabel = null;
-                curNote.Clear();
-            }
-
-            foreach (var rawLine in lines)
-            {
-                var trimmed = rawLine.Trim();
-                if (MarkdownFenceHelper.TryUpdateFenceState(trimmed, ref activeFence))
-                {
-                    if (curLabel is null)
-                        return new Error("DiagramExplore.InvalidAnnotationLine", "Code fence cannot appear before the first '- Label: Annotation' bullet.", ErrorType.Validation);
-                    curNote.Append('\n').Append(rawLine.TrimEnd());
-                    continue;
-                }
-
-                if (activeFence is null && rawLine.Length > 0 && !char.IsWhiteSpace(rawLine[0]))
-                {
-                    var bullet = BulletLineRegex().Match(rawLine);
-                    if (bullet.Success)
-                    {
-                        FlushCurrent();
-                        var entryText = bullet.Groups[1].Value;
-                        int colonIdx = FindFirstUnquotedColon(entryText);
-                        if (colonIdx <= 0)
-                            return new Error("DiagramExplore.InvalidAnnotationLine", $"Hotspot bullet '{rawLine.Trim()}' must follow '- Label: Annotation Markdown'.", ErrorType.Validation);
-
-                        var label = entryText[..colonIdx].Trim();
-                        var notePart = entryText[(colonIdx + 1)..].Trim();
-                        if (string.IsNullOrWhiteSpace(label))
-                            return new Error("DiagramExplore.EmptyHotspotLabel", "Hotspot annotation label cannot be empty.", ErrorType.Validation);
-
-                        curLabel = label;
-                        curNote.Append(notePart);
-                        continue;
-                    }
-                }
-
-                if (activeFence is null && string.IsNullOrWhiteSpace(rawLine))
-                {
-                    if (curLabel is not null && curNote.Length > 0)
-                        curNote.Append('\n');
-                    continue;
-                }
-
-                if (curLabel is not null)
-                {
-                    if (curNote.Length > 0) curNote.Append('\n');
-                    curNote.Append(activeFence is not null ? rawLine.TrimEnd() : rawLine.Trim());
-                    continue;
-                }
-
-                return new Error("DiagramExplore.InvalidAnnotationLine", $"Unexpected line '{trimmed}' in :::diagram-explore annotations. Use '- Label: Annotation Markdown'.", ErrorType.Validation);
-            }
-
-            FlushCurrent();
-            if (list.Count == 0)
-                return new Error("DiagramExplore.EmptyHotspots", "Diagram Explorer requires at least one annotated hotspot.", ErrorType.Validation);
-
-            foreach (var item in list)
-            {
-                if (string.IsNullOrWhiteSpace(item.Note))
-                    return new Error("DiagramExplore.EmptyHotspotNote", $"Hotspot '{item.Label}' must have a non-empty annotation note.", ErrorType.Validation);
-            }
-
-            return list;
-        }
 
         public static Result<IReadOnlyList<DiagramHotspot>> ResolveHotspotsFromSidecar(
             IReadOnlyList<RelabelBox> sidecarBoxes,
@@ -151,39 +61,10 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                         ErrorType.Validation);
                 }
 
-                hotspots.Add(new DiagramHotspot(i, matched.Label, ann.Note, matched.X, matched.Y, matched.W, matched.H));
+                hotspots.Add(new DiagramHotspot(i, matched.Label, ann.Note, matched.Rect));
             }
 
             return hotspots;
-        }
-
-        private static int FindFirstUnquotedColon(string text)
-        {
-            int i = 0;
-            while (i < text.Length)
-            {
-                if (PayloadRules.TrySkipInlineCodeSpan(text, i, out int nextCode))
-                {
-                    i = nextCode;
-                    continue;
-                }
-                if (PayloadRules.TrySkipMathSpan(text, i, out int nextMath))
-                {
-                    i = nextMath;
-                    continue;
-                }
-                if (text[i] == ':')
-                {
-                    if (i + 1 < text.Length && text[i + 1] == ':')
-                    {
-                        i += 2;
-                        continue;
-                    }
-                    return i;
-                }
-                i++;
-            }
-            return -1;
         }
     }
 }

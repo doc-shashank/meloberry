@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -19,36 +18,33 @@ public sealed class TableSpecModule : IContentSpecModule
             new("stickyFirstCol", "Sticky 1st col", "table-stickyFirstCol")
         ])
     ];
-    public string MarkdownHint => "Wrap a Markdown pipe table in `:::table` ... `:::` (optional `hideableCols=\"2\"` / `stickyFirstCol=true`).";
-    public string MarkdownStarter => ":::table\n| Feature | Entity A | Entity B |\n| --- | --- | --- |\n| Mechanism | Value A | Value B |\n:::";
+    public string AuthoringHint => "Provide headers + rows JSON arrays (or a plain GFM pipe-table bodyFile) plus optional hideableCols/stickyFirstCol.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "table",
             CompactSignature: """
-                // Article block: table (interactive study table with hideable columns & sticky first column)
-                { kind:"table", ref?:string, title?:string, caption?:string, stickyFirstCol?:bool, hideableCols?:int[] /* 1-based (1..headers.length) */, headers:string[], alignments?:("left"|"center"|"right")[] /* len==headers.length */, rows:string[][], footnote?:string }
-                // Markdown: :::table{title="..." stickyFirstCol=true hideableCols="2,3"}\n| Col1 | Col2 |\n|---|---|\n| A | B |\n:::footnote\n...\n:::
+                // Article spec: table (headers/rows JSON or plain GFM pipe table via bodyFile)
+                { id?:string, topic:"table", bodyFile?:"content/*.md", data:{ title?:string, caption?:string, stickyFirstCol?:bool, hideableCols?:int[], headers?:string[], alignments?:("left"|"center"|"right")[], rows?:string[][], footnote?:string } }
                 """,
-            Command: "Inside article.blocks[] or :::table{...} in Markdown",
+            Command: "Inside article.specs[]",
             Summary: "First-class interactive study table with column masking, sticky first column, caption, and footnote.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.KindField("table"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("table"),
                 new("title", "string", false, "Optional table header toolbar title."),
                 new("caption", "string", false, "Optional Markdown/KaTeX table caption."),
                 new("stickyFirstCol", "boolean", false, "Stick first column during horizontal scroll (default false)."),
                 new("hideableCols", "array<integer>", false, "1-based column indices that can be blurred/masked for active recall."),
-                new("headers", "array<string>", true, "Non-empty column header labels (Markdown/KaTeX supported)."),
+                new("headers", "array<string>", true, "Non-empty column header labels (or supply a GFM pipe table via bodyFile)."),
                 new("alignments", "array<string>", false, "Optional per-column alignment ('left' | 'center' | 'right'); length must match headers.length."),
                 new("rows", "array<array<string>>", true, "At least 1 row; each row must match headers.length."),
                 new("footnote", "string", false, "Optional Markdown/KaTeX table footnote.")
             ],
             Example: new
             {
-                kind = "table",
                 title = "Loop vs Thiazide Diuretics",
                 stickyFirstCol = true,
                 hideableCols = new[] { 2, 3 },
@@ -106,31 +102,5 @@ public sealed class TableSpecModule : IContentSpecModule
             }
         }
         return Task.CompletedTask;
-    }
-
-    public string ProjectBlockMarkdown(ArticleBlock block)
-    {
-        var attrs = new List<string>();
-        if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
-        var tbl = PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var parsed) && parsed is not null
-            ? parsed
-            : new TableBlockPayload(block.Title, null, false, [], [], [], [], null);
-
-        var title = tbl.Title ?? block.Title;
-        if (!string.IsNullOrWhiteSpace(title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(title)}\"");
-        if (!string.IsNullOrWhiteSpace(tbl.Caption)) attrs.Add($"caption=\"{SpecModuleHelpers.EscapeAttr(tbl.Caption)}\"");
-        if (tbl.StickyFirstCol) attrs.Add("stickyFirstCol=true");
-        if (tbl.HideableCols is { Count: > 0 }) attrs.Add($"hideableCols=\"{string.Join(',', tbl.HideableCols)}\"");
-
-        var sb = new StringBuilder();
-        sb.AppendLine(attrs.Count == 0 ? ":::table" : $":::table{{{string.Join(' ', attrs)}}}");
-        SpecModuleHelpers.AppendMarkdownTable(sb, tbl.Headers ?? [], tbl.Alignments ?? [], tbl.Rows ?? []);
-        if (!string.IsNullOrWhiteSpace(tbl.Footnote))
-        {
-            sb.AppendLine(":::footnote");
-            sb.AppendLine(tbl.Footnote);
-        }
-        sb.Append(":::");
-        return sb.ToString();
     }
 }

@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -19,24 +18,22 @@ public sealed class MechanismSpecModule : IContentSpecModule
             new("distractors", "Distractors", "mechanism-distractors")
         ])
     ];
-    public string MarkdownHint => "Wrap in `:::mechanism` ... `:::` with numbered steps (`1.`, `2.`); repeat numbers for parallel steps.";
-    public string MarkdownStarter => ":::mechanism\n1. Initial trigger\n2. Intermediate cascade\n3. Final physiological effect\n:::";
+    public string AuthoringHint => "Provide steps [{orderGroup, text, isDistractor?}]; equal orderGroup marks parallel/commutative steps.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "mechanism",
             CompactSignature: """
-                // Question: mechanism (pathway/cascade ordering with parallel orderGroup steps & optional distractors)
-                { type:"mechanism", ref?:string, title?:string, steps:[{orderGroup?:int, text:string, isDistractor?:bool}], explanation?:string, layoutOverrides?:Record<string,string> }
-                // Markdown: :::mechanism{title="..."}\n1. Step one\n2a. Parallel A\n2b. Parallel B\n! Decoy step\n:::explanation\n...\n:::
+                // Quiz spec: mechanism (pathway/cascade ordering with parallel orderGroup steps & optional distractors)
+                { id?:string, topic:"mechanism", data:{ title?:string, steps:[{orderGroup?:int, text:string, isDistractor?:bool}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.questions[] or :::mechanism{...} in Markdown",
+            Command: "Inside quiz.specs[]",
             Summary: "Pathway and cascade sequencing question supporting parallel/commutative step groups and distractor decoys.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.TypeField("mechanism"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("mechanism"),
                 new("title", "string", false, "Optional mechanism prompt/title (Markdown/KaTeX supported)."),
                 new("steps", "array<mechanismStep>", true, ">=2 ordered steps (orderGroup >= 1; equal orderGroup = parallel/commutative) plus optional distractors (isDistractor=true)."),
                 SpecModuleHelpers.ExplanationField,
@@ -44,7 +41,6 @@ public sealed class MechanismSpecModule : IContentSpecModule
             ],
             Example: new
             {
-                type = "mechanism",
                 title = "RAAS Activation",
                 steps = new object[]
                 {
@@ -85,38 +81,5 @@ public sealed class MechanismSpecModule : IContentSpecModule
         if (orderedCount > 0 && distractorCount > orderedCount)
             context.AddWarning("Lint.ExcessiveMechanismDistractors", pq.Id, $"Mechanism question has {distractorCount} distractors vs {orderedCount} ordered steps; excessive decoys may hurt clarity.");
         return Task.CompletedTask;
-    }
-
-    public string ProjectQuestionMarkdown(Question question, string fence, Func<Question, string, string> projectNestedQuestion)
-    {
-        var sb = new StringBuilder();
-        var refAttr = fence == ":::" && !string.IsNullOrWhiteSpace(question.RefKey) ? $"ref=\"{question.RefKey}\"" : null;
-        PayloadCodec.TryDeserialize<MechanismPayload>(question.PayloadJson, out var mech);
-        var attrs = new List<string>();
-        if (refAttr is not null) attrs.Add(refAttr);
-        if (!string.IsNullOrWhiteSpace(mech?.Title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(mech.Title)}\"");
-        sb.AppendLine(attrs.Count == 0 ? $"{fence}mechanism" : $"{fence}mechanism{{{string.Join(' ', attrs)}}}");
-        var groups = (mech?.Steps ?? []).Where(s => !s.IsDistractor).GroupBy(s => s.OrderGroup).OrderBy(g => g.Key);
-        foreach (var g in groups)
-        {
-            var items = g.ToList();
-            if (items.Count == 1)
-            {
-                sb.AppendLine($"{g.Key}. {items[0].Text}");
-            }
-            else
-            {
-                for (int idx = 0; idx < items.Count; idx++)
-                {
-                    char letter = (char)('a' + (idx % 26));
-                    sb.AppendLine($"{g.Key}{letter}. {items[idx].Text}");
-                }
-            }
-        }
-        foreach (var d in (mech?.Steps ?? []).Where(s => s.IsDistractor))
-            sb.AppendLine($"! {d.Text}");
-        SpecModuleHelpers.AppendExplanationAndLayout(sb, mech?.Explanation, fence == ":::" ? question.LayoutOverrides : null, fence);
-        sb.Append(fence);
-        return sb.ToString();
     }
 }

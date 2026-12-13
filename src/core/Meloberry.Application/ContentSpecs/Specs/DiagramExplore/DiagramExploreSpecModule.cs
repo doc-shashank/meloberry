@@ -1,4 +1,3 @@
-using System.Text;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -12,34 +11,31 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => DiagramExploreSpecDescriptor.Instance;
     public bool SupportsImage => true;
-    public string MarkdownHint => "Wrap in `:::diagram-explore{image=\"assets/fig.png\"}` with `boxes:` YAML (or `masks=\"assets/fig.meta.json\"` + `- Label: Explanation`).";
-    public string MarkdownStarter => ":::diagram-explore{image=\"assets/placeholder.png\"}\nboxes:\n  - label: \"Structure A\"\n    rect: [0.15, 0.2, 0.25, 0.1]\n    note: \"Describe this structure.\"\n:::";
+    public string AuthoringHint => "Provide imagePath and hotspots [{label, note, rect:[x,y,w,h]}] (or masksPath + [{label, note}]).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
         new(
             Topic: "diagram-explore",
             CompactSignature: """
-                // Article block: diagram-explore (interactive hotspot explorer over one unmasked image + melomg .meta.json or inline boxes)
-                { kind:"diagram-explore", ref?:string, imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h]}] }
-                // Markdown: :::diagram-explore{image="assets/fig.png" masks?="assets/fig.meta.json" title?="..."}\n- Label: Annotation Markdown\n:::
+                // Article spec: diagram-explore (interactive hotspot explorer over one unmasked image + melomg .meta.json or inline rect)
+                { id?:string, topic:"diagram-explore", data:{ imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h]}] } }
                 """,
-            Command: "Inside article.blocks[] or :::diagram-explore{...} in Markdown",
+            Command: "Inside article.specs[]",
             Summary: "Interactive anatomical/conceptual diagram with clickable normalized hotspots revealing Markdown/KaTeX annotation cards.",
             DisallowUnmappedProperties: true,
             Fields:
             [
-                SpecModuleHelpers.KindField("diagram-explore"),
                 SpecModuleHelpers.RefField,
+                SpecModuleHelpers.TopicField("diagram-explore"),
                 new("imagePath", "string", true, "Relative path to the unmasked diagram image."),
                 new("title", "string", false, "Optional explorer title."),
                 new("caption", "string", false, "Optional caption."),
                 new("alt", "string", false, "Optional alt text."),
                 new("masksPath", "string", false, "Optional .meta.json sidecar (hotspots specify {label, note} matched case-insensitively)."),
-                new("hotspots", "array<diagramHotspot>", true, "Non-empty list of hotspot annotations ({label, note, rect:[x,y,w,h]} if no masksPath). Coordinates must be normalized 0..1 image fractions (0<=x,y<1, w,h>0, x+w<=1, y+h<=1 — not pixels). Note: in mby_builder.py / Markdown YAML this field is named 'boxes'."),
+                new("hotspots", "array<diagramHotspot>", true, "Non-empty list of hotspot annotations ({label, note, rect:[x,y,w,h]} if no masksPath). Coordinates are normalized 0..1 image fractions.")
             ],
             Example: new
             {
-                kind = "diagram-explore",
                 imagePath = "assets/nephron.png",
                 title = "Nephron Explorer",
                 hotspots = new[]
@@ -78,34 +74,8 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
                 context.AddError("Lint.EmptyDiagramHotspotLabel", block.Id, $"Diagram hotspot #{i + 1} has an empty label.");
             if (string.IsNullOrWhiteSpace(hs.Note))
                 context.AddError("Lint.EmptyDiagramHotspotNote", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has an empty annotation note.");
-            if (!PayloadRules.HasValidNormalizedBox(hs.X, hs.Y, hs.W, hs.H))
-                context.AddError("Lint.InvalidDiagramHotspotBounds", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has out-of-bounds rect [{hs.X}, {hs.Y}, {hs.W}, {hs.H}]. Coordinates must stay in 0..1 with x+w<=1 and y+h<=1.");
+            if (!PayloadRules.HasValidNormalizedRect(hs.Rect))
+                context.AddError("Lint.InvalidDiagramHotspotBounds", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has out-of-bounds rect [{string.Join(", ", hs.Rect ?? [])}]. Coordinates must stay in 0..1 with x+w<=1 and y+h<=1.");
         }
-    }
-
-    public string ProjectBlockMarkdown(ArticleBlock block)
-    {
-        var attrs = new List<string>();
-        if (!string.IsNullOrWhiteSpace(block.RefKey)) attrs.Add($"ref=\"{block.RefKey}\"");
-        PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var diag);
-        var img = !string.IsNullOrWhiteSpace(block.ImagePath) ? block.ImagePath : (diag?.ImagePath ?? string.Empty);
-        attrs.Add($"image=\"{SpecModuleHelpers.EscapeAttr(img)}\"");
-        var title = diag?.Title ?? block.Title;
-        var caption = diag?.Caption ?? block.Caption;
-        if (!string.IsNullOrWhiteSpace(title)) attrs.Add($"title=\"{SpecModuleHelpers.EscapeAttr(title)}\"");
-        if (!string.IsNullOrWhiteSpace(caption)) attrs.Add($"caption=\"{SpecModuleHelpers.EscapeAttr(caption)}\"");
-        if (!string.IsNullOrWhiteSpace(block.Alt)) attrs.Add($"alt=\"{SpecModuleHelpers.EscapeAttr(block.Alt)}\"");
-
-        var sb = new StringBuilder();
-        sb.AppendLine($":::diagram-explore{{{string.Join(' ', attrs)}}}");
-        sb.AppendLine("boxes:");
-        foreach (var hs in diag?.Hotspots ?? [])
-        {
-            sb.AppendLine($"  - label: {SpecModuleHelpers.YamlQuote(hs.Label)}");
-            SpecModuleHelpers.AppendYamlField(sb, "    ", "note", hs.Note);
-            sb.AppendLine(FormattableString.Invariant($"    rect: [{hs.X:G}, {hs.Y:G}, {hs.W:G}, {hs.H:G}]"));
-        }
-        sb.Append(":::");
-        return sb.ToString();
     }
 }

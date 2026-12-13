@@ -17,33 +17,6 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
 
     public static partial class PayloadRules
     {
-        public static bool TryParseToleranceSpec(string? rawTolerance, string? explicitMode, out double value, out string mode)
-        {
-            mode = NormalizeToleranceMode(explicitMode);
-            if (string.IsNullOrWhiteSpace(rawTolerance))
-            {
-                value = 0;
-                return explicitMode is null || IsValidToleranceMode(explicitMode);
-            }
-
-            var trimmed = rawTolerance.Trim();
-            if (trimmed.EndsWith('%'))
-            {
-                mode = "percent";
-                trimmed = trimmed[..^1].Trim();
-            }
-            else if (explicitMode is not null && !IsValidToleranceMode(explicitMode))
-            {
-                value = 0;
-                return false;
-            }
-
-            if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-                return false;
-
-            return double.IsFinite(value) && value >= 0;
-        }
-
         public static bool IsValidToleranceMode(string? mode) =>
             string.IsNullOrWhiteSpace(mode)
             || mode.Trim().ToLowerInvariant() is "absolute" or "percent";

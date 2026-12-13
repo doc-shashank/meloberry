@@ -207,17 +207,33 @@ public sealed class SpacedRepetitionTests : IDisposable
         Directory.CreateDirectory(Path.Combine(srcDirA, "assets"));
         var imgBytesA = (byte[])[.. TestAssets.ValidPngBytes, 0x11, 0x22];
         await File.WriteAllBytesAsync(Path.Combine(srcDirA, "assets", "diagram.png"), imgBytesA);
-        await File.WriteAllTextAsync(Path.Combine(srcDirA, "01_quiz.md"), """
-            ---
-            kind: quiz
-            quizType: mixed
-            title: Cardio Quiz
-            ---
-            :::mcq{image=assets/diagram.png}
-            Which valve separates LA and LV?
-            - [x] Mitral valve
-            - [ ] Tricuspid valve
-            :::
+        var specJsonAPath = Path.Combine(srcDirA, "session.json");
+        await File.WriteAllTextAsync(specJsonAPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Cardio Session",
+              "components": [
+                {
+                  "id": "cardio_quiz",
+                  "kind": "quiz",
+                  "title": "Cardio Quiz",
+                  "specs": [
+                    {
+                      "id": "mitral_q",
+                      "topic": "mcq",
+                      "data": {
+                        "imagePath": "assets/diagram.png",
+                        "text": "Which valve separates LA and LV?",
+                        "options": [
+                          { "text": "Mitral valve", "isCorrect": true },
+                          { "text": "Tricuspid valve", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
             """);
 
         var srcDirB = _fx.SubDir("src_ws_b");
@@ -227,18 +243,21 @@ public sealed class SpacedRepetitionTests : IDisposable
         var specJsonBPath = Path.Combine(srcDirB, "session.json");
         await File.WriteAllTextAsync(specJsonBPath, """
             {
-              "kind": "session",
+              "schemaVersion": "0.0",
               "title": "Renal Session",
               "components": [
                 {
+                  "id": "renal_quiz",
                   "kind": "quiz",
-                  "quizType": "mixed",
                   "title": "Renal Quiz",
-                  "questions": [
+                  "specs": [
                     {
-                      "type": "flashcard",
-                      "front": { "text": "Primary site of glucose reabsorption?", "imagePath": "assets/diagram.png" },
-                      "back": { "text": "Proximal convoluted tubule (PCT)" }
+                      "id": "pct_fc",
+                      "topic": "flashcard",
+                      "data": {
+                        "front": { "text": "Primary site of glucose reabsorption?", "imagePath": "assets/diagram.png" },
+                        "back": { "text": "Proximal convoluted tubule (PCT)" }
+                      }
                     }
                   ]
                 }
@@ -251,7 +270,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         var webA = _fx.SubDir("web_a");
         var webB = _fx.SubDir("web_b");
 
-        var appA = await apply.HandleAsync(new ApplySpecCommand(srcDirA, WorkingDirectory: wsADir, BuildOutDir: webA));
+        var appA = await apply.HandleAsync(new ApplySpecCommand(specJsonAPath, WorkingDirectory: wsADir, BuildOutDir: webA));
         Assert.True(appA.IsSuccess, appA.Error?.Description);
         var wsA = (await repo.FindSessionAsync(appA.Value.TargetId))!;
         var qA = wsA.Session.Components.Single(c => c.Quiz is not null).Quiz!.Questions[0];
@@ -361,7 +380,7 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         var app = await apply.HandleAsync(new ApplySpecCommand(
             null,
-            """{"kind":"quiz","quizType":"mcq","title":"Live Quiz","questions":[{"type":"mcq","text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3"}]}]}""",
+            """{"schemaVersion":"0.0","title":"Live Quiz","components":[{"id":"live_quiz","kind":"quiz","title":"Live Quiz","specs":[{"id":"q_math","topic":"mcq","data":{"text":"1+1?","options":[{"text":"2","isCorrect":true},{"text":"3","isCorrect":false}]}}]}]}""",
             WorkingDirectory: _fx.SubDir("ws_live")));
         Assert.True(app.IsSuccess);
         var liveSession = (await repo.FindSessionAsync(app.Value.TargetId))!.Session;

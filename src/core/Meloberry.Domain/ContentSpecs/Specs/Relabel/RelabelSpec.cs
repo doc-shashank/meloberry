@@ -10,10 +10,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
         int Index,
         string Label,
         IReadOnlyList<string> Aliases,
-        double X,
-        double Y,
-        double W,
-        double H);
+        IReadOnlyList<double> Rect);
 
     public sealed record RelabelImagePayload(
         string ImagePath,
@@ -55,8 +52,11 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 &&
             x + w <= 1.001 && y + h <= 1.001;
 
+        public static bool HasValidNormalizedRect(IReadOnlyList<double>? rect) =>
+            rect is { Count: 4 } && HasValidNormalizedBox(rect[0], rect[1], rect[2], rect[3]);
+
         public static bool HasValidRelabelBoxBounds(RelabelBox box) =>
-            HasValidNormalizedBox(box.X, box.Y, box.W, box.H);
+            HasValidNormalizedRect(box.Rect);
 
         public static bool ValidateRelabelBox(RelabelBox box) =>
             box is not null &&
@@ -126,7 +126,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                         ? txt.Trim()
                         : string.Empty;
                     var aliases = ReadStringArrayProp(item, "aliases");
-                    boxes.Add(new RelabelBox(++idx, label, aliases, x, y, w, h));
+                    boxes.Add(new RelabelBox(++idx, label, aliases, [x, y, w, h]));
                 }
 
                 // Optional include filtering (case-insensitive: exact match first, fallback substring)

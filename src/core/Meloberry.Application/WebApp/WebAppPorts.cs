@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
@@ -39,15 +40,12 @@ public interface IAssetUrlResolver
     string? ResolveAssetUrl(string fullFilePath);
 }
 
-public enum CanvasContentMode { None, RawText, MarkdownFile, ImageFile }
+public enum CanvasContentMode { None, Data, BodyFile }
 
 public sealed record CanvasSpecContentModel(
     CanvasContentMode Mode = CanvasContentMode.None,
-    string? RawText = null,
-    string? MarkdownFilePath = null,
-    string? ImagePath = null,
-    string? Caption = null,
-    string? AltText = null);
+    JsonElement? Data = null,
+    string? BodyFile = null);
 
 public sealed record CanvasSpecModel(
     string Id,

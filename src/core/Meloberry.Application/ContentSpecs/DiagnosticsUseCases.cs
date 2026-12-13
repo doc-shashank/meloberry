@@ -353,7 +353,7 @@ public sealed class LintHandler(
             issues.Add(new LintIssue("Error", "Lint.BrokenImageFile", targetId, "Image path is empty."));
             return;
         }
-        if (allowPlaceholderImages && MarkdownSmartWrapper.IsPlaceholderAssetPath(relativeAssetPath))
+        if (allowPlaceholderImages && PathConfinement.IsPlaceholderAssetPath(relativeAssetPath))
             return;
         var cacheKey = $"{storageDirectory}\0{relativeAssetPath.Trim()}";
         if (!verifiedAssets.TryGetValue(cacheKey, out var verifyRes))
