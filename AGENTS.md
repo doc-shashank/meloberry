@@ -30,6 +30,8 @@
 
 ```text
 Meloberry/
+├── .agents/
+│   └── environment.json                     # Repo-scoped cloud environment setup (submodules, NuGet restore, frontend tooling)
 ├── .gitmodules                              # Submodule registration for modules/melomg
 ├── .gitignore
 ├── AGENTS.md                                # Monorepo architecture, permanent invariants & agent directives (this file)
