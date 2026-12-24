@@ -317,7 +317,6 @@ begin
     case InstallMode of
       imUpdate: WizardForm.NextButton.Caption := '&Update';
       imRepair: WizardForm.NextButton.Caption := '&Repair';
-      imDowngrade: WizardForm.NextButton.Caption := '&Downgrade';
     end;
   end;
 end;
