@@ -81,7 +81,7 @@ Meloberry/
 │       ├── AGENTS.md                        # Standalone melomg repository guide
 │       ├── Directory.Build.props            # Stops upward MSBuild import; pins Melomg VersionPrefix 0.1.0
 │       ├── Melomg.sln                       # Standalone Melomg solution (4 src + 3 test projects)
-│       ├── src/                             # Melomg.Domain, Melomg.Application, Melomg.Infrastructure, Melomg.Cli
+│       ├── src/                             # core/{Domain,Application,Infrastructure} + apps/Melomg.Cli (2D 6-domain matrix)
 │       └── tests/                           # Melomg.UnitTests, Melomg.CliTests, Melomg.ArchitectureTests
 ├── tools/
 │   ├── README.md                            # Index of developer tools & opt-in frontend harness
@@ -108,7 +108,7 @@ Meloberry/
 | `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, DI Abstractions |
 | `Meloberry.Cli` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (**Hosting only**), DI |
 | `Meloberry.Gui` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (**Hosting only**), `Microsoft.Web.WebView2`, DI (uses subprocess `ProcessMelomgAdapter`, zero WinRT/ONNX refs) |
-| `modules/melomg/src/Melomg.*` | `net10.0` (`win-x64` CLI host) | Strictly internal to `modules/melomg` — **never** `Meloberry.*` |
+| `modules/melomg/src/{core,apps}/Melomg.*` | `net10.0` (`win-x64` CLI host) | Strictly internal to `modules/melomg` — **never** `Meloberry.*` |
 
 ---
 

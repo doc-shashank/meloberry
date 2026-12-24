@@ -145,7 +145,7 @@ try {
         }
         New-Item -ItemType Directory -Path $melomgOutDir -Force | Out-Null
 
-        $melomgProj = Join-Path $repoRoot 'modules\melomg\src\Melomg.Cli\Melomg.Cli.csproj'
+        $melomgProj = Join-Path $repoRoot 'modules\melomg\src\apps\Melomg.Cli\Melomg.Cli.csproj'
         Invoke-DotnetPublish -Title "Publishing modules/melomg v$melomgVersion ($Configuration, win-x64) -> app\melomg\" -Arguments @(
             $melomgProj,
             '-c', $Configuration,

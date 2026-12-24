@@ -225,7 +225,7 @@ public sealed class CleanCliDependencyRuleTests
     {
         Assembly[] melomgAssemblies =
         [
-            typeof(Melomg.Domain.Common.Result).Assembly,
+            typeof(Melomg.Domain.Kernel.Result).Assembly,
             typeof(Melomg.Application.DependencyInjection).Assembly,
             typeof(Melomg.Infrastructure.DependencyInjection).Assembly,
             typeof(Melomg.Cli.Hosting.CliApplicationRunner).Assembly
@@ -258,7 +258,7 @@ public sealed class CleanCliDependencyRuleTests
             typeof(MeloberryStorageOptions).Assembly,
             typeof(Melomg.Infrastructure.DependencyInjection).Assembly,
             typeof(Melomg.Application.DependencyInjection).Assembly,
-            typeof(Melomg.Domain.Common.Result).Assembly
+            typeof(Melomg.Domain.Kernel.Result).Assembly
         };
 
         var violations = new List<string>();
