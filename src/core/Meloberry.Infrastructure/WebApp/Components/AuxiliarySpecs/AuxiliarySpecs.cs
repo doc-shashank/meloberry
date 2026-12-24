@@ -31,7 +31,7 @@ internal static class AuxiliarySpecsCatalog
     [
         new("media-zoom", "auxiliary", f => f.HasImages, WebAppRuntimeAssetLoader.Load("auxiliary", "media-zoom.css"), BuildMediaZoomJs()),
         new("links", "auxiliary", f => f.HasNativeLinks, WebAppRuntimeAssetLoader.Load("auxiliary", "links.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "links.js")),
-        new("quiz-bundle", "auxiliary", f => f.HasQuizBundle, WebAppRuntimeAssetLoader.Load("auxiliary", "quiz-bundle.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "quiz-bundle.js")),
+        new("quiz-bundle", "auxiliary", f => f.Has(WebAppFeatures.QuizBundle), WebAppRuntimeAssetLoader.Load("auxiliary", "quiz-bundle.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "quiz-bundle.js")),
         new("graded-core", "auxiliary", f => f.HasAnyGradedQuestion, WebAppRuntimeAssetLoader.Load("auxiliary", "graded-core.css"), BuildGradedCoreJs()),
         new("rating-row", "auxiliary", f => f.HasRatingRow, WebAppRuntimeAssetLoader.Load("auxiliary", "rating-row.css"), null),
         new("dnd-shuffle", "auxiliary", f => f.HasDragAndDrop, WebAppRuntimeAssetLoader.Load("auxiliary", "dnd-shuffle.css"), WebAppRuntimeAssetLoader.Load("auxiliary", "dnd-shuffle.js"))

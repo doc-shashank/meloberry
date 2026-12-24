@@ -1,6 +1,7 @@
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Layouts;
+using Meloberry.Infrastructure.WebApp.Components;
 using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
 
 namespace Meloberry.Infrastructure.WebApp.Specs;
@@ -28,11 +29,11 @@ internal sealed class McqWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasMcq = true;
+        features.Add(WebAppFeatures.Mcq);
         if (s.Mcq is not null)
         {
             if (!string.IsNullOrWhiteSpace(s.Mcq.ImagePath) || s.Mcq.Options.Any(o => !string.IsNullOrWhiteSpace(o.ImagePath)))
-                features.HasImages = true;
+                features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.Mcq.PromptHtml);
             features.InspectHtml(s.Mcq.ExplanationHtml);
             foreach (var o in s.Mcq.Options) features.InspectHtml(o.TextHtml);
@@ -71,11 +72,11 @@ internal sealed class FlashcardWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasFlashcard = true;
+        features.Add(WebAppFeatures.Flashcard);
         if (s.Flashcard is not null)
         {
             if (!string.IsNullOrWhiteSpace(s.Flashcard.Front.ImagePath) || !string.IsNullOrWhiteSpace(s.Flashcard.Back.ImagePath))
-                features.HasImages = true;
+                features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.Flashcard.Front.TextHtml);
             features.InspectHtml(s.Flashcard.Back.TextHtml);
         }
@@ -130,7 +131,7 @@ internal sealed class FillBlankWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasFillBlank = true;
+        features.Add(WebAppFeatures.FillBlank);
         if (s.FillBlank is not null)
         {
             features.InspectHtml(s.FillBlank.PromptHtml);
@@ -165,7 +166,7 @@ internal sealed class AssertionReasonWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasAssertionReason = true;
+        features.Add(WebAppFeatures.AssertionReason);
         features.InspectHtml(s.AssertionReason?.AssertionHtml);
         features.InspectHtml(s.AssertionReason?.ReasonHtml);
         features.InspectHtml(s.AssertionReason?.ExplanationHtml);
@@ -204,10 +205,10 @@ internal sealed class SpotErrorWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasSpotError = true;
+        features.Add(WebAppFeatures.SpotError);
         if (s.SpotError is not null)
         {
-            if (!string.IsNullOrWhiteSpace(s.SpotError.ImagePath)) features.HasImages = true;
+            if (!string.IsNullOrWhiteSpace(s.SpotError.ImagePath)) features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.SpotError.ExplanationHtml);
             foreach (var seg in s.SpotError.Segments)
             {
@@ -252,7 +253,7 @@ internal sealed class ClassifyWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasClassify = true;
+        features.Add(WebAppFeatures.Classify);
         if (s.Classify is not null)
         {
             features.InspectHtml(s.Classify.TitleHtml);
@@ -297,7 +298,7 @@ internal sealed class MatchWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasMatch = true;
+        features.Add(WebAppFeatures.Match);
         if (s.Match is not null)
         {
             features.InspectHtml(s.Match.TitleHtml);
@@ -341,8 +342,8 @@ internal sealed class NumericWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasNumeric = true;
-        if (!string.IsNullOrWhiteSpace(s.Numeric?.ImagePath)) features.HasImages = true;
+        features.Add(WebAppFeatures.Numeric);
+        if (!string.IsNullOrWhiteSpace(s.Numeric?.ImagePath)) features.Add(WebAppFeatures.Images);
         features.InspectHtml(s.Numeric?.PromptHtml);
         features.InspectHtml(s.Numeric?.ExplanationHtml);
     }

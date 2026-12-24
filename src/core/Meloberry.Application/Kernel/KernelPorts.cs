@@ -103,3 +103,9 @@ public interface IStoredAssetVerifier
         string relativeAssetPath,
         CancellationToken cancellationToken = default);
 }
+
+public interface ILocalWebServerHandle : IAsyncDisposable
+{
+    Uri BaseUrl { get; }
+    Task Completion { get; }
+}

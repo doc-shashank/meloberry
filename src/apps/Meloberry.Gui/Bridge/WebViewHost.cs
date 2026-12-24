@@ -188,6 +188,14 @@ public sealed class WebViewHost : IWebMessageTransport, IAssetPreviewHost, IAsse
 
     public string? ResolveAssetUrl(string fullFilePath) => BuildAssetUrl(fullFilePath);
 
+    public string? ResolveAppAssetUrl(string relativePath)
+    {
+        if (IsDisposed || string.IsNullOrWhiteSpace(relativePath))
+            return null;
+        var norm = relativePath.Trim().Replace('\\', '/').TrimStart('/');
+        return $"https://{VirtualHostName}/{norm}";
+    }
+
     public string? BuildAssetUrl(string filePath)
     {
         if (IsDisposed || string.IsNullOrWhiteSpace(filePath))

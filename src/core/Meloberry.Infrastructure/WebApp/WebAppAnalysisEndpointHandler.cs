@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Meloberry.Application.WebApp;
+using Meloberry.Infrastructure.Kernel;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meloberry.Infrastructure.WebApp;

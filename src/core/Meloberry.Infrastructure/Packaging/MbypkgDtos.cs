@@ -3,13 +3,35 @@ using Meloberry.Domain.ContentSpecs.Payloads;
 
 namespace Meloberry.Infrastructure.Packaging;
 
+internal sealed record PackagePreviewDto(
+    string Title,
+    string Description,
+    int SessionCount,
+    int ArticleCount,
+    int QuestionCount,
+    int AssetCount,
+    long TotalContentBytes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverImagePath = null);
+
+internal sealed record PackageSessionEntryDto(
+    string Id,
+    string Title,
+    string Description,
+    string EntryPath,
+    string AssetPrefix,
+    int ArticleCount = 0,
+    int QuestionCount = 0);
+
 internal sealed record PackageManifest(
     string PackageVersion,
     string Kind,
     string Id,
     string ExportedAtUtc,
     List<string> Assets,
-    string TargetPlatform);
+    string TargetPlatform,
+    PackagePreviewDto? Preview = null,
+    List<PackageSessionEntryDto>? Sessions = null,
+    Dictionary<string, string>? Integrity = null);
 
 internal sealed record SessionPackageDto(
     string Id,

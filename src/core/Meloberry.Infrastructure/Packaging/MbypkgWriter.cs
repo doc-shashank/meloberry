@@ -1,6 +1,9 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.Packaging;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
@@ -49,13 +52,80 @@ internal static class MbypkgWriter
         string.IsNullOrWhiteSpace(quiz.Name) ? null : quiz.Name,
         string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description);
 
-    public static async Task<Result<string>> WritePackageAsync<TWorkspace>(
-        string id,
-        string kind,
+    public static Task<Result<string>> WriteSingleSessionPackageAsync(
+        StudySession session,
         string storageDirectory,
-        TWorkspace workspaceDto,
         IReadOnlyDictionary<string, LayoutProfile> layouts,
-        IReadOnlyList<string> assetRelativePaths,
+        string? outputPath,
+        string targetPlatform,
+        bool includeLayouts,
+        ChainTransactionManager? transactionManager,
+        IWorkingDirectoryProvider? workingDirectoryProvider,
+        CancellationToken cancellationToken) =>
+        WritePackageCoreAsync(
+            packageId: session.Id,
+            kind: "session",
+            title: string.IsNullOrWhiteSpace(session.Name) ? session.Id : session.Name,
+            description: string.IsNullOrWhiteSpace(session.Description) ? null : session.Description,
+            sessions: [new CoursePackSessionSource(session, storageDirectory)],
+            defaultOutputBaseDir: storageDirectory,
+            layouts: layouts,
+            outputPath: outputPath,
+            targetPlatform: targetPlatform,
+            includeLayouts: includeLayouts,
+            transactionManager: transactionManager,
+            workingDirectoryProvider: workingDirectoryProvider,
+            cancellationToken: cancellationToken);
+
+    public static Task<Result<string>> WriteCoursePackAsync(
+        string courseId,
+        string title,
+        string? description,
+        IReadOnlyList<CoursePackSessionSource> sessions,
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        string? outputPath,
+        string targetPlatform,
+        bool includeLayouts,
+        ChainTransactionManager? transactionManager,
+        IWorkingDirectoryProvider? workingDirectoryProvider,
+        CancellationToken cancellationToken)
+    {
+        if (sessions.Count == 0)
+            return Task.FromResult(Result<string>.Failure(new Error("Export.NoSessions", "Course pack requires at least one session.", ErrorType.Validation)));
+
+        return WritePackageCoreAsync(
+            packageId: courseId,
+            kind: "course",
+            title: title,
+            description: description,
+            sessions: sessions,
+            defaultOutputBaseDir: sessions[0].StorageDirectory,
+            layouts: layouts,
+            outputPath: outputPath,
+            targetPlatform: targetPlatform,
+            includeLayouts: includeLayouts,
+            transactionManager: transactionManager,
+            workingDirectoryProvider: workingDirectoryProvider,
+            cancellationToken: cancellationToken);
+    }
+
+    private sealed record StagedSessionExport(
+        StudySession Session,
+        string EntryPath,
+        string AssetPrefix,
+        SessionPackageDto Dto,
+        int ArticleCount,
+        int QuestionCount,
+        List<(string ArchivePath, string SourceFilePath)> Assets);
+
+    private static async Task<Result<string>> WritePackageCoreAsync(
+        string packageId,
+        string kind,
+        string title,
+        string? description,
+        IReadOnlyList<CoursePackSessionSource> sessions,
+        string defaultOutputBaseDir,
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? outputPath,
         string targetPlatform,
         bool includeLayouts,
@@ -64,53 +134,144 @@ internal static class MbypkgWriter
         CancellationToken cancellationToken)
     {
         var normalizedPlatform = string.Equals(targetPlatform, "android", StringComparison.OrdinalIgnoreCase) ? "android" : "desktop";
-        var resolvedOut = ResolvePackageOutputPath(id, storageDirectory, outputPath, workingDirectoryProvider);
+        var resolvedOut = ResolvePackageOutputPath(packageId, defaultOutputBaseDir, outputPath, workingDirectoryProvider);
         transactionManager?.NotifyOutputFileMutating(resolvedOut);
         var outDir = Path.GetDirectoryName(resolvedOut);
         if (!string.IsNullOrWhiteSpace(outDir)) Directory.CreateDirectory(outDir);
 
-        var distinctAssets = assetRelativePaths.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var resolvedAssets = new List<string>(distinctAssets.Count);
+        bool isCourse = string.Equals(kind, "course", StringComparison.OrdinalIgnoreCase);
+        var stagedSessions = new List<StagedSessionExport>(sessions.Count);
+        var allAssetEntries = new List<string>();
+        int totalArticles = 0;
+        int totalQuestions = 0;
+        string? coverImagePath = null;
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        foreach (var relAsset in distinctAssets)
+        foreach (var item in sessions)
         {
-            if (!PathConfinement.TryResolveInside(storageDirectory, relAsset, out var src))
-                return new Error("Asset.InvalidPath", $"Asset path escapes or is invalid for workspace: '{relAsset}'.", ErrorType.Validation);
-            if (!File.Exists(src))
-                return new Error("Export.MissingAsset", $"Referenced asset '{src}' is missing.", ErrorType.Validation);
-            resolvedAssets.Add(src);
+            var session = item.Session;
+            var storageDir = item.StorageDirectory;
+            var entryPath = isCourse ? $"sessions/{session.Id}/workspace.json" : "workspace.json";
+            var assetPrefix = isCourse ? $"sessions/{session.Id}/assets/" : "assets/";
+            var srcAssetsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(storageDir, "assets")));
+
+            var rawAssets = WorkspaceAssetCollector.CollectSessionAssets(session)
+                .Where(a => !string.IsNullOrWhiteSpace(a))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var resolvedAssetPairs = new List<(string ArchivePath, string SourceFilePath)>(rawAssets.Count);
+            var seenArchivePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var relAsset in rawAssets)
+            {
+                if (!PathConfinement.TryResolveInside(storageDir, relAsset, out var src))
+                    return new Error("Asset.InvalidPath", $"Asset path escapes or is invalid for workspace: '{relAsset}'.", ErrorType.Validation);
+                if (!File.Exists(src))
+                    return new Error("Export.MissingAsset", $"Referenced asset '{src}' is missing.", ErrorType.Validation);
+
+                var fullSrc = Path.GetFullPath(src);
+                var relUnderAssets = fullSrc.StartsWith(srcAssetsRoot + Path.DirectorySeparatorChar, pathComparison)
+                    ? Path.GetRelativePath(srcAssetsRoot, fullSrc).Replace('\\', '/')
+                    : Path.GetFileName(fullSrc);
+                if (!PathConfinement.TryResolveInside(storageDir, $"assets/{relUnderAssets}", out _))
+                    continue;
+
+                var archivePath = $"{assetPrefix}{relUnderAssets}";
+                if (!seenArchivePaths.Add(archivePath))
+                    continue;
+
+                resolvedAssetPairs.Add((archivePath, fullSrc));
+                allAssetEntries.Add(archivePath);
+                coverImagePath ??= archivePath;
+            }
+
+            int articleCount = session.Components.Count(c => c.Kind == ComponentKind.Article);
+            int questionCount = session.Components
+                .Where(c => c.Kind == ComponentKind.Quiz && c.Quiz is not null)
+                .Sum(c => c.Quiz!.Questions.Count);
+            totalArticles += articleCount;
+            totalQuestions += questionCount;
+
+            stagedSessions.Add(new StagedSessionExport(
+                session,
+                entryPath,
+                assetPrefix,
+                MapSessionToDto(session, includeLayouts),
+                articleCount,
+                questionCount,
+                resolvedAssetPairs));
         }
 
-        var manifest = new PackageManifest(CurrentPackageVersion, kind, id, DateTimeOffset.UtcNow.ToString("O"), distinctAssets, normalizedPlatform);
-        var tempOut = Path.Combine(outDir ?? workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory(), $".{Path.GetFileName(resolvedOut)}.{Guid.NewGuid():N}.tmp");
+        var tempOut = Path.Combine(
+            outDir ?? workingDirectoryProvider?.GetCurrentDirectory() ?? Directory.GetCurrentDirectory(),
+            $".{Path.GetFileName(resolvedOut)}.{Guid.NewGuid():N}.tmp");
 
         try
         {
             await using (var fileStream = new FileStream(tempOut, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create, leaveOpen: false))
             {
-                await WriteJsonEntryAsync(archive, "manifest.json", manifest, cancellationToken);
-                await WriteJsonEntryAsync(archive, "workspace.json", workspaceDto, cancellationToken);
+                var integrity = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                long totalContentBytes = 0;
+
+                foreach (var staged in stagedSessions)
+                {
+                    var (wsBytes, wsHash) = await WriteJsonEntryWithHashAsync(archive, staged.EntryPath, staged.Dto, cancellationToken);
+                    integrity[staged.EntryPath] = wsHash;
+                    totalContentBytes += wsBytes;
+                }
+
                 if (includeLayouts)
                 {
                     var layoutDict = layouts.ToDictionary(kv => kv.Key, kv => kv.Value.Values.ToDictionary(x => x.Key, x => x.Value), StringComparer.OrdinalIgnoreCase);
-                    await WriteJsonEntryAsync(archive, "layouts.json", layoutDict, cancellationToken);
+                    var (layoutBytes, layoutHash) = await WriteJsonEntryWithHashAsync(archive, "layouts.json", layoutDict, cancellationToken);
+                    integrity["layouts.json"] = layoutHash;
+                    totalContentBytes += layoutBytes;
                 }
-                var srcAssetsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(storageDirectory, "assets")));
-                var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                foreach (var src in resolvedAssets)
+
+                foreach (var staged in stagedSessions)
                 {
-                    var fullSrc = Path.GetFullPath(src);
-                    var relUnderAssets = fullSrc.StartsWith(srcAssetsRoot + Path.DirectorySeparatorChar, pathComparison)
-                        ? Path.GetRelativePath(srcAssetsRoot, fullSrc).Replace('\\', '/')
-                        : Path.GetFileName(fullSrc);
-                    if (!PathConfinement.TryResolveInside(storageDirectory, $"assets/{relUnderAssets}", out _))
-                        continue;
-                    var entry = archive.CreateEntry($"assets/{relUnderAssets}", CompressionLevel.Optimal);
-                    await using var entryStream = entry.Open();
-                    await using var srcStream = File.OpenRead(src);
-                    await srcStream.CopyToAsync(entryStream, cancellationToken);
+                    foreach (var (archivePath, srcFilePath) in staged.Assets)
+                    {
+                        var (assetBytes, assetHash) = await WriteFileEntryWithHashAsync(archive, archivePath, srcFilePath, cancellationToken);
+                        integrity[archivePath] = assetHash;
+                        totalContentBytes += assetBytes;
+                    }
                 }
+
+                var sessionEntries = stagedSessions
+                    .Select(s => new PackageSessionEntryDto(
+                        s.Session.Id,
+                        string.IsNullOrWhiteSpace(s.Session.Name) ? s.Session.Id : s.Session.Name,
+                        s.Session.Description ?? string.Empty,
+                        s.EntryPath,
+                        s.AssetPrefix,
+                        s.ArticleCount,
+                        s.QuestionCount))
+                    .ToList();
+
+                var preview = new PackagePreviewDto(
+                    Title: title,
+                    Description: description ?? string.Empty,
+                    SessionCount: stagedSessions.Count,
+                    ArticleCount: totalArticles,
+                    QuestionCount: totalQuestions,
+                    AssetCount: allAssetEntries.Count,
+                    TotalContentBytes: totalContentBytes,
+                    CoverImagePath: coverImagePath);
+
+                var manifest = new PackageManifest(
+                    CurrentPackageVersion,
+                    isCourse ? "course" : "session",
+                    packageId,
+                    DateTimeOffset.UtcNow.ToString("O"),
+                    allAssetEntries,
+                    normalizedPlatform,
+                    preview,
+                    sessionEntries,
+                    integrity);
+
+                await WriteJsonEntryAsync(archive, "manifest.json", manifest, cancellationToken);
             }
 
             File.Move(tempOut, resolvedOut, overwrite: true);
@@ -143,4 +304,33 @@ internal static class MbypkgWriter
         await using var stream = entry.Open();
         await JsonSerializer.SerializeAsync(stream, payload, JsonOptions, ct);
     }
+
+    private static async Task<(long ByteCount, string Sha256Hex)> WriteJsonEntryWithHashAsync<T>(
+        ZipArchive archive,
+        string entryName,
+        T payload,
+        CancellationToken ct)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+        await using var stream = entry.Open();
+        await stream.WriteAsync(bytes, ct);
+        return (bytes.LongLength, ComputeSha256Hex(bytes));
+    }
+
+    private static async Task<(long ByteCount, string Sha256Hex)> WriteFileEntryWithHashAsync(
+        ZipArchive archive,
+        string entryName,
+        string sourceFilePath,
+        CancellationToken ct)
+    {
+        var bytes = await File.ReadAllBytesAsync(sourceFilePath, ct);
+        var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+        await using var entryStream = entry.Open();
+        await entryStream.WriteAsync(bytes, ct);
+        return (bytes.LongLength, ComputeSha256Hex(bytes));
+    }
+
+    internal static string ComputeSha256Hex(ReadOnlySpan<byte> bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 }

@@ -143,7 +143,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
 
             var impC = new TestConsole();
             var impExit = await CliApplicationRunner.ExecuteAsync(
-                ["pkg", "import", pkgPath, importDest, "--json"],
+                ["pkg", "import", pkgPath, importDest, "--copy", "--json"],
                 impC, _fx.AppDataDir);
             Assert.True(impExit == ExitCodes.Success, $"pkg import failed ({impExit}): {impC.StandardOutput}\n{impC.StandardError}");
 

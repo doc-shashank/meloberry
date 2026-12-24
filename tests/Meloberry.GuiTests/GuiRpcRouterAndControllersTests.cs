@@ -1724,6 +1724,48 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
+    [Fact]
+    public async Task PackageRpc_InspectImportConflictAndCourseExport_WorkEndToEnd()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_pkg_rpc");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+
+        await using (provider)
+        {
+            using var scope = provider.CreateScope();
+            var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+            var ws = fixture.SubDir("ws_pkg");
+            var a1 = (await apply.HandleAsync(new ApplySpecCommand(
+                null,
+                """{"schemaVersion":"0.0","title":"RPC Session 1","components":[{"id":"art_1","kind":"article","title":"Note","specs":[{"id":"t1","topic":"text","data":{"text":"Alpha"}}]}]}""",
+                WorkingDirectory: ws))).Value;
+            var a2 = (await apply.HandleAsync(new ApplySpecCommand(
+                null,
+                """{"schemaVersion":"0.0","title":"RPC Session 2","components":[{"id":"art_2","kind":"article","title":"Note 2","specs":[{"id":"t2","topic":"text","data":{"text":"Beta"}}]}]}""",
+                WorkingDirectory: ws))).Value;
+
+            var pkgOut = Path.Combine(fixture.TempRoot, "rpc_course.mbypkg");
+            var expRes = await CallRpcAsync(router, "pkg.exportCourse", new
+            {
+                sessionIds = new[] { a1.TargetId, a2.TargetId },
+                title = "Studio Course",
+                outputPath = pkgOut
+            });
+            Assert.True(expRes.GetProperty("ok").GetBoolean(), expRes.GetRawText());
+
+            var inspRes = await CallRpcAsync(router, "pkg.inspect", new { packagePath = pkgOut });
+            Assert.True(inspRes.GetProperty("ok").GetBoolean(), inspRes.GetRawText());
+            var inspData = inspRes.GetProperty("data");
+            Assert.Equal("course", inspData.GetProperty("kind").GetString());
+            Assert.True(inspData.GetProperty("integrityVerified").GetBoolean());
+            Assert.Equal(2, inspData.GetProperty("conflictingSessionIds").GetArrayLength());
+
+            var copyRes = await CallRpcAsync(router, "pkg.import", new { packagePath = pkgOut, conflictPolicy = "copy" });
+            Assert.True(copyRes.GetProperty("ok").GetBoolean(), copyRes.GetRawText());
+            Assert.Equal(2, copyRes.GetProperty("data").GetProperty("sessions").GetArrayLength());
+        }
+    }
+
     private sealed class DelegateAssetUrlResolver(Func<string, string?> resolver) : IAssetUrlResolver
     {
         public string? ResolveAssetUrl(string fullFilePath) => resolver(fullFilePath);

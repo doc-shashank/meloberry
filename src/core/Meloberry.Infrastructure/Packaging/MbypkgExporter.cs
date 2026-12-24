@@ -1,7 +1,6 @@
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Packaging;
-using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
@@ -12,6 +11,7 @@ namespace Meloberry.Infrastructure.Packaging;
 public sealed class MbypkgExporter(
     IPackageWorkspaceStore workspaceStore,
     ILayoutRepository layoutRepository,
+    IIdGenerator idGenerator,
     ChainTransactionManager? transactionManager = null,
     IWorkingDirectoryProvider? workingDirectoryProvider = null) : IPackageExporter
 {
@@ -23,13 +23,10 @@ public sealed class MbypkgExporter(
         string targetPlatform = "desktop",
         bool includeLayouts = false,
         CancellationToken cancellationToken = default) =>
-        MbypkgWriter.WritePackageAsync(
-            session.Id,
-            "session",
+        MbypkgWriter.WriteSingleSessionPackageAsync(
+            session,
             storageDirectory,
-            MbypkgWriter.MapSessionToDto(session, includeLayouts),
             layouts,
-            WorkspaceAssetCollector.CollectSessionAssets(session),
             outputPath,
             targetPlatform,
             includeLayouts,
@@ -37,17 +34,63 @@ public sealed class MbypkgExporter(
             workingDirectoryProvider,
             cancellationToken);
 
+    public Task<Result<string>> ExportCourseAsync(
+        string courseId,
+        string title,
+        string? description,
+        IReadOnlyList<CoursePackSessionSource> sessions,
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        string? outputPath,
+        string targetPlatform = "desktop",
+        bool includeLayouts = false,
+        CancellationToken cancellationToken = default) =>
+        MbypkgWriter.WriteCoursePackAsync(
+            courseId,
+            title,
+            description,
+            sessions,
+            layouts,
+            outputPath,
+            targetPlatform,
+            includeLayouts,
+            transactionManager,
+            workingDirectoryProvider,
+            cancellationToken);
+
+    public Task<Result<PackageInspectionResult>> InspectPackageAsync(
+        string packagePath,
+        bool includeCoverThumbnail = false,
+        bool checkConflicts = false,
+        string? destinationDirectory = null,
+        CancellationToken cancellationToken = default) =>
+        MbypkgReader.InspectPackageAsync(
+            packagePath,
+            includeCoverThumbnail,
+            checkConflicts,
+            destinationDirectory,
+            workspaceStore,
+            cancellationToken);
+
+    public Task<Result<UnpackedPackageResult>> UnpackPackageAsync(
+        string packagePath,
+        string targetDirectory,
+        CancellationToken cancellationToken = default) =>
+        MbypkgReader.UnpackPackageAsync(packagePath, targetDirectory, cancellationToken);
+
     public Task<Result<PackageImportResult>> ImportPackageAsync(
         string packagePath,
         string destinationDirectory,
         bool applyGlobalLayouts = true,
+        PackageConflictPolicy conflictPolicy = PackageConflictPolicy.Fail,
         CancellationToken cancellationToken = default) =>
         MbypkgReader.ImportPackageAsync(
             packagePath,
             destinationDirectory,
             applyGlobalLayouts,
+            conflictPolicy,
             workspaceStore,
             layoutRepository,
+            idGenerator,
             transactionManager,
             cancellationToken);
 }

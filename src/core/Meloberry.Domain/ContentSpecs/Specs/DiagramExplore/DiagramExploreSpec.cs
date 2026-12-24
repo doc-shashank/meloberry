@@ -161,5 +161,21 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
             }
             return obj;
         }
+
+        public bool IsValidPackagePayload(
+            string? payloadJson,
+            Func<string?, bool> isSafeRelativeAssetPath,
+            bool allowCaseGroup,
+            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            PayloadCodec.TryDeserialize<DiagramExplorePayload>(payloadJson, out var parsedDiag) &&
+            parsedDiag is not null &&
+            !string.IsNullOrWhiteSpace(parsedDiag.ImagePath) &&
+            isSafeRelativeAssetPath(parsedDiag.ImagePath) &&
+            parsedDiag.Hotspots is { Count: > 0 } &&
+            parsedDiag.Hotspots.All(h =>
+                h is not null &&
+                !string.IsNullOrWhiteSpace(h.Label) &&
+                !string.IsNullOrWhiteSpace(h.Note) &&
+                PayloadRules.HasValidNormalizedRect(h.Rect));
     }
 }

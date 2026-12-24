@@ -244,5 +244,19 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Table
             }
             return obj;
         }
+
+        public bool IsValidPackagePayload(
+            string? payloadJson,
+            Func<string?, bool> isSafeRelativeAssetPath,
+            bool allowCaseGroup,
+            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            PayloadCodec.TryDeserialize<TableBlockPayload>(payloadJson, out var parsedTable) &&
+            parsedTable is not null &&
+            parsedTable.Headers is { Count: > 0 } &&
+            parsedTable.Rows is { Count: > 0 } &&
+            parsedTable.Rows.All(r => r is not null) &&
+            parsedTable.Alignments is not null &&
+            parsedTable.Alignments.Count == parsedTable.Headers.Count &&
+            parsedTable.HideableCols is not null;
     }
 }

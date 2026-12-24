@@ -120,7 +120,7 @@ public sealed class DraftRpcController(
                     AllowPlaceholders: RpcParams.GetBool(parameters, "allowPlaceholders"),
                     OutputDirectory: RpcParams.GetString(parameters, "outputDirectory"),
                     OutputParentDirectory: RpcParams.GetString(parameters, "outputParentDirectory"),
-                    IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes"),
+                    IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes", defaultValue: true),
                     VerifyWeb: RpcParams.GetBool(parameters, "verifyWeb"),
                     StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
@@ -129,7 +129,8 @@ public sealed class DraftRpcController(
                     TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
                     IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),
                     Source: "gui",
-                    ThemeOverride: RpcParams.GetString(parameters, "themeOverride"));
+                    ThemeOverride: RpcParams.GetString(parameters, "themeOverride"),
+                    SingleFile: RpcParams.GetBool(parameters, "singleFile"));
                 return RpcParams.Box(await finalizeDraftHandler.HandleAsync(command, cancellationToken));
             }
 

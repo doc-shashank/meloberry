@@ -1,7 +1,5 @@
 using System.Net;
-using System.Security.Cryptography;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.Layouts;
 using Meloberry.Application.WebApp;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
@@ -10,9 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Meloberry.Infrastructure.WebApp;
 
 public sealed class HttpLocalWebHost(
-    IServiceScopeFactory scopeFactory,
-    ILayoutEditorPageBuilder layoutEditorPageBuilder,
-    IHostMetadataProvider metadataProvider) : ILocalWebHost
+    IServiceScopeFactory scopeFactory) : ILocalWebHost
 {
     private static bool IsWebAppImmutableAsset(string relativePath)
     {
@@ -23,9 +19,6 @@ public sealed class HttpLocalWebHost(
 
     public Uri ReserveEphemeralPreviewUri() =>
         new($"http://127.0.0.1:{WebHostUtilities.FindFreeLoopbackPort()}/");
-
-    public Result<LayoutTargetResolution> ResolveLayoutTarget(string rawTarget) =>
-        LayoutEditorHttpRouter.ResolveTarget(rawTarget);
 
     public Task<Result<ILocalWebServerHandle>> StartWebAppPreviewAsync(
         string directoryPath,
@@ -107,66 +100,7 @@ public sealed class HttpLocalWebHost(
             }
         }, CancellationToken.None);
 
-        ILocalWebServerHandle handle = new HttpLocalWebServerHandle(new Uri(prefix), listener, linkedCts, loopTask);
+        ILocalWebServerHandle handle = new LocalHttpServerHandle(new Uri(prefix), listener, linkedCts, loopTask);
         return Task.FromResult(Result<ILocalWebServerHandle>.Success(handle));
-    }
-
-    public Task<Result<ILocalWebServerHandle>> StartLayoutEditorAsync(
-        string targetComponent,
-        CancellationToken cancellationToken = default)
-    {
-        var targetRes = ResolveLayoutTarget(targetComponent);
-        if (!targetRes.IsSuccess)
-            return Task.FromResult(Result<ILocalWebServerHandle>.Failure(targetRes.Error!));
-
-        var initialComponent = targetRes.Value.InitialComponent;
-        var toolMeta = metadataProvider.GetMetadata();
-        var csrfToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-        var (listener, prefix) = LocalHttpServerLoop.StartHttpListenerWithRetry();
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        var loopTask = Task.Run(async () =>
-        {
-            using (listener)
-            using (linkedCts)
-            {
-                await LocalHttpServerLoop.RunAsync(
-                    listener,
-                    linkedCts.Token,
-                    ctx => LayoutEditorHttpRouter.HandleRequestAsync(
-                        ctx,
-                        initialComponent,
-                        toolMeta,
-                        csrfToken,
-                        scopeFactory,
-                        layoutEditorPageBuilder,
-                        linkedCts.Token));
-            }
-        }, CancellationToken.None);
-
-        ILocalWebServerHandle handle = new HttpLocalWebServerHandle(new Uri(prefix), listener, linkedCts, loopTask);
-        return Task.FromResult(Result<ILocalWebServerHandle>.Success(handle));
-    }
-
-    private sealed class HttpLocalWebServerHandle(
-        Uri baseUrl,
-        HttpListener listener,
-        CancellationTokenSource cts,
-        Task completion) : ILocalWebServerHandle
-    {
-        private int _disposed;
-
-        public Uri BaseUrl { get; } = baseUrl;
-        public Task Completion { get; } = completion;
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-                return;
-
-            try { cts.Cancel(); } catch (ObjectDisposedException) { }
-            try { listener.Close(); } catch (ObjectDisposedException) { }
-            try { await Completion.ConfigureAwait(false); } catch (OperationCanceledException) { }
-        }
     }
 }

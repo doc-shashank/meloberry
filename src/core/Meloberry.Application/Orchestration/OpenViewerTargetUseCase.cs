@@ -2,8 +2,6 @@ using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.WebApp;
-using Meloberry.Application.Workspaces;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 
@@ -22,7 +20,6 @@ public sealed record OpenViewerTargetResponse(
 public sealed class OpenViewerTargetHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IPackageExporter packageExporter,
-    IWorkspaceRepository workspaceRepository,
     ILayoutRepository layoutRepository,
     IWebAppGenerator webAppGenerator,
     ILocalWebHost localWebHost,
@@ -113,59 +110,39 @@ public sealed class OpenViewerTargetHandler(
         CancellationToken cancellationToken)
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"mby_viewer_{Guid.NewGuid():N}");
-        var importDir = Path.Combine(tempRoot, "import");
+        var unpackDir = Path.Combine(tempRoot, "unpacked");
         var webDir = Path.Combine(tempRoot, "web");
-        Directory.CreateDirectory(importDir);
+        Directory.CreateDirectory(unpackDir);
         Directory.CreateDirectory(webDir);
 
         bool ownershipTransferred = false;
-        string? importedId = null;
-        string? importedKind = null;
         ILocalWebServerHandle? startedHandle = null;
 
         try
         {
-            var importRes = await packageExporter.ImportPackageAsync(packagePath, importDir, applyGlobalLayouts: false, cancellationToken: cancellationToken);
-            if (!importRes.IsSuccess)
-                return importRes.Error!;
+            var unpackRes = await packageExporter.UnpackPackageAsync(packagePath, unpackDir, cancellationToken);
+            if (!unpackRes.IsSuccess)
+                return unpackRes.Error!;
 
-            importedId = importRes.Value.Workspace.Id;
-            importedKind = importRes.Value.Workspace.Kind;
-            var storageDir = importRes.Value.Workspace.StorageDirectory;
+            var unpacked = unpackRes.Value;
             var baseLayouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
-            var layouts = MergeEphemeralImportedLayouts(baseLayouts, importRes.Value.ImportedLayouts);
+            var layouts = MergeEphemeralImportedLayouts(baseLayouts, unpacked.ImportedLayouts);
 
-            string title;
-            Result<string> webRes;
-            if (string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase))
-            {
-                var sessionCtx = await workspaceRepository.FindSessionAsync(importedId, cancellationToken);
-                if (sessionCtx is null)
-                    return new Error("Viewer.ImportLoadFailed", $"Imported session '{importedId}' could not be loaded.", ErrorType.Failure);
+            var title = string.IsNullOrWhiteSpace(unpacked.Session.Name)
+                ? Path.GetFileNameWithoutExtension(packagePath)
+                : unpacked.Session.Name;
 
-                title = string.IsNullOrWhiteSpace(sessionCtx.Session.Name)
-                    ? Path.GetFileNameWithoutExtension(packagePath)
-                    : sessionCtx.Session.Name;
-                webRes = await webAppGenerator.GenerateForSessionAsync(
-                    sessionCtx.Session,
-                    storageDir,
-                    layouts,
-                    webDir,
-                    includeAllThemes: true,
-                    themeOverride: null,
-                    cancellationToken: cancellationToken);
-            }
-            else
-            {
-                return new Error("Viewer.UnsupportedKind", $"Unsupported package kind '{importedKind}'.", ErrorType.Validation);
-            }
+            var webRes = await webAppGenerator.GenerateForSessionAsync(
+                unpacked.Session,
+                unpacked.StorageDirectory,
+                layouts,
+                webDir,
+                includeAllThemes: true,
+                themeOverride: null,
+                cancellationToken: cancellationToken);
 
-            // Immediately unregister the temporary imported workspace; static HTML in webDir is self-contained.
-            await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
-                workspaceRepository,
-                importedId,
-                importDir);
-            importedId = null;
+            // Static HTML and copied assets in webDir are self-contained; discard unpacked archive files.
+            TemporaryWorkspaceCleanup.TryDeleteDirectory(unpackDir);
 
             if (!webRes.IsSuccess)
                 return webRes.Error!;
@@ -190,14 +167,6 @@ public sealed class OpenViewerTargetHandler(
         }
         finally
         {
-            if (!string.IsNullOrWhiteSpace(importedId))
-            {
-                await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
-                    workspaceRepository,
-                    importedId,
-                    tempDirectory: null);
-            }
-
             if (!ownershipTransferred)
             {
                 if (startedHandle is not null)

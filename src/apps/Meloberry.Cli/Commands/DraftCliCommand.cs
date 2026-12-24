@@ -16,7 +16,7 @@ public sealed class DraftCliCommand : CliCommand
     private const string UsageText = "draft <get|replace|patch|comp|spec|sync|finalize> [args...] [--workspace dir] [--no-signal]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "verify", "static-only", "no-signal", "clear", "dry-run", "include-layout"
+        "placeholders", "all-themes", "single-file", "verify", "static-only", "no-signal", "clear", "dry-run", "include-layout"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -61,7 +61,8 @@ public sealed class DraftCliCommand : CliCommand
                 "--target-platform <platform>  Package platform on 'draft finalize': 'desktop' (default) or 'android'.",
                 "--include-layout              Bundle non-default layouts inside exported .mbypkg on 'draft finalize'.",
                 "--theme <theme>               Override default WebApp theme ('berry', 'light', 'dark', or 'paper') on 'draft finalize'.",
-                "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
+                "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize' (enabled by default).",
+                "--single-file                 Compile a single portable self-contained .html file on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
                 "--no-signal                   Suppress automatic .meloberry/events.jsonl signal emission.",
                 "--dry-run                     Validate 'draft sync' (session.json) in memory without saving or emitting signals.",
@@ -244,7 +245,7 @@ public sealed class DraftCliCommand : CliCommand
                                 AllowPlaceholders: context.HasFlag("placeholders"),
                                 OutputDirectory: context.GetOptionValue("out"),
                                 OutputParentDirectory: context.GetOptionValue("out-parent"),
-                                IncludeAllThemes: context.HasFlag("all-themes"),
+                                IncludeAllThemes: context.HasFlag("all-themes") || true,
                                 VerifyWeb: context.HasFlag("verify"),
                                 StaticVerifyOnly: context.HasFlag("static-only"),
                                 VerifyTimeoutSeconds: timeout,
@@ -257,7 +258,8 @@ public sealed class DraftCliCommand : CliCommand
                                 Source: source,
                                 SuppressSignal: suppressSignal,
                                 ThemeOverride: context.GetOptionValue("theme"),
-                                SessionId: resolvedSessionId),
+                                SessionId: resolvedSessionId,
+                                SingleFile: context.HasFlag("single-file")),
                             context.CancellationToken),
                         r => r.ExportTarget switch
                         {

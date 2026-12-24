@@ -2104,6 +2104,7 @@ export function renderFinalizeView(hostEl, options = {}) {
   let outDir = "";
   let defaultTheme = appState.theme || "berry";
   let includeAllThemes = true;
+  let singleFile = false;
   let verifyWeb = false;
   let pkgPath = "";
   let targetPlatform = "desktop";
@@ -2116,6 +2117,8 @@ export function renderFinalizeView(hostEl, options = {}) {
     if (themeEl) defaultTheme = themeEl.value;
     const themesEl = hostEl.querySelector("#fin-all-themes");
     if (themesEl) includeAllThemes = themesEl.checked;
+    const singleFileEl = hostEl.querySelector("#fin-single-file");
+    if (singleFileEl) singleFile = singleFileEl.checked;
     const verifyEl = hostEl.querySelector("#fin-verify");
     if (verifyEl) verifyWeb = verifyEl.checked;
     const pkgEl = hostEl.querySelector("#fin-pkg-path");
@@ -2203,6 +2206,7 @@ export function renderFinalizeView(hostEl, options = {}) {
           outputDirectory: exportTarget !== "mbypkg" ? (outDir.trim() || undefined) : undefined,
           themeOverride: exportTarget !== "mbypkg" ? (defaultTheme || undefined) : undefined,
           includeAllThemes,
+          singleFile,
           verifyWeb,
           packageOutputPath: exportTarget !== "webApp" ? (pkgPath.trim() || undefined) : undefined,
           targetPlatform,
@@ -2298,6 +2302,7 @@ export function renderFinalizeView(hostEl, options = {}) {
                     <option value="paper" ${defaultTheme === "paper" ? "selected" : ""}>Paper</option>
                   </select>
                 </label>
+                <label class="check-label"><input type="checkbox" id="fin-single-file" ${singleFile ? "checked" : ""} /> Single-File Portable HTML</label>
                 <label class="check-label"><input type="checkbox" id="fin-all-themes" ${includeAllThemes ? "checked" : ""} /> All Themes</label>
                 <label class="check-label"><input type="checkbox" id="fin-verify" ${verifyWeb ? "checked" : ""} /> Verify WebApp</label>
               ` : ""}

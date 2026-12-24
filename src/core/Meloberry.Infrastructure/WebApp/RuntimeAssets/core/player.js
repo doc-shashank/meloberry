@@ -8,11 +8,38 @@ const startSessionBtn = $('startSessionBtn'), playerTopbar = $('playerTopbar'), 
 const backToSlidesBtn = $('backToSlidesBtn'), topbarModeHint = $('topbarModeHint'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
 const nextBtn = $('nextBtn'), finishBtn = $('finishBtn'), continueSessionBtn = $('continueSessionBtn'), earlyFinishModal = $('earlyFinishModal'), dotsNav = $('dotsNav');
 const searchModal = $('searchModal'), searchInput = $('searchInput'), searchClearBtn = $('searchClearBtn'), searchFiltersEl = $('searchFilters'), searchResultsEl = $('searchResults'), searchMetaEl = $('searchMeta'), topbarSearchBtn = $('topbarSearchBtn'), greetingSearchBtn = $('greetingSearchBtn'), searchCloseBtn = $('searchCloseBtn');
+const readerControlsBtn = $('readerControlsBtn'), readerControlsPopover = $('readerControlsPopover'), resetProgressBtn = $('resetProgressBtn');
+const printSheetBtn = $('printSheetBtn'), printModal = $('printModal'), printConfirmBtn = $('printConfirmBtn'), printCancelBtn = $('printCancelBtn'), printAnswerKeyEl = $('printAnswerKey');
+const resumeBanner = $('resumeBanner'), resumeBannerText = $('resumeBannerText'), resumeBannerDismiss = $('resumeBannerDismiss');
 const SAVE_ICON_SVG = '<svg class="mby-save-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-save"/></svg>';
 const GITHUB_ICON_SVG = '<svg class="mby-github-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-github"/></svg>';
 
-let currentIndex = 0, isFinished = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false;
-const activeQuizQuestionIdx = new Map(), quizControllers = new Map(), mcqStateMap = new Map(), flashcardStateMap = new Map(), gradedStateMap = new Map();
+let currentIndex = 0, isFinished = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false, hasSessionStarted = false;
+const activeQuizQuestionIdx = new Map(), quizControllers = new Map(), mcqStateMap = new Map(), flashcardStateMap = new Map(), gradedStateMap = new Map(), revealStateMap = new Map();
+const _memStorage = new Map();
+function safeStorageGet(key) {
+  try { return window.localStorage.getItem(key); } catch { return _memStorage.get(key) ?? null; }
+}
+function safeStorageSet(key, val) {
+  try { window.localStorage.setItem(key, val); } catch { _memStorage.set(key, val); }
+}
+function safeStorageRemove(key) {
+  try { window.localStorage.removeItem(key); } catch { _memStorage.delete(key); }
+}
+function computeContentHash(slides) {
+  const str = JSON.stringify(slides || []);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+const READER_PREFS_KEY = 'mby_reader_prefs_v1';
+const PROGRESS_STORAGE_KEY = `mby_progress_v1:${DATA.id || 'session'}:${computeContentHash(DATA.slides)}`;
+const READER_SCALE_MAP = { s: '0.9', m: '1', l: '1.12', xl: '1.25' };
+let _progressSaveTimer = null;
+let _suppressProgressSave = false;
 const isGradedKind = k => !!MBY.gradedKinds[k];
 const leafSlides = DATA.slides.flatMap(s => (s.kind === 'quiz' && Array.isArray(s.questions)) ? s.questions : [s]);
 const slideTelemetry = leafSlides.map((s, idx) => ({
@@ -78,11 +105,12 @@ const ctx = {
   getCurrentIndex: () => currentIndex,
   setSessionStarted: () => { sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; },
   greetingScreen, playerTopbar, playerViewport, playerControls,
-  activeQuizQuestionIdx, quizControllers, mcqStateMap, flashcardStateMap, gradedStateMap,
+  activeQuizQuestionIdx, quizControllers, mcqStateMap, flashcardStateMap, gradedStateMap, revealStateMap,
   metricById,
   isGradedKind,
   renderMathIn,
   htmlToPlainText,
+  notifyProgressChanged: () => scheduleProgressSave(),
   makeZoomImg: (src, alt) => MBY.helpers.makeZoomImg ? MBY.helpers.makeZoomImg(src, alt, ctx) : mk('img', 'mby-media-img'),
   openZoomLightbox: (src, alt) => MBY.helpers.openZoomLightbox?.(src, alt),
   updateScrollDownHint: () => updateScrollDownHint(),
@@ -374,6 +402,7 @@ function goToSlide(idx, targetQIdx = null, opts = {}) {
     const idle = window.requestIdleCallback || (fn => setTimeout(fn, 120));
     idle(() => ensureSlideRendered(currentIndex + 1, false));
   }
+  if (hasSessionStarted) scheduleProgressSave();
 }
 function navigatePrevious() {
   closePrevCompMenu();
@@ -419,8 +448,10 @@ function renderSlides() {
 }
 
 startSessionBtn.addEventListener('click', () => {
+  hasSessionStarted = true;
   greetingScreen.classList.add('hidden'); playerTopbar.classList.remove('hidden'); playerViewport.classList.remove('hidden'); playerControls.classList.remove('hidden');
   sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; goToSlide(0);
+  saveProgressNow();
 });
 backToSlidesBtn.addEventListener('click', returnToSlides);
 
@@ -684,6 +715,7 @@ function closeSearchModal() { if (searchModal) searchModal.classList.add('hidden
 function jumpToSearchEntry(item) {
   closeSearchModal();
   if (!greetingScreen.classList.contains('hidden')) {
+    hasSessionStarted = true;
     greetingScreen.classList.add('hidden'); playerTopbar.classList.remove('hidden'); playerViewport.classList.remove('hidden'); playerControls.classList.remove('hidden');
     sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null;
   } else if (isFinished) {
@@ -768,8 +800,361 @@ document.addEventListener('keydown', e => {
   }
   if (MBY.helpers.isZoomOpen?.()) { if (e.key === 'Escape') MBY.helpers.closeZoomLightbox?.(); return; }
   if (!earlyFinishModal.classList.contains('hidden')) { if (e.key === 'Escape') earlyFinishModal.classList.add('hidden'); return; }
+  if (printModal && !printModal.classList.contains('hidden')) { if (e.key === 'Escape') closePrintModal(); return; }
+  if (readerControlsPopover && !readerControlsPopover.classList.contains('hidden') && e.key === 'Escape') { closeReaderPopover(); return; }
   if (!prevCompMenu.classList.contains('hidden') && e.key === 'Escape') { closePrevCompMenu(); return; }
   if (!isTyping && greetingScreen.classList.contains('hidden') && !isFinished) { if (e.key === 'ArrowLeft') navigatePrevious(); if (e.key === 'ArrowRight') navigateNext(); }
 });
+
+function loadReaderPrefs() {
+  const raw = safeStorageGet(READER_PREFS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+function saveReaderPrefs(prefs) {
+  try { safeStorageSet(READER_PREFS_KEY, JSON.stringify(prefs)); } catch {}
+}
+function syncReaderControlsUi() {
+  const activeTheme = (document.documentElement.dataset.theme || DATA.themeMode || 'berry').toLowerCase();
+  const activeScale = document.documentElement.dataset.readerScale || 'm';
+  const activeWidth = document.documentElement.dataset.readingWidth || 'comfortable';
+  readerControlsPopover?.querySelectorAll('[data-reader-theme]').forEach(btn => {
+    const on = btn.dataset.readerTheme === activeTheme;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  readerControlsPopover?.querySelectorAll('[data-reader-scale]').forEach(btn => {
+    const on = btn.dataset.readerScale === activeScale;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  readerControlsPopover?.querySelectorAll('[data-reader-width]').forEach(btn => {
+    const on = btn.dataset.readerWidth === activeWidth;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+function applyReaderPrefs(prefs, persist = false) {
+  const current = loadReaderPrefs();
+  const merged = { ...current, ...(prefs || {}) };
+  if (merged.theme && ['berry', 'light', 'dark', 'paper'].includes(String(merged.theme).toLowerCase())) {
+    document.documentElement.dataset.theme = String(merged.theme).toLowerCase();
+  }
+  const scaleKey = merged.fontScale && READER_SCALE_MAP[merged.fontScale] ? merged.fontScale : 'm';
+  document.documentElement.dataset.readerScale = scaleKey;
+  document.documentElement.style.setProperty('--mby-reader-scale', READER_SCALE_MAP[scaleKey]);
+  const widthKey = merged.readingWidth === 'wide' ? 'wide' : 'comfortable';
+  document.documentElement.dataset.readingWidth = widthKey;
+  if (persist) saveReaderPrefs({ theme: document.documentElement.dataset.theme, fontScale: scaleKey, readingWidth: widthKey });
+  syncReaderControlsUi();
+  requestAnimationFrame(updateScrollDownHint);
+}
+function closeReaderPopover() {
+  if (!readerControlsPopover) return;
+  readerControlsPopover.classList.add('hidden');
+  readerControlsBtn?.setAttribute('aria-expanded', 'false');
+}
+function toggleReaderPopover() {
+  if (!readerControlsPopover) return;
+  const willOpen = readerControlsPopover.classList.contains('hidden');
+  readerControlsPopover.classList.toggle('hidden', !willOpen);
+  readerControlsBtn?.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  if (willOpen) syncReaderControlsUi();
+}
+
+function buildProgressSnapshot() {
+  const answersBySlideId = {};
+  mcqStateMap.forEach((st, id) => {
+    answersBySlideId[id] = {
+      kind: 'mcq',
+      selected: Array.from(st.selected || []).sort((a, b) => a - b),
+      checked: Boolean(st.checked),
+      isCorrect: st.isCorrect ?? null
+    };
+  });
+  slideTelemetry.forEach(m => {
+    if (m.kind !== 'mcq' && isGradedKind(m.kind) && (m.checkAttempts > 0 || m.isCorrect !== null)) {
+      answersBySlideId[m.id] = {
+        kind: m.kind,
+        checkAttempts: m.checkAttempts || 0,
+        firstTryCorrect: m.firstTryCorrect ?? null,
+        isCorrect: m.isCorrect ?? null
+      };
+    }
+  });
+  const revealedStepsByBlockId = {};
+  revealStateMap.forEach((count, blockId) => { revealedStepsByBlockId[blockId] = count; });
+  const flashcardRatingsById = {};
+  flashcardStateMap.forEach((st, id) => {
+    if (st.rating || st.flipped) flashcardRatingsById[id] = { flipped: Boolean(st.flipped), rating: st.rating || null };
+  });
+  const activeQuizQuestions = {};
+  activeQuizQuestionIdx.forEach((qIdx, quizId) => { activeQuizQuestions[quizId] = qIdx; });
+  return {
+    hasStarted: hasSessionStarted,
+    currentSlideIndex: currentIndex,
+    activeQuizQuestions,
+    answersBySlideId,
+    revealedStepsByBlockId,
+    flashcardRatingsById,
+    updatedAtUtc: new Date().toISOString()
+  };
+}
+function saveProgressNow() {
+  if (_suppressProgressSave || !hasSessionStarted) return;
+  if (_progressSaveTimer !== null) { clearTimeout(_progressSaveTimer); _progressSaveTimer = null; }
+  try { safeStorageSet(PROGRESS_STORAGE_KEY, JSON.stringify(buildProgressSnapshot())); } catch {}
+}
+function scheduleProgressSave() {
+  if (_suppressProgressSave || !hasSessionStarted) return;
+  if (_progressSaveTimer !== null) clearTimeout(_progressSaveTimer);
+  _progressSaveTimer = setTimeout(saveProgressNow, 220);
+}
+function showResumeBanner(slideNumber) {
+  if (!resumeBanner || !resumeBannerText) return;
+  resumeBannerText.textContent = `Resumed from slide ${slideNumber}`;
+  resumeBanner.classList.remove('hidden');
+}
+function hideResumeBanner() {
+  resumeBanner?.classList.add('hidden');
+}
+function tryRestoreSavedProgress() {
+  const raw = safeStorageGet(PROGRESS_STORAGE_KEY);
+  if (!raw) return false;
+  let saved;
+  try { saved = JSON.parse(raw); } catch { return false; }
+  if (!saved || typeof saved !== 'object' || !saved.hasStarted || DATA.slides.length === 0) return false;
+
+  _suppressProgressSave = true;
+  try {
+    if (saved.activeQuizQuestions && typeof saved.activeQuizQuestions === 'object') {
+      Object.entries(saved.activeQuizQuestions).forEach(([qid, idx]) => {
+        if (typeof idx === 'number' && idx >= 0) activeQuizQuestionIdx.set(qid, idx);
+      });
+    }
+    if (saved.answersBySlideId && typeof saved.answersBySlideId === 'object') {
+      Object.entries(saved.answersBySlideId).forEach(([id, entry]) => {
+        if (!entry || typeof entry !== 'object') return;
+        const m = metricById.get(id);
+        if (entry.kind === 'mcq') {
+          const sel = new Set(Array.isArray(entry.selected) ? entry.selected : []);
+          mcqStateMap.set(id, { selected: sel, checked: Boolean(entry.checked), isCorrect: entry.isCorrect ?? null });
+          if (m && entry.checked) {
+            m.selectedOptionIndices = Array.from(sel).sort((a, b) => a - b);
+            m.isCorrect = entry.isCorrect ?? null;
+            m.checkAttempts = Math.max(1, m.checkAttempts || 0);
+          }
+        } else if (m) {
+          m.checkAttempts = entry.checkAttempts || 0;
+          m.firstTryCorrect = entry.firstTryCorrect ?? null;
+          m.isCorrect = entry.isCorrect ?? null;
+        }
+      });
+    }
+    if (saved.revealedStepsByBlockId && typeof saved.revealedStepsByBlockId === 'object') {
+      Object.entries(saved.revealedStepsByBlockId).forEach(([blockId, count]) => {
+        if (typeof count === 'number' && count >= 0) revealStateMap.set(blockId, count);
+      });
+    }
+    if (saved.flashcardRatingsById && typeof saved.flashcardRatingsById === 'object') {
+      Object.entries(saved.flashcardRatingsById).forEach(([id, entry]) => {
+        if (!entry || typeof entry !== 'object') return;
+        flashcardStateMap.set(id, { flipped: Boolean(entry.flipped), rating: entry.rating || null });
+        const m = metricById.get(id);
+        if (m && entry.rating) m.flashcardRating = entry.rating;
+      });
+    }
+
+    hasSessionStarted = true;
+    greetingScreen.classList.add('hidden');
+    playerTopbar.classList.remove('hidden');
+    playerViewport.classList.remove('hidden');
+    playerControls.classList.remove('hidden');
+    const targetIdx = Math.max(0, Math.min(Number(saved.currentSlideIndex || 0), DATA.slides.length - 1));
+    const targetSlide = DATA.slides[targetIdx];
+    const targetQ = targetSlide?.kind === 'quiz' ? (activeQuizQuestionIdx.get(targetSlide.id) ?? 0) : null;
+    goToSlide(targetIdx, targetQ, { scrollToTop: true });
+    showResumeBanner(targetIdx + 1);
+    return true;
+  } finally {
+    _suppressProgressSave = false;
+  }
+}
+function resetProgress() {
+  if (_progressSaveTimer !== null) { clearTimeout(_progressSaveTimer); _progressSaveTimer = null; }
+  _suppressProgressSave = true;
+  try {
+    safeStorageRemove(PROGRESS_STORAGE_KEY);
+    mcqStateMap.clear();
+    flashcardStateMap.clear();
+    gradedStateMap.clear();
+    revealStateMap.clear();
+    activeQuizQuestionIdx.clear();
+    quizControllers.clear();
+    hydratedSlides.clear();
+    slideTelemetry.forEach(m => {
+      m.timeSpentMs = 0;
+      m.visitedCount = 0;
+      if (isGradedKind(m.kind)) m.checkAttempts = 0;
+      if (m.kind === 'mcq') m.selectedOptionIndices = [];
+      m.firstTryCorrect = null;
+      m.isCorrect = null;
+      if (m.kind === 'flashcard') m.flipCount = 0;
+      m.flashcardRating = null;
+    });
+    Array.from(track.children).forEach(el => { el.innerHTML = ''; });
+    hideResumeBanner();
+    closeReaderPopover();
+    if (isFinished) returnToSlides();
+    if (DATA.slides.length > 0 && greetingScreen.classList.contains('hidden')) {
+      goToSlide(0, 0, { scrollToTop: true });
+    }
+  } finally {
+    _suppressProgressSave = false;
+  }
+}
+
+function summarizeQuestionAnswer(q) {
+  if (q.kind === 'mcq' && q.mcq) {
+    const correct = (q.mcq.options || []).filter(o => o.isCorrect).map(o => htmlToPlainText(o.textHtml) || `Option ${o.index}`);
+    return { answer: correct.join('; ') || '—', explanationHtml: q.mcq.explanationHtml || '' };
+  }
+  if (q.kind === 'flashcard' && q.flashcard) {
+    return { answer: htmlToPlainText(q.flashcard.back?.textHtml) || 'See back of card', explanationHtml: '' };
+  }
+  if (q.kind === 'fill-blank' && q.fillBlank) {
+    const ans = (q.fillBlank.blanks || []).map((b, i) => `Blank ${i + 1}: ${(b.answers || []).join(' / ')}`);
+    return { answer: ans.join('; '), explanationHtml: q.fillBlank.explanationHtml || '' };
+  }
+  if (q.kind === 'assertion-reason' && q.assertionReason) {
+    return { answer: q.assertionReason.answer || '', explanationHtml: q.assertionReason.explanationHtml || '' };
+  }
+  if (q.kind === 'spot-error' && q.spotError) {
+    if (q.spotError.noError) return { answer: 'No error', explanationHtml: q.spotError.explanationHtml || '' };
+    const fixes = (q.spotError.segments || []).filter(s => s.isError).map(s => `${htmlToPlainText(s.html)} → ${(s.corrections || []).join(' / ')}`);
+    return { answer: fixes.join('; '), explanationHtml: q.spotError.explanationHtml || '' };
+  }
+  if (q.kind === 'diff' && q.differentiation) {
+    const cells = (q.differentiation.specialCells || []).map(sc => {
+      const vals = sc.isBlank ? sc.answers : sc.corrections;
+      return `Row ${sc.rowIndex + 1}, Col ${sc.colIndex + 1}: ${(vals || []).join(' / ')}`;
+    });
+    return { answer: cells.join('; ') || 'See completed table', explanationHtml: q.differentiation.explanationHtml || '' };
+  }
+  if (q.kind === 'mechanism' && q.mechanism) {
+    const ordered = (q.mechanism.steps || []).filter(s => !s.isDistractor).sort((a, b) => a.orderGroup - b.orderGroup).map((s, i) => `${i + 1}. ${htmlToPlainText(s.html)}`);
+    return { answer: ordered.join(' → '), explanationHtml: q.mechanism.explanationHtml || '' };
+  }
+  if (q.kind === 'relabel' && q.relabel) {
+    const labels = (q.relabel.boxes || []).map((b, i) => `${i + 1}. ${b.label}`);
+    return { answer: labels.join('; '), explanationHtml: q.relabel.explanationHtml || '' };
+  }
+  if (q.kind === 'classify' && q.classify) {
+    const bMap = new Map((q.classify.buckets || []).map(b => [b.bucketId, htmlToPlainText(b.nameHtml)]));
+    const items = (q.classify.items || []).map(it => `${htmlToPlainText(it.html)} → ${bMap.get(it.bucketId) || ''}`);
+    return { answer: items.join('; '), explanationHtml: q.classify.explanationHtml || '' };
+  }
+  if (q.kind === 'match' && q.match) {
+    const pairs = (q.match.pairs || []).map(p => `${htmlToPlainText(p.leftHtml)} = ${htmlToPlainText(p.rightHtml)}`);
+    return { answer: pairs.join('; '), explanationHtml: q.match.explanationHtml || '' };
+  }
+  if (q.kind === 'numeric' && q.numeric) {
+    const unit = q.numeric.unit ? ` ${q.numeric.unit}` : '';
+    return { answer: `${q.numeric.answer}${unit} (±${q.numeric.tolerance}${q.numeric.toleranceMode === 'percent' ? '%' : ''})`, explanationHtml: q.numeric.explanationHtml || '' };
+  }
+  if (q.kind === 'case' && q.caseGroup) {
+    const parts = (q.caseGroup.questions || []).map((sub, i) => `Part ${i + 1}: ${summarizeQuestionAnswer(sub).answer}`);
+    return { answer: parts.join(' | '), explanationHtml: q.caseGroup.explanationHtml || '' };
+  }
+  return { answer: '', explanationHtml: '' };
+}
+function buildPrintAnswerKey() {
+  if (!printAnswerKeyEl) return;
+  printAnswerKeyEl.innerHTML = '';
+  const items = [];
+  let qCounter = 0;
+  DATA.slides.forEach((slide, sIdx) => {
+    const qList = slide.kind === 'quiz' && Array.isArray(slide.questions) ? slide.questions : (slide.kind !== 'article' ? [slide] : []);
+    qList.forEach(q => {
+      qCounter += 1;
+      const summary = summarizeQuestionAnswer(q);
+      const itemEl = mk('div', 'mby-print-key-item');
+      itemEl.appendChild(mk('div', 'mby-print-key-head', `Q${qCounter} (Slide ${sIdx + 1} • ${getHumanKindLabel(q.kind)})`));
+      if (summary.answer) itemEl.appendChild(mk('div', 'mby-print-key-body', `Answer: ${summary.answer}`));
+      if (summary.explanationHtml) {
+        const expEl = mk('div', 'mby-print-key-body');
+        expEl.innerHTML = summary.explanationHtml;
+        renderMathIn(expEl);
+        itemEl.appendChild(expEl);
+      }
+      items.push(itemEl);
+    });
+  });
+  if (items.length === 0) return;
+  printAnswerKeyEl.appendChild(mk('h2', 'mby-print-key-title', 'Answer Key & Explanations'));
+  items.forEach(el => printAnswerKeyEl.appendChild(el));
+}
+function openPrintModal() {
+  if (!printModal) return;
+  closeReaderPopover();
+  printModal.classList.remove('hidden');
+}
+function closePrintModal() {
+  printModal?.classList.add('hidden');
+}
+function preparePrintMode(mode) {
+  const normalized = mode === 'answer-key' ? 'answer-key' : 'worksheet';
+  for (let i = 0; i < DATA.slides.length; i++) ensureSlideRendered(i, true);
+  if (normalized === 'answer-key') buildPrintAnswerKey();
+  else if (printAnswerKeyEl) printAnswerKeyEl.innerHTML = '';
+  document.documentElement.dataset.printMode = normalized;
+}
+function cleanupPrintMode() {
+  delete document.documentElement.dataset.printMode;
+}
+
+readerControlsBtn?.addEventListener('click', e => { e.stopPropagation(); toggleReaderPopover(); });
+readerControlsPopover?.addEventListener('click', e => e.stopPropagation());
+readerControlsPopover?.querySelectorAll('[data-reader-theme]').forEach(btn => {
+  btn.addEventListener('click', () => applyReaderPrefs({ theme: btn.dataset.readerTheme }, true));
+});
+readerControlsPopover?.querySelectorAll('[data-reader-scale]').forEach(btn => {
+  btn.addEventListener('click', () => applyReaderPrefs({ fontScale: btn.dataset.readerScale }, true));
+});
+readerControlsPopover?.querySelectorAll('[data-reader-width]').forEach(btn => {
+  btn.addEventListener('click', () => applyReaderPrefs({ readingWidth: btn.dataset.readerWidth }, true));
+});
+resetProgressBtn?.addEventListener('click', () => resetProgress());
+resumeBannerDismiss?.addEventListener('click', hideResumeBanner);
+printSheetBtn?.addEventListener('click', openPrintModal);
+printCancelBtn?.addEventListener('click', closePrintModal);
+printModal?.addEventListener('click', e => { if (e.target === printModal) closePrintModal(); });
+printConfirmBtn?.addEventListener('click', () => {
+  const chosen = printModal?.querySelector('input[name="mbyPrintMode"]:checked')?.value || 'worksheet';
+  closePrintModal();
+  preparePrintMode(chosen);
+  requestAnimationFrame(() => window.print());
+});
+window.addEventListener('afterprint', cleanupPrintMode);
+window.addEventListener('pagehide', saveProgressNow);
+document.addEventListener('click', e => {
+  if (readerControlsPopover && !readerControlsPopover.classList.contains('hidden') && !readerControlsPopover.contains(e.target) && e.target !== readerControlsBtn) {
+    closeReaderPopover();
+  }
+});
+
+MBY.helpers.onProgressChanged = scheduleProgressSave;
+MBY.helpers.saveProgressNow = saveProgressNow;
+MBY.helpers.resetProgress = resetProgress;
+MBY.helpers.getProgressStorageKey = () => PROGRESS_STORAGE_KEY;
+MBY.helpers.applyReaderPrefs = applyReaderPrefs;
+MBY.helpers.preparePrintMode = preparePrintMode;
+MBY.helpers.cleanupPrintMode = cleanupPrintMode;
+
+applyReaderPrefs(loadReaderPrefs(), false);
 renderSlides();
+tryRestoreSavedProgress();
 /*!__THEME_BRIDGE_JS__*/

@@ -1,16 +1,9 @@
+using Meloberry.Application.Kernel;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.WebApp;
 
-public interface ILocalWebServerHandle : IAsyncDisposable
-{
-    Uri BaseUrl { get; }
-    Task Completion { get; }
-}
-
 public sealed record LiveAnalysisCapturedEvent(CapturedAnalysisResult Files);
-
-public sealed record LayoutTargetResolution(string InitialComponent, string DefaultProfile);
 
 public interface ILocalWebHost
 {
@@ -20,13 +13,7 @@ public interface ILocalWebHost
         Action<LiveAnalysisCapturedEvent>? onAnalysisCaptured = null,
         CancellationToken cancellationToken = default);
 
-    Task<Result<ILocalWebServerHandle>> StartLayoutEditorAsync(
-        string targetComponent,
-        CancellationToken cancellationToken = default);
-
     Uri ReserveEphemeralPreviewUri();
-
-    Result<LayoutTargetResolution> ResolveLayoutTarget(string rawTarget);
 }
 
 public enum ViewerTargetKind { WebAppDirectory, Mbypkg }

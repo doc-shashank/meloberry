@@ -41,6 +41,10 @@ const requiredMarkers = {
     '/*!__RENDER_MATH_BLOCK__*/',
     '/*!__THEME_BRIDGE_JS__*/',
   ],
+  'RuntimeAssets/canvas/draft-canvas.js': [
+    '__CANVAS_DATA_JSON__',
+    '/*!__RENDER_MATH_BLOCK__*/',
+  ],
   'RuntimeAssets/auxiliary/create-zoomable-image-node.js': [
     '__MAGNIFIER_ICON_SVG_JSON__',
   ],

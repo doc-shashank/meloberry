@@ -76,5 +76,15 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Reveal
             }
             return obj;
         }
+
+        public bool IsValidPackagePayload(
+            string? payloadJson,
+            Func<string?, bool> isSafeRelativeAssetPath,
+            bool allowCaseGroup,
+            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            PayloadCodec.TryDeserialize<RevealBlockPayload>(payloadJson, out var parsedRev) &&
+            parsedRev is not null &&
+            parsedRev.Steps is { Count: > 0 } &&
+            parsedRev.Steps.All(s => s is not null && !string.IsNullOrWhiteSpace(s.Heading) && !string.IsNullOrWhiteSpace(s.Body));
     }
 }

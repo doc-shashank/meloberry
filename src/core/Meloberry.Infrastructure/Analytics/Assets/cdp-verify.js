@@ -244,5 +244,47 @@
   } else {
     out.consoleErrors.push('Search UI elements missing.');
   }
+
+  // Test Reader Controls popover (theme switch, font scale, reading width) + localStorage progress + print mode toggle
+  const readerBtn = document.getElementById('readerControlsBtn');
+  const readerPop = document.getElementById('readerControlsPopover');
+  if (readerBtn && readerPop) {
+    readerBtn.click();
+    await settle();
+    if (readerPop.classList.contains('hidden'))
+      out.consoleErrors.push('Reader controls popover failed to open.');
+    readerPop.querySelector('[data-reader-theme="paper"]')?.click();
+    readerPop.querySelector('[data-reader-scale="l"]')?.click();
+    readerPop.querySelector('[data-reader-width="wide"]')?.click();
+    await settle();
+    if (document.documentElement.dataset.theme !== 'paper' || document.documentElement.dataset.readingWidth !== 'wide')
+      out.consoleErrors.push('Reader controls failed to apply theme or reading width.');
+    readerPop.querySelector('[data-reader-scale="m"]')?.click();
+    readerPop.querySelector('[data-reader-width="comfortable"]')?.click();
+    readerBtn.click();
+    await settle();
+  } else {
+    out.consoleErrors.push('Reader controls elements missing.');
+  }
+
+  if (window.MBY?.helpers?.saveProgressNow && window.MBY?.helpers?.getProgressStorageKey) {
+    window.MBY.helpers.saveProgressNow();
+    const key = window.MBY.helpers.getProgressStorageKey();
+    const rawSaved = localStorage.getItem(key);
+    if (!rawSaved) out.consoleErrors.push('Progress was not persisted to localStorage.');
+    window.MBY.helpers.resetProgress?.();
+    await settle();
+    if (localStorage.getItem(key)) out.consoleErrors.push('Reset Progress did not clear localStorage key.');
+  }
+
+  if (window.MBY?.helpers?.preparePrintMode && window.MBY?.helpers?.cleanupPrintMode) {
+    window.MBY.helpers.preparePrintMode('worksheet');
+    if (document.documentElement.dataset.printMode !== 'worksheet')
+      out.consoleErrors.push('Worksheet print mode attribute not applied.');
+    window.MBY.helpers.preparePrintMode('answer-key');
+    if (document.documentElement.dataset.printMode !== 'answer-key')
+      out.consoleErrors.push('Answer-key print mode attribute not applied.');
+    window.MBY.helpers.cleanupPrintMode();
+  }
   return out;
 })()

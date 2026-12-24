@@ -1,5 +1,7 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
+using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Packaging;
 using Meloberry.Domain.ContentSpecs;
@@ -16,31 +18,456 @@ internal static class MbypkgReader
 {
     private const long MaxEntryBytes = 50L * 1024 * 1024;
     private const long MaxTotalBytes = 250L * 1024 * 1024;
+    private const long MaxCoverThumbnailBytes = 2L * 1024 * 1024;
     private const string SupportedImportPackageVersion = "0.0";
 
-    public static async Task<Result<PackageImportResult>> ImportPackageAsync(
+    private sealed record ValidatedPackageManifest(
+        PackageManifest Manifest,
+        string Kind,
+        string TargetPlatform,
+        PackagePreviewMetadata Preview,
+        IReadOnlyList<PackageSessionEntryInfo> Sessions,
+        bool HasLayouts,
+        long BytesRead);
+
+    private sealed record IntegrityCheckOutcome(
+        bool Verified,
+        string Status,
+        string? ErrorMessage,
+        long BytesRead,
+        Dictionary<string, ZipArchiveEntry> EntriesByNormalizedPath);
+
+    private sealed record ValidatedSessionPayload(
+        PackageSessionEntryInfo Entry,
+        SessionPackageDto Dto);
+
+    private sealed record ValidatedPackagePayload(
+        ValidatedPackageManifest Manifest,
+        Dictionary<string, LayoutProfile>? ValidatedLayouts,
+        IReadOnlyList<ValidatedSessionPayload> Sessions,
+        Dictionary<string, ZipArchiveEntry> EntriesByNormalizedPath,
+        long TotalBytesRead);
+
+    public static async Task<Result<PackageInspectionResult>> InspectPackageAsync(
         string packagePath,
-        string destinationDirectory,
-        bool applyGlobalLayouts,
+        bool includeCoverThumbnail,
+        bool checkConflicts,
+        string? destinationDirectory,
         IPackageWorkspaceStore workspaceStore,
-        ILayoutRepository layoutRepository,
-        ChainTransactionManager? transactionManager,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
             return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
 
         using var archive = ZipFile.OpenRead(packagePath);
-        var manifestEntry = archive.GetEntry("manifest.json");
-        var workspaceEntry = archive.GetEntry("workspace.json");
-        if (manifestEntry is null || workspaceEntry is null)
-            return new Error("Package.Invalid", "Invalid .mbypkg archive: missing manifest.json or workspace.json.", ErrorType.Validation);
-
-        long totalBytesRead = 0;
-
-        var manifestRes = await ReadBoundedJsonAsync<PackageManifest>(manifestEntry, "manifest.json", "Package.InvalidManifest", totalBytesRead, cancellationToken);
+        var manifestRes = await ReadAndValidateManifestAsync(archive, cancellationToken);
         if (!manifestRes.IsSuccess) return manifestRes.Error!;
-        totalBytesRead += manifestRes.Value.BytesRead;
+        var vm = manifestRes.Value;
+
+        var integrityRes = await VerifyArchiveIntegrityAsync(archive, vm.Manifest, vm.BytesRead, cancellationToken);
+        if (!integrityRes.IsSuccess) return integrityRes.Error!;
+        var integrity = integrityRes.Value;
+
+        string? coverDataUri = null;
+        if (includeCoverThumbnail &&
+            integrity.Verified &&
+            !string.IsNullOrWhiteSpace(vm.Preview.CoverImagePath) &&
+            integrity.EntriesByNormalizedPath.TryGetValue(NormalizeEntryPath(vm.Preview.CoverImagePath), out var coverEntry) &&
+            coverEntry.Length is > 0 and <= MaxCoverThumbnailBytes)
+        {
+            var coverBytesRes = await ReadEntryBytesBoundedAsync(coverEntry, 0, cancellationToken);
+            if (coverBytesRes.IsSuccess &&
+                coverBytesRes.Value.Length <= MaxCoverThumbnailBytes &&
+                FileContentInspector.TryDetectImageExtension(coverBytesRes.Value, out var ext))
+            {
+                var mime = ext.ToLowerInvariant() switch
+                {
+                    ".png" => "image/png",
+                    ".jpg" or ".jpeg" => "image/jpeg",
+                    ".gif" => "image/gif",
+                    ".webp" => "image/webp",
+                    ".bmp" => "image/bmp",
+                    ".svg" => "image/svg+xml",
+                    _ => "application/octet-stream"
+                };
+                coverDataUri = $"data:{mime};base64,{Convert.ToBase64String(coverBytesRes.Value)}";
+            }
+        }
+
+        List<string>? conflictingIds = null;
+        if (checkConflicts)
+        {
+            conflictingIds = await DetectConflictingSessionIdsAsync(vm.Sessions, destinationDirectory, workspaceStore, cancellationToken);
+        }
+
+        var assets = vm.Manifest.Assets ?? [];
+        return new PackageInspectionResult(
+            PackageVersion: vm.Manifest.PackageVersion,
+            Kind: vm.Kind,
+            Id: vm.Manifest.Id,
+            ExportedAtUtc: vm.Manifest.ExportedAtUtc,
+            TargetPlatform: vm.TargetPlatform,
+            AssetCount: assets.Count,
+            IncludedLayout: vm.HasLayouts,
+            Assets: assets,
+            Preview: vm.Preview,
+            Sessions: vm.Sessions,
+            IntegrityVerified: integrity.Verified,
+            IntegrityStatus: integrity.Status,
+            IntegrityError: integrity.ErrorMessage,
+            CoverThumbnailDataUri: coverDataUri,
+            ConflictingSessionIds: conflictingIds);
+    }
+
+    public static async Task<Result<UnpackedPackageResult>> UnpackPackageAsync(
+        string packagePath,
+        string targetDirectory,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
+            return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
+
+        var fullTargetDir = Path.GetFullPath(targetDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        Directory.CreateDirectory(fullTargetDir);
+
+        using var archive = ZipFile.OpenRead(packagePath);
+        var payloadRes = await ReadAndVerifyPackagePayloadAsync(archive, cancellationToken);
+        if (!payloadRes.IsSuccess) return payloadRes.Error!;
+        var payload = payloadRes.Value;
+        bool isCourse = string.Equals(payload.Manifest.Kind, "course", StringComparison.OrdinalIgnoreCase);
+
+        var stagingRoot = Path.Combine(fullTargetDir, $".unpack_staging_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stagingRoot);
+
+        try
+        {
+            var unpackedSessions = new List<UnpackedSessionEntry>(payload.Sessions.Count);
+            int totalAssets = 0;
+            long runningBytes = payload.TotalBytesRead;
+
+            foreach (var sessionPayload in payload.Sessions)
+            {
+                string sessionDestDir;
+                if (isCourse)
+                {
+                    if (!PathConfinement.TryResolveInside(fullTargetDir, sessionPayload.Entry.Id, out sessionDestDir))
+                        return new Error("Package.InvalidManifest", $"Session ID '{sessionPayload.Entry.Id}' escapes target directory.", ErrorType.Validation);
+                }
+                else
+                {
+                    sessionDestDir = fullTargetDir;
+                }
+
+                var sessionRes = RehydrateSessionSafe(sessionPayload.Dto, sessionDestDir);
+                if (!sessionRes.IsSuccess) return sessionRes.Error!;
+
+                var sessionStageDir = Path.Combine(stagingRoot, sessionPayload.Entry.Id);
+                var sessionStageAssets = Path.Combine(sessionStageDir, "assets");
+                Directory.CreateDirectory(sessionStageAssets);
+
+                var extractRes = await ExtractVerifiedAssetsForPrefixAsync(
+                    payload.EntriesByNormalizedPath,
+                    sessionPayload.Entry.AssetPrefix,
+                    sessionStageDir,
+                    sessionStageAssets,
+                    runningBytes,
+                    cancellationToken);
+                if (!extractRes.IsSuccess) return extractRes.Error!;
+                runningBytes = extractRes.Value.TotalBytesRead;
+
+                if (extractRes.Value.ExtractedCount > 0)
+                {
+                    Directory.CreateDirectory(sessionDestDir);
+                    MoveStagedAssetsIntoTarget(sessionStageAssets, Path.Combine(sessionDestDir, "assets"), cleanExisting: false);
+                }
+
+                totalAssets += extractRes.Value.ExtractedCount;
+                unpackedSessions.Add(new UnpackedSessionEntry(sessionRes.Value, sessionDestDir, extractRes.Value.ExtractedCount));
+            }
+
+            return new UnpackedPackageResult(
+                Session: unpackedSessions[0].Session,
+                StorageDirectory: unpackedSessions[0].StorageDirectory,
+                TargetPlatform: payload.Manifest.TargetPlatform,
+                IncludedLayout: payload.Manifest.HasLayouts,
+                ImportedLayouts: payload.ValidatedLayouts,
+                ExtractedAssetCount: totalAssets,
+                Kind: payload.Manifest.Kind,
+                PackageId: payload.Manifest.Manifest.Id,
+                Sessions: unpackedSessions);
+        }
+        finally
+        {
+            if (Directory.Exists(stagingRoot))
+                try { Directory.Delete(stagingRoot, recursive: true); } catch { }
+        }
+    }
+
+    public static async Task<Result<PackageImportResult>> ImportPackageAsync(
+        string packagePath,
+        string destinationDirectory,
+        bool applyGlobalLayouts,
+        PackageConflictPolicy conflictPolicy,
+        IPackageWorkspaceStore workspaceStore,
+        ILayoutRepository layoutRepository,
+        IIdGenerator idGenerator,
+        ChainTransactionManager? transactionManager,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
+            return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
+
+        var destRootFull = Path.GetFullPath(destinationDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        Directory.CreateDirectory(destRootFull);
+
+        using var archive = ZipFile.OpenRead(packagePath);
+        var payloadRes = await ReadAndVerifyPackagePayloadAsync(archive, cancellationToken);
+        if (!payloadRes.IsSuccess) return payloadRes.Error!;
+        var payload = payloadRes.Value;
+
+        var conflicts = await DetectConflictingSessionIdsAsync(payload.Manifest.Sessions, destRootFull, workspaceStore, cancellationToken);
+        if (conflicts.Count > 0 && conflictPolicy == PackageConflictPolicy.Fail)
+        {
+            var conflictList = string.Join(", ", conflicts);
+            return new Error(
+                "Package.TargetExists",
+                $"Import conflict: session(s) already exist ({conflictList}).",
+                ErrorType.Conflict,
+                Hint: "Pass --copy to import with fresh session IDs (preserving internal links) or --overwrite to atomically replace existing session(s).");
+        }
+
+        // Build session target plan (IDs, remap table, target directories)
+        var idRemap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var targetPlans = new List<(ValidatedSessionPayload Payload, string EffectiveId, string TargetDir, bool IsOverwrite)>(payload.Sessions.Count);
+
+        if (conflictPolicy == PackageConflictPolicy.Copy)
+        {
+            foreach (var sp in payload.Sessions)
+            {
+                string freshId;
+                do
+                {
+                    freshId = idGenerator.NewSessionId();
+                }
+                while (Directory.Exists(Path.Combine(destRootFull, freshId)) ||
+                       await workspaceStore.SessionExistsAsync(freshId, cancellationToken) ||
+                       idRemap.Values.Contains(freshId, StringComparer.OrdinalIgnoreCase));
+
+                idRemap[sp.Entry.Id] = freshId;
+            }
+        }
+
+        foreach (var sp in payload.Sessions)
+        {
+            var effectiveId = conflictPolicy == PackageConflictPolicy.Copy
+                ? idRemap[sp.Entry.Id]
+                : sp.Entry.Id;
+
+            if (!IsSafeSingleSegmentId(effectiveId))
+                return new Error("Package.InvalidManifest", $"Unsafe workspace ID: '{effectiveId}'.", ErrorType.Validation);
+
+            string targetStorageDir;
+            bool isOverwrite = false;
+            if (conflictPolicy == PackageConflictPolicy.Overwrite)
+            {
+                var existingDir = await workspaceStore.GetSessionStorageDirectoryAsync(effectiveId, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(existingDir))
+                {
+                    targetStorageDir = Path.GetFullPath(existingDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    isOverwrite = true;
+                }
+                else
+                {
+                    if (!PathConfinement.TryResolveInside(destRootFull, effectiveId, out targetStorageDir))
+                        return new Error("Package.InvalidManifest", $"Workspace ID '{effectiveId}' escapes destination directory.", ErrorType.Validation);
+                    isOverwrite = Directory.Exists(targetStorageDir);
+                }
+            }
+            else
+            {
+                if (!PathConfinement.TryResolveInside(destRootFull, effectiveId, out targetStorageDir))
+                    return new Error("Package.InvalidManifest", $"Workspace ID '{effectiveId}' escapes destination directory.", ErrorType.Validation);
+                if (Directory.GetParent(targetStorageDir)?.FullName.Equals(destRootFull, StringComparison.OrdinalIgnoreCase) != true)
+                    return new Error("Package.InvalidManifest", $"Workspace ID '{effectiveId}' escapes destination directory.", ErrorType.Validation);
+                if (Directory.Exists(targetStorageDir))
+                    return new Error("Package.TargetExists", $"Destination workspace '{targetStorageDir}' already exists.", ErrorType.Conflict);
+            }
+
+            targetPlans.Add((sp, effectiveId, targetStorageDir, isOverwrite));
+        }
+
+        // Rehydrate all sessions (applying cross-session link rewrites if Copy policy)
+        var rehydratedPlans = new List<(StudySession Session, string TargetDir, string AssetPrefix, bool IsOverwrite)>(targetPlans.Count);
+        foreach (var plan in targetPlans)
+        {
+            var dto = conflictPolicy == PackageConflictPolicy.Copy
+                ? MbypkgLinkRewriter.RewriteSessionDto(plan.Payload.Dto, plan.EffectiveId, idRemap)
+                : plan.Payload.Dto;
+
+            var sessionRes = RehydrateSessionSafe(dto, plan.TargetDir);
+            if (!sessionRes.IsSuccess) return sessionRes.Error!;
+            rehydratedPlans.Add((sessionRes.Value, plan.TargetDir, plan.Payload.Entry.AssetPrefix, plan.IsOverwrite));
+        }
+
+        // Stage & verify all image assets before mutating target directories or database
+        var stagingRoot = Path.Combine(destRootFull, $".import_staging_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stagingRoot);
+
+        var createdNewTargetDirs = new List<string>();
+        try
+        {
+            var stagedPerSession = new List<(StudySession Session, string TargetDir, string StageDir, string StageAssetsDir, bool IsOverwrite)>(rehydratedPlans.Count);
+            long runningBytes = payload.TotalBytesRead;
+
+            foreach (var rp in rehydratedPlans)
+            {
+                var sessionStageDir = Path.Combine(stagingRoot, rp.Session.Id);
+                var sessionStageAssets = Path.Combine(sessionStageDir, "assets");
+                Directory.CreateDirectory(sessionStageAssets);
+
+                var assetsRes = await ExtractVerifiedAssetsForPrefixAsync(
+                    payload.EntriesByNormalizedPath,
+                    rp.AssetPrefix,
+                    sessionStageDir,
+                    sessionStageAssets,
+                    runningBytes,
+                    cancellationToken);
+                if (!assetsRes.IsSuccess) return assetsRes.Error!;
+                runningBytes = assetsRes.Value.TotalBytesRead;
+
+                stagedPerSession.Add((rp.Session, rp.TargetDir, sessionStageDir, sessionStageAssets, rp.IsOverwrite));
+            }
+
+            // Commit atomically under ChainTransactionManager when overwriting or importing multi-session packs
+            using var txScope = transactionManager?.Begin();
+            var importedInfos = new List<ImportedWorkspaceInfo>(stagedPerSession.Count);
+
+            foreach (var item in stagedPerSession)
+            {
+                if (item.IsOverwrite)
+                {
+                    transactionManager?.NotifyWorkspaceMutating(item.TargetDir);
+                    transactionManager?.NotifyOutputDirectoryMutating(item.TargetDir);
+                    ChainTransactionManager.ClearPoolsInDirectory(item.TargetDir);
+                    Directory.CreateDirectory(item.TargetDir);
+                    MoveStagedAssetsIntoTarget(item.StageAssetsDir, Path.Combine(item.TargetDir, "assets"), cleanExisting: true);
+                }
+                else
+                {
+                    if (Directory.Exists(item.TargetDir))
+                        return new Error("Package.TargetExists", $"Destination workspace '{item.TargetDir}' already exists.", ErrorType.Conflict);
+
+                    transactionManager?.NotifyWorkspaceMutating(item.TargetDir);
+                    Directory.Move(item.StageDir, item.TargetDir);
+                    createdNewTargetDirs.Add(item.TargetDir);
+                }
+
+                await workspaceStore.CreateSessionAsync(item.Session, cancellationToken);
+                importedInfos.Add(new ImportedWorkspaceInfo(
+                    item.Session.Id,
+                    "session",
+                    "session",
+                    item.TargetDir,
+                    item.Session.Components.Count));
+            }
+
+            if (applyGlobalLayouts && payload.ValidatedLayouts is { Count: > 0 })
+            {
+                var existingProfiles = new Dictionary<string, LayoutProfile>(
+                    await layoutRepository.GetAllProfilesAsync(cancellationToken),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var (target, importedProfile) in payload.ValidatedLayouts)
+                    existingProfiles[target] = importedProfile;
+
+                await layoutRepository.SaveProfilesAsync(existingProfiles.Values.ToList(), cancellationToken);
+            }
+
+            txScope?.Commit();
+
+            return new PackageImportResult(
+                Workspace: importedInfos[0],
+                TargetPlatform: payload.Manifest.TargetPlatform,
+                IncludedLayout: payload.Manifest.HasLayouts,
+                ImportedLayouts: payload.ValidatedLayouts,
+                Kind: payload.Manifest.Kind,
+                PackageId: payload.Manifest.Manifest.Id,
+                Sessions: importedInfos,
+                IdRemap: idRemap.Count > 0 ? idRemap : null);
+        }
+        catch
+        {
+            if (transactionManager is null)
+            {
+                foreach (var dir in createdNewTargetDirs)
+                {
+                    if (Directory.Exists(dir))
+                        try { Directory.Delete(dir, recursive: true); } catch { }
+                }
+            }
+            throw;
+        }
+        finally
+        {
+            if (Directory.Exists(stagingRoot))
+                try { Directory.Delete(stagingRoot, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task<List<string>> DetectConflictingSessionIdsAsync(
+        IReadOnlyList<PackageSessionEntryInfo> sessions,
+        string? destinationDirectory,
+        IPackageWorkspaceStore workspaceStore,
+        CancellationToken cancellationToken)
+    {
+        var conflicts = new List<string>();
+        var destRoot = string.IsNullOrWhiteSpace(destinationDirectory)
+            ? null
+            : Path.GetFullPath(destinationDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        foreach (var s in sessions)
+        {
+            bool existsInStore = await workspaceStore.SessionExistsAsync(s.Id, cancellationToken);
+            bool existsOnDisk = destRoot is not null &&
+                                PathConfinement.TryResolveInside(destRoot, s.Id, out var candidateDir) &&
+                                Directory.Exists(candidateDir);
+            if (existsInStore || existsOnDisk)
+                conflicts.Add(s.Id);
+        }
+
+        return conflicts;
+    }
+
+    private static void MoveStagedAssetsIntoTarget(string stageAssetsDir, string targetAssetsDir, bool cleanExisting)
+    {
+        if (cleanExisting && Directory.Exists(targetAssetsDir))
+            Directory.Delete(targetAssetsDir, recursive: true);
+
+        if (!Directory.Exists(stageAssetsDir))
+            return;
+
+        Directory.CreateDirectory(targetAssetsDir);
+        foreach (var srcFile in Directory.EnumerateFiles(stageAssetsDir, "*", SearchOption.AllDirectories))
+        {
+            var relPath = Path.GetRelativePath(stageAssetsDir, srcFile);
+            var destFile = Path.Combine(targetAssetsDir, relPath);
+            var destParent = Path.GetDirectoryName(destFile);
+            if (!string.IsNullOrEmpty(destParent))
+                Directory.CreateDirectory(destParent);
+            File.Move(srcFile, destFile, overwrite: true);
+        }
+    }
+
+    private static async Task<Result<ValidatedPackageManifest>> ReadAndValidateManifestAsync(
+        ZipArchive archive,
+        CancellationToken cancellationToken)
+    {
+        var manifestEntry = archive.GetEntry("manifest.json");
+        if (manifestEntry is null)
+            return new Error("Package.Invalid", "Invalid .mbypkg archive: missing manifest.json.", ErrorType.Validation);
+
+        var manifestRes = await ReadBoundedJsonAsync<PackageManifest>(manifestEntry, "manifest.json", "Package.InvalidManifest", 0, cancellationToken);
+        if (!manifestRes.IsSuccess) return manifestRes.Error!;
         var manifest = manifestRes.Value.Data;
 
         if (string.IsNullOrWhiteSpace(manifest.PackageVersion) || !string.Equals(manifest.PackageVersion.Trim(), SupportedImportPackageVersion, StringComparison.Ordinal))
@@ -61,18 +488,198 @@ internal static class MbypkgReader
         if (!IsSafeSingleSegmentId(manifest.Id))
             return new Error("Package.InvalidManifest", $"Unsafe workspace ID in manifest.json: '{manifest.Id}'.", ErrorType.Validation);
 
-        if (!PathConfinement.TryResolveInside(destinationDirectory, manifest.Id, out var targetStorageDir))
-            return new Error("Package.InvalidManifest", $"Workspace ID '{manifest.Id}' escapes destination directory.", ErrorType.Validation);
+        var kind = manifest.Kind.Trim().ToLowerInvariant();
+        if (kind is not ("session" or "course"))
+            return new Error("Package.InvalidManifest", $"Unsupported package kind '{manifest.Kind}'. Expected 'session' or 'course'.", ErrorType.Validation);
 
-        var destRootFull = Path.GetFullPath(destinationDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (Directory.GetParent(targetStorageDir)?.FullName.Equals(destRootFull, StringComparison.OrdinalIgnoreCase) != true)
-            return new Error("Package.InvalidManifest", $"Workspace ID '{manifest.Id}' escapes destination directory.", ErrorType.Validation);
-        if (Directory.Exists(targetStorageDir))
-            return new Error("Package.TargetExists", $"Destination workspace '{targetStorageDir}' already exists.", ErrorType.Conflict);
+        if (manifest.Sessions is not { Count: > 0 })
+            return new Error("Package.InvalidManifest", "Package manifest.json is missing required 'sessions' entries.", ErrorType.Validation);
+
+        if (kind == "session" && manifest.Sessions.Count != 1)
+            return new Error("Package.InvalidManifest", "Single-session package manifest must declare exactly one session entry.", ErrorType.Validation);
+
+        var sessions = new List<PackageSessionEntryInfo>(manifest.Sessions.Count);
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in manifest.Sessions)
+        {
+            if (s is null || !IsSafeSingleSegmentId(s.Id))
+                return new Error("Package.InvalidManifest", $"Invalid session entry ID '{s?.Id}' in manifest.json.", ErrorType.Validation);
+            if (!seenIds.Add(s.Id))
+                return new Error("Package.InvalidManifest", $"Duplicate session ID '{s.Id}' in manifest.json.", ErrorType.Validation);
+            if (string.IsNullOrWhiteSpace(s.EntryPath) || !IsSafeArchiveRelativePath(s.EntryPath))
+                return new Error("Package.InvalidManifest", $"Unsafe session entryPath '{s.EntryPath}' in manifest.json.", ErrorType.Validation);
+            if (string.IsNullOrWhiteSpace(s.AssetPrefix) || !IsSafeArchiveRelativePath(s.AssetPrefix.TrimEnd('/')))
+                return new Error("Package.InvalidManifest", $"Unsafe session assetPrefix '{s.AssetPrefix}' in manifest.json.", ErrorType.Validation);
+            if (kind == "session" && !string.Equals(s.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                return new Error("Package.InvalidManifest", $"Session entry ID '{s.Id}' must match manifest ID '{manifest.Id}'.", ErrorType.Validation);
+
+            var normAssetPrefix = NormalizeEntryPath(s.AssetPrefix).TrimEnd('/') + "/";
+            sessions.Add(new PackageSessionEntryInfo(
+                s.Id,
+                string.IsNullOrWhiteSpace(s.Title) ? s.Id : s.Title.Trim(),
+                s.Description?.Trim() ?? string.Empty,
+                NormalizeEntryPath(s.EntryPath),
+                normAssetPrefix,
+                Math.Max(0, s.ArticleCount),
+                Math.Max(0, s.QuestionCount)));
+        }
+
+        if (manifest.Preview is null)
+            return new Error("Package.InvalidManifest", "Package manifest.json is missing required 'preview' metadata.", ErrorType.Validation);
+
+        if (!string.IsNullOrWhiteSpace(manifest.Preview.CoverImagePath) && !IsSafeArchiveRelativePath(manifest.Preview.CoverImagePath))
+            return new Error("Package.InvalidManifest", $"Unsafe coverImagePath '{manifest.Preview.CoverImagePath}' in manifest.json.", ErrorType.Validation);
+
+        var preview = new PackagePreviewMetadata(
+            Title: string.IsNullOrWhiteSpace(manifest.Preview.Title) ? manifest.Id : manifest.Preview.Title.Trim(),
+            Description: manifest.Preview.Description?.Trim() ?? string.Empty,
+            SessionCount: manifest.Preview.SessionCount > 0 ? manifest.Preview.SessionCount : sessions.Count,
+            ArticleCount: Math.Max(0, manifest.Preview.ArticleCount),
+            QuestionCount: Math.Max(0, manifest.Preview.QuestionCount),
+            AssetCount: Math.Max(0, manifest.Preview.AssetCount),
+            TotalContentBytes: Math.Max(0, manifest.Preview.TotalContentBytes),
+            CoverImagePath: string.IsNullOrWhiteSpace(manifest.Preview.CoverImagePath) ? null : NormalizeEntryPath(manifest.Preview.CoverImagePath));
+
+        return new ValidatedPackageManifest(
+            manifest,
+            kind,
+            targetPlatform,
+            preview,
+            sessions,
+            archive.GetEntry("layouts.json") is not null,
+            manifestRes.Value.BytesRead);
+    }
+
+    private static async Task<Result<IntegrityCheckOutcome>> VerifyArchiveIntegrityAsync(
+        ZipArchive archive,
+        PackageManifest manifest,
+        long initialBytesRead,
+        CancellationToken cancellationToken)
+    {
+        var entriesByPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in archive.Entries)
+        {
+            var normName = NormalizeEntryPath(entry.FullName);
+            if (!IsSafeArchiveRelativePath(normName.TrimEnd('/')))
+                return new Error("Package.Invalid", $"Unsafe path in archive: '{entry.FullName}'.", ErrorType.Validation);
+
+            if (string.IsNullOrEmpty(entry.Name) || normName.EndsWith('/'))
+                continue;
+
+            if (!entriesByPath.TryAdd(normName, entry))
+                return new Error("Package.Invalid", $"Duplicate entry path in archive: '{entry.FullName}'.", ErrorType.Validation);
+        }
+
+        if (manifest.Integrity is null || manifest.Integrity.Count == 0)
+        {
+            return new IntegrityCheckOutcome(
+                Verified: false,
+                Status: "missing",
+                ErrorMessage: "Package manifest.json is missing required SHA-256 'integrity' checksums.",
+                BytesRead: initialBytesRead,
+                EntriesByNormalizedPath: entriesByPath);
+        }
+
+        var expectedMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawKey, rawHash) in manifest.Integrity)
+        {
+            var normKey = NormalizeEntryPath(rawKey);
+            if (!IsSafeArchiveRelativePath(normKey))
+                return new Error("Package.Invalid", $"Unsafe integrity entry path in manifest.json: '{rawKey}'.", ErrorType.Validation);
+            expectedMap[normKey] = rawHash?.Trim() ?? string.Empty;
+        }
+
+        long totalBytes = initialBytesRead;
+        var verifiedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (normPath, entry) in entriesByPath)
+        {
+            if (string.Equals(normPath, "manifest.json", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!expectedMap.TryGetValue(normPath, out var expectedHash))
+            {
+                return new IntegrityCheckOutcome(
+                    Verified: false,
+                    Status: "tampered",
+                    ErrorMessage: $"Archive entry '{normPath}' is not covered by manifest.json integrity checksums.",
+                    BytesRead: totalBytes,
+                    EntriesByNormalizedPath: entriesByPath);
+            }
+
+            if (!IsValidSha256Hex(expectedHash))
+            {
+                return new IntegrityCheckOutcome(
+                    Verified: false,
+                    Status: "tampered",
+                    ErrorMessage: $"Invalid SHA-256 checksum format for '{normPath}' in manifest.json.",
+                    BytesRead: totalBytes,
+                    EntriesByNormalizedPath: entriesByPath);
+            }
+
+            var bytesRes = await ReadEntryBytesBoundedAsync(entry, totalBytes, cancellationToken);
+            if (!bytesRes.IsSuccess) return bytesRes.Error!;
+            totalBytes += bytesRes.Value.Length;
+
+            var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytesRes.Value));
+            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                return new IntegrityCheckOutcome(
+                    Verified: false,
+                    Status: "tampered",
+                    ErrorMessage: $"SHA-256 integrity mismatch for '{normPath}': archive may be corrupted or tampered.",
+                    BytesRead: totalBytes,
+                    EntriesByNormalizedPath: entriesByPath);
+            }
+
+            verifiedKeys.Add(normPath);
+        }
+
+        foreach (var expectedKey in expectedMap.Keys)
+        {
+            if (!verifiedKeys.Contains(expectedKey))
+            {
+                return new IntegrityCheckOutcome(
+                    Verified: false,
+                    Status: "tampered",
+                    ErrorMessage: $"Archive is missing integrity-listed entry '{expectedKey}'.",
+                    BytesRead: totalBytes,
+                    EntriesByNormalizedPath: entriesByPath);
+            }
+        }
+
+        return new IntegrityCheckOutcome(
+            Verified: true,
+            Status: "verified",
+            ErrorMessage: null,
+            BytesRead: totalBytes,
+            EntriesByNormalizedPath: entriesByPath);
+    }
+
+    private static async Task<Result<ValidatedPackagePayload>> ReadAndVerifyPackagePayloadAsync(
+        ZipArchive archive,
+        CancellationToken cancellationToken)
+    {
+        var manifestRes = await ReadAndValidateManifestAsync(archive, cancellationToken);
+        if (!manifestRes.IsSuccess) return manifestRes.Error!;
+        var vm = manifestRes.Value;
+
+        var integrityRes = await VerifyArchiveIntegrityAsync(archive, vm.Manifest, vm.BytesRead, cancellationToken);
+        if (!integrityRes.IsSuccess) return integrityRes.Error!;
+        if (!integrityRes.Value.Verified)
+        {
+            return new Error(
+                "Package.IntegrityFailed",
+                integrityRes.Value.ErrorMessage ?? "Package SHA-256 integrity verification failed.",
+                ErrorType.Validation);
+        }
+
+        var entriesByPath = integrityRes.Value.EntriesByNormalizedPath;
+        long totalBytesRead = vm.BytesRead;
 
         Dictionary<string, LayoutProfile>? validatedProfileMap = null;
-        var layoutsEntry = archive.GetEntry("layouts.json");
-        if (layoutsEntry is not null)
+        if (entriesByPath.TryGetValue("layouts.json", out var layoutsEntry))
         {
             var lRes = await ReadBoundedJsonAsync<Dictionary<string, Dictionary<string, string>>>(layoutsEntry, "layouts.json", "Package.InvalidLayouts", totalBytesRead, cancellationToken);
             if (!lRes.IsSuccess) return lRes.Error!;
@@ -98,101 +705,100 @@ internal static class MbypkgReader
             }
         }
 
-        if (!string.Equals(manifest.Kind, "session", StringComparison.OrdinalIgnoreCase))
-            return new Error("Package.InvalidManifest", $"Unsupported package kind '{manifest.Kind}'. Only 'session' packages are supported.", ErrorType.Validation);
+        var sessionPayloads = new List<ValidatedSessionPayload>(vm.Sessions.Count);
+        foreach (var sessionEntry in vm.Sessions)
+        {
+            if (!entriesByPath.TryGetValue(sessionEntry.EntryPath, out var wsEntry))
+                return new Error("Package.Invalid", $"Invalid .mbypkg archive: missing '{sessionEntry.EntryPath}'.", ErrorType.Validation);
 
-        var sRes = await ReadBoundedJsonAsync<SessionPackageDto>(workspaceEntry, "workspace.json", "Package.InvalidWorkspace", totalBytesRead, cancellationToken);
-        if (!sRes.IsSuccess) return sRes.Error!;
-        totalBytesRead += sRes.Value.BytesRead;
-        var sDto = sRes.Value.Data;
-        if (!IsSafeSingleSegmentId(sDto.Id) || !string.Equals(sDto.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
-            return new Error("Package.InvalidWorkspace", "Failed to deserialize session workspace.json or workspace ID is invalid.", ErrorType.Validation);
+            var sRes = await ReadBoundedJsonAsync<SessionPackageDto>(wsEntry, sessionEntry.EntryPath, "Package.InvalidWorkspace", totalBytesRead, cancellationToken);
+            if (!sRes.IsSuccess) return sRes.Error!;
+            totalBytesRead += sRes.Value.BytesRead;
+            var sDto = sRes.Value.Data;
+            if (!IsSafeSingleSegmentId(sDto.Id) || !string.Equals(sDto.Id, sessionEntry.Id, StringComparison.OrdinalIgnoreCase))
+                return new Error("Package.InvalidWorkspace", $"Failed to deserialize '{sessionEntry.EntryPath}' or workspace ID does not match manifest.", ErrorType.Validation);
 
-        var sessionRes = RehydrateSessionSafe(sDto, targetStorageDir);
-        if (!sessionRes.IsSuccess) return sessionRes.Error!;
-        var importedSession = sessionRes.Value;
+            sessionPayloads.Add(new ValidatedSessionPayload(sessionEntry, sDto));
+        }
 
-        var stagingDir = Path.Combine(destRootFull, $".import_staging_{Guid.NewGuid():N}");
-        var stagingAssetsDir = Path.Combine(stagingDir, "assets");
-        Directory.CreateDirectory(stagingAssetsDir);
-        bool movedToTarget = false;
+        return new ValidatedPackagePayload(
+            vm,
+            validatedProfileMap,
+            sessionPayloads,
+            entriesByPath,
+            totalBytesRead);
+    }
 
+    private static async Task<Result<(int ExtractedCount, long TotalBytesRead)>> ExtractVerifiedAssetsForPrefixAsync(
+        Dictionary<string, ZipArchiveEntry> entriesByNormalizedPath,
+        string assetPrefix,
+        string stagingDir,
+        string stagingAssetsDir,
+        long initialTotalBytesRead,
+        CancellationToken cancellationToken)
+    {
+        var normPrefix = NormalizeEntryPath(assetPrefix).TrimEnd('/') + "/";
+        long totalBytesRead = initialTotalBytesRead;
         var seenAssetTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
+        int extractedCount = 0;
+
+        foreach (var (normName, entry) in entriesByNormalizedPath)
         {
-            foreach (var entry in archive.Entries)
-            {
-                var normName = entry.FullName.Replace('\\', '/');
-                if (normName.StartsWith('/') || normName.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(s => s is "." or ".."))
-                    return new Error("Package.Invalid", $"Unsafe path in archive: '{entry.FullName}'.", ErrorType.Validation);
-                if (!normName.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(entry.Name) || normName.EndsWith('/'))
-                    continue;
+            if (!normName.StartsWith(normPrefix, StringComparison.OrdinalIgnoreCase))
+                continue;
 
-                var segments = normName.Split('/');
-                if (segments.Length < 2 || segments.Any(string.IsNullOrWhiteSpace))
-                    return new Error("Package.Invalid", $"Invalid asset path in archive: '{entry.FullName}'.", ErrorType.Validation);
+            var relativeUnderAssets = normName[normPrefix.Length..];
+            if (string.IsNullOrWhiteSpace(relativeUnderAssets) || relativeUnderAssets.Split('/').Any(string.IsNullOrWhiteSpace))
+                return new Error("Package.Invalid", $"Invalid asset path in archive: '{entry.FullName}'.", ErrorType.Validation);
 
-                var relativeUnderAssets = string.Join('/', segments.Skip(1));
-                if (!PathConfinement.TryResolveInside(stagingAssetsDir, relativeUnderAssets, out var outFile) ||
-                    !PathConfinement.TryResolveInside(stagingDir, normName, out _))
-                    return new Error("Package.Invalid", $"Asset path escapes target directory: '{entry.FullName}'.", ErrorType.Validation);
+            if (!PathConfinement.TryResolveInside(stagingAssetsDir, relativeUnderAssets, out var outFile) ||
+                !PathConfinement.TryResolveInside(stagingDir, $"assets/{relativeUnderAssets}", out _))
+                return new Error("Package.Invalid", $"Asset path escapes target directory: '{entry.FullName}'.", ErrorType.Validation);
 
-                if (!seenAssetTargets.Add(outFile) || File.Exists(outFile))
-                    return new Error("Package.Invalid", $"Duplicate asset path in archive: '{entry.FullName}'.", ErrorType.Validation);
+            if (!seenAssetTargets.Add(outFile) || File.Exists(outFile))
+                return new Error("Package.Invalid", $"Duplicate asset path in archive: '{entry.FullName}'.", ErrorType.Validation);
 
-                var bytesRes = await ReadEntryBytesBoundedAsync(entry, totalBytesRead, cancellationToken);
-                if (!bytesRes.IsSuccess) return bytesRes.Error!;
-                totalBytesRead += bytesRes.Value.Length;
+            var bytesRes = await ReadEntryBytesBoundedAsync(entry, totalBytesRead, cancellationToken);
+            if (!bytesRes.IsSuccess) return bytesRes.Error!;
+            totalBytesRead += bytesRes.Value.Length;
 
-                if (!FileContentInspector.TryDetectImageExtension(bytesRes.Value, out _))
-                    return new Error("Package.InvalidAsset", $"Archive asset '{entry.FullName}' failed image verification.", ErrorType.Validation);
+            if (!FileContentInspector.TryDetectImageExtension(bytesRes.Value, out _))
+                return new Error("Package.InvalidAsset", $"Archive asset '{entry.FullName}' failed image verification.", ErrorType.Validation);
 
-                var parentDir = Path.GetDirectoryName(outFile);
-                if (!string.IsNullOrEmpty(parentDir))
-                    Directory.CreateDirectory(parentDir);
+            var parentDir = Path.GetDirectoryName(outFile);
+            if (!string.IsNullOrEmpty(parentDir))
+                Directory.CreateDirectory(parentDir);
 
-                await File.WriteAllBytesAsync(outFile, bytesRes.Value, cancellationToken);
-            }
-
-            if (Directory.Exists(targetStorageDir))
-                return new Error("Package.TargetExists", $"Destination workspace '{targetStorageDir}' already exists.", ErrorType.Conflict);
-
-            transactionManager?.NotifyWorkspaceMutating(targetStorageDir);
-            Directory.Move(stagingDir, targetStorageDir);
-            movedToTarget = true;
-
-            if (applyGlobalLayouts && validatedProfileMap is { Count: > 0 })
-            {
-                var existingProfiles = new Dictionary<string, LayoutProfile>(
-                    await layoutRepository.GetAllProfilesAsync(cancellationToken),
-                    StringComparer.OrdinalIgnoreCase);
-
-                foreach (var (target, importedProfile) in validatedProfileMap)
-                    existingProfiles[target] = importedProfile;
-
-                await layoutRepository.SaveProfilesAsync(existingProfiles.Values.ToList(), cancellationToken);
-            }
-
-            bool includedLayout = layoutsEntry is not null;
-
-            await workspaceStore.CreateSessionAsync(importedSession, cancellationToken);
-            return new PackageImportResult(
-                new ImportedWorkspaceInfo(importedSession.Id, "session", "session", targetStorageDir, importedSession.Components.Count),
-                targetPlatform,
-                includedLayout,
-                validatedProfileMap);
+            await File.WriteAllBytesAsync(outFile, bytesRes.Value, cancellationToken);
+            extractedCount++;
         }
-        catch
+
+        return (extractedCount, totalBytesRead);
+    }
+
+    private static string NormalizeEntryPath(string rawPath) =>
+        rawPath.Replace('\\', '/');
+
+    private static bool IsSafeArchiveRelativePath(string? normPath)
+    {
+        if (string.IsNullOrWhiteSpace(normPath))
+            return false;
+        if (normPath.StartsWith('/') || normPath.Contains(':'))
+            return false;
+        var segments = normPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length > 0 && !segments.Any(s => s is "." or "..");
+    }
+
+    private static bool IsValidSha256Hex(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length != 64)
+            return false;
+        foreach (char c in value)
         {
-            if (movedToTarget && Directory.Exists(targetStorageDir))
-                try { Directory.Delete(targetStorageDir, recursive: true); } catch { }
-            throw;
+            bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) return false;
         }
-        finally
-        {
-            if (Directory.Exists(stagingDir))
-                try { Directory.Delete(stagingDir, recursive: true); } catch { }
-        }
+        return true;
     }
 
     private static async Task<Result<(T Data, long BytesRead)>> ReadBoundedJsonAsync<T>(
@@ -335,41 +941,14 @@ internal static class MbypkgReader
                 }
 
                 string? blockPayloadJson = b.PayloadJson;
-                if (bKind == ArticleBlockKind.Table)
+                if (DomainContentSpecRegistry.TryGetByBlockKind(bKind, out var blockDescriptor) &&
+                    !blockDescriptor.IsValidPackagePayload(
+                        b.PayloadJson,
+                        path => IsSafeRelativeAssetPath(path, storageDir),
+                        allowCaseGroup: false,
+                        validateCaseSubQuestion: static _ => false))
                 {
-                    if (!PayloadCodec.TryDeserialize<TableBlockPayload>(b.PayloadJson, out var parsedTable) ||
-                        parsedTable is null ||
-                        parsedTable.Headers is not { Count: > 0 } ||
-                        parsedTable.Rows is not { Count: > 0 } ||
-                        parsedTable.Rows.Any(r => r is null) ||
-                        parsedTable.Alignments is null ||
-                        parsedTable.Alignments.Count != parsedTable.Headers.Count ||
-                        parsedTable.HideableCols is null)
-                    {
-                        return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for table block '{b.Id}'.", ErrorType.Validation);
-                    }
-                }
-                else if (bKind == ArticleBlockKind.DiagramExplore)
-                {
-                    if (!PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var parsedDiag) ||
-                        parsedDiag is null ||
-                        string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ||
-                        !IsSafeRelativeAssetPath(parsedDiag.ImagePath, storageDir) ||
-                        parsedDiag.Hotspots is not { Count: > 0 } ||
-                        parsedDiag.Hotspots.Any(h => h is null || string.IsNullOrWhiteSpace(h.Label) || string.IsNullOrWhiteSpace(h.Note) || !PayloadRules.HasValidNormalizedRect(h.Rect)))
-                    {
-                        return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for diagram-explore block '{b.Id}'.", ErrorType.Validation);
-                    }
-                }
-                else if (bKind == ArticleBlockKind.Reveal)
-                {
-                    if (!PayloadCodec.TryDeserialize<RevealBlockPayload>(b.PayloadJson, out var parsedRev) ||
-                        parsedRev is null ||
-                        parsedRev.Steps is not { Count: > 0 } ||
-                        parsedRev.Steps.Any(s => s is null || string.IsNullOrWhiteSpace(s.Heading) || string.IsNullOrWhiteSpace(s.Body)))
-                    {
-                        return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for reveal block '{b.Id}'.", ErrorType.Validation);
-                    }
+                    return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for {blockDescriptor.Topic} block '{b.Id}'.", ErrorType.Validation);
                 }
 
                 blocks.Add(ArticleBlock.Rehydrate(b.Id, c.Id, b.Index, bKind, b.TextContent, b.ImagePath,
@@ -377,8 +956,10 @@ internal static class MbypkgReader
             }
 
             IReadOnlyList<string> compTargets = kind == ComponentKind.Article
-                ? ["article"]
-                : quiz?.Type switch { QuizType.Flashcard => ["flashcard"], QuizType.Mixed => ["mcq", "flashcard"], _ => ["mcq"] };
+                ? ["article", .. ContentTopicCatalog.ArticleTopics]
+                : quiz?.Type == QuizType.Flashcard
+                    ? ["flashcard"]
+                    : ContentTopicCatalog.QuizTopics;
             var ovRes = ValidateOverrides(compTargets, c.LayoutOverrides);
             if (!ovRes.IsSuccess) return ovRes.Error!;
 
@@ -463,7 +1044,12 @@ internal static class MbypkgReader
             }
             else if (DomainContentSpecRegistry.TryGetByQuestionType(parsedQType, out _))
             {
-                var ovRes = ValidateOverrides(["mcq"], q.LayoutOverrides);
+                var specTarget = Question.ToWireString(parsedQType);
+                var baseTarget = LayoutBoundsCatalog.GetBaseProfileForTarget(specTarget);
+                IReadOnlyList<string> qTargets = string.Equals(specTarget, baseTarget, StringComparison.OrdinalIgnoreCase)
+                    ? [specTarget]
+                    : [specTarget, baseTarget];
+                var ovRes = ValidateOverrides(qTargets, q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
                 bool validPayload = IsValidPackagePayloadQuestion(parsedQType, q.PayloadJson, storageDir, allowCaseGroup: true);
                 if (!validPayload)

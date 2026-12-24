@@ -18,6 +18,7 @@
     m.checkAttempts = (m.checkAttempts || 0) + 1;
     if (m.firstTryCorrect === null) m.firstTryCorrect = isCorrect;
     m.isCorrect = isCorrect;
+    MBY.helpers.onProgressChanged?.();
   }
   function setFeedbackMessage(el, text, isCorrect) {
     el.textContent = text;

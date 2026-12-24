@@ -103,6 +103,7 @@
       "TRANSPORT_MODE",
       "SPEC_ICONS",
       "__PAYLOAD_JSON__",
+      "__CANVAS_DATA_JSON__",
       "__MAGNIFIER_ICON_SVG_JSON__"
     ]
   }
