@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Domain.Kernel;
@@ -16,7 +17,7 @@ public sealed class WorkflowRpcController(
     GetToolchainStatusHandler toolchainStatusHandler,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
     IWorkspaceSignalWatcher signalWatcher,
-    IWorkspaceAgentBridgeWriter agentBridgeWriter) : IRpcController
+    ICliExecutableResolver cliExecutableResolver) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -34,7 +35,7 @@ public sealed class WorkflowRpcController(
             {
                 bool agenticMode = RpcParams.GetBool(parameters, "agenticMode", defaultValue: true);
 
-                if (agenticMode && string.IsNullOrWhiteSpace(agentBridgeWriter.ResolveCliExecutablePath()))
+                if (agenticMode && string.IsNullOrWhiteSpace(cliExecutableResolver.ResolveCliExecutablePath()))
                 {
                     return new Error(
                         "Toolchain.CliRequired",
@@ -82,7 +83,7 @@ public sealed class WorkflowRpcController(
                 if (string.IsNullOrWhiteSpace(packagePath)) return RpcParams.MissingParam("packagePath");
 
                 bool activateBridge = RpcParams.GetBool(parameters, "activateAgentBridge");
-                if (activateBridge && string.IsNullOrWhiteSpace(agentBridgeWriter.ResolveCliExecutablePath()))
+                if (activateBridge && string.IsNullOrWhiteSpace(cliExecutableResolver.ResolveCliExecutablePath()))
                 {
                     return new Error(
                         "Toolchain.CliRequired",

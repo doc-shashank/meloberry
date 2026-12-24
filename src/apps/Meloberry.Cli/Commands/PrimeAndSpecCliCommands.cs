@@ -18,13 +18,13 @@ public sealed class PrimeCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "format", "workspace", "out", "mode", "blueprint"
+        "format", "workspace", "out", "mode", "blueprint", "role"
     };
 
     public PrimeCliCommand()
         : base(new CommandDescriptor(
             Verb: "prime",
-            Usage: "prime [--workspace dir] [--format docs|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--plain-text] [-o file]",
+            Usage: "prime [--workspace dir] [--format docs|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--role text] [--plain-text] [-o file]",
             Description: "Exports full specification docs + mby_builder.py + AGENTS.md to the active workspace (or prints a compact prompt).",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
@@ -36,6 +36,7 @@ public sealed class PrimeCliCommand : CliCommand
                 "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct' or 'liveAgent'.",
                 "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
                 "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
+                "--role <persona>          Optional educator persona for --format prompt (defaults to subject-neutral educator).",
                 "--plain-text              Output plain text (stripped Markdown) in text mode and -o output for --format prompt.",
                 "-o, --out <file>          Optional output file path for generated AGENTS.md or prompt."
             ],
@@ -50,30 +51,87 @@ public sealed class PrimeCliCommand : CliCommand
     {
     }
 
-    public sealed class Handler(GetPrimeGuideHandler useCase) : ICommandHandler
+    public sealed class Handler(
+        ExportWorkspaceDocsHandler exportDocsHandler,
+        BuildAgentPromptHandler buildPromptHandler,
+        IEnumerable<CliCommand> registeredCommands) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count > 0)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|prompt'");
 
-            var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
-            if (errExit is not null) return errExit.Value;
-
+            var commandVerbs = registeredCommands.Select(c => c.Descriptor.Verb).ToArray();
+            var format = (context.GetOptionValue("format") ?? "docs").Trim().ToLowerInvariant();
             bool plainText = context.HasFlag("plain-text");
-            var query = new GetPrimeGuideQuery(
-                Format: context.GetOptionValue("format") ?? "docs",
-                WorkspacePath: context.GetOptionValue("workspace"),
-                OutputFilePath: context.GetOptionValue("out"),
-                BlueprintFilePath: blueprintFile,
-                InlineBlueprintJson: inlineBlueprint,
-                Mode: context.GetOptionValue("mode"),
-                PlainText: plainText);
 
-            return await CliCommandHelpers.FinishAsync(
-                context,
-                useCase.HandleAsync(query, context.CancellationToken),
-                r => plainText ? (r.PlainText ?? r.Guide) : r.Guide);
+            if (format is "" or "docs")
+            {
+                var res = await exportDocsHandler.HandleAsync(
+                    new ExportWorkspaceDocsCommand(
+                        WorkspacePath: context.GetOptionValue("workspace"),
+                        OutputFilePath: context.GetOptionValue("out")),
+                    context.CancellationToken);
+                if (!res.IsSuccess)
+                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                var r = res.Value;
+                var payload = new
+                {
+                    version = r.Version,
+                    guide = r.Message,
+                    specTopics = r.SpecTopics,
+                    commands = commandVerbs,
+                    approximateTokens = r.ApproximateTokens,
+                    characterCount = r.CharacterCount,
+                    writtenPath = r.WrittenPath,
+                    exportedFiles = r.ExportedFiles
+                };
+                CliCommandHelpers.WriteOutput(context, payload, r.Message);
+                return ExitCodes.Success;
+            }
+
+            if (format is "prompt")
+            {
+                var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
+                if (errExit is not null) return errExit.Value;
+
+                var res = await buildPromptHandler.HandleAsync(
+                    new BuildAgentPromptQuery(
+                        WorkspacePath: context.GetOptionValue("workspace"),
+                        OutputFilePath: context.GetOptionValue("out"),
+                        BlueprintFilePath: blueprintFile,
+                        InlineBlueprintJson: inlineBlueprint,
+                        Mode: context.GetOptionValue("mode"),
+                        PlainText: plainText,
+                        EducatorRole: context.GetOptionValue("role")),
+                    context.CancellationToken);
+                if (!res.IsSuccess)
+                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                var r = res.Value;
+                var payload = new
+                {
+                    version = r.Version,
+                    guide = r.Markdown,
+                    specTopics = r.SpecTopics,
+                    commands = commandVerbs,
+                    approximateTokens = r.ApproximateTokens,
+                    characterCount = r.CharacterCount,
+                    writtenPath = r.WrittenPath,
+                    plainText = r.PlainText,
+                    readiness = r.Readiness
+                };
+                CliCommandHelpers.WriteOutput(context, payload, plainText ? r.PlainText : r.Markdown);
+                return ExitCodes.Success;
+            }
+
+            return CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Prime.InvalidFormat",
+                $"Invalid --format '{context.GetOptionValue("format")}'. Use 'docs' or 'prompt'.",
+                context.GlobalOptions.Json,
+                hint: "Use '--format docs|prompt'");
         }
     }
 }

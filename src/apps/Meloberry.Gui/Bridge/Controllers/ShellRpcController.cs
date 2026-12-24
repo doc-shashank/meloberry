@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Kernel;
 using Meloberry.Gui.Hosting;
 

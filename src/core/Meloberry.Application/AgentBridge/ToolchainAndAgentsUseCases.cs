@@ -14,12 +14,12 @@ public sealed record ToolchainStatusDto(
     PdfRuntimeStatusDto? MelomgStatus = null);
 
 public sealed class GetToolchainStatusHandler(
-    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
+    ICliExecutableResolver? cliExecutableResolver = null,
     IPdfFigureExtractionPort? pdfExtraction = null)
 {
     public async Task<Result<ToolchainStatusDto>> HandleAsync(CancellationToken cancellationToken = default)
     {
-        var cliPath = agentBridgeWriter?.ResolveCliExecutablePath();
+        var cliPath = cliExecutableResolver?.ResolveCliExecutablePath();
         bool cliInstalled = !string.IsNullOrWhiteSpace(cliPath);
 
         bool melomgInstalled = false;
@@ -66,9 +66,10 @@ public sealed record ReadWorkspaceAgentsContractResponse(
     string Content);
 
 public sealed class ReadWorkspaceAgentsContractHandler(
-    GetPrimeGuideHandler getPrimeGuideHandler,
+    ExportWorkspaceDocsHandler exportDocsHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
-    IWorkingDirectoryProvider workingDirectoryProvider)
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IAgentBridgeFileStore fileStore)
 {
     public async Task<Result<ReadWorkspaceAgentsContractResponse>> HandleAsync(
         ReadWorkspaceAgentsContractQuery query,
@@ -84,9 +85,9 @@ public sealed class ReadWorkspaceAgentsContractHandler(
             {
                 var fullWs = Path.GetFullPath(wsDir);
                 var agentsPath = Path.Combine(fullWs, "AGENTS.md");
-                if (File.Exists(agentsPath))
+                if (fileStore.FileExists(agentsPath))
                 {
-                    var content = await File.ReadAllTextAsync(agentsPath, cancellationToken);
+                    var content = await fileStore.ReadAllTextAsync(agentsPath, cancellationToken);
                     return Result<ReadWorkspaceAgentsContractResponse>.Success(
                         new ReadWorkspaceAgentsContractResponse(true, agentsPath, content));
                 }
@@ -101,7 +102,7 @@ public sealed class ReadWorkspaceAgentsContractHandler(
         bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
         bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
 
-        var contentPreview = getPrimeGuideHandler.RenderAgentsContractPreview(
+        var contentPreview = exportDocsHandler.RenderAgentsContractPreview(
             wsDir,
             [AgentsMdRenderer.BuildLiveCliWorkflowSection(melomgInstalled, melomgRuntimeReady)]);
 

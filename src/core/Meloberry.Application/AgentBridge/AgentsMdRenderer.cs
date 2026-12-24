@@ -1,5 +1,5 @@
 using System.Text;
-using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Application.ContentSpecs;
 
 namespace Meloberry.Application.AgentBridge;
 
@@ -7,15 +7,17 @@ public sealed record AgentsMdRenderInput(
     string ExecutableName,
     string Version,
     string? WorkspacePath,
-    IReadOnlyList<string>? ExtraSections = null);
+    IReadOnlyList<string>? ExtraSections = null,
+    int CliCommandCount = 0);
 
 public static class AgentsMdRenderer
 {
     private const string Cmd = "mby";
 
-    public static string Render(AgentsMdRenderInput input)
+    public static string Render(AgentsMdRenderInput input, IContentSpecRegistry specRegistry)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(specRegistry);
 
         var sb = new StringBuilder();
         sb.AppendLine("# AGENTS.md — Meloberry Workspace Contract");
@@ -24,9 +26,9 @@ public static class AgentsMdRenderer
         sb.AppendLine();
 
         AppendToolsetSection(sb, input, Cmd);
-        AppendContractSection(sb, Cmd);
+        AppendContractSection(sb, Cmd, specRegistry);
         AppendWorkflowSection(sb, Cmd);
-        AppendDocsIndexSection(sb, Cmd);
+        AppendDocsIndexSection(sb, Cmd, specRegistry);
 
         if (input.ExtraSections is { Count: > 0 })
         {
@@ -49,20 +51,26 @@ public static class AgentsMdRenderer
             sb.AppendLine($"- **Workspace Root**: `{input.WorkspacePath}`");
         }
 
-        sb.AppendLine($"- **CLI Command**: `{cmd}` (12-verb streamlined CLI; always pass `--json` or set `MBY_AGENT=1`; `--json` returns compact summaries by default — add `--verbose` for full payloads or `--quiet` for minimal counts)");
+        var cliLabel = input.CliCommandCount > 0
+            ? $"{input.CliCommandCount}-verb streamlined CLI"
+            : "streamlined CLI";
+        sb.AppendLine($"- **CLI Command**: `{cmd}` ({cliLabel}; always pass `--json` or set `MBY_AGENT=1`; `--json` returns compact summaries by default — add `--verbose` for full payloads or `--quiet` for minimal counts)");
         sb.AppendLine($"- **Python Builder SDK**: `./{WorkspaceDocsRenderer.BuilderSdkFileName}` (zero-dependency Python 3.10+ SDK)");
         sb.AppendLine($"- **Reference Docs**: `./{WorkspaceDocsRenderer.IndexDocPath}`, `./{WorkspaceDocsRenderer.PythonSdkDocPath}`, `./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`, `./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`");
         sb.AppendLine();
     }
 
-    private static void AppendContractSection(StringBuilder sb, string cmd)
+    private static void AppendContractSection(StringBuilder sb, string cmd, IContentSpecRegistry specRegistry)
     {
+        var blocks = specRegistry.All.Where(m => string.Equals(m.Category, "block", StringComparison.OrdinalIgnoreCase)).Select(m => $"`{m.Topic}`").ToList();
+        var questions = specRegistry.All.Where(m => string.Equals(m.Category, "question", StringComparison.OrdinalIgnoreCase)).Select(m => $"`{m.Topic}`").ToList();
+
         sb.AppendLine("## 2. Execution Contract & Authoring Rules");
         sb.AppendLine();
         sb.AppendLine("- **Exit Codes**: `0` Ok, `1` IO/Error, `2` Lint/Validation, `3` NotFound, `4` Conflict, `5` Unauthorized.");
         sb.AppendLine("- **Strict Topic Scope**:");
-        sb.AppendLine("  - **Article blocks (7)**: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`.");
-        sb.AppendLine("  - **Quiz questions (12)**: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric`.");
+        sb.AppendLine($"  - **Article blocks ({blocks.Count})**: {string.Join(", ", blocks)}.");
+        sb.AppendLine($"  - **Quiz questions ({questions.Count})**: {string.Join(", ", questions)}.");
         sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) provide structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
         sb.AppendLine("- **PDF Ligature & OCR Proofreading**: PDF-extracted captions and mask labels may contain font-ligature or OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`). Always proofread and clean extracted text before embedding.");
         sb.AppendLine("- **Assets**: All `image` / `masks` paths must be workspace-relative (`assets/...`) and pass magic-byte verification (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`).");
@@ -74,7 +82,7 @@ public static class AgentsMdRenderer
     {
         sb.AppendLine("## 3. Canonical Authoring & Validation Workflow");
         sb.AppendLine();
-        sb.AppendLine($"- **Target Container**: {FormatContainerLabel()}");
+        sb.AppendLine("- **Target Container**: Study Session (Articles + Quizzes)");
         sb.AppendLine($"- **Inspect Draft (outline default)**: `{cmd} draft get --workspace . --json` *(pass `--view full` for inline data)*");
         sb.AppendLine($"- **Refresh Docs / SDK (if missing)**: `{cmd} prime --workspace . --json`");
         sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit canonical `./session.json` (`schemaVersion: \"0.0\"`).");
@@ -85,15 +93,18 @@ public static class AgentsMdRenderer
         sb.AppendLine();
     }
 
-    private static void AppendDocsIndexSection(StringBuilder sb, string cmd)
+    private static void AppendDocsIndexSection(StringBuilder sb, string cmd, IContentSpecRegistry specRegistry)
     {
+        int blockCount = specRegistry.All.Count(m => string.Equals(m.Category, "block", StringComparison.OrdinalIgnoreCase));
+        int questionCount = specRegistry.All.Count(m => string.Equals(m.Category, "question", StringComparison.OrdinalIgnoreCase));
+
         sb.AppendLine("## 4. Exported Specification Docs & Secondary Tools");
         sb.AppendLine();
         sb.AppendLine("Full definitions, subtypes, enums, good practices, and pitfalls are exported into `./docs/`:");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.IndexDocPath}`](./{WorkspaceDocsRenderer.IndexDocPath}) — Scope matrix & workflow overview");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.PythonSdkDocPath}`](./{WorkspaceDocsRenderer.PythonSdkDocPath}) — Complete `mby_builder.py` Python SDK API & examples");
-        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`](./{WorkspaceDocsRenderer.ArticleBlocksDocPath}) — Exhaustive reference for all 7 article blocks");
-        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`](./{WorkspaceDocsRenderer.QuizQuestionsDocPath}) — Exhaustive reference for all 12 quiz questions");
+        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`](./{WorkspaceDocsRenderer.ArticleBlocksDocPath}) — Exhaustive reference for all {blockCount} article blocks");
+        sb.AppendLine($"- [`./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`](./{WorkspaceDocsRenderer.QuizQuestionsDocPath}) — Exhaustive reference for all {questionCount} quiz questions");
         sb.AppendLine($"- Quick terminal lookup: `{cmd} spec` (compact index), `{cmd} spec mcq relabel --json`, or `{cmd} spec --schema --json` (Draft 2020-12 JSON Schema).");
         sb.AppendLine();
         sb.AppendLine("### Secondary CLI Tools (discover flags on demand via `--help --json`)");
@@ -104,9 +115,6 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- **Spaced-Repetition Review**: `{cmd} review status --json`, `{cmd} review --help --json` (cross-workspace due decks).");
         sb.AppendLine();
     }
-
-    private static string FormatContainerLabel() =>
-        "Study Session (Articles + Quizzes)";
 
     public static string BuildLiveCliWorkflowSection(
         bool includeMelomg = true,

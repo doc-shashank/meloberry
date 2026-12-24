@@ -4,6 +4,7 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
@@ -28,10 +29,16 @@ public static class DependencyInjection
             .AddPackagingDomain()
             .AddMediaDomain()
             .AddAnalyticsDomain()
+            .AddLiveSyncDomain()
             .AddAgentBridgeDomain()
             .AddOrchestration();
 
     public static IServiceCollection AddKernel(this IServiceCollection services)
+    {
+        return services;
+    }
+
+    public static IServiceCollection AddLiveSyncDomain(this IServiceCollection services)
     {
         services.TryAddSingleton<IWorkspaceEventBus, InMemoryWorkspaceEventBus>();
         services.TryAddSingleton<ISignalPolicy>(_ => new DefaultSignalPolicy());
@@ -122,7 +129,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddAgentBridgeDomain(this IServiceCollection services)
     {
-        services.AddScoped<GetPrimeGuideHandler>();
+        services.AddScoped<ExportWorkspaceDocsHandler>();
+        services.AddScoped<BuildAgentPromptHandler>();
         services.AddScoped<GetToolchainStatusHandler>();
         services.AddScoped<ReadWorkspaceAgentsContractHandler>();
         return services;

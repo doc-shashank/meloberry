@@ -1,5 +1,5 @@
-using Meloberry.Application.Kernel;
-using Meloberry.Infrastructure.AgentBridge;
+using Meloberry.Application.LiveSync;
+using Meloberry.Infrastructure.LiveSync;
 
 namespace Meloberry.Gui.Hosting;
 

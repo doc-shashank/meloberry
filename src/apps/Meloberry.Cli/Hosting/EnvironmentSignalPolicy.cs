@@ -1,4 +1,4 @@
-using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 
 namespace Meloberry.Cli.Hosting;
 

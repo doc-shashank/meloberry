@@ -1,9 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Infrastructure.Kernel;
 
-namespace Meloberry.Infrastructure.AgentBridge;
+namespace Meloberry.Infrastructure.LiveSync;
 
 public sealed class FileBuildSignalWriter(
     IHostMetadataProvider metadataProvider,
@@ -213,7 +214,7 @@ public sealed class FileBuildSignalWriter(
                 .ToArray();
 
             var content = string.Join('\n', retained) + "\n";
-            await Meloberry.Infrastructure.Kernel.AtomicFileWriter.WriteUtf8Async(targetPath, content, cancellationToken);
+            await AtomicFileWriter.WriteUtf8Async(targetPath, content, cancellationToken);
         }
         catch
         {

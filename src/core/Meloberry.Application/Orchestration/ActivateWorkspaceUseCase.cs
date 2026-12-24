@@ -2,6 +2,7 @@ using System.Text;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Drafting.Scaffolding;
@@ -35,8 +36,8 @@ public sealed record ActivateWorkspaceResponse(
 public sealed class ActivateWorkspaceHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
-    GetPrimeGuideHandler primeGuideHandler,
-    IWorkspaceAgentBridgeWriter? agentBridgeWriter = null,
+    ExportWorkspaceDocsHandler exportWorkspaceDocsHandler,
+    ICliExecutableResolver? cliExecutableResolver = null,
     IBuildSignalWriter? signalWriter = null,
     IWorkspaceEventBus? eventBus = null,
     IPresetRepository? presetRepository = null)
@@ -130,9 +131,8 @@ public sealed class ActivateWorkspaceHandler(
                 extraSections.Add(BuildEditingExistingPackageSection(command.SourcePackagePath.Trim()));
             }
 
-            var primeRes = await primeGuideHandler.HandleAsync(
-                new GetPrimeGuideQuery(
-                    Format: "docs",
+            var primeRes = await exportWorkspaceDocsHandler.HandleAsync(
+                new ExportWorkspaceDocsCommand(
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
                     ExtraSections: extraSections,
@@ -143,10 +143,10 @@ public sealed class ActivateWorkspaceHandler(
             if (!primeRes.IsSuccess)
                 return primeRes.Error!;
 
-            exportedDocPaths = primeRes.Value.ExportedFiles?
+            exportedDocPaths = primeRes.Value.ExportedFiles
                 .Where(p => !string.Equals(p, "AGENTS.md", StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            writtenAgentsPath = primeRes.Value.WrittenPath ?? agentsMdPath;
+            writtenAgentsPath = primeRes.Value.WrittenPath;
             agentsExists = true;
         }
         else
@@ -154,7 +154,7 @@ public sealed class ActivateWorkspaceHandler(
             agentsExists = workingDirectoryProvider.FileExists(agentsMdPath);
         }
 
-        var resolvedCli = agentBridgeWriter?.ResolveCliExecutablePath();
+        var resolvedCli = cliExecutableResolver?.ResolveCliExecutablePath();
 
         if (command.EmitSignal)
         {

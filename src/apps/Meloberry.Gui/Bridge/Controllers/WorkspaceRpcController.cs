@@ -3,6 +3,7 @@ using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Kernel;
@@ -15,7 +16,8 @@ public sealed class WorkspaceRpcController(
     DiscoverWorkspacePdfsHandler discoverWorkspacePdfsHandler,
     AddAssetHandler addAssetHandler,
     GetSchemaHandler getSchemaHandler,
-    GetPrimeGuideHandler getPrimeGuideHandler,
+    ExportWorkspaceDocsHandler exportWorkspaceDocsHandler,
+    BuildAgentPromptHandler buildAgentPromptHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
     ReadWorkspaceAgentsContractHandler readAgentsContractHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
@@ -87,17 +89,60 @@ public sealed class WorkspaceRpcController(
             case "prime.generate":
             {
                 var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
-                var query = new GetPrimeGuideQuery(
-                    Format: RpcParams.GetString(parameters, "format") ?? "docs",
-                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
-                    BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),
-                    InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
-                    Mode: RpcParams.GetString(parameters, "mode"),
-                    PlainText: RpcParams.GetBool(parameters, "plainText"),
-                    IncludeMelomgGuidance: melomgInstalled,
-                    MelomgRuntimeReady: melomgRuntimeReady);
-                return RpcParams.Box(await getPrimeGuideHandler.HandleAsync(query, cancellationToken));
+                var format = (RpcParams.GetString(parameters, "format") ?? "docs").Trim().ToLowerInvariant();
+                if (format is "" or "docs")
+                {
+                    var res = await exportWorkspaceDocsHandler.HandleAsync(
+                        new ExportWorkspaceDocsCommand(
+                            WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
+                            OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
+                            IncludeMelomgGuidance: melomgInstalled,
+                            MelomgRuntimeReady: melomgRuntimeReady),
+                        cancellationToken);
+                    if (!res.IsSuccess) return res.Error!;
+                    var r = res.Value;
+                    return Result<object?>.Success(new
+                    {
+                        version = r.Version,
+                        guide = r.Message,
+                        specTopics = r.SpecTopics,
+                        approximateTokens = r.ApproximateTokens,
+                        characterCount = r.CharacterCount,
+                        writtenPath = r.WrittenPath,
+                        exportedFiles = r.ExportedFiles
+                    });
+                }
+
+                if (format is "prompt")
+                {
+                    var res = await buildAgentPromptHandler.HandleAsync(
+                        new BuildAgentPromptQuery(
+                            WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
+                            OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
+                            BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),
+                            InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
+                            Mode: RpcParams.GetString(parameters, "mode"),
+                            PlainText: RpcParams.GetBool(parameters, "plainText"),
+                            IncludeMelomgGuidance: melomgInstalled,
+                            MelomgRuntimeReady: melomgRuntimeReady,
+                            EducatorRole: RpcParams.GetString(parameters, "educatorRole")),
+                        cancellationToken);
+                    if (!res.IsSuccess) return res.Error!;
+                    var r = res.Value;
+                    return Result<object?>.Success(new
+                    {
+                        version = r.Version,
+                        guide = r.Markdown,
+                        specTopics = r.SpecTopics,
+                        approximateTokens = r.ApproximateTokens,
+                        characterCount = r.CharacterCount,
+                        writtenPath = r.WrittenPath,
+                        plainText = r.PlainText,
+                        readiness = r.Readiness
+                    });
+                }
+
+                return new Error("Prime.InvalidFormat", $"Invalid format '{format}'. Use 'docs' or 'prompt'.", ErrorType.Validation);
             }
 
             case "workspace.agents.read":

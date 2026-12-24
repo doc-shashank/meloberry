@@ -1,10 +1,13 @@
 using System.Text;
+using Meloberry.Application.ContentSpecs;
+using Meloberry.Domain.ContentSpecs;
 
 namespace Meloberry.Application.AgentBridge;
 
 /// <summary>
-/// Generates the complete workspace documentation bundle (docs/INDEX.md, docs/python-sdk.md,
-/// docs/article-blocks.md, docs/quiz-questions.md) and loads the embedded mby_builder.py SDK.
+/// Generates the workspace documentation bundle (<c>docs/INDEX.md</c>, <c>docs/python-sdk.md</c>,
+/// <c>docs/article-blocks.md</c>, <c>docs/quiz-questions.md</c>) from <see cref="IContentSpecRegistry"/>
+/// and loads the embedded <c>mby_builder.py</c> SDK.
 /// </summary>
 public static class WorkspaceDocsRenderer
 {
@@ -25,62 +28,174 @@ public static class WorkspaceDocsRenderer
         return reader.ReadToEnd();
     }
 
-    public static IReadOnlyDictionary<string, string> RenderAll()
+    public static IReadOnlyDictionary<string, string> RenderAll(IContentSpecRegistry specRegistry)
     {
+        ArgumentNullException.ThrowIfNull(specRegistry);
         const string cmd = "mby";
+
+        var blocks = specRegistry.All
+            .Where(m => string.Equals(m.Category, "block", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var questions = specRegistry.All
+            .Where(m => string.Equals(m.Category, "question", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [BuilderSdkFileName] = LoadPythonBuilderSdk(),
-            [IndexDocPath] = RenderIndexDoc(cmd),
-            [PythonSdkDocPath] = RenderPythonSdkDoc(cmd),
-            [ArticleBlocksDocPath] = RenderArticleBlocksDoc(),
-            [QuizQuestionsDocPath] = RenderQuizQuestionsDoc()
+            [IndexDocPath] = RenderIndexDoc(cmd, blocks, questions),
+            [PythonSdkDocPath] = RenderPythonSdkDoc(cmd, specRegistry),
+            [ArticleBlocksDocPath] = RenderSpecCatalogDoc(
+                title: $"Article Block Specifications ({blocks.Count} Article-Only Topics)",
+                intro: "These topics are valid **only** inside `article` components (`components[].kind == \"article\"`). Every spec has the envelope `{ \"id\"?: string, \"topic\": string, \"bodyFile\"?: string, \"data\"?: object }`.",
+                modules: blocks),
+            [QuizQuestionsDocPath] = RenderSpecCatalogDoc(
+                title: $"Quiz Question Specifications ({questions.Count} Quiz-Only Topics)",
+                intro: "These topics are valid **only** inside `quiz` components (`components[].kind == \"quiz\"`). Every spec has the envelope `{ \"id\"?: string, \"topic\": string, \"bodyFile\"?: string, \"layoutOverrides\"?: Record<string,string>, \"data\": object }`.",
+                modules: questions)
         };
     }
 
-    private static string RenderIndexDoc(string cmd) => $$"""
-        # Meloberry Specification Documentation Index
+    private static string RenderIndexDoc(
+        string cmd,
+        IReadOnlyList<IContentSpecModule> blocks,
+        IReadOnlyList<IContentSpecModule> questions)
+    {
+        var blockList = string.Join(", ", blocks.Select(m => $"`{m.Topic}`"));
+        var questionList = string.Join(", ", questions.Select(m => $"`{m.Topic}`"));
+        var bodyFileTopics = blocks.Concat(questions)
+            .Where(m => ContentTopicCatalog.SupportsBodyFile(m.Topic))
+            .Select(m => $"`{m.Topic}`")
+            .ToList();
 
-        Use this documentation bundle alongside `./mby_builder.py` to author Meloberry study sessions as canonical strict JSON Session IR (`session.json`, `schemaVersion: "0.0"`).
+        var sb = new StringBuilder();
+        sb.AppendLine("# Meloberry Specification Documentation Index");
+        sb.AppendLine();
+        sb.AppendLine("Use this documentation bundle alongside `./mby_builder.py` to author Meloberry study sessions as canonical strict JSON Session IR (`session.json`, `schemaVersion: \"0.0\"`).");
+        sb.AppendLine();
+        sb.AppendLine("## Documentation Map");
+        sb.AppendLine();
+        sb.AppendLine("- **[Python Builder SDK (`./docs/python-sdk.md`)](./python-sdk.md)** — Recommended authoring workflow using `./mby_builder.py` (enforces scope, enums, and normalized rects in Python; compiles directly to canonical `./session.json`).");
+        sb.AppendLine($"- **[Article Blocks (`./docs/article-blocks.md`)](./article-blocks.md)** — Generated JSON `data` reference for all {blocks.Count} article-only block specs.");
+        sb.AppendLine($"- **[Quiz Questions (`./docs/quiz-questions.md`)](./quiz-questions.md)** — Generated JSON `data` reference for all {questions.Count} quiz-only question specs.");
+        sb.AppendLine($"- **Machine-Readable JSON Schema**: Run `{cmd} spec --schema --json` for the Draft 2020-12 JSON Schema.");
+        sb.AppendLine();
+        sb.AppendLine("## Topic Scope Matrix (Strict)");
+        sb.AppendLine();
+        sb.AppendLine("| Component Kind | Allowed Topics |");
+        sb.AppendLine("| :--- | :--- |");
+        sb.AppendLine($"| **`article`** ({blocks.Count} blocks) | {blockList} |");
+        sb.AppendLine($"| **`quiz`** ({questions.Count} questions) | {questionList} |");
+        sb.AppendLine();
+        sb.AppendLine("## End-to-End Authoring Workflow");
+        sb.AppendLine();
+        sb.AppendLine($"1. **Inspect draft / presets**: `{cmd} draft get --workspace . --json` (outline default; pass `--view full` for inline data) or `{cmd} preset list --json` for starter scaffolds.");
+        sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` with a compact manifest. For targeted figures, run `{cmd} pdf index <pdf> --workspace . --json` -> `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--obfuscate-labels --emit-boxes-json --for relabel` for diagram specs; run `{cmd} pdf masks <figureId>` for mask inspection).");
+        sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, emitting `./session.json`.");
+        sb.AppendLine($"4. **Pre-flight dry-run (Full Lint + Validation)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json` (runs strict JSON schema, cross-spec link, and full content lint checks in one pass).");
+        sb.AppendLine($"5. **Apply & live Studio sync**: `{cmd} draft sync ./session.json --workspace . --json` (replaces the draft's components/specs atomically while preserving workspace preferences, and animates Meloberry Studio live).");
+        sb.AppendLine($"6. **Verify & Finalize**: `{cmd} check --lint --workspace . --json` (strict exit-2 gate) -> `{cmd} draft finalize --workspace . -o ./dist_web --all-themes --verify --json` (headless verify also captures `diagram-explore`/`relabel` overlay screenshots in `./dist_web/reports/overlays/`).");
+        sb.AppendLine();
+        sb.AppendLine("## Modes & External Content Mapping");
+        sb.AppendLine();
+        sb.AppendLine("| Topic | Mode / Option Group | Values |");
+        sb.AppendLine("| :--- | :--- | :--- |");
+        foreach (var module in blocks.Concat(questions))
+        {
+            foreach (var grp in module.ModeGroups)
+            {
+                var values = string.Join(" \\| ", grp.Options.Select(o => $"`{o.Key}`"));
+                sb.AppendLine($"| `{module.Topic}` | {grp.Label} (`{grp.FieldName}`) | {values} |");
+            }
+        }
+        sb.AppendLine($"| `bodyFile` | External plain `.md` (`file=` in SDK) | {string.Join(", ", bodyFileTopics)} |");
+        return sb.ToString().TrimEnd() + "\n";
+    }
 
-        ## Documentation Map
+    private static string RenderSpecCatalogDoc(
+        string title,
+        string intro,
+        IReadOnlyList<IContentSpecModule> modules)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"# {title}");
+        sb.AppendLine();
+        sb.AppendLine(intro);
+        sb.AppendLine();
 
-        - **[Python Builder SDK (`./docs/python-sdk.md`)](./python-sdk.md)** — Recommended authoring workflow using `./mby_builder.py` (enforces scope, enums, and normalized rects in Python; compiles directly to canonical `./session.json`).
-        - **[Article Blocks (`./docs/article-blocks.md`)](./article-blocks.md)** — Exhaustive JSON `data` reference for all 7 article-only block specs.
-        - **[Quiz Questions (`./docs/quiz-questions.md`)](./quiz-questions.md)** — Exhaustive JSON `data` reference for all 12 quiz-only question specs.
-        - **Machine-Readable JSON Schema**: Run `{{cmd}} spec --schema --json` for the Draft 2020-12 JSON Schema.
+        for (int i = 0; i < modules.Count; i++)
+        {
+            var module = modules[i];
+            var def = module.BuildSchemaDefinition();
+            var displayName = def.DisplayName ?? module.DisplayName;
 
-        ## Topic Scope Matrix (Strict)
+            sb.AppendLine($"## {i + 1}. `{def.Topic}` — {displayName}");
+            sb.AppendLine();
+            sb.AppendLine(def.Summary);
+            if (!string.IsNullOrWhiteSpace(module.AuthoringHint))
+                sb.AppendLine($"- **Authoring Hint**: {module.AuthoringHint}");
+            if (ContentTopicCatalog.SupportsBodyFile(def.Topic))
+                sb.AppendLine("- **`bodyFile`**: Supported (mutually exclusive with inline body content).");
+            if (module.SupportsImage)
+                sb.AppendLine("- **Assets**: Supports workspace-relative image paths (`assets/...`, magic-byte verified).");
 
-        | Component Kind | Allowed Topics |
-        | :--- | :--- |
-        | **`article`** (7 blocks) | `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link` |
-        | **`quiz`** (12 questions) | `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric` |
+            var dataFields = def.Fields
+                .Where(f => !string.Equals(f.Name, "topic", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(f.Name, "id", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(f.Name, "layoutOverrides", StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
-        ## End-to-End Authoring Workflow
+            if (dataFields.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("| Field | Type | Required | Description |");
+                sb.AppendLine("| :--- | :--- | :--- | :--- |");
+                foreach (var field in dataFields)
+                {
+                    var req = field.Required ? "Yes" : "No";
+                    var extra = FormatFieldConstraints(field);
+                    sb.AppendLine($"| `{field.Name}` | `{field.Type}` | {req} | {EscapePipe(field.Description + extra)} |");
+                }
+            }
 
-        1. **Inspect draft / presets**: `{{cmd}} draft get --workspace . --json` (outline default; pass `--view full` for inline data) or `{{cmd}} preset list --json` for starter scaffolds.
-        2. **Unpack or extract PDF sources (if needed)**: Run `{{cmd}} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` with a compact manifest. For targeted figures, run `{{cmd}} pdf index <pdf> --workspace . --json` → `{{cmd}} pdf extract <pdf> "Figure X.Y" --workspace . --json` (add `--obfuscate-labels --emit-boxes-json [--for relabel|diagram-explore]` for diagram specs; run `{{cmd}} pdf masks <figureId>` for mask inspection).
-        3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, emitting `./session.json`.
-        4. **Pre-flight dry-run (Full Lint + Validation)**: `{{cmd}} draft sync ./session.json --dry-run --workspace . --json` (runs strict JSON schema, cross-spec link, and full content lint checks in one pass).
-        5. **Apply & live Studio sync**: `{{cmd}} draft sync ./session.json --workspace . --json` (replaces the draft's components/specs atomically while preserving workspace preferences, and animates Meloberry Studio live).
-        6. **Verify & Finalize**: `{{cmd}} check --lint --workspace . --json` (strict exit-2 gate) → `{{cmd}} draft finalize --workspace . -o ./dist_web --all-themes --verify --json` (headless verify also captures `diagram-explore`/`relabel` overlay screenshots in `./dist_web/reports/overlays/`).
+            if (!string.IsNullOrWhiteSpace(def.CompactSignature))
+            {
+                sb.AppendLine();
+                sb.AppendLine("```text");
+                sb.AppendLine(def.CompactSignature.Trim());
+                sb.AppendLine("```");
+            }
 
-        ## Terminology & Field Mapping
+            sb.AppendLine();
+        }
 
-        | Topic | Draft `modes` / `subtype` | Python SDK (`mby_builder.py`) | Session IR `data` Field |
-        | :--- | :--- | :--- | :--- |
-        | `callout` | `pearl` \| `clinical` \| `warning` | `a.callout(tone=...)` | `data.tone` |
-        | `table` | `stickyFirstCol`, `hideableCols` | `sticky_first_col=True`, `hideable_cols=[...]` | `data.stickyFirstCol`, `data.hideableCols` |
-        | `reveal` | `showFirst` | `show_first=True` | `data.showFirst` |
-        | `mcq` | `single` \| `multi` | `multi=True` | `data.isMultiCorrect` |
-        | `assertion-reason` | `4opt` \| `5opt` | `scheme="4opt"|"5opt"` | `data.scheme` |
-        | `diff` | `fill` \| `spot-wrong` \| `rearrange` | `mode="..."` | `data.mode` |
-        | `relabel` | `reveal` \| `bank` \| `recall` | `mode="..."`, `style="..."` | `data.mode`, `data.style` |
-        | `bodyFile` | External plain `.md` | `file="content/..."` | `spec.bodyFile` (`text`, `callout`, `link`, `table`, `diff`) |
-        """;
+        return sb.ToString().TrimEnd() + "\n";
+    }
 
-    private static string RenderPythonSdkDoc(string cmd) => $$"""
+    private static string FormatFieldConstraints(TopicFieldSpec field)
+    {
+        var notes = new List<string>();
+        if (field.AllowedValues is { Count: > 0 })
+            notes.Add($"allowed: {string.Join(", ", field.AllowedValues.Select(v => $"`{v}`"))}");
+        if (field.MinValue.HasValue || field.MaxValue.HasValue)
+            notes.Add($"range: {field.MinValue?.ToString() ?? "-inf"}..{field.MaxValue?.ToString() ?? "+inf"}");
+        if (!string.IsNullOrWhiteSpace(field.Pattern))
+            notes.Add($"pattern: `{field.Pattern}`");
+        return notes.Count > 0 ? $" ({string.Join("; ", notes)})" : string.Empty;
+    }
+
+    private static string EscapePipe(string text) =>
+        text.Replace("|", "\\|", StringComparison.Ordinal).Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
+
+    private static string RenderPythonSdkDoc(string cmd, IContentSpecRegistry specRegistry)
+    {
+        var nonCaseQuizMethods = specRegistry.All
+            .Where(m => string.Equals(m.Category, "question", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(m.Topic, "case", StringComparison.OrdinalIgnoreCase))
+            .Select(m => $"`add_{m.Topic.Replace('-', '_')}`")
+            .ToList();
+
+        return $$"""
         # Meloberry Python Builder SDK (`mby_builder.py`)
 
         `./mby_builder.py` is a zero-dependency Python 3.10+ SDK emitted into every active workspace. It enforces article/quiz scope at the Python API level, validates enums and referenced files locally, and compiles directly to canonical `./session.json` (`schemaVersion: "0.0"`).
@@ -128,100 +243,23 @@ public static class WorkspaceDocsRenderer
         # s.sync(dry_run=True, mby="{{cmd}}")
         ```
 
+        ## Nested `CaseBuilder` Methods
+        `q.case(...)` supports all {{nonCaseQuizMethods.Count}} non-case quiz sub-question types (nested `case` inside `case` and `bodyFile` inside sub-questions are disallowed):
+        {{string.Join(", ", nonCaseQuizMethods)}}.
+
         ## Good Practices
-        - Put long article prose and plain GFM pipe tables in `./content/*.md` and reference them via `file="content/..."` (`text()`, `table()`, `callout()`, `link()`, and `diff()` all emit `bodyFile`).
+        - Put long article prose and plain GFM pipe tables in `./content/*.md` and reference them via `file="content/..."` on supported top-level specs.
         - Use explicit `id=` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) so spec IDs stay stable when reordering.
         - Prefer `masks="assets/fig.meta.json"` on `relabel()` / `diagram_explore()` instead of manually copying box coordinates. When authoring manual `boxes=`, `rect` is **normalized `0.0–1.0` image fractions `[x, y, w, h]`** (`0 <= x,y < 1`, `w,h > 0`, `x+w <= 1`, `y+h <= 1` — never pixel coordinates).
-        - Note that `mby draft sync ./session.json` performs a full declarative replace of components/specs (preserving workspace preferences), and `mby draft finalize -o ./dist_web` gives a deterministic output directory.
+        - Note that `{{cmd}} draft sync ./session.json` performs a full declarative replace of components/specs (preserving workspace preferences), and `{{cmd}} draft finalize -o ./dist_web` gives a deterministic output directory.
         - Always run `{{cmd}} draft sync ./session.json --dry-run --workspace . --json` (runs full content lint) before committing.
 
         ## Pitfalls to Avoid
         - Do not use reserved positional IDs (`c1`, `q1`, `c2`, `q2`) as explicit `id=` values.
         - Do not pass both `masks=` and `boxes=` to `relabel()` or `diagram_explore()` — choose one.
-        - Do not pass both inline `text`/`markdown` and `file=` to `text()`, `callout()`, `table()`, `link()`, or `diff()`.
-        - `case()` requires at least 2 sub-questions (`.add_mcq` / `.add_numeric` / `.add_fill_blank`).
+        - Do not pass both inline `text`/`markdown` and `file=` to specs that support `bodyFile`.
+        - `case()` requires at least 2 sub-questions.
         - Always proofread PDF-extracted captions and mask labels (check `needsReview: true`) before embedding.
         """;
-
-    private static string RenderArticleBlocksDoc() => """
-        # Article Block Specifications (7 Article-Only Topics)
-
-        These topics are valid **only** inside `article` components (`components[].kind == "article"`). Every spec has the envelope `{ "id"?: string, "topic": string, "bodyFile"?: string, "data"?: object }`.
-
-        ## 1. `text` — Markdown + KaTeX Prose
-        - **`data`**: `{ "text": string }` — OR omit `data.text` and set `"bodyFile": "content/intro.md"`.
-        - **Good Practice**: Keep sections focused with `##` headings and reference hover cards via `[term](mby://card/<id>)`.
-
-        ## 2. `image` — Validated Figure Block
-        - **`data`**: `{ "imagePath": string, "caption"?: string, "alt"?: string }`.
-        - **Rules**: `imagePath` must be workspace-relative and pass magic-byte verification (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`).
-
-        ## 3. `callout` — High-Yield Callout Box
-        - **`data`**: `{ "tone"?: "pearl"|"clinical"|"warning", "title"?: string, "text"?: string }` (supports `bodyFile` instead of `data.text`).
-
-        ## 4. `table` — Interactive Study Table
-        - **`data`**: `{ "title"?: string, "caption"?: string, "stickyFirstCol"?: bool, "hideableCols"?: int[], "headers"?: string[], "alignments"?: ("left"|"center"|"right")[], "rows"?: string[][], "footnote"?: string }`.
-        - **`bodyFile`**: Optional plain GFM pipe table `.md` file (mutually exclusive with inline `headers`/`rows`).
-        - **Pitfall**: Every row must match `headers.length`, and `hideableCols` uses 1-based column indices (`1..headers.length`).
-
-        ## 5. `diagram-explore` — Interactive Annotated Diagram
-        - **`data`**: `{ "imagePath": string, "title"?: string, "caption"?: string, "alt"?: string, "masksPath"?: string, "hotspots": [{ "label": string, "note": string, "rect"?: [x, y, w, h] }] }`.
-        - **Coordinate Contract**: When `masksPath` is omitted, every hotspot requires `rect: [x, y, w, h]` in **normalized `0.0–1.0` image fractions** (`0 <= x, y < 1`, `w, h > 0`, `x + w <= 1`, `y + h <= 1`), NOT pixel coordinates.
-
-        ## 6. `reveal` — Step-by-Step Progressive Disclosure
-        - **`data`**: `{ "title"?: string, "showFirst"?: bool, "steps": [{ "heading": string, "body": string }] }`.
-
-        ## 7. `link` — Hover Definition Card
-        - **`data`**: `{ "id": string, "title"?: string, "text"?: string, "imagePath"?: string }` (supports `bodyFile` instead of `data.text`).
-        - **Usage**: Reference from article text using `[display text](mby://card/<id>)` (forward references to cards defined later in the session are supported).
-        """;
-
-    private static string RenderQuizQuestionsDoc() => """
-        # Quiz Question Specifications (12 Quiz-Only Topics)
-
-        These topics are valid **only** inside `quiz` components (`components[].kind == "quiz"`). Every spec has the envelope `{ "id"?: string, "topic": string, "bodyFile"?: string, "layoutOverrides"?: Record<string,string>, "data": object }`.
-
-        ## 1. `mcq` — Multiple Choice
-        - **`data`**: `{ "text": string, "imagePath"?: string, "isMultiCorrect"?: bool, "maxOptions"?: 2..26, "options": [{ "text"?: string, "imagePath"?: string, "isCorrect": bool }], "explanation"?: string }`.
-        - **Rules**: 2..26 options; at least 1 `isCorrect: true` (and `isMultiCorrect: true` when >1 option is correct).
-
-        ## 2. `flashcard` — Two-Sided Active Recall
-        - **`data`**: `{ "front": { "text"?: string, "imagePath"?: string, "position"?: "belowImage"|"aboveImage" }, "back": { ... } }`.
-
-        ## 3. `fill-blank` — Cloze / Fill in the Blank
-        - **`data`**: `{ "text": string, "fuzzy"?: bool, "caseSensitive"?: bool, "placeholder"?: string, "explanation"?: string }`.
-        - **Inline Syntax**: Mark blanks with `{{primary | alias1 | alias2}}`.
-
-        ## 4. `assertion-reason` — Assertion-Reason
-        - **`data`**: `{ "assertion": string, "reason": string, "answer": "both-explain"|"both-no-explain"|"a-true-r-false"|"a-false-r-true"|"both-false", "scheme"?: "4opt"|"5opt", "explanation"?: string }`.
-
-        ## 5. `spot-error` — Error Identification
-        - **`data`**: `{ "text": string, "imagePath"?: string, "requireFix"?: bool, "allowNoError"?: bool, "noError"?: bool, "explanation"?: string }`.
-        - **Inline Syntax**: Must contain `>=2` `[span]` tokens; mark faults as `[~~wrong~~ -> correction | alias]`.
-
-        ## 6. `diff` — Differentiation Table
-        - **`data`**: `{ "mode": "fill"|"spot-wrong"|"rearrange", "title"?: string, "bank"?: bool, "fuzzy"?: bool, "caseSensitive"?: bool, "allowNoError"?: bool, "placeholder"?: string, "headers"?: string[], "alignments"?: string[], "rows"?: string[][], "explanation"?: string }`.
-        - **`bodyFile`**: Optional plain GFM pipe table `.md` file (mutually exclusive with inline `headers`/`rows`).
-
-        ## 7. `mechanism` — Pathway / Sequence Ordering
-        - **`data`**: `{ "title"?: string, "steps": [{ "orderGroup"?: int, "text": string, "isDistractor"?: bool }], "explanation"?: string }`.
-        - **Rules**: Equal `orderGroup` values denote parallel/commutative steps; `isDistractor: true` marks decoys.
-
-        ## 8. `relabel` — Interactive Diagram Relabeling
-        - **`data`**: `{ "imagePath": string, "prompt"?: string, "mode"?: "reveal"|"bank"|"recall", "style"?: "solid"|"blur"|"pixelate"|"whiteout", "masksPath"?: string, "include"?: string[], "boxes"?: [{ "label": string, "aliases"?: string[], "rect": [x, y, w, h] }], "distractors"?: string[], "fuzzy"?: bool, "caseSensitive"?: bool, "explanation"?: string }`.
-        - **Coordinate Contract**: `rect: [x, y, w, h]` uses **normalized `0.0–1.0` image fractions**, NOT pixel coordinates. `masksPath` and `boxes` are mutually exclusive.
-
-        ## 9. `case` — Clinical / STEM Case Vignette
-        - **`data`**: `{ "title"?: string, "stem": string, "imagePath"?: string, "caption"?: string, "questions": [{ "topic": string, "data": object }], "explanation"?: string }`.
-        - **Rules**: Requires `>=2` non-case sub-questions.
-
-        ## 10. `classify` — Bucket Classification
-        - **`data`**: `{ "title"?: string, "buckets": string[], "items": [{ "bucket": string, "text": string }], "explanation"?: string }`.
-
-        ## 11. `match` — Term Matching
-        - **`data`**: `{ "title"?: string, "pairs": [{ "left": string, "right": string }], "distractors"?: string[], "explanation"?: string }`.
-
-        ## 12. `numeric` — Numeric Calculation
-        - **`data`**: `{ "prompt": string, "answer": number, "tolerance"?: number, "toleranceMode"?: "absolute"|"percent", "unit"?: string, "placeholder"?: string, "imagePath"?: string, "explanation"?: string }`.
-        """;
+    }
 }

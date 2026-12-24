@@ -4,6 +4,7 @@ using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
@@ -16,6 +17,7 @@ using Meloberry.Gui.Hosting;
 using Meloberry.Gui.Windowing;
 using Meloberry.Infrastructure.AgentBridge;
 using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.WebApp;
 using Meloberry.TestSupport;
@@ -190,7 +192,7 @@ public sealed class GuiRpcRouterAndControllersTests
         });
         services.AddSingleton<IWebMessageTransport>(transport);
         services.AddSingleton<IShellWindowBridge>(window);
-        services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter("mby.exe")));
+        services.Replace(ServiceDescriptor.Singleton<ICliExecutableResolver>(new FakeCliExecutableResolver("mby.exe")));
         overrides?.Invoke(services);
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions
@@ -1241,7 +1243,7 @@ public sealed class GuiRpcRouterAndControllersTests
         using var fixture = new WorkspaceTestFixture("mby_gui_toolchain_gating");
         var (provider, router, transport, _) = CreateGuiHost(fixture, services =>
         {
-            services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter(null)));
+            services.Replace(ServiceDescriptor.Singleton<ICliExecutableResolver>(new FakeCliExecutableResolver(null)));
             services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new NullPdfFigureExtractionPort()));
         });
 
@@ -1278,7 +1280,7 @@ public sealed class GuiRpcRouterAndControllersTests
         // 5. When CLI is installed but MELOMG is missing, AGENTS.md omits mby pdf guidance
         var (providerNoMelomg, routerNoMelomg, _, _) = CreateGuiHost(fixture, services =>
         {
-            services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter("mby.exe")));
+            services.Replace(ServiceDescriptor.Singleton<ICliExecutableResolver>(new FakeCliExecutableResolver("mby.exe")));
             services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new NullPdfFigureExtractionPort()));
         });
         await using (providerNoMelomg)
@@ -1410,7 +1412,7 @@ public sealed class GuiRpcRouterAndControllersTests
         Assert.Contains("9.9", parsed.Error.Description);
     }
 
-    private sealed class FakeAgentBridgeWriter(string? cliPath) : IWorkspaceAgentBridgeWriter
+    private sealed class FakeCliExecutableResolver(string? cliPath) : ICliExecutableResolver
     {
         public string? ResolveCliExecutablePath() => cliPath;
     }
@@ -1487,7 +1489,7 @@ public sealed class GuiRpcRouterAndControllersTests
         var wsDir = Path.Combine(fixture.WorkDir, "gui_preset_activate_ws");
         var (provider, router, _, _) = CreateGuiHost(fixture, services =>
         {
-            services.Replace(ServiceDescriptor.Singleton<IWorkspaceAgentBridgeWriter>(new FakeAgentBridgeWriter(@"C:\fake\mby.exe")));
+            services.Replace(ServiceDescriptor.Singleton<ICliExecutableResolver>(new FakeCliExecutableResolver(@"C:\fake\mby.exe")));
         });
 
         await using (provider)

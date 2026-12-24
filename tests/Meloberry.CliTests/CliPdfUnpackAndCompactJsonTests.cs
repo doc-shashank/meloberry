@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Media;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
@@ -348,7 +349,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
     public void AgentsMd_IncludesUnpackLintGateAndSecondaryToolsWithoutDuplicatingWorkflow()
     {
         var live = AgentsMdRenderer.BuildLiveCliWorkflowSection(includeMelomg: true, melomgRuntimeReady: true);
-        var md = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", [live]));
+        var md = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", [live]), ContentSpecRegistry.Default);
 
         Assert.Contains("mby check --lint", md);
         Assert.Contains("mby pdf unpack", md);

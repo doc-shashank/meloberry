@@ -206,9 +206,17 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 cb = q.case("A 40-year-old patient presents...", title="Case 1", id="q_case") \
                     .add_mcq("Likely diagnosis?", [("Dx A", True), ("Dx B", False)]) \
                     .add_numeric("Expected value?", answer=100, tolerance=5, tolerance_mode="percent", unit="mg/dL")
-                # Validate once, then append another sub-question to ensure CaseBuilder stays mutable
+                # Validate once, then append additional sub-question types to ensure CaseBuilder stays mutable & covers non-case quiz types
                 assert s.validate() == []
-                cb.add_fill_blank(f"Key marker: {blank('troponin')}.")
+                cb.add_fill_blank(f"Key marker: {blank('troponin')}.") \
+                  .add_flashcard("Case pearl front", "Case pearl back") \
+                  .add_assertion_reason("Case A.", "Case R.", "both-explain") \
+                  .add_spot_error(f"In [acute MI], [troponin] is {error('decreased', fix='elevated')}.") \
+                  .add_mechanism(["Ischemia", "Necrosis"]) \
+                  .add_relabel("assets/fig1.png", boxes=[{"label": "Part A", "rect": [0.1, 0.1, 0.2, 0.2]}]) \
+                  .add_classify({"G1": ["A"], "G2": ["B"]}) \
+                  .add_match([("L1", "R1"), ("L2", "R2")]) \
+                  .add_diff("| Feature | A | B |\n| --- | --- | --- |\n| Speed | {{Fast}} | {{Slow}} |", mode="fill")
                 q.classify({"Group A": ["Item 1"], "Group B": ["Item 2"]}, id="q_cls")
                 q.match([("Term 1", "Def 1"), ("Term 2", "Def 2")], distractors=["Extra"], id="q_match")
                 q.numeric("Compute 2+2:", answer=4, tolerance=0, tolerance_mode="absolute", unit="units", id="q_num")

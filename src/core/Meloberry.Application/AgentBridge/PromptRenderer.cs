@@ -12,7 +12,8 @@ public sealed record PromptRenderInput(
     DraftReadinessReport Readiness,
     DraftWorkflowMode? ModeOverride = null,
     bool MelomgAvailable = true,
-    bool MelomgRuntimeReady = true);
+    bool MelomgRuntimeReady = true,
+    string? EducatorRole = null);
 
 public sealed record PromptRenderResult(
     string Markdown,
@@ -23,6 +24,11 @@ public sealed record PromptRenderResult(
 
 public static partial class PromptRenderer
 {
+    private const string DefaultEducatorRole =
+        "You are an expert educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.";
+
+    private const string SessionContainerLabel = "Study Session (Articles + Quizzes)";
+
     [GeneratedRegex(@"^#{1,6}\s+", RegexOptions.Multiline)]
     private static partial Regex HeadingPrefixRegex();
 
@@ -46,7 +52,7 @@ public static partial class PromptRenderer
         var markdown = mode switch
         {
             DraftWorkflowMode.Direct => RenderDirect(draft, input.Readiness, cmd),
-            _ => RenderLiveAgent(draft, input.Readiness, cmd, input.MelomgAvailable, input.MelomgRuntimeReady)
+            _ => RenderLiveAgent(draft, input.Readiness, cmd, input.MelomgAvailable, input.MelomgRuntimeReady, input.EducatorRole)
         };
 
         var plain = ToPlainText(markdown);
@@ -79,7 +85,7 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"# Direct Build Readiness — {title}");
         sb.AppendLine();
-        sb.AppendLine($"- **Container**: {FormatSession()}");
+        sb.AppendLine($"- **Container**: {SessionContainerLabel}");
         sb.AppendLine($"- **Readiness**: {(readiness.IsReady ? "Ready to finalize" : $"Incomplete ({readiness.MissingSpecs} missing)")} — {readiness.FilledSpecs}/{readiness.TotalSpecs} spec(s) filled");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
@@ -131,17 +137,22 @@ public static partial class PromptRenderer
         DraftReadinessReport readiness,
         string cmd,
         bool melomgAvailable,
-        bool melomgRuntimeReady)
+        bool melomgRuntimeReady,
+        string? educatorRole)
     {
         var sb = new StringBuilder();
         var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
+        var roleLine = string.IsNullOrWhiteSpace(educatorRole)
+            ? DefaultEducatorRole
+            : $"Role: {educatorRole.Trim()}. Ground every fact, mechanism, and question in the workspace source material below.";
+        var activeComponents = WorkspaceDraft.Rehydrate(draft).Components;
 
         sb.AppendLine($"# Meloberry Live Agent Task — {title}");
         sb.AppendLine();
-        sb.AppendLine("You are an expert medical/STEM educator and study-module author. Ground every fact, mechanism, and question in the workspace source material below.");
+        sb.AppendLine(roleLine);
         sb.AppendLine();
         sb.AppendLine("## Workspace Context");
-        sb.AppendLine($"- **Container**: {FormatSession()}");
+        sb.AppendLine($"- **Container**: {SessionContainerLabel}");
         if (!string.IsNullOrWhiteSpace(draft.Description))
             sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
@@ -150,7 +161,7 @@ public static partial class PromptRenderer
         sb.AppendLine($"- **Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing, {readiness.InvalidSpecs} invalid)");
         sb.AppendLine();
 
-        AppendQualityAndStructureRules(sb, draft);
+        AppendQualityAndStructureRules(sb, activeComponents);
 
         sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
@@ -178,16 +189,14 @@ public static partial class PromptRenderer
         sb.AppendLine();
 
         AppendSourceMaterial(sb, draft, cmd, includeMelomgHint: melomgAvailable && draft.UseMelomgForPdfs, melomgRuntimeReady: melomgRuntimeReady);
-        AppendComponentBlueprint(sb, draft);
+        AppendComponentBlueprint(sb, activeComponents);
 
         return sb.ToString().TrimEnd() + "\n";
     }
 
-    private static void AppendQualityAndStructureRules(StringBuilder sb, WorkspaceDraftSnapshot draft)
+    private static void AppendQualityAndStructureRules(StringBuilder sb, IReadOnlyList<BlueprintComponent> activeComponents)
     {
-        var rehydrated = WorkspaceDraft.Rehydrate(draft);
-        var active = rehydrated.Components;
-        bool hasExplicitSpecs = active.Any(c => c.OrderedItems is { Count: > 0 });
+        bool hasExplicitSpecs = activeComponents.Any(c => c.OrderedItems is { Count: > 0 });
 
         sb.AppendLine("## Authoring & Structure Rules");
         sb.AppendLine();
@@ -197,7 +206,7 @@ public static partial class PromptRenderer
         }
         else
         {
-            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{FormatSession()}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
+            sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{SessionContainerLabel}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
         }
         sb.AppendLine("- **Canonical Session IR**: Emit strict JSON (`schemaVersion: \"0.0\"`) via `./mby_builder.py` -> `./session.json` (run `mby spec --schema --json` for the machine-readable JSON Schema). Use plain `./content/*.md` files via `bodyFile` for long prose or GFM pipe tables.");
         sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (`assets/...`).");
@@ -259,11 +268,8 @@ public static partial class PromptRenderer
         }
     }
 
-    private static void AppendComponentBlueprint(StringBuilder sb, WorkspaceDraftSnapshot draft)
+    private static void AppendComponentBlueprint(StringBuilder sb, IReadOnlyList<BlueprintComponent> active)
     {
-        var rehydrated = WorkspaceDraft.Rehydrate(draft);
-        var active = rehydrated.Components;
-
         sb.AppendLine("## Target Structure");
         sb.AppendLine();
 
@@ -316,8 +322,4 @@ public static partial class PromptRenderer
             sb.AppendLine();
         }
     }
-
-    private static string FormatSession() =>
-        "Study Session (Articles + Quizzes)";
-
 }
