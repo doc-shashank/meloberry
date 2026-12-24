@@ -23,6 +23,7 @@
         reviewBtn.classList.remove('active-review');
         resetBtn.classList.add('hidden');
         if (onRated) onRated();
+        ctx.notifyProgressChanged?.();
       }, !!fcState.rating, 'Reset', true);
       const rate = r => {
         fcState.rating = r; if (slideMetric) slideMetric.flashcardRating = r;
@@ -30,6 +31,7 @@
         reviewBtn.classList.toggle('active-review', r === 'needsReview');
         resetBtn.classList.remove('hidden');
         if (onRated) onRated();
+        ctx.notifyProgressChanged?.();
       };
       knownBtn.addEventListener('click', e => { e.stopPropagation(); rate('known'); });
       reviewBtn.addEventListener('click', e => { e.stopPropagation(); rate('needsReview'); });

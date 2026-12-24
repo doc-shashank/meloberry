@@ -15,9 +15,9 @@ internal static class QuestionSpecsSet1
     public static IReadOnlyList<WebComponentModule> Modules { get; } =
     [
         new("choice-grid", "questions", f => f.HasChoiceGrid, WebAppRuntimeAssetLoader.Load("questions", "choice-grid.css"), null),
-        new("mcq", "questions", f => f.HasMcq, null, WebAppRuntimeAssetLoader.Load("questions", "mcq.js")),
-        new("assertion-reason", "questions", f => f.HasAssertionReason, WebAppRuntimeAssetLoader.Load("questions", "assertion-reason.css"), WebAppRuntimeAssetLoader.Load("questions", "assertion-reason.js")),
-        new("flashcard", "questions", f => f.HasFlashcard, WebAppRuntimeAssetLoader.Load("questions", "flashcard.css"), BuildFlashcardJs()),
-        new("numeric", "questions", f => f.HasNumeric, WebAppRuntimeAssetLoader.Load("questions", "numeric.css"), WebAppRuntimeAssetLoader.Load("questions", "numeric.js"))
+        new("mcq", "questions", f => f.Has(WebAppFeatures.Mcq), null, WebAppRuntimeAssetLoader.Load("questions", "mcq.js")),
+        new("assertion-reason", "questions", f => f.Has(WebAppFeatures.AssertionReason), WebAppRuntimeAssetLoader.Load("questions", "assertion-reason.css"), WebAppRuntimeAssetLoader.Load("questions", "assertion-reason.js")),
+        new("flashcard", "questions", f => f.Has(WebAppFeatures.Flashcard), WebAppRuntimeAssetLoader.Load("questions", "flashcard.css"), BuildFlashcardJs()),
+        new("numeric", "questions", f => f.Has(WebAppFeatures.Numeric), WebAppRuntimeAssetLoader.Load("questions", "numeric.css"), WebAppRuntimeAssetLoader.Load("questions", "numeric.js"))
     ];
 }

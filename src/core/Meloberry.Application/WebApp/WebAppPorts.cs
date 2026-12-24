@@ -11,8 +11,9 @@ public interface IWebAppGenerator
 {
     Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null);
+        string? outputDirectory, bool includeAllThemes = true, string? themeOverride = null, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null,
+        bool singleFile = false);
 }
 
 public interface IExternalSessionPreviewProvider
@@ -38,6 +39,7 @@ public interface IWebAppAnalysisIngestor
 public interface IAssetUrlResolver
 {
     string? ResolveAssetUrl(string fullFilePath);
+    string? ResolveAppAssetUrl(string relativePath) => null;
 }
 
 public enum CanvasContentMode { None, Data, BodyFile }

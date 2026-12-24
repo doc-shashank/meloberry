@@ -27,6 +27,7 @@
     <EmbeddedResource Include="Layouts\Assets\LayoutEditor\editor.css" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.css" />
     <EmbeddedResource Include="Layouts\Assets\LayoutEditor\editor.js" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.js" />
     <EmbeddedResource Include="WebApp\RuntimeAssets\core\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.core.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="WebApp\RuntimeAssets\canvas\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.canvas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="WebApp\RuntimeAssets\auxiliary\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.auxiliary.%(Filename)%(Extension)" />
     <EmbeddedResource Include="WebApp\RuntimeAssets\blocks\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.blocks.%(Filename)%(Extension)" />
     <EmbeddedResource Include="WebApp\RuntimeAssets\questions\*" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.questions.%(Filename)%(Extension)" />
@@ -50,11 +51,13 @@
       <EmbeddedResource Remove="Layouts\Assets\LayoutEditor\editor.css" />
       <EmbeddedResource Remove="Layouts\Assets\LayoutEditor\editor.js" />
       <EmbeddedResource Remove="WebApp\RuntimeAssets\core\*" />
+      <EmbeddedResource Remove="WebApp\RuntimeAssets\canvas\*" />
       <EmbeddedResource Remove="WebApp\RuntimeAssets\auxiliary\*" />
       <EmbeddedResource Remove="WebApp\RuntimeAssets\blocks\*" />
       <EmbeddedResource Remove="WebApp\RuntimeAssets\questions\*" />
 
       <_MinCoreAssets Include="$(_WebMinOutDir)\RuntimeAssets\core\*" />
+      <_MinCanvasAssets Include="$(_WebMinOutDir)\RuntimeAssets\canvas\*" />
       <_MinAuxAssets Include="$(_WebMinOutDir)\RuntimeAssets\auxiliary\*" />
       <_MinBlockAssets Include="$(_WebMinOutDir)\RuntimeAssets\blocks\*" />
       <_MinQuestionAssets Include="$(_WebMinOutDir)\RuntimeAssets\questions\*" />
@@ -62,6 +65,7 @@
       <EmbeddedResource Include="$(_WebMinOutDir)\LayoutEditor\editor.css" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.css" />
       <EmbeddedResource Include="$(_WebMinOutDir)\LayoutEditor\editor.js" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.js" />
       <EmbeddedResource Include="@(_MinCoreAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.core.%(_MinCoreAssets.Filename)%(_MinCoreAssets.Extension)" />
+      <EmbeddedResource Include="@(_MinCanvasAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.canvas.%(_MinCanvasAssets.Filename)%(_MinCanvasAssets.Extension)" />
       <EmbeddedResource Include="@(_MinAuxAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.auxiliary.%(_MinAuxAssets.Filename)%(_MinAuxAssets.Extension)" />
       <EmbeddedResource Include="@(_MinBlockAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.blocks.%(_MinBlockAssets.Filename)%(_MinBlockAssets.Extension)" />
       <EmbeddedResource Include="@(_MinQuestionAssets)" LogicalName="Meloberry.Infrastructure.WebApp.RuntimeAssets.questions.%(_MinQuestionAssets.Filename)%(_MinQuestionAssets.Extension)" />

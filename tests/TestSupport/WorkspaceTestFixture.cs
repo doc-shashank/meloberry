@@ -1,5 +1,7 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Meloberry.Application;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Domain.Kernel;
@@ -53,24 +55,90 @@ public sealed class WorkspaceTestFixture : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(pkgPath)!);
         using var za = ZipFile.Open(pkgPath, ZipArchiveMode.Create);
-        using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
-            await w.WriteAsync($$"""{"packageVersion":"{{packageVersion}}","kind":"{{kind}}","id":"{{id}}","exportedAtUtc":"2026-01-01T00:00:00Z","assets":[],"targetPlatform":"desktop"}""");
-        using (var w = new StreamWriter(za.CreateEntry("workspace.json").Open()))
-            await w.WriteAsync(workspaceJson);
-        if (layoutsJson is not null)
+
+        var integrity = new Dictionary<string, string>(StringComparer.Ordinal);
+        long totalBytes = 0;
+
+        async Task WriteTrackedAsync(string entryName, string content)
         {
-            using var w = new StreamWriter(za.CreateEntry("layouts.json").Open());
-            await w.WriteAsync(layoutsJson);
+            var bytes = Encoding.UTF8.GetBytes(content);
+            await using var s = za.CreateEntry(entryName).Open();
+            await s.WriteAsync(bytes);
+            integrity[entryName.Replace('\\', '/')] = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            totalBytes += bytes.Length;
         }
+
+        await WriteTrackedAsync("workspace.json", workspaceJson);
+        if (layoutsJson is not null)
+            await WriteTrackedAsync("layouts.json", layoutsJson);
         if (extraEntries is not null)
         {
             foreach (var (entryName, content) in extraEntries)
-            {
-                using var w = new StreamWriter(za.CreateEntry(entryName).Open());
-                await w.WriteAsync(content);
-            }
+                await WriteTrackedAsync(entryName, content);
         }
+
+        var manifestObj = new
+        {
+            packageVersion,
+            kind,
+            id,
+            exportedAtUtc = "2026-01-01T00:00:00Z",
+            assets = Array.Empty<string>(),
+            targetPlatform = "desktop",
+            preview = new
+            {
+                title = id,
+                description = string.Empty,
+                sessionCount = 1,
+                articleCount = 0,
+                questionCount = 0,
+                assetCount = 0,
+                totalContentBytes = totalBytes
+            },
+            sessions = new[]
+            {
+                new
+                {
+                    id,
+                    title = id,
+                    description = string.Empty,
+                    entryPath = "workspace.json",
+                    assetPrefix = "assets/",
+                    articleCount = 0,
+                    questionCount = 0
+                }
+            },
+            integrity
+        };
+
+        using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
+            await w.WriteAsync(JsonSerializer.Serialize(manifestObj));
+
         return pkgPath;
+    }
+
+    public static async Task RecomputeManifestIntegrityAsync(ZipArchive zip, bool prependUtf8Bom = false)
+    {
+        var integrity = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in zip.Entries)
+        {
+            var norm = entry.FullName.Replace('\\', '/');
+            if (string.Equals(norm, "manifest.json", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(entry.Name) || norm.EndsWith('/'))
+                continue;
+            await using var s = entry.Open();
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            integrity[norm] = Convert.ToHexStringLower(SHA256.HashData(ms.ToArray()));
+        }
+
+        var rawManifest = await ReadZipEntryTextAsync(zip, "manifest.json");
+        var manifestNode = System.Text.Json.Nodes.JsonNode.Parse(rawManifest)!.AsObject();
+        var intObj = new System.Text.Json.Nodes.JsonObject();
+        foreach (var kv in integrity)
+            intObj[kv.Key] = kv.Value;
+        manifestNode["integrity"] = intObj;
+
+        await ReplaceZipEntryTextAsync(zip, "manifest.json", manifestNode.ToJsonString(), prependUtf8Bom);
     }
 
     public static async Task MutateZipAsync(

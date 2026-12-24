@@ -407,14 +407,20 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             Assert.Contains("Pearl Title", wsJson);
         }
 
-        // Re-import v0 + verify persisted fields
+        // Re-import v0 + verify persisted fields (into fresh AppData provider to avoid self-conflict)
         var impV2Dir = _fx.SubDir("imp_v2");
-        Assert.True((await import.HandleAsync(new ImportPackageCommand(pkgV2, impV2Dir))).IsSuccess);
-        var loaded = (await repo.FindSessionAsync(applied.TargetId))!.Session;
-        var callout = Assert.Single(loaded.Components[0].ArticleBlocks, b => b.Kind == ArticleBlockKind.Callout);
-        Assert.Equal(CalloutTone.Pearl, callout.CalloutTone);
-        Assert.Equal("Pearl Title", callout.Title);
-        Assert.Equal(12, loaded.Components[1].Quiz!.Questions.Count);
+        using (var spImpV2 = _fx.CreateProvider("appdata_imp_v2"))
+        using (var scopeImpV2 = spImpV2.CreateScope())
+        {
+            var impV2Handler = scopeImpV2.ServiceProvider.GetRequiredService<ImportPackageHandler>();
+            var impV2Repo = scopeImpV2.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+            Assert.True((await impV2Handler.HandleAsync(new ImportPackageCommand(pkgV2, impV2Dir))).IsSuccess);
+            var loaded = (await impV2Repo.FindSessionAsync(applied.TargetId))!.Session;
+            var callout = Assert.Single(loaded.Components[0].ArticleBlocks, b => b.Kind == ArticleBlockKind.Callout);
+            Assert.Equal(CalloutTone.Pearl, callout.CalloutTone);
+            Assert.Equal("Pearl Title", callout.Title);
+            Assert.Equal(12, loaded.Components[1].Quiz!.Questions.Count);
+        }
 
         // Export simple quiz for v2 null-omission + BOM import check
         var simple = (await apply.HandleAsync(new ApplySpecCommand(null,
@@ -435,6 +441,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             var w = (await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "workspace.json")).Replace(simple.TargetId, bomId, StringComparison.Ordinal);
             await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, "manifest.json", m, prependUtf8Bom: true);
             await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, "workspace.json", w, prependUtf8Bom: true);
+            await WorkspaceTestFixture.RecomputeManifestIntegrityAsync(zip, prependUtf8Bom: true);
         });
         Assert.True((await import.HandleAsync(new ImportPackageCommand(bomPkg, _fx.SubDir("imp_bom")))).IsSuccess);
 
@@ -530,7 +537,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         using (var za = ZipFile.Open(nestedPkg, ZipArchiveMode.Create))
         {
             using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
-                await w.WriteAsync($$"""{"packageVersion":"0.0","kind":"session","id":"{{wsId}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/subA/fig.png","assets/subB/fig.png"],"targetPlatform":"desktop"}""");
+                await w.WriteAsync($$$"""{"packageVersion":"0.0","kind":"session","id":"{{{wsId}}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/subA/fig.png","assets/subB/fig.png"],"targetPlatform":"desktop","preview":{"title":"Nested","description":"","sessionCount":1,"articleCount":1,"questionCount":0,"assetCount":2,"totalContentBytes":100},"sessions":[{"id":"{{{wsId}}}","title":"Nested","description":"","entryPath":"workspace.json","assetPrefix":"assets/"}],"integrity":{}}""");
             using (var w = new StreamWriter(za.CreateEntry("workspace.json").Open()))
                 await w.WriteAsync($$"""
                 {
@@ -554,6 +561,8 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             await using (var s2 = za.CreateEntry("assets/subB/fig.png").Open())
                 await s2.WriteAsync((byte[])[.. TestAssets.ValidPngBytes, 0x02]);
         }
+        await WorkspaceTestFixture.MutateZipAsync(nestedPkg, nestedPkg + ".rehashed", zip => WorkspaceTestFixture.RecomputeManifestIntegrityAsync(zip));
+        File.Move(nestedPkg + ".rehashed", nestedPkg, overwrite: true);
 
         var destDir = _fx.SubDir("imp_nested_ok");
         var impRes = await importer.HandleAsync(new ImportPackageCommand(nestedPkg, destDir));
@@ -572,7 +581,7 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         using (var za = ZipFile.Open(dupPkg, ZipArchiveMode.Create))
         {
             using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
-                await w.WriteAsync($$"""{"packageVersion":"0.0","kind":"session","id":"{{dupWsId}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/sub/fig.png"],"targetPlatform":"desktop"}""");
+                await w.WriteAsync($$$"""{"packageVersion":"0.0","kind":"session","id":"{{{dupWsId}}}","exportedAtUtc":"2026-11-29T00:00:00Z","assets":["assets/sub/fig.png"],"targetPlatform":"desktop","preview":{"title":"Dup","description":"","sessionCount":1,"articleCount":0,"questionCount":0,"assetCount":1,"totalContentBytes":100},"sessions":[{"id":"{{{dupWsId}}}","title":"Dup","description":"","entryPath":"workspace.json","assetPrefix":"assets/"}],"integrity":{}}""");
             using (var w = new StreamWriter(za.CreateEntry("workspace.json").Open()))
                 await w.WriteAsync($$"""{"id":"{{dupWsId}}","components":[]}""");
 
@@ -585,5 +594,207 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         var dupRes = await importer.HandleAsync(new ImportPackageCommand(dupPkg, _fx.SubDir("imp_nested_dup")));
         Assert.False(dupRes.IsSuccess);
         Assert.Equal("Package.Invalid", dupRes.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Mbypkg_RoundTripsPerSpecLayoutOverrides_And_InspectUnpackDoNotTouchWorkspaceDb()
+    {
+        using var sp = _fx.CreateProvider("appdata_phase1_pkg");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+        var export = scope.ServiceProvider.GetRequiredService<ExportPackageHandler>();
+        var exporter = scope.ServiceProvider.GetRequiredService<IPackageExporter>();
+
+        var srcDir = _fx.SubDir("phase1_src");
+        await TestAssets.WritePngAsync(Path.Combine(srcDir, "fig.png"));
+        var irPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Per-Spec Overrides Pack",
+              "components": [
+                {
+                  "id": "art_ov",
+                  "kind": "article",
+                  "title": "Article",
+                  "specs": [
+                    { "id": "s_tbl", "topic": "table", "data": { "title": "Tbl", "headers": ["A", "B"], "rows": [["1", "2"]] } },
+                    { "id": "s_img", "topic": "image", "data": { "imagePath": "fig.png", "caption": "Fig 1" } }
+                  ]
+                },
+                {
+                  "id": "quiz_ov",
+                  "kind": "quiz",
+                  "title": "Diff Quiz",
+                  "specs": [
+                    { "id": "s_diff", "topic": "diff", "data": { "mode": "spot-wrong", "headers": ["A", "B"], "rows": [["~~1~~ -> 2", "3"]] } }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var applied = (await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var sessionCtx = (await repo.FindSessionAsync(applied.TargetId))!;
+        var artComp = sessionCtx.Session.Components[0];
+        var diffQ = sessionCtx.Session.Components[1].Quiz!.Questions[0];
+
+        Assert.True(artComp.SetLayoutOverride("tableHeaderBgColor", "#112233").IsSuccess);
+        Assert.True(diffQ.SetLayoutOverride("diffHeaderBgColor", "#445566").IsSuccess);
+        Assert.True(diffQ.SetLayoutOverride("diffCellPaddingPx", "14").IsSuccess);
+        await repo.SaveSessionAsync(sessionCtx.Session);
+
+        var pkgPath = Path.Combine(_fx.TempRoot, "per_spec_ov.mbypkg");
+        var expRes = await export.HandleAsync(new ExportPackageCommand(applied.TargetId, pkgPath, "desktop", IncludeLayout: true));
+        Assert.True(expRes.IsSuccess, expRes.Error?.Description);
+
+        // Fresh AppData provider so DB starts completely empty
+        using var spClean = _fx.CreateProvider("appdata_phase1_clean");
+        using var scopeClean = spClean.CreateScope();
+        var cleanExporter = scopeClean.ServiceProvider.GetRequiredService<IPackageExporter>();
+        var cleanRepo = scopeClean.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+        // 1. Inspect reads manifest only without touching DB
+        var inspectRes = await cleanExporter.InspectPackageAsync(pkgPath);
+        Assert.True(inspectRes.IsSuccess, inspectRes.Error?.Description);
+        Assert.Equal(applied.TargetId, inspectRes.Value.Id);
+        Assert.Equal("session", inspectRes.Value.Kind);
+        Assert.True(inspectRes.Value.IncludedLayout);
+        Assert.Equal(1, inspectRes.Value.AssetCount);
+        Assert.Null(await cleanRepo.FindSessionAsync(applied.TargetId));
+
+        // 2. Unpack hydrates domain model + assets with zero DB writes and preserves spec-specific overrides
+        var unpackDir = _fx.SubDir("phase1_unpacked");
+        var unpackRes = await cleanExporter.UnpackPackageAsync(pkgPath, unpackDir);
+        Assert.True(unpackRes.IsSuccess, unpackRes.Error?.Description);
+        Assert.Equal(1, unpackRes.Value.ExtractedAssetCount);
+        Assert.Equal("#112233", unpackRes.Value.Session.Components[0].LayoutOverrides["tableHeaderBgColor"]);
+        var unpackedDiff = unpackRes.Value.Session.Components[1].Quiz!.Questions[0];
+        Assert.Equal("#445566", unpackedDiff.LayoutOverrides["diffHeaderBgColor"]);
+        Assert.Equal("14", unpackedDiff.LayoutOverrides["diffCellPaddingPx"]);
+        Assert.Null(await cleanRepo.FindSessionAsync(applied.TargetId));
+    }
+
+    [Fact]
+    public async Task Mbypkg_Phase3_IntegrityTamperDetection_ConflictPolicies_AndCoursePackLinkRemapping()
+    {
+        using var sp = _fx.CreateProvider("appdata_phase3_src");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+        var exportCourse = scope.ServiceProvider.GetRequiredService<ExportCoursePackHandler>();
+        var inspect = scope.ServiceProvider.GetRequiredService<InspectPackageHandler>();
+        var import = scope.ServiceProvider.GetRequiredService<ImportPackageHandler>();
+
+        var srcDir = _fx.SubDir("phase3_src");
+        await TestAssets.WritePngAsync(Path.Combine(srcDir, "cover.png"));
+
+        var s2Applied = (await apply.HandleAsync(new ApplySpecCommand(
+            null,
+            """{"schemaVersion":"0.0","title":"Chapter 2: Renal","description":"Renal follow-up","components":[{"id":"art_ch2","kind":"article","title":"Nephrons","specs":[{"id":"t2","topic":"text","data":{"text":"Loop of Henle countercurrent multiplier."}}]}]}""",
+            _fx.WorkDir))).Value;
+
+        var s1IrPath = Path.Combine(srcDir, "ch1.json");
+        await File.WriteAllTextAsync(s1IrPath, $$"""
+            {
+              "schemaVersion": "0.0",
+              "title": "Chapter 1: Cardio",
+              "description": "Heart overview",
+              "components": [
+                {
+                  "id": "art_ch1",
+                  "kind": "article",
+                  "title": "Heart",
+                  "specs": [
+                    { "id": "img1", "topic": "image", "data": { "imagePath": "cover.png", "caption": "Heart" } },
+                    { "id": "txt1", "topic": "text", "data": { "text": "Continue to [Chapter 2](mby://session/{{s2Applied.TargetId}}/art_ch2) next." } }
+                  ]
+                },
+                {
+                  "id": "quiz_ch1",
+                  "kind": "quiz",
+                  "title": "Check",
+                  "specs": [
+                    { "id": "mcq_ch1", "topic": "mcq", "data": { "text": "Chambers?", "options": [{ "text": "4", "isCorrect": true }, { "text": "2", "isCorrect": false }] } }
+                  ]
+                }
+              ]
+            }
+            """);
+        var s1AppliedRes = await apply.HandleAsync(new ApplySpecCommand(s1IrPath, WorkingDirectory: _fx.WorkDir));
+        Assert.True(s1AppliedRes.IsSuccess, s1AppliedRes.Error?.Description);
+        var s1Applied = s1AppliedRes.Value;
+
+        var coursePkgPath = Path.Combine(_fx.TempRoot, "organ_systems.mbypkg");
+        var expCourseRes = await exportCourse.HandleAsync(new ExportCoursePackCommand(
+            [s1Applied.TargetId, s2Applied.TargetId],
+            Title: "Organ Systems Course",
+            Description: "Cardio + Renal",
+            OutputPath: coursePkgPath));
+        Assert.True(expCourseRes.IsSuccess, expCourseRes.Error?.Description);
+        Assert.Equal(2, expCourseRes.Value.SessionIds.Count);
+
+        // 1. Inspect with cover thumbnail & conflict detection against same library
+        var inspRes = await inspect.HandleAsync(new InspectPackageQuery(coursePkgPath, IncludeCoverThumbnail: true, CheckConflicts: true, DestinationDirectory: _fx.WorkDir));
+        Assert.True(inspRes.IsSuccess, inspRes.Error?.Description);
+        Assert.Equal("course", inspRes.Value.Kind);
+        Assert.True(inspRes.Value.IntegrityVerified);
+        Assert.Equal("verified", inspRes.Value.IntegrityStatus);
+        Assert.Equal("Organ Systems Course", inspRes.Value.Preview.Title);
+        Assert.Equal(2, inspRes.Value.Preview.SessionCount);
+        Assert.Equal(2, inspRes.Value.Preview.ArticleCount);
+        Assert.Equal(1, inspRes.Value.Preview.QuestionCount);
+        Assert.Equal(1, inspRes.Value.Preview.AssetCount);
+        Assert.StartsWith("data:image/png;base64,", inspRes.Value.CoverThumbnailDataUri);
+        Assert.NotNull(inspRes.Value.ConflictingSessionIds);
+        Assert.Equal(2, inspRes.Value.ConflictingSessionIds!.Count);
+
+        // 2. Tampered archive is flagged on inspect and rejected on import with Package.IntegrityFailed
+        var tamperedPkg = Path.Combine(_fx.TempRoot, "tampered_course.mbypkg");
+        await WorkspaceTestFixture.MutateZipAsync(coursePkgPath, tamperedPkg, async zip =>
+        {
+            var entryName = $"sessions/{s2Applied.TargetId}/workspace.json";
+            var original = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, entryName);
+            await WorkspaceTestFixture.ReplaceZipEntryTextAsync(zip, entryName, original.Replace("Nephrons", "TAMPERED"));
+        });
+        var tamperedInspect = await inspect.HandleAsync(new InspectPackageQuery(tamperedPkg));
+        Assert.True(tamperedInspect.IsSuccess);
+        Assert.False(tamperedInspect.Value.IntegrityVerified);
+        Assert.Equal("tampered", tamperedInspect.Value.IntegrityStatus);
+
+        var tamperedImport = await import.HandleAsync(new ImportPackageCommand(tamperedPkg, _fx.SubDir("imp_tampered")));
+        Assert.False(tamperedImport.IsSuccess);
+        Assert.Equal("Package.IntegrityFailed", tamperedImport.Error!.Code);
+
+        // 3. Conflict Policy: Fail rejects when sessions exist
+        var failRes = await import.HandleAsync(new ImportPackageCommand(coursePkgPath, _fx.SubDir("imp_fail"), PackageConflictPolicy.Fail));
+        Assert.False(failRes.IsSuccess);
+        Assert.Equal("Package.TargetExists", failRes.Error!.Code);
+
+        // 4. Conflict Policy: Copy assigns fresh IDs & rewrites mby://session/<oldId> links across the course pack
+        var copyDir = _fx.SubDir("imp_copy");
+        var copyRes = await import.HandleAsync(new ImportPackageCommand(coursePkgPath, copyDir, PackageConflictPolicy.Copy));
+        Assert.True(copyRes.IsSuccess, copyRes.Error?.Description);
+        Assert.Equal("course", copyRes.Value.Kind);
+        Assert.NotNull(copyRes.Value.Sessions);
+        Assert.Equal(2, copyRes.Value.Sessions!.Count);
+        Assert.NotNull(copyRes.Value.IdRemap);
+        var newS1Id = copyRes.Value.IdRemap![s1Applied.TargetId];
+        var newS2Id = copyRes.Value.IdRemap![s2Applied.TargetId];
+        Assert.NotEqual(s1Applied.TargetId, newS1Id);
+        Assert.NotEqual(s2Applied.TargetId, newS2Id);
+
+        var copiedS1 = (await repo.FindSessionAsync(newS1Id))!.Session;
+        var textBlock = copiedS1.Components[0].ArticleBlocks.Single(b => b.Kind == ArticleBlockKind.Text);
+        Assert.Contains($"mby://session/{newS2Id}/art_ch2", textBlock.TextContent);
+        Assert.DoesNotContain(s2Applied.TargetId, textBlock.TextContent);
+
+        // 5. Conflict Policy: Overwrite replaces existing sessions cleanly in place
+        var overwriteRes = await import.HandleAsync(new ImportPackageCommand(coursePkgPath, _fx.SubDir("imp_overwrite"), PackageConflictPolicy.Overwrite));
+        Assert.True(overwriteRes.IsSuccess, overwriteRes.Error?.Description);
+        Assert.Equal(s1Applied.TargetId, overwriteRes.Value.ImportedId);
+        Assert.NotNull(await repo.FindSessionAsync(s1Applied.TargetId));
+        Assert.NotNull(await repo.FindSessionAsync(s2Applied.TargetId));
     }
 }

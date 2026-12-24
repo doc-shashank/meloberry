@@ -30,7 +30,8 @@ public sealed record ApplySpecCommand(
     bool SuppressSignal = false,
     DeclarativeApplySpec? PreParsedSpec = null,
     string? ExistingSessionId = null,
-    bool DeferPostPersistLint = false);
+    bool DeferPostPersistLint = false,
+    bool SingleFile = false);
 
 public sealed record ApplySpecResponse(
     string TargetId,
@@ -46,7 +47,8 @@ public sealed record ApplySpecResponse(
     string? PackagePath = null,
     WebAppVerificationReport? Verify = null,
     [property: JsonIgnore] StudySession? InMemorySession = null,
-    string? SignalPath = null);
+    string? SignalPath = null,
+    IReadOnlyList<string>? Warnings = null);
 
 public sealed class ApplySpecHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
@@ -111,6 +113,7 @@ public sealed class ApplySpecHandler(
             ApplyLintSummary? lintSummary = res.Lint;
             LintReportResponse? cachedLintReport = null;
             WebAppVerificationReport? verifyReport = null;
+            IReadOnlyList<string>? buildWarnings = null;
 
             var ownerWorkspaceId = res.InMemorySession?.Id ?? res.TargetId;
 
@@ -127,7 +130,8 @@ public sealed class ApplySpecHandler(
                     IncludeAllThemes: command.IncludeAllThemes,
                     EmitSignal: command.EmitSignal,
                     SignalDirectory: command.SignalDirectory,
-                    SuppressSignal: command.SuppressSignal);
+                    SuppressSignal: command.SuppressSignal,
+                    SingleFile: command.SingleFile);
                 var buildRes = res.InMemorySession is not null
                     ? await buildWebHandler.BuildResolvedWorkspaceAsync(
                         res.InMemorySession,
@@ -142,6 +146,7 @@ public sealed class ApplySpecHandler(
                 lintSummary = buildRes.Value.Lint;
                 cachedLintReport = buildRes.Value.LintReport;
                 verifyReport = buildRes.Value.Verify;
+                buildWarnings = buildRes.Value.Warnings;
             }
 
             if (!string.IsNullOrWhiteSpace(command.ExportSpec))
@@ -203,7 +208,8 @@ public sealed class ApplySpecHandler(
                 PackagePath: pkgOut,
                 Verify: verifyReport,
                 InMemorySession: null,
-                SignalPath: signalOut);
+                SignalPath: signalOut,
+                Warnings: buildWarnings);
         }
         finally
         {

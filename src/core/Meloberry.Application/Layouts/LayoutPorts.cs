@@ -1,7 +1,21 @@
 using Meloberry.Application.Kernel;
+using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.Layouts;
+
+public sealed record LayoutTargetResolution(string InitialComponent, string DefaultProfile);
+
+public interface ILayoutEditorHost
+{
+    Result<LayoutTargetResolution> ResolveLayoutTarget(string rawTarget);
+
+    Uri ReserveEphemeralPreviewUri();
+
+    Task<Result<ILocalWebServerHandle>> StartLayoutEditorAsync(
+        string targetComponent,
+        CancellationToken cancellationToken = default);
+}
 
 public interface ILayoutRepository
 {

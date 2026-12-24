@@ -1,8 +1,8 @@
 <Project>
   <Import Project="..\Directory.Build.props" />
   <PropertyGroup>
-    <Version>0.4.0</Version>
-    <VersionPrefix>0.4.0</VersionPrefix>
+    <Version>0.4.1</Version>
+    <VersionPrefix>0.4.1</VersionPrefix>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Meloberry</Product>
     <Company>Quartz Technologies</Company>

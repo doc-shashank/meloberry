@@ -22,6 +22,9 @@ internal static class WebAppSharedStyles
     public static string BuildEditorCss() =>
         $"{BuildThemeCss(null)}\n{EditorAppThemeCss}\n{BuildBaseCss()}\n{WebComponentCatalog.BuildCombinedCss(WebAppFeatureSet.All)}";
 
+    public static string BuildCanvasCss(WebAppFeatureSet features) =>
+        $"{BuildThemeCss(null)}\n{EditorAppThemeCss}\n{BuildBaseCss()}\n{WebComponentCatalog.BuildCombinedCss(features)}\n{WebAppRuntimeAssetLoader.Load("canvas", "draft-canvas.css")}";
+
     public static string BuildBaseCoreJs() =>
         WebAppRuntimeAssetLoader.Load("core", "shared-vars.js");
 

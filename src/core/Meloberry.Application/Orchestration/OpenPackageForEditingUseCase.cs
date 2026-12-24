@@ -84,106 +84,67 @@ public sealed class OpenPackageForEditingHandler(
             return DraftErrors.InvalidPath(command.WorkingDirectory ?? string.Empty, ex.Message);
         }
 
-        var importStageDir = Path.Combine(workDir, ".meloberry", $"import_{Guid.NewGuid():N}"[..15]);
-        Directory.CreateDirectory(importStageDir);
+        var unpackRes = await packageExporter.UnpackPackageAsync(fullPkgPath, workDir, cancellationToken);
+        if (!unpackRes.IsSuccess)
+            return unpackRes.Error!;
 
-        string? importedId = null;
-        string? importedKind = null;
-        try
+        var unpacked = unpackRes.Value;
+        var projectedDraft = WorkspaceToDraftProjector.ProjectSession(unpacked.Session, workDir);
+        await draftRepository.SaveAsync(workDir, projectedDraft, cancellationToken);
+
+        if (managedSessionId is not null)
         {
-            var importRes = await packageExporter.ImportPackageAsync(fullPkgPath, importStageDir, applyGlobalLayouts: false, cancellationToken: cancellationToken);
-            if (!importRes.IsSuccess)
-                return importRes.Error!;
-
-            importedId = importRes.Value.Workspace.Id;
-            importedKind = importRes.Value.Workspace.Kind;
-            var storageDir = importRes.Value.Workspace.StorageDirectory;
-
-            int copiedAssets = DraftAssetMaterializer.CopyWorkspaceAssetsDirectory(storageDir, workDir);
-
-            WorkspaceDraft projectedDraft;
-            if (string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase))
-            {
-                var sessionCtx = await workspaceRepository.FindSessionAsync(importedId, cancellationToken);
-                if (sessionCtx is null)
-                    return new Error("Package.ImportLoadFailed", $"Imported session '{importedId}' could not be loaded.", ErrorType.Failure);
-                projectedDraft = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, workDir);
-            }
-            else
-            {
-                return new Error("Package.UnsupportedKind", $"Unsupported imported workspace kind '{importedKind}'.", ErrorType.Validation);
-            }
-
-            await draftRepository.SaveAsync(workDir, projectedDraft, cancellationToken);
-
-            if (managedSessionId is not null)
-            {
-                int articleCount = projectedDraft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
-                int questionCount = projectedDraft.Components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
-                await workspaceRepository.UpsertDraftSessionCatalogAsync(
-                    managedSessionId,
-                    projectedDraft.Title,
-                    projectedDraft.Description,
-                    workDir,
-                    articleCount,
-                    questionCount,
-                    cancellationToken);
-            }
-
-            // Clean up the temporary imported workspace entry before optional activation.
-            await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
-                workspaceRepository,
-                importedId,
-                tempDirectory: null);
-            importedId = null;
-
-            string? agentsMdPath = null;
-            bool cliResolved = false;
-            string? cliPath = null;
-            WorkspaceDraftSnapshot finalSnapshot;
-
-            if (command.ActivateAgentBridge && activateWorkspaceHandler is not null)
-            {
-                var actRes = await activateWorkspaceHandler.HandleAsync(
-                    new ActivateWorkspaceCommand(
-                        WorkspacePath: workDir,
-                        EnsureDefaultComponent: false,
-                        EmitSignal: false,
-                        WriteAgentsMd: true,
-                        IncludeMelomgGuidance: command.IncludeMelomgGuidance,
-                        MelomgRuntimeReady: command.MelomgRuntimeReady,
-                        SourcePackagePath: fullPkgPath),
-                    cancellationToken);
-                if (!actRes.IsSuccess)
-                    return actRes.Error!;
-
-                agentsMdPath = actRes.Value.AgentsMdPath;
-                cliResolved = actRes.Value.CliResolved;
-                cliPath = actRes.Value.CliPath;
-                finalSnapshot = actRes.Value.Draft;
-            }
-            else
-            {
-                bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(workDir, "AGENTS.md"));
-                finalSnapshot = projectedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = workDir };
-            }
-
-            return new OpenPackageForEditingResponse(
-                WorkspacePath: workDir,
-                ImportedWorkspaceId: importRes.Value.Workspace.Id,
-                ImportedKind: importedKind,
-                Draft: finalSnapshot,
-                CopiedAssetCount: copiedAssets,
-                AgentsMdPath: agentsMdPath,
-                CliResolved: cliResolved,
-                CliPath: cliPath);
+            int articleCount = projectedDraft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
+            int questionCount = projectedDraft.Components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
+            await workspaceRepository.UpsertDraftSessionCatalogAsync(
+                managedSessionId,
+                projectedDraft.Title,
+                projectedDraft.Description,
+                workDir,
+                articleCount,
+                questionCount,
+                cancellationToken);
         }
-        finally
+
+        string? agentsMdPath = null;
+        bool cliResolved = false;
+        string? cliPath = null;
+        WorkspaceDraftSnapshot finalSnapshot;
+
+        if (command.ActivateAgentBridge && activateWorkspaceHandler is not null)
         {
-            await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(
-                workspaceRepository,
-                importedId,
-                importStageDir);
+            var actRes = await activateWorkspaceHandler.HandleAsync(
+                new ActivateWorkspaceCommand(
+                    WorkspacePath: workDir,
+                    EnsureDefaultComponent: false,
+                    EmitSignal: false,
+                    WriteAgentsMd: true,
+                    IncludeMelomgGuidance: command.IncludeMelomgGuidance,
+                    MelomgRuntimeReady: command.MelomgRuntimeReady,
+                    SourcePackagePath: fullPkgPath),
+                cancellationToken);
+            if (!actRes.IsSuccess)
+                return actRes.Error!;
+
+            agentsMdPath = actRes.Value.AgentsMdPath;
+            cliResolved = actRes.Value.CliResolved;
+            cliPath = actRes.Value.CliPath;
+            finalSnapshot = actRes.Value.Draft;
         }
+        else
+        {
+            bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(workDir, "AGENTS.md"));
+            finalSnapshot = projectedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = workDir };
+        }
+
+        return new OpenPackageForEditingResponse(
+            WorkspacePath: workDir,
+            ImportedWorkspaceId: unpacked.Session.Id,
+            ImportedKind: "session",
+            Draft: finalSnapshot,
+            CopiedAssetCount: unpacked.ExtractedAssetCount,
+            AgentsMdPath: agentsMdPath,
+            CliResolved: cliResolved,
+            CliPath: cliPath);
     }
 }

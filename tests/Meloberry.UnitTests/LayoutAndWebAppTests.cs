@@ -334,14 +334,19 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(File.Exists(Path.Combine(textWeb, "preview-index.js")));
 
         var textCss = await File.ReadAllTextAsync(Path.Combine(textWeb, "styles.css"));
-        Assert.DoesNotContain("data-theme=\"dark\"", textCss);
-        Assert.DoesNotContain("data-theme=\"light\"", textCss);
-        Assert.DoesNotContain("data-theme=\"paper\"", textCss);
+        // All 4 theme token blocks are emitted by default so student reader theme switching always works offline
+        Assert.Contains("data-theme=\"dark\"", textCss);
+        Assert.Contains("data-theme=\"light\"", textCss);
+        Assert.Contains("data-theme=\"paper\"", textCss);
+        Assert.Contains("@media print", textCss);
 
         var textHtml = await File.ReadAllTextAsync(textBuilt.Value.IndexHtmlPath);
         Assert.DoesNotContain("imageZoomModal", textHtml);
         Assert.DoesNotContain("linkPreviewPopover", textHtml);
         Assert.Contains("id=\"mby-ico-save\"", textHtml);
+        Assert.Contains("id=\"readerControlsBtn\"", textHtml);
+        Assert.Contains("id=\"printSheetBtn\"", textHtml);
+        Assert.Contains("id=\"resumeBanner\"", textHtml);
 
         var textJs = await File.ReadAllTextAsync(Path.Combine(textWeb, "app.js"));
         Assert.DoesNotContain("\"relabel\":null", textJs);
@@ -569,8 +574,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(firstBuild.IsSuccess && firstBuild.Value.Verify?.Passed == true);
         Assert.True(File.Exists(Path.Combine(reuseWeb, "katex", "katex.min.js")));
         Assert.True(File.Exists(Path.Combine(reuseWeb, "katex", "fonts", "KaTeX_Main-Regular.woff2")));
-        Assert.False(File.Exists(Path.Combine(reuseWeb, "katex", "fonts", "KaTeX_Fraktur-Regular.woff2")));
-        Assert.False(File.Exists(Path.Combine(reuseWeb, "katex", "fonts", "KaTeX_AMS-Regular.woff2")));
+        Assert.True(File.Exists(Path.Combine(reuseWeb, "katex", "fonts", "KaTeX_AMS-Regular.woff2")));
         Assert.True(File.Exists(Path.Combine(reuseWeb, "components", "questions", "relabel.js")));
 
         // Drop a stale file into reuseWeb/assets and reports/verify.latest.json, then rebuild with text-only session
@@ -586,20 +590,14 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.False(File.Exists(Path.Combine(reuseWeb, "assets", "stale_orphan.png")));
         Assert.True(File.Exists(sentinelReport));
 
-        // 5. Selective KaTeX font families (\mathfrak + \mathbb) copied only when used, and pruned when removed
+        // 5. Standard KaTeX font bundle is copied whenever math is present (including Fraktur/AMS/Script)
         var fancyMathApplied = (await apply.HandleAsync(new ApplySpecCommand(null,
             """{"schemaVersion":"0.0","title":"Fancy Math","components":[{"id":"art_fm","kind":"article","title":"Fancy Math","specs":[{"id":"s_txt","topic":"text","data":{"text":"Lie algebra $\\mathfrak{g} \\subset \\mathbb{R}^n$."}}]}]}""", _fx.WorkDir))).Value;
         var fancyWeb = Path.Combine(_fx.TempRoot, "web_fancy_math");
         Assert.True((await build.HandleAsync(new BuildWebAppCommand(fancyMathApplied.TargetId, fancyWeb, StaticVerifyOnly: true))).IsSuccess);
+        Assert.True(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_Main-Regular.woff2")));
         Assert.True(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_Fraktur-Regular.woff2")));
         Assert.True(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_AMS-Regular.woff2")));
-        Assert.False(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_Script-Regular.woff2")));
-
-        // Rebuild plain math into fancyWeb -> Fraktur & AMS fonts pruned
-        Assert.True((await build.HandleAsync(new BuildWebAppCommand(heavyApplied.TargetId, fancyWeb, StaticVerifyOnly: true))).IsSuccess);
-        Assert.True(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_Main-Regular.woff2")));
-        Assert.False(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_Fraktur-Regular.woff2")));
-        Assert.False(File.Exists(Path.Combine(fancyWeb, "katex", "fonts", "KaTeX_AMS-Regular.woff2")));
     }
 
     [Fact]
@@ -784,8 +782,8 @@ public sealed class LayoutAndWebAppTests : IDisposable
 
         Assert.Equal("2", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties.First(p => p.Property == "bucketColumns").CurrentValue);
 
-        var impRes = await importPkg.HandleAsync(new ImportPackageCommand(pkgPath, Path.Combine(_fx.TempRoot, "imported_spec_pkg")));
-        Assert.True(impRes.IsSuccess);
+        var impRes = await importPkg.HandleAsync(new ImportPackageCommand(pkgPath, Path.Combine(_fx.TempRoot, "imported_spec_pkg"), PackageConflictPolicy.Overwrite));
+        Assert.True(impRes.IsSuccess, impRes.Error?.Description);
         Assert.Equal("34", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("diagram-explore"))).Value.Properties.First(p => p.Property == "hotspotPinSizePx").CurrentValue);
         Assert.Equal("3", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties.First(p => p.Property == "bucketColumns").CurrentValue);
         Assert.Equal("480", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("case"))).Value.Properties.First(p => p.Property == "caseStemMaxHeightPx").CurrentValue);
@@ -901,6 +899,9 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.Contains("Glomerular Filtration", res.Value.Html);
         Assert.Contains("cv-empty-placeholder", res.Value.Html);
         Assert.Contains("+ Starter", res.Value.Html);
+        // Tree-shaking: simple text article does not inject unrelated quiz modules
+        Assert.DoesNotContain("MBY.questions.diff", res.Value.Html);
+        Assert.DoesNotContain("MBY.questions.mechanism", res.Value.Html);
     }
 
     [Fact]
@@ -953,5 +954,82 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var buildRes2 = await build.HandleAsync(new BuildWebAppCommand(applied.TargetId, outWeb, StaticVerifyOnly: true));
         Assert.True(buildRes2.IsSuccess, buildRes2.Error?.Description);
         Assert.False(Directory.Exists(staleSubdir));
+    }
+
+    [Fact]
+    public async Task WebAppGenerator_SingleFilePortableHtml_InlinesAssetsKatexCssJs_AndPassesStaticAndCdpVerification()
+    {
+        using var sp = _fx.CreateProvider("appdata_single_file");
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var build = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
+        var verifier = scope.ServiceProvider.GetRequiredService<IHeadlessWebAppVerifier>();
+
+        var srcDir = _fx.SubDir("sf_src");
+        await TestAssets.WritePngAsync(Path.Combine(srcDir, "chart.png"));
+        var irPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(irPath, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Single File Study Pack",
+              "description": "Portable math and diagram study sheet",
+              "components": [
+                {
+                  "id": "art_sf",
+                  "kind": "article",
+                  "title": "Thermodynamics",
+                  "specs": [
+                    { "id": "txt_sf", "topic": "text", "data": { "text": "Gibbs free energy: $\\Delta G = \\Delta H - T\\Delta S$." } },
+                    { "id": "img_sf", "topic": "image", "data": { "imagePath": "chart.png", "caption": "Reaction coordinate" } },
+                    { "id": "rev_sf", "topic": "reveal", "data": { "title": "Steps", "steps": [{ "heading": "Step 1", "body": "Enthalpy change" }, { "heading": "Step 2", "body": "Entropy term" }] } }
+                  ]
+                },
+                {
+                  "id": "quiz_sf",
+                  "kind": "quiz",
+                  "title": "Quick Check",
+                  "specs": [
+                    { "id": "mcq_sf", "topic": "mcq", "data": { "text": "Spontaneous when $\\Delta G$ is?", "options": [{ "text": "Negative", "isCorrect": true }, { "text": "Positive", "isCorrect": false }], "explanation": "$\\Delta G < 0$ is exergonic." } }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var applied = (await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir))).Value;
+        var outHtml = Path.Combine(_fx.TempRoot, "portable_study.html");
+        var built = await build.HandleAsync(new BuildWebAppCommand(applied.TargetId, outHtml, StaticVerifyOnly: true, SingleFile: true));
+        Assert.True(built.IsSuccess, built.Error?.Description);
+        Assert.True(built.Value.SingleFile);
+        Assert.Equal(outHtml, built.Value.IndexHtmlPath);
+        Assert.True(File.Exists(outHtml));
+        Assert.True(built.Value.Verify?.Passed == true);
+
+        // No external sidecar files next to single-file HTML
+        Assert.False(File.Exists(Path.Combine(_fx.TempRoot, "styles.css")));
+        Assert.False(File.Exists(Path.Combine(_fx.TempRoot, "app.js")));
+        Assert.False(Directory.Exists(Path.Combine(_fx.TempRoot, "katex")));
+
+        var html = await File.ReadAllTextAsync(outHtml);
+        Assert.Contains("data:image/png;base64,", html);
+        Assert.Contains("data:font/woff2;base64,", html);
+        Assert.Contains("mby_reader_prefs_v1", html);
+        Assert.Contains("mby_progress_v1:", html);
+        Assert.Contains("data-print-mode=\"worksheet\"", html);
+        Assert.Contains("data-print-mode=\"answer-key\"", html);
+        Assert.DoesNotContain("href=\"styles.css\"", html);
+        Assert.DoesNotContain("src=\"app.js\"", html);
+
+        // Exercise full headless CDP check if Edge/Chrome is installed on this host
+        var cdpRes = await verifier.VerifyAsync(outHtml, staticOnly: false, timeoutSeconds: 45);
+        if (cdpRes.IsSuccess)
+        {
+            Assert.True(cdpRes.Value.Passed,
+                $"Single-file CDP failed: console=[{string.Join("; ", cdpRes.Value.ConsoleErrors)}], broken=[{string.Join("; ", cdpRes.Value.BrokenAssets)}], overflow=[{string.Join("; ", cdpRes.Value.OverflowIssues)}], katex=[{string.Join("; ", cdpRes.Value.KatexErrors)}]");
+        }
+        else
+        {
+            Assert.Equal("Verify.BrowserNotFound", cdpRes.Error!.Code);
+        }
     }
 }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.Layouts;
 using Meloberry.Application.WebApp;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Kernel;
@@ -9,6 +10,7 @@ namespace Meloberry.Cli.GuiEditor;
 
 public sealed class LocalPreviewHost(
     ILocalWebHost localWebHost,
+    ILayoutEditorHost layoutEditorHost,
     IHostMetadataProvider metadataProvider) : ILocalPreviewHost
 {
     public Task<int> ServeDirectoryAsync(
@@ -133,7 +135,7 @@ public sealed class LocalPreviewHost(
         bool silent = false,
         CancellationToken cancellationToken = default)
     {
-        var targetRes = localWebHost.ResolveLayoutTarget(targetType);
+        var targetRes = layoutEditorHost.ResolveLayoutTarget(targetType);
         if (!targetRes.IsSuccess)
             return targetRes.ToExitCode(console, json);
 
@@ -141,7 +143,7 @@ public sealed class LocalPreviewHost(
 
         if (noWait)
         {
-            var noWaitPrefix = localWebHost.ReserveEphemeralPreviewUri().AbsoluteUri;
+            var noWaitPrefix = layoutEditorHost.ReserveEphemeralPreviewUri().AbsoluteUri;
             if (json)
                 WriteJsonEnvelope(console, new { target = initialComponent, profile = defaultProfile, url = noWaitPrefix });
             else if (!silent)
@@ -150,7 +152,7 @@ public sealed class LocalPreviewHost(
             return ExitCodes.Success;
         }
 
-        var startRes = await localWebHost.StartLayoutEditorAsync(targetType, cancellationToken);
+        var startRes = await layoutEditorHost.StartLayoutEditorAsync(targetType, cancellationToken);
         if (!startRes.IsSuccess)
             return startRes.ToExitCode(console, json);
 

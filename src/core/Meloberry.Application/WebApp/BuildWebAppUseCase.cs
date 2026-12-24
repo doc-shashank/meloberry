@@ -11,14 +11,15 @@ public sealed record CompileWebAppCommand(
     string? OutputDirectory = null,
     bool Verbose = false,
     bool Quiet = false,
-    bool IncludeAllThemes = false,
+    bool IncludeAllThemes = true,
     bool EmitSignal = false,
     string? SignalDirectory = null,
     string? Source = null,
     bool SuppressSignal = false,
     string? ThemeOverride = null,
     bool PublishEventBus = true,
-    IReadOnlyDictionary<string, SlideOriginMetadata>? SlideOrigins = null);
+    IReadOnlyDictionary<string, SlideOriginMetadata>? SlideOrigins = null,
+    bool SingleFile = false);
 
 public sealed record CompileWebAppResponse(
     string TargetId,
@@ -26,7 +27,9 @@ public sealed record CompileWebAppResponse(
     string IndexHtmlPath,
     ApplyLintSummary Lint,
     LintReportResponse? LintReport = null,
-    string? SignalPath = null);
+    string? SignalPath = null,
+    bool SingleFile = false,
+    IReadOnlyList<string>? Warnings = null);
 
 public sealed class CompileWebAppHandler(
     ILayoutRepository layoutRepository,
@@ -68,6 +71,8 @@ public sealed class CompileWebAppHandler(
             cancellationToken);
     }
 
+    private const long SingleFileWarningThresholdBytes = 25L * 1024 * 1024;
+
     private async Task<Result<CompileWebAppResponse>> CompileResolvedCoreAsync(
         ResolvedWorkspaceLint ws,
         CompileWebAppCommand command,
@@ -76,12 +81,26 @@ public sealed class CompileWebAppHandler(
     {
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
         var wsId = ws.Session.Id;
-        var webRes = await webAppGenerator.GenerateForSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory, command.IncludeAllThemes, command.ThemeOverride, cancellationToken, command.SlideOrigins);
+        var webRes = await webAppGenerator.GenerateForSessionAsync(
+            ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory,
+            includeAllThemes: true, command.ThemeOverride, cancellationToken, command.SlideOrigins,
+            singleFile: command.SingleFile);
 
         if (!webRes.IsSuccess) return webRes.Error!;
         var webDir = Path.GetDirectoryName(webRes.Value) ?? webRes.Value;
         var lintSummary = new ApplyLintSummary(ws.Report.IsClean, ws.Report.ErrorCount, ws.Report.WarningCount);
         LintReportResponse? detailedLint = (command.Verbose || forceIncludeLintReport) ? ws.Report : null;
+
+        List<string>? warnings = null;
+        if (command.SingleFile && File.Exists(webRes.Value))
+        {
+            var sizeBytes = new FileInfo(webRes.Value).Length;
+            if (sizeBytes > SingleFileWarningThresholdBytes)
+            {
+                double sizeMb = sizeBytes / (1024.0 * 1024.0);
+                warnings = [$"Single-file HTML output is {sizeMb:F1} MB (exceeds 25 MB). Consider exporting as a standard WebApp folder bundle for smaller sharing size and faster browser loading."];
+            }
+        }
 
         var title = string.IsNullOrWhiteSpace(ws.Session.Name) ? ws.Session.Id : ws.Session.Name;
 
@@ -97,6 +116,6 @@ public sealed class CompileWebAppHandler(
         if (command.PublishEventBus)
             eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(wsId, ws.StorageDirectory, webDir, title, signalPath, command.Source));
 
-        return new CompileWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, signalPath);
+        return new CompileWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, signalPath, command.SingleFile, warnings);
     }
 }

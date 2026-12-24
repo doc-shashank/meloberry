@@ -34,14 +34,31 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         int timeoutSeconds = 30,
         CancellationToken cancellationToken = default)
     {
-        var fullDir = Path.GetFullPath(webDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var indexPath = Path.Combine(fullDir, "index.html");
-        if (!Directory.Exists(fullDir) || !File.Exists(indexPath))
+        var fullInput = Path.GetFullPath(webDirectory.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        bool isSingleFile = File.Exists(fullInput) &&
+            (fullInput.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || fullInput.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
+
+        string fullDir;
+        string indexPath;
+        string entryFileName;
+        if (isSingleFile)
         {
-            return new Error(
-                "Analysis.TargetNotFound",
-                $"WebApp directory '{webDirectory}' does not exist or is missing index.html.",
-                ErrorType.NotFound);
+            fullDir = Path.GetDirectoryName(fullInput)!;
+            indexPath = fullInput;
+            entryFileName = Path.GetFileName(fullInput);
+        }
+        else
+        {
+            fullDir = fullInput;
+            indexPath = Path.Combine(fullDir, "index.html");
+            entryFileName = "index.html";
+            if (!Directory.Exists(fullDir) || !File.Exists(indexPath))
+            {
+                return new Error(
+                    "Analysis.TargetNotFound",
+                    $"WebApp directory '{webDirectory}' does not exist or is missing index.html.",
+                    ErrorType.NotFound);
+            }
         }
 
         var consoleErrors = new List<string>();
@@ -52,16 +69,22 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
         int imagesChecked = 0;
 
         // 1. Always run fast static bundle checks first
-        var staticRes = await RunStaticCheckAsync(fullDir, brokenAssets, consoleErrors, cancellationToken);
+        var staticRes = await RunStaticCheckAsync(fullDir, indexPath, isSingleFile, brokenAssets, consoleErrors, cancellationToken);
         slidesChecked = staticRes.SlideCount;
         imagesChecked = staticRes.ImageCount;
 
         if (staticOnly)
         {
             bool passedStatic = brokenAssets.Count == 0 && consoleErrors.Count == 0;
-            var staticReport = new WebAppVerificationReport(
+            var targetLabel = isSingleFile ? indexPath : fullDir;
+            var reportFilePath = isSingleFile
+                ? null
+                : await TryWriteReportFileAsync(fullDir, new WebAppVerificationReport(
+                    passedStatic, targetLabel, "static-verifier", slidesChecked, imagesChecked,
+                    consoleErrors, brokenAssets, overflowIssues, katexErrors, null), cancellationToken);
+            return new WebAppVerificationReport(
                 passedStatic,
-                fullDir,
+                targetLabel,
                 "static-verifier",
                 slidesChecked,
                 imagesChecked,
@@ -69,10 +92,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                 brokenAssets,
                 overflowIssues,
                 katexErrors,
-                await TryWriteReportFileAsync(fullDir, new WebAppVerificationReport(
-                    passedStatic, fullDir, "static-verifier", slidesChecked, imagesChecked,
-                    consoleErrors, brokenAssets, overflowIssues, katexErrors, null), cancellationToken));
-            return staticReport;
+                reportFilePath);
         }
 
         // 2. Locate Chromium / Edge binary for headless CDP verification
@@ -149,7 +169,7 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
                     Hint: "If running in a restricted sandbox, retry with --static-only or allow browser launch.");
             }
 
-            var cdpOutcome = await ExecuteCdpInspectionAsync(wsUrl, $"http://127.0.0.1:{staticPort}/index.html", fullDir, ct);
+            var cdpOutcome = await ExecuteCdpInspectionAsync(wsUrl, $"http://127.0.0.1:{staticPort}/{Uri.EscapeDataString(entryFileName)}", fullDir, ct);
             try { listener.Stop(); } catch { }
             try { await serverTask.WaitAsync(TimeSpan.FromMilliseconds(400), CancellationToken.None); } catch { }
 
@@ -170,10 +190,11 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
 
             bool passed = distinctConsole.Count == 0 && distinctBroken.Count == 0 && distinctOverflow.Count == 0 && distinctKatex.Count == 0;
             var engineName = $"cdp:{Path.GetFileNameWithoutExtension(browserPath)}";
+            var targetLabel = isSingleFile ? indexPath : fullDir;
             var preliminary = new WebAppVerificationReport(
-                passed, fullDir, engineName, slidesChecked, imagesChecked,
+                passed, targetLabel, engineName, slidesChecked, imagesChecked,
                 distinctConsole, distinctBroken, distinctOverflow, distinctKatex, null, overlayShots);
-            var reportPath = await TryWriteReportFileAsync(fullDir, preliminary, cancellationToken);
+            var reportPath = isSingleFile ? null : await TryWriteReportFileAsync(fullDir, preliminary, cancellationToken);
             return preliminary with { ReportPath = reportPath };
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -204,20 +225,33 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
 
     private static async Task<(int SlideCount, int ImageCount)> RunStaticCheckAsync(
         string fullDir,
+        string indexPath,
+        bool isSingleFile,
         List<string> brokenAssets,
         List<string> consoleErrors,
         CancellationToken ct)
     {
-        var html = await File.ReadAllTextAsync(Path.Combine(fullDir, "index.html"), ct);
-        var stylesPath = Path.Combine(fullDir, "styles.css");
-        var appJsPath = Path.Combine(fullDir, "app.js");
-
-        if (!File.Exists(stylesPath) || new FileInfo(stylesPath).Length == 0)
-            brokenAssets.Add("Missing or empty styles.css");
-        if (!File.Exists(appJsPath) || new FileInfo(appJsPath).Length == 0)
+        var html = await File.ReadAllTextAsync(indexPath, ct);
+        string scriptSource;
+        if (isSingleFile)
         {
-            brokenAssets.Add("Missing or empty app.js");
-            return (0, 0);
+            if (!html.Contains("<style>", StringComparison.OrdinalIgnoreCase))
+                brokenAssets.Add("Single-file HTML is missing inline <style> block.");
+            scriptSource = html;
+        }
+        else
+        {
+            var stylesPath = Path.Combine(fullDir, "styles.css");
+            var appJsPath = Path.Combine(fullDir, "app.js");
+
+            if (!File.Exists(stylesPath) || new FileInfo(stylesPath).Length == 0)
+                brokenAssets.Add("Missing or empty styles.css");
+            if (!File.Exists(appJsPath) || new FileInfo(appJsPath).Length == 0)
+            {
+                brokenAssets.Add("Missing or empty app.js");
+                return (0, 0);
+            }
+            scriptSource = await File.ReadAllTextAsync(appJsPath, ct);
         }
 
         foreach (Match m in HtmlLocalAssetRegex().Matches(html))
@@ -238,23 +272,22 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             }
         }
 
-        var appJs = await File.ReadAllTextAsync(appJsPath, ct);
-        var dataMatch = System.Text.RegularExpressions.Regex.Match(appJs, @"\bconst\s+DATA\s*=\s*");
+        var dataMatch = System.Text.RegularExpressions.Regex.Match(scriptSource, @"\bconst\s+DATA\s*=\s*");
         if (!dataMatch.Success)
         {
-            consoleErrors.Add("app.js does not declare 'const DATA = ...'");
+            consoleErrors.Add(isSingleFile ? "Single-file HTML does not declare 'const DATA = ...'" : "app.js does not declare 'const DATA = ...'");
             return (0, 0);
         }
 
         int start = dataMatch.Index + dataMatch.Length;
-        int endObj = FindJsonObjectEnd(appJs, start);
+        int endObj = FindJsonObjectEnd(scriptSource, start);
         if (endObj < 0)
         {
             consoleErrors.Add("Unable to locate end of DATA JSON payload in app.js");
             return (0, 0);
         }
 
-        var jsonSlice = appJs[start..(endObj + 1)];
+        var jsonSlice = scriptSource[start..(endObj + 1)];
         int slideCount = 0;
         int imgCount = 0;
         try
@@ -269,8 +302,12 @@ public sealed partial class CdpHeadlessWebAppVerifier : IHeadlessWebAppVerifier
             CollectImagePathsRecursive(doc.RootElement, p =>
             {
                 imgCount++;
-                if (p.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || p.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                if (p.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    p.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                    p.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                {
                     return;
+                }
                 var unescaped = string.Join('/', p.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString));
                 if (!PathConfinement.TryResolveInside(fullDir, unescaped, out var assetFull) || !File.Exists(assetFull) || new FileInfo(assetFull).Length == 0)
                     brokenAssets.Add($"Missing or empty asset '{p}'");

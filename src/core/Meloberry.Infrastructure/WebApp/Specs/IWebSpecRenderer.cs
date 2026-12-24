@@ -37,27 +37,11 @@ internal sealed class WebSpecRenderContext(
 }
 
 internal sealed class WebAppFeatureAccumulator(
+    HashSet<string> features,
     Action<string?> inspectHtml,
     Action<SlideRenderModel> visitSlide)
 {
-    public bool HasCallout { get; set; }
-    public bool HasTable { get; set; }
-    public bool HasDiagramExplore { get; set; }
-    public bool HasReveal { get; set; }
-    public bool HasMcq { get; set; }
-    public bool HasFlashcard { get; set; }
-    public bool HasFillBlank { get; set; }
-    public bool HasAssertionReason { get; set; }
-    public bool HasSpotError { get; set; }
-    public bool HasDiff { get; set; }
-    public bool HasMechanism { get; set; }
-    public bool HasRelabel { get; set; }
-    public bool HasClassify { get; set; }
-    public bool HasMatch { get; set; }
-    public bool HasNumeric { get; set; }
-    public bool HasCase { get; set; }
-    public bool HasImages { get; set; }
-
+    public void Add(string feature) => features.Add(feature);
     public void InspectHtml(string? html) => inspectHtml(html);
     public void VisitSlide(SlideRenderModel slide) => visitSlide(slide);
 }

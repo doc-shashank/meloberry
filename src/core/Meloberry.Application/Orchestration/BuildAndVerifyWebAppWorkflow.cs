@@ -15,13 +15,14 @@ public sealed record BuildWebAppCommand(
     bool StaticVerifyOnly = false,
     int VerifyTimeoutSeconds = 30,
     string? WorkspaceParentDirectory = null,
-    bool IncludeAllThemes = false,
+    bool IncludeAllThemes = true,
     bool EmitSignal = false,
     string? SignalDirectory = null,
     string? Source = null,
     bool SuppressSignal = false,
     string? ThemeOverride = null,
-    bool PublishEventBus = true);
+    bool PublishEventBus = true,
+    bool SingleFile = false);
 
 public sealed record BuildWebAppResponse(
     string TargetId,
@@ -30,7 +31,9 @@ public sealed record BuildWebAppResponse(
     ApplyLintSummary Lint,
     LintReportResponse? LintReport = null,
     WebAppVerificationReport? Verify = null,
-    string? SignalPath = null);
+    string? SignalPath = null,
+    bool SingleFile = false,
+    IReadOnlyList<string>? Warnings = null);
 
 public sealed class BuildWebAppHandler(
     CompileWebAppHandler compileHandler,
@@ -73,8 +76,9 @@ public sealed class BuildWebAppHandler(
             if (verifyHandler is null)
                 return new Error("Verify.Unavailable", "Headless WebApp verifier is not configured.", ErrorType.Validation);
 
+            var verifyTarget = compiled.SingleFile ? compiled.IndexHtmlPath : compiled.OutputDirectory;
             var verRes = await verifyHandler.HandleAsync(
-                new VerifyWebAppCommand(compiled.OutputDirectory, command.StaticVerifyOnly, command.VerifyTimeoutSeconds),
+                new VerifyWebAppCommand(verifyTarget, command.StaticVerifyOnly, command.VerifyTimeoutSeconds),
                 cancellationToken);
             if (!verRes.IsSuccess) return verRes.Error!;
 
@@ -97,7 +101,9 @@ public sealed class BuildWebAppHandler(
             compiled.Lint,
             compiled.LintReport,
             verifyReport,
-            compiled.SignalPath);
+            compiled.SignalPath,
+            compiled.SingleFile,
+            compiled.Warnings);
     }
 
     private static CompileWebAppCommand ToCompileCommand(BuildWebAppCommand command) =>
@@ -112,5 +118,6 @@ public sealed class BuildWebAppHandler(
             Source: command.Source,
             SuppressSignal: command.SuppressSignal,
             ThemeOverride: command.ThemeOverride,
-            PublishEventBus: command.PublishEventBus);
+            PublishEventBus: command.PublishEventBus,
+            SingleFile: command.SingleFile);
 }

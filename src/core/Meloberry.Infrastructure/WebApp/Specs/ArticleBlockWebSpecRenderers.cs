@@ -1,5 +1,6 @@
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Infrastructure.WebApp.Components;
 using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
 
 namespace Meloberry.Infrastructure.WebApp.Specs;
@@ -61,7 +62,7 @@ internal sealed class CalloutWebSpecRenderer : IWebSpecRenderer
             TitleHtml: ctx.RenderOptionalTitleHtml(b.Title));
 
     public void ContributeBlockFeatures(ArticleBlockRenderModel block, WebAppFeatureAccumulator features) =>
-        features.HasCallout = true;
+        features.Add(WebAppFeatures.Callout);
 }
 
 internal sealed class TableWebSpecRenderer : IWebSpecRenderer
@@ -97,7 +98,7 @@ internal sealed class TableWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
     {
-        features.HasTable = true;
+        features.Add(WebAppFeatures.Table);
         if (b.Table is not null)
         {
             features.InspectHtml(b.Table.TitleHtml);
@@ -144,8 +145,8 @@ internal sealed class DiagramExploreWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
     {
-        features.HasDiagramExplore = true;
-        features.HasImages = true;
+        features.Add(WebAppFeatures.DiagramExplore);
+        features.Add(WebAppFeatures.Images);
         if (b.DiagramExplore is not null)
         {
             features.InspectHtml(b.DiagramExplore.TitleHtml);
@@ -185,7 +186,7 @@ internal sealed class RevealWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeBlockFeatures(ArticleBlockRenderModel b, WebAppFeatureAccumulator features)
     {
-        features.HasReveal = true;
+        features.Add(WebAppFeatures.Reveal);
         if (b.Reveal is not null)
         {
             features.InspectHtml(b.Reveal.TitleHtml);

@@ -9,13 +9,28 @@ namespace Meloberry.Application.Packaging;
 
 public sealed record ExportPackageCommand(string Address, string? OutputPath = null, string TargetPlatform = "desktop", bool IncludeLayout = false);
 public sealed record ExportPackageResponse(string TargetId, string PackagePath, LintReportResponse LintReport, string TargetPlatform = "desktop", bool IncludedLayout = false, IReadOnlyList<string>? Warnings = null);
-public sealed record ImportPackageCommand(string PackagePath, string? DestinationDirectory = null);
+
+public sealed record InspectPackageQuery(
+    string PackagePath,
+    bool IncludeCoverThumbnail = false,
+    bool CheckConflicts = false,
+    string? DestinationDirectory = null);
+
+public sealed record ImportPackageCommand(
+    string PackagePath,
+    string? DestinationDirectory = null,
+    PackageConflictPolicy ConflictPolicy = PackageConflictPolicy.Fail,
+    bool ApplyGlobalLayouts = true);
+
 public sealed record ImportPackageResponse(
     string ImportedId,
     string Kind,
     string StorageDirectory,
     string TargetPlatform = "desktop",
-    bool IncludedLayout = false);
+    bool IncludedLayout = false,
+    string PackageId = "",
+    IReadOnlyList<ImportedWorkspaceInfo>? Sessions = null,
+    IReadOnlyDictionary<string, string>? IdRemap = null);
 
 public sealed class ExportPackageHandler(
     ILayoutRepository layoutRepository,
@@ -66,7 +81,7 @@ public sealed class ExportPackageHandler(
         var wsId = ws.Session.Id;
 
         List<string>? warnings = null;
-        if (!command.IncludeLayout && HasActiveLayoutOverrides(ws, layouts))
+        if (!command.IncludeLayout && HasActiveLayoutOverrides([ws.Session], layouts))
         {
             warnings = ["Non-default layouts or entity overrides omitted (pass --include-layout to bundle)."];
         }
@@ -78,10 +93,10 @@ public sealed class ExportPackageHandler(
             : exportRes.Error!;
     }
 
-    private static bool HasActiveLayoutOverrides(ResolvedWorkspaceLint ws, IReadOnlyDictionary<string, LayoutProfile> profiles)
+    internal static bool HasActiveLayoutOverrides(IEnumerable<StudySession> sessions, IReadOnlyDictionary<string, LayoutProfile> profiles)
     {
-        bool hasEntityOverrides = ws.Session.Components.Any(c =>
-            c.LayoutOverrides.Count > 0 || (c.Quiz is not null && c.Quiz.Questions.Any(q => q.LayoutOverrides.Count > 0)));
+        bool hasEntityOverrides = sessions.Any(s => s.Components.Any(c =>
+            c.LayoutOverrides.Count > 0 || (c.Quiz is not null && c.Quiz.Questions.Any(q => q.LayoutOverrides.Count > 0))));
 
         if (hasEntityOverrides) return true;
 
@@ -94,19 +109,55 @@ public sealed class ExportPackageHandler(
     }
 }
 
+public sealed class InspectPackageHandler(
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IPackageExporter packageExporter)
+{
+    public Task<Result<PackageInspectionResult>> HandleAsync(
+        InspectPackageQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var pkgPath = string.IsNullOrWhiteSpace(query.PackagePath)
+            ? string.Empty
+            : Path.IsPathRooted(query.PackagePath.Trim())
+                ? Path.GetFullPath(query.PackagePath.Trim())
+                : Path.GetFullPath(Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), query.PackagePath.Trim()));
+
+        string? destDir = query.CheckConflicts
+            ? workingDirectoryProvider.NormalizeDirectoryPath(query.DestinationDirectory)
+            : null;
+
+        return packageExporter.InspectPackageAsync(
+            pkgPath,
+            query.IncludeCoverThumbnail,
+            query.CheckConflicts,
+            destDir,
+            cancellationToken);
+    }
+}
+
 public sealed class ImportPackageHandler(IWorkingDirectoryProvider workingDirectoryProvider, IPackageExporter packageExporter)
 {
     public async Task<Result<ImportPackageResponse>> HandleAsync(ImportPackageCommand command, CancellationToken cancellationToken = default)
     {
         var destDir = workingDirectoryProvider.NormalizeDirectoryPath(command.DestinationDirectory);
-        var importRes = await packageExporter.ImportPackageAsync(command.PackagePath, destDir, cancellationToken: cancellationToken);
+        var importRes = await packageExporter.ImportPackageAsync(
+            command.PackagePath,
+            destDir,
+            applyGlobalLayouts: command.ApplyGlobalLayouts,
+            conflictPolicy: command.ConflictPolicy,
+            cancellationToken: cancellationToken);
         return importRes.IsSuccess
             ? new ImportPackageResponse(
                 importRes.Value.Workspace.Id,
-                importRes.Value.Workspace.Kind,
+                importRes.Value.Kind,
                 importRes.Value.Workspace.StorageDirectory,
                 importRes.Value.TargetPlatform,
-                importRes.Value.IncludedLayout)
+                importRes.Value.IncludedLayout,
+                string.IsNullOrWhiteSpace(importRes.Value.PackageId) ? importRes.Value.Workspace.Id : importRes.Value.PackageId,
+                importRes.Value.Sessions,
+                importRes.Value.IdRemap)
             : importRes.Error!;
     }
 }

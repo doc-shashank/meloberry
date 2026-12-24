@@ -14,8 +14,8 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private const string UsageText = "build <wsId|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "no-signal", "sync-draft" };
+    private const string UsageText = "build <wsId|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "single-file", "no-signal", "sync-draft" };
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
 
     [GeneratedRegex(@"^Session_\d{8}_\d{6}_\d{3}$", RegexOptions.Compiled)]
@@ -32,7 +32,8 @@ public sealed partial class BuildCliCommand : CliCommand
             Prerequisites: "Workspace ID must already exist in CWD or .meloberry/workspaces, or pass a canonical session.json file / '-' for one-shot compile (persists workspace DB under .meloberry/workspaces unless --ephemeral is passed).",
             OptionsHelp:
             [
-                "-o, --out <webDir>   Output WebApp directory (default: <projectRoot>/<id>_web or <workspaceParent>/<id>_web for existing workspaces; ./mby_web for one-shot).",
+                "-o, --out <path>     Output WebApp directory (or .html path when --single-file is set).",
+                "--single-file        Compile into a single portable self-contained .html file (inlines CSS, JS, KaTeX, and base64 images).",
                 "--verify             Run automated runtime verification after building (exits 2 on failure).",
                 "--static-only        Check static HTML/JS/CSS/asset integrity without launching a browser.",
                 "--ephemeral          For one-shot builds, compile inside a temporary workspace and delete it afterwards.",
@@ -74,7 +75,8 @@ public sealed partial class BuildCliCommand : CliCommand
             bool verify = context.HasFlag("verify");
             bool staticOnly = context.HasFlag("static-only");
             bool ephemeral = context.HasFlag("ephemeral");
-            bool allThemes = context.HasFlag("all-themes");
+            bool allThemes = context.HasFlag("all-themes") || true;
+            bool singleFile = context.HasFlag("single-file");
             bool syncDraft = context.HasFlag("sync-draft");
             var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
@@ -92,7 +94,7 @@ public sealed partial class BuildCliCommand : CliCommand
                 var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, target);
                 if (errExit is not null) return errExit.Value;
 
-                var effectiveBuildOut = outDir ?? Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), "mby_web");
+                var effectiveBuildOut = outDir ?? Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), singleFile ? "mby_web.html" : "mby_web");
                 var applyRes = await applyHandler.HandleAsync(
                     new ApplySpecCommand(
                         filePath,
@@ -109,7 +111,8 @@ public sealed partial class BuildCliCommand : CliCommand
                         EmitSignal: emitSignal,
                         SignalDirectory: signalDir,
                         SyncDraft: syncDraft,
-                        SuppressSignal: suppressSignal),
+                        SuppressSignal: suppressSignal,
+                        SingleFile: singleFile),
                     context.CancellationToken);
                 if (!applyRes.IsSuccess) return applyRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -133,7 +136,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     ? Path.GetDirectoryName(Path.GetFullPath(trimmedTarget))
                     : null;
                 var buildRes = await buildWebHandler.HandleAsync(
-                    new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, emitSignal, signalDir, SuppressSignal: suppressSignal),
+                    new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, emitSignal, signalDir, SuppressSignal: suppressSignal, SingleFile: singleFile),
                     context.CancellationToken);
                 if (!buildRes.IsSuccess) return buildRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -184,36 +187,48 @@ public sealed partial class BuildCliCommand : CliCommand
 
 public sealed class PkgCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "include-layout" };
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "include-layout", "copy", "overwrite" };
+    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "title", "description", "platform" };
 
     public PkgCliCommand()
         : base(new CommandDescriptor(
             Verb: "pkg",
-            Usage: "pkg <export <wsId> <desktop|android> [outPath] [--include-layout] | import <file.mbypkg> [destDir]>",
-            Description: "Exports (content-only default, non-interactive) or imports .mbypkg v0 archives.",
+            Usage: "pkg <export <wsId> <desktop|android> [outPath] [--include-layout] | export-course <wsId...> [--title t] [--description d] [--platform desktop|android] [-o outPath] [--include-layout] | inspect <file.mbypkg> | import <file.mbypkg> [destDir] [--copy|--overwrite]>",
+            Description: "Exports single-session or multi-session Course Pack .mbypkg v0 archives (SHA-256 verified), inspects packages without touching the database, or imports with conflict handling.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
-            Prerequisites: "Runs mandatory lint before export; default export writes <wsId>.mbypkg into the workspace's project root (for .meloberry/workspaces) or parent directory unless [outPath] is given. [outPath] resolves as a directory if it exists or ends with '/' or '\\', otherwise as a .mbypkg file path. Import defaults to CWD unless [destDir] is given.",
+            AllowedValueOptions: AllowedValues,
+            Prerequisites: "Runs mandatory lint before export; default export writes <id>.mbypkg into the workspace's project root (for .meloberry/workspaces) or parent directory unless an output path is given. Import defaults to safe rejection on conflict unless --copy or --overwrite is passed.",
             OptionsHelp:
             [
-                "--include-layout   Bundle non-default global layout profiles & entity layoutOverrides inside the .mbypkg."
+                "--include-layout     Bundle non-default global layout profiles & entity layoutOverrides inside the .mbypkg.",
+                "--copy               On import conflict, allocate fresh session ID(s) and rewrite internal cross-session links.",
+                "--overwrite          On import conflict, atomically replace existing session(s) in place with rollback safety.",
+                "-o, --out <path>     Output .mbypkg file path or directory (for export-course).",
+                "--title <text>       Course pack display title (for export-course).",
+                "--description <text> Course pack description (for export-course).",
+                "--platform <p>       Target platform for export-course: 'desktop' (default) or 'android'."
             ],
             Examples:
             [
                 "mby pkg export Session_2026... android ./chapter2.mbypkg --json",
-                "mby pkg import ./chapter2.mbypkg ./.meloberry/workspaces --json"
+                "mby pkg export-course Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json",
+                "mby pkg inspect ./chapter2.mbypkg --json",
+                "mby pkg import ./chapter2.mbypkg ./.meloberry/workspaces --copy --json"
             ]))
     {
     }
 
     public sealed class Handler(
         ExportPackageHandler exportHandler,
+        ExportCoursePackHandler exportCourseHandler,
+        InspectPackageHandler inspectHandler,
         ImportPackageHandler importHandler) : ICommandHandler
     {
         public Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 1)
-                return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg export <wsId> <desktop|android> [outPath] [--include-layout] | pkg import <file> [destDir]", context.GlobalOptions.Json));
+                return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg <export|export-course|inspect|import> ...", context.GlobalOptions.Json));
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             if (sub == "export")
@@ -223,7 +238,7 @@ public sealed class PkgCliCommand : CliCommand
 
                 var wsId = context.PositionalArgs[1];
                 var platform = context.PositionalArgs[2];
-                var outPath = context.PositionalArgs.Count == 4 ? context.PositionalArgs[3] : null;
+                var outPath = context.PositionalArgs.Count == 4 ? context.PositionalArgs[3] : context.GetOptionValue("out");
                 bool includeLayout = context.HasFlag("include-layout");
 
                 return CliCommandHelpers.FinishAsync(
@@ -232,20 +247,63 @@ public sealed class PkgCliCommand : CliCommand
                     v => $"Exported {v.TargetPlatform} package to '{v.PackagePath}'");
             }
 
+            if (sub == "export-course")
+            {
+                if (context.PositionalArgs.Count < 2)
+                    return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg export-course <wsId1> [wsId2...] [--title \"Course\"] [--description \"...\"] [--platform desktop|android] [-o outPath] [--include-layout]", context.GlobalOptions.Json));
+
+                var sessionIds = context.PositionalArgs.Skip(1).ToList();
+                var title = context.GetOptionValue("title");
+                var description = context.GetOptionValue("description");
+                var platform = context.GetOptionValue("platform") ?? "desktop";
+                var outPath = context.GetOptionValue("out");
+                bool includeLayout = context.HasFlag("include-layout");
+
+                return CliCommandHelpers.FinishAsync(
+                    context,
+                    exportCourseHandler.HandleAsync(new ExportCoursePackCommand(sessionIds, title, description, outPath, platform, includeLayout), context.CancellationToken),
+                    v => $"Exported course pack '{v.Title}' ({v.SessionIds.Count} session(s)) to '{v.PackagePath}'");
+            }
+
+            if (sub == "inspect")
+            {
+                if (context.PositionalArgs.Count != 2)
+                    return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg inspect <mbypkgPath>", context.GlobalOptions.Json));
+
+                var pkgPath = context.PositionalArgs[1];
+                return CliCommandHelpers.FinishAsync(
+                    context,
+                    inspectHandler.HandleAsync(new InspectPackageQuery(pkgPath, IncludeCoverThumbnail: false, CheckConflicts: true), context.CancellationToken),
+                    v => $"{v.Preview.Title} [{v.Kind}] | sessions={v.Preview.SessionCount}, articles={v.Preview.ArticleCount}, questions={v.Preview.QuestionCount}, assets={v.Preview.AssetCount} | integrity={v.IntegrityStatus}");
+            }
+
             if (sub == "import")
             {
                 if (context.PositionalArgs.Count is < 2 or > 3)
-                    return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg import <mbypkgPath> [destDir]", context.GlobalOptions.Json));
+                    return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg import <mbypkgPath> [destDir] [--copy | --overwrite]", context.GlobalOptions.Json));
+
+                bool useCopy = context.HasFlag("copy");
+                bool useOverwrite = context.HasFlag("overwrite");
+                if (useCopy && useOverwrite)
+                    return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--copy' and '--overwrite' are mutually exclusive.", context.GlobalOptions.Json));
+
+                var policy = useCopy
+                    ? PackageConflictPolicy.Copy
+                    : useOverwrite
+                        ? PackageConflictPolicy.Overwrite
+                        : PackageConflictPolicy.Fail;
 
                 var pkgPath = context.PositionalArgs[1];
                 var destDir = context.PositionalArgs.Count == 3 ? context.PositionalArgs[2] : null;
                 return CliCommandHelpers.FinishAsync(
                     context,
-                    importHandler.HandleAsync(new ImportPackageCommand(pkgPath, destDir), context.CancellationToken),
-                    v => $"Imported {v.Kind} {v.ImportedId} into '{v.StorageDirectory}'");
+                    importHandler.HandleAsync(new ImportPackageCommand(pkgPath, destDir, policy), context.CancellationToken),
+                    v => v.Kind == "course" && v.Sessions is { Count: > 1 }
+                        ? $"Imported course pack {v.PackageId} ({v.Sessions.Count} sessions) into '{Path.GetDirectoryName(v.StorageDirectory)}'"
+                        : $"Imported {v.Kind} {v.ImportedId} into '{v.StorageDirectory}'");
             }
 
-            return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown pkg subcommand '{sub}'. Use 'export' or 'import'.", context.GlobalOptions.Json));
+            return Task.FromResult(CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown pkg subcommand '{sub}'. Use 'export', 'export-course', 'inspect', or 'import'.", context.GlobalOptions.Json));
         }
     }
 }

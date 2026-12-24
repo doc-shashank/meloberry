@@ -33,21 +33,15 @@ public sealed partial class SlidingWebAppGenerator(
     [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
     private static partial Regex WhitespaceCollapseRegex();
 
+    [GeneratedRegex(@"url\(\s*[""']?(?:fonts/)?(?<file>KaTeX_[^""')\s]+\.woff2)[""']?\s*\)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex KatexFontUrlRegex();
+
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
-    [ThreadStatic]
-    private static Func<string?, string?>? _activeAssetUrlRewriter;
-
-    internal static T WithAssetUrlRewriter<T>(Func<string?, string?>? rewriter, Func<T> action)
+    internal static string RenderSafeMarkdownHtml(string markdown, WebRenderContext? renderContext = null)
     {
-        var prev = _activeAssetUrlRewriter;
-        _activeAssetUrlRewriter = rewriter;
-        try { return action(); }
-        finally { _activeAssetUrlRewriter = prev; }
-    }
-
-    internal static string RenderSafeMarkdownHtml(string markdown) =>
-        MarkdownUrlAttributeRegex().Replace(Markdown.ToHtml(markdown, MarkdownPipeline), static match =>
+        var rewriter = renderContext?.AssetUrlRewriter;
+        return MarkdownUrlAttributeRegex().Replace(Markdown.ToHtml(markdown, MarkdownPipeline), match =>
         {
             var rawAttr = match.Groups["attr"].Value;
             var q = match.Groups["quote"].Value;
@@ -61,7 +55,7 @@ public sealed partial class SlidingWebAppGenerator(
             }
 
             if (rawAttr.TrimStart().StartsWith("src", StringComparison.OrdinalIgnoreCase) &&
-                _activeAssetUrlRewriter is { } rewriter &&
+                rewriter is not null &&
                 !decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
@@ -93,12 +87,13 @@ public sealed partial class SlidingWebAppGenerator(
 
             return match.Value;
         });
+    }
 
-    internal static string? EncodeAssetPath(string? path)
+    internal static string? EncodeAssetPath(string? path, WebRenderContext? renderContext = null)
     {
         if (string.IsNullOrWhiteSpace(path) || path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             return path;
-        if (_activeAssetUrlRewriter is { } rewriter)
+        if (renderContext?.AssetUrlRewriter is { } rewriter)
         {
             var rewritten = rewriter(path);
             if (!string.IsNullOrWhiteSpace(rewritten))
@@ -109,9 +104,14 @@ public sealed partial class SlidingWebAppGenerator(
 
     public async Task<Result<string>> GenerateForSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputDirectory, bool includeAllThemes = false, string? themeOverride = null, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null)
+        string? outputDirectory, bool includeAllThemes = true, string? themeOverride = null, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null,
+        bool singleFile = false)
     {
+        WebRenderContext? renderContext = singleFile
+            ? new WebRenderContext(AssetUrlRewriter: BuildInlineDataUriRewriter(storageDirectory))
+            : null;
+
         var slides = new List<SlideRenderModel>();
         var linkCards = new Dictionary<string, LinkCardRenderModel>(StringComparer.OrdinalIgnoreCase);
         var referencedSessionIds = new HashSet<string>(StringComparer.Ordinal);
@@ -120,14 +120,14 @@ public sealed partial class SlidingWebAppGenerator(
         {
             if (comp.Kind == ComponentKind.Article)
             {
-                slides.Add(BuildArticleSlide(comp, layouts));
+                slides.Add(BuildArticleSlide(comp, layouts, renderContext));
                 foreach (var lc in comp.LinkCards)
                 {
                     linkCards[lc.Id] = new LinkCardRenderModel(
                         lc.Id,
                         lc.Title,
-                        !string.IsNullOrWhiteSpace(lc.Text) ? RenderSafeMarkdownHtml(lc.Text) : null,
-                        EncodeAssetPath(lc.ImagePath));
+                        !string.IsNullOrWhiteSpace(lc.Text) ? RenderSafeMarkdownHtml(lc.Text, renderContext) : null,
+                        EncodeAssetPath(lc.ImagePath, renderContext));
                 }
                 foreach (var mdStr in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
                 {
@@ -143,7 +143,7 @@ public sealed partial class SlidingWebAppGenerator(
                 var baseProfile = comp.Quiz.Type == QuizType.Flashcard ? "flashcard" : "mcq";
                 var mergedQuizLayout = MergeProfile(layouts, baseProfile, comp.LayoutOverrides, null);
                 var questionSlides = comp.Quiz.Questions
-                    .Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, comp.LayoutOverrides), slideOrigins))
+                    .Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, comp.LayoutOverrides, renderContext), slideOrigins))
                     .ToList();
                 slides.Add(new SlideRenderModel(comp.Id, "quiz", mergedQuizLayout, null, null, null, questionSlides, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index));
             }
@@ -159,7 +159,7 @@ public sealed partial class SlidingWebAppGenerator(
                 {
                     var extSlides = extSession.Components
                         .Where(c => c.Kind == ComponentKind.Article)
-                        .Select(c => BuildArticleSlide(c, layouts))
+                        .Select(c => BuildArticleSlide(c, layouts, renderContext))
                         .ToList();
                     var extTitle = string.IsNullOrWhiteSpace(extSession.Name) ? extSession.Id : extSession.Name;
                     externalPreviews[extId] = BuildSessionPreviewSidecar(extSession.Id, extTitle, extSession.Description, extSlides);
@@ -173,10 +173,65 @@ public sealed partial class SlidingWebAppGenerator(
             WorkspaceAssetCollector.CollectSessionAssets(session), outputDirectory,
             linkCards.Count > 0 ? linkCards : null,
             externalPreviews.Count > 0 ? externalPreviews : null,
-            emitPreviewSidecar: slides.Any(s => s.Kind == "article"),
-            includeAllThemes,
+            emitPreviewSidecar: !singleFile && slides.Any(s => s.Kind == "article"),
+            includeAllThemes: true,
             themeOverride,
+            singleFile,
             cancellationToken);
+    }
+
+    private static Func<string?, string?> BuildInlineDataUriRewriter(string storageDirectory)
+    {
+        var cache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        return rawPath =>
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return rawPath;
+            if (rawPath.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                rawPath.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                rawPath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                return rawPath;
+            }
+
+            if (!PathConfinement.TryResolveInside(storageDirectory, rawPath, out var fullSrc) || !File.Exists(fullSrc))
+                return rawPath;
+
+            var key = Path.GetFullPath(fullSrc);
+            if (cache.TryGetValue(key, out var cached))
+                return cached;
+
+            var bytes = File.ReadAllBytes(key);
+            var mime = InferImageMimeType(key, bytes);
+            var dataUri = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+            cache[key] = dataUri;
+            return dataUri;
+        };
+    }
+
+    private static string InferImageMimeType(string filePath, ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+            return "image/png";
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return "image/jpeg";
+        if (bytes.Length >= 6 && bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F')
+            return "image/gif";
+        if (bytes.Length >= 12 && bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[8] == (byte)'W' && bytes[9] == (byte)'E')
+            return "image/webp";
+        if (bytes.Length >= 2 && bytes[0] == (byte)'B' && bytes[1] == (byte)'M')
+            return "image/bmp";
+
+        return Path.GetExtension(filePath).ToLowerInvariant() switch
+        {
+            ".svg" => "image/svg+xml",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            ".bmp" => "image/bmp",
+            _ => "application/octet-stream"
+        };
     }
 
     private static SlideRenderModel ApplySlideOrigin(
@@ -194,38 +249,48 @@ public sealed partial class SlidingWebAppGenerator(
         return slide;
     }
 
-    private static readonly WebSpecRenderContext RenderContext = new(
-        RenderSafeMarkdownHtml,
-        RenderInlineSafeMarkdownHtml,
-        RenderOptionalTitleHtml,
-        EncodeAssetPath,
-        BuildQuestionSlide,
-        MergeSparseOverrides,
-        FilterOverridesForTarget);
+    private static readonly WebSpecRenderContext DefaultSpecRenderContext = CreateSpecRenderContext(WebRenderContext.Default);
 
-    private static SlideRenderModel BuildArticleSlide(SessionComponent comp, IReadOnlyDictionary<string, LayoutProfile> layouts) =>
-        new(comp.Id, "article", MergeArticleComponentOverrides(layouts, comp.LayoutOverrides), null, null,
-            comp.ArticleBlocks.Select(BuildArticleBlockRenderModel).ToList(), null, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index);
-
-    internal static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b)
+    private static WebSpecRenderContext CreateSpecRenderContext(WebRenderContext? renderContext)
     {
-        if (WebSpecRendererRegistry.Default.TryGetByBlockKind(b.Kind, out var renderer))
-            return renderer.BuildArticleBlock(b, RenderContext);
+        var effective = renderContext ?? WebRenderContext.Default;
+        if (ReferenceEquals(effective, WebRenderContext.Default) && DefaultSpecRenderContext is not null)
+            return DefaultSpecRenderContext;
 
-        return TextWebSpecRenderer.Instance.BuildArticleBlock(b, RenderContext);
+        return new WebSpecRenderContext(
+            md => RenderSafeMarkdownHtml(md, effective),
+            md => RenderInlineSafeMarkdownHtml(md, effective),
+            title => RenderOptionalTitleHtml(title, effective),
+            path => EncodeAssetPath(path, effective),
+            (q, layouts, overrides) => BuildQuestionSlide(q, layouts, overrides, effective),
+            MergeSparseOverrides,
+            FilterOverridesForTarget);
     }
 
-    private static string? RenderOptionalTitleHtml(string? title)
+    private static SlideRenderModel BuildArticleSlide(SessionComponent comp, IReadOnlyDictionary<string, LayoutProfile> layouts, WebRenderContext? renderContext = null) =>
+        new(comp.Id, "article", MergeArticleComponentOverrides(layouts, comp.LayoutOverrides), null, null,
+            comp.ArticleBlocks.Select(b => BuildArticleBlockRenderModel(b, renderContext)).ToList(), null, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index);
+
+    internal static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b, WebRenderContext? renderContext = null)
+    {
+        var specCtx = CreateSpecRenderContext(renderContext);
+        if (WebSpecRendererRegistry.Default.TryGetByBlockKind(b.Kind, out var renderer))
+            return renderer.BuildArticleBlock(b, specCtx);
+
+        return TextWebSpecRenderer.Instance.BuildArticleBlock(b, specCtx);
+    }
+
+    private static string? RenderOptionalTitleHtml(string? title, WebRenderContext? renderContext = null)
     {
         if (string.IsNullOrWhiteSpace(title)) return null;
-        var rendered = RenderInlineSafeMarkdownHtml(title);
+        var rendered = RenderInlineSafeMarkdownHtml(title, renderContext);
         return string.Equals(rendered, WebUtility.HtmlEncode(title.Trim()), StringComparison.Ordinal) ? null : rendered;
     }
 
-    private static string RenderInlineSafeMarkdownHtml(string markdown)
+    private static string RenderInlineSafeMarkdownHtml(string markdown, WebRenderContext? renderContext = null)
     {
         if (string.IsNullOrWhiteSpace(markdown)) return string.Empty;
-        var html = RenderSafeMarkdownHtml(markdown).Trim();
+        var html = RenderSafeMarkdownHtml(markdown, renderContext).Trim();
         if (html.StartsWith("<p>", StringComparison.OrdinalIgnoreCase) &&
             html.EndsWith("</p>", StringComparison.OrdinalIgnoreCase) &&
             html.IndexOf("<p>", 3, StringComparison.OrdinalIgnoreCase) < 0)
@@ -236,14 +301,18 @@ public sealed partial class SlidingWebAppGenerator(
     }
 
     internal static SlideRenderModel BuildQuestionSlide(
-        Question question, IReadOnlyDictionary<string, LayoutProfile> layouts, IReadOnlyDictionary<string, string>? componentOverrides)
+        Question question,
+        IReadOnlyDictionary<string, LayoutProfile> layouts,
+        IReadOnlyDictionary<string, string>? componentOverrides,
+        WebRenderContext? renderContext = null)
     {
         var specTarget = Question.ToWireString(question.Type);
         var fullLayout = MergeProfileRaw(layouts, specTarget, componentOverrides, question.LayoutOverrides);
         var mergedLayout = PruneLayoutForWire(specTarget, layouts, fullLayout);
+        var specCtx = CreateSpecRenderContext(renderContext);
 
         if (WebSpecRendererRegistry.Default.TryGetByQuestionType(question.Type, out var renderer))
-            return renderer.BuildQuestionSlide(question, layouts, componentOverrides, mergedLayout, fullLayout, RenderContext);
+            return renderer.BuildQuestionSlide(question, layouts, componentOverrides, mergedLayout, fullLayout, specCtx);
 
         return new SlideRenderModel(question.Id, specTarget, mergedLayout, null, null, null, null);
     }
@@ -396,8 +465,44 @@ public sealed partial class SlidingWebAppGenerator(
         bool emitPreviewSidecar,
         bool includeAllThemes,
         string? themeOverride,
+        bool singleFile,
         CancellationToken cancellationToken)
     {
+        var normalizedOverride = themeOverride?.Trim().ToLowerInvariant() is "berry" or "light" or "dark" or "paper"
+            ? themeOverride.Trim().ToLowerInvariant()
+            : null;
+        var globalTheme = normalizedOverride ?? LayoutBoundsCatalog.GetDeckGlobalValue(layouts, "themeMode");
+        var slideMs = LayoutBoundsCatalog.GetDeckGlobalValue(layouts, "slideTransitionMs");
+        var profiles = BuildProfilesMap(layouts);
+        var toolMeta = metadataProvider.GetMetadata();
+        var generatorInfo = new WebGeneratorInfoModel(toolMeta.ProductName, toolMeta.ExecutableName, toolMeta.Version, toolMeta.Runtime, DateTimeOffset.UtcNow.ToString("O"), toolMeta.AppName, toolMeta.RepositoryUrl);
+        var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews), JsonOptions);
+
+        var features = WebAppFeatureSet.Analyze(slides, linkCards, externalPreviews);
+        var neededModules = WebComponentCatalog.ResolveNeeded(features);
+
+        if (singleFile)
+        {
+            var htmlOutPath = ResolveSingleFileHtmlPath(id, storageDirectory, outputDirectory, workingDirectoryProvider);
+            transactionManager?.NotifyOutputFileMutating(htmlOutPath);
+            var parentDir = Path.GetDirectoryName(htmlOutPath);
+            if (!string.IsNullOrWhiteSpace(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            var singleHtml = BuildSingleFileHtml(
+                title,
+                description,
+                globalTheme,
+                toolMeta,
+                features,
+                neededModules,
+                BuildCss(globalTheme, includeAllThemes: true),
+                BuildJs(payloadJson, features, includeAllThemes: true));
+
+            await File.WriteAllTextAsync(htmlOutPath, singleHtml, cancellationToken);
+            return htmlOutPath;
+        }
+
         var outDir = !string.IsNullOrWhiteSpace(outputDirectory)
             ? (workingDirectoryProvider?.NormalizeDirectoryPath(outputDirectory) ?? Path.GetFullPath(outputDirectory))
             : Path.Combine(WorkspaceOutputPaths.ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}_web");
@@ -441,22 +546,9 @@ public sealed partial class SlidingWebAppGenerator(
                 Directory.Delete(dstAssets);
         }
 
-        var normalizedOverride = themeOverride?.Trim().ToLowerInvariant() is "berry" or "light" or "dark" or "paper"
-            ? themeOverride.Trim().ToLowerInvariant()
-            : null;
-        var globalTheme = normalizedOverride ?? LayoutBoundsCatalog.GetDeckGlobalValue(layouts, "themeMode");
-        var slideMs = LayoutBoundsCatalog.GetDeckGlobalValue(layouts, "slideTransitionMs");
-        var profiles = BuildProfilesMap(layouts);
-        var toolMeta = metadataProvider.GetMetadata();
-        var generatorInfo = new WebGeneratorInfoModel(toolMeta.ProductName, toolMeta.ExecutableName, toolMeta.Version, toolMeta.Runtime, DateTimeOffset.UtcNow.ToString("O"), toolMeta.AppName, toolMeta.RepositoryUrl);
-        var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews), JsonOptions);
-
-        var features = WebAppFeatureSet.Analyze(slides, linkCards, externalPreviews);
-        var neededModules = WebComponentCatalog.ResolveNeeded(features);
-
         var katexDir = Path.Combine(outDir, "katex");
         if (features.HasMath)
-            await CopyEmbeddedKatexAssetsAsync(outDir, features.KatexFontFamilies, cancellationToken);
+            await CopyEmbeddedKatexAssetsAsync(outDir, cancellationToken);
         else if (Directory.Exists(katexDir))
             Directory.Delete(katexDir, recursive: true);
 
@@ -481,8 +573,8 @@ public sealed partial class SlidingWebAppGenerator(
 
         var indexPath = Path.Combine(outDir, "index.html");
         await File.WriteAllTextAsync(indexPath, BuildHtml(title, description, globalTheme, toolMeta, features, neededModules), cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "styles.css"), BuildCss(globalTheme, includeAllThemes).Trim() + "\n", cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "app.js"), BuildJs(payloadJson, features, includeAllThemes).Trim() + "\n", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(outDir, "styles.css"), BuildCss(globalTheme, includeAllThemes: true).Trim() + "\n", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(outDir, "app.js"), BuildJs(payloadJson, features, includeAllThemes: true).Trim() + "\n", cancellationToken);
 
         var previewJsonPath = Path.Combine(outDir, "preview-index.json");
         var previewJsPath = Path.Combine(outDir, "preview-index.js");
@@ -498,6 +590,97 @@ public sealed partial class SlidingWebAppGenerator(
             if (File.Exists(previewJsPath)) File.Delete(previewJsPath);
         }
         return indexPath;
+    }
+
+    private static string ResolveSingleFileHtmlPath(
+        string id,
+        string storageDirectory,
+        string? outputPath,
+        IWorkingDirectoryProvider? workingDirectoryProvider)
+    {
+        if (string.IsNullOrWhiteSpace(outputPath))
+            return Path.Combine(WorkspaceOutputPaths.ResolveDefaultOutputBaseDirectory(storageDirectory, workingDirectoryProvider), $"{id}.html");
+
+        var trimmed = outputPath.Trim();
+        bool endsWithDirSep = trimmed.EndsWith(Path.DirectorySeparatorChar) || trimmed.EndsWith(Path.AltDirectorySeparatorChar);
+        var full = workingDirectoryProvider?.NormalizeDirectoryPath(trimmed) ?? Path.GetFullPath(trimmed);
+        if (endsWithDirSep || Directory.Exists(full))
+            return Path.Combine(full, $"{id}.html");
+
+        return full.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || full.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)
+            ? full
+            : $"{full}.html";
+    }
+
+    private static string EscapeInlineScript(string script) =>
+        script.Replace("</script>", "<\\/script>", StringComparison.OrdinalIgnoreCase);
+
+    private static string LoadEmbeddedKatexText(string fileName)
+    {
+        var asm = typeof(SlidingWebAppGenerator).Assembly;
+        using var stream = asm.GetManifestResourceStream($"Meloberry.Infrastructure.Web.Assets.katex.{fileName}")
+            ?? throw new InvalidOperationException($"Missing embedded KaTeX asset '{fileName}'.");
+        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    private static string BuildInlinedKatexCss()
+    {
+        var css = LoadEmbeddedKatexText("katex.min.css");
+        var asm = typeof(SlidingWebAppGenerator).Assembly;
+        var fontCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        return KatexFontUrlRegex().Replace(css, match =>
+        {
+            var fileName = match.Groups["file"].Value;
+            if (!fontCache.TryGetValue(fileName, out var dataUri))
+            {
+                var resName = $"Meloberry.Infrastructure.Web.Assets.katex.fonts.{fileName}";
+                using var stream = asm.GetManifestResourceStream(resName);
+                if (stream is null)
+                    return match.Value;
+                using var ms = new MemoryStream();
+                stream.CopyTo(ms);
+                dataUri = $"url(data:font/woff2;base64,{Convert.ToBase64String(ms.ToArray())})";
+                fontCache[fileName] = dataUri;
+            }
+            return dataUri;
+        });
+    }
+
+    private static string BuildSingleFileHtml(
+        string title,
+        string? description,
+        string themeMode,
+        HostMetadata toolMeta,
+        WebAppFeatureSet features,
+        IReadOnlyList<WebComponentModule> neededModules,
+        string baseCss,
+        string appJs)
+    {
+        var headCss = new System.Text.StringBuilder();
+        headCss.Append("  <style>\n");
+        if (features.HasMath)
+            headCss.Append(BuildInlinedKatexCss()).Append('\n');
+        headCss.Append(baseCss.Trim()).Append('\n');
+        foreach (var mod in neededModules)
+        {
+            if (!string.IsNullOrWhiteSpace(mod.Css))
+                headCss.Append(mod.Css.Trim()).Append('\n');
+        }
+        headCss.Append("  </style>");
+
+        var bodyScripts = new System.Text.StringBuilder();
+        if (features.HasMath)
+            bodyScripts.Append("  <script>\n").Append(EscapeInlineScript(LoadEmbeddedKatexText("katex.min.js"))).Append("\n  </script>\n");
+        foreach (var mod in neededModules)
+        {
+            if (!string.IsNullOrWhiteSpace(mod.Js))
+                bodyScripts.Append("  <script>\n").Append(EscapeInlineScript(mod.Js.Trim())).Append("\n  </script>\n");
+        }
+        bodyScripts.Append("  <script>\n").Append(EscapeInlineScript(appJs.Trim())).Append("\n  </script>");
+
+        return BuildHtmlDocument(title, description, themeMode, toolMeta, features, headCss.ToString(), bodyScripts.ToString());
     }
 
     private static SessionPreviewSidecarModel BuildSessionPreviewSidecar(string sessionId, string title, string? description, List<SlideRenderModel> slides)
@@ -560,26 +743,7 @@ public sealed partial class SlidingWebAppGenerator(
         return clean[..Math.Max(0, maxLen - 1)].TrimEnd() + "…";
     }
 
-    private static bool ShouldCopyKatexFont(string fontFileName, IReadOnlySet<string>? neededFontFamilies)
-    {
-        if (fontFileName.StartsWith("KaTeX_Main-", StringComparison.OrdinalIgnoreCase) ||
-            fontFileName.StartsWith("KaTeX_Math-", StringComparison.OrdinalIgnoreCase) ||
-            fontFileName.StartsWith("KaTeX_Size", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-        if (neededFontFamilies is null || neededFontFamilies.Count == 0)
-            return false;
-
-        foreach (var fam in neededFontFamilies)
-        {
-            if (fontFileName.StartsWith($"KaTeX_{fam}-", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
-    }
-
-    private static async Task CopyEmbeddedKatexAssetsAsync(string outDir, IReadOnlySet<string>? neededFontFamilies, CancellationToken ct)
+    private static async Task CopyEmbeddedKatexAssetsAsync(string outDir, CancellationToken ct)
     {
         const string rootPrefix = "Meloberry.Infrastructure.Web.Assets.katex.";
         const string fontPrefix = rootPrefix + "fonts.";
@@ -598,8 +762,6 @@ public sealed partial class SlidingWebAppGenerator(
             if (resName.StartsWith(fontPrefix, StringComparison.Ordinal))
             {
                 var fontFile = resName[fontPrefix.Length..];
-                if (!ShouldCopyKatexFont(fontFile, neededFontFamilies))
-                    continue;
                 copiedFontFiles.Add(fontFile);
                 destPath = Path.Combine(fontsDir, fontFile);
             }
@@ -641,6 +803,28 @@ public sealed partial class SlidingWebAppGenerator(
                 headLinks.Append($"  <link rel=\"stylesheet\" href=\"components/{mod.OutputSubDir}/{mod.Name}.css\" />\n");
         }
 
+        var bodyScripts = new System.Text.StringBuilder();
+        if (features.HasMath)
+            bodyScripts.Append("  <script src=\"katex/katex.min.js\"></script>\n");
+        foreach (var mod in neededModules)
+        {
+            if (!string.IsNullOrWhiteSpace(mod.Js))
+                bodyScripts.Append($"  <script src=\"components/{mod.OutputSubDir}/{mod.Name}.js\"></script>\n");
+        }
+        bodyScripts.Append("  <script src=\"app.js\"></script>");
+
+        return BuildHtmlDocument(title, description, themeMode, toolMeta, features, headLinks.ToString().TrimEnd(), bodyScripts.ToString());
+    }
+
+    private static string BuildHtmlDocument(
+        string title,
+        string? description,
+        string themeMode,
+        HostMetadata toolMeta,
+        WebAppFeatureSet features,
+        string headResourcesHtml,
+        string bodyScriptsHtml)
+    {
         var zoomModalHtml = features.HasImages
             ? """
   <div id="imageZoomModal" class="mby-zoom-modal hidden" role="dialog" aria-modal="true" aria-label="Zoomable image viewer">
@@ -663,16 +847,6 @@ public sealed partial class SlidingWebAppGenerator(
             ? "  <div id=\"linkPreviewPopover\" class=\"mby-link-popover hidden\" role=\"dialog\" aria-live=\"polite\"></div>\n"
             : string.Empty;
 
-        var bodyScripts = new System.Text.StringBuilder();
-        if (features.HasMath)
-            bodyScripts.Append("  <script src=\"katex/katex.min.js\"></script>\n");
-        foreach (var mod in neededModules)
-        {
-            if (!string.IsNullOrWhiteSpace(mod.Js))
-                bodyScripts.Append($"  <script src=\"components/{mod.OutputSubDir}/{mod.Name}.js\"></script>\n");
-        }
-        bodyScripts.Append("  <script src=\"app.js\"></script>");
-
         return $$"""
 <!DOCTYPE html>
 <html lang="en" data-theme="{{WebUtility.HtmlEncode(themeMode)}}">
@@ -682,7 +856,7 @@ public sealed partial class SlidingWebAppGenerator(
   <meta name="generator" content="{{WebUtility.HtmlEncode($"{toolMeta.ProductName} ({toolMeta.ExecutableName}) {toolMeta.Version}")}}" />
   <title>{{WebUtility.HtmlEncode(title)}} — Meloberry</title>
   <link rel="icon" href="data:," />
-{{headLinks.ToString().TrimEnd()}}
+{{headResourcesHtml}}
 </head>
 <body>
   <svg class="hidden" aria-hidden="true">
@@ -719,11 +893,46 @@ public sealed partial class SlidingWebAppGenerator(
       </div>
       <div class="mby-topbar-actions">
         <button id="topbarSearchBtn" class="mby-search-trigger" type="button" title="Search (Ctrl+K or /)">🔍 Search <kbd>Ctrl+K</kbd></button>
+        <button id="printSheetBtn" class="mby-topbar-tool-btn" type="button" title="Print or save PDF study sheet">Print / PDF</button>
+        <div class="mby-reader-wrap">
+          <button id="readerControlsBtn" class="mby-topbar-tool-btn" type="button" aria-expanded="false" aria-controls="readerControlsPopover" title="Reader display controls">Aa Reader</button>
+          <div id="readerControlsPopover" class="mby-reader-popover hidden" role="dialog" aria-label="Reader controls">
+            <div class="mby-reader-section">
+              <span class="mby-reader-label">Theme</span>
+              <div class="mby-theme-swatches">
+                <button class="mby-theme-swatch" type="button" data-reader-theme="berry"><span class="mby-swatch-dot" style="background:#b92b5d"></span>Berry</button>
+                <button class="mby-theme-swatch" type="button" data-reader-theme="light"><span class="mby-swatch-dot" style="background:#f8f9fc"></span>Light</button>
+                <button class="mby-theme-swatch" type="button" data-reader-theme="dark"><span class="mby-swatch-dot" style="background:#181a24"></span>Dark</button>
+                <button class="mby-theme-swatch" type="button" data-reader-theme="paper"><span class="mby-swatch-dot" style="background:#f6efe2"></span>Paper</button>
+              </div>
+            </div>
+            <div class="mby-reader-section">
+              <span class="mby-reader-label">Text Scale</span>
+              <div class="mby-scale-group">
+                <button class="mby-scale-btn" type="button" data-reader-scale="s">S</button>
+                <button class="mby-scale-btn" type="button" data-reader-scale="m">M</button>
+                <button class="mby-scale-btn" type="button" data-reader-scale="l">L</button>
+                <button class="mby-scale-btn" type="button" data-reader-scale="xl">XL</button>
+              </div>
+            </div>
+            <div class="mby-reader-section">
+              <span class="mby-reader-label">Reading Width</span>
+              <div class="mby-width-group">
+                <button class="mby-width-btn" type="button" data-reader-width="comfortable">Comfortable</button>
+                <button class="mby-width-btn" type="button" data-reader-width="wide">Wide</button>
+              </div>
+            </div>
+            <div class="mby-reader-footer">
+              <button id="resetProgressBtn" class="mby-reader-reset-btn" type="button">Reset Progress</button>
+            </div>
+          </div>
+        </div>
         <span id="topbarModeHint" class="mby-mode-hint"></span>
       </div>
     </header>
     <main id="playerViewport" class="mby-viewport hidden">
       <div id="slidesTrack" class="mby-slides-track"></div>
+      <section id="printAnswerKey" class="mby-print-answer-key" aria-label="Printable Answer Key"></section>
       <button id="scrollDownBtn" class="mby-scroll-down-btn hidden" type="button" title="Scroll down" aria-label="Scroll down">
         <svg class="mby-scroll-down-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
       </button>
@@ -739,6 +948,36 @@ public sealed partial class SlidingWebAppGenerator(
       <div id="dotsNav" class="mby-dots"></div>
       <button id="nextBtn" class="mby-nav-btn primary" type="button">Next →</button>
     </footer>
+  </div>
+  <div id="resumeBanner" class="mby-resume-banner hidden" role="status" aria-live="polite">
+    <span id="resumeBannerText">Resumed from slide 1</span>
+    <button id="resumeBannerDismiss" class="mby-resume-dismiss" type="button" aria-label="Dismiss resume banner">✕</button>
+  </div>
+  <div id="printModal" class="mby-modal hidden" role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
+    <div class="mby-modal-card">
+      <h2 id="printModalTitle" class="mby-modal-title">Print / Save as PDF</h2>
+      <p class="mby-modal-text">Choose how to format this study session for paper or PDF export.</p>
+      <div class="mby-print-options">
+        <label class="mby-print-choice">
+          <input type="radio" name="mbyPrintMode" value="worksheet" checked />
+          <span>
+            <span class="mby-print-choice-title">Blank Study Worksheet</span>
+            <span class="mby-print-choice-sub">Hides answers, flashcard backs, locked reveals, and explanations for practice on paper.</span>
+          </span>
+        </label>
+        <label class="mby-print-choice">
+          <input type="radio" name="mbyPrintMode" value="answer-key" />
+          <span>
+            <span class="mby-print-choice-title">Complete Guide with Answer Key</span>
+            <span class="mby-print-choice-sub">Expands all reveals and appends a structured Answer Key &amp; Explanations section.</span>
+          </span>
+        </label>
+      </div>
+      <div class="mby-modal-actions">
+        <button id="printCancelBtn" class="mby-nav-btn" type="button">Cancel</button>
+        <button id="printConfirmBtn" class="mby-nav-btn primary" type="button">Print / Save PDF</button>
+      </div>
+    </div>
   </div>
   <div id="earlyFinishModal" class="mby-modal hidden" role="dialog" aria-modal="true" aria-labelledby="earlyFinishTitle">
     <div class="mby-modal-card">
@@ -769,7 +1008,7 @@ public sealed partial class SlidingWebAppGenerator(
       </div>
     </div>
   </div>
-{{linkPopoverHtml}}{{bodyScripts}}
+{{linkPopoverHtml}}{{bodyScriptsHtml}}
 </body>
 </html>
 """;

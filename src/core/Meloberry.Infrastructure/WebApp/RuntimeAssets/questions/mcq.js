@@ -37,6 +37,7 @@
       retryBtn.classList.add('hidden');
       if (m) m.isCorrect = null;
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
 
@@ -55,6 +56,7 @@
       retryBtn.classList.remove('hidden');
       if (explanationBox) explanationBox.classList.remove('hidden');
       if (onAnswered) onAnswered();
+      ctx.notifyProgressChanged?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
     });
 

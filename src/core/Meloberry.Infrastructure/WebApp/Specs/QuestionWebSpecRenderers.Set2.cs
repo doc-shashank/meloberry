@@ -1,6 +1,7 @@
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Layouts;
+using Meloberry.Infrastructure.WebApp.Components;
 using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
 
 namespace Meloberry.Infrastructure.WebApp.Specs;
@@ -117,7 +118,7 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasDiff = true;
+        features.Add(WebAppFeatures.Diff);
         if (s.Differentiation is not null)
         {
             features.InspectHtml(s.Differentiation.TitleHtml);
@@ -161,7 +162,7 @@ internal sealed class MechanismWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasMechanism = true;
+        features.Add(WebAppFeatures.Mechanism);
         if (s.Mechanism is not null)
         {
             features.InspectHtml(s.Mechanism.TitleHtml);
@@ -205,8 +206,8 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasRelabel = true;
-        features.HasImages = true;
+        features.Add(WebAppFeatures.Relabel);
+        features.Add(WebAppFeatures.Images);
         features.InspectHtml(s.Relabel?.PromptHtml);
         features.InspectHtml(s.Relabel?.ExplanationHtml);
     }
@@ -253,10 +254,10 @@ internal sealed class CaseWebSpecRenderer : IWebSpecRenderer
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
     {
-        features.HasCase = true;
+        features.Add(WebAppFeatures.Case);
         if (s.CaseGroup is not null)
         {
-            if (!string.IsNullOrWhiteSpace(s.CaseGroup.ImagePath)) features.HasImages = true;
+            if (!string.IsNullOrWhiteSpace(s.CaseGroup.ImagePath)) features.Add(WebAppFeatures.Images);
             features.InspectHtml(s.CaseGroup.TitleHtml);
             features.InspectHtml(s.CaseGroup.StemHtml);
             features.InspectHtml(s.CaseGroup.CaptionHtml);

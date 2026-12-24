@@ -14,21 +14,25 @@ public sealed class PackagingSchemaTopicContributor : ISchemaTopicContributor
         new(
             Topic: Topic,
             CompactSignature: """
-                // Export/Import portable .mbypkg archive (v0 schema, packageVersion 0.0; desktop or android target)
-                // Export: mby pkg export <wsId> <desktop|android> [outPath.mbypkg] [--include-layout]
-                // Import: mby pkg import <file.mbypkg> [destDir]
+                // Export/Inspect/Import portable .mbypkg v0 archives (packageVersion 0.0; SHA-256 verified; single-session or multi-session course pack)
+                // Export:        mby pkg export <wsId> <desktop|android> [outPath.mbypkg] [--include-layout]
+                // Export Course: mby pkg export-course <wsId1> [wsId2...] [--title "..."] [--description "..."] [--platform desktop|android] [-o outPath] [--include-layout]
+                // Inspect:       mby pkg inspect <file.mbypkg>
+                // Import:        mby pkg import <file.mbypkg> [destDir] [--copy | --overwrite]
                 """,
-            Command: "mby pkg export <wsId> <desktop|android> [outPath] [--include-layout] | mby pkg import <file.mbypkg> [destDir]",
-            Summary: "Mandatory lint runs before export; default export writes <wsId>.mbypkg into the workspace's project root or parent directory.",
+            Command: "mby pkg <export|export-course|inspect|import> ...",
+            Summary: "Exports SHA-256 verified single-session or multi-session Course Pack .mbypkg archives, inspects package metadata without touching the database, and imports with safe conflict handling.",
             DisallowUnmappedProperties: false,
             Fields:
             [
                 new("targetPlatform", "string", true, "Target package consumer.", ["desktop", "android"]),
                 new("--include-layout", "boolean", false, "Bundle non-default global/entity layout overrides."),
+                new("--copy", "boolean", false, "On import conflict, allocate fresh session ID(s) and rewrite internal cross-session links."),
+                new("--overwrite", "boolean", false, "On import conflict, atomically replace existing session(s) in place."),
                 new("outputPath", "string", false, "Optional .mbypkg output file path or directory."),
                 new("destDir", "string", false, "Optional import destination directory (defaults to CWD).")
             ],
-            Example: new { exportCmd = "mby pkg export Session_123 android ./chapter2.mbypkg --json" },
+            Example: new { exportCmd = "mby pkg export Session_123 android ./chapter2.mbypkg --json", inspectCmd = "mby pkg inspect ./chapter2.mbypkg --json" },
             Scope: Scope,
             Category: Category,
             DisplayName: DisplayName);

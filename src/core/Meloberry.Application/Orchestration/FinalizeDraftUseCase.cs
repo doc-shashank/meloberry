@@ -30,7 +30,8 @@ public sealed record FinalizeDraftCommand(
     string? Source = null,
     bool SuppressSignal = false,
     string? ThemeOverride = null,
-    string? SessionId = null);
+    string? SessionId = null,
+    bool SingleFile = false);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -115,11 +116,15 @@ public sealed class FinalizeDraftHandler(
             var fullParent = Path.IsPathRooted(rawParent)
                 ? Path.GetFullPath(rawParent)
                 : Path.GetFullPath(Path.Combine(fullWs, rawParent));
-            resolvedWebOut = Path.Combine(fullParent, $"{slug}_web");
+            resolvedWebOut = command.SingleFile
+                ? Path.Combine(fullParent, $"{slug}.html")
+                : Path.Combine(fullParent, $"{slug}_web");
         }
         else
         {
-            resolvedWebOut = Path.Combine(fullWs, $"{slug}_web");
+            resolvedWebOut = command.SingleFile
+                ? Path.Combine(fullWs, $"{slug}.html")
+                : Path.Combine(fullWs, $"{slug}_web");
         }
 
         string? existingSessionId = resolvedExplicitSessionId;
@@ -264,7 +269,8 @@ public sealed class FinalizeDraftHandler(
                         Source: command.Source,
                         SuppressSignal: command.SuppressSignal,
                         ThemeOverride: command.ThemeOverride,
-                        PublishEventBus: !deferWebBuiltEvent),
+                        PublishEventBus: !deferWebBuiltEvent,
+                        SingleFile: command.SingleFile),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)
@@ -307,6 +313,14 @@ public sealed class FinalizeDraftHandler(
                     ? new ApplyLintSummary(pkgExported.LintReport.IsClean, pkgExported.LintReport.ErrorCount, pkgExported.LintReport.WarningCount)
                     : applied.Lint ?? new ApplyLintSummary(true, 0, 0));
 
+            List<string>? combinedWarnings = null;
+            if (generatedScaffold.Warnings is { Count: > 0 } || webBuilt?.Warnings is { Count: > 0 })
+            {
+                combinedWarnings = [];
+                if (generatedScaffold.Warnings is { Count: > 0 }) combinedWarnings.AddRange(generatedScaffold.Warnings);
+                if (webBuilt?.Warnings is { Count: > 0 }) combinedWarnings.AddRange(webBuilt.Warnings);
+            }
+
             return new FinalizeDraftResponse(
                 WorkspacePath: fullWs,
                 TargetId: applied.TargetId,
@@ -315,7 +329,7 @@ public sealed class FinalizeDraftHandler(
                 Lint: lintSummary,
                 Verify: webBuilt?.Verify,
                 PlaceholderSpecsUsed: generatedScaffold.PlaceholderSpecsUsed,
-                Warnings: generatedScaffold.Warnings,
+                Warnings: combinedWarnings,
                 SignalPath: webBuilt?.SignalPath,
                 PackagePath: pkgExported?.PackagePath,
                 PackageWarnings: pkgExported?.Warnings,

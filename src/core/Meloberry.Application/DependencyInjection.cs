@@ -106,6 +106,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<ISchemaTopicContributor, PackagingSchemaTopicContributor>();
         services.AddScoped<ExportPackageHandler>();
+        services.AddScoped<InspectPackageHandler>();
         services.AddScoped<ImportPackageHandler>();
         return services;
     }
@@ -155,6 +156,7 @@ public static class DependencyInjection
         services.AddScoped<FinalizeDraftHandler>();
         services.AddScoped<ActivateWorkspaceHandler>();
         services.AddScoped<OpenPackageForEditingHandler>();
+        services.AddScoped<ExportCoursePackHandler>();
         services.AddScoped<BuildReviewDeckWorkflow>();
         services.AddScoped<CreateManagedSessionHandler>();
         services.AddScoped<CheckoutAgentWorkbenchHandler>();

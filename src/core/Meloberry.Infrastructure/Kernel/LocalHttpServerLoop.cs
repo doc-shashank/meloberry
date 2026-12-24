@@ -4,9 +4,30 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
-using Meloberry.Infrastructure.Kernel;
 
-namespace Meloberry.Infrastructure.WebApp;
+namespace Meloberry.Infrastructure.Kernel;
+
+internal sealed class LocalHttpServerHandle(
+    Uri baseUrl,
+    HttpListener listener,
+    CancellationTokenSource cts,
+    Task completion) : ILocalWebServerHandle
+{
+    private int _disposed;
+
+    public Uri BaseUrl { get; } = baseUrl;
+    public Task Completion { get; } = completion;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        try { listener.Close(); } catch (ObjectDisposedException) { }
+        try { await Completion.ConfigureAwait(false); } catch (OperationCanceledException) { }
+    }
+}
 
 internal static class LocalHttpServerLoop
 {

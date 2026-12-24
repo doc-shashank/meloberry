@@ -1,3 +1,4 @@
+using Meloberry.Application.Kernel;
 using Meloberry.Application.WebApp;
 
 namespace Meloberry.Infrastructure.WebApp;

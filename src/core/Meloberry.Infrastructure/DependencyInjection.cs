@@ -90,6 +90,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<ILayoutRepository, SqliteLayoutRepository>();
         services.AddSingleton<ILayoutEditorPageBuilder, LayoutEditorPageBuilder>();
+        services.AddSingleton<ILayoutEditorHost, HttpLayoutEditorHost>();
         return services;
     }
 

@@ -6,7 +6,10 @@
     if (!rev) return wrap;
 
     const steps = rev.steps || [];
-    let unlocked = rev.showFirst ? Math.min(1, steps.length) : 0;
+    const savedUnlocked = ctx.revealStateMap?.get(b.id);
+    let unlocked = typeof savedUnlocked === 'number'
+      ? Math.max(0, Math.min(steps.length, savedUnlocked))
+      : (rev.showFirst ? Math.min(1, steps.length) : 0);
 
     const header = mk('div', 'mby-reveal-header');
     const titleEl = mk('div', 'mby-reveal-title');
@@ -24,7 +27,11 @@
     const listEl = mk('div', 'mby-reveal-steps');
     wrap.appendChild(listEl);
 
-    function renderSteps() {
+    function renderSteps(shouldPersist) {
+      if (shouldPersist) {
+        ctx.revealStateMap?.set(b.id, unlocked);
+        ctx.notifyProgressChanged?.();
+      }
       listEl.innerHTML = '';
       steps.forEach((st, idx) => {
         const isUnlocked = idx < unlocked;
@@ -43,20 +50,26 @@
           sBody.innerHTML = st.bodyHtml || '';
           ctx.renderMathIn(sBody);
           row.appendChild(sBody);
-        } else if (isNext) {
-          const unlockBtn = mk('button', 'mby-reveal-unlock-btn', `Reveal Step ${idx + 1}`);
-          unlockBtn.type = 'button';
-          unlockBtn.addEventListener('click', () => { unlocked = Math.min(steps.length, unlocked + 1); renderSteps(); });
-          row.appendChild(unlockBtn);
+        } else {
+          if (isNext) {
+            const unlockBtn = mk('button', 'mby-reveal-unlock-btn', `Reveal Step ${idx + 1}`);
+            unlockBtn.type = 'button';
+            unlockBtn.addEventListener('click', () => { unlocked = Math.min(steps.length, unlocked + 1); renderSteps(true); });
+            row.appendChild(unlockBtn);
+          }
+          const printBody = mk('div', 'mby-reveal-step-body mby-print-reveal-body');
+          printBody.innerHTML = st.bodyHtml || '';
+          ctx.renderMathIn(printBody);
+          row.appendChild(printBody);
         }
         listEl.appendChild(row);
       });
       requestAnimationFrame(ctx.updateScrollDownHint);
     }
 
-    revAllBtn.addEventListener('click', () => { unlocked = steps.length; renderSteps(); });
-    resetBtn.addEventListener('click', () => { unlocked = rev.showFirst ? Math.min(1, steps.length) : 0; renderSteps(); });
-    renderSteps();
+    revAllBtn.addEventListener('click', () => { unlocked = steps.length; renderSteps(true); });
+    resetBtn.addEventListener('click', () => { unlocked = rev.showFirst ? Math.min(1, steps.length) : 0; renderSteps(true); });
+    renderSteps(false);
     return wrap;
   }
 

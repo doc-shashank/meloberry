@@ -15,15 +15,16 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
             Topic: Topic,
             CompactSignature: """
                 // Compile Study WebApp from Workspace ID or Canonical session.json (or '-' stdin)
-                // mby build <addr|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
+                // mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
                 """,
-            Command: "mby build <addr|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
-            Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (+ search index), optionally emits all themes, syncs draft, or runs --verify CDP / --static-only check.",
+            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (folder bundle or --single-file portable HTML) with 4-theme reader controls, offline progress resume, and printable worksheet/answer-key modes.",
             DisallowUnmappedProperties: false,
             Fields:
             [
                 new("target", "string", true, "Existing Session_* ID (or workspace DB folder), session.json file, or '-'."),
-                new("-o", "string", false, "Output web directory."),
+                new("-o", "string", false, "Output web directory (or .html path when --single-file is set)."),
+                new("--single-file", "boolean", false, "Emit a single portable self-contained .html file with inlined CSS, JS, KaTeX, and base64 images."),
                 new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
                 new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
                 new("--ephemeral", "boolean", false, "For one-shot builds, compile inside a temporary workspace and delete it afterwards."),

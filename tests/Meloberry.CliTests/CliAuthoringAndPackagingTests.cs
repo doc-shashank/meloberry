@@ -264,6 +264,91 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Assert.True(File.Exists(Path.Combine(outWeb, "index.html")));
     }
 
+    [Fact]
+    public async Task CliPkg_Inspect_ExportCourse_AndConflictFlagsCopyAndOverwrite_WorkEndToEnd()
+    {
+        var ws = _fx.SubDir("cli_pkg_p3");
+        using var cwd = _fx.PushCwd(ws);
+
+        var s1Json = Path.Combine(ws, "s1.json");
+        var s2Json = Path.Combine(ws, "s2.json");
+        await File.WriteAllTextAsync(s1Json, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Course Part 1",
+              "components": [{ "id": "a1", "kind": "article", "title": "Intro", "specs": [{ "id": "t1", "topic": "text", "data": { "text": "Part 1 body." } }] }]
+            }
+            """);
+        await File.WriteAllTextAsync(s2Json, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Course Part 2",
+              "components": [{ "id": "quiz_p2", "kind": "quiz", "title": "Quiz", "specs": [{ "id": "mcq_p2", "topic": "mcq", "data": { "text": "2+2?", "options": [{ "text": "4", "isCorrect": true }, { "text": "5", "isCorrect": false }] } }] }]
+            }
+            """);
+
+        var b1 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", s1Json, "-o", Path.Combine(ws, "w1"), "--json"], b1, _fx.AppDataDir));
+        var s1Id = JsonDocument.Parse(b1.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+
+        var b2 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", s2Json, "-o", Path.Combine(ws, "w2"), "--json"], b2, _fx.AppDataDir));
+        var s2Id = JsonDocument.Parse(b2.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+
+        var coursePkg = Path.Combine(ws, "bundle.mbypkg");
+        var expC = new TestConsole();
+        var expExit = await CliApplicationRunner.ExecuteAsync(
+            ["pkg", "export-course", s1Id, s2Id, "--title", "CLI Course", "-o", coursePkg, "--json"],
+            expC, _fx.AppDataDir);
+        Assert.True(expExit == ExitCodes.Success, $"export-course failed: {expC.StandardOutput}\n{expC.StandardError}");
+        Assert.True(File.Exists(coursePkg));
+
+        var inspC = new TestConsole();
+        var inspExit = await CliApplicationRunner.ExecuteAsync(["pkg", "inspect", coursePkg, "--json"], inspC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, inspExit);
+        using (var doc = JsonDocument.Parse(inspC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal("course", data.GetProperty("kind").GetString());
+            Assert.True(data.GetProperty("integrityVerified").GetBoolean());
+            Assert.Equal(2, data.GetProperty("preview").GetProperty("sessionCount").GetInt32());
+        }
+
+        // Default import fails on conflict
+        var failC = new TestConsole();
+        var failExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_fail"), "--json"], failC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Conflict, failExit);
+
+        // --copy succeeds with remapped IDs
+        var copyC = new TestConsole();
+        var copyExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_copy"), "--copy", "--json"], copyC, _fx.AppDataDir);
+        Assert.True(copyExit == ExitCodes.Success, $"--copy failed: {copyC.StandardOutput}\n{copyC.StandardError}");
+        using (var doc = JsonDocument.Parse(copyC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal(2, data.GetProperty("sessions").GetArrayLength());
+            Assert.NotEqual(s1Id, data.GetProperty("importedId").GetString());
+        }
+
+        // --overwrite succeeds in place
+        var owC = new TestConsole();
+        var owExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_ow"), "--overwrite", "--json"], owC, _fx.AppDataDir);
+        Assert.True(owExit == ExitCodes.Success, $"--overwrite failed: {owC.StandardOutput}\n{owC.StandardError}");
+
+        // Single-file portable HTML export via CLI build --single-file --static-only
+        var singleHtmlOut = Path.Combine(ws, "handout.html");
+        var sfC = new TestConsole();
+        var sfExit = await CliApplicationRunner.ExecuteAsync(
+            ["build", s1Json, "-o", singleHtmlOut, "--single-file", "--static-only", "--ephemeral", "--json"],
+            sfC, _fx.AppDataDir);
+        Assert.True(sfExit == ExitCodes.Success, $"build --single-file failed: {sfC.StandardOutput}\n{sfC.StandardError}");
+        Assert.True(File.Exists(singleHtmlOut));
+        var sfHtml = await File.ReadAllTextAsync(singleHtmlOut);
+        Assert.Contains("id=\"readerControlsBtn\"", sfHtml);
+        Assert.Contains("id=\"printSheetBtn\"", sfHtml);
+        Assert.DoesNotContain("src=\"app.js\"", sfHtml);
+    }
+
     private static string? FindPythonExecutable()
     {
         foreach (var candidate in new[] { "python", "python3" })

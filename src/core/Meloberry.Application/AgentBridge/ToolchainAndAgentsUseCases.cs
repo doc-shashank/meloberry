@@ -30,11 +30,12 @@ public sealed class GetToolchainStatusHandler(
 
         if (pdfExtraction is not null)
         {
+            bool exeFound = pdfExtraction.IsAvailable;
             var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
             if (statusRes.IsSuccess)
             {
                 melomgStatus = statusRes.Value;
-                melomgInstalled = pdfExtraction.IsAvailable &&
+                melomgInstalled = exeFound &&
                     !string.Equals(melomgStatus.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
                 melomgRuntimeReady = melomgInstalled && melomgStatus.IsInstalled && melomgStatus.PretrainedModelInstalled;
                 melomgEngine = melomgStatus.ActiveInferenceEngine;
@@ -42,6 +43,8 @@ public sealed class GetToolchainStatusHandler(
             }
             else
             {
+                melomgInstalled = exeFound;
+                melomgEngine = exeFound ? "melomg-error" : "unavailable";
                 melomgDiagnostic = statusRes.Error?.Description;
             }
         }
