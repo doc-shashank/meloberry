@@ -365,6 +365,76 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         Assert.True(firstSync > 0 && firstSync == lastSync, "Expected draft sync --dry-run to appear once (no Section 3/5 duplication).");
     }
 
+    [Fact]
+    public async Task SessionMediaCli_LibraryAssetsHygieneAndOptimize_WorkEndToEnd()
+    {
+        // 1. Create two sessions and upload the same PNG to verify deduplication reporting in 'session library'
+        var c1 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--title", "Lib A", "--json"], c1, _fx.AppDataDir));
+        string s1Id;
+        string s1Dir;
+        using (var doc = JsonDocument.Parse(c1.StandardOutput))
+        {
+            var d = doc.RootElement.GetProperty("data");
+            s1Id = d.GetProperty("sessionId").GetString()!;
+            s1Dir = d.GetProperty("storageDirectory").GetString()!;
+        }
+
+        var c2 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--title", "Lib B", "--json"], c2, _fx.AppDataDir));
+        string s2Id;
+        using (var doc = JsonDocument.Parse(c2.StandardOutput))
+            s2Id = doc.RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
+
+        var imgPath = Path.Combine(_fx.SubDir("cli_media_src"), "diagram.png");
+        await TestAssets.WritePngAsync(imgPath);
+
+        var up1 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "upload", imgPath, "--session", s1Id, "--json"], up1, _fx.AppDataDir));
+        var up2 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "upload", imgPath, "--session", s2Id, "--json"], up2, _fx.AppDataDir));
+
+        var libC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "library", "--kind", "image", "--json"], libC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(libC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal(1, data.GetProperty("uniqueAssetCount").GetInt32());
+            Assert.Equal(2, data.GetProperty("totalReferenceCount").GetInt32());
+            Assert.True(data.GetProperty("savedBytes").GetInt64() > 0);
+        }
+
+        // 2. Scan and prune unused session assets (diagram.png was uploaded but never referenced in draft/session)
+        var scanC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "assets", s1Id, "--unused", "--json"], scanC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(scanC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.True(data.GetProperty("unusedAssetCount").GetInt32() >= 1);
+        }
+
+        var pruneC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "assets", s1Id, "--prune", "--json"], pruneC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(pruneC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.True(data.GetProperty("removedFileCount").GetInt32() >= 1);
+        }
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(s1Dir, "assets")));
+
+        // 3. Optimize a standalone PNG down to max 160px
+        var optTarget = Path.Combine(_fx.SubDir("cli_opt_src"), "big.png");
+        await TestAssets.WritePngAsync(optTarget);
+        var optC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "optimize", optTarget, "--max-dim", "256", "--json"], optC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(optC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.True(data.GetProperty("wasModified").GetBoolean());
+            Assert.Equal(256, data.GetProperty("optimizedWidth").GetInt32());
+        }
+    }
+
     private sealed class FakePdfExtractionPort(string pdfPath) : IPdfFigureExtractionPort
     {
         public bool IsAvailable => true;

@@ -68,6 +68,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
   let maskMode = "off";
   let maskPattern = "";
   let maskStyle = "solid";
+  let tableFormat = "image";
+  let splitPanels = false;
+  let preserveVectors = false;
+  let emitCoords = false;
+  let tightLabelMasks = false;
   let defaultsLoaded = false;
   let userModifiedExportOpts = false;
   let extracted = [];
@@ -103,6 +108,11 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
         if (typeof cfg.dpi === "number" && Number.isFinite(cfg.dpi) && cfg.dpi >= 72 && cfg.dpi <= 600) dpi = cfg.dpi;
         if (typeof cfg.includeCaption === "boolean") includeCaption = cfg.includeCaption;
         if (["solid", "blur", "pixelate", "whiteout"].includes(cfg.maskStyle)) maskStyle = cfg.maskStyle;
+        if (["image", "markdown", "both"].includes(cfg.tableFormat)) tableFormat = cfg.tableFormat;
+        if (typeof cfg.splitPanels === "boolean") splitPanels = cfg.splitPanels;
+        if (typeof cfg.preserveVectors === "boolean") preserveVectors = cfg.preserveVectors;
+        if (typeof cfg.emitCoords === "boolean") emitCoords = cfg.emitCoords;
+        if (typeof cfg.tightLabelMasks === "boolean") tightLabelMasks = cfg.tightLabelMasks;
         if (active) render();
       }
     } catch {
@@ -198,6 +208,16 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     if (styleEl) maskStyle = styleEl.value;
     const patEl = containerEl.querySelector("#ext-mask-pattern");
     if (patEl) maskPattern = patEl.value;
+    const tblEl = containerEl.querySelector("#ext-table-format");
+    if (tblEl) tableFormat = tblEl.value;
+    const spEl = containerEl.querySelector("#ext-split-panels");
+    if (spEl) splitPanels = spEl.checked;
+    const pvEl = containerEl.querySelector("#ext-preserve-vectors");
+    if (pvEl) preserveVectors = pvEl.checked;
+    const ecEl = containerEl.querySelector("#ext-emit-coords");
+    if (ecEl) emitCoords = ecEl.checked;
+    const tlmEl = containerEl.querySelector("#ext-tight-masks");
+    if (tlmEl) tightLabelMasks = tlmEl.checked;
   };
 
   const syncActionButtons = () => {
@@ -299,7 +319,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
 
   const getExportOptionsSummary = () => {
     const maskText = maskMode === "all" ? "Mask All" : maskMode === "pattern" ? "Mask Pattern" : "Mask Off";
-    return `${format.toUpperCase()} · ${dpi} DPI · ${maskText}`;
+    const extras = [
+      splitPanels ? "Panels" : "",
+      preserveVectors ? "SVG" : "",
+      emitCoords ? "Coords" : "",
+      tableFormat !== "image" ? `Tbl:${tableFormat}` : ""
+    ].filter(Boolean);
+    return [format.toUpperCase(), `${dpi} DPI`, maskText, ...extras].join(" · ");
   };
 
   const getScanOptionsSummary = () => `Conf ${confidence}`;
@@ -326,8 +352,13 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     const dims = focusedItem.pixelWidth && focusedItem.pixelHeight ? `${focusedItem.pixelWidth}×${focusedItem.pixelHeight}` : "";
     const metaLine = [
       focusedItem.pageNumber ? `p.${focusedItem.pageNumber}` : "",
+      focusedItem.category ? focusedItem.category : "",
+      focusedItem.panelLabel ? `Panel ${focusedItem.panelLabel}` : "",
       dims,
-      maskCount > 0 ? `${maskCount} mask${maskCount === 1 ? "" : "s"}` : ""
+      maskCount > 0 ? `${maskCount} mask${maskCount === 1 ? "" : "s"}` : "",
+      focusedItem.vectorSvgPath ? "SVG" : "",
+      focusedItem.outputMarkdownPath ? "Table MD" : "",
+      focusedItem.coordsJsonPath ? "Coords" : ""
     ].filter(Boolean).join(" · ");
 
     const overlayHtml = showMaskOverlay && figBoxes.length > 0
@@ -383,6 +414,9 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
         </button>
         <button class="btn btn-xs btn-ghost" type="button" data-copy-rel="${esc(filePath)}">Copy Rel</button>
         <button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(filePath)}">Show</button>
+        ${focusedItem.outputMarkdownPath ? `<button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(focusedItem.outputMarkdownPath)}" title="Open extracted Markdown table">Table .md</button>` : ""}
+        ${focusedItem.coordsJsonPath ? `<button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(focusedItem.coordsJsonPath)}" title="Open label coordinates JSON">Coords</button>` : ""}
+        ${focusedItem.vectorSvgPath ? `<button class="btn btn-xs btn-ghost" type="button" data-open-img="${esc(focusedItem.vectorSvgPath)}" title="Open preserved vector SVG">SVG</button>` : ""}
       </div>
 
       ${captionText ? `
@@ -534,7 +568,7 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
         if (!figId || targetIdx < 0) return;
         btn.disabled = true;
         try {
-          const boxes = await rpc.call("melomg.figure.automask", { figureId: figId });
+          const boxes = await rpc.call("melomg.figure.automask", { figureId: figId, dpi });
           if (targetExtractReqId !== extractReqId || extracted[targetIdx]?.figureId !== figId) return;
           const list = Array.isArray(boxes) ? boxes : [];
           maskBoxesByFigureId[figId] = list;
@@ -787,8 +821,10 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
                   const full = item.fullPath || "";
                   const rel = item.relativePath || item.fileName || full;
                   const size = formatBytes(item.sizeBytes);
+                  const sourceTag = item.source === "vault" ? "[Vault] " : "";
+                  const cacheTag = item.melomgCacheKey ? " [Indexed]" : "";
                   const isSelected = Boolean(pdfPath) && normalizePath(full) === normalizePath(pdfPath);
-                  return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(rel)}${size ? ` (${esc(size)})` : ""}</option>`;
+                  return `<option value="${esc(full)}" ${isSelected ? "selected" : ""}>${esc(sourceTag + rel)}${size ? ` (${esc(size)})` : ""}${esc(cacheTag)}</option>`;
                 }).join("")}
               </select>
               <button class="btn btn-h30 btn-ghost" type="button" id="ext-rescan-pdfs" title="Rescan workspace for PDFs">Rescan</button>
@@ -859,6 +895,19 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
                     <span>Label Pattern</span>
                     <input class="input input-sm" type="text" id="ext-mask-pattern" value="${esc(maskPattern)}" placeholder="e.g. A,B,C" />
                   </label>
+                  <div class="menu-divider"></div>
+                  <label class="field">
+                    <span>Table Output Format</span>
+                    <select id="ext-table-format" class="select select-h30 full-width">
+                      <option value="image" ${tableFormat === "image" ? "selected" : ""}>Image only</option>
+                      <option value="markdown" ${tableFormat === "markdown" ? "selected" : ""}>Markdown only</option>
+                      <option value="both" ${tableFormat === "both" ? "selected" : ""}>Both (Image + Markdown)</option>
+                    </select>
+                  </label>
+                  <label class="check-label"><input type="checkbox" id="ext-split-panels" ${splitPanels ? "checked" : ""} /> Split Multi-Panel Figures (A, B, C...)</label>
+                  <label class="check-label"><input type="checkbox" id="ext-preserve-vectors" ${preserveVectors ? "checked" : ""} /> Preserve Crisp Vector SVG</label>
+                  <label class="check-label"><input type="checkbox" id="ext-emit-coords" ${emitCoords ? "checked" : ""} /> Emit Label Coordinates (.coords.json)</label>
+                  <label class="check-label"><input type="checkbox" id="ext-tight-masks" ${tightLabelMasks ? "checked" : ""} /> Pixel-Tight Label Masks</label>
                 </div>
               </div>
             </div>
@@ -888,10 +937,14 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
                     ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(item.figureNumber || item.figureId)}" />` : `<span class="muted">No preview</span>`}
                   </div>
                   <div class="row-between gap-6" style="width:100%;">
-                    <strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.figureNumber || item.figureId || `Figure ${idx + 1}`)}</strong>
+                    <strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.panelLabel ? `${item.figureNumber || item.figureId} (${item.panelLabel})` : (item.figureNumber || item.figureId || `Figure ${idx + 1}`))}</strong>
                     ${maskCount > 0 ? `<span class="pill pill-accent">${maskCount}m</span>` : ""}
                   </div>
-                  ${item.pageNumber ? `<span class="muted" style="font-size:11px;">Page ${item.pageNumber}</span>` : ""}
+                  <div class="row gap-6 wrap" style="font-size:11px;">
+                    ${item.pageNumber ? `<span class="muted">Page ${item.pageNumber}</span>` : ""}
+                    ${item.category === "table" ? `<span class="pill">table</span>` : ""}
+                    ${item.vectorSvgPath ? `<span class="pill">svg</span>` : ""}
+                  </div>
                 </button>
               `;
             }).join("")}
@@ -1007,6 +1060,30 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
     containerEl.querySelector("#ext-mask-pattern")?.addEventListener("input", (e) => {
       maskPattern = e.target.value;
     });
+    containerEl.querySelector("#ext-table-format")?.addEventListener("change", (e) => {
+      tableFormat = e.target.value;
+      userModifiedExportOpts = true;
+      syncOptionBadges();
+    });
+    containerEl.querySelector("#ext-split-panels")?.addEventListener("change", (e) => {
+      splitPanels = e.target.checked;
+      userModifiedExportOpts = true;
+      syncOptionBadges();
+    });
+    containerEl.querySelector("#ext-preserve-vectors")?.addEventListener("change", (e) => {
+      preserveVectors = e.target.checked;
+      userModifiedExportOpts = true;
+      syncOptionBadges();
+    });
+    containerEl.querySelector("#ext-emit-coords")?.addEventListener("change", (e) => {
+      emitCoords = e.target.checked;
+      userModifiedExportOpts = true;
+      syncOptionBadges();
+    });
+    containerEl.querySelector("#ext-tight-masks")?.addEventListener("change", (e) => {
+      tightLabelMasks = e.target.checked;
+      userModifiedExportOpts = true;
+    });
 
     containerEl.querySelector("#ext-fig-filter")?.addEventListener("input", (e) => {
       figureFilter = e.target.value;
@@ -1111,7 +1188,12 @@ export function createExtractorController(containerEl, { onRefreshToolchain, onO
           obfuscateAllLabels: maskMode === "all",
           obfuscateLabelPatterns: maskMode === "pattern" ? maskPattern : undefined,
           ignoreSavedMasks: maskMode === "off",
-          obfuscateStyle: maskMode !== "off" ? maskStyle : undefined
+          obfuscateStyle: maskMode !== "off" ? maskStyle : undefined,
+          tableFormat,
+          emitCoords,
+          tightLabelMasks,
+          splitPanels,
+          preserveVectors
         });
         if (reqId !== extractReqId) return;
 

@@ -51,6 +51,17 @@ internal static class WorkspaceAssetStaging
         {
             var vaultRes = await uploadVaultStore.IngestFileAsync(resolvedPath, sessionId, role: "asset", cancellationToken);
             if (!vaultRes.IsSuccess) return vaultRes.Error!;
+
+            if (string.Equals(vaultRes.Value.MediaKind, "image", StringComparison.OrdinalIgnoreCase))
+            {
+                var fastCopy = await contentInspector.CopyVerifiedVaultImageAsync(
+                    vaultRes.Value.VaultFilePath,
+                    Path.GetFileName(resolvedPath),
+                    vaultRes.Value.Sha256,
+                    storageDirectory,
+                    cancellationToken);
+                return fastCopy.IsSuccess ? fastCopy.Value.RelativeAssetPath : fastCopy.Error!;
+            }
         }
 
         var copyRes = await contentInspector.CopyAndVerifyImageAsync(resolvedPath, storageDirectory, cancellationToken);

@@ -28,7 +28,13 @@ public sealed record ExtractPdfFiguresCommand(
     bool Offline = false,
     Action<PdfProgressDto>? OnProgress = null,
     bool DetectLabelsMetadataOnly = false,
-    string? SourcePdfPath = null);
+    string? SourcePdfPath = null,
+    string? TableFormat = null,
+    bool EmitCoords = false,
+    bool TightLabelMasks = false,
+    int? MaskPaddingPx = null,
+    bool SplitPanels = false,
+    bool PreserveVectors = false);
 
 public sealed record ExtractedPdfFigureArtifact(
     string FigureId,
@@ -40,7 +46,13 @@ public sealed record ExtractedPdfFigureArtifact(
     string? Caption,
     string? Label,
     string? FigureNumber,
-    IReadOnlyList<NormalizedMaskBoxDto>? Masks);
+    IReadOnlyList<NormalizedMaskBoxDto>? Masks,
+    string? Category = null,
+    string? OutputMarkdownPath = null,
+    string? CoordsJsonPath = null,
+    string? VectorSvgPath = null,
+    string? ParentFigureId = null,
+    string? PanelLabel = null);
 
 public sealed record ExtractPdfFiguresResult(
     string WorkspaceDirectory,
@@ -54,7 +66,8 @@ public sealed class ExtractPdfFiguresHandler(
     IPdfFigureExtractionPort pdfPort,
     IBuildSignalWriter? signalWriter = null,
     ISignalPolicy? signalPolicy = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWorkspaceEventBus? eventBus = null,
+    IUploadVaultStore? uploadVaultStore = null)
 {
     public async Task<Result<ExtractPdfFiguresResult>> HandleAsync(
         ExtractPdfFiguresCommand command,
@@ -106,27 +119,53 @@ public sealed class ExtractPdfFiguresHandler(
             ? command.Selectors
             : ["all"];
 
-        var extractRes = await pdfPort.ExtractFiguresAsync(
-            new PdfExtractRequest(
-                Target: command.PdfPath,
-                Selectors: effectiveSelectors,
-                OutputDirectory: fullOutDir,
-                Format: string.IsNullOrWhiteSpace(command.Format) ? string.Empty : command.Format.Trim().ToLowerInvariant(),
-                Dpi: command.Dpi,
-                PaddingPx: command.PaddingPx,
-                IncludeCaption: command.IncludeCaption,
-                ObfuscateAllLabels: command.ObfuscateAllLabels,
-                ObfuscateLabelPatterns: command.ObfuscateLabelPatterns,
-                IgnoreSavedMasks: command.IgnoreSavedMasks,
-                ObfuscateStyle: command.ObfuscateStyle,
-                ObfuscateColorHex: command.ObfuscateColorHex,
-                IncludeMetadata: command.IncludeMetadata,
-                RetainDatabase: command.RetainDatabase,
-                Offline: command.Offline,
-                ConfidenceThreshold: command.ConfidenceThreshold,
-                DetectLabelsMetadataOnly: command.DetectLabelsMetadataOnly),
-            command.OnProgress,
-            cancellationToken);
+        // Attempt Vault cache reuse when target is a local PDF file and no confidence override is requested
+        string effectiveTarget = command.PdfPath;
+        bool usedVaultCacheKey = false;
+        if (uploadVaultStore is not null &&
+            !command.ConfidenceThreshold.HasValue &&
+            !string.IsNullOrWhiteSpace(command.PdfPath) &&
+            File.Exists(command.PdfPath))
+        {
+            var vaultAsset = await uploadVaultStore.FindAssetByFileHashAsync(command.PdfPath, cancellationToken);
+            if (vaultAsset is not null && !string.IsNullOrWhiteSpace(vaultAsset.MelomgCacheKey))
+            {
+                effectiveTarget = vaultAsset.MelomgCacheKey;
+                usedVaultCacheKey = true;
+            }
+        }
+
+        PdfExtractRequest BuildRequest(string target) => new(
+            Target: target,
+            Selectors: effectiveSelectors,
+            OutputDirectory: fullOutDir,
+            Format: string.IsNullOrWhiteSpace(command.Format) ? string.Empty : command.Format.Trim().ToLowerInvariant(),
+            Dpi: command.Dpi,
+            PaddingPx: command.PaddingPx,
+            IncludeCaption: command.IncludeCaption,
+            ObfuscateAllLabels: command.ObfuscateAllLabels,
+            ObfuscateLabelPatterns: command.ObfuscateLabelPatterns,
+            IgnoreSavedMasks: command.IgnoreSavedMasks,
+            ObfuscateStyle: command.ObfuscateStyle,
+            ObfuscateColorHex: command.ObfuscateColorHex,
+            IncludeMetadata: command.IncludeMetadata,
+            RetainDatabase: command.RetainDatabase,
+            Offline: command.Offline,
+            ConfidenceThreshold: command.ConfidenceThreshold,
+            DetectLabelsMetadataOnly: command.DetectLabelsMetadataOnly,
+            TableFormat: command.TableFormat,
+            EmitCoords: command.EmitCoords,
+            TightLabelMasks: command.TightLabelMasks,
+            MaskPaddingPx: command.MaskPaddingPx,
+            SplitPanels: command.SplitPanels,
+            PreserveVectors: command.PreserveVectors);
+
+        var extractRes = await pdfPort.ExtractFiguresAsync(BuildRequest(effectiveTarget), command.OnProgress, cancellationToken);
+        if (!extractRes.IsSuccess && usedVaultCacheKey && extractRes.Error?.Type == ErrorType.NotFound)
+        {
+            // Cached MELOMG Doc_* was pruned; transparently re-run against the PDF path
+            extractRes = await pdfPort.ExtractFiguresAsync(BuildRequest(command.PdfPath), command.OnProgress, cancellationToken);
+        }
 
         if (!extractRes.IsSuccess)
             return extractRes.Error!;
@@ -139,7 +178,7 @@ public sealed class ExtractPdfFiguresHandler(
             if (!string.IsNullOrWhiteSpace(relImg))
                 changedAssets.Add(relImg);
 
-            var metaPath = Path.ChangeExtension(fig.ImagePath, ".meta.json");
+            var metaPath = !string.IsNullOrWhiteSpace(fig.ImagePath) ? Path.ChangeExtension(fig.ImagePath, ".meta.json") : null;
             string? resolvedSidecar = (!string.IsNullOrWhiteSpace(metaPath) && File.Exists(metaPath)) ? metaPath : null;
             string? relMasks = null;
             if (resolvedSidecar is not null)
@@ -149,17 +188,35 @@ public sealed class ExtractPdfFiguresHandler(
                     changedAssets.Add(relMasks);
             }
 
+            var relMd = hasWorkspace ? ToWorkspaceRelativeIfInside(fullWorkspace, fig.OutputMarkdownPath) : null;
+            if (!string.IsNullOrWhiteSpace(relMd))
+                changedAssets.Add(relMd);
+
+            var relCoords = hasWorkspace ? ToWorkspaceRelativeIfInside(fullWorkspace, fig.CoordsJsonPath) : null;
+            if (!string.IsNullOrWhiteSpace(relCoords))
+                changedAssets.Add(relCoords);
+
+            var relSvg = hasWorkspace ? ToWorkspaceRelativeIfInside(fullWorkspace, fig.VectorSvgPath) : null;
+            if (!string.IsNullOrWhiteSpace(relSvg))
+                changedAssets.Add(relSvg);
+
             artifacts.Add(new ExtractedPdfFigureArtifact(
-                fig.FigureId,
-                fig.PageNumber,
-                relImg ?? PathConfinement.NormalizeRelativeAssetPath(fig.ImagePath),
-                relMasks,
-                fig.PixelWidth,
-                fig.PixelHeight,
-                fig.Caption,
-                fig.Label,
-                fig.FigureNumber,
-                fig.Masks));
+                FigureId: fig.FigureId,
+                PageNumber: fig.PageNumber,
+                ImagePath: relImg ?? (string.IsNullOrWhiteSpace(fig.ImagePath) ? null : PathConfinement.NormalizeRelativeAssetPath(fig.ImagePath)),
+                MasksPath: relMasks,
+                PixelWidth: fig.PixelWidth,
+                PixelHeight: fig.PixelHeight,
+                Caption: fig.Caption,
+                Label: fig.Label,
+                FigureNumber: fig.FigureNumber,
+                Masks: fig.Masks,
+                Category: fig.Category,
+                OutputMarkdownPath: relMd ?? (string.IsNullOrWhiteSpace(fig.OutputMarkdownPath) ? null : PathConfinement.NormalizeRelativeAssetPath(fig.OutputMarkdownPath)),
+                CoordsJsonPath: relCoords ?? (string.IsNullOrWhiteSpace(fig.CoordsJsonPath) ? null : PathConfinement.NormalizeRelativeAssetPath(fig.CoordsJsonPath)),
+                VectorSvgPath: relSvg ?? (string.IsNullOrWhiteSpace(fig.VectorSvgPath) ? null : PathConfinement.NormalizeRelativeAssetPath(fig.VectorSvgPath)),
+                ParentFigureId: fig.ParentFigureId,
+                PanelLabel: fig.PanelLabel));
         }
 
         var distinctChanged = changedAssets.Distinct(StringComparer.OrdinalIgnoreCase).ToList();

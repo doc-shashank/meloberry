@@ -116,6 +116,7 @@ public static class DependencyInjection
         services.AddSingleton<IContentInspector>(sp => sp.GetRequiredService<FileContentInspector>());
         services.AddSingleton<IStoredAssetVerifier>(sp => sp.GetRequiredService<FileContentInspector>());
         services.AddSingleton<IUploadVaultStore, SqliteUploadVaultStore>();
+        services.Replace(ServiceDescriptor.Singleton<IImageProcessor, NativeImageProcessor>());
         services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
         return services;
     }

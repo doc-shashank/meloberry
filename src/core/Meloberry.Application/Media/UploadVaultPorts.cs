@@ -18,7 +18,8 @@ public sealed record SessionUploadLink(
     string Role,
     string MediaKind,
     long ByteLength,
-    DateTimeOffset LinkedAtUtc);
+    DateTimeOffset LinkedAtUtc,
+    string? MelomgCacheKey = null);
 
 public sealed record VaultIngestResult(
     string Sha256,
@@ -27,11 +28,43 @@ public sealed record VaultIngestResult(
     string DisplayName,
     string MediaKind,
     long ByteLength,
-    bool Deduplicated);
+    bool Deduplicated,
+    string? MelomgCacheKey = null);
 
 public sealed record VaultCleanupResult(
     int RemovedAssetCount,
     long ReclaimedBytes);
+
+public sealed record VaultAssetSessionRef(
+    string SessionId,
+    string AssetAlias,
+    string DisplayName,
+    string Role,
+    DateTimeOffset LinkedAtUtc,
+    string? SessionTitle = null);
+
+public sealed record MediaLibraryAssetDto(
+    string Sha256,
+    string Extension,
+    string MediaKind,
+    long ByteLength,
+    DateTimeOffset CreatedAtUtc,
+    string? MelomgCacheKey,
+    string VaultFilePath,
+    int? PixelWidth,
+    int? PixelHeight,
+    int ReferenceCount,
+    IReadOnlyList<VaultAssetSessionRef> Sessions,
+    bool FileExistsOnDisk = true);
+
+public sealed record MediaLibraryOverviewDto(
+    int UniqueAssetCount,
+    int TotalReferenceCount,
+    long UniqueBytes,
+    long LogicalReferencedBytes,
+    long SavedBytes,
+    int OrphanedAssetCount,
+    IReadOnlyList<MediaLibraryAssetDto> Assets);
 
 /// <summary>
 /// Cross-session, content-addressed uploads vault keyed by full 64-character SHA-256 hashes
@@ -74,4 +107,41 @@ public interface IUploadVaultStore
         string sha256,
         string cacheKey,
         CancellationToken cancellationToken = default);
+
+    Task<VaultAssetRecord?> FindAssetBySha256Async(
+        string sha256,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<VaultAssetRecord?>(null);
+
+    Task<VaultAssetRecord?> FindAssetByFileHashAsync(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<VaultAssetRecord?>(null);
+
+    Task<MediaLibraryOverviewDto> GetLibraryOverviewAsync(
+        string? mediaKindFilter = null,
+        string? sessionIdFilter = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new MediaLibraryOverviewDto(0, 0, 0, 0, 0, 0, []));
+
+    Task<VaultCleanupResult> UnlinkSessionAssetAsync(
+        string sessionId,
+        string sha256,
+        bool pruneOrphans = true,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new VaultCleanupResult(0, 0));
+
+    Task<Result<VaultCleanupResult>> DeleteAssetAsync(
+        string sha256,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result<VaultCleanupResult>.Failure(
+            new Error("Vault.Unsupported", "Asset deletion is not supported by this vault store.", ErrorType.Failure)));
+
+    Task<Result<VaultAssetRecord>> ReplaceAssetContentAsync(
+        string oldSha256,
+        string replacementFilePath,
+        string canonicalExtension,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result<VaultAssetRecord>.Failure(
+            new Error("Vault.Unsupported", "Asset replacement is not supported by this vault store.", ErrorType.Failure)));
 }

@@ -21,13 +21,14 @@ import { createCreateFlowController } from "./views/create-flow.js";
 import { createEditFlowController } from "./views/edit-flow.js";
 import { createViewerController } from "./views/viewer.js";
 import { createExtractorController } from "./views/extractor.js";
+import { createMediaLibraryController } from "./views/media-library.js";
 import { createLayoutEditorController } from "./views/layout-editor.js";
 import { createMelomgSettingsController } from "./views/melomg-settings.js";
 
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "layout-editor", "melomg-settings"];
+const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "media-library", "layout-editor", "melomg-settings"];
 
 function updateTitlebarCenter(stepperCfg) {
   const centerEl = $("titlebarCenter");
@@ -41,17 +42,20 @@ function updateTitlebarCenter(stepperCfg) {
   if (
     appState.activeView === "viewer" ||
     appState.activeView === "extractor" ||
+    appState.activeView === "media-library" ||
     appState.activeView === "layout-editor" ||
     appState.activeView === "melomg-settings"
   ) {
     const label =
       appState.activeView === "viewer"
         ? "Viewer"
-        : appState.activeView === "layout-editor"
-          ? "Layout Editor"
-          : appState.activeView === "melomg-settings"
-            ? "Melomg Settings"
-            : "Image Extractor";
+        : appState.activeView === "media-library"
+          ? "Media Library"
+          : appState.activeView === "layout-editor"
+            ? "Layout Editor"
+            : appState.activeView === "melomg-settings"
+              ? "Melomg Settings"
+              : "Image Extractor";
     centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${label}</span>`;
     return;
   }
@@ -1336,6 +1340,7 @@ async function boot() {
     onRefreshToolchain: refreshToolchainStatus,
     onOpenMelomgSettings: () => switchView("melomg-settings")
   });
+  controllers["media-library"] = createMediaLibraryController($("view-media-library"));
   controllers["layout-editor"] = createLayoutEditorController($("view-layout-editor"));
   controllers["melomg-settings"] = createMelomgSettingsController($("view-melomg-settings"), {
     onSettingsClosed: () => {

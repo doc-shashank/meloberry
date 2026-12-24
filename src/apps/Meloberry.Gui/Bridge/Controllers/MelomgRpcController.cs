@@ -9,6 +9,7 @@ public sealed class MelomgRpcController(
     IPdfFigureExtractionPort pdfPort,
     IWorkingDirectoryProvider workingDirectoryProvider,
     IWebMessageTransport transport,
+    IngestPdfWithCacheHandler ingestPdfHandler,
     ExtractPdfFiguresHandler extractFiguresHandler,
     IMelomgControlPanelManager controlPanelManager) : IRpcController
 {
@@ -62,23 +63,26 @@ public sealed class MelomgRpcController(
                 var refresh = RpcParams.GetBool(parameters, "refresh");
 
                 transport.PostEvent("melomg.progress", new { stage = "pdf.ingest", message = $"Analyzing '{Path.GetFileName(pdfPath)}'..." });
-                var res = await pdfPort.IngestPdfAsync(
-                    pdfPath,
-                    workspaceDir,
-                    confidenceOverride,
-                    refresh,
-                    p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent }),
+                var res = await ingestPdfHandler.HandleAsync(
+                    new IngestPdfWithCacheCommand(
+                        PdfPath: pdfPath,
+                        WorkspaceDirectory: workspaceDir,
+                        ConfidenceOverride: confidenceOverride,
+                        Refresh: refresh,
+                        OnProgress: p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent })),
                     cancellationToken);
                 if (res.IsSuccess)
                 {
                     transport.PostEvent("melomg.progress", new
                     {
                         stage = "pdf.ingest.completed",
-                        documentId = res.Value.DocumentId,
-                        figureCount = res.Value.FigureCount
+                        documentId = res.Value.Summary.DocumentId,
+                        figureCount = res.Value.Summary.FigureCount,
+                        fromVaultCache = res.Value.ReusedFromVaultCache
                     });
+                    return Result<object?>.Success(res.Value.Summary);
                 }
-                return RpcParams.Box(res);
+                return Result<object?>.Failure(res.Error!);
             }
 
             case "melomg.pdf.extract":
@@ -117,7 +121,13 @@ public sealed class MelomgRpcController(
                         RetainDatabase: RpcParams.GetBool(parameters, "retainDatabase", defaultValue: true),
                         Offline: RpcParams.GetBool(parameters, "offline"),
                         OnProgress: p => transport.PostEvent("melomg.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent }),
-                        SourcePdfPath: RpcParams.GetString(parameters, "sourcePdfPath")),
+                        SourcePdfPath: RpcParams.GetString(parameters, "sourcePdfPath"),
+                        TableFormat: RpcParams.GetString(parameters, "tableFormat"),
+                        EmitCoords: RpcParams.GetBool(parameters, "emitCoords"),
+                        TightLabelMasks: RpcParams.GetBool(parameters, "tightLabelMasks"),
+                        MaskPaddingPx: RpcParams.GetNullableInt(parameters, "maskPaddingPx"),
+                        SplitPanels: RpcParams.GetBool(parameters, "splitPanels"),
+                        PreserveVectors: RpcParams.GetBool(parameters, "preserveVectors")),
                     cancellationToken);
 
                 return res.IsSuccess
@@ -130,7 +140,11 @@ public sealed class MelomgRpcController(
                 var figureId = RpcParams.GetString(parameters, "figureId");
                 if (string.IsNullOrWhiteSpace(figureId)) return RpcParams.MissingParam("figureId");
 
-                var res = await pdfPort.AutoMaskFigureAsync(figureId, ct: cancellationToken);
+                int paddingPx = RpcParams.GetNullableInt(parameters, "paddingPx") ?? 6;
+                int? dpi = RpcParams.GetNullableInt(parameters, "dpi");
+                var res = dpi.HasValue
+                    ? await pdfPort.AutoMaskFigureAsync(figureId, paddingPx, dpi, cancellationToken)
+                    : await pdfPort.AutoMaskFigureAsync(figureId, paddingPx, cancellationToken);
                 return RpcParams.Box(res);
             }
 
