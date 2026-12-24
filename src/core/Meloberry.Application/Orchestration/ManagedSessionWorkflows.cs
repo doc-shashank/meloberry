@@ -333,13 +333,17 @@ public sealed class PullSessionMetadataHandler(
 public sealed record UploadSessionAssetCommand(
     string? SessionId,
     string SourceFilePath,
-    string Role = "source");
+    string Role = "source",
+    bool OptimizeImage = false,
+    int MaxDimensionPx = 1920,
+    int JpegQuality = 85);
 
 public sealed class UploadSessionAssetHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     ManagedSessionResolver sessionResolver,
     IWorkspaceRepository workspaceRepository,
-    IUploadVaultStore uploadVaultStore)
+    IUploadVaultStore uploadVaultStore,
+    IImageProcessor? imageProcessor = null)
 {
     public async Task<Result<VaultIngestResult>> HandleAsync(
         UploadSessionAssetCommand command,
@@ -366,26 +370,55 @@ public sealed class UploadSessionAssetHandler(
             ? Path.GetFullPath(command.SourceFilePath.Trim())
             : Path.GetFullPath(Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), command.SourceFilePath.Trim()));
 
-        var ingestRes = await uploadVaultStore.IngestFileAsync(
-            fullSource,
-            sessionId: sessionId,
-            role: string.IsNullOrWhiteSpace(command.Role) ? "source" : command.Role.Trim(),
-            cancellationToken: cancellationToken);
-
-        if (!ingestRes.IsSuccess)
-            return ingestRes.Error!;
-
-        if (string.Equals(ingestRes.Value.MediaKind, "image", StringComparison.OrdinalIgnoreCase) &&
-            Directory.Exists(resolvedRes.Value.StorageDirectory))
+        string effectiveSource = fullSource;
+        string? optTempDir = null;
+        try
         {
-            var assetsDir = Path.Combine(resolvedRes.Value.StorageDirectory, "assets");
-            Directory.CreateDirectory(assetsDir);
-            var sessionCopyPath = Path.Combine(assetsDir, ingestRes.Value.AssetAlias);
-            if (!File.Exists(sessionCopyPath) && File.Exists(ingestRes.Value.VaultFilePath))
-                File.Copy(ingestRes.Value.VaultFilePath, sessionCopyPath, overwrite: false);
-        }
+            if (command.OptimizeImage &&
+                imageProcessor is { IsSupported: true } &&
+                File.Exists(fullSource))
+            {
+                optTempDir = Path.Combine(Path.GetTempPath(), $"mby_upload_opt_{Guid.NewGuid():N}");
+                Directory.CreateDirectory(optTempDir);
+                var optRes = await imageProcessor.OptimizeImageAsync(
+                    fullSource,
+                    optTempDir,
+                    new ImageOptimizationOptions(
+                        MaxDimensionPx: Math.Clamp(command.MaxDimensionPx, 256, 8192),
+                        JpegQuality: Math.Clamp(command.JpegQuality, 40, 100)),
+                    cancellationToken);
+                if (optRes.IsSuccess && optRes.Value.WasModified && File.Exists(optRes.Value.OutputFilePath))
+                    effectiveSource = optRes.Value.OutputFilePath;
+            }
 
-        return ingestRes;
+            var ingestRes = await uploadVaultStore.IngestFileAsync(
+                effectiveSource,
+                sessionId: sessionId,
+                role: string.IsNullOrWhiteSpace(command.Role) ? "source" : command.Role.Trim(),
+                cancellationToken: cancellationToken);
+
+            if (!ingestRes.IsSuccess)
+                return ingestRes.Error!;
+
+            if (string.Equals(ingestRes.Value.MediaKind, "image", StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(resolvedRes.Value.StorageDirectory))
+            {
+                var assetsDir = Path.Combine(resolvedRes.Value.StorageDirectory, "assets");
+                Directory.CreateDirectory(assetsDir);
+                var sessionCopyPath = Path.Combine(assetsDir, ingestRes.Value.AssetAlias);
+                if (!File.Exists(sessionCopyPath) && File.Exists(ingestRes.Value.VaultFilePath))
+                    File.Copy(ingestRes.Value.VaultFilePath, sessionCopyPath, overwrite: false);
+            }
+
+            return ingestRes;
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(optTempDir) && Directory.Exists(optTempDir))
+            {
+                try { Directory.Delete(optTempDir, recursive: true); } catch { }
+            }
+        }
     }
 }
 

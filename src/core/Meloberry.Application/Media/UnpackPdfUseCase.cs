@@ -1,37 +1,11 @@
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
-
-public static class PdfTextNormalizer
-{
-    private static readonly Regex SuspiciousLigatureRegex =
-        new(@"\b[a-z]*f(?:[bcdfghjkmnpqrstvwxz]{2,}|br|c(?:i|e)|w\b)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    public static (string? Text, bool NeedsReview) NormalizeLigaturesAndCheckReview(string? raw)
-    {
-        if (string.IsNullOrEmpty(raw))
-            return (raw, false);
-
-        var normalized = raw
-            .Replace("\uFB00", "ff", StringComparison.Ordinal)
-            .Replace("\uFB01", "fi", StringComparison.Ordinal)
-            .Replace("\uFB02", "fl", StringComparison.Ordinal)
-            .Replace("\uFB03", "ffi", StringComparison.Ordinal)
-            .Replace("\uFB04", "ffl", StringComparison.Ordinal)
-            .Replace("\uFB05", "st", StringComparison.Ordinal)
-            .Replace("\uFB06", "st", StringComparison.Ordinal);
-
-        bool changed = !string.Equals(normalized, raw, StringComparison.Ordinal);
-        bool suspicious = SuspiciousLigatureRegex.IsMatch(normalized);
-        return (normalized, changed || suspicious);
-    }
-}
 
 public sealed record UnpackPdfCommand(
     string PdfPath,
@@ -46,7 +20,17 @@ public sealed record UnpackPdfCommand(
     string Format = "png",
     double? ConfidenceThreshold = null,
     bool SuppressSignal = false,
-    string Source = "cli");
+    string Source = "cli",
+    int SplitLevel = 2,
+    int FolderThreshold = 2,
+    string? HeadingQuery = null,
+    string AssetLayout = "assigned",
+    string TableFormat = "both",
+    bool EmitCoords = false,
+    bool TightLabelMasks = false,
+    int? MaskPaddingPx = null,
+    bool SplitPanels = false,
+    bool PreserveVectors = false);
 
 public sealed record UnpackedFigureRef(
     string FigureId,
@@ -60,7 +44,19 @@ public sealed record UnpackedFigureRef(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? Label,
     int MaskCount,
-    bool NeedsReview);
+    bool NeedsReview,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Category = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? MarkdownPath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CoordsPath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? VectorSvgPath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ParentFigureId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? PanelLabel = null);
 
 public sealed record UnpackedSectionItem(
     int Index,
@@ -98,18 +94,20 @@ public sealed record UnpackPdfResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? SignalPath = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null,
+    bool UsedSinglePassBundle = false);
 
 public sealed class UnpackPdfHandler(
     IPdfFigureExtractionPort pdfPort,
     ExtractPdfFiguresHandler extractFiguresHandler,
-    IWorkingDirectoryProvider workingDirectoryProvider)
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IChainTransactionManager? transactionManager = null,
+    IUploadVaultStore? uploadVaultStore = null,
+    IBuildSignalWriter? signalWriter = null,
+    ISignalPolicy? signalPolicy = null,
+    IWorkspaceEventBus? eventBus = null)
 {
-    private static readonly Regex MarkdownHeadingRegex =
-        new(@"^(#{1,6})\s+(.+?)\s*$", RegexOptions.Compiled);
-
-    private static readonly Regex WordSplitRegex =
-        new(@"\S+", RegexOptions.Compiled);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     public async Task<Result<UnpackPdfResponse>> HandleAsync(
         UnpackPdfCommand command,
@@ -133,7 +131,7 @@ public sealed class UnpackPdfHandler(
         if (format is not ("png" or "jpg"))
             return new Error("Pdf.InvalidFormat", $"Invalid --format '{command.Format}'. Use 'png' or 'jpg'.", ErrorType.Validation);
 
-        if (!TryParsePageFilter(command.Pages, out var pageFilter, out var pageErr))
+        if (!UnpackPdfFormatting.TryParsePageFilter(command.Pages, out var pageFilter, out var pageErr))
             return new Error("Pdf.InvalidPages", pageErr!, ErrorType.Validation);
 
         var rawPdf = command.PdfPath.Trim();
@@ -158,35 +156,296 @@ public sealed class UnpackPdfHandler(
             ? $"assets/{pdfSlug}"
             : PathConfinement.NormalizeRelativeAssetPath(command.AssetsSubdirectory) ?? $"assets/{pdfSlug}";
 
-        if (!PathConfinement.TryResolveInside(fullWorkspace, assetsRel, out _))
+        if (!PathConfinement.TryResolveInside(fullWorkspace, assetsRel, out var fullAssetsDir))
             return new Error("Pdf.InvalidOutputPath", $"Assets directory '{assetsRel}' must stay inside the active workspace.", ErrorType.Validation);
 
+        VaultAssetRecord? vaultAsset = uploadVaultStore is not null
+            ? await uploadVaultStore.FindAssetByFileHashAsync(fullPdf, cancellationToken)
+            : null;
+
+        using var tx = transactionManager?.Begin();
+        transactionManager?.NotifyDirectoryMutating(fullSourcesDir);
+        transactionManager?.NotifyWorkspaceMutating(fullWorkspace);
+
+        // Preferred path: single-pass MELOMG `bundle` when label obfuscation and confidence override are not requested
+        // and no custom separate assets directory override is demanded.
+        bool canTrySinglePassBundle = !command.ObfuscateLabels &&
+                                      !command.ConfidenceThreshold.HasValue &&
+                                      string.IsNullOrWhiteSpace(command.AssetsSubdirectory);
+
+        if (canTrySinglePassBundle)
+        {
+            var bundleTarget = !string.IsNullOrWhiteSpace(vaultAsset?.MelomgCacheKey)
+                ? vaultAsset.MelomgCacheKey!
+                : fullPdf;
+
+            var splitMode = pattern switch
+            {
+                "pages" => "page",
+                "single" => "none",
+                _ => "heading"
+            };
+
+            PdfBundleRequest BuildBundleReq(string target) => new(
+                Target: target,
+                OutputDirectory: fullSourcesDir,
+                SplitMode: splitMode,
+                SplitLevel: Math.Clamp(command.SplitLevel, 1, 6),
+                FolderThreshold: Math.Clamp(command.FolderThreshold, 1, 6),
+                HeadingQuery: command.HeadingQuery,
+                Pages: command.Pages,
+                IncludeImages: !command.SkipFigures,
+                AssetLayout: string.IsNullOrWhiteSpace(command.AssetLayout) ? "assigned" : command.AssetLayout.Trim(),
+                TableFormat: string.IsNullOrWhiteSpace(command.TableFormat) ? "both" : command.TableFormat.Trim(),
+                Format: format,
+                EmitCoords: command.EmitCoords,
+                TightLabelMasks: command.TightLabelMasks,
+                MaskPaddingPx: command.MaskPaddingPx,
+                SplitPanels: command.SplitPanels,
+                PreserveVectors: command.PreserveVectors,
+                RetainDatabase: true);
+
+            var bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(bundleTarget), onProgress: null, cancellationToken);
+            if (!bundleRes.IsSuccess && !string.Equals(bundleTarget, fullPdf, StringComparison.Ordinal) &&
+                bundleRes.Error?.Type == ErrorType.NotFound)
+            {
+                bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(fullPdf), onProgress: null, cancellationToken);
+            }
+
+            if (bundleRes.IsSuccess)
+            {
+                var mapped = await FinalizeBundleUnpackAsync(
+                    bundleRes.Value, command, fullWorkspace, fullPdf, sourcesRel, fullSourcesDir, pattern, vaultAsset, cancellationToken);
+                tx?.Commit();
+                return mapped;
+            }
+
+            // If bundle failed for a real reason (not simply Unavailable in a minimal host/fake), surface the error
+            if (!string.Equals(bundleRes.Error?.Code, "PdfExtraction.Unavailable", StringComparison.OrdinalIgnoreCase))
+            {
+                tx?.Rollback();
+                return bundleRes.Error!;
+            }
+        }
+
+        // Fallback multi-step pipeline (used when label obfuscation is requested, confidence override is specified,
+        // custom assets directory is specified, or host implements only Ingest/Text/Extract).
+        var fallbackRes = await RunMultiStepFallbackAsync(
+            command, fullWorkspace, fullPdf, sourcesRel, fullSourcesDir, assetsRel, fullAssetsDir, pattern, format, pageFilter, vaultAsset, cancellationToken);
+
+        if (!fallbackRes.IsSuccess)
+        {
+            tx?.Rollback();
+            return fallbackRes.Error!;
+        }
+
+        tx?.Commit();
+        return fallbackRes;
+    }
+
+    private async Task<UnpackPdfResponse> FinalizeBundleUnpackAsync(
+        PdfBundleResultDto bundle,
+        UnpackPdfCommand command,
+        string fullWorkspace,
+        string fullPdf,
+        string sourcesRel,
+        string fullSourcesDir,
+        string pattern,
+        VaultAssetRecord? vaultAsset,
+        CancellationToken cancellationToken)
+    {
+        if (uploadVaultStore is not null && vaultAsset is not null && !string.IsNullOrWhiteSpace(bundle.DocumentId))
+            await uploadVaultStore.SetMelomgCacheKeyAsync(vaultAsset.Sha256, bundle.DocumentId, cancellationToken);
+
         var warnings = new List<string>();
+        var changedAssets = new List<string>();
+        var sectionItems = new List<UnpackedSectionItem>(bundle.Sections.Count);
+        int totalWords = 0;
+        int totalTokens = 0;
+        int totalFigures = 0;
+        bool anyReview = false;
 
-        // 1. Index PDF via melomg (retains Doc_* cache so text & figure extraction reuse it)
-        var ingestRes = await pdfPort.IngestPdfAsync(
-            fullPdf,
-            fullWorkspace,
-            command.ConfidenceThreshold,
-            ct: cancellationToken);
-        if (!ingestRes.IsSuccess)
-            return ingestRes.Error!;
+        foreach (var sec in bundle.Sections)
+        {
+            var contentRel = ToWorkspaceRelative(fullWorkspace, sec.ContentPath);
+            string markdownText = File.Exists(sec.ContentPath)
+                ? await File.ReadAllTextAsync(sec.ContentPath, cancellationToken)
+                : string.Empty;
 
-        var doc = ingestRes.Value;
+            int words = UnpackPdfFormatting.CountWords(markdownText);
+            int tokens = TokenEstimator.EstimateTokens(markdownText);
+            totalWords += words;
+            totalTokens += tokens;
+
+            var secFigures = new List<UnpackedFigureRef>(sec.Assets.Count);
+            foreach (var asset in sec.Assets)
+            {
+                var (cleanCap, capReview) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(asset.Caption);
+                if (capReview) anyReview = true;
+
+                var relImg = ToOptionalWorkspaceRelative(fullWorkspace, asset.ImagePath);
+                var relMd = ToOptionalWorkspaceRelative(fullWorkspace, asset.MarkdownPath);
+                var relCoords = ToOptionalWorkspaceRelative(fullWorkspace, asset.CoordsPath);
+                var relSvg = ToOptionalWorkspaceRelative(fullWorkspace, asset.VectorSvgPath);
+
+                if (!string.IsNullOrWhiteSpace(relImg)) changedAssets.Add(relImg);
+                if (!string.IsNullOrWhiteSpace(relMd)) changedAssets.Add(relMd);
+                if (!string.IsNullOrWhiteSpace(relCoords)) changedAssets.Add(relCoords);
+                if (!string.IsNullOrWhiteSpace(relSvg)) changedAssets.Add(relSvg);
+
+                secFigures.Add(new UnpackedFigureRef(
+                    FigureId: asset.FigureId,
+                    FigureNumber: asset.FigureNumber,
+                    PageNumber: asset.PageNumber,
+                    ImagePath: relImg,
+                    MasksPath: null,
+                    Caption: cleanCap,
+                    Label: !string.IsNullOrWhiteSpace(asset.FigureNumber) ? $"Figure {asset.FigureNumber}" : null,
+                    MaskCount: 0,
+                    NeedsReview: capReview,
+                    Category: asset.Category,
+                    MarkdownPath: relMd,
+                    CoordsPath: relCoords,
+                    VectorSvgPath: relSvg,
+                    ParentFigureId: asset.ParentFigureId,
+                    PanelLabel: asset.PanelLabel));
+                totalFigures++;
+            }
+
+            sectionItems.Add(new UnpackedSectionItem(
+                Index: sec.Index,
+                Id: string.IsNullOrWhiteSpace(sec.Slug) ? $"sec_{sec.Index:D2}" : sec.Slug,
+                Title: sec.Title,
+                HeadingLevel: sec.Level > 0 ? sec.Level : null,
+                PageStart: Math.Max(1, sec.StartPage),
+                PageEnd: Math.Max(1, sec.EndPage),
+                FilePath: contentRel,
+                WordCount: words,
+                ApproximateTokens: tokens,
+                Subheadings: sec.ParentHeadings.Count > 0 ? sec.ParentHeadings : null,
+                Figures: secFigures.Count > 0 ? secFigures : null));
+        }
+
+        if (anyReview)
+            warnings.Add("One or more extracted captions contain possible PDF ligature/OCR glitches (needsReview: true). Proofread before embedding.");
+
+        var docTitle = Path.GetFileNameWithoutExtension(fullPdf);
+        var sourcePdfName = Path.GetFileName(fullPdf);
+
+        Directory.CreateDirectory(fullSourcesDir);
+        var indexRel = $"{sourcesRel}/INDEX.md";
+        var indexFull = Path.Combine(fullWorkspace, indexRel.Replace('/', Path.DirectorySeparatorChar));
+        var indexMd = UnpackPdfFormatting.RenderIndexMarkdown(docTitle, sourcePdfName, pattern, bundle.PageCount, sectionItems, totalFigures);
+        await File.WriteAllTextAsync(indexFull, indexMd, Utf8NoBom, cancellationToken);
+
+        var manifestRel = $"{sourcesRel}/manifest.json";
+        var manifestFull = Path.Combine(fullWorkspace, manifestRel.Replace('/', Path.DirectorySeparatorChar));
+        var effectiveAssetsRel = !string.IsNullOrWhiteSpace(bundle.BulkAssetsDirectory)
+            ? ToOptionalWorkspaceRelative(fullWorkspace, bundle.BulkAssetsDirectory)
+            : (totalFigures > 0 ? sourcesRel : null);
+
+        string? signalPath = null;
+        var distinctChanged = changedAssets.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (!command.SuppressSignal && distinctChanged.Count > 0)
+        {
+            var source = string.IsNullOrWhiteSpace(command.Source) ? "cli" : command.Source.Trim();
+            if (signalWriter is not null)
+            {
+                signalPath = await signalWriter.WriteAssetsUpdatedSignalAsync(
+                    new AssetsSignalRequest(
+                        WorkspacePath: fullWorkspace,
+                        ChangedRelativePaths: distinctChanged,
+                        Source: source,
+                        SignalDirectory: signalPolicy?.DefaultSignalDirectory ?? fullWorkspace),
+                    cancellationToken);
+            }
+            eventBus?.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(fullWorkspace, distinctChanged, source));
+        }
+
+        var response = new UnpackPdfResponse(
+            DocumentId: bundle.DocumentId,
+            Title: docTitle,
+            SourcePdfPath: PathConfinement.TryResolveInsideAllowingAbsolute(fullWorkspace, fullPdf, out _)
+                ? Path.GetRelativePath(fullWorkspace, fullPdf).Replace('\\', '/')
+                : fullPdf,
+            WorkspacePath: fullWorkspace,
+            Pattern: pattern,
+            PageCount: bundle.PageCount,
+            ManifestPath: manifestRel,
+            IndexPath: indexRel,
+            SourcesDirectory: sourcesRel,
+            AssetsDirectory: effectiveAssetsRel,
+            SectionCount: sectionItems.Count,
+            FigureCount: totalFigures,
+            TotalWords: totalWords,
+            ApproximateTokens: totalTokens,
+            Sections: sectionItems,
+            SignalPath: signalPath,
+            Warnings: warnings.Count > 0 ? warnings : null,
+            UsedSinglePassBundle: true);
+
+        var manifestJson = JsonSerializer.Serialize(response, MeloberryJsonOptions.LenientCamelCase) + "\n";
+        await File.WriteAllTextAsync(manifestFull, manifestJson, Utf8NoBom, cancellationToken);
+        return response;
+    }
+
+    private async Task<Result<UnpackPdfResponse>> RunMultiStepFallbackAsync(
+        UnpackPdfCommand command,
+        string fullWorkspace,
+        string fullPdf,
+        string sourcesRel,
+        string fullSourcesDir,
+        string assetsRel,
+        string fullAssetsDir,
+        string pattern,
+        string format,
+        HashSet<int>? pageFilter,
+        VaultAssetRecord? vaultAsset,
+        CancellationToken cancellationToken)
+    {
+        var warnings = new List<string>();
+        _ = fullAssetsDir;
+
+        // 1. Index PDF via melomg (reusing Vault cache key when available)
+        PdfDocumentSummaryDto? doc = null;
+        if (!command.ConfidenceThreshold.HasValue &&
+            vaultAsset is not null &&
+            !string.IsNullOrWhiteSpace(vaultAsset.MelomgCacheKey))
+        {
+            var cachedRes = await pdfPort.GetDocumentSummaryAsync(vaultAsset.MelomgCacheKey, fullPdf, cancellationToken);
+            if (cachedRes.IsSuccess && !string.IsNullOrWhiteSpace(cachedRes.Value.DocumentId))
+                doc = cachedRes.Value;
+        }
+
+        if (doc is null)
+        {
+            var ingestRes = await pdfPort.IngestPdfAsync(
+                fullPdf,
+                fullWorkspace,
+                command.ConfidenceThreshold,
+                ct: cancellationToken);
+            if (!ingestRes.IsSuccess)
+                return ingestRes.Error!;
+            doc = ingestRes.Value;
+
+            if (uploadVaultStore is not null && vaultAsset is not null && !string.IsNullOrWhiteSpace(doc.DocumentId))
+                await uploadVaultStore.SetMelomgCacheKeyAsync(vaultAsset.Sha256, doc.DocumentId, cancellationToken);
+        }
+
         var effectiveTarget = !string.IsNullOrWhiteSpace(doc.DocumentId) ? doc.DocumentId : fullPdf;
 
-        // 2. Extract structured text blocks (reading order with heading levels & page numbers)
+        // 2. Extract structured text blocks
         var textRes = await pdfPort.ExtractTextAsync(
             effectiveTarget,
             pages: command.Pages,
             format: "json",
             includeCaptions: command.IncludeCaptions,
+            headingQuery: command.HeadingQuery,
             ct: cancellationToken);
         if (!textRes.IsSuccess)
             return textRes.Error!;
 
-        var textDto = textRes.Value;
-        var blocks = ResolveTextBlocks(textDto, pageFilter);
+        var blocks = UnpackPdfFormatting.ResolveTextBlocks(textRes.Value, pageFilter);
 
         // 3. Extract figures unless --no-figures or document has none
         var unpackedFigures = new List<UnpackedFigureRef>();
@@ -223,7 +482,13 @@ public sealed class UnpackPdfHandler(
                         SuppressSignal: command.SuppressSignal,
                         RetainDatabase: true,
                         DetectLabelsMetadataOnly: !command.ObfuscateLabels,
-                        SourcePdfPath: fullPdf),
+                        SourcePdfPath: fullPdf,
+                        TableFormat: command.TableFormat,
+                        EmitCoords: command.EmitCoords,
+                        TightLabelMasks: command.TightLabelMasks,
+                        MaskPaddingPx: command.MaskPaddingPx,
+                        SplitPanels: command.SplitPanels,
+                        PreserveVectors: command.PreserveVectors),
                     cancellationToken);
 
                 if (!extractRes.IsSuccess)
@@ -247,7 +512,13 @@ public sealed class UnpackPdfHandler(
                         Caption: cleanCap,
                         Label: cleanLbl,
                         MaskCount: fig.Masks?.Count ?? 0,
-                        NeedsReview: capReview || lblReview || maskReview));
+                        NeedsReview: capReview || lblReview || maskReview,
+                        Category: fig.Category,
+                        MarkdownPath: fig.OutputMarkdownPath,
+                        CoordsPath: fig.CoordsJsonPath,
+                        VectorSvgPath: fig.VectorSvgPath,
+                        ParentFigureId: fig.ParentFigureId,
+                        PanelLabel: fig.PanelLabel));
                 }
 
                 if (unpackedFigures.Any(f => f.NeedsReview))
@@ -262,9 +533,9 @@ public sealed class UnpackPdfHandler(
 
         var buckets = pattern switch
         {
-            "pages" => BuildPageBuckets(blocks, unpackedFigures, doc.PageCount),
-            "single" => BuildSingleBucket(docTitle, blocks, unpackedFigures, doc.PageCount),
-            _ => BuildSectionBuckets(docTitle, blocks, unpackedFigures, doc.PageCount)
+            "pages" => UnpackPdfFormatting.BuildPageBuckets(blocks, unpackedFigures, doc.PageCount),
+            "single" => UnpackPdfFormatting.BuildSingleBucket(docTitle, blocks, unpackedFigures, doc.PageCount),
+            _ => UnpackPdfFormatting.BuildSectionBuckets(docTitle, blocks, unpackedFigures, doc.PageCount)
         };
 
         // 5. Write arranged Markdown files, INDEX.md, and manifest.json
@@ -278,7 +549,6 @@ public sealed class UnpackPdfHandler(
         if (!string.IsNullOrWhiteSpace(contentSubdir))
             Directory.CreateDirectory(Path.Combine(fullSourcesDir, contentSubdir));
 
-        var utf8NoBom = new UTF8Encoding(false);
         var sectionItems = new List<UnpackedSectionItem>(buckets.Count);
         int totalWords = 0;
         int totalTokens = 0;
@@ -288,16 +558,16 @@ public sealed class UnpackPdfHandler(
         {
             var b = buckets[i];
             int idx = i + 1;
-            var fileName = BuildBucketFileName(pattern, idx, b);
+            var fileName = UnpackPdfFormatting.BuildBucketFileName(pattern, idx, b);
             var relPath = string.IsNullOrWhiteSpace(contentSubdir)
                 ? $"{sourcesRel}/{fileName}"
                 : $"{sourcesRel}/{contentSubdir}/{fileName}";
             var fullFilePath = Path.Combine(fullWorkspace, relPath.Replace('/', Path.DirectorySeparatorChar));
 
-            var markdown = RenderBucketMarkdown(b, sourcePdfName);
-            await File.WriteAllTextAsync(fullFilePath, markdown, utf8NoBom, cancellationToken);
+            var markdown = UnpackPdfFormatting.RenderBucketMarkdown(b, sourcePdfName);
+            await File.WriteAllTextAsync(fullFilePath, markdown, Utf8NoBom, cancellationToken);
 
-            int words = CountWords(markdown);
+            int words = UnpackPdfFormatting.CountWords(markdown);
             int tokens = TokenEstimator.EstimateTokens(markdown);
             totalWords += words;
             totalTokens += tokens;
@@ -318,8 +588,8 @@ public sealed class UnpackPdfHandler(
 
         var indexRel = $"{sourcesRel}/INDEX.md";
         var indexFull = Path.Combine(fullWorkspace, indexRel.Replace('/', Path.DirectorySeparatorChar));
-        var indexMd = RenderIndexMarkdown(docTitle, sourcePdfName, pattern, doc.PageCount, sectionItems, unpackedFigures.Count);
-        await File.WriteAllTextAsync(indexFull, indexMd, utf8NoBom, cancellationToken);
+        var indexMd = UnpackPdfFormatting.RenderIndexMarkdown(docTitle, sourcePdfName, pattern, doc.PageCount, sectionItems, unpackedFigures.Count);
+        await File.WriteAllTextAsync(indexFull, indexMd, Utf8NoBom, cancellationToken);
 
         var manifestRel = $"{sourcesRel}/manifest.json";
         var manifestFull = Path.Combine(fullWorkspace, manifestRel.Replace('/', Path.DirectorySeparatorChar));
@@ -343,476 +613,23 @@ public sealed class UnpackPdfHandler(
             ApproximateTokens: totalTokens,
             Sections: sectionItems,
             SignalPath: signalPath,
-            Warnings: warnings.Count > 0 ? warnings : null);
+            Warnings: warnings.Count > 0 ? warnings : null,
+            UsedSinglePassBundle: false);
 
         var manifestJson = JsonSerializer.Serialize(response, MeloberryJsonOptions.LenientCamelCase) + "\n";
-        await File.WriteAllTextAsync(manifestFull, manifestJson, utf8NoBom, cancellationToken);
-
+        await File.WriteAllTextAsync(manifestFull, manifestJson, Utf8NoBom, cancellationToken);
         return response;
     }
 
-    private sealed class SectionBucket(string id, string title, int? headingLevel, int pageStart)
+    private static string ToWorkspaceRelative(string fullWorkspace, string path)
     {
-        public string Id { get; } = id;
-        public string Title { get; } = title;
-        public int? HeadingLevel { get; } = headingLevel;
-        public int PageStart { get; set; } = pageStart;
-        public int PageEnd { get; set; } = pageStart;
-        public List<PdfTextBlockDto> Blocks { get; } = [];
-        public List<string> Subheadings { get; } = [];
-        public List<UnpackedFigureRef> Figures { get; } = [];
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        var full = Path.GetFullPath(path);
+        return PathConfinement.TryResolveInsideAllowingAbsolute(fullWorkspace, full, out _)
+            ? PathConfinement.NormalizeRelativeAssetPath(Path.GetRelativePath(fullWorkspace, full)) ?? path
+            : path.Replace('\\', '/');
     }
 
-    private static List<PdfTextBlockDto> ResolveTextBlocks(PdfExtractedTextDto textDto, HashSet<int>? pageFilter)
-    {
-        var result = new List<PdfTextBlockDto>();
-        if (textDto.Blocks is { Count: > 0 })
-        {
-            foreach (var b in textDto.Blocks)
-            {
-                if (pageFilter is not null && b.PageNumber > 0 && !pageFilter.Contains(b.PageNumber))
-                    continue;
-                var (cleaned, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(b.Text);
-                result.Add(b with { Text = cleaned ?? string.Empty });
-            }
-            return result;
-        }
-
-        if (!string.IsNullOrWhiteSpace(textDto.Markdown))
-        {
-            int idx = 0;
-            foreach (var rawLine in textDto.Markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
-            {
-                var line = rawLine.Trim();
-                if (string.IsNullOrWhiteSpace(line))
-                    continue;
-
-                var (cleaned, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(line);
-                var text = cleaned ?? string.Empty;
-                var hm = MarkdownHeadingRegex.Match(text);
-                if (hm.Success)
-                {
-                    result.Add(new PdfTextBlockDto(idx++, 1, "heading", hm.Groups[1].Value.Length, hm.Groups[2].Value.Trim(), 0, true, false));
-                }
-                else if (text.StartsWith("- ", StringComparison.Ordinal) || text.StartsWith("* ", StringComparison.Ordinal))
-                {
-                    result.Add(new PdfTextBlockDto(idx++, 1, "list-item", null, text[2..].Trim(), 0, false, false));
-                }
-                else
-                {
-                    result.Add(new PdfTextBlockDto(idx++, 1, "paragraph", null, text, 0, false, false));
-                }
-            }
-        }
-
-        return result;
-    }
-
-    private static List<SectionBucket> BuildSectionBuckets(
-        string docTitle,
-        List<PdfTextBlockDto> blocks,
-        List<UnpackedFigureRef> figures,
-        int pageCount)
-    {
-        var headingLevels = blocks
-            .Where(IsHeadingBlock)
-            .Select(b => b.HeadingLevel ?? 1)
-            .Distinct()
-            .OrderBy(l => l)
-            .ToList();
-
-        // Split on the top heading level (or top 2 levels if there is only a single H1 document title)
-        int splitLevel = 1;
-        if (headingLevels.Count > 0)
-        {
-            int minLevel = headingLevels[0];
-            int countAtMin = blocks.Count(b => IsHeadingBlock(b) && (b.HeadingLevel ?? 1) == minLevel);
-            splitLevel = countAtMin <= 1 && headingLevels.Count > 1
-                ? headingLevels[1]
-                : minLevel;
-        }
-
-        var buckets = new List<SectionBucket>();
-        SectionBucket? current = null;
-        int secCounter = 0;
-
-        foreach (var block in blocks)
-        {
-            int page = Math.Max(1, block.PageNumber);
-            if (IsHeadingBlock(block) && (block.HeadingLevel ?? 1) <= splitLevel)
-            {
-                var headingText = block.Text.Trim();
-                if (string.IsNullOrWhiteSpace(headingText))
-                    headingText = $"Section {secCounter + 1}";
-
-                // If the previous bucket only held a single top-level title heading with no body, promote this as a real section too
-                secCounter++;
-                current = new SectionBucket(
-                    id: $"sec_{secCounter:D2}",
-                    title: headingText,
-                    headingLevel: block.HeadingLevel ?? 1,
-                    pageStart: page);
-                buckets.Add(current);
-                continue;
-            }
-
-            if (current is null)
-            {
-                current = new SectionBucket(
-                    id: "sec_00",
-                    title: blocks.Any(IsHeadingBlock) ? "Overview" : docTitle,
-                    headingLevel: null,
-                    pageStart: page);
-                buckets.Add(current);
-            }
-
-            current.Blocks.Add(block);
-            if (page < current.PageStart) current.PageStart = page;
-            if (page > current.PageEnd) current.PageEnd = page;
-
-            if (IsHeadingBlock(block) && !string.IsNullOrWhiteSpace(block.Text))
-            {
-                var sub = block.Text.Trim();
-                if (!current.Subheadings.Contains(sub, StringComparer.OrdinalIgnoreCase))
-                    current.Subheadings.Add(sub);
-            }
-        }
-
-        if (buckets.Count == 0)
-        {
-            var fallback = new SectionBucket(
-                id: "sec_01",
-                title: figures.Count > 0 ? "Extracted Figures" : docTitle,
-                headingLevel: null,
-                pageStart: 1)
-            {
-                PageEnd = Math.Max(1, pageCount)
-            };
-            buckets.Add(fallback);
-        }
-
-        AttachFiguresToBuckets(buckets, figures);
-        return buckets;
-    }
-
-    private static List<SectionBucket> BuildPageBuckets(
-        List<PdfTextBlockDto> blocks,
-        List<UnpackedFigureRef> figures,
-        int pageCount)
-    {
-        var pageNumbers = new SortedSet<int>();
-        foreach (var b in blocks)
-            pageNumbers.Add(Math.Max(1, b.PageNumber));
-        foreach (var f in figures)
-            pageNumbers.Add(Math.Max(1, f.PageNumber));
-
-        if (pageNumbers.Count == 0)
-            pageNumbers.Add(1);
-
-        var buckets = new List<SectionBucket>(pageNumbers.Count);
-        foreach (var p in pageNumbers)
-        {
-            var pageBlocks = blocks.Where(b => Math.Max(1, b.PageNumber) == p).ToList();
-            var firstHeading = pageBlocks.FirstOrDefault(IsHeadingBlock)?.Text.Trim();
-            var title = string.IsNullOrWhiteSpace(firstHeading)
-                ? $"Page {p}"
-                : $"Page {p} — {firstHeading}";
-
-            var bucket = new SectionBucket(
-                id: $"page_{p:D3}",
-                title: title,
-                headingLevel: null,
-                pageStart: p)
-            {
-                PageEnd = p
-            };
-            bucket.Blocks.AddRange(pageBlocks);
-            foreach (var h in pageBlocks.Where(IsHeadingBlock))
-            {
-                var t = h.Text.Trim();
-                if (!string.IsNullOrWhiteSpace(t) && !bucket.Subheadings.Contains(t, StringComparer.OrdinalIgnoreCase))
-                    bucket.Subheadings.Add(t);
-            }
-            bucket.Figures.AddRange(figures.Where(f => Math.Max(1, f.PageNumber) == p));
-            buckets.Add(bucket);
-        }
-
-        return buckets;
-    }
-
-    private static List<SectionBucket> BuildSingleBucket(
-        string docTitle,
-        List<PdfTextBlockDto> blocks,
-        List<UnpackedFigureRef> figures,
-        int pageCount)
-    {
-        int startPage = blocks.Count > 0
-            ? blocks.Min(b => Math.Max(1, b.PageNumber))
-            : (figures.Count > 0 ? figures.Min(f => Math.Max(1, f.PageNumber)) : 1);
-        int endPage = Math.Max(
-            startPage,
-            Math.Max(
-                blocks.Count > 0 ? blocks.Max(b => Math.Max(1, b.PageNumber)) : 1,
-                Math.Max(figures.Count > 0 ? figures.Max(f => Math.Max(1, f.PageNumber)) : 1, pageCount)));
-
-        var bucket = new SectionBucket(
-            id: "doc_01",
-            title: docTitle,
-            headingLevel: 1,
-            pageStart: startPage)
-        {
-            PageEnd = endPage
-        };
-        bucket.Blocks.AddRange(blocks);
-        foreach (var h in blocks.Where(IsHeadingBlock))
-        {
-            var t = h.Text.Trim();
-            if (!string.IsNullOrWhiteSpace(t) && !bucket.Subheadings.Contains(t, StringComparer.OrdinalIgnoreCase))
-                bucket.Subheadings.Add(t);
-        }
-        bucket.Figures.AddRange(figures.OrderBy(f => f.PageNumber).ThenBy(f => f.FigureId, StringComparer.Ordinal));
-        return [bucket];
-    }
-
-    private static void AttachFiguresToBuckets(List<SectionBucket> buckets, List<UnpackedFigureRef> figures)
-    {
-        foreach (var fig in figures.OrderBy(f => f.PageNumber).ThenBy(f => f.FigureId, StringComparer.Ordinal))
-        {
-            int p = Math.Max(1, fig.PageNumber);
-            var covering = buckets.Where(b => b.PageStart <= p && p <= b.PageEnd).ToList();
-
-            SectionBucket target;
-            if (covering.Count == 1)
-            {
-                target = covering[0];
-            }
-            else if (covering.Count > 1)
-            {
-                target = PickBestMatchingBucket(covering, fig) ?? covering[0];
-            }
-            else
-            {
-                var preceding = buckets.LastOrDefault(b => b.PageEnd < p);
-                target = preceding ?? buckets[0];
-            }
-
-            target.Figures.Add(fig);
-        }
-    }
-
-    private static SectionBucket? PickBestMatchingBucket(List<SectionBucket> candidates, UnpackedFigureRef fig)
-    {
-        var captionText = $"{fig.Label} {fig.Caption}".Trim();
-        if (string.IsNullOrWhiteSpace(captionText))
-            return null;
-
-        var capWords = captionText
-            .Split([' ', '\t', ',', '.', ':', ';', '(', ')', '-', '/'], StringSplitOptions.RemoveEmptyEntries)
-            .Where(w => w.Length >= 4)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (capWords.Count == 0)
-            return null;
-
-        SectionBucket? best = null;
-        int bestScore = 0;
-        foreach (var c in candidates)
-        {
-            var titleWords = c.Title
-                .Split([' ', '\t', ',', '.', ':', ';', '(', ')', '-', '/'], StringSplitOptions.RemoveEmptyEntries)
-                .Where(w => w.Length >= 4);
-            int score = titleWords.Count(w => capWords.Contains(w));
-            if (score > bestScore)
-            {
-                bestScore = score;
-                best = c;
-            }
-        }
-
-        return bestScore > 0 ? best : null;
-    }
-
-    private static string BuildBucketFileName(string pattern, int index, SectionBucket bucket)
-    {
-        if (pattern == "single")
-            return "document.md";
-        if (pattern == "pages")
-            return $"page_{bucket.PageStart:D3}.md";
-
-        var slug = RefKeyValidator.Slugify(bucket.Title, $"section_{index:D2}");
-        return $"{index:D2}_{slug}.md";
-    }
-
-    private static string RenderBucketMarkdown(SectionBucket bucket, string sourcePdfName)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"# {bucket.Title}");
-        sb.AppendLine();
-        var pageSpan = bucket.PageStart == bucket.PageEnd
-            ? $"p.{bucket.PageStart}"
-            : $"pp.{bucket.PageStart}-{bucket.PageEnd}";
-        sb.AppendLine($"> Source: `{sourcePdfName}` | Pages: {pageSpan} | Figures: {bucket.Figures.Count}");
-        sb.AppendLine();
-
-        int lastPage = bucket.PageStart;
-        bool prevWasList = false;
-
-        foreach (var block in bucket.Blocks)
-        {
-            var text = block.Text.Trim();
-            if (string.IsNullOrWhiteSpace(text))
-                continue;
-
-            int p = Math.Max(1, block.PageNumber);
-            if (p != lastPage)
-            {
-                if (prevWasList)
-                {
-                    sb.AppendLine();
-                    prevWasList = false;
-                }
-                sb.AppendLine($"<!-- page {p} -->");
-                sb.AppendLine();
-                lastPage = p;
-            }
-
-            if (IsHeadingBlock(block))
-            {
-                if (prevWasList)
-                {
-                    sb.AppendLine();
-                    prevWasList = false;
-                }
-                int level = Math.Clamp((block.HeadingLevel ?? 2), 2, 4);
-                sb.AppendLine($"{new string('#', level)} {text}");
-                sb.AppendLine();
-            }
-            else if (string.Equals(block.Kind, "list-item", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(block.Kind, "list", StringComparison.OrdinalIgnoreCase))
-            {
-                sb.AppendLine($"- {text}");
-                prevWasList = true;
-            }
-            else
-            {
-                if (prevWasList)
-                {
-                    sb.AppendLine();
-                    prevWasList = false;
-                }
-                sb.AppendLine(text);
-                sb.AppendLine();
-            }
-        }
-
-        if (prevWasList)
-            sb.AppendLine();
-
-        if (bucket.Figures.Count > 0)
-        {
-            sb.AppendLine("## Figures");
-            sb.AppendLine();
-            foreach (var fig in bucket.Figures)
-            {
-                var label = !string.IsNullOrWhiteSpace(fig.Label)
-                    ? fig.Label
-                    : (!string.IsNullOrWhiteSpace(fig.FigureNumber) ? $"Figure {fig.FigureNumber}" : fig.FigureId);
-                var reviewTag = fig.NeedsReview ? " *(needsReview: proofread OCR/ligatures)*" : string.Empty;
-                sb.AppendLine($"- **{label}** (p.{fig.PageNumber}, id: `{fig.FigureId}`){reviewTag}");
-                if (!string.IsNullOrWhiteSpace(fig.ImagePath))
-                    sb.AppendLine($"  - Image: `{fig.ImagePath}`");
-                if (!string.IsNullOrWhiteSpace(fig.MasksPath))
-                    sb.AppendLine($"  - Masks: `{fig.MasksPath}` ({fig.MaskCount} label box(es))");
-                if (!string.IsNullOrWhiteSpace(fig.Caption))
-                    sb.AppendLine($"  - Caption: {fig.Caption}");
-            }
-            sb.AppendLine();
-        }
-
-        return sb.ToString().TrimEnd() + "\n";
-    }
-
-    private static string RenderIndexMarkdown(
-        string docTitle,
-        string sourcePdfName,
-        string pattern,
-        int pageCount,
-        IReadOnlyList<UnpackedSectionItem> sections,
-        int figureCount)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"# Unpacked Source Index — {docTitle}");
-        sb.AppendLine();
-        sb.AppendLine($"- **Source PDF**: `{sourcePdfName}` ({pageCount} page(s))");
-        sb.AppendLine($"- **Pattern**: `{pattern}` | **Sections**: {sections.Count} | **Extracted Figures**: {figureCount}");
-        sb.AppendLine();
-        sb.AppendLine("| # | Section | Pages | ~Tokens | Figures | File |");
-        sb.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- |");
-
-        foreach (var s in sections)
-        {
-            var pages = s.PageStart == s.PageEnd ? $"p.{s.PageStart}" : $"pp.{s.PageStart}-{s.PageEnd}";
-            var figCount = s.Figures?.Count ?? 0;
-            var safeTitle = s.Title.Replace("|", "\\|", StringComparison.Ordinal);
-            sb.AppendLine($"| {s.Index} | {safeTitle} | {pages} | {s.ApproximateTokens} | {figCount} | `{s.FilePath}` |");
-        }
-
-        sb.AppendLine();
-        return sb.ToString();
-    }
-
-    private static bool IsHeadingBlock(PdfTextBlockDto block) =>
-        string.Equals(block.Kind, "heading", StringComparison.OrdinalIgnoreCase) ||
-        block.HeadingLevel.HasValue;
-
-    private static int CountWords(string text) =>
-        string.IsNullOrWhiteSpace(text) ? 0 : WordSplitRegex.Matches(text).Count;
-
-    private static bool TryParsePageFilter(string? rawPages, out HashSet<int>? pages, out string? error)
-    {
-        pages = null;
-        error = null;
-        if (string.IsNullOrWhiteSpace(rawPages))
-            return true;
-
-        var trimmed = rawPages.Trim();
-        if (string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        var set = new HashSet<int>();
-        foreach (var part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            int dash = part.IndexOf('-');
-            if (dash >= 0)
-            {
-                if (!int.TryParse(part[..dash].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) ||
-                    !int.TryParse(part[(dash + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int end) ||
-                    start < 1 || end < start || end - start > 5000)
-                {
-                    error = $"Invalid page range '{part}' in '--pages {rawPages}'. Use e.g. '1-5', '2,4-6', or 'all'.";
-                    return false;
-                }
-                for (int p = start; p <= end; p++)
-                    set.Add(p);
-            }
-            else
-            {
-                if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int single) || single < 1)
-                {
-                    error = $"Invalid page number '{part}' in '--pages {rawPages}'. Use positive integers, ranges (1-5), or 'all'.";
-                    return false;
-                }
-                set.Add(single);
-            }
-        }
-
-        if (set.Count == 0)
-        {
-            error = $"No valid pages specified in '--pages {rawPages}'.";
-            return false;
-        }
-
-        pages = set;
-        return true;
-    }
+    private static string? ToOptionalWorkspaceRelative(string fullWorkspace, string? path) =>
+        string.IsNullOrWhiteSpace(path) ? null : ToWorkspaceRelative(fullWorkspace, path);
 }

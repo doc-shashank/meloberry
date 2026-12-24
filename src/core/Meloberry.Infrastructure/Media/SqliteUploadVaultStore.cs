@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 using Meloberry.Application.Media;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
@@ -16,9 +15,6 @@ public sealed class SqliteUploadVaultStore(
     SqliteAppSettingsStore appSettingsStore,
     MeloberryStorageOptions storageOptions) : IUploadVaultStore
 {
-    private const long MaxMarkdownNoteBytes = 10L * 1024 * 1024;
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     public async Task<Result<VaultIngestResult>> IngestFileAsync(
         string sourceFilePath,
         string? sessionId = null,
@@ -69,7 +65,7 @@ public sealed class SqliteUploadVaultStore(
             }
         }
 
-        var displayName = SanitizeDisplayName(Path.GetFileName(fullSource), canonicalExt, mediaKind);
+        var displayName = MediaFileProbe.SanitizeDisplayName(Path.GetFileName(fullSource), canonicalExt, mediaKind);
         var normalizedRole = string.IsNullOrWhiteSpace(role) ? "source" : role.Trim().ToLowerInvariant();
         var nowIso = DateTimeOffset.UtcNow.ToString("O");
 
@@ -157,6 +153,65 @@ public sealed class SqliteUploadVaultStore(
         return File.Exists(path) ? path : null;
     }
 
+    public async Task<VaultAssetRecord?> FindAssetBySha256Async(
+        string sha256,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sha256)) return null;
+        var normSha = sha256.Trim().ToLowerInvariant();
+        await appSettingsStore.EnsureInitializedAsync(cancellationToken);
+        await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey
+            FROM VaultAssets
+            WHERE Sha256 = $sha
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$sha", normSha);
+        await using var r = await cmd.ExecuteReaderAsync(cancellationToken);
+        if (!await r.ReadAsync(cancellationToken))
+            return null;
+
+        return ReadVaultAsset(r);
+    }
+
+    public async Task<VaultAssetRecord?> FindAssetByFileHashAsync(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return null;
+
+        // Fast path: if file lives directly in UploadsDirectory with a 64-char hex stem, check DB first
+        var full = Path.GetFullPath(filePath);
+        var uploadsRoot = Path.GetFullPath(storageOptions.UploadsDirectory);
+        if (full.StartsWith(uploadsRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            var stem = Path.GetFileNameWithoutExtension(full);
+            if (stem.Length == 64 && stem.All(Uri.IsHexDigit))
+            {
+                var direct = await FindAssetBySha256Async(stem, cancellationToken);
+                if (direct is not null)
+                    return direct;
+            }
+        }
+
+        string sha256;
+        try
+        {
+            await using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var hash = await SHA256.HashDataAsync(fs, cancellationToken);
+            sha256 = Convert.ToHexStringLower(hash);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+
+        return await FindAssetBySha256Async(sha256, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<SessionUploadLink>> ListSessionUploadsAsync(
         string sessionId,
         CancellationToken cancellationToken = default)
@@ -167,7 +222,7 @@ public sealed class SqliteUploadVaultStore(
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT l.SessionId, l.AssetAlias, l.Sha256, l.DisplayName, l.Role,
-                   COALESCE(v.MediaKind, 'unknown'), COALESCE(v.ByteLength, 0), l.LinkedAtUtc
+                   COALESCE(v.MediaKind, 'unknown'), COALESCE(v.ByteLength, 0), l.LinkedAtUtc, v.MelomgCacheKey
             FROM SessionAssetLinks l
             LEFT JOIN VaultAssets v ON v.Sha256 = l.Sha256
             WHERE l.SessionId = $sid
@@ -179,9 +234,6 @@ public sealed class SqliteUploadVaultStore(
         await using var r = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await r.ReadAsync(cancellationToken))
         {
-            var linkedAt = DateTimeOffset.TryParse(r.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedTs)
-                ? parsedTs
-                : DateTimeOffset.UtcNow;
             results.Add(new SessionUploadLink(
                 SessionId: r.GetString(0),
                 AssetAlias: r.GetString(1),
@@ -190,10 +242,122 @@ public sealed class SqliteUploadVaultStore(
                 Role: r.GetString(4),
                 MediaKind: r.GetString(5),
                 ByteLength: r.GetInt64(6),
-                LinkedAtUtc: linkedAt));
+                LinkedAtUtc: ParseTimestamp(r.GetString(7)),
+                MelomgCacheKey: r.IsDBNull(8) ? null : r.GetString(8)));
         }
 
         return results;
+    }
+
+    public async Task<MediaLibraryOverviewDto> GetLibraryOverviewAsync(
+        string? mediaKindFilter = null,
+        string? sessionIdFilter = null,
+        CancellationToken cancellationToken = default)
+    {
+        await appSettingsStore.EnsureInitializedAsync(cancellationToken);
+        await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
+
+        var normKind = string.IsNullOrWhiteSpace(mediaKindFilter) ? null : mediaKindFilter.Trim().ToLowerInvariant();
+        var normSession = string.IsNullOrWhiteSpace(sessionIdFilter) ? null : sessionIdFilter.Trim();
+
+        var assets = new List<VaultAssetRecord>();
+        await using (var assetCmd = conn.CreateCommand())
+        {
+            assetCmd.CommandText = """
+                SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey
+                FROM VaultAssets
+                ORDER BY CreatedAtUtc DESC, Sha256 ASC;
+                """;
+            await using var r = await assetCmd.ExecuteReaderAsync(cancellationToken);
+            while (await r.ReadAsync(cancellationToken))
+                assets.Add(ReadVaultAsset(r));
+        }
+
+        var refsBySha = new Dictionary<string, List<VaultAssetSessionRef>>(StringComparer.OrdinalIgnoreCase);
+        await using (var linkCmd = conn.CreateCommand())
+        {
+            linkCmd.CommandText = """
+                SELECT l.Sha256, l.SessionId, w.Title, l.AssetAlias, l.DisplayName, l.Role, l.LinkedAtUtc
+                FROM SessionAssetLinks l
+                LEFT JOIN WorkspaceRegistry w ON w.WorkspaceId = l.SessionId
+                ORDER BY l.LinkedAtUtc DESC, l.SessionId ASC;
+                """;
+            await using var r = await linkCmd.ExecuteReaderAsync(cancellationToken);
+            while (await r.ReadAsync(cancellationToken))
+            {
+                var sha = r.GetString(0);
+                if (!refsBySha.TryGetValue(sha, out var list))
+                {
+                    list = [];
+                    refsBySha[sha] = list;
+                }
+                list.Add(new VaultAssetSessionRef(
+                    SessionId: r.GetString(1),
+                    AssetAlias: r.GetString(3),
+                    DisplayName: r.GetString(4),
+                    Role: r.GetString(5),
+                    LinkedAtUtc: ParseTimestamp(r.GetString(6)),
+                    SessionTitle: r.IsDBNull(2) ? null : r.GetString(2)));
+            }
+        }
+
+        var resultItems = new List<MediaLibraryAssetDto>(assets.Count);
+        int totalLinks = 0;
+        int orphanCount = 0;
+        long storedBytes = 0;
+        long logicalBytes = 0;
+
+        foreach (var a in assets)
+        {
+            if (normKind is not null && !string.Equals(a.MediaKind, normKind, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var sessionRefs = refsBySha.TryGetValue(a.Sha256, out var list) ? list : [];
+            if (normSession is not null && !sessionRefs.Any(s => string.Equals(s.SessionId, normSession, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            var fullPath = Path.Combine(storageOptions.UploadsDirectory, $"{a.Sha256}{a.Extension}");
+            bool existsOnDisk = File.Exists(fullPath);
+            int? pixelW = null;
+            int? pixelH = null;
+            if (existsOnDisk &&
+                string.Equals(a.MediaKind, "image", StringComparison.OrdinalIgnoreCase) &&
+                MediaFileProbe.TryProbeRasterDimensions(fullPath, out int pw, out int ph))
+            {
+                pixelW = pw;
+                pixelH = ph;
+            }
+
+            storedBytes += a.ByteLength;
+            int refCount = sessionRefs.Count;
+            totalLinks += refCount;
+            if (refCount == 0)
+                orphanCount++;
+            logicalBytes += a.ByteLength * Math.Max(1, refCount);
+
+            resultItems.Add(new MediaLibraryAssetDto(
+                Sha256: a.Sha256,
+                Extension: a.Extension,
+                MediaKind: a.MediaKind,
+                ByteLength: a.ByteLength,
+                CreatedAtUtc: a.CreatedAtUtc,
+                MelomgCacheKey: a.MelomgCacheKey,
+                VaultFilePath: fullPath,
+                PixelWidth: pixelW,
+                PixelHeight: pixelH,
+                ReferenceCount: refCount,
+                Sessions: sessionRefs,
+                FileExistsOnDisk: existsOnDisk));
+        }
+
+        return new MediaLibraryOverviewDto(
+            UniqueAssetCount: resultItems.Count,
+            TotalReferenceCount: totalLinks,
+            UniqueBytes: storedBytes,
+            LogicalReferencedBytes: logicalBytes,
+            SavedBytes: Math.Max(0, logicalBytes - storedBytes),
+            OrphanedAssetCount: orphanCount,
+            Assets: resultItems);
     }
 
     public async Task<VaultCleanupResult> UnlinkSessionAsync(
@@ -218,12 +382,105 @@ public sealed class SqliteUploadVaultStore(
             : new VaultCleanupResult(0, 0);
     }
 
+    public async Task<VaultCleanupResult> UnlinkSessionAssetAsync(
+        string sessionId,
+        string sha256,
+        bool pruneOrphans = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(sha256))
+            return new VaultCleanupResult(0, 0);
+
+        var trimmedSid = sessionId.Trim();
+        var needle = sha256.Trim();
+
+        await appSettingsStore.EnsureInitializedAsync(cancellationToken);
+        int affected;
+        await using (var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken))
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                DELETE FROM SessionAssetLinks
+                WHERE SessionId = $sid AND (AssetAlias = $needle OR LOWER(Sha256) = LOWER($needle));
+                """;
+            cmd.Parameters.AddWithValue("$sid", trimmedSid);
+            cmd.Parameters.AddWithValue("$needle", needle);
+            affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return affected > 0 && pruneOrphans
+            ? await PruneOrphanedAssetsAsync(cancellationToken)
+            : new VaultCleanupResult(0, 0);
+    }
+
+    public async Task<Result<VaultCleanupResult>> DeleteAssetAsync(
+        string sha256,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sha256))
+            return new Error("Vault.InvalidSha", "Asset SHA-256 is required.", ErrorType.Validation);
+
+        var normSha = sha256.Trim().ToLowerInvariant();
+        await appSettingsStore.EnsureInitializedAsync(cancellationToken);
+
+        string? ext = null;
+        long byteLen = 0;
+
+        await using (var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken))
+        {
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
+            await using (var getCmd = conn.CreateCommand())
+            {
+                getCmd.Transaction = tx;
+                getCmd.CommandText = "SELECT Extension, ByteLength FROM VaultAssets WHERE Sha256 = $sha LIMIT 1;";
+                getCmd.Parameters.AddWithValue("$sha", normSha);
+                await using var r = await getCmd.ExecuteReaderAsync(cancellationToken);
+                if (await r.ReadAsync(cancellationToken))
+                {
+                    ext = r.GetString(0);
+                    byteLen = r.GetInt64(1);
+                }
+            }
+
+            if (ext is null)
+                return new Error("Vault.NotFound", $"Vault asset '{normSha}' was not found.", ErrorType.NotFound);
+
+            await using (var delLinks = conn.CreateCommand())
+            {
+                delLinks.Transaction = tx;
+                delLinks.CommandText = "DELETE FROM SessionAssetLinks WHERE Sha256 = $sha;";
+                delLinks.Parameters.AddWithValue("$sha", normSha);
+                await delLinks.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var delAsset = conn.CreateCommand())
+            {
+                delAsset.Transaction = tx;
+                delAsset.CommandText = "DELETE FROM VaultAssets WHERE Sha256 = $sha;";
+                delAsset.Parameters.AddWithValue("$sha", normSha);
+                await delAsset.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await tx.CommitAsync(cancellationToken);
+        }
+
+        int removed = 1;
+        long reclaimed = 0;
+        var fullPath = Path.Combine(storageOptions.UploadsDirectory, $"{normSha}{ext}");
+        if (TryDeleteFile(fullPath))
+            reclaimed = byteLen;
+
+        DeleteThumbnailsForSha(normSha);
+        return new VaultCleanupResult(removed, reclaimed);
+    }
+
     public async Task<VaultCleanupResult> PruneOrphanedAssetsAsync(
         CancellationToken cancellationToken = default)
     {
         await appSettingsStore.EnsureInitializedAsync(cancellationToken);
         var orphans = new List<(string Sha256, string Extension, long ByteLength)>();
         var activeFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeShas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         await using (var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken))
         {
@@ -261,7 +518,11 @@ public sealed class SqliteUploadVaultStore(
                 activeCmd.CommandText = "SELECT Sha256, Extension FROM VaultAssets;";
                 await using var r = await activeCmd.ExecuteReaderAsync(cancellationToken);
                 while (await r.ReadAsync(cancellationToken))
-                    activeFiles.Add($"{r.GetString(0)}{r.GetString(1)}");
+                {
+                    var sha = r.GetString(0);
+                    activeShas.Add(sha);
+                    activeFiles.Add($"{sha}{r.GetString(1)}");
+                }
             }
 
             await tx.CommitAsync(cancellationToken);
@@ -278,6 +539,7 @@ public sealed class SqliteUploadVaultStore(
                 removedCount++;
                 reclaimedBytes += byteLen;
             }
+            DeleteThumbnailsForSha(sha);
         }
 
         if (Directory.Exists(storageOptions.UploadsDirectory))
@@ -285,7 +547,9 @@ public sealed class SqliteUploadVaultStore(
             foreach (var filePath in Directory.EnumerateFiles(storageOptions.UploadsDirectory))
             {
                 var name = Path.GetFileName(filePath);
-                if (name.StartsWith(".tmp_", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.StartsWith(".tmp_", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith(".opt_", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (activeFiles.Contains(name)) continue;
 
                 long len = 0;
@@ -294,6 +558,19 @@ public sealed class SqliteUploadVaultStore(
                 {
                     removedCount++;
                     reclaimedBytes += len;
+                }
+            }
+
+            var thumbsDir = Path.Combine(storageOptions.UploadsDirectory, ".thumbs");
+            if (Directory.Exists(thumbsDir))
+            {
+                foreach (var thumbPath in Directory.EnumerateFiles(thumbsDir))
+                {
+                    var thumbName = Path.GetFileName(thumbPath);
+                    if (thumbName.StartsWith(".tmp_", StringComparison.OrdinalIgnoreCase)) continue;
+                    int us = thumbName.IndexOf('_');
+                    if (us == 64 && !activeShas.Contains(thumbName[..64]))
+                        TryDeleteFile(thumbPath);
                 }
             }
         }
@@ -349,29 +626,115 @@ public sealed class SqliteUploadVaultStore(
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    public async Task<Result<VaultAssetRecord>> ReplaceAssetContentAsync(
+        string oldSha256,
+        string replacementFilePath,
+        string canonicalExtension,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(oldSha256))
+            return new Error("Vault.InvalidSha", "Original asset SHA-256 is required.", ErrorType.Validation);
+        if (string.IsNullOrWhiteSpace(replacementFilePath) || !File.Exists(replacementFilePath))
+            return new Error("Vault.FileNotFound", $"Optimized file '{replacementFilePath}' was not found.", ErrorType.NotFound);
+
+        var normOld = oldSha256.Trim().ToLowerInvariant();
+        var existing = await FindAssetBySha256Async(normOld, cancellationToken);
+        if (existing is null)
+            return new Error("Vault.AssetNotFound", $"Vault asset '{normOld}' was not found.", ErrorType.NotFound);
+
+        var info = new FileInfo(replacementFilePath);
+        if (info.Length == 0)
+            return new Error("Vault.EmptyFile", "Optimized file is empty.", ErrorType.Validation);
+
+        string newSha;
+        await using (var fs = new FileStream(replacementFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
+            newSha = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs, cancellationToken));
+
+        var normExt = string.IsNullOrWhiteSpace(canonicalExtension) ? existing.Extension : canonicalExtension.Trim().ToLowerInvariant();
+        if (!normExt.StartsWith('.')) normExt = "." + normExt;
+
+        Directory.CreateDirectory(storageOptions.UploadsDirectory);
+        var newVaultPath = Path.Combine(storageOptions.UploadsDirectory, $"{newSha}{normExt}");
+        if (!File.Exists(newVaultPath))
+            File.Move(replacementFilePath, newVaultPath);
+        else
+            TryDeleteFile(replacementFilePath);
+
+        var nowIso = DateTimeOffset.UtcNow.ToString("O");
+        await appSettingsStore.EnsureInitializedAsync(cancellationToken);
+        await using (var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken))
+        {
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
+
+            await using (var insCmd = conn.CreateCommand())
+            {
+                insCmd.Transaction = tx;
+                insCmd.CommandText = """
+                    INSERT INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey)
+                    VALUES ($sha, $ext, $kind, $len, $ts, $cache)
+                    ON CONFLICT(Sha256) DO UPDATE SET
+                        Extension = excluded.Extension,
+                        ByteLength = excluded.ByteLength,
+                        MelomgCacheKey = COALESCE(VaultAssets.MelomgCacheKey, excluded.MelomgCacheKey);
+                    """;
+                insCmd.Parameters.AddWithValue("$sha", newSha);
+                insCmd.Parameters.AddWithValue("$ext", normExt);
+                insCmd.Parameters.AddWithValue("$kind", existing.MediaKind);
+                insCmd.Parameters.AddWithValue("$len", info.Length);
+                insCmd.Parameters.AddWithValue("$ts", nowIso);
+                insCmd.Parameters.AddWithValue("$cache", (object?)existing.MelomgCacheKey ?? DBNull.Value);
+                await insCmd.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (!string.Equals(normOld, newSha, StringComparison.OrdinalIgnoreCase))
+            {
+                await using (var updLinks = conn.CreateCommand())
+                {
+                    updLinks.Transaction = tx;
+                    updLinks.CommandText = "UPDATE SessionAssetLinks SET Sha256 = $newSha WHERE Sha256 = $oldSha;";
+                    updLinks.Parameters.AddWithValue("$newSha", newSha);
+                    updLinks.Parameters.AddWithValue("$oldSha", normOld);
+                    await updLinks.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                await using (var delOld = conn.CreateCommand())
+                {
+                    delOld.Transaction = tx;
+                    delOld.CommandText = "DELETE FROM VaultAssets WHERE Sha256 = $oldSha;";
+                    delOld.Parameters.AddWithValue("$oldSha", normOld);
+                    await delOld.ExecuteNonQueryAsync(cancellationToken);
+                }
+            }
+
+            await tx.CommitAsync(cancellationToken);
+        }
+
+        if (!string.Equals(normOld, newSha, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDeleteFile(Path.Combine(storageOptions.UploadsDirectory, $"{normOld}{existing.Extension}"));
+            DeleteThumbnailsForSha(normOld);
+        }
+
+        return new VaultAssetRecord(newSha, normExt, existing.MediaKind, info.Length, DateTimeOffset.UtcNow, existing.MelomgCacheKey);
+    }
+
     private static async Task<Result<(string Sha256, string Extension, string MediaKind, long ByteLength)>> InspectAndHashAsync(
         string fullPath, long length, CancellationToken ct)
     {
         await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var header = new byte[16];
-        int headerRead = 0;
-        while (headerRead < header.Length)
-        {
-            int n = await fs.ReadAsync(header.AsMemory(headerRead, header.Length - headerRead), ct);
-            if (n <= 0) break;
-            headerRead += n;
-        }
+        var header = new byte[MediaFileProbe.HeaderProbeBytes];
+        int headerRead = await MediaFileProbe.ReadHeaderBytesAsync(fs, header, ct);
         var headerSpan = header.AsSpan(0, headerRead);
 
         string canonicalExt;
         string mediaKind;
 
-        if (headerRead >= 5 && headerSpan[0] == '%' && headerSpan[1] == 'P' && headerSpan[2] == 'D' && headerSpan[3] == 'F' && headerSpan[4] == '-')
+        if (MediaFileProbe.TryDetectPdfHeader(headerSpan))
         {
             canonicalExt = ".pdf";
             mediaKind = "pdf";
         }
-        else if (FileContentInspector.TryDetectRasterImageExtension(headerSpan, out var rasterExt))
+        else if (MediaFileProbe.TryDetectRasterImageExtension(headerSpan, out var rasterExt))
         {
             canonicalExt = rasterExt;
             mediaKind = "image";
@@ -379,19 +742,19 @@ public sealed class SqliteUploadVaultStore(
         else
         {
             var rawExt = Path.GetExtension(fullPath).ToLowerInvariant();
-            if (length > MaxMarkdownNoteBytes)
+            if (length > MediaFileProbe.MaxMarkdownNoteBytes)
                 return new Error("Vault.UnsupportedFile", $"File '{Path.GetFileName(fullPath)}' is not a supported PDF, image, or UTF-8 text/Markdown note (max 10 MB for text).", ErrorType.Validation);
 
             fs.Position = 0;
             var allBytes = new byte[length];
             await fs.ReadExactlyAsync(allBytes, ct);
 
-            if (FileContentInspector.TryDetectImageExtension(allBytes, out var imgExt))
+            if (MediaFileProbe.TryDetectImageExtension(allBytes, out var imgExt))
             {
                 canonicalExt = imgExt;
                 mediaKind = "image";
             }
-            else if (rawExt is ".md" or ".markdown" or ".txt" && IsValidUtf8Text(allBytes))
+            else if (rawExt is ".md" or ".markdown" or ".txt" && MediaFileProbe.TryDecodeStrictUtf8Text(allBytes, out _))
             {
                 canonicalExt = rawExt == ".markdown" ? ".md" : rawExt;
                 mediaKind = rawExt == ".txt" ? "text" : "markdown";
@@ -411,22 +774,18 @@ public sealed class SqliteUploadVaultStore(
         return (sha256, canonicalExt, mediaKind, length);
     }
 
-    private static bool IsValidUtf8Text(byte[] bytes)
-    {
-        if (bytes.AsSpan().Contains((byte)0)) return false;
-        try
-        {
-            ReadOnlySpan<byte> payload = bytes;
-            if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
-                payload = payload[3..];
-            _ = StrictUtf8.GetString(payload);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            return false;
-        }
-    }
+    private static VaultAssetRecord ReadVaultAsset(SqliteDataReader r) => new(
+        Sha256: r.GetString(0),
+        Extension: r.GetString(1),
+        MediaKind: r.GetString(2),
+        ByteLength: r.GetInt64(3),
+        CreatedAtUtc: ParseTimestamp(r.GetString(4)),
+        MelomgCacheKey: r.IsDBNull(5) ? null : r.GetString(5));
+
+    private static DateTimeOffset ParseTimestamp(string raw) =>
+        DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto)
+            ? dto
+            : DateTimeOffset.UtcNow;
 
     private static async Task<string> ResolveUniqueAliasAsync(
         SqliteConnection conn,
@@ -450,17 +809,16 @@ public sealed class SqliteUploadVaultStore(
         return $"{stem}_{sha256[..8]}{ext}";
     }
 
-    private static string SanitizeDisplayName(string rawFileName, string canonicalExt, string mediaKind)
+    private void DeleteThumbnailsForSha(string sha256)
     {
-        var stem = Path.GetFileNameWithoutExtension(rawFileName);
-        if (string.IsNullOrWhiteSpace(stem)) stem = mediaKind;
-        foreach (char invalid in Path.GetInvalidFileNameChars())
-            stem = stem.Replace(invalid, '_');
-        while (stem.Contains("..", StringComparison.Ordinal))
-            stem = stem.Replace("..", "_", StringComparison.Ordinal);
-        stem = stem.Trim('.', ' ');
-        if (string.IsNullOrWhiteSpace(stem)) stem = mediaKind;
-        return $"{stem}{canonicalExt}";
+        var thumbsDir = Path.Combine(storageOptions.UploadsDirectory, ".thumbs");
+        if (!Directory.Exists(thumbsDir)) return;
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(thumbsDir, $"{sha256}_*"))
+                TryDeleteFile(f);
+        }
+        catch { }
     }
 
     private static bool TryDeleteFile(string path)

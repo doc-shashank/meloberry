@@ -65,6 +65,14 @@ const LAYOUT_EDITOR_CARD = {
   cta: "Open Editor"
 };
 
+const MEDIA_LIBRARY_CARD = {
+  id: "media-library",
+  title: "Media Library",
+  desc: "Browse deduplicated Vault uploads, optimize images, and prune unused session assets.",
+  icon: "ui/folder-open",
+  cta: "Open Library"
+};
+
 const MELOMG_SETTINGS_CARD = {
   id: "melomg-settings",
   title: "Melomg Settings",
@@ -204,6 +212,22 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
               <div class="landing-card-foot">
                 <span class="landing-card-cta">
                   <span>${esc(LAYOUT_EDITOR_CARD.cta)}</span>
+                  <span class="icon-slot" data-icon="ui/chevron-right"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="landing-card landing-media-library-card" role="button" tabindex="0" data-wf-card="${MEDIA_LIBRARY_CARD.id}">
+              <div class="landing-card-top">
+                <span class="landing-icon" data-icon="${MEDIA_LIBRARY_CARD.icon}"></span>
+              </div>
+              <div class="landing-card-body">
+                <div class="landing-card-title">${esc(MEDIA_LIBRARY_CARD.title)}</div>
+                <div class="landing-card-desc">${esc(MEDIA_LIBRARY_CARD.desc)}</div>
+              </div>
+              <div class="landing-card-foot">
+                <span class="landing-card-cta">
+                  <span>${esc(MEDIA_LIBRARY_CARD.cta)}</span>
                   <span class="icon-slot" data-icon="ui/chevron-right"></span>
                 </span>
               </div>

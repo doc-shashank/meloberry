@@ -289,6 +289,22 @@ public interface IPdfFigureExtractionPort
         int paddingPx = 6,
         CancellationToken ct = default);
 
+    Task<Result<IReadOnlyList<NormalizedMaskBoxDto>>> AutoMaskFigureAsync(
+        string figureId,
+        int paddingPx,
+        int? dpi,
+        CancellationToken ct = default) =>
+        AutoMaskFigureAsync(figureId, paddingPx, ct);
+
+    Task<Result<PdfDocumentSummaryDto>> GetDocumentSummaryAsync(
+        string documentId,
+        string? sourcePdfPath = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result<PdfDocumentSummaryDto>.Failure(new Error(
+            "PdfExtraction.Unavailable",
+            "Cached document outline lookup is not available in this host.",
+            ErrorType.Failure)));
+
     Task<Result<MelomgDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<MelomgDefaultsDto>.Failure(new Error(
             "PdfExtraction.Unavailable",

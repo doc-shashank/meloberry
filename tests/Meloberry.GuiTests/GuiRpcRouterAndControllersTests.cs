@@ -1766,6 +1766,60 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
+    [Fact]
+    public async Task MediaRpc_LibraryThumbnailOptimizeAndUnusedAssetHygiene_WorkEndToEnd()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_media_rpc");
+        var mockAssets = new MockAssetPreviewHost();
+        var (provider, router, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAssetPreviewHost>(mockAssets));
+        });
+
+        await using (provider)
+        {
+            var createRes = await CallRpcAsync(router, "session.create", new { title = "Media Studio Session", ensureDefaultComponent = true });
+            Assert.True(createRes.GetProperty("ok").GetBoolean(), createRes.GetRawText());
+            var sessionId = createRes.GetProperty("data").GetProperty("sessionId").GetString()!;
+            var storageDir = createRes.GetProperty("data").GetProperty("storageDirectory").GetString()!;
+
+            var imgPath = Path.Combine(fixture.SubDir("rpc_media_in"), "cell.png");
+            await TestAssets.WritePngAsync(imgPath);
+
+            var upRes = await CallRpcAsync(router, "session.upload", new { sessionId, sourceFilePath = imgPath, role = "asset" });
+            Assert.True(upRes.GetProperty("ok").GetBoolean(), upRes.GetRawText());
+            var sha = upRes.GetProperty("data").GetProperty("sha256").GetString()!;
+
+            // 1. Media library overview returns asset + thumbnail URL
+            var libRes = await CallRpcAsync(router, "media.library.get", new { includeThumbnails = true, thumbnailSizePx = 160 });
+            Assert.True(libRes.GetProperty("ok").GetBoolean(), libRes.GetRawText());
+            var libData = libRes.GetProperty("data");
+            Assert.Equal(1, libData.GetProperty("uniqueAssetCount").GetInt32());
+            Assert.False(string.IsNullOrWhiteSpace(libData.GetProperty("assets")[0].GetProperty("thumbnailUrl").GetString()));
+
+            // 2. Explicit thumbnail RPC returns cached dimensions
+            var thumbRes = await CallRpcAsync(router, "media.asset.thumbnail", new { sha256 = sha, maxSizePx = 160 });
+            Assert.True(thumbRes.GetProperty("ok").GetBoolean(), thumbRes.GetRawText());
+            Assert.Equal(160, thumbRes.GetProperty("data").GetProperty("width").GetInt32());
+
+            // 3. Optimize Vault image down to max 256px
+            var optRes = await CallRpcAsync(router, "media.asset.optimize", new { sha256 = sha, maxDimensionPx = 256 });
+            Assert.True(optRes.GetProperty("ok").GetBoolean(), optRes.GetRawText());
+            Assert.True(optRes.GetProperty("data").GetProperty("modified").GetBoolean());
+            Assert.Equal(256, optRes.GetProperty("data").GetProperty("optimizedWidth").GetInt32());
+
+            // 4. Scan and prune unused assets in the session
+            var scanRes = await CallRpcAsync(router, "media.session.assets.scan", new { sessionId });
+            Assert.True(scanRes.GetProperty("ok").GetBoolean(), scanRes.GetRawText());
+            Assert.Equal(1, scanRes.GetProperty("data").GetProperty("unusedAssetCount").GetInt32());
+
+            var pruneRes = await CallRpcAsync(router, "media.session.assets.prune", new { sessionId, pruneVaultOrphans = true });
+            Assert.True(pruneRes.GetProperty("ok").GetBoolean(), pruneRes.GetRawText());
+            Assert.Equal(1, pruneRes.GetProperty("data").GetProperty("removedFileCount").GetInt32());
+            Assert.Empty(Directory.EnumerateFiles(Path.Combine(storageDir, "assets")));
+        }
+    }
+
     private sealed class DelegateAssetUrlResolver(Func<string, string?> resolver) : IAssetUrlResolver
     {
         public string? ResolveAssetUrl(string fullFilePath) => resolver(fullFilePath);

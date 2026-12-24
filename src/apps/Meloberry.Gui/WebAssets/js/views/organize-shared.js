@@ -1252,6 +1252,178 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     if (pEl) pEl.textContent = "";
     const mEl = modal.querySelector("#specMelomgPreviewMeta");
     if (mEl) mEl.textContent = "";
+    const figList = modal.querySelector("#specMelomgFigureList");
+    if (figList) {
+      figList.innerHTML = "";
+      figList.classList.add("hidden");
+    }
+    const panelList = modal.querySelector("#specMelomgPanelList");
+    if (panelList) {
+      panelList.innerHTML = "";
+      panelList.classList.add("hidden");
+    }
+  };
+
+  const parseMarkdownPipeTable = (mdText) => {
+    const lines = String(mdText || "")
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("|") && l.endsWith("|"));
+    if (lines.length < 2) return null;
+    const splitRow = (line) => line.slice(1, -1).split("|").map((c) => c.trim());
+    const headers = splitRow(lines[0]);
+    if (!headers.length) return null;
+    const rows = lines.slice(1).filter((l) => !/^\|[\s:|-]+\|$/.test(l)).map(splitRow).filter((r) => r.length > 0);
+    return { headers, rows };
+  };
+
+  const applyExtractedFigureToSpec = async (figItem, targetSpecId, reqId) => {
+    const { spec } = getContext();
+    const topicLower = String(spec?.topic || "").toLowerCase();
+
+    if (topicLower === "table" && figItem?.outputMarkdownPath) {
+      try {
+        const readRes = await rpc.call("media.file.readText", { filePath: figItem.outputMarkdownPath });
+        if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
+        const parsedTable = parseMarkdownPipeTable(readRes?.content || "");
+        if (parsedTable && parsedTable.headers.length > 0) {
+          const parsed = parseJsonEditorData();
+          const base = (parsed.ok && parsed.data) ? parsed.data : {};
+          const next = {
+            ...base,
+            title: base.title || figItem.caption || figItem.figureNumber || "Extracted Table",
+            headers: parsedTable.headers,
+            rows: parsedTable.rows
+          };
+          const ta = modal.querySelector("#specContentRawInput");
+          if (ta) ta.value = JSON.stringify(next, null, 2);
+          if (editorView === "form") mountGuidedFormIfAvailable();
+          scheduleValidation();
+          toast("Extracted Markdown table loaded into spec.", "ok");
+          return;
+        }
+      } catch {
+        // Fall through to image attachment if Markdown table read fails
+      }
+    }
+
+    if (!figItem?.imagePath) return;
+    const attachedPath = await importOrRelativizeWorkspaceFile(figItem.imagePath, "image");
+    if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
+
+    modal.querySelector("#specContentImagePath").value = attachedPath;
+
+    const parsed = parseJsonEditorData();
+    const base = (parsed.ok && parsed.data) ? parsed.data : {};
+    const next = { ...base, imagePath: attachedPath };
+
+    const emitCoordsChecked = Boolean(modal.querySelector("#specMelomgEmitCoords")?.checked);
+    let loadedMasks = Array.isArray(figItem.masks) ? figItem.masks : [];
+    if (emitCoordsChecked && loadedMasks.length === 0 && figItem.coordsJsonPath) {
+      try {
+        const readRes = await rpc.call("media.file.readText", { filePath: figItem.coordsJsonPath });
+        if (readRes?.content) {
+          const coordsDoc = JSON.parse(readRes.content);
+          const rawLabels = Array.isArray(coordsDoc?.labels) ? coordsDoc.labels : (Array.isArray(coordsDoc?.boxes) ? coordsDoc.boxes : []);
+          loadedMasks = rawLabels.map((lbl, idx) => ({
+            index: idx,
+            labelText: lbl.text || lbl.label || `Label ${idx + 1}`,
+            x: Array.isArray(lbl.rect) ? lbl.rect[0] : (lbl.normX ?? lbl.x ?? 0),
+            y: Array.isArray(lbl.rect) ? lbl.rect[1] : (lbl.normY ?? lbl.y ?? 0),
+            width: Array.isArray(lbl.rect) ? lbl.rect[2] : (lbl.normWidth ?? lbl.width ?? 0.1),
+            height: Array.isArray(lbl.rect) ? lbl.rect[3] : (lbl.normHeight ?? lbl.height ?? 0.05)
+          }));
+        }
+      } catch {
+        // Non-fatal: continue with image attachment
+      }
+    }
+
+    let preloadedCount = 0;
+    if (emitCoordsChecked && loadedMasks.length > 0) {
+      const toRect = (m) => [
+        Number((Number(m.x) || 0).toFixed(4)),
+        Number((Number(m.y) || 0).toFixed(4)),
+        Number((Number(m.width) || 0.1).toFixed(4)),
+        Number((Number(m.height) || 0.05).toFixed(4))
+      ];
+      if (topicLower === "relabel") {
+        next.boxes = loadedMasks.map((m, i) => ({
+          label: String(m.labelText || `Label ${i + 1}`).trim(),
+          rect: toRect(m)
+        }));
+        preloadedCount = next.boxes.length;
+      } else if (topicLower === "diagram-explore") {
+        next.hotspots = loadedMasks.map((m, i) => ({
+          label: String(m.labelText || `Part ${i + 1}`).trim(),
+          rect: toRect(m),
+          note: `Explain ${String(m.labelText || `Part ${i + 1}`).trim()}.`
+        }));
+        preloadedCount = next.hotspots.length;
+      }
+    }
+
+    const ta = modal.querySelector("#specContentRawInput");
+    if (ta) ta.value = JSON.stringify(next, null, 2);
+    if (editorView === "form") mountGuidedFormIfAvailable();
+    scheduleValidation();
+    void syncImagePreview();
+
+    const mapped = await rpc.call("shell.assets.map", { filePath: resolvePreviewFilePath(attachedPath) });
+    if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
+    if (mapped?.url) {
+      modal.querySelector("#specMelomgPreviewWrap").classList.remove("hidden");
+      modal.querySelector("#specMelomgPreviewImg").src = mapped.url;
+      modal.querySelector("#specMelomgPreviewPath").textContent = attachedPath;
+      const metaBits = [
+        figItem.panelLabel ? `${figItem.figureNumber || figItem.figureId || "Figure"} (Panel ${figItem.panelLabel})` : (figItem.figureNumber || figItem.figureId || "Figure"),
+        preloadedCount > 0 ? `${preloadedCount} coord(s) pre-loaded` : ""
+      ].filter(Boolean);
+      modal.querySelector("#specMelomgPreviewMeta").textContent = metaBits.join(" · ");
+    }
+
+    toast(
+      preloadedCount > 0
+        ? `Figure attached with ${preloadedCount} pre-loaded label coordinate(s).`
+        : "Figure extracted and attached.",
+      "ok"
+    );
+  };
+
+  const populateSpecMelomgPdfs = async () => {
+    const row = modal.querySelector("#specMelomgVaultRow");
+    const select = modal.querySelector("#specMelomgPdfSelect");
+    if (!row || !select || !appState.melomgAvailable || !appState.activeWorkspaceDir) {
+      row?.classList.add("hidden");
+      return;
+    }
+    try {
+      const pdfs = await rpc.call("workspace.discoverPdfs", { directory: appState.activeWorkspaceDir });
+      if (closed) return;
+      const list = Array.isArray(pdfs) ? pdfs : [];
+      if (list.length === 0) {
+        row.classList.add("hidden");
+        return;
+      }
+      const currentPath = modal.querySelector("#specMelomgPdfPath")?.value.trim() || "";
+      select.innerHTML = `<option value="">Session &amp; Workspace PDFs (${list.length})...</option>` +
+        list.map((p) => {
+          const full = p.fullPath || "";
+          const tag = p.source === "vault" ? "[Vault] " : "";
+          const idxTag = p.melomgCacheKey ? " [Indexed]" : "";
+          const selected = currentPath && full.toLowerCase() === currentPath.toLowerCase() ? "selected" : "";
+          return `<option value="${esc(full)}" ${selected}>${esc(tag + (p.fileName || p.relativePath || full))}${esc(idxTag)}</option>`;
+        }).join("");
+      row.classList.remove("hidden");
+      if (!currentPath && list[0]?.fullPath) {
+        const pdfEl = modal.querySelector("#specMelomgPdfPath");
+        if (pdfEl) pdfEl.value = list[0].fullPath;
+        select.value = list[0].fullPath;
+      }
+    } catch {
+      row.classList.add("hidden");
+    }
   };
 
   const syncImagePreview = async () => {
@@ -1469,12 +1641,14 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
       btn.classList.toggle("active", btn.dataset.specEditorView === editorView);
     }
 
+    const topicLower = String(spec?.topic || "").toLowerCase();
+    const supportsPdfPicker = supportsImg || topicLower === "table";
     modal.querySelector("#specContentFormPane")?.classList.toggle("hidden", !showForm);
     modal.querySelector("#specContentRawPane").classList.toggle("hidden", showForm || currentMode !== "data");
     modal.querySelector("#specContentFilePane").classList.toggle("hidden", currentMode !== "bodyFile");
     modal.querySelector("#specContentImagePane").classList.toggle("hidden", !supportsImg || currentMode !== "data");
     modal.querySelector("#specContentImageMetaFields")?.classList.add("hidden");
-    modal.querySelector("#specMelomgDetails").classList.toggle("hidden", !supportsImg || currentMode !== "data");
+    modal.querySelector("#specMelomgDetails").classList.toggle("hidden", !supportsPdfPicker || currentMode !== "data");
   };
 
   const renderSubtypeControls = (def) => {
@@ -1638,6 +1812,11 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     if (melomgDpiEl) melomgDpiEl.value = "220";
     const melomgMaskEl = modal.querySelector("#specMelomgMaskAll");
     if (melomgMaskEl) melomgMaskEl.checked = false;
+    const melomgSplitEl = modal.querySelector("#specMelomgSplitPanels");
+    if (melomgSplitEl) melomgSplitEl.checked = false;
+    const melomgCoordsEl = modal.querySelector("#specMelomgEmitCoords");
+    const specTopicLower = String(spec?.topic || "").toLowerCase();
+    if (melomgCoordsEl) melomgCoordsEl.checked = specTopicLower === "relabel" || specTopicLower === "diagram-explore";
     const melomgBtn = modal.querySelector("#btnSpecMelomgExtract");
     if (melomgBtn) {
       melomgBtn.disabled = false;
@@ -1646,6 +1825,7 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     clearMelomgPreview();
     syncModePanes();
+    void populateSpecMelomgPdfs();
     void syncImagePreview();
     void runLiveValidation();
   };
@@ -1908,6 +2088,75 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     void syncImagePreview();
   };
 
+  const specPdfSelect = modal.querySelector("#specMelomgPdfSelect");
+  if (specPdfSelect) {
+    specPdfSelect.onchange = () => {
+      if (specPdfSelect.value) {
+        modal.querySelector("#specMelomgPdfPath").value = specPdfSelect.value;
+      }
+    };
+  }
+
+  const runSpecMelomgScan = async () => {
+    const pdfPath = modal.querySelector("#specMelomgPdfPath").value.trim();
+    if (!pdfPath) {
+      toast("Choose a PDF file first.", "warn");
+      return;
+    }
+    const reqId = ++melomgReqId;
+    const targetSpecId = activeSpecId;
+    const statusEl = modal.querySelector("#specMelomgStatus");
+    const listEl = modal.querySelector("#specMelomgFigureList");
+    if (statusEl) statusEl.textContent = "Scanning PDF...";
+    try {
+      const summary = await rpc.call("melomg.pdf.ingest", {
+        pdfPath,
+        workspaceDirectory: appState.activeWorkspaceDir || undefined
+      });
+      if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
+      const figs = Array.isArray(summary?.figures) ? summary.figures : [];
+      if (!listEl) return;
+      if (figs.length === 0) {
+        listEl.innerHTML = `<div class="muted" style="font-size:11.5px;">No figures or tables detected in this PDF.</div>`;
+        listEl.classList.remove("hidden");
+        return;
+      }
+      listEl.innerHTML = figs.map((f) => {
+        const title = f.figureNumber ? `${f.label || `Figure ${f.figureNumber}`}` : (f.label || f.figureId || `Figure #${f.index}`);
+        const cap = String(f.caption || "").trim();
+        return `
+          <button type="button" class="spec-melomg-pick-item" data-pick-fig-id="${esc(f.figureId || f.figureNumber || `#f${f.index}`)}">
+            <div class="row-between gap-6">
+              <strong>${esc(title)}</strong>
+              <span class="pill">p.${esc(String(f.pageNumber ?? "?"))} · ${esc(f.category || "figure")}</span>
+            </div>
+            ${cap ? `<span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(cap)}</span>` : ""}
+          </button>
+        `;
+      }).join("");
+      listEl.classList.remove("hidden");
+      for (const itemBtn of listEl.querySelectorAll("[data-pick-fig-id]")) {
+        itemBtn.onclick = () => {
+          const q = itemBtn.dataset.pickFigId || "";
+          if (!q) return;
+          modal.querySelector("#specMelomgQuery").value = q;
+          modal.querySelector("#btnSpecMelomgExtract")?.click();
+        };
+      }
+      if (statusEl) statusEl.textContent = `${figs.length} item(s) found`;
+    } catch (err) {
+      if (!closed && reqId === melomgReqId) {
+        toast(err.message || "Failed to scan PDF.", "error");
+        if (statusEl) statusEl.textContent = appState.melomgAvailable ? "Ready" : "Not detected";
+      }
+    }
+  };
+
+  const btnScanVault = modal.querySelector("#btnSpecMelomgScan");
+  if (btnScanVault) btnScanVault.onclick = () => void runSpecMelomgScan();
+  const btnScanInline = modal.querySelector("#btnSpecMelomgScanInline");
+  if (btnScanInline) btnScanInline.onclick = () => void runSpecMelomgScan();
+
   modal.querySelector("#btnSpecMelomgBrowsePdf").onclick = async () => {
     try {
       const res = await rpc.call("shell.dialog.openFile", {
@@ -1925,18 +2174,27 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
     const query = modal.querySelector("#specMelomgQuery").value.trim();
     const dpi = parseInt(modal.querySelector("#specMelomgDpi").value, 10) || 220;
     const maskAll = modal.querySelector("#specMelomgMaskAll").checked;
+    const splitPanelsChecked = Boolean(modal.querySelector("#specMelomgSplitPanels")?.checked);
+    const emitCoordsChecked = Boolean(modal.querySelector("#specMelomgEmitCoords")?.checked);
+    const { spec } = getContext();
+    const isTableSpec = String(spec?.topic || "").toLowerCase() === "table";
     if (!pdfPath) {
       toast("Choose a PDF file first.", "warn");
       return;
     }
     if (!query) {
-      toast("Enter a figure query (e.g. Figure 1.1 or f1) first.", "warn");
+      toast("Enter a figure query (e.g. Figure 1.1 or f1) or click Scan first.", "warn");
       return;
     }
     const reqId = ++melomgReqId;
     const targetSpecId = activeSpecId;
     const btn = modal.querySelector("#btnSpecMelomgExtract");
     const statusEl = modal.querySelector("#specMelomgStatus");
+    const panelStrip = modal.querySelector("#specMelomgPanelList");
+    if (panelStrip) {
+      panelStrip.innerHTML = "";
+      panelStrip.classList.add("hidden");
+    }
     btn.disabled = true;
     btn.textContent = "Extracting...";
     const progressHandler = (payload) => {
@@ -1955,25 +2213,32 @@ function openSpecContentModal(compId, specId, mutate, onClosed) {
         format: "png",
         dpi,
         obfuscateAllLabels: maskAll,
-        ignoreSavedMasks: !maskAll
+        ignoreSavedMasks: !maskAll,
+        emitCoords: emitCoordsChecked,
+        splitPanels: splitPanelsChecked,
+        includeMetadata: emitCoordsChecked || maskAll,
+        tableFormat: isTableSpec ? "both" : "image"
       });
       if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
-      const first = Array.isArray(extracted) ? extracted[0] : null;
-      if (first?.imagePath) {
-        const attachedPath = await importOrRelativizeWorkspaceFile(first.imagePath, "image");
-        if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
-        modal.querySelector("#specContentImagePath").value = attachedPath;
-        applyImagePathToJsonEditor(attachedPath);
-        void syncImagePreview();
-        const mapped = await rpc.call("shell.assets.map", { filePath: resolvePreviewFilePath(attachedPath) });
-        if (closed || reqId !== melomgReqId || activeSpecId !== targetSpecId) return;
-        if (mapped?.url) {
-          modal.querySelector("#specMelomgPreviewWrap").classList.remove("hidden");
-          modal.querySelector("#specMelomgPreviewImg").src = mapped.url;
-          modal.querySelector("#specMelomgPreviewPath").textContent = attachedPath;
-          modal.querySelector("#specMelomgPreviewMeta").textContent = `${first.figureNumber || first.figureId || "Figure"}`;
+      const items = Array.isArray(extracted) ? extracted.filter((x) => x?.imagePath || x?.outputMarkdownPath) : [];
+      if (items.length > 0) {
+        if (items.length > 1 && panelStrip) {
+          panelStrip.innerHTML = items.map((it, idx) => `
+            <button type="button" class="btn btn-xs btn-ghost" data-pick-panel-idx="${idx}">
+              ${esc(it.panelLabel ? `Panel ${it.panelLabel}` : (it.figureNumber || `Item ${idx + 1}`))}
+            </button>
+          `).join("");
+          panelStrip.classList.remove("hidden");
+          for (const pBtn of panelStrip.querySelectorAll("[data-pick-panel-idx]")) {
+            pBtn.onclick = () => {
+              const idx = parseInt(pBtn.dataset.pickPanelIdx, 10);
+              if (!Number.isNaN(idx) && items[idx]) {
+                void applyExtractedFigureToSpec(items[idx], targetSpecId, reqId);
+              }
+            };
+          }
         }
-        toast("Figure extracted and attached.", "ok");
+        await applyExtractedFigureToSpec(items[0], targetSpecId, reqId);
       } else {
         toast("No figures matched the query.", "warn");
       }

@@ -115,10 +115,15 @@ public static class DependencyInjection
     {
         services.TryAddSingleton<IPdfFigureExtractionPort, NullPdfFigureExtractionPort>();
         services.TryAddSingleton<IMelomgControlPanelManager, NullMelomgControlPanelManager>();
+        services.TryAddSingleton<IImageProcessor, NullImageProcessor>();
         services.AddScoped<AddAssetHandler>();
         services.AddScoped<DiscoverWorkspacePdfsHandler>();
+        services.AddScoped<IngestPdfWithCacheHandler>();
         services.AddScoped<ExtractPdfFiguresHandler>();
         services.AddScoped<UnpackPdfHandler>();
+        services.AddScoped<GetMediaLibraryHandler>();
+        services.AddScoped<GetAssetThumbnailHandler>();
+        services.AddScoped<OptimizeMediaImageHandler>();
         return services;
     }
 
@@ -163,6 +168,8 @@ public static class DependencyInjection
         services.AddScoped<PullSessionMetadataHandler>();
         services.AddScoped<UploadSessionAssetHandler>();
         services.AddScoped<CleanupUploadVaultHandler>();
+        services.AddScoped<ScanUnusedSessionAssetsHandler>();
+        services.AddScoped<PruneUnusedSessionAssetsHandler>();
         return services;
     }
 }

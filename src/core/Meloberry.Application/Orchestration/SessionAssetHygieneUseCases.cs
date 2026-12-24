@@ -1,0 +1,445 @@
+using System.Text.Json;
+using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
+using Meloberry.Application.Media;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Kernel;
+
+namespace Meloberry.Application.Orchestration;
+
+public sealed record ScanUnusedSessionAssetsCommand(
+    string? SessionId = null,
+    string? WorkspaceDirectory = null);
+
+public sealed record UnusedSessionAssetDto(
+    string RelativePath,
+    string FullPath,
+    long ByteLength,
+    DateTimeOffset LastWriteTimeUtc,
+    IReadOnlyList<string> CompanionPaths);
+
+public sealed record SessionAssetHygieneReportDto(
+    string? SessionId,
+    string StorageDirectory,
+    int TotalAssetFileCount,
+    int ReferencedAssetCount,
+    int UnusedAssetCount,
+    long TotalAssetBytes,
+    long UnusedAssetBytes,
+    IReadOnlyList<UnusedSessionAssetDto> UnusedAssets);
+
+public sealed record PruneUnusedSessionAssetsCommand(
+    string? SessionId = null,
+    string? WorkspaceDirectory = null,
+    IReadOnlyList<string>? RelativePaths = null,
+    bool PruneVaultOrphans = true,
+    string Source = "cli");
+
+public sealed record PruneUnusedSessionAssetsResponse(
+    string? SessionId,
+    string StorageDirectory,
+    int RemovedFileCount,
+    long ReclaimedBytes,
+    int VaultOrphansRemoved,
+    long VaultReclaimedBytes,
+    IReadOnlyList<string> RemovedRelativePaths);
+
+/// <summary>
+/// Cross-domain session asset hygiene scanner that compares files under <c>&lt;session&gt;/assets/</c>
+/// against all asset paths referenced by both <c>.meloberry/draft.json</c> and the published
+/// <see cref="Meloberry.Domain.ContentSpecs.Ir.StudySession"/> database, preserving companion
+/// sidecar files (<c>.meta.json</c>, <c>.coords.json</c>, <c>.svg</c>, <c>.md</c>) of active images.
+/// </summary>
+public sealed class ScanUnusedSessionAssetsHandler(
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    ManagedSessionResolver sessionResolver,
+    IWorkspaceRepository workspaceRepository,
+    IDraftRepository draftRepository)
+{
+    private static readonly string[] CompanionSuffixes = [".meta.json", ".coords.json", ".svg", ".md"];
+
+    public async Task<Result<SessionAssetHygieneReportDto>> HandleAsync(
+        ScanUnusedSessionAssetsCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var targetRes = await ResolveTargetDirectoryAsync(command.SessionId, command.WorkspaceDirectory, cancellationToken);
+        if (!targetRes.IsSuccess) return targetRes.Error!;
+        var (sessionId, storageDir) = targetRes.Value;
+
+        var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Collect references from draft.json if present
+        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(storageDir, cancellationToken);
+        if (draftRes.IsSuccess)
+        {
+            CollectDraftReferencedPaths(draftRes.Value, referenced);
+        }
+
+        // 2. Collect references from published StudySession DB if present
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            var foundSession = await workspaceRepository.FindSessionAsync(sessionId, cancellationToken);
+            if (foundSession is not null)
+            {
+                foreach (var p in WorkspaceAssetCollector.CollectSessionAssets(foundSession.Session))
+                    AddNormalizedReference(referenced, p);
+            }
+        }
+
+        // 3. Always protect placeholder.png if present
+        referenced.Add("assets/placeholder.png");
+
+        var assetsRoot = Path.Combine(storageDir, "assets");
+        if (!Directory.Exists(assetsRoot))
+        {
+            return new SessionAssetHygieneReportDto(
+                SessionId: sessionId,
+                StorageDirectory: storageDir,
+                TotalAssetFileCount: 0,
+                ReferencedAssetCount: referenced.Count(r => !string.Equals(r, "assets/placeholder.png", StringComparison.OrdinalIgnoreCase)),
+                UnusedAssetCount: 0,
+                TotalAssetBytes: 0,
+                UnusedAssetBytes: 0,
+                UnusedAssets: []);
+        }
+
+        var allFiles = Directory.EnumerateFiles(assetsRoot, "*", SearchOption.AllDirectories)
+            .Select(full =>
+            {
+                var rel = PathConfinement.NormalizeRelativeAssetPath(Path.GetRelativePath(storageDir, full))
+                    ?? Path.GetRelativePath(storageDir, full).Replace('\\', '/');
+                var info = new FileInfo(full);
+                return (FullPath: Path.GetFullPath(full), RelativePath: rel, Length: info.Length, LastWriteUtc: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+            })
+            .OrderBy(x => x.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Build set of base stems belonging to referenced assets so their companion sidecars are protected
+        var referencedStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var refPath in referenced)
+        {
+            if (TryGetAssetStem(refPath, out var stem))
+                referencedStems.Add(stem);
+        }
+
+        var unusedPrimary = new List<(string FullPath, string RelativePath, long Length, DateTimeOffset LastWriteUtc)>();
+        var unusedCompanionsByStem = new Dictionary<string, List<(string RelativePath, long Length)>>(StringComparer.OrdinalIgnoreCase);
+        var primaryStemsPresent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        long totalBytes = 0;
+        foreach (var f in allFiles)
+            totalBytes += f.Length;
+
+        foreach (var f in allFiles)
+        {
+            if (referenced.Contains(f.RelativePath))
+                continue;
+
+            bool isCompanion = TryMatchCompanionStem(f.RelativePath, out var companionStem);
+            if (isCompanion && referencedStems.Contains(companionStem))
+                continue;
+
+            if (!isCompanion)
+            {
+                unusedPrimary.Add(f);
+                if (TryGetAssetStem(f.RelativePath, out var stem))
+                    primaryStemsPresent.Add(stem);
+            }
+            else
+            {
+                if (!unusedCompanionsByStem.TryGetValue(companionStem, out var list))
+                {
+                    list = [];
+                    unusedCompanionsByStem[companionStem] = list;
+                }
+                list.Add((f.RelativePath, f.Length));
+            }
+        }
+
+        var unusedDtos = new List<UnusedSessionAssetDto>();
+        long unusedBytes = 0;
+
+        foreach (var item in unusedPrimary)
+        {
+            var companions = new List<string>();
+            long itemTotalBytes = item.Length;
+
+            if (TryGetAssetStem(item.RelativePath, out var stem) &&
+                unusedCompanionsByStem.TryGetValue(stem, out var compList))
+            {
+                foreach (var (compRel, compLen) in compList)
+                {
+                    companions.Add(compRel);
+                    itemTotalBytes += compLen;
+                }
+                unusedCompanionsByStem.Remove(stem);
+            }
+
+            unusedBytes += itemTotalBytes;
+            unusedDtos.Add(new UnusedSessionAssetDto(
+                RelativePath: item.RelativePath,
+                FullPath: item.FullPath,
+                ByteLength: itemTotalBytes,
+                LastWriteTimeUtc: item.LastWriteUtc,
+                CompanionPaths: companions));
+        }
+
+        // Any orphaned sidecars whose primary image was already deleted also surface as unused
+        foreach (var remaining in unusedCompanionsByStem.Values.SelectMany(v => v))
+        {
+            var full = Path.Combine(storageDir, remaining.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            var lastWrite = File.Exists(full) ? new DateTimeOffset(File.GetLastWriteTimeUtc(full), TimeSpan.Zero) : DateTimeOffset.UtcNow;
+            unusedBytes += remaining.Length;
+            unusedDtos.Add(new UnusedSessionAssetDto(
+                RelativePath: remaining.RelativePath,
+                FullPath: full,
+                ByteLength: remaining.Length,
+                LastWriteTimeUtc: lastWrite,
+                CompanionPaths: []));
+        }
+
+        unusedDtos.Sort((a, b) => string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase));
+
+        int usedCount = allFiles.Count - unusedDtos.Sum(u => 1 + u.CompanionPaths.Count);
+        return new SessionAssetHygieneReportDto(
+            SessionId: sessionId,
+            StorageDirectory: storageDir,
+            TotalAssetFileCount: allFiles.Count,
+            ReferencedAssetCount: Math.Max(0, usedCount),
+            UnusedAssetCount: unusedDtos.Count,
+            TotalAssetBytes: totalBytes,
+            UnusedAssetBytes: unusedBytes,
+            UnusedAssets: unusedDtos);
+    }
+
+    internal async Task<Result<(string? SessionId, string StorageDirectory)>> ResolveTargetDirectoryAsync(
+        string? explicitSessionId,
+        string? workspaceDirectory,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitSessionId))
+        {
+            var resolved = await sessionResolver.ResolveTargetSessionAsync(explicitSessionId, null, cancellationToken);
+            if (!resolved.IsSuccess) return resolved.Error!;
+            return (resolved.Value.SessionId, resolved.Value.StorageDirectory);
+        }
+
+        if (!string.IsNullOrWhiteSpace(workspaceDirectory))
+        {
+            var fullWs = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(workspaceDirectory));
+            if (!workingDirectoryProvider.DirectoryExists(fullWs))
+                return new Error("Draft.WorkspaceNotFound", $"Workspace '{fullWs}' does not exist.", ErrorType.NotFound);
+
+            var dirName = Path.GetFileName(fullWs);
+            string? inferredSessionId = null;
+            if (!string.IsNullOrWhiteSpace(dirName))
+            {
+                var entry = await workspaceRepository.GetCatalogEntryAsync(dirName, cancellationToken);
+                if (entry is not null) inferredSessionId = entry.Id;
+            }
+            return (inferredSessionId, fullWs);
+        }
+
+        var autoResolved = await sessionResolver.ResolveTargetSessionAsync(null, null, cancellationToken);
+        if (autoResolved.IsSuccess)
+            return (autoResolved.Value.SessionId, autoResolved.Value.StorageDirectory);
+
+        var cwd = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.GetCurrentDirectory());
+        if (workingDirectoryProvider.DirectoryExists(cwd))
+            return (null, cwd);
+
+        return autoResolved.Error!;
+    }
+
+    private static void CollectDraftReferencedPaths(WorkspaceDraft draft, HashSet<string> referenced)
+    {
+        var collected = new List<string>();
+        foreach (var comp in draft.Components)
+        {
+            foreach (var spec in comp.OrderedItems ?? [])
+            {
+                var content = spec.Content;
+                if (content is null) continue;
+
+                if (!string.IsNullOrWhiteSpace(content.BodyFile))
+                    AddNormalizedReference(referenced, content.BodyFile);
+
+                if (content.Data is { ValueKind: JsonValueKind.Object } obj)
+                {
+                    collected.Clear();
+                    ScaffoldGenerator.CollectImagePathsFromElement(obj, collected);
+                    foreach (var p in collected)
+                        AddNormalizedReference(referenced, p);
+                }
+            }
+        }
+    }
+
+    private static void AddNormalizedReference(HashSet<string> referenced, string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return;
+        var norm = PathConfinement.NormalizeRelativeAssetPath(rawPath);
+        if (!string.IsNullOrWhiteSpace(norm))
+            referenced.Add(norm);
+    }
+
+    private static bool TryMatchCompanionStem(string relativePath, out string stem)
+    {
+        foreach (var suffix in CompanionSuffixes)
+        {
+            if (relativePath.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && relativePath.Length > suffix.Length)
+            {
+                stem = relativePath[..^suffix.Length];
+                return true;
+            }
+        }
+        stem = string.Empty;
+        return false;
+    }
+
+    private static bool TryGetAssetStem(string relativePath, out string stem)
+    {
+        if (TryMatchCompanionStem(relativePath, out stem))
+            return true;
+        var ext = Path.GetExtension(relativePath);
+        if (string.IsNullOrEmpty(ext))
+        {
+            stem = relativePath;
+            return true;
+        }
+        stem = relativePath[..^ext.Length];
+        return !string.IsNullOrWhiteSpace(stem);
+    }
+}
+
+public sealed class PruneUnusedSessionAssetsHandler(
+    ScanUnusedSessionAssetsHandler scanHandler,
+    IUploadVaultStore? uploadVaultStore = null,
+    IChainTransactionManager? transactionManager = null,
+    IBuildSignalWriter? signalWriter = null,
+    IWorkspaceEventBus? eventBus = null)
+{
+    public async Task<Result<PruneUnusedSessionAssetsResponse>> HandleAsync(
+        PruneUnusedSessionAssetsCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var scanRes = await scanHandler.HandleAsync(
+            new ScanUnusedSessionAssetsCommand(command.SessionId, command.WorkspaceDirectory),
+            cancellationToken);
+        if (!scanRes.IsSuccess) return scanRes.Error!;
+
+        var report = scanRes.Value;
+        HashSet<string>? selectedSet = command.RelativePaths is { Count: > 0 }
+            ? command.RelativePaths
+                .Select(PathConfinement.NormalizeRelativeAssetPath)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        var targets = selectedSet is null
+            ? report.UnusedAssets
+            : report.UnusedAssets.Where(u => selectedSet.Contains(u.RelativePath)).ToList();
+
+        if (targets.Count == 0)
+        {
+            return new PruneUnusedSessionAssetsResponse(
+                SessionId: report.SessionId,
+                StorageDirectory: report.StorageDirectory,
+                RemovedFileCount: 0,
+                ReclaimedBytes: 0,
+                VaultOrphansRemoved: 0,
+                VaultReclaimedBytes: 0,
+                RemovedRelativePaths: []);
+        }
+
+        using var tx = transactionManager?.Begin();
+        transactionManager?.NotifyWorkspaceMutating(report.StorageDirectory);
+
+        var removedPaths = new List<string>();
+        long reclaimedBytes = 0;
+
+        foreach (var item in targets)
+        {
+            var filesToRemove = new List<string> { item.RelativePath };
+            filesToRemove.AddRange(item.CompanionPaths);
+
+            foreach (var rel in filesToRemove)
+            {
+                if (!PathConfinement.TryResolveInside(report.StorageDirectory, rel, out var fullPath))
+                    continue;
+                if (!File.Exists(fullPath))
+                    continue;
+
+                long len = new FileInfo(fullPath).Length;
+                transactionManager?.BackupFileForRollback(fullPath);
+                File.Delete(fullPath);
+                removedPaths.Add(rel);
+                reclaimedBytes += len;
+
+                // Unlink corresponding role='asset' Vault entry if this file matches a session alias
+                if (uploadVaultStore is not null && !string.IsNullOrWhiteSpace(report.SessionId))
+                {
+                    var fileName = Path.GetFileName(rel);
+                    await uploadVaultStore.UnlinkSessionAssetAsync(report.SessionId, fileName, pruneOrphans: false, cancellationToken);
+                }
+            }
+        }
+
+        // Remove any empty nested subdirectories under assets/
+        var assetsRoot = Path.Combine(report.StorageDirectory, "assets");
+        if (Directory.Exists(assetsRoot))
+        {
+            foreach (var subDir in Directory.EnumerateDirectories(assetsRoot, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(d => d.Length))
+            {
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(subDir).Any())
+                        Directory.Delete(subDir, recursive: false);
+                }
+                catch { }
+            }
+        }
+
+        tx?.Commit();
+
+        int vaultOrphansRemoved = 0;
+        long vaultReclaimed = 0;
+        if (command.PruneVaultOrphans && uploadVaultStore is not null)
+        {
+            var cleanup = await uploadVaultStore.PruneOrphanedAssetsAsync(cancellationToken);
+            vaultOrphansRemoved = cleanup.RemovedAssetCount;
+            vaultReclaimed = cleanup.ReclaimedBytes;
+        }
+
+        if (removedPaths.Count > 0)
+        {
+            var src = string.IsNullOrWhiteSpace(command.Source) ? "cli" : command.Source.Trim();
+            if (signalWriter is not null)
+            {
+                await signalWriter.WriteAssetsUpdatedSignalAsync(
+                    new AssetsSignalRequest(report.StorageDirectory, removedPaths, src, report.StorageDirectory),
+                    cancellationToken);
+            }
+            eventBus?.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(report.StorageDirectory, removedPaths, src));
+        }
+
+        return new PruneUnusedSessionAssetsResponse(
+            SessionId: report.SessionId,
+            StorageDirectory: report.StorageDirectory,
+            RemovedFileCount: removedPaths.Count,
+            ReclaimedBytes: reclaimedBytes,
+            VaultOrphansRemoved: vaultOrphansRemoved,
+            VaultReclaimedBytes: vaultReclaimed,
+            RemovedRelativePaths: removedPaths);
+    }
+}

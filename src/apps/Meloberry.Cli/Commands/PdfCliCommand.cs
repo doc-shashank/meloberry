@@ -14,13 +14,15 @@ public sealed class PdfCliCommand : CliCommand
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "skip-model", "include-caption", "include-captions", "obfuscate-labels",
-        "emit-boxes-yaml", "emit-boxes-json", "no-signal", "no-figures", "headings-only"
+        "emit-boxes-yaml", "emit-boxes-json", "no-signal", "no-figures", "headings-only",
+        "coords", "tight-label-masks", "split-panels", "preserve-vectors", "refresh"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "workspace", "confidence", "out-subdir", "assets-subdir", "provider",
-        "format", "for", "pages", "pattern", "out"
+        "format", "for", "pages", "pattern", "out",
+        "table-format", "mask-padding", "split-level", "folder-threshold", "asset-layout", "heading"
     };
 
     public PdfCliCommand()
@@ -52,6 +54,17 @@ public sealed class PdfCliCommand : CliCommand
                 "--emit-boxes-json         Emit Session-IR-ready normalized [0..1] 'boxes' JSON array (use --for relabel|diagram-explore).",
                 "--emit-boxes-yaml         Emit legacy normalized [0..1] 'boxes:' YAML (use --for relabel|diagram-explore).",
                 "--for <spec>              Target format for --emit-boxes-json / --emit-boxes-yaml: 'relabel' (default) or 'diagram-explore'.",
+                "--table-format <mode>     Table output format: 'image', 'markdown', or 'both'.",
+                "--coords                  Emit standalone <figure>.coords.json normalized label coordinate files.",
+                "--tight-label-masks       Snap detected label mask boxes tightly to rendered ink pixels.",
+                "--mask-padding <px>       Extra pixel margin around label mask boxes (default: 1).",
+                "--split-panels            Split multi-panel figures (A, B, C...) into individual sub-panel crops.",
+                "--preserve-vectors        Export vector-heavy diagrams/chemical schemes as crisp SVG alongside raster.",
+                "--split-level <1..6>      Max heading level used to split sections during 'pdf unpack' (default: 2).",
+                "--folder-threshold <1..6> Heading level below which sections group into folders during 'pdf unpack' (default: 2).",
+                "--asset-layout <mode>     Asset organization for 'pdf unpack': 'assigned' (default) or 'bulk'.",
+                "--heading <query>         Filter 'pdf text' or 'pdf unpack' to a specific heading substring.",
+                "--refresh                 Force re-indexing on 'pdf index' instead of reusing cached MELOMG analysis.",
                 "--no-signal               Suppress .meloberry/events.jsonl assets_updated emission."
             ],
             Examples:
@@ -71,6 +84,7 @@ public sealed class PdfCliCommand : CliCommand
     public sealed class Handler(
         IPdfFigureExtractionPort pdfExtraction,
         IWorkingDirectoryProvider workingDirectoryProvider,
+        IngestPdfWithCacheHandler ingestPdfHandler,
         ExtractPdfFiguresHandler extractFiguresHandler,
         UnpackPdfHandler unpackPdfHandler) : ICommandHandler
     {
@@ -221,11 +235,18 @@ public sealed class PdfCliCommand : CliCommand
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var ingestRes = await pdfExtraction.IngestPdfAsync(fullPdf, workspace, confidence, ct: context.CancellationToken);
+            var ingestRes = await ingestPdfHandler.HandleAsync(
+                new IngestPdfWithCacheCommand(
+                    PdfPath: fullPdf,
+                    WorkspaceDirectory: workspace,
+                    ConfidenceOverride: confidence,
+                    Refresh: context.HasFlag("refresh")),
+                context.CancellationToken);
             if (!ingestRes.IsSuccess)
                 return ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var doc = ingestRes.Value;
+            var doc = ingestRes.Value.Summary;
+            bool reusedFromVaultCache = ingestRes.Value.ReusedFromVaultCache;
             var cleanedFigures = doc.Figures
                 .Select(f =>
                 {
@@ -261,10 +282,11 @@ public sealed class PdfCliCommand : CliCommand
                     doc.Vocab,
                     doc.Anomalies,
                     doc.SuspectPages,
+                    reusedFromVaultCache,
                     figures = context.GlobalOptions.Quiet ? null : cleanedFigures,
                     warnings = warnings.Count > 0 ? warnings : null
                 },
-                $"Indexed '{doc.Title}' ({doc.DocumentId}): {doc.PageCount} page(s), {doc.FigureCount} figure(s) [{doc.InferenceEngine}].");
+                $"Indexed '{doc.Title}' ({doc.DocumentId}): {doc.PageCount} page(s), {doc.FigureCount} figure(s) [{doc.InferenceEngine}]{(reusedFromVaultCache ? " (vault cache hit)" : string.Empty)}.");
             return ExitCodes.Success;
         }
 
@@ -306,6 +328,24 @@ public sealed class PdfCliCommand : CliCommand
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
             bool detectLabelsOnly = (emitBoxesYaml || emitBoxesJson) && !obfuscateLabels;
 
+            int? maskPaddingPx = null;
+            var rawMaskPad = context.GetOptionValue("mask-padding");
+            if (!string.IsNullOrWhiteSpace(rawMaskPad))
+            {
+                if (!int.TryParse(rawMaskPad, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPad) || parsedPad < 0 || parsedPad > 64)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --mask-padding '{rawMaskPad}'. Provide an integer between 0 and 64.", context.GlobalOptions.Json);
+                maskPaddingPx = parsedPad;
+            }
+
+            var tableFormat = context.GetOptionValue("table-format");
+            if (!string.IsNullOrWhiteSpace(tableFormat) &&
+                !tableFormat.Trim().ToLowerInvariant().Equals("image", StringComparison.Ordinal) &&
+                !tableFormat.Trim().ToLowerInvariant().Equals("markdown", StringComparison.Ordinal) &&
+                !tableFormat.Trim().ToLowerInvariant().Equals("both", StringComparison.Ordinal))
+            {
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --table-format '{tableFormat}'. Use 'image', 'markdown', or 'both'.", context.GlobalOptions.Json);
+            }
+
             var extractRes = await extractFiguresHandler.HandleAsync(
                 new ExtractPdfFiguresCommand(
                     WorkspaceDirectory: workspace,
@@ -321,7 +361,13 @@ public sealed class PdfCliCommand : CliCommand
                     EmitSignal: false,
                     SuppressSignal: context.HasFlag("no-signal"),
                     RetainDatabase: true,
-                    DetectLabelsMetadataOnly: detectLabelsOnly),
+                    DetectLabelsMetadataOnly: detectLabelsOnly,
+                    TableFormat: tableFormat,
+                    EmitCoords: context.HasFlag("coords"),
+                    TightLabelMasks: context.HasFlag("tight-label-masks"),
+                    MaskPaddingPx: maskPaddingPx,
+                    SplitPanels: context.HasFlag("split-panels"),
+                    PreserveVectors: context.HasFlag("preserve-vectors")),
                 context.CancellationToken);
 
             if (!extractRes.IsSuccess)
@@ -359,6 +405,12 @@ public sealed class PdfCliCommand : CliCommand
                         fig.PageNumber,
                         fig.ImagePath,
                         fig.MasksPath,
+                        fig.Category,
+                        fig.OutputMarkdownPath,
+                        fig.CoordsJsonPath,
+                        fig.VectorSvgPath,
+                        fig.ParentFigureId,
+                        fig.PanelLabel,
                         fig.PixelWidth,
                         fig.PixelHeight,
                         caption = cleanCap,
@@ -465,7 +517,8 @@ public sealed class PdfCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{requestedFormat}'. Use 'markdown' or 'json'.", context.GlobalOptions.Json);
 
             var melomgFormat = headingsOnly ? "json" : requestedFormat;
-            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, melomgFormat, includeCaptions, ct: context.CancellationToken);
+            var headingQuery = context.GetOptionValue("heading");
+            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, melomgFormat, includeCaptions, headingQuery: headingQuery, ct: context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -591,6 +644,27 @@ public sealed class PdfCliCommand : CliCommand
             if (gateErr is not null)
                 return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
 
+            int splitLevel = 2;
+            var rawSplitLevel = context.GetOptionValue("split-level");
+            if (!string.IsNullOrWhiteSpace(rawSplitLevel) &&
+                (!int.TryParse(rawSplitLevel, NumberStyles.Integer, CultureInfo.InvariantCulture, out splitLevel) || splitLevel < 1 || splitLevel > 6))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --split-level '{rawSplitLevel}'. Provide an integer between 1 and 6.", context.GlobalOptions.Json);
+
+            int folderThreshold = 2;
+            var rawFolderThreshold = context.GetOptionValue("folder-threshold");
+            if (!string.IsNullOrWhiteSpace(rawFolderThreshold) &&
+                (!int.TryParse(rawFolderThreshold, NumberStyles.Integer, CultureInfo.InvariantCulture, out folderThreshold) || folderThreshold < 1 || folderThreshold > 6))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --folder-threshold '{rawFolderThreshold}'. Provide an integer between 1 and 6.", context.GlobalOptions.Json);
+
+            int? maskPaddingPx = null;
+            var rawMaskPad = context.GetOptionValue("mask-padding");
+            if (!string.IsNullOrWhiteSpace(rawMaskPad))
+            {
+                if (!int.TryParse(rawMaskPad, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPad) || parsedPad < 0 || parsedPad > 64)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --mask-padding '{rawMaskPad}'. Provide an integer between 0 and 64.", context.GlobalOptions.Json);
+                maskPaddingPx = parsedPad;
+            }
+
             var command = new UnpackPdfCommand(
                 PdfPath: context.PositionalArgs[1].Trim(),
                 WorkspaceDirectory: workspace,
@@ -604,7 +678,17 @@ public sealed class PdfCliCommand : CliCommand
                 Format: context.GetOptionValue("format") ?? "png",
                 ConfidenceThreshold: confidence,
                 SuppressSignal: context.HasFlag("no-signal"),
-                Source: "cli");
+                Source: "cli",
+                SplitLevel: splitLevel,
+                FolderThreshold: folderThreshold,
+                HeadingQuery: context.GetOptionValue("heading"),
+                AssetLayout: context.GetOptionValue("asset-layout") ?? "assigned",
+                TableFormat: context.GetOptionValue("table-format") ?? "both",
+                EmitCoords: context.HasFlag("coords"),
+                TightLabelMasks: context.HasFlag("tight-label-masks"),
+                MaskPaddingPx: maskPaddingPx,
+                SplitPanels: context.HasFlag("split-panels"),
+                PreserveVectors: context.HasFlag("preserve-vectors"));
 
             var unpackRes = await unpackPdfHandler.HandleAsync(command, context.CancellationToken);
             if (!unpackRes.IsSuccess)
