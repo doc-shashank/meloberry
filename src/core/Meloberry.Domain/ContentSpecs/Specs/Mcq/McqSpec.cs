@@ -18,4 +18,7 @@ public sealed class McqSpecDescriptor : IContentSpecDescriptor
         if (!string.IsNullOrWhiteSpace(mcq.ImagePath)) assets.Add(mcq.ImagePath);
         assets.AddRange(mcq.Options.Where(o => !string.IsNullOrWhiteSpace(o.ImagePath)).Select(o => o.ImagePath!));
     }
+
+    public string? InferQuestionSubtype(Question question) =>
+        question is McqQuestion mcq ? (mcq.IsMultiCorrect ? "multi" : "single") : null;
 }

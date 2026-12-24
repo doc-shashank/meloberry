@@ -25,7 +25,7 @@ public interface IDraftContentValidator
 
 public interface IDraftRepository
 {
-    Task<WorkspaceDraft> LoadOrCreateDefaultAsync(string workspaceDirectory, CancellationToken cancellationToken = default);
+    Task<Result<WorkspaceDraft>> LoadOrCreateDefaultAsync(string workspaceDirectory, CancellationToken cancellationToken = default);
     Task SaveAsync(string workspaceDirectory, WorkspaceDraft draft, CancellationToken cancellationToken = default);
 }
 

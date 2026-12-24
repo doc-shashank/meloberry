@@ -862,35 +862,31 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.GetDraftCanvasHtmlHandler>();
 
         var addComp = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            Op: "add-comp",
-            WorkspacePath: _fx.WorkDir,
-            ComponentKind: Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentKind.Article,
-            Title: "Renal Physiology"));
+            new Meloberry.Application.Drafting.DraftMutation.AddComponent(
+                Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentKind.Article,
+                "Renal Physiology"),
+            WorkspacePath: _fx.WorkDir));
         Assert.True(addComp.IsSuccess);
         var compId = addComp.Value.TargetComponentId!;
 
         var addFilled = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: _fx.WorkDir,
-            ComponentId: compId,
-            Topic: "text"));
+            new Meloberry.Application.Drafting.DraftMutation.AddSpec(compId, "text"),
+            WorkspacePath: _fx.WorkDir));
         Assert.True(addFilled.IsSuccess);
         var filledSpecId = addFilled.Value.TargetSpecId!;
 
         var setFilled = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            Op: "set-content",
-            WorkspacePath: _fx.WorkDir,
-            ComponentId: compId,
-            SpecId: filledSpecId,
-            ContentMode: Meloberry.Domain.Drafting.Scaffolding.BlueprintContentMode.Data,
-            Data: System.Text.Json.JsonSerializer.SerializeToElement(new { text = "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall." })));
+            new Meloberry.Application.Drafting.DraftMutation.SetSpecContent(
+                compId,
+                filledSpecId,
+                Meloberry.Domain.Drafting.Scaffolding.BlueprintContentMode.Data,
+                Data: System.Text.Json.JsonSerializer.SerializeToElement(new { text = "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall." })),
+            WorkspacePath: _fx.WorkDir));
         Assert.True(setFilled.IsSuccess);
 
         var addEmpty = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: _fx.WorkDir,
-            ComponentId: compId,
-            Topic: "callout"));
+            new Meloberry.Application.Drafting.DraftMutation.AddSpec(compId, "callout"),
+            WorkspacePath: _fx.WorkDir));
         Assert.True(addEmpty.IsSuccess);
 
         var res = await canvasHandler.HandleAsync(new Meloberry.Application.Orchestration.GetDraftCanvasHtmlQuery(

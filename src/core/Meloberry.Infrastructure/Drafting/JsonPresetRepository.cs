@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Drafting.Presets;
@@ -52,8 +51,52 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
     public async Task<WorkflowPreset?> FindCustomByIdAsync(string presetId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(presetId)) return null;
-        var all = await ListCustomPresetsAsync(cancellationToken);
-        return all.FirstOrDefault(p => string.Equals(p.Id, presetId.Trim(), StringComparison.OrdinalIgnoreCase));
+        var targetId = presetId.Trim();
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!Directory.Exists(PresetsDirectory))
+                return null;
+
+            // Fast-path: check deterministic sanitized filename first before scanning directory
+            var candidatePath = GetDefaultFilePath(targetId);
+            if (File.Exists(candidatePath))
+            {
+                var fastRead = await ReadPresetFileCoreAsync(candidatePath, cancellationToken);
+                if (fastRead.IsSuccess &&
+                    fastRead.Value.Scope == PresetFileScope.Workflow &&
+                    fastRead.Value.WorkflowPreset is { } fastWf &&
+                    string.Equals(fastWf.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return fastWf with { IsBuiltIn = false };
+                }
+            }
+
+            // Fallback scan for manually renamed preset files
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (var file in Directory.EnumerateFiles(PresetsDirectory, "*.mbypreset", SearchOption.TopDirectoryOnly)
+                         .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.Equals(Path.GetFullPath(file), candidatePath, cmp))
+                    continue;
+
+                var readRes = await ReadPresetFileCoreAsync(file, cancellationToken);
+                if (readRes.IsSuccess &&
+                    readRes.Value.Scope == PresetFileScope.Workflow &&
+                    readRes.Value.WorkflowPreset is { } wf &&
+                    string.Equals(wf.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return wf with { IsBuiltIn = false };
+                }
+            }
+
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<WorkflowPreset> SaveCustomPresetAsync(
@@ -71,7 +114,7 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
             var cleanPreset = preset with { IsBuiltIn = false };
             var targetPath = !string.IsNullOrWhiteSpace(explicitTargetFilePath)
                 ? Path.GetFullPath(explicitTargetFilePath.Trim())
-                : Path.Combine(PresetsDirectory, $"{SanitizeFileName(cleanPreset.Id)}.mbypreset");
+                : GetDefaultFilePath(cleanPreset.Id);
 
             // Remove any existing library file with the same preset ID (prevents duplicates on rename or explicit-path save)
             if (Directory.Exists(PresetsDirectory))
@@ -122,16 +165,40 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
 
             bool deletedAny = false;
             var targetId = presetId.Trim();
-            foreach (var file in Directory.EnumerateFiles(PresetsDirectory, "*.mbypreset", SearchOption.TopDirectoryOnly).ToArray())
+            var candidatePath = GetDefaultFilePath(targetId);
+
+            // Fast-path: check deterministic sanitized filename first
+            if (File.Exists(candidatePath))
             {
-                var readRes = await ReadPresetFileCoreAsync(file, cancellationToken);
-                if (readRes.IsSuccess &&
-                    readRes.Value.Scope == PresetFileScope.Workflow &&
-                    readRes.Value.WorkflowPreset is not null &&
-                    string.Equals(readRes.Value.WorkflowPreset.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                var fastRead = await ReadPresetFileCoreAsync(candidatePath, cancellationToken);
+                if (fastRead.IsSuccess &&
+                    fastRead.Value.Scope == PresetFileScope.Workflow &&
+                    fastRead.Value.WorkflowPreset is not null &&
+                    string.Equals(fastRead.Value.WorkflowPreset.Id, targetId, StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Delete(file);
+                    File.Delete(candidatePath);
                     deletedAny = true;
+                }
+            }
+
+            // Fallback scan only if fast-path didn't find/delete it
+            if (!deletedAny)
+            {
+                var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                foreach (var file in Directory.EnumerateFiles(PresetsDirectory, "*.mbypreset", SearchOption.TopDirectoryOnly).ToArray())
+                {
+                    if (string.Equals(Path.GetFullPath(file), candidatePath, cmp))
+                        continue;
+
+                    var readRes = await ReadPresetFileCoreAsync(file, cancellationToken);
+                    if (readRes.IsSuccess &&
+                        readRes.Value.Scope == PresetFileScope.Workflow &&
+                        readRes.Value.WorkflowPreset is not null &&
+                        string.Equals(readRes.Value.WorkflowPreset.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(file);
+                        deletedAny = true;
+                    }
                 }
             }
 
@@ -151,6 +218,9 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
 
     public Task<Result<MbyPresetFile>> ReadPresetFileAsync(string filePath, CancellationToken cancellationToken = default) =>
         ReadPresetFileCoreAsync(filePath, cancellationToken);
+
+    private string GetDefaultFilePath(string presetId) =>
+        Path.GetFullPath(Path.Combine(PresetsDirectory, $"{SanitizeFileName(presetId)}.mbypreset"));
 
     private static async Task<Result<MbyPresetFile>> ReadPresetFileCoreAsync(string filePath, CancellationToken cancellationToken)
     {

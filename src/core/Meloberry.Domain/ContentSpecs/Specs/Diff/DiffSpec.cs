@@ -176,6 +176,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
         public string DisplayName => "Differentiation Table";
         public QuestionType? QuestionType => Ir.QuestionType.Differentiation;
 
+        public string? InferQuestionSubtype(Question question) =>
+            PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) &&
+            !string.IsNullOrWhiteSpace(dp?.Mode)
+                ? dp.Mode
+                : null;
+
         public bool IsValidPackagePayload(
             string? payloadJson,
             Func<string?, bool> isSafeRelativeAssetPath,

@@ -31,7 +31,7 @@ public sealed class DraftContentValidator(
         var compFallbackSpec = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         int compIdx = 0;
-        foreach (var comp in draft.ResolveActiveComponents())
+        foreach (var comp in draft.Components)
         {
             compIdx++;
             var items = comp.OrderedItems ?? [];
@@ -44,7 +44,7 @@ public sealed class DraftContentValidator(
             foreach (var spec in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!WorkspaceDraft.IsSpecFilled(spec))
+                if (!DraftReadinessEvaluator.IsSpecFilled(spec))
                     continue;
 
                 hasAnyFilledSpec = true;
@@ -73,13 +73,6 @@ public sealed class DraftContentValidator(
                 if (assetErr is not null)
                 {
                     issues.Add(assetErr);
-                    continue;
-                }
-
-                var structuralIssue = ValidateParsedSpec(comp.Id, spec, parseRes.Value, draft.AllowPlaceholdersOnFinalize);
-                if (structuralIssue is not null)
-                {
-                    issues.Add(structuralIssue);
                     continue;
                 }
 
@@ -157,7 +150,7 @@ public sealed class DraftContentValidator(
             return null;
 
         var paths = new List<string>();
-        CollectImagePaths(obj, paths);
+        ScaffoldGenerator.CollectImagePathsFromElement(obj, paths);
         foreach (var rawPath in paths)
         {
             var norm = PathConfinement.NormalizeRelativeAssetPath(rawPath) ?? string.Empty;
@@ -187,30 +180,6 @@ public sealed class DraftContentValidator(
         return null;
     }
 
-    private static void CollectImagePaths(JsonElement el, List<string> paths)
-    {
-        if (el.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var p in el.EnumerateObject())
-            {
-                if (p.Name == "imagePath" && p.Value.ValueKind == JsonValueKind.String)
-                {
-                    var val = p.Value.GetString();
-                    if (!string.IsNullOrWhiteSpace(val)) paths.Add(val);
-                }
-                else if (p.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-                {
-                    CollectImagePaths(p.Value, paths);
-                }
-            }
-        }
-        else if (el.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in el.EnumerateArray())
-                CollectImagePaths(item, paths);
-        }
-    }
-
     private static (string CompId, string SpecId) MapLintTarget(
         string targetId,
         Dictionary<string, (string CompId, string SpecId)> targetLookup,
@@ -236,79 +205,5 @@ public sealed class DraftContentValidator(
             return (targetId, fallback);
 
         return (targetId, targetId);
-    }
-
-    private static DraftSpecValidationIssue? ValidateParsedSpec(
-        string compId,
-        BlueprintSpecInstance spec,
-        DeclarativeApplySpec parsed,
-        bool allowPlaceholders)
-    {
-        var questions = parsed.Questions;
-        var blocks = parsed.Blocks;
-
-        if (questions is { Count: > 0 })
-        {
-            var q = questions[0];
-            var qType = (q.Type ?? string.Empty).Trim().ToLowerInvariant();
-            if (qType == "mcq")
-            {
-                if (string.IsNullOrWhiteSpace(q.Text) && string.IsNullOrWhiteSpace(q.ImagePath))
-                    return new(compId, spec.Id, "Lint.McqEmptyPrompt", "MCQ must have a non-empty stem or image.");
-                if (q.Options.Count < 2 || q.Options.Count > 26)
-                    return new(compId, spec.Id, "Lint.McqOptionCount", $"MCQ must have 2..26 options (found {q.Options.Count}).");
-                if (!q.Options.Any(o => o.IsCorrect))
-                    return new(compId, spec.Id, "Lint.McqNoCorrectOption", "MCQ must mark at least one option as isCorrect: true.");
-            }
-            else if (qType == "flashcard")
-            {
-                bool hasFront = q.Front is not null && (!string.IsNullOrWhiteSpace(q.Front.Text) || !string.IsNullOrWhiteSpace(q.Front.ImagePath));
-                bool hasBack = q.Back is not null && (!string.IsNullOrWhiteSpace(q.Back.Text) || !string.IsNullOrWhiteSpace(q.Back.ImagePath));
-                if (!hasFront || !hasBack)
-                    return new(compId, spec.Id, "Lint.FlashcardEmptySide", "Flashcard must have non-empty front and back content.");
-            }
-            else if (qType == "spot-error" && !string.IsNullOrWhiteSpace(q.PayloadJson))
-            {
-                if (PayloadCodec.TryDeserialize<SpotErrorPayload>(q.PayloadJson, out var spot) && spot is not null)
-                {
-                    int candidateCount = spot.Segments.Count(s => s.IsCandidate);
-                    if (candidateCount < 2)
-                        return new(compId, spec.Id, "Lint.SpotErrorSpans", "spot-error requires at least 2 [span] tokens.");
-                }
-            }
-            else if (qType == "relabel" && !allowPlaceholders)
-            {
-                string? relabelImg = q.ImagePath;
-                if (string.IsNullOrWhiteSpace(relabelImg) &&
-                    PayloadCodec.TryDeserialize<RelabelImagePayload>(q.PayloadJson, out var rel))
-                {
-                    relabelImg = rel?.ImagePath;
-                }
-                if (string.IsNullOrWhiteSpace(relabelImg))
-                    return new(compId, spec.Id, "Lint.RelabelMissingImage", "relabel requires a workspace-relative image.");
-            }
-        }
-        else if (blocks is { Count: > 0 })
-        {
-            var b = blocks[0];
-            var bKind = (b.Kind ?? string.Empty).Trim().ToLowerInvariant();
-            if (bKind == "text" && string.IsNullOrWhiteSpace(b.Text))
-                return new(compId, spec.Id, "Lint.EmptyTextBlock", "Text block cannot be empty.");
-            if (bKind == "image" && string.IsNullOrWhiteSpace(b.ImagePath))
-                return new(compId, spec.Id, "Lint.MissingImagePath", "Image block requires a valid image path.");
-            if (bKind == "diagram-explore" && !allowPlaceholders)
-            {
-                string? diagImg = b.ImagePath;
-                if (string.IsNullOrWhiteSpace(diagImg) &&
-                    PayloadCodec.TryDeserialize<DiagramExplorePayload>(b.PayloadJson, out var diag))
-                {
-                    diagImg = diag?.ImagePath;
-                }
-                if (string.IsNullOrWhiteSpace(diagImg))
-                    return new(compId, spec.Id, "Lint.DiagramExploreMissingImage", "diagram-explore requires a workspace-relative image.");
-            }
-        }
-
-        return null;
     }
 }

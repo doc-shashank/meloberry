@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 
@@ -23,4 +24,11 @@ public sealed class ImageSpecDescriptor : IContentSpecDescriptor
         if (!string.IsNullOrWhiteSpace(block.Caption))
             yield return block.Caption;
     }
+
+    public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+        dataObject.TryGetProperty("imagePath", out var imgEl) &&
+        imgEl.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(imgEl.GetString())
+            ? (true, null)
+            : (false, "Image spec requires a non-empty 'imagePath'.");
 }

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
@@ -66,10 +65,12 @@ public sealed class FinalizeDraftHandler(
         if (!wsRes.IsSuccess) return wsRes.Error!;
         var fullWs = wsRes.Value;
 
-        var loadedDraft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        var loadedDraftRes = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        if (!loadedDraftRes.IsSuccess) return loadedDraftRes.Error!;
+        var loadedDraft = loadedDraftRes.Value;
         var snapshot = loadedDraft.ToSnapshot() with { WorkingDirectory = fullWs };
 
-        var activeIds = loadedDraft.ResolveActiveComponents()
+        var activeIds = loadedDraft.Components
             .Select(c => c.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -80,10 +81,6 @@ public sealed class FinalizeDraftHandler(
 
         var normalizedDraft = WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: fullWs);
         bool effectiveAllowPlaceholders = command.AllowPlaceholders || normalizedDraft.AllowPlaceholdersOnFinalize;
-
-        var blueprintJson = JsonSerializer.Serialize(
-            normalizedDraft.ToSnapshot(),
-            DraftValidationHelpers.JsonOptions);
 
         var slug = RefKeyValidator.Slugify(normalizedDraft.Title, "study_module");
         string resolvedWebOut;
@@ -151,14 +148,12 @@ public sealed class FinalizeDraftHandler(
         {
             using var tx = transactionManager.Begin();
 
-            // 1. Compile draft into canonical Session IR JSON in memory
+            // 1. Compile draft directly in memory into canonical Session IR JSON (no JSON round-trip)
             var scaffoldRes = await generateScaffoldHandler.HandleAsync(
                 new GenerateScaffoldCommand(
-                    InputFilePath: null,
-                    InlineJson: blueprintJson,
-                    OutputPath: null,
                     AllowPlaceholders: effectiveAllowPlaceholders,
-                    BaseDirectoryOverride: fullWs),
+                    BaseDirectoryOverride: fullWs,
+                    Blueprint: normalizedDraft.ToBlueprint(effectiveAllowPlaceholders)),
                 cancellationToken);
 
             if (!scaffoldRes.IsSuccess)
@@ -174,7 +169,7 @@ public sealed class FinalizeDraftHandler(
                 !File.Exists(Path.Combine(fullWs, "assets", "placeholder.png")))
             {
                 tempAssetOverlayDir = Path.Combine(Path.GetTempPath(), $"mby_finalize_assets_{Guid.NewGuid():N}");
-                await MaterializeAssetsOverlayAsync(
+                await DraftAssetMaterializer.MaterializeReferencedAssetsAsync(
                     tempAssetOverlayDir,
                     fullWs,
                     generatedScaffold.ReferencedAssetPaths,
@@ -300,63 +295,17 @@ public sealed class FinalizeDraftHandler(
         }
     }
 
-    private static async Task MaterializeAssetsOverlayAsync(
-        string destDir,
-        string sourceBaseDir,
-        IReadOnlyList<string>? relativeAssets,
-        bool requiresPlaceholderImage,
-        CancellationToken ct)
-    {
-        Directory.CreateDirectory(destDir);
-        if (requiresPlaceholderImage)
-        {
-            var phPath = Path.Combine(destDir, "assets", "placeholder.png");
-            Directory.CreateDirectory(Path.GetDirectoryName(phPath)!);
-            if (!File.Exists(phPath))
-                await File.WriteAllBytesAsync(phPath, ScaffoldGenerator.PlaceholderPngBytes, ct);
-        }
-
-        if (relativeAssets is null) return;
-        foreach (var rel in relativeAssets)
-        {
-            if (PathConfinement.TryResolveInside(sourceBaseDir, rel, out var srcFull) && File.Exists(srcFull) &&
-                PathConfinement.TryResolveInside(destDir, rel, out var dstFull))
-            {
-                if (string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
-                File.Copy(srcFull, dstFull, overwrite: true);
-            }
-        }
-    }
-
     private static void TryWriteFailedStage(string stageDir, string fullWs, GeneratedScaffoldResult scaffold)
     {
         try
         {
             Directory.CreateDirectory(stageDir);
             File.WriteAllText(Path.Combine(stageDir, "session.json"), scaffold.RawJson);
-
-            if (scaffold.RequiresPlaceholderImage)
-            {
-                var phPath = Path.Combine(stageDir, "assets", "placeholder.png");
-                Directory.CreateDirectory(Path.GetDirectoryName(phPath)!);
-                if (!File.Exists(phPath))
-                    File.WriteAllBytes(phPath, ScaffoldGenerator.PlaceholderPngBytes);
-            }
-
-            if (scaffold.ReferencedAssetPaths is { Count: > 0 })
-            {
-                foreach (var rel in scaffold.ReferencedAssetPaths)
-                {
-                    if (PathConfinement.TryResolveInside(fullWs, rel, out var srcFull) && File.Exists(srcFull) &&
-                        PathConfinement.TryResolveInside(stageDir, rel, out var dstFull))
-                    {
-                        Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
-                        File.Copy(srcFull, dstFull, overwrite: true);
-                    }
-                }
-            }
+            DraftAssetMaterializer.MaterializeReferencedAssetsSync(
+                stageDir,
+                fullWs,
+                scaffold.ReferencedAssetPaths,
+                scaffold.RequiresPlaceholderImage);
         }
         catch { }
     }

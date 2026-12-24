@@ -186,7 +186,7 @@ public static partial class PromptRenderer
     private static void AppendQualityAndStructureRules(StringBuilder sb, WorkspaceDraftSnapshot draft)
     {
         var rehydrated = WorkspaceDraft.Rehydrate(draft);
-        var active = rehydrated.ResolveActiveComponents();
+        var active = rehydrated.Components;
         bool hasExplicitSpecs = active.Any(c => c.OrderedItems is { Count: > 0 });
 
         sb.AppendLine("## Authoring & Structure Rules");
@@ -262,7 +262,7 @@ public static partial class PromptRenderer
     private static void AppendComponentBlueprint(StringBuilder sb, WorkspaceDraftSnapshot draft)
     {
         var rehydrated = WorkspaceDraft.Rehydrate(draft);
-        var active = rehydrated.ResolveActiveComponents();
+        var active = rehydrated.Components;
 
         sb.AppendLine("## Target Structure");
         sb.AppendLine();
@@ -318,6 +318,6 @@ public static partial class PromptRenderer
     }
 
     private static string FormatSession() =>
-        DraftDisplayLabels.FormatSessionLabel(includeStudySubtitle: true);
+        "Study Session (Articles + Quizzes)";
 
 }

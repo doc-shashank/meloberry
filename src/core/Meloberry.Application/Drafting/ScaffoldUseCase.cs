@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Kernel;
+using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -12,7 +13,8 @@ public sealed record GenerateScaffoldCommand(
     string? OutputPath = null,
     bool AllowPlaceholders = false,
     string? BaseDirectoryOverride = null,
-    bool IsPreset = false);
+    bool IsPreset = false,
+    NormalizedBlueprint? Blueprint = null);
 
 public sealed record GeneratedScaffoldResult(
     string Slug,
@@ -31,37 +33,50 @@ public sealed class GenerateScaffoldHandler(
 
     public async Task<Result<GeneratedScaffoldResult>> HandleAsync(GenerateScaffoldCommand command, CancellationToken cancellationToken = default)
     {
-        string rawInput;
         string baseDir = !string.IsNullOrWhiteSpace(command.BaseDirectoryOverride)
             ? workingDirectoryProvider.NormalizeDirectoryPath(command.BaseDirectoryOverride)
             : workingDirectoryProvider.GetCurrentDirectory();
 
-        if (command.InlineJson is not null)
+        NormalizedBlueprint blueprint;
+        if (command.Blueprint is not null)
         {
-            rawInput = command.InlineJson.TrimStart('\uFEFF');
-        }
-        else if (!string.IsNullOrWhiteSpace(command.InputFilePath) && File.Exists(command.InputFilePath))
-        {
-            rawInput = (await File.ReadAllTextAsync(command.InputFilePath, cancellationToken)).TrimStart('\uFEFF');
-            if (string.IsNullOrWhiteSpace(command.BaseDirectoryOverride))
-                baseDir = Path.GetDirectoryName(Path.GetFullPath(command.InputFilePath)) ?? baseDir;
+            blueprint = command.Blueprint with
+            {
+                AllowPlaceholders = command.AllowPlaceholders || command.Blueprint.AllowPlaceholders
+            };
         }
         else
         {
-            return new Error("Json.FileNotFound", $"Blueprint file '{command.InputFilePath}' was not found.", ErrorType.NotFound);
+            var rawRes = await JsonInputLoader.ReadInlineOrWorkspaceFileAsync(
+                workingDirectoryProvider,
+                command.InlineJson,
+                command.InputFilePath,
+                entityLabel: "Blueprint",
+                missingInputErrorCode: "Json.FileNotFound",
+                missingInputMessage: $"Blueprint file '{command.InputFilePath}' was not found.",
+                cancellationToken: cancellationToken);
+            if (!rawRes.IsSuccess) return rawRes.Error!;
+
+            if (command.InlineJson is null &&
+                !string.IsNullOrWhiteSpace(command.InputFilePath) &&
+                string.IsNullOrWhiteSpace(command.BaseDirectoryOverride))
+            {
+                baseDir = Path.GetDirectoryName(Path.GetFullPath(command.InputFilePath)) ?? baseDir;
+            }
+
+            var rawInput = rawRes.Value;
+            if (string.IsNullOrWhiteSpace(rawInput))
+                return new Error("Scaffold.InvalidBlueprint", "Scaffold blueprint JSON cannot be empty.", ErrorType.Validation);
+
+            bool isPreset = command.IsPreset ||
+                (!string.IsNullOrWhiteSpace(command.InputFilePath) &&
+                 command.InputFilePath.Trim().EndsWith(".mbypreset", StringComparison.OrdinalIgnoreCase));
+            var normRes = isPreset
+                ? ParsePresetBlueprint(rawInput, command.AllowPlaceholders)
+                : ParseDraftBlueprint(rawInput, command.AllowPlaceholders);
+            if (!normRes.IsSuccess) return normRes.Error!;
+            blueprint = normRes.Value;
         }
-
-        if (string.IsNullOrWhiteSpace(rawInput))
-            return new Error("Scaffold.InvalidBlueprint", "Scaffold blueprint JSON cannot be empty.", ErrorType.Validation);
-
-        bool isPreset = command.IsPreset ||
-            (!string.IsNullOrWhiteSpace(command.InputFilePath) &&
-             command.InputFilePath.Trim().EndsWith(".mbypreset", StringComparison.OrdinalIgnoreCase));
-        var normRes = isPreset
-            ? ParsePresetBlueprint(rawInput, command.AllowPlaceholders)
-            : ParseDraftBlueprint(rawInput, command.AllowPlaceholders);
-        if (!normRes.IsSuccess) return normRes.Error!;
-        var blueprint = normRes.Value;
 
         var genRes = ScaffoldGenerator.GenerateSessionIrJson(blueprint, blueprint.AllowPlaceholders);
         if (!genRes.IsSuccess) return genRes.Error!;
@@ -90,7 +105,7 @@ public sealed class GenerateScaffoldHandler(
             await File.WriteAllTextAsync(outFile, generated.RawJson, cancellationToken);
             if (generated.RequiresPlaceholderImage || generated.ReferencedAssetPaths.Count > 0)
             {
-                await MaterializeAssetsIntoDirectoryAsync(
+                await DraftAssetMaterializer.MaterializeReferencedAssetsAsync(
                     parentDir,
                     baseDir,
                     generated.ReferencedAssetPaths,
@@ -112,33 +127,29 @@ public sealed class GenerateScaffoldHandler(
 
     private static Result<NormalizedBlueprint> ParsePresetBlueprint(string rawJson, bool cliAllowPlaceholders)
     {
-        try
+        var presetRes = JsonInputLoader.Deserialize<MbyPresetFile>(
+            rawJson, ReadOptions, entityLabel: "Scaffold preset",
+            emptyErrorCode: "Scaffold.InvalidBlueprint",
+            nullErrorCode: "Scaffold.InvalidBlueprint");
+        if (!presetRes.IsSuccess) return presetRes.Error!;
+
+        var preset = presetRes.Value;
+        if (preset.Scope == PresetFileScope.Component)
         {
-            var preset = JsonSerializer.Deserialize<MbyPresetFile>(rawJson, ReadOptions);
-            if (preset is null)
-                return new Error("Scaffold.InvalidBlueprint", "Invalid '.mbypreset' blueprint JSON.", ErrorType.Validation);
-
-            if (preset.Scope == PresetFileScope.Component)
-            {
-                if (string.IsNullOrWhiteSpace(preset.Name))
-                    return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires a non-empty 'name'.", ErrorType.Validation);
-                if (preset.ComponentPreset is null)
-                    return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires 'componentPreset'.", ErrorType.Validation);
-                return new NormalizedBlueprint(preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
-            }
-
-            if (preset.WorkflowPreset is null)
-                return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires 'workflowPreset'.", ErrorType.Validation);
-            if (string.IsNullOrWhiteSpace(preset.WorkflowPreset.Name))
-                return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires a non-empty 'workflowPreset.name'.", ErrorType.Validation);
-
-            var wf = preset.WorkflowPreset;
-            return new NormalizedBlueprint(wf.Name, wf.Description, wf.Components ?? [], cliAllowPlaceholders);
+            if (string.IsNullOrWhiteSpace(preset.Name))
+                return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires a non-empty 'name'.", ErrorType.Validation);
+            if (preset.ComponentPreset is null)
+                return new Error("Scaffold.InvalidBlueprint", "Component '.mbypreset' requires 'componentPreset'.", ErrorType.Validation);
+            return new NormalizedBlueprint(preset.Name, preset.Description, [preset.ComponentPreset], cliAllowPlaceholders);
         }
-        catch (JsonException ex)
-        {
-            return new Error("Json.ParseError", $"Invalid scaffold preset JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
-        }
+
+        if (preset.WorkflowPreset is null)
+            return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires 'workflowPreset'.", ErrorType.Validation);
+        if (string.IsNullOrWhiteSpace(preset.WorkflowPreset.Name))
+            return new Error("Scaffold.InvalidBlueprint", "Workflow '.mbypreset' requires a non-empty 'workflowPreset.name'.", ErrorType.Validation);
+
+        var wf = preset.WorkflowPreset;
+        return new NormalizedBlueprint(wf.Name, wf.Description, wf.Components ?? [], cliAllowPlaceholders);
     }
 
     private static Result<NormalizedBlueprint> ParseDraftBlueprint(string rawJson, bool cliAllowPlaceholders)
@@ -146,15 +157,14 @@ public sealed class GenerateScaffoldHandler(
         try
         {
             using var doc = JsonDocument.Parse(rawJson);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 return new Error("Scaffold.InvalidBlueprint", "Scaffold blueprint JSON must be an object.", ErrorType.Validation);
 
             var draft = JsonSerializer.Deserialize<PromptDraftBlueprint>(rawJson, MeloberryJsonOptions.LenientCamelCase);
             if (draft is null)
                 return new Error("Scaffold.InvalidBlueprint", "Invalid PromptDraft blueprint JSON.", ErrorType.Validation);
 
-            var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
+            var title = string.IsNullOrWhiteSpace(draft.Title) ? WorkspaceDraft.DefaultTitle : draft.Title.Trim();
             var comps = draft.Components ?? [];
             return new NormalizedBlueprint(
                 title,
@@ -165,34 +175,6 @@ public sealed class GenerateScaffoldHandler(
         catch (JsonException ex)
         {
             return new Error("Json.ParseError", $"Invalid scaffold blueprint JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
-        }
-    }
-
-    private static async Task MaterializeAssetsIntoDirectoryAsync(
-        string destDir,
-        string sourceBaseDir,
-        IReadOnlyList<string> relativeAssets,
-        bool requiresPlaceholderImage,
-        CancellationToken ct)
-    {
-        if (requiresPlaceholderImage)
-        {
-            var phPath = Path.Combine(destDir, "assets", "placeholder.png");
-            Directory.CreateDirectory(Path.GetDirectoryName(phPath)!);
-            if (!File.Exists(phPath))
-                await File.WriteAllBytesAsync(phPath, ScaffoldGenerator.PlaceholderPngBytes, ct);
-        }
-
-        foreach (var rel in relativeAssets)
-        {
-            if (PathConfinement.TryResolveInside(sourceBaseDir, rel, out var srcFull) && File.Exists(srcFull) &&
-                PathConfinement.TryResolveInside(destDir, rel, out var dstFull))
-            {
-                if (string.Equals(srcFull, dstFull, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(dstFull)!);
-                File.Copy(srcFull, dstFull, overwrite: true);
-            }
         }
     }
 }

@@ -1,5 +1,4 @@
 using Meloberry.Domain.ContentSpecs;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
@@ -78,6 +77,9 @@ public static class DraftErrors
     public static Error InvalidOp(string op) =>
         new("Draft.InvalidOp", $"Unsupported draft mutation operation '{op}'.", ErrorType.Validation);
 
+    public static Error InvalidInput(string reason) =>
+        new("Draft.InvalidInput", reason, ErrorType.Validation);
+
     public static Error InvalidTopic(
         string topic,
         BlueprintComponentKind kind,
@@ -135,16 +137,10 @@ public static class DraftErrors
 
     public static Error InvalidDraft(string reason) =>
         new("Draft.InvalidDraft", reason, ErrorType.Validation);
-}
 
-public static class DraftDisplayLabels
-{
-    public static string FormatSessionLabel(bool includeStudySubtitle = false) =>
-        includeStudySubtitle ? "Study Session (Articles + Quizzes)" : "Study Session";
+    public static Error CorruptFile(string path, string reason) =>
+        new("Draft.CorruptFile", $"Workspace draft file '{path}' is malformed: {reason}", ErrorType.Validation);
 
-    public static string FormatWorkflowLabel(DraftWorkflowMode mode) => mode switch
-    {
-        DraftWorkflowMode.LiveAgent => "Live Agent",
-        _ => "Direct Build"
-    };
+    public static Error IoError(string path, string reason) =>
+        new("Draft.IoError", $"Failed to read workspace draft file '{path}': {reason}", ErrorType.Failure);
 }

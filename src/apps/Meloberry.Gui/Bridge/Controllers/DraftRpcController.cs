@@ -58,47 +58,12 @@ public sealed class DraftRpcController(
                 var op = RpcParams.GetString(parameters, "op");
                 if (string.IsNullOrWhiteSpace(op)) return RpcParams.MissingParam("op");
 
-                var workflowModeRes = DraftEnumParser.ParseOptionalWorkflowMode(RpcParams.GetString(parameters, "workflowMode"));
-                if (!workflowModeRes.IsSuccess) return workflowModeRes.Error!;
-
-                var componentKindRes = DraftEnumParser.ParseOptionalComponentKind(RpcParams.GetString(parameters, "componentKind"));
-                if (!componentKindRes.IsSuccess) return componentKindRes.Error!;
-
-                var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
-                if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
-
-                JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
-                    ? dataEl.Clone()
-                    : null;
+                var mutationRes = TryBuildRpcMutation(op, parameters);
+                if (!mutationRes.IsSuccess) return mutationRes.Error!;
 
                 var command = new MutateDraftCommand(
-                    Op: op,
+                    Mutation: mutationRes.Value,
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    Title: RpcParams.GetString(parameters, "title"),
-                    HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
-                    Description: RpcParams.GetString(parameters, "description"),
-                    HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
-                    WorkflowMode: workflowModeRes.Value,
-                    UseMelomgForPdfs: RpcParams.GetNullableBool(parameters, "useMelomgForPdfs"),
-                    AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),
-                    SourceText: RpcParams.GetString(parameters, "sourceText"),
-                    HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _),
-                    ComponentKind: componentKindRes.Value,
-                    ComponentId: RpcParams.GetString(parameters, "componentId"),
-                    TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"),
-                    TargetIndex: RpcParams.GetNullableInt(parameters, "targetIndex"),
-                    SpecId: RpcParams.GetString(parameters, "specId"),
-                    Topic: RpcParams.GetString(parameters, "topic"),
-                    Quantity: RpcParams.GetNullableInt(parameters, "quantity") ?? 1,
-                    Subtype: RpcParams.GetString(parameters, "subtype"),
-                    HasSubtype: RpcParams.TryGetProperty(parameters, "subtype", out _),
-                    Notes: RpcParams.GetString(parameters, "notes"),
-                    HasNotes: RpcParams.TryGetProperty(parameters, "notes", out _),
-                    Modes: RpcParams.GetStringList(parameters, "modes"),
-                    HasModes: RpcParams.TryGetProperty(parameters, "modes", out _),
-                    ContentMode: contentModeRes.Value,
-                    Data: data,
-                    BodyFile: RpcParams.GetString(parameters, "bodyFile"),
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     Source: "gui");
                 return RpcParams.Box(await mutateDraftHandler.HandleAsync(command, cancellationToken));
@@ -204,6 +169,165 @@ public sealed class DraftRpcController(
 
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported draft/preset method '{method}'.", ErrorType.NotFound);
+        }
+    }
+
+    private static Result<DraftMutation> TryBuildRpcMutation(string rawOp, JsonElement? parameters)
+    {
+        var op = rawOp.Trim().ToLowerInvariant();
+        switch (op)
+        {
+            case "patch-meta":
+            {
+                var workflowModeRes = DraftEnumParser.ParseOptionalWorkflowMode(RpcParams.GetString(parameters, "workflowMode"));
+                if (!workflowModeRes.IsSuccess) return workflowModeRes.Error!;
+                return new DraftMutation.PatchMeta(
+                    Title: RpcParams.GetString(parameters, "title"),
+                    HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
+                    Description: RpcParams.GetString(parameters, "description"),
+                    HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
+                    WorkflowMode: workflowModeRes.Value,
+                    UseMelomgForPdfs: RpcParams.GetNullableBool(parameters, "useMelomgForPdfs"),
+                    AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),
+                    SourceText: RpcParams.GetString(parameters, "sourceText"),
+                    HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _));
+            }
+
+            case "add-comp":
+            {
+                var kindRes = DraftEnumParser.ParseOptionalComponentKind(RpcParams.GetString(parameters, "componentKind"));
+                if (!kindRes.IsSuccess) return kindRes.Error!;
+                return new DraftMutation.AddComponent(
+                    Kind: kindRes.Value ?? Domain.Drafting.Scaffolding.BlueprintComponentKind.Article,
+                    Title: RpcParams.GetString(parameters, "title"));
+            }
+
+            case "rename-comp":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var title = RpcParams.GetString(parameters, "title");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(title))
+                    return DraftErrors.InvalidInput("'rename-comp' requires componentId and a non-empty title.");
+                return new DraftMutation.RenameComponent(compId, title);
+            }
+
+            case "rm-comp":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                if (string.IsNullOrWhiteSpace(compId))
+                    return DraftErrors.InvalidInput("'rm-comp' requires componentId.");
+                return new DraftMutation.RemoveComponent(compId);
+            }
+
+            case "move-comp":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var targetIndex = RpcParams.GetNullableInt(parameters, "targetIndex");
+                if (string.IsNullOrWhiteSpace(compId) || !targetIndex.HasValue)
+                    return DraftErrors.InvalidInput("'move-comp' requires componentId and targetIndex (0-based).");
+                return new DraftMutation.MoveComponent(compId, targetIndex.Value);
+            }
+
+            case "add-spec":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var topic = RpcParams.GetString(parameters, "topic");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(topic))
+                    return DraftErrors.InvalidInput("'add-spec' requires componentId and topic.");
+                var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
+                if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
+                JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
+                    ? dataEl.Clone()
+                    : null;
+                return new DraftMutation.AddSpec(
+                    ComponentId: compId,
+                    Topic: topic,
+                    Quantity: RpcParams.GetNullableInt(parameters, "quantity") ?? 1,
+                    Subtype: RpcParams.GetString(parameters, "subtype"),
+                    Modes: RpcParams.GetStringList(parameters, "modes"),
+                    Notes: RpcParams.GetString(parameters, "notes"),
+                    ContentMode: contentModeRes.Value,
+                    Data: data,
+                    BodyFile: RpcParams.GetString(parameters, "bodyFile"),
+                    SpecId: RpcParams.GetString(parameters, "specId"));
+            }
+
+            case "update-spec":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var specId = RpcParams.GetString(parameters, "specId");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'update-spec' requires componentId and specId.");
+                return new DraftMutation.UpdateSpec(
+                    ComponentId: compId,
+                    SpecId: specId,
+                    Subtype: RpcParams.GetString(parameters, "subtype"),
+                    HasSubtype: RpcParams.TryGetProperty(parameters, "subtype", out _),
+                    Notes: RpcParams.GetString(parameters, "notes"),
+                    HasNotes: RpcParams.TryGetProperty(parameters, "notes", out _),
+                    Modes: RpcParams.GetStringList(parameters, "modes"),
+                    HasModes: RpcParams.TryGetProperty(parameters, "modes", out _));
+            }
+
+            case "rm-spec":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var specId = RpcParams.GetString(parameters, "specId");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'rm-spec' requires componentId and specId.");
+                return new DraftMutation.RemoveSpec(compId, specId);
+            }
+
+            case "move-spec":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var specId = RpcParams.GetString(parameters, "specId");
+                var targetIndex = RpcParams.GetNullableInt(parameters, "targetIndex");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || !targetIndex.HasValue)
+                    return DraftErrors.InvalidInput("'move-spec' requires componentId, specId, and targetIndex (0-based).");
+                return new DraftMutation.MoveSpec(compId, specId, targetIndex.Value);
+            }
+
+            case "clone-spec":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var specId = RpcParams.GetString(parameters, "specId");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'clone-spec' requires componentId and specId.");
+                return new DraftMutation.CloneSpec(compId, specId);
+            }
+
+            case "move-spec-to":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var specId = RpcParams.GetString(parameters, "specId");
+                var targetCompId = RpcParams.GetString(parameters, "targetComponentId");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || string.IsNullOrWhiteSpace(targetCompId))
+                    return DraftErrors.InvalidInput("'move-spec-to' requires sourceComponentId, specId, and targetComponentId.");
+                return new DraftMutation.MoveSpecTo(compId, specId, targetCompId, RpcParams.GetNullableInt(parameters, "targetIndex"));
+            }
+
+            case "set-content":
+            {
+                var compId = RpcParams.GetString(parameters, "componentId");
+                var specId = RpcParams.GetString(parameters, "specId");
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'set-content' requires componentId and specId.");
+                var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
+                if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
+                JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
+                    ? dataEl.Clone()
+                    : null;
+                return new DraftMutation.SetSpecContent(
+                    ComponentId: compId,
+                    SpecId: specId,
+                    ContentMode: contentModeRes.Value ?? Domain.Drafting.Scaffolding.BlueprintContentMode.None,
+                    Data: data,
+                    BodyFile: RpcParams.GetString(parameters, "bodyFile"));
+            }
+
+            default:
+                return DraftErrors.InvalidOp(rawOp);
         }
     }
 }

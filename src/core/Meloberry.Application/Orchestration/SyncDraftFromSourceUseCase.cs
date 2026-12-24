@@ -40,8 +40,9 @@ public sealed class SyncDraftFromSourceHandler(
         if (!wsRes.IsSuccess) return wsRes.Error!;
         var fullWs = wsRes.Value;
 
-        var existingDraft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
-        var existingSnap = existingDraft.ToSnapshot();
+        var existingDraftRes = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        if (!existingDraftRes.IsSuccess) return existingDraftRes.Error!;
+        var existingSnap = existingDraftRes.Value.ToSnapshot();
 
         var target = command.Target.Trim();
         WorkspaceDraft? projected = null;
@@ -53,7 +54,7 @@ public sealed class SyncDraftFromSourceHandler(
             if (sessionCtx is not null)
             {
                 if (!command.DryRun)
-                    CopyWorkspaceAssetsIfNeeded(sessionCtx.StorageDirectory, fullWs);
+                    DraftAssetMaterializer.CopyWorkspaceAssetsDirectory(sessionCtx.StorageDirectory, fullWs);
                 projected = WorkspaceToDraftProjector.ProjectSession(sessionCtx.Session, fullWs);
             }
         }
@@ -136,27 +137,18 @@ public sealed class SyncDraftFromSourceHandler(
 
         await draftRepository.SaveAsync(fullWs, mergedDraft, cancellationToken);
 
-        string? signalPath = null;
-        bool autoSignal = signalPolicy.IsAutoSignalEnabled;
-        bool shouldEmit = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal);
-        if (shouldEmit)
-        {
-            signalPath = await signalWriter.WriteDraftUpdatedSignalAsync(
-                new DraftSignalRequest(
-                    WorkspacePath: fullWs,
-                    Op: "sync",
-                    Summary: $"Synced draft from '{target}'.",
-                    Source: command.Source ?? "sync",
-                    SignalDirectory: command.SignalDirectory ?? signalPolicy.DefaultSignalDirectory ?? fullWs),
-                cancellationToken);
-        }
-
-        eventBus.PublishDraftUpdated(new DraftUpdatedEvent(
-            WorkspacePath: fullWs,
-            Op: "sync",
-            Summary: $"Synced draft from '{target}'.",
-            Source: command.Source ?? "sync",
-            SignalPath: signalPath));
+        await DraftSignalPublisher.PublishAsync(
+            signalWriter,
+            signalPolicy,
+            eventBus,
+            fullWs,
+            op: "sync",
+            summary: $"Synced draft from '{target}'.",
+            source: command.Source ?? "sync",
+            emitSignal: command.EmitSignal,
+            suppressSignal: command.SuppressSignal,
+            signalDirectory: command.SignalDirectory,
+            cancellationToken: cancellationToken);
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs });
@@ -194,28 +186,5 @@ public sealed class SyncDraftFromSourceHandler(
             Description: doc.Description,
             WorkingDirectory: workspaceDir,
             Components: components), workingDirectoryOverride: workspaceDir);
-    }
-
-    private static void CopyWorkspaceAssetsIfNeeded(string storageDirectory, string fullWs)
-    {
-        if (string.IsNullOrWhiteSpace(storageDirectory)) return;
-        var normStorage = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storageDirectory));
-        var normTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullWs));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (string.Equals(normStorage, normTarget, comparison)) return;
-
-        var srcAssets = Path.Combine(normStorage, "assets");
-        if (!Directory.Exists(srcAssets)) return;
-
-        var dstAssets = Path.Combine(normTarget, "assets");
-        foreach (var srcFile in Directory.EnumerateFiles(srcAssets, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(srcAssets, srcFile);
-            var dstFile = Path.Combine(dstAssets, rel);
-            var dstDir = Path.GetDirectoryName(dstFile);
-            if (!string.IsNullOrWhiteSpace(dstDir))
-                Directory.CreateDirectory(dstDir);
-            File.Copy(srcFile, dstFile, overwrite: true);
-        }
     }
 }

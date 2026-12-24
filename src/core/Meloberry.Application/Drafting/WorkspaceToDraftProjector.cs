@@ -1,6 +1,6 @@
 using Meloberry.Application.ContentSpecs;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 
@@ -37,7 +37,7 @@ public static class WorkspaceToDraftProjector
         }
 
         var snapshot = new WorkspaceDraftSnapshot(
-            Title: string.IsNullOrWhiteSpace(session.Name) ? "Study Module" : session.Name.Trim(),
+            Title: string.IsNullOrWhiteSpace(session.Name) ? WorkspaceDraft.DefaultTitle : session.Name.Trim(),
             Description: string.IsNullOrWhiteSpace(session.Description) ? null : session.Description.Trim(),
             WorkflowMode: DraftWorkflowMode.Direct,
             WorkingDirectory: workingDirectory,
@@ -53,14 +53,12 @@ public static class WorkspaceToDraftProjector
 
         foreach (var block in comp.ArticleBlocks.OrderBy(b => b.Index))
         {
-            var topic = MapBlockKindToTopic(block.Kind);
+            bool hasDesc = DomainContentSpecRegistry.TryGetByBlockKind(block.Kind, out var descriptor);
+            var topic = hasDesc ? descriptor.Topic : "text";
             int num = perTopicCounts.GetValueOrDefault(topic, 0) + 1;
             perTopicCounts[topic] = num;
 
-            var subtype = block.Kind == ArticleBlockKind.Callout
-                ? (block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : "pearl")
-                : null;
-
+            var subtype = hasDesc ? descriptor.InferBlockSubtype(block) : null;
             var dataEl = WorkspaceIrProjector.ToJsonElement(WorkspaceIrProjector.ProjectBlockToDataObject(block));
             items.Add(new BlueprintSpecInstance(
                 Id: !string.IsNullOrWhiteSpace(block.RefKey) ? block.RefKey : $"{topic}_{num}",
@@ -100,16 +98,18 @@ public static class WorkspaceToDraftProjector
 
         foreach (var q in quiz.Questions.OrderBy(q => q.Index))
         {
-            var topic = Question.ToWireString(q.Type);
+            bool hasDesc = DomainContentSpecRegistry.TryGetByQuestionType(q.Type, out var descriptor);
+            var topic = hasDesc ? descriptor.Topic : Question.ToWireString(q.Type);
             int num = perTopicCounts.GetValueOrDefault(topic, 0) + 1;
             perTopicCounts[topic] = num;
 
+            var subtype = hasDesc ? descriptor.InferQuestionSubtype(q) : null;
             var dataEl = WorkspaceIrProjector.ToJsonElement(WorkspaceIrProjector.ProjectQuestionToDataObject(q));
             items.Add(new BlueprintSpecInstance(
                 Id: !string.IsNullOrWhiteSpace(q.RefKey) ? q.RefKey : $"{topic}_{num}",
                 Topic: topic,
                 InstanceNumber: num,
-                Subtype: InferQuestionSubtype(q),
+                Subtype: subtype,
                 Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: dataEl)));
         }
 
@@ -122,34 +122,5 @@ public static class WorkspaceToDraftProjector
             Kind: BlueprintComponentKind.Quiz,
             Title: title,
             OrderedItems: items);
-    }
-
-    private static string MapBlockKindToTopic(ArticleBlockKind kind) => kind switch
-    {
-        ArticleBlockKind.Image => "image",
-        ArticleBlockKind.Callout => "callout",
-        ArticleBlockKind.Table => "table",
-        ArticleBlockKind.DiagramExplore => "diagram-explore",
-        ArticleBlockKind.Reveal => "reveal",
-        _ => "text"
-    };
-
-    private static string? InferQuestionSubtype(Question question)
-    {
-        if (question is McqQuestion mcq)
-            return mcq.IsMultiCorrect ? "multi" : "single";
-        if (question.Type == QuestionType.Differentiation &&
-            PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) &&
-            !string.IsNullOrWhiteSpace(dp?.Mode))
-            return dp.Mode;
-        if (question.Type == QuestionType.RelabelImage &&
-            PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
-            !string.IsNullOrWhiteSpace(rel?.Mode))
-            return rel.Mode;
-        if (question.Type == QuestionType.AssertionReason &&
-            PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) &&
-            !string.IsNullOrWhiteSpace(ar?.Scheme))
-            return ar.Scheme;
-        return null;
     }
 }

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
@@ -23,36 +22,23 @@ public sealed class CheckDraftReadinessHandler(
 
         if (query.InlineBlueprintJson is not null || !string.IsNullOrWhiteSpace(query.BlueprintFilePath))
         {
-            string rawJson;
-            if (query.InlineBlueprintJson is not null)
-            {
-                rawJson = query.InlineBlueprintJson.TrimStart('\uFEFF');
-            }
-            else
-            {
-                var path = query.BlueprintFilePath!.Trim();
-                if (!workingDirectoryProvider.FileExists(path))
-                    return new Error("Json.FileNotFound", $"Blueprint file '{path}' was not found.", ErrorType.NotFound);
-                rawJson = (await File.ReadAllTextAsync(path, cancellationToken)).TrimStart('\uFEFF');
-            }
+            var rawRes = await JsonInputLoader.ReadInlineOrWorkspaceFileAsync(
+                workingDirectoryProvider,
+                query.InlineBlueprintJson,
+                query.BlueprintFilePath,
+                entityLabel: "Blueprint",
+                missingInputErrorCode: "Draft.InvalidInput",
+                missingInputMessage: "Provide a blueprint JSON file path or inline blueprint JSON.",
+                cancellationToken: cancellationToken);
+            if (!rawRes.IsSuccess) return rawRes.Error!;
 
-            if (string.IsNullOrWhiteSpace(rawJson))
-                return new Error("Json.ParseError", "Blueprint JSON payload cannot be empty.", ErrorType.Validation);
+            var snapRes = JsonInputLoader.Deserialize<WorkspaceDraftSnapshot>(
+                rawRes.Value,
+                DraftValidationHelpers.JsonOptions,
+                entityLabel: "Blueprint");
+            if (!snapRes.IsSuccess) return snapRes.Error!;
 
-            WorkspaceDraftSnapshot? snapshot;
-            try
-            {
-                snapshot = JsonSerializer.Deserialize<WorkspaceDraftSnapshot>(rawJson, DraftValidationHelpers.JsonOptions);
-            }
-            catch (JsonException ex)
-            {
-                return new Error("Json.ParseError", $"Invalid blueprint JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
-            }
-
-            if (snapshot is null)
-                return new Error("Json.ParseError", "Blueprint JSON payload cannot be null.", ErrorType.Validation);
-
-            var draftFromBlueprint = WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: query.WorkspacePath);
+            var draftFromBlueprint = WorkspaceDraft.Rehydrate(snapRes.Value, workingDirectoryOverride: query.WorkspacePath);
             var bpReport = draftFromBlueprint.EvaluateReadiness();
             return await EnrichReadinessWithValidationAsync(
                 workingDirectoryProvider, contentValidator, draftFromBlueprint, query.WorkspacePath, bpReport, cancellationToken);
@@ -61,10 +47,12 @@ public sealed class CheckDraftReadinessHandler(
         var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, query.WorkspacePath);
         if (!wsRes.IsSuccess) return wsRes.Error!;
 
-        var draft = await draftRepository.LoadOrCreateDefaultAsync(wsRes.Value, cancellationToken);
-        var report = draft.EvaluateReadiness();
+        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(wsRes.Value, cancellationToken);
+        if (!draftRes.IsSuccess) return draftRes.Error!;
+
+        var report = draftRes.Value.EvaluateReadiness();
         return await EnrichReadinessWithValidationAsync(
-            workingDirectoryProvider, contentValidator, draft, wsRes.Value, report, cancellationToken);
+            workingDirectoryProvider, contentValidator, draftRes.Value, wsRes.Value, report, cancellationToken);
     }
 
     internal static async Task<DraftReadinessReport> EnrichReadinessWithValidationAsync(

@@ -79,9 +79,10 @@ public sealed class BatchDraftMutationsHandler(
         if (!wsRes.IsSuccess) return wsRes.Error!;
         var fullWs = wsRes.Value;
 
-        var liveDraft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        var liveDraftRes = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        if (!liveDraftRes.IsSuccess) return liveDraftRes.Error!;
 
-        var dryClone = WorkspaceDraft.Rehydrate(liveDraft.ToSnapshot(), workingDirectoryOverride: fullWs);
+        var dryClone = WorkspaceDraft.Rehydrate(liveDraftRes.Value.ToSnapshot(), workingDirectoryOverride: fullWs);
         var dryResults = new List<BatchDraftStepResult>(command.Steps.Count);
         for (int i = 0; i < command.Steps.Count; i++)
         {
@@ -143,14 +144,17 @@ public sealed class BatchDraftMutationsHandler(
             cancellationToken: cancellationToken);
 
         var rawReadiness = dryClone.EvaluateReadiness();
-        var enrichedReadiness = await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
-            workingDirectoryProvider, contentValidator, dryClone, fullWs, rawReadiness, cancellationToken);
+        // When ValidateContent is true, ValidateDraftAsync already succeeded with 0 issues above — avoid running it twice.
+        var readiness = command.ValidateContent
+            ? rawReadiness
+            : await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
+                workingDirectoryProvider, contentValidator, dryClone, fullWs, rawReadiness, cancellationToken);
 
         return new BatchDraftMutationsResponse(
             WorkspacePath: fullWs,
             StepsApplied: dryResults.Count,
             Results: dryResults,
-            Readiness: enrichedReadiness);
+            Readiness: readiness);
     }
 
     private Result<BatchDraftStepResult> ApplyStep(
@@ -173,7 +177,7 @@ public sealed class BatchDraftMutationsHandler(
         {
             case "clear-components":
             {
-                var ids = draft.ResolveActiveComponents().Select(c => c.Id).ToList();
+                var ids = draft.Components.Select(c => c.Id).ToList();
                 foreach (var id in ids)
                 {
                     var rmRes = draft.RemoveComponent(id);
@@ -188,7 +192,7 @@ public sealed class BatchDraftMutationsHandler(
             case "replace":
             {
                 if (step.ReplacementDraft is null)
-                    return new Error("Cli.InvalidArgs", "'replace' requires replacementDraft.", ErrorType.Validation);
+                    return DraftErrors.InvalidInput("'replace' requires replacementDraft.");
                 var normRes = DraftValidationHelpers.NormalizeSnapshotFilePaths(
                     workingDirectoryProvider, fullWs, step.ReplacementDraft, requireExists: false);
                 if (!normRes.IsSuccess) return normRes.Error!;
@@ -199,58 +203,9 @@ public sealed class BatchDraftMutationsHandler(
 
             default:
             {
-                BlueprintComponentKind? componentKind = null;
-                if (op == "add-comp")
-                {
-                    if (!DraftEnumParser.TryParseComponentKind(step.Kind, out var parsedKind))
-                        return new Error("Cli.InvalidArgs", $"'add-comp' requires kind to be 'article' or 'quiz' (got '{step.Kind ?? ""}').", ErrorType.Validation);
-                    componentKind = parsedKind;
-                }
-
-                BlueprintContentSource? content = null;
-                if (op == "add-spec")
-                {
-                    if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(step.Topic))
-                        return new Error("Cli.InvalidArgs", "'add-spec' requires componentId and topic.", ErrorType.Validation);
-                }
-                else if (op == "set-content")
-                {
-                    if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                        return new Error("Cli.InvalidArgs", "'set-content' requires componentId and specId.", ErrorType.Validation);
-                }
-
-                if (op is "add-spec" or "set-content")
-                {
-                    var contentRes = BuildStepContent(fullWs, step, requireContentSource: op == "set-content");
-                    if (!contentRes.IsSuccess) return contentRes.Error!;
-                    content = contentRes.Value;
-                }
-
-                outcomeRes = DraftMutationDispatcher.Dispatch(draft, new DraftMutationRequest(
-                    Op: op,
-                    Title: step.Title,
-                    HasTitle: step.HasTitle || step.Title is not null,
-                    Description: step.Description,
-                    HasDescription: step.HasDescription || step.Description is not null,
-                    WorkflowMode: step.WorkflowMode,
-                    UseMelomgForPdfs: step.UseMelomgForPdfs,
-                    AllowPlaceholdersOnFinalize: step.AllowPlaceholdersOnFinalize,
-                    SourceText: step.SourceText,
-                    HasSourceText: step.HasSourceText || step.SourceText is not null,
-                    ComponentKind: componentKind,
-                    ComponentId: compId,
-                    TargetComponentId: targetCompId,
-                    TargetIndex: step.Index,
-                    SpecId: specId,
-                    Topic: step.Topic,
-                    Quantity: step.Quantity <= 0 ? 1 : step.Quantity,
-                    Subtype: step.Subtype,
-                    HasSubtype: step.HasSubtype || step.Subtype is not null,
-                    Notes: step.Notes,
-                    HasNotes: step.HasNotes || step.Notes is not null,
-                    Modes: step.Modes,
-                    HasModes: step.HasModes || step.Modes is not null,
-                    Content: content));
+                var mutationRes = TryBuildMutation(op, step, compId, targetCompId, specId);
+                if (!mutationRes.IsSuccess) return mutationRes.Error!;
+                outcomeRes = DraftMutationExecutor.Execute(draft, workingDirectoryProvider, fullWs, mutationRes.Value);
                 break;
             }
         }
@@ -262,29 +217,122 @@ public sealed class BatchDraftMutationsHandler(
         return new BatchDraftStepResult(stepIndex, o.Op, o.Summary, o.TargetComponentId, o.TargetSpecId);
     }
 
-    private Result<BlueprintContentSource?> BuildStepContent(string fullWs, DraftBatchStep step, bool requireContentSource = false)
+    private static Result<DraftMutation> TryBuildMutation(
+        string op,
+        DraftBatchStep step,
+        string? compId,
+        string? targetCompId,
+        string? specId)
+    {
+        switch (op)
+        {
+            case "patch-meta":
+                return new DraftMutation.PatchMeta(
+                    Title: step.Title,
+                    HasTitle: step.HasTitle || step.Title is not null,
+                    Description: step.Description,
+                    HasDescription: step.HasDescription || step.Description is not null,
+                    WorkflowMode: step.WorkflowMode,
+                    UseMelomgForPdfs: step.UseMelomgForPdfs,
+                    AllowPlaceholdersOnFinalize: step.AllowPlaceholdersOnFinalize,
+                    SourceText: step.SourceText,
+                    HasSourceText: step.HasSourceText || step.SourceText is not null);
+
+            case "add-comp":
+                if (!DraftEnumParser.TryParseComponentKind(step.Kind, out var parsedKind))
+                    return DraftErrors.InvalidInput($"'add-comp' requires kind to be 'article' or 'quiz' (got '{step.Kind ?? ""}').");
+                return new DraftMutation.AddComponent(parsedKind, step.Title);
+
+            case "rename-comp":
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(step.Title))
+                    return DraftErrors.InvalidInput("'rename-comp' requires componentId and a non-empty title.");
+                return new DraftMutation.RenameComponent(compId, step.Title);
+
+            case "rm-comp":
+                if (string.IsNullOrWhiteSpace(compId))
+                    return DraftErrors.InvalidInput("'rm-comp' requires componentId.");
+                return new DraftMutation.RemoveComponent(compId);
+
+            case "move-comp":
+                if (string.IsNullOrWhiteSpace(compId) || !step.Index.HasValue)
+                    return DraftErrors.InvalidInput("'move-comp' requires componentId and targetIndex (0-based).");
+                return new DraftMutation.MoveComponent(compId, step.Index.Value);
+
+            case "add-spec":
+            {
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(step.Topic))
+                    return DraftErrors.InvalidInput("'add-spec' requires componentId and topic.");
+                var contentMode = ResolveStepContentMode(step);
+                return new DraftMutation.AddSpec(
+                    ComponentId: compId,
+                    Topic: step.Topic,
+                    Quantity: step.Quantity <= 0 ? 1 : step.Quantity,
+                    Subtype: step.Subtype,
+                    Modes: step.Modes,
+                    Notes: step.Notes,
+                    ContentMode: contentMode,
+                    Data: step.Data,
+                    BodyFile: step.BodyFile,
+                    SpecId: specId);
+            }
+
+            case "update-spec":
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'update-spec' requires componentId and specId.");
+                return new DraftMutation.UpdateSpec(
+                    ComponentId: compId,
+                    SpecId: specId,
+                    Subtype: step.Subtype,
+                    HasSubtype: step.HasSubtype || step.Subtype is not null,
+                    Notes: step.Notes,
+                    HasNotes: step.HasNotes || step.Notes is not null,
+                    Modes: step.Modes,
+                    HasModes: step.HasModes || step.Modes is not null);
+
+            case "rm-spec":
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'rm-spec' requires componentId and specId.");
+                return new DraftMutation.RemoveSpec(compId, specId);
+
+            case "move-spec":
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || !step.Index.HasValue)
+                    return DraftErrors.InvalidInput("'move-spec' requires componentId, specId, and targetIndex (0-based).");
+                return new DraftMutation.MoveSpec(compId, specId, step.Index.Value);
+
+            case "clone-spec":
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'clone-spec' requires componentId and specId.");
+                return new DraftMutation.CloneSpec(compId, specId);
+
+            case "move-spec-to":
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || string.IsNullOrWhiteSpace(targetCompId))
+                    return DraftErrors.InvalidInput("'move-spec-to' requires sourceComponentId, specId, and targetComponentId.");
+                return new DraftMutation.MoveSpecTo(compId, specId, targetCompId, step.Index);
+
+            case "set-content":
+            {
+                if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
+                    return DraftErrors.InvalidInput("'set-content' requires componentId and specId.");
+                var contentMode = ResolveStepContentMode(step);
+                if (!contentMode.HasValue)
+                    return DraftErrors.InvalidInput("'set-content' requires data, bodyFile, or clearContent=true.");
+                return new DraftMutation.SetSpecContent(compId, specId, contentMode.Value, step.Data, step.BodyFile);
+            }
+
+            default:
+                return DraftErrors.InvalidOp(step.Op ?? string.Empty);
+        }
+    }
+
+    private static BlueprintContentMode? ResolveStepContentMode(DraftBatchStep step)
     {
         if (step.ClearContent)
-            return new BlueprintContentSource(BlueprintContentMode.None);
-
+            return BlueprintContentMode.None;
         if (!string.IsNullOrWhiteSpace(step.BodyFile))
-        {
-            var res = DraftMutationDispatcher.BuildValidatedContent(
-                workingDirectoryProvider, fullWs, BlueprintContentMode.BodyFile, step.Data, step.BodyFile);
-            return res.IsSuccess ? (BlueprintContentSource?)res.Value : res.Error!;
-        }
-
+            return BlueprintContentMode.BodyFile;
         if (step.Data is { ValueKind: JsonValueKind.Object })
-        {
-            var res = DraftMutationDispatcher.BuildValidatedContent(
-                workingDirectoryProvider, fullWs, BlueprintContentMode.Data, step.Data, null);
-            return res.IsSuccess ? (BlueprintContentSource?)res.Value : res.Error!;
-        }
-
-        if (requireContentSource)
-            return new Error("Cli.InvalidArgs", "'set-content' requires data, bodyFile, or clearContent=true.", ErrorType.Validation);
-
-        return (BlueprintContentSource?)null;
+            return BlueprintContentMode.Data;
+        return null;
     }
 
     private static string? ResolveRef(string? raw, IReadOnlyList<BatchDraftStepResult> priorResults)
