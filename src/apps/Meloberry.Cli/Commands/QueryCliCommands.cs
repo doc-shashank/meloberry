@@ -1,6 +1,7 @@
 using System.Text;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
@@ -10,7 +11,7 @@ namespace Meloberry.Cli.Commands;
 public sealed class CheckCliCommand : CliCommand
 {
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "readiness", "lint" };
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "workspace", "blueprint" };
+    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "blueprint" };
 
     public CheckCliCommand()
         : base(new CommandDescriptor(
@@ -27,7 +28,8 @@ public sealed class CheckCliCommand : CliCommand
                 "--verbose             Include full issue details.",
                 "--readiness           Evaluate draft completeness and full content lint (always exits 0 for valid drafts).",
                 "--lint                Run full content lint + completeness gate on the active workspace draft (exits 2 on any missing or invalid spec).",
-                "--workspace <dir>     Workspace directory for --readiness / --lint (defaults to CWD).",
+                "--session <id>        Target managed session ID (auto-detected from .meloberry-session if present).",
+                "--workspace <dir>     Workspace directory for --readiness / --lint (defaults to CWD or .meloberry-session pointer).",
                 "--blueprint <file|->  Draft blueprint JSON file or '-' (stdin) for --readiness / --lint."
             ],
             Examples:
@@ -42,7 +44,8 @@ public sealed class CheckCliCommand : CliCommand
 
     public sealed class Handler(
         LintHandler useCase,
-        CheckDraftReadinessHandler readinessHandler) : ICommandHandler
+        CheckDraftReadinessHandler readinessHandler,
+        ManagedSessionResolver sessionResolver) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -58,8 +61,28 @@ public sealed class CheckCliCommand : CliCommand
                 var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
                 if (errExit is not null) return errExit.Value;
 
+                var targetWorkspace = context.GetOptionValue("workspace");
+                var explicitSession = context.GetOptionValue("session");
+                if (!string.IsNullOrWhiteSpace(explicitSession))
+                {
+                    var resolved = await sessionResolver.ResolveTargetSessionAsync(explicitSession, workingDirectory: null, context.CancellationToken);
+                    if (!resolved.IsSuccess)
+                        return resolved.ToExitCode(context.Console, context.GlobalOptions.Json);
+                    targetWorkspace = resolved.Value.StorageDirectory;
+                }
+                else if (string.IsNullOrWhiteSpace(targetWorkspace))
+                {
+                    var pointerId = sessionResolver.TryReadPointerSessionId();
+                    if (!string.IsNullOrWhiteSpace(pointerId))
+                    {
+                        var resolved = await sessionResolver.ResolveTargetSessionAsync(pointerId, workingDirectory: null, context.CancellationToken);
+                        if (resolved.IsSuccess)
+                            targetWorkspace = resolved.Value.StorageDirectory;
+                    }
+                }
+
                 var readinessRes = await readinessHandler.HandleAsync(
-                    new CheckDraftReadinessQuery(context.GetOptionValue("workspace"), blueprintFile, inlineBlueprint),
+                    new CheckDraftReadinessQuery(targetWorkspace, blueprintFile, inlineBlueprint),
                     context.CancellationToken);
                 if (!readinessRes.IsSuccess)
                     return readinessRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -87,11 +110,27 @@ public sealed class CheckCliCommand : CliCommand
             if (context.NamedOptions.ContainsKey("workspace") || context.NamedOptions.ContainsKey("blueprint"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--workspace' and '--blueprint' on 'check' require '--readiness' or '--lint'.", context.GlobalOptions.Json);
 
-            if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: check <addr> | check --readiness|--lint [--workspace dir] [--blueprint file|-]", context.GlobalOptions.Json);
+            string targetAddr;
+            if (context.PositionalArgs.Count == 1)
+            {
+                targetAddr = context.PositionalArgs[0];
+            }
+            else if (context.PositionalArgs.Count == 0 &&
+                     (!string.IsNullOrWhiteSpace(context.GetOptionValue("session")) ||
+                      !string.IsNullOrWhiteSpace(sessionResolver.TryReadPointerSessionId())))
+            {
+                var resolved = await sessionResolver.ResolveTargetSessionAsync(context.GetOptionValue("session"), workingDirectory: null, context.CancellationToken);
+                if (!resolved.IsSuccess)
+                    return resolved.ToExitCode(context.Console, context.GlobalOptions.Json);
+                targetAddr = resolved.Value.SessionId;
+            }
+            else
+            {
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: check <addr> | check --readiness|--lint [--session id] [--workspace dir] [--blueprint file|-]", context.GlobalOptions.Json);
+            }
 
             var result = await useCase.HandleAsync(
-                new LintCommand(context.PositionalArgs[0], context.GlobalOptions.Quiet, context.GlobalOptions.Verbose),
+                new LintCommand(targetAddr, context.GlobalOptions.Quiet, context.GlobalOptions.Verbose),
                 context.CancellationToken);
             if (!result.IsSuccess) return result.ToExitCode(context.Console, context.GlobalOptions.Json);
 

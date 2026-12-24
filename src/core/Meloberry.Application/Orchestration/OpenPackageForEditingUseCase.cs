@@ -4,6 +4,7 @@ using Meloberry.Application.Packaging;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Orchestration;
@@ -30,7 +31,9 @@ public sealed class OpenPackageForEditingHandler(
     IPackageExporter packageExporter,
     IWorkspaceRepository workspaceRepository,
     IDraftRepository draftRepository,
-    ActivateWorkspaceHandler? activateWorkspaceHandler = null)
+    ActivateWorkspaceHandler? activateWorkspaceHandler = null,
+    IStoragePathProvider? storagePathProvider = null,
+    IIdGenerator? idGenerator = null)
 {
     public async Task<Result<OpenPackageForEditingResponse>> HandleAsync(
         OpenPackageForEditingCommand command,
@@ -58,11 +61,22 @@ public sealed class OpenPackageForEditingHandler(
             return new Error("Package.NotFound", $"Package '{fullPkgPath}' was not found.", ErrorType.NotFound);
 
         string workDir;
+        string? managedSessionId = null;
         try
         {
-            workDir = !string.IsNullOrWhiteSpace(command.WorkingDirectory)
-                ? Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory))
-                : Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), ".meloberry", $"edit_{Guid.NewGuid():N}"[..13]);
+            if (!string.IsNullOrWhiteSpace(command.WorkingDirectory))
+            {
+                workDir = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory));
+            }
+            else if (storagePathProvider is not null && idGenerator is not null)
+            {
+                managedSessionId = idGenerator.NewSessionId();
+                workDir = Path.Combine(storagePathProvider.SessionsDirectory, managedSessionId);
+            }
+            else
+            {
+                workDir = Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), ".meloberry", $"edit_{Guid.NewGuid():N}"[..13]);
+            }
             Directory.CreateDirectory(workDir);
         }
         catch (Exception ex)
@@ -101,6 +115,20 @@ public sealed class OpenPackageForEditingHandler(
             }
 
             await draftRepository.SaveAsync(workDir, projectedDraft, cancellationToken);
+
+            if (managedSessionId is not null)
+            {
+                int articleCount = projectedDraft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
+                int questionCount = projectedDraft.Components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
+                await workspaceRepository.UpsertDraftSessionCatalogAsync(
+                    managedSessionId,
+                    projectedDraft.Title,
+                    projectedDraft.Description,
+                    workDir,
+                    articleCount,
+                    questionCount,
+                    cancellationToken);
+            }
 
             // Clean up the temporary imported workspace entry before optional activation.
             await OrchestrationWorkspaceCleanup.CleanupImportedWorkspaceAsync(

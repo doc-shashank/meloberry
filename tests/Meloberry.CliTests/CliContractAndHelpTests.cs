@@ -16,6 +16,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [Theory]
     [InlineData("prime")]
     [InlineData("spec")]
+    [InlineData("session")]
     [InlineData("preset")]
     [InlineData("pdf")]
     [InlineData("draft")]
@@ -26,7 +27,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("analyze")]
     [InlineData("review")]
     [InlineData("version")]
-    public async Task Retained12Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained13Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -65,7 +66,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(12, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(13, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -112,7 +113,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (12):", c.StandardOutput);
+                Assert.Contains("Cmds (13):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));
@@ -122,5 +123,53 @@ public sealed class CliContractAndHelpTests : IDisposable
         {
             Directory.SetCurrentDirectory(origCwd);
         }
+    }
+
+    [Fact]
+    public async Task SessionVerb_CreatesListsUploadsChecksOutPullsAndRemovesManagedSessions()
+    {
+        var createC = new TestConsole();
+        var createExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "create", "--title", "CLI Managed Session", "--json"], createC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, createExit);
+
+        string sessionId;
+        using (var doc = JsonDocument.Parse(createC.StandardOutput))
+        {
+            Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+            sessionId = doc.RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
+            Assert.StartsWith("Session_", sessionId, StringComparison.Ordinal);
+        }
+
+        var listC = new TestConsole();
+        var listExit = await CliApplicationRunner.ExecuteAsync(["session", "list", "--json"], listC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, listExit);
+        Assert.Contains(sessionId, listC.StandardOutput);
+
+        var imgPath = Path.Combine(_fx.SubDir("cli_uploads"), "sample.png");
+        await TestAssets.WritePngAsync(imgPath);
+        var upC = new TestConsole();
+        var upExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "upload", imgPath, "--session", sessionId, "--json"], upC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, upExit);
+
+        var workbenchDir = _fx.SubDir("cli_workbench");
+        var coC = new TestConsole();
+        var coExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "checkout", sessionId, "--dir", workbenchDir, "--json"], coC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, coExit);
+        Assert.True(File.Exists(Path.Combine(workbenchDir, ".meloberry-session")));
+        Assert.True(File.Exists(Path.Combine(workbenchDir, "AGENTS.md")));
+
+        var pullDir = _fx.SubDir("cli_pull");
+        var pullC = new TestConsole();
+        var pullExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "pull", sessionId, "--out", pullDir, "--uploads", "--json"], pullC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, pullExit);
+        Assert.True(File.Exists(Path.Combine(pullDir, "session-metadata.json")));
+
+        var rmC = new TestConsole();
+        var rmExit = await CliApplicationRunner.ExecuteAsync(["session", "rm", sessionId, "--json"], rmC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, rmExit);
     }
 }

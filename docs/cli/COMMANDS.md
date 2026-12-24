@@ -1,13 +1,14 @@
-# `mby` CLI Command Reference (12 Core Verbs)
+# `mby` CLI Command Reference (13 Core Verbs)
 
-`mby` is Meloberry's streamlined 12-verb CLI (`v0.4.0`). Pass `--json` (or set `MBY_AGENT=1`) for machine-readable envelopes (`{"success":true,"data":...}`).
+`mby` is Meloberry's streamlined 13-verb CLI (`v0.4.0`). Pass `--json` (or set `MBY_AGENT=1`) for machine-readable envelopes (`{"success":true,"data":...}`).
 
-## All 12 Commands
+## All 13 Commands
 
 | Verb | Usage | Notes |
 | :--- | :--- | :--- |
 | `prime` | `prime [--workspace d] [--format docs\|prompt]` | Default `docs` exports `AGENTS.md`, `mby_builder.py`, and `./docs/*.md` into the workspace |
 | `spec` | `spec [topic\|@group...] [--templates] [--nested] [--icons] [--schema]` | Bare `spec` returns a compact topic index; pass topics/groups/`--schema`/`--verbose` for full details |
+| `session` | `session <list\|create\|info\|rename\|rm\|upload\|checkout\|pull\|cleanup> [args...]` | Manages LocalAppData study sessions, SHA-256 deduplicated Vault uploads, disposable agent workbenches (`.meloberry-session`), and metadata pulls |
 | `preset` | `preset <list\|show\|apply\|export\|import\|save\|rm> [args...]` | Manage and apply built-in/custom curriculum starter presets (`list` returns compact metadata; `show <id>` returns full tree) |
 | `pdf` | `pdf <status\|install\|index\|extract\|masks\|text\|unpack> [args...]` | WinRT-free facade over standalone `melomg.exe`; `pdf unpack` extracts text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` with a compact manifest; `pdf extract` supports `--obfuscate-labels`, `--emit-boxes-json` & `--emit-boxes-yaml` (`--for relabel\|diagram-explore`); `pdf text` supports `--headings-only` & `-o <file>` |
 | `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft get` defaults to `--view outline` (`--view full` / `--verbose` for inline data); mutations & `draft sync` return compact summaries by default (`--verbose` for full snapshot) |

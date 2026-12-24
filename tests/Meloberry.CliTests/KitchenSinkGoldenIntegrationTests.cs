@@ -82,14 +82,14 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             Assert.True(data.GetProperty("verify").GetProperty("passed").GetBoolean());
         }
 
-        var workspaceStorageDir = Path.Combine(ws, ".meloberry", "workspaces", sessionId);
+        var workspaceStorageDir = Path.Combine(_fx.AppDataDir, "sessions", sessionId);
         Assert.True(Directory.Exists(workspaceStorageDir));
 
-        // 3. Verify mby build directly against persisted workspace produces deterministic golden output
+        // 3. Verify mby build directly against persisted managed session produces deterministic golden output
         var webOut2 = Path.Combine(_fx.TempRoot, "dist_web_2");
         var buildC = new TestConsole();
         var buildExit = await CliApplicationRunner.ExecuteAsync(
-            ["build", workspaceStorageDir, "-o", webOut2, "--all-themes", "--verify", "--static-only", "--json"],
+            ["build", sessionId, "-o", webOut2, "--all-themes", "--verify", "--static-only", "--json"],
             buildC, _fx.AppDataDir);
         Assert.True(buildExit == ExitCodes.Success, $"mby build failed ({buildExit}): {buildC.StandardOutput}\n{buildC.StandardError}");
 

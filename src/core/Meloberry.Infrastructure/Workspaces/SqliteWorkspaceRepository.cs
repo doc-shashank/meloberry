@@ -1,806 +1,212 @@
 using System.Text.Json;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
 using Microsoft.Data.Sqlite;
 
 namespace Meloberry.Infrastructure.Workspaces;
 
 public sealed class SqliteWorkspaceRepository(
-    SqliteAppSettingsStore appRegistry,
+    WorkspaceSessionDbStore sessionDbStore,
+    SqliteWorkspaceCatalogStore catalogStore,
+    ChainTransactionManager transactionManager,
+    MeloberryStorageOptions storageOptions,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    ChainTransactionManager transactionManager) : IWorkspaceRepository
+    IUploadVaultStore? uploadVaultStore = null) : IWorkspaceRepository
 {
-    private sealed record RegistryEntry(
-        string WorkspaceId,
-        string Kind,
-        string SubType,
-        string DbPath,
-        string StorageDirectory,
-        int? ItemCount = null,
-        string? DbLastWriteUtc = null);
-
-    public async Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default) =>
-        await SaveSessionAsync(session, cancellationToken);
+    public Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default) =>
+        SaveSessionAsync(session, cancellationToken);
 
     public async Task SaveSessionAsync(StudySession session, CancellationToken cancellationToken = default)
     {
-        var ownedIds = new List<string> { session.Id };
-        await SaveWorkspaceCoreAsync(session.WorkingDirectory, session.Id, "session", "session", session.ActiveComponentId, session.Name, session.Description,
-            session.Components.Count, ownedIds,
-            async (conn, tx) =>
-            {
-                await using var compCmd = PrepareInsertComponentCommand(conn, tx);
-                await using var blockCmd = PrepareInsertArticleBlockCommand(conn, tx);
-                await using var qCmd = PrepareInsertQuestionCommand(conn, tx);
-
-                foreach (var comp in session.Components)
-                {
-                    ownedIds.Add(comp.Id);
-                    await ExecuteInsertComponentAsync(compCmd, comp, cancellationToken);
-
-                    if (comp.Kind == ComponentKind.Article)
-                    {
-                        foreach (var b in comp.ArticleBlocks)
-                        {
-                            ownedIds.Add(b.Id);
-                            await ExecuteInsertArticleBlockAsync(blockCmd, b, cancellationToken);
-                        }
-                    }
-                    else if (comp.Quiz is not null)
-                    {
-                        foreach (var q in comp.Quiz.Questions)
-                        {
-                            ownedIds.Add(q.Id);
-                            await ExecuteInsertQuestionAsync(qCmd, q, cancellationToken);
-                        }
-                    }
-                }
-            }, cancellationToken);
+        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
+        await sessionDbStore.SaveSessionAsync(session, cancellationToken);
+        var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
+        await catalogStore.UpsertPublishedSessionAsync(session, dbPath, cancellationToken);
     }
 
     public async Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        var lookup = await FindSessionAsync(sessionId, cancellationToken);
-        if (lookup is not null) await RemoveWorkspaceFilesAndIndexAsync(sessionId, lookup.StorageDirectory, cancellationToken);
-    }
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        var storageDirectory = row?.StorageDirectory ?? Path.Combine(storageOptions.SessionsDirectory, sessionId);
 
-    public async Task UpdateSessionMetadataAsync(StudySession session, CancellationToken cancellationToken = default)
-    {
-        var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
-        if (!File.Exists(dbPath))
-        {
-            await SaveSessionAsync(session, cancellationToken);
-            return;
-        }
+        transactionManager.NotifyWorkspaceDeleting(storageDirectory);
+        await catalogStore.DeleteEntryAsync(sessionId, cancellationToken);
 
-        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
-        {
-            await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
-            await ExecAsync(conn, tx,
-                "UPDATE WorkspaceMeta SET ActiveComponentId = $act, Name = $n, Description = $d WHERE Id = $id;",
-                cancellationToken,
-                ("$id", session.Id), ("$act", session.ActiveComponentId), ("$n", session.Name), ("$d", session.Description));
-            await tx.CommitAsync(cancellationToken);
-        }
-        await RefreshRegistryTimestampAsync(session.Id, dbPath, cancellationToken);
-    }
+        if (uploadVaultStore is not null)
+            await uploadVaultStore.UnlinkSessionAsync(sessionId, pruneOrphans: true, cancellationToken);
 
-    public async Task UpdateComponentAsync(StudySession session, SessionComponent component, CancellationToken cancellationToken = default)
-    {
-        var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
-        if (!File.Exists(dbPath))
-        {
-            await SaveSessionAsync(session, cancellationToken);
-            return;
-        }
+        var dbPath = row?.DbPath ?? Path.Combine(storageDirectory, $"{sessionId}.db");
+        ChainTransactionManager.ClearPoolForDatabase(dbPath);
+        ChainTransactionManager.ClearPoolsInDirectory(storageDirectory);
 
-        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
-        var linksJson = component.LinkCards.Count > 0 ? PayloadCodec.Serialize(component.LinkCards) : null;
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
-        {
-            await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
-            await ExecAsync(conn, tx,
-                "UPDATE Components SET SortIndex = $idx, LayoutOverridesJson = $lj, Title = $title, RefKey = $ref, LinksJson = $links WHERE Id = $id;",
-                cancellationToken,
-                ("$id", component.Id),
-                ("$idx", component.Index),
-                ("$lj", JsonSerializer.Serialize(component.LayoutOverrides)),
-                ("$title", component.Title),
-                ("$ref", component.RefKey),
-                ("$links", linksJson));
-            await tx.CommitAsync(cancellationToken);
-        }
-        await RefreshRegistryTimestampAsync(session.Id, dbPath, cancellationToken);
-    }
-
-    public async Task UpdateArticleBlockAsync(StudySession session, ArticleBlock block, CancellationToken cancellationToken = default)
-    {
-        var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
-        if (!File.Exists(dbPath))
-        {
-            await SaveSessionAsync(session, cancellationToken);
-            return;
-        }
-
-        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
-        string? toneStr = block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : null;
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
-        {
-            await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
-            await ExecAsync(conn, tx,
-                "UPDATE ArticleBlocks SET SortIndex = $idx, TextContent = $txt, ImagePath = $img, RefKey = $ref, Caption = $cap, Alt = $alt, CalloutTone = $tone, Title = $title, PayloadJson = $pj WHERE Id = $id;",
-                cancellationToken,
-                ("$id", block.Id),
-                ("$idx", block.Index),
-                ("$txt", block.TextContent),
-                ("$img", block.ImagePath),
-                ("$ref", block.RefKey),
-                ("$cap", block.Caption),
-                ("$alt", block.Alt),
-                ("$tone", toneStr),
-                ("$title", block.Title),
-                ("$pj", block.PayloadJson));
-            await tx.CommitAsync(cancellationToken);
-        }
-        await RefreshRegistryTimestampAsync(session.Id, dbPath, cancellationToken);
-    }
-
-    public async Task UpdateQuestionAsync(StudySession session, Question question, CancellationToken cancellationToken = default)
-    {
-        var wsId = session.Id;
-        var dbPath = Path.Combine(session.WorkingDirectory, $"{wsId}.db");
-        if (!File.Exists(dbPath))
-        {
-            await SaveSessionAsync(session, cancellationToken);
-            return;
-        }
-
-        transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, cancellationToken))
-        {
-            await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
-            await ExecAsync(conn, tx, """
-                UPDATE Questions SET
-                    SortIndex = $idx,
-                    LayoutOverridesJson = $lj,
-                    RefKey = $ref,
-                    PayloadJson = $pj
-                WHERE Id = $id;
-                """, cancellationToken,
-                ("$id", question.Id),
-                ("$idx", question.Index),
-                ("$lj", JsonSerializer.Serialize(question.LayoutOverrides)),
-                ("$ref", question.RefKey),
-                ("$pj", SerializeQuestionPayload(question)));
-
-            await tx.CommitAsync(cancellationToken);
-        }
-        await RefreshRegistryTimestampAsync(wsId, dbPath, cancellationToken);
+        if (Directory.Exists(storageDirectory))
+            Directory.Delete(storageDirectory, recursive: true);
     }
 
     public async Task<SessionLookupContext?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        var entry = await ResolveEntryAsync(sessionId, cancellationToken);
-        if (entry is null || !string.Equals(entry.Kind, "session", StringComparison.OrdinalIgnoreCase)) return null;
-        var session = await LoadSessionFromDbAsync(entry.DbPath, entry.StorageDirectory, cancellationToken);
-        return session is null ? null : new SessionLookupContext(session, entry.StorageDirectory);
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        if (row is null || !File.Exists(row.DbPath))
+            return null;
+
+        var session = await sessionDbStore.LoadSessionAsync(row.DbPath, row.StorageDirectory, cancellationToken);
+        return session is null ? null : new SessionLookupContext(session, row.StorageDirectory);
     }
 
-    public async Task<IReadOnlyList<WorkspaceListItem>> ListWorkspacesAsync(string? directoryFilter = null, bool includeAll = false, CancellationToken cancellationToken = default)
+    public async Task<Result<SessionLookupContext>> FindSessionWithDiagnosticsAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default)
     {
-        bool hasExplicitDir = !string.IsNullOrWhiteSpace(directoryFilter);
-        var scanDir = hasExplicitDir
-            ? workingDirectoryProvider.NormalizeDirectoryPath(directoryFilter!)
-            : workingDirectoryProvider.GetCurrentDirectory();
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        if (row is null)
+            return SessionErrors.NotFound(sessionId);
 
-        await ScanDirectoryForWorkspacesAsync(scanDir, includeDirectChildren: hasExplicitDir, cancellationToken);
-        await appRegistry.EnsureInitializedAsync(cancellationToken);
-
-        var rows = new List<RegistryEntry>();
-        var staleIds = new List<string>();
-        await using (var regConn = await appRegistry.OpenConfiguredAppConnectionAsync(cancellationToken))
+        if (string.Equals(row.Status, "Draft", StringComparison.OrdinalIgnoreCase) && !File.Exists(row.DbPath))
         {
-            await using var cmd = regConn.CreateCommand();
-            cmd.CommandText = "SELECT WorkspaceId, Kind, SubType, DbPath, StorageDirectory, ItemCount, DbLastWriteUtc FROM WorkspaceRegistry ORDER BY WorkspaceId DESC;";
-            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var e = new RegistryEntry(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                    reader.IsDBNull(6) ? null : reader.GetString(6));
-                if (!File.Exists(e.DbPath)) staleIds.Add(e.WorkspaceId);
-                else rows.Add(e);
-            }
+            return new Error(
+                "Session.NotPublished",
+                $"Session '{sessionId}' is currently a draft and has not been built yet.",
+                ErrorType.Validation);
         }
 
-        if (staleIds.Count > 0)
-            await PruneStaleRegistryEntriesAsync(staleIds, cancellationToken);
-
-        bool filterByScanDir = !string.IsNullOrWhiteSpace(directoryFilter) || !includeAll;
-        var normScan = scanDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var items = new List<WorkspaceListItem>();
-        foreach (var e in rows)
+        if (!File.Exists(row.DbPath))
         {
-            if (filterByScanDir)
+            var missingMessage = $"Session '{sessionId}' metadata database is missing at '{row.DbPath}'.";
+            await catalogStore.MarkDamagedAsync(sessionId, missingMessage, cancellationToken);
+            return new Error("Session.MetadataDamaged", missingMessage, ErrorType.Failure);
+        }
+
+        try
+        {
+            var session = await sessionDbStore.LoadSessionAsync(row.DbPath, row.StorageDirectory, cancellationToken);
+            if (session is null)
             {
-                var normStorage = Path.GetFullPath(e.StorageDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                if (!string.Equals(normStorage, normScan, StringComparison.OrdinalIgnoreCase) &&
-                    !normStorage.StartsWith(normScan + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                var emptyMessage = $"Session '{sessionId}' metadata database is empty or missing WorkspaceMeta.";
+                await catalogStore.MarkDamagedAsync(sessionId, emptyMessage, cancellationToken);
+                return new Error("Session.MetadataDamaged", emptyMessage, ErrorType.Failure);
+            }
+
+            return new SessionLookupContext(session, row.StorageDirectory);
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidDataException or JsonException)
+        {
+            var damagedMessage = $"Session '{sessionId}' metadata is damaged or unreadable: {ex.Message}";
+            await catalogStore.MarkDamagedAsync(sessionId, damagedMessage, cancellationToken);
+            return new Error("Session.MetadataDamaged", damagedMessage, ErrorType.Failure);
+        }
+    }
+
+    public async Task<IReadOnlyList<WorkspaceListItem>> ListWorkspacesAsync(
+        string? directoryFilter = null,
+        bool includeAll = false,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await catalogStore.ListRowsAsync(limit: null, cancellationToken);
+        var liveGuiSessionId = await catalogStore.GetLiveGuiActiveSessionIdAsync(cancellationToken);
+
+        bool applyDirectoryFilter = !string.IsNullOrWhiteSpace(directoryFilter);
+        string? normalizedFilter = applyDirectoryFilter
+            ? workingDirectoryProvider.NormalizeDirectoryPath(directoryFilter!).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            : null;
+
+        var items = new List<WorkspaceListItem>(rows.Count);
+        foreach (var row in rows)
+        {
+            if (applyDirectoryFilter && normalizedFilter is not null)
+            {
+                var normStorage = Path.GetFullPath(row.StorageDirectory)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!string.Equals(normStorage, normalizedFilter, StringComparison.OrdinalIgnoreCase) &&
+                    !normStorage.StartsWith(normalizedFilter + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                     continue;
             }
-            try
-            {
-                int itemCount;
-                var currentMtime = File.GetLastWriteTimeUtc(e.DbPath).ToString("O");
-                if (e.ItemCount.HasValue && string.Equals(e.DbLastWriteUtc, currentMtime, StringComparison.Ordinal))
-                    itemCount = e.ItemCount.Value;
-                else
-                    itemCount = await CountWorkspaceItemsAsync(e.DbPath, e.Kind, cancellationToken);
 
-                items.Add(new WorkspaceListItem(e.WorkspaceId, e.Kind, e.SubType, e.StorageDirectory, itemCount));
-            }
-            catch { }
+            items.Add(SqliteWorkspaceCatalogStore.ToListItem(row, liveGuiSessionId));
         }
+
         return items;
     }
 
-    private async Task PruneStaleRegistryEntriesAsync(List<string> staleIds, CancellationToken ct)
+    public async Task<IReadOnlyList<WorkspaceListItem>> ListRecentSessionsAsync(
+        int limit = 10,
+        CancellationToken cancellationToken = default)
     {
-        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
-        await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", ct);
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
-        foreach (var id in staleIds)
+        var rows = await catalogStore.ListRowsAsync(Math.Max(1, limit), cancellationToken);
+        var liveGuiSessionId = await catalogStore.GetLiveGuiActiveSessionIdAsync(cancellationToken);
+        return rows.Select(r => SqliteWorkspaceCatalogStore.ToListItem(r, liveGuiSessionId)).ToList();
+    }
+
+    public async Task<WorkspaceListItem?> GetCatalogEntryAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        if (row is null)
+            return null;
+
+        var liveGuiSessionId = await catalogStore.GetLiveGuiActiveSessionIdAsync(cancellationToken);
+        return SqliteWorkspaceCatalogStore.ToListItem(row, liveGuiSessionId);
+    }
+
+    public Task UpsertDraftSessionCatalogAsync(
+        string sessionId,
+        string? title,
+        string? description,
+        string storageDirectory,
+        int articleCount,
+        int questionCount,
+        CancellationToken cancellationToken = default) =>
+        catalogStore.UpsertDraftSessionAsync(sessionId, title, description, storageDirectory, articleCount, questionCount, cancellationToken);
+
+    public async Task<Result<WorkspaceListItem>> RenameSessionAsync(
+        string sessionId,
+        string title,
+        string? description = null,
+        CancellationToken cancellationToken = default)
+    {
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        if (row is null)
+            return SessionErrors.NotFound(sessionId);
+
+        string trimmedTitle = title.Trim();
+        string? trimmedDescription = description is null ? row.Description : (string.IsNullOrWhiteSpace(description) ? null : description.Trim());
+        string? dbLastWriteUtc = row.DbLastWriteUtc;
+
+        if (File.Exists(row.DbPath))
         {
-            await ExecAsync(conn, tx, "DELETE FROM EntityIndex WHERE WorkspaceId = $id;", ct, ("$id", id));
-            await ExecAsync(conn, tx, "DELETE FROM WorkspaceRegistry WHERE WorkspaceId = $id;", ct, ("$id", id));
-        }
-        await tx.CommitAsync(ct);
-    }
-
-    private async Task SaveWorkspaceCoreAsync(
-        string storageDir, string id, string kind, string subType, string? activeCompId, string? name, string? desc,
-        int itemCount, List<string> ownedIds, Func<SqliteConnection, SqliteTransaction, Task> writeChildren, CancellationToken ct)
-    {
-        transactionManager.NotifyWorkspaceMutating(storageDir);
-        Directory.CreateDirectory(storageDir);
-        Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
-        var dbPath = Path.Combine(storageDir, $"{id}.db");
-
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct))
-        {
-            await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", ct);
-            await EnsureWorkspaceSchemaAsync(conn, ct);
-
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
-            await ExecAsync(conn, tx, "DELETE FROM Questions; DELETE FROM ArticleBlocks; DELETE FROM Components; DELETE FROM WorkspaceMeta;", ct);
-            await ExecAsync(conn, tx, "INSERT INTO WorkspaceMeta (Id, Kind, SubType, ActiveComponentId, Name, Description) VALUES ($id, $k, $st, $act, $n, $d);",
-                ct, ("$id", id), ("$k", kind), ("$st", subType), ("$act", activeCompId), ("$n", name), ("$d", desc));
-
-            await writeChildren(conn, tx);
-            await tx.CommitAsync(ct);
-        }
-        await RegisterWorkspaceAsync(id, kind, subType, dbPath, storageDir, itemCount, ownedIds, ct);
-    }
-
-    private async Task<RegistryEntry?> ResolveEntryAsync(string id, CancellationToken ct)
-    {
-        await appRegistry.EnsureInitializedAsync(ct);
-        var found = await QueryRegistryAsync(id, ct);
-        if (found is not null && File.Exists(found.DbPath)) return found;
-
-        await ScanDirectoryForWorkspacesAsync(workingDirectoryProvider.GetCurrentDirectory(), includeDirectChildren: false, ct);
-        found = await QueryRegistryAsync(id, ct);
-        return found is not null && File.Exists(found.DbPath) ? found : null;
-    }
-
-    private async Task<RegistryEntry?> QueryRegistryAsync(string id, CancellationToken ct)
-    {
-        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT WorkspaceId, Kind, SubType, DbPath, StorageDirectory, ItemCount, DbLastWriteUtc FROM WorkspaceRegistry WHERE WorkspaceId = $id;";
-        cmd.Parameters.AddWithValue("$id", id);
-
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        return await r.ReadAsync(ct)
-            ? new RegistryEntry(
-                r.GetString(0),
-                r.GetString(1),
-                r.GetString(2),
-                r.GetString(3),
-                r.GetString(4),
-                r.IsDBNull(5) ? null : r.GetInt32(5),
-                r.IsDBNull(6) ? null : r.GetString(6))
-            : null;
-    }
-
-    private async Task ScanDirectoryForWorkspacesAsync(string rootDir, bool includeDirectChildren, CancellationToken ct)
-    {
-        await appRegistry.EnsureInitializedAsync(ct);
-        var cachedByDbPath = new Dictionary<string, (string? DbLastWriteUtc, int? ItemCount)>(StringComparer.OrdinalIgnoreCase);
-        await using (var regConn = await appRegistry.OpenConfiguredAppConnectionAsync(ct))
-        {
-            await using var cmd = regConn.CreateCommand();
-            cmd.CommandText = "SELECT DbPath, DbLastWriteUtc, ItemCount FROM WorkspaceRegistry;";
-            await using var r = await cmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct))
+            try
             {
-                var rawPath = r.GetString(0);
-                var mtime = r.IsDBNull(1) ? null : r.GetString(1);
-                int? cnt = r.IsDBNull(2) ? null : r.GetInt32(2);
-                cachedByDbPath[Path.GetFullPath(rawPath)] = (mtime, cnt);
+                transactionManager.NotifyWorkspaceMutating(row.StorageDirectory);
+                await sessionDbStore.UpdateSessionMetadataAsync(row.DbPath, sessionId, trimmedTitle, trimmedDescription, cancellationToken);
+                dbLastWriteUtc = File.GetLastWriteTimeUtc(row.DbPath).ToString("O");
+            }
+            catch (Exception ex) when (ex is SqliteException or InvalidDataException)
+            {
+                var damagedMessage = $"Session '{sessionId}' metadata is damaged and could not be renamed: {ex.Message}";
+                await catalogStore.MarkDamagedAsync(sessionId, damagedMessage, cancellationToken);
+                return new Error("Session.MetadataDamaged", damagedMessage, ErrorType.Failure);
             }
         }
 
-        var dirsToScan = new List<string>();
-        if (includeDirectChildren)
-            dirsToScan.Add(rootDir);
-        var meloberryWorkspaces = Path.Combine(rootDir, ".meloberry", "workspaces");
-        if (Directory.Exists(meloberryWorkspaces))
-            dirsToScan.Add(meloberryWorkspaces);
-
-        foreach (var scanDir in dirsToScan)
-        {
-            if (!Directory.Exists(scanDir)) continue;
-            foreach (var subDir in Directory.EnumerateDirectories(scanDir))
-            {
-                var dirName = Path.GetFileName(subDir);
-                if (!dirName.StartsWith("Session_", StringComparison.Ordinal))
-                    continue;
-                var candidateDb = Path.Combine(subDir, $"{dirName}.db");
-                if (!File.Exists(candidateDb)) continue;
-
-                var fullCandidateDb = Path.GetFullPath(candidateDb);
-                var currentMtime = File.GetLastWriteTimeUtc(fullCandidateDb).ToString("O");
-                if (cachedByDbPath.TryGetValue(fullCandidateDb, out var cached) &&
-                    cached.ItemCount.HasValue &&
-                    string.Equals(cached.DbLastWriteUtc, currentMtime, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                try { await IndexExternalDatabaseAsync(candidateDb, subDir, ct); } catch { }
-            }
-        }
+        await catalogStore.UpdateTitleAndDescriptionAsync(sessionId, trimmedTitle, trimmedDescription, dbLastWriteUtc, cancellationToken);
+        var updated = await GetCatalogEntryAsync(sessionId, cancellationToken);
+        return updated is null ? SessionErrors.NotFound(sessionId) : updated;
     }
 
-    private async Task IndexExternalDatabaseAsync(string dbPath, string storageDir, CancellationToken ct)
-    {
-        string id, kind, subType;
-        int itemCount = 0;
-        var entityIds = new List<string>();
+    public Task MarkSessionDamagedAsync(
+        string sessionId,
+        string errorMessage,
+        CancellationToken cancellationToken = default) =>
+        catalogStore.MarkDamagedAsync(sessionId, errorMessage, cancellationToken);
 
-        await using (var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct))
-        {
+    public Task SetGuiActiveSessionHintAsync(
+        string? sessionId,
+        int processId,
+        CancellationToken cancellationToken = default) =>
+        catalogStore.SetGuiPresenceHintAsync(sessionId, processId, cancellationToken);
 
-            await using (var metaCmd = conn.CreateCommand())
-            {
-                metaCmd.CommandText = "SELECT Id, Kind, SubType FROM WorkspaceMeta LIMIT 1;";
-                await using var r = await metaCmd.ExecuteReaderAsync(ct);
-                if (!await r.ReadAsync(ct)) return;
-                (id, kind, subType) = (r.GetString(0), r.GetString(1), r.GetString(2));
-            }
-
-            entityIds.Add(id);
-            bool isSession = string.Equals(kind, "session", StringComparison.OrdinalIgnoreCase);
-            foreach (var table in new[] { "Components", "ArticleBlocks", "Questions" })
-            {
-                await using var cmd = conn.CreateCommand();
-                cmd.CommandText = $"SELECT Id FROM {table};";
-                await using var r = await cmd.ExecuteReaderAsync(ct);
-                int tableRows = 0;
-                while (await r.ReadAsync(ct))
-                {
-                    entityIds.Add(r.GetString(0));
-                    tableRows++;
-                }
-                if ((isSession && table == "Components") || (!isSession && table == "Questions"))
-                    itemCount = tableRows;
-            }
-        }
-
-        await RegisterWorkspaceAsync(id, kind, subType, dbPath, storageDir, itemCount, entityIds, ct);
-    }
-
-    private async Task RegisterWorkspaceAsync(
-        string workspaceId, string kind, string subType, string dbPath, string storageDir, int itemCount, IEnumerable<string> entityIds, CancellationToken ct)
-    {
-        await appRegistry.EnsureInitializedAsync(ct);
-        string? dbLastWriteUtc = File.Exists(dbPath) ? File.GetLastWriteTimeUtc(dbPath).ToString("O") : null;
-
-        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
-        await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", ct);
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
-
-        await ExecAsync(conn, tx, """
-            INSERT INTO WorkspaceRegistry (WorkspaceId, Kind, SubType, DbPath, StorageDirectory, UpdatedAtUtc, ItemCount, DbLastWriteUtc)
-            VALUES ($id, $k, $st, $db, $sd, $ts, $cnt, $mtime)
-            ON CONFLICT(WorkspaceId) DO UPDATE SET Kind = excluded.Kind, SubType = excluded.SubType,
-                DbPath = excluded.DbPath, StorageDirectory = excluded.StorageDirectory, UpdatedAtUtc = excluded.UpdatedAtUtc,
-                ItemCount = excluded.ItemCount, DbLastWriteUtc = excluded.DbLastWriteUtc;
-            """, ct,
-            ("$id", workspaceId), ("$k", kind), ("$st", subType), ("$db", dbPath), ("$sd", storageDir),
-            ("$ts", DateTimeOffset.UtcNow.ToString("O")), ("$cnt", itemCount), ("$mtime", dbLastWriteUtc));
-
-        await ExecAsync(conn, tx, "DELETE FROM EntityIndex WHERE WorkspaceId = $id;", ct, ("$id", workspaceId));
-        await using (var idxCmd = conn.CreateCommand())
-        {
-            idxCmd.Transaction = tx;
-            idxCmd.CommandText = "INSERT OR IGNORE INTO EntityIndex (EntityId, WorkspaceId) VALUES ($eid, $wid);";
-            var eidParam = idxCmd.Parameters.Add("$eid", SqliteType.Text);
-            var widParam = idxCmd.Parameters.Add("$wid", SqliteType.Text);
-            widParam.Value = workspaceId;
-            foreach (var eid in entityIds.Distinct(StringComparer.Ordinal))
-            {
-                eidParam.Value = eid;
-                await idxCmd.ExecuteNonQueryAsync(ct);
-            }
-        }
-
-        await tx.CommitAsync(ct);
-    }
-
-    private async Task RefreshRegistryTimestampAsync(string workspaceId, string dbPath, CancellationToken ct)
-    {
-        if (!File.Exists(dbPath)) return;
-        await appRegistry.EnsureInitializedAsync(ct);
-        var dbLastWriteUtc = File.GetLastWriteTimeUtc(dbPath).ToString("O");
-        await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct);
-        await ExecAsync(conn, null,
-            "UPDATE WorkspaceRegistry SET DbLastWriteUtc = $mtime, UpdatedAtUtc = $ts WHERE WorkspaceId = $id;",
-            ct,
-            ("$id", workspaceId),
-            ("$mtime", dbLastWriteUtc),
-            ("$ts", DateTimeOffset.UtcNow.ToString("O")));
-    }
-
-    private async Task RemoveWorkspaceFilesAndIndexAsync(string workspaceId, string storageDirectory, CancellationToken ct)
-    {
-        transactionManager.NotifyWorkspaceDeleting(storageDirectory);
-        await appRegistry.EnsureInitializedAsync(ct);
-        await using (var conn = await appRegistry.OpenConfiguredAppConnectionAsync(ct))
-        {
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
-            await ExecAsync(conn, tx, "DELETE FROM EntityIndex WHERE WorkspaceId = $id; DELETE FROM WorkspaceRegistry WHERE WorkspaceId = $id;", ct, ("$id", workspaceId));
-            await tx.CommitAsync(ct);
-        }
-
-        ChainTransactionManager.ClearPoolForDatabase(Path.Combine(storageDirectory, $"{workspaceId}.db"));
-        ChainTransactionManager.ClearPoolsInDirectory(storageDirectory);
-        if (Directory.Exists(storageDirectory)) Directory.Delete(storageDirectory, recursive: true);
-    }
-
-    private static async Task<SqliteConnection> OpenConfiguredWorkspaceConnectionAsync(string dbPath, CancellationToken ct)
-    {
-        var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
-        try
-        {
-            await conn.OpenAsync(ct);
-            await ExecAsync(conn, null, "PRAGMA busy_timeout = 5000;", ct);
-            await ExecAsync(conn, null, "PRAGMA journal_mode = WAL;", ct);
-            return conn;
-        }
-        catch
-        {
-            await conn.DisposeAsync();
-            throw;
-        }
-    }
-
-    private static async Task EnsureWorkspaceSchemaAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        await ExecAsync(conn, null, """
-            CREATE TABLE IF NOT EXISTS WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
-            CREATE TABLE IF NOT EXISTS Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL);
-            """, ct);
-    }
-
-    private static SqliteCommand PrepareInsertComponentCommand(SqliteConnection conn, SqliteTransaction tx)
-    {
-        var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO Components (Id, SortIndex, Kind, QuizType, LayoutOverridesJson, Title, RefKey, LinksJson) VALUES ($id, $idx, $kind, $qt, $lj, $title, $ref, $links);";
-        cmd.Parameters.Add("$id", SqliteType.Text);
-        cmd.Parameters.Add("$idx", SqliteType.Integer);
-        cmd.Parameters.Add("$kind", SqliteType.Text);
-        cmd.Parameters.Add("$qt", SqliteType.Text);
-        cmd.Parameters.Add("$lj", SqliteType.Text);
-        cmd.Parameters.Add("$title", SqliteType.Text);
-        cmd.Parameters.Add("$ref", SqliteType.Text);
-        cmd.Parameters.Add("$links", SqliteType.Text);
-        return cmd;
-    }
-
-    private static Task ExecuteInsertComponentAsync(SqliteCommand cmd, SessionComponent comp, CancellationToken ct)
-    {
-        var linksJson = comp.LinkCards.Count > 0 ? PayloadCodec.Serialize(comp.LinkCards) : null;
-        cmd.Parameters["$id"].Value = comp.Id;
-        cmd.Parameters["$idx"].Value = comp.Index;
-        cmd.Parameters["$kind"].Value = comp.Kind.ToString();
-        cmd.Parameters["$qt"].Value = (object?)comp.Quiz?.Type.ToString() ?? DBNull.Value;
-        cmd.Parameters["$lj"].Value = JsonSerializer.Serialize(comp.LayoutOverrides);
-        cmd.Parameters["$title"].Value = (object?)comp.Title ?? DBNull.Value;
-        cmd.Parameters["$ref"].Value = (object?)comp.RefKey ?? DBNull.Value;
-        cmd.Parameters["$links"].Value = (object?)linksJson ?? DBNull.Value;
-        return cmd.ExecuteNonQueryAsync(ct);
-    }
-
-    private static SqliteCommand PrepareInsertArticleBlockCommand(SqliteConnection conn, SqliteTransaction tx)
-    {
-        var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $title, $pj);";
-        cmd.Parameters.Add("$id", SqliteType.Text);
-        cmd.Parameters.Add("$cid", SqliteType.Text);
-        cmd.Parameters.Add("$idx", SqliteType.Integer);
-        cmd.Parameters.Add("$kind", SqliteType.Text);
-        cmd.Parameters.Add("$txt", SqliteType.Text);
-        cmd.Parameters.Add("$img", SqliteType.Text);
-        cmd.Parameters.Add("$ref", SqliteType.Text);
-        cmd.Parameters.Add("$cap", SqliteType.Text);
-        cmd.Parameters.Add("$alt", SqliteType.Text);
-        cmd.Parameters.Add("$tone", SqliteType.Text);
-        cmd.Parameters.Add("$title", SqliteType.Text);
-        cmd.Parameters.Add("$pj", SqliteType.Text);
-        return cmd;
-    }
-
-    private static Task ExecuteInsertArticleBlockAsync(SqliteCommand cmd, ArticleBlock b, CancellationToken ct)
-    {
-        string? toneStr = b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null;
-        cmd.Parameters["$id"].Value = b.Id;
-        cmd.Parameters["$cid"].Value = b.ComponentId;
-        cmd.Parameters["$idx"].Value = b.Index;
-        cmd.Parameters["$kind"].Value = b.Kind.ToString();
-        cmd.Parameters["$txt"].Value = (object?)b.TextContent ?? DBNull.Value;
-        cmd.Parameters["$img"].Value = (object?)b.ImagePath ?? DBNull.Value;
-        cmd.Parameters["$ref"].Value = (object?)b.RefKey ?? DBNull.Value;
-        cmd.Parameters["$cap"].Value = (object?)b.Caption ?? DBNull.Value;
-        cmd.Parameters["$alt"].Value = (object?)b.Alt ?? DBNull.Value;
-        cmd.Parameters["$tone"].Value = (object?)toneStr ?? DBNull.Value;
-        cmd.Parameters["$title"].Value = (object?)b.Title ?? DBNull.Value;
-        cmd.Parameters["$pj"].Value = (object?)b.PayloadJson ?? DBNull.Value;
-        return cmd.ExecuteNonQueryAsync(ct);
-    }
-
-    private static SqliteCommand PrepareInsertQuestionCommand(SqliteConnection conn, SqliteTransaction tx)
-    {
-        var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = """
-            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson)
-            VALUES ($id, $cid, $idx, $qt, $lj, $ref, $pj);
-            """;
-        cmd.Parameters.Add("$id", SqliteType.Text);
-        cmd.Parameters.Add("$cid", SqliteType.Text);
-        cmd.Parameters.Add("$idx", SqliteType.Integer);
-        cmd.Parameters.Add("$qt", SqliteType.Text);
-        cmd.Parameters.Add("$lj", SqliteType.Text);
-        cmd.Parameters.Add("$ref", SqliteType.Text);
-        cmd.Parameters.Add("$pj", SqliteType.Text);
-        return cmd;
-    }
-
-    private static Task ExecuteInsertQuestionAsync(SqliteCommand qCmd, Question question, CancellationToken ct)
-    {
-        qCmd.Parameters["$id"].Value = question.Id;
-        qCmd.Parameters["$cid"].Value = question.ContainerId;
-        qCmd.Parameters["$idx"].Value = question.Index;
-        qCmd.Parameters["$qt"].Value = question.Type.ToString();
-        qCmd.Parameters["$lj"].Value = JsonSerializer.Serialize(question.LayoutOverrides);
-        qCmd.Parameters["$ref"].Value = (object?)question.RefKey ?? DBNull.Value;
-        qCmd.Parameters["$pj"].Value = SerializeQuestionPayload(question);
-        return qCmd.ExecuteNonQueryAsync(ct);
-    }
-
-    private static string SerializeQuestionPayload(Question question) => question switch
-    {
-        McqQuestion m => PayloadCodec.Serialize(new PersistedMcqPayload(
-            m.Text,
-            m.MaxOptions,
-            m.IsMultiCorrect,
-            m.ImagePath,
-            m.Explanation,
-            m.Options.Select(o => new PersistedMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList())),
-        FlashcardQuestion f => PayloadCodec.Serialize(new PersistedFlashcardPayload(
-            new PersistedFlashcardSide(f.Front.Text, f.Front.ImagePath, f.Front.Position, f.Front.IsPositionExplicit),
-            new PersistedFlashcardSide(f.Back.Text, f.Back.ImagePath, f.Back.Position, f.Back.IsPositionExplicit))),
-        PayloadQuestion p => p.PayloadJson ?? "{}",
-        _ => throw new InvalidOperationException($"Unsupported question type '{question.GetType().Name}'.")
-    };
-
-    private static async Task<StudySession?> LoadSessionFromDbAsync(string dbPath, string storageDirectory, CancellationToken ct)
-    {
-        if (!File.Exists(dbPath)) return null;
-        await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
-
-        string sessionId; string? activeId, name, desc;
-        await using (var metaCmd = conn.CreateCommand())
-        {
-            metaCmd.CommandText = "SELECT Id, ActiveComponentId, Name, Description FROM WorkspaceMeta LIMIT 1;";
-            await using var r = await metaCmd.ExecuteReaderAsync(ct);
-            if (!await r.ReadAsync(ct)) return null;
-            sessionId = r.GetString(0);
-            activeId = r.IsDBNull(1) ? null : r.GetString(1);
-            name = r.IsDBNull(2) ? null : r.GetString(2);
-            desc = r.IsDBNull(3) ? null : r.GetString(3);
-        }
-
-        var blocksByComp = await LoadArticleBlocksAsync(conn, ct);
-        var questionsByContainer = await LoadQuestionsAsync(conn, ct);
-        var components = new List<SessionComponent>();
-
-        await using (var compCmd = conn.CreateCommand())
-        {
-            compCmd.CommandText = "SELECT Id, SortIndex, Kind, QuizType, LayoutOverridesJson, Title, RefKey, LinksJson FROM Components ORDER BY SortIndex;";
-            await using var r = await compCmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct))
-            {
-                var cid = r.GetString(0);
-                var idx = Math.Max(1, r.GetInt32(1));
-                var rawKind = r.GetString(2);
-                if (!Enum.TryParse<ComponentKind>(rawKind, true, out var kind) || !Enum.IsDefined(kind))
-                    throw new InvalidDataException($"Unsupported persisted component kind '{rawKind}' on component '{cid}'.");
-                var qt = r.IsDBNull(3) ? null : r.GetString(3);
-                var ov = DeserializeOverrides(r.IsDBNull(4) ? null : r.GetString(4));
-                var title = r.IsDBNull(5) ? null : r.GetString(5);
-                var refKey = r.IsDBNull(6) ? null : r.GetString(6);
-                var rawLinks = r.IsDBNull(7) ? null : r.GetString(7);
-                List<ArticleLinkCard>? linkCards = null;
-                if (!string.IsNullOrWhiteSpace(rawLinks) && PayloadCodec.TryDeserialize<List<ArticleLinkCard>>(rawLinks, out var parsedLinks))
-                    linkCards = parsedLinks;
-
-                Quiz? quiz = null;
-                if (kind == ComponentKind.Quiz && qt is not null)
-                {
-                    if (!Enum.TryParse<QuizType>(qt, true, out var qType) || !Enum.IsDefined(qType))
-                        throw new InvalidDataException($"Unsupported persisted quizType '{qt}' on component '{cid}'.");
-                    quiz = Quiz.Rehydrate(cid, qType, storageDirectory, questionsByContainer.TryGetValue(cid, out var ql) ? ql : []);
-                }
-                components.Add(SessionComponent.Rehydrate(cid, sessionId, idx, kind, quiz, blocksByComp.TryGetValue(cid, out var bl) ? bl : [], ov, title, refKey, linkCards));
-            }
-        }
-        return StudySession.Rehydrate(sessionId, storageDirectory, activeId, components, name, desc);
-    }
-
-    private static async Task<Dictionary<string, List<ArticleBlock>>> LoadArticleBlocksAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        var map = new Dictionary<string, List<ArticleBlock>>(StringComparer.Ordinal);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson FROM ArticleBlocks ORDER BY SortIndex;";
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-        {
-            var compId = r.GetString(1);
-            var rawBlockKind = r.GetString(3);
-            if (!Enum.TryParse<ArticleBlockKind>(rawBlockKind, true, out var kind) || !Enum.IsDefined(kind))
-                throw new InvalidDataException($"Unsupported persisted article block kind '{rawBlockKind}' on block '{r.GetString(0)}'.");
-            CalloutTone? calloutTone = null;
-            if (kind == ArticleBlockKind.Callout)
-            {
-                var rawTone = r.IsDBNull(9) ? null : r.GetString(9);
-                if (!ArticleBlock.TryParseCalloutTone(rawTone, out var parsedTone))
-                    throw new InvalidDataException($"Invalid or missing persisted calloutTone '{rawTone}' on callout block '{r.GetString(0)}'.");
-                calloutTone = parsedTone;
-            }
-            else if (!r.IsDBNull(9))
-            {
-                var rawTone = r.GetString(9);
-                if (!ArticleBlock.TryParseCalloutTone(rawTone, out var parsedTone))
-                    throw new InvalidDataException($"Unsupported persisted calloutTone '{rawTone}' on block '{r.GetString(0)}'.");
-                calloutTone = parsedTone;
-            }
-
-            var block = ArticleBlock.Rehydrate(
-                r.GetString(0), compId, Math.Max(1, r.GetInt32(2)), kind,
-                r.IsDBNull(4) ? null : r.GetString(4),
-                r.IsDBNull(5) ? null : r.GetString(5),
-                r.IsDBNull(6) ? null : r.GetString(6),
-                r.IsDBNull(7) ? null : r.GetString(7),
-                r.IsDBNull(8) ? null : r.GetString(8),
-                calloutTone,
-                r.IsDBNull(10) ? null : r.GetString(10),
-                r.IsDBNull(11) ? null : r.GetString(11));
-            (map.TryGetValue(compId, out var list) ? list : map[compId] = []).Add(block);
-        }
-        return map;
-    }
-
-    private static async Task<Dictionary<string, List<Question>>> LoadQuestionsAsync(SqliteConnection conn, CancellationToken ct)
-    {
-        var map = new Dictionary<string, List<Question>>(StringComparer.Ordinal);
-        await using (var qCmd = conn.CreateCommand())
-        {
-            qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson FROM Questions ORDER BY SortIndex;";
-            await using var r = await qCmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct))
-            {
-                var qid = r.GetString(0);
-                var cid = r.GetString(1);
-                var idx = Math.Max(1, r.GetInt32(2));
-                var rawQType = r.GetString(3);
-                if (!Enum.TryParse<QuestionType>(rawQType, true, out var qType) || !Enum.IsDefined(qType))
-                    throw new InvalidDataException($"Unsupported persisted questionType '{rawQType}' on question '{qid}'.");
-                var ov = DeserializeOverrides(r.IsDBNull(4) ? null : r.GetString(4));
-                var refKey = r.IsDBNull(5) ? null : r.GetString(5);
-                var payloadJson = r.IsDBNull(6) ? "{}" : r.GetString(6);
-
-                Question q = qType switch
-                {
-                    QuestionType.Mcq => RehydrateMcqRow(qid, cid, idx, payloadJson, ov, refKey),
-                    QuestionType.Flashcard => RehydrateFlashcardRow(qid, cid, idx, payloadJson, ov, refKey),
-                    QuestionType.FillBlank or QuestionType.AssertionReason or QuestionType.SpotError or QuestionType.Differentiation or QuestionType.Mechanism or QuestionType.RelabelImage or QuestionType.CaseGroup or QuestionType.Classify or QuestionType.Match or QuestionType.Numeric =>
-                        PayloadQuestion.Rehydrate(qid, cid, idx, qType, payloadJson, ov, refKey),
-                    _ => throw new InvalidOperationException($"Unsupported persisted question type '{qType}'.")
-                };
-                (map.TryGetValue(cid, out var qList) ? qList : map[cid] = []).Add(q);
-            }
-        }
-        return map;
-    }
-
-    private static McqQuestion RehydrateMcqRow(
-        string qid, string cid, int idx, string payloadJson, Dictionary<string, string>? ov, string? refKey)
-    {
-        if (!PayloadCodec.TryDeserialize<PersistedMcqPayload>(payloadJson, out var p) || p is null)
-            throw new InvalidDataException($"Malformed persisted MCQ payload on question '{qid}'.");
-        var opts = (p.Options ?? [])
-            .Select(o => McqOption.Create(o.Index, o.Text, o.ImagePath, o.IsCorrect))
-            .ToList();
-        return McqQuestion.Rehydrate(qid, cid, idx, p.Text ?? string.Empty, p.MaxOptions, p.IsMultiCorrect, opts, ov, p.ImagePath, p.Explanation, refKey);
-    }
-
-    private static FlashcardQuestion RehydrateFlashcardRow(
-        string qid, string cid, int idx, string payloadJson, Dictionary<string, string>? ov, string? refKey)
-    {
-        if (!PayloadCodec.TryDeserialize<PersistedFlashcardPayload>(payloadJson, out var p) || p is null)
-            throw new InvalidDataException($"Malformed persisted Flashcard payload on question '{qid}'.");
-        return FlashcardQuestion.Rehydrate(qid, cid, idx,
-            FlashcardSide.Rehydrate(p.Front.Text, p.Front.ImagePath, p.Front.Position, p.Front.IsPositionExplicit),
-            FlashcardSide.Rehydrate(p.Back.Text, p.Back.ImagePath, p.Back.Position, p.Back.IsPositionExplicit),
-            ov, refKey);
-    }
-
-    private static Dictionary<string, string>? DeserializeOverrides(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-        return parsed is null ? null : new Dictionary<string, string>(parsed, StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static async Task<int> CountWorkspaceItemsAsync(string dbPath, string kind, CancellationToken ct)
-    {
-        await using var conn = await OpenConfiguredWorkspaceConnectionAsync(dbPath, ct);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = string.Equals(kind, "session", StringComparison.OrdinalIgnoreCase) ? "SELECT COUNT(*) FROM Components;" : "SELECT COUNT(*) FROM Questions;";
-        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
-    }
-
-    private static async Task ExecAsync(SqliteConnection conn, SqliteTransaction? tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        foreach (var (name, val) in parameters) cmd.Parameters.AddWithValue(name, val ?? DBNull.Value);
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
-    private sealed record PersistedMcqOption(int Index, string? Text, string? ImagePath, bool IsCorrect);
-    private sealed record PersistedMcqPayload(string? Text, int MaxOptions, bool IsMultiCorrect, string? ImagePath, string? Explanation, List<PersistedMcqOption>? Options);
-    private sealed record PersistedFlashcardSide(string? Text, string? ImagePath, MediaPosition Position, bool IsPositionExplicit);
-    private sealed record PersistedFlashcardPayload(PersistedFlashcardSide Front, PersistedFlashcardSide Back);
+    public Task<GuiPresenceHint?> GetGuiActiveSessionHintAsync(CancellationToken cancellationToken = default) =>
+        catalogStore.GetGuiPresenceHintAsync(cancellationToken);
 }

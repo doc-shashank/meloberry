@@ -72,6 +72,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureWorkspacesDomain(this IServiceCollection services)
     {
+        services.AddSingleton<WorkspaceSessionDbStore>();
+        services.AddSingleton<SqliteWorkspaceCatalogStore>();
         services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
         return services;
     }
@@ -112,6 +114,7 @@ public static class DependencyInjection
         services.AddSingleton<FileContentInspector>();
         services.AddSingleton<IContentInspector>(sp => sp.GetRequiredService<FileContentInspector>());
         services.AddSingleton<IStoredAssetVerifier>(sp => sp.GetRequiredService<FileContentInspector>());
+        services.AddSingleton<IUploadVaultStore, SqliteUploadVaultStore>();
         services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
         return services;
     }

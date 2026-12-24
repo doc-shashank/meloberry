@@ -3,6 +3,7 @@ using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.LiveSync;
+using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Drafting.Scaffolding;
@@ -40,7 +41,9 @@ public sealed class ActivateWorkspaceHandler(
     ICliExecutableResolver? cliExecutableResolver = null,
     IBuildSignalWriter? signalWriter = null,
     IWorkspaceEventBus? eventBus = null,
-    IPresetRepository? presetRepository = null)
+    IPresetRepository? presetRepository = null,
+    IWorkspaceRepository? workspaceRepository = null,
+    IStoragePathProvider? storagePathProvider = null)
 {
     public async Task<Result<ActivateWorkspaceResponse>> HandleAsync(
         ActivateWorkspaceCommand command,
@@ -114,6 +117,26 @@ public sealed class ActivateWorkspaceHandler(
         }
 
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
+
+        if (workspaceRepository is not null && storagePathProvider is not null)
+        {
+            var dirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var sessionsRoot = Path.GetFullPath(storagePathProvider.SessionsDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (dirName.StartsWith("Session_", StringComparison.Ordinal) &&
+                fullWs.StartsWith(sessionsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                int articleCount = draft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
+                int questionCount = draft.Components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
+                await workspaceRepository.UpsertDraftSessionCatalogAsync(
+                    dirName,
+                    draft.Title,
+                    draft.Description,
+                    fullWs,
+                    articleCount,
+                    questionCount,
+                    cancellationToken);
+            }
+        }
 
         var agentsMdPath = Path.Combine(fullWs, "AGENTS.md");
         string? writtenAgentsPath = null;

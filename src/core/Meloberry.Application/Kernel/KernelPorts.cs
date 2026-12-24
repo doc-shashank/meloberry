@@ -78,6 +78,8 @@ public interface IHostMetadataProvider { HostMetadata GetMetadata(); }
 public interface IStoragePathProvider
 {
     string AppDataDirectory { get; }
+    string SessionsDirectory => Path.Combine(AppDataDirectory, "sessions");
+    string UploadsDirectory => Path.Combine(AppDataDirectory, "uploads");
 }
 
 public interface IChainTransactionScope : IDisposable

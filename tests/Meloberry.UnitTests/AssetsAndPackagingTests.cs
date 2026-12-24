@@ -274,42 +274,30 @@ public sealed class PersistenceAndPackagingTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task Sqlite_LoadsSchema_And_ListWorkspacesIgnoresCorruptSubdirDb()
+    public async Task Sqlite_PersistsManagedSessionCatalog_And_CreatesVaultAndRegistryIndexes()
     {
         var wsRoot = _fx.SubDir("ws_root");
         var sessionId = "Session_20261120_100000_001";
         var sessionDir = Path.Combine(wsRoot, sessionId);
-        Directory.CreateDirectory(Path.Combine(sessionDir, "assets"));
-        var dbPath = Path.Combine(sessionDir, $"{sessionId}.db");
-
-        await using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
-        {
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
-                CREATE TABLE Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
-                CREATE TABLE ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL);
-                CREATE TABLE Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL);
-                INSERT INTO WorkspaceMeta VALUES ('Session_20261120_100000_001', 'session', 'session', 'Component_20261120_100000_002', 'Test Session', 'Full schema DB');
-                INSERT INTO Components VALUES ('Component_20261120_100000_002', 1, 'Article', NULL, '{}', 'Notes', 'notes', NULL);
-                INSERT INTO ArticleBlocks VALUES ('ArtComp_20261120_100000_003', 'Component_20261120_100000_002', 1, 'Text', 'Initial text content', NULL, 'blk', NULL, NULL, NULL, NULL, NULL);
-                """;
-            await cmd.ExecuteNonQueryAsync();
-        }
-
-        // Corrupt extra .db inside storage subdir must not crash workspace listing
-        var corruptDir = Path.Combine(wsRoot, "Session_corrupt_fake");
-        Directory.CreateDirectory(corruptDir);
-        await File.WriteAllTextAsync(Path.Combine(corruptDir, "Session_corrupt_fake.db"), "not-sqlite");
 
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
         var list = scope.ServiceProvider.GetRequiredService<ListWorkspacesHandler>();
 
+        var session = StudySession.Create(sessionId, sessionDir).Value;
+        Assert.True(session.SetName("Test Session").IsSuccess);
+        session.SetDescription("Full schema DB");
+        var comp = session.AddComponent("Component_20261120_100000_002", ComponentKind.Article).Value;
+        comp.SetTitle("Notes");
+        comp.SetRefKey("notes");
+        var blockRes = comp.AddTextBlock("ArtComp_20261120_100000_003", "Initial text content");
+        Assert.True(blockRes.IsSuccess);
+        blockRes.Value.SetRefKey("blk");
+        await repo.CreateSessionAsync(session);
+
         var listed = await repo.ListWorkspacesAsync(wsRoot);
-        Assert.Contains(listed, w => w.Id == sessionId);
+        Assert.Contains(listed, w => w.Id == sessionId && w.Title == "Test Session");
         Assert.True((await list.HandleAsync(new ListWorkspacesQuery(wsRoot))).IsSuccess);
 
         var found = await repo.FindSessionAsync(sessionId);
@@ -328,25 +316,26 @@ public sealed class PersistenceAndPackagingTests : IDisposable
         var listedBefore = await repo.ListWorkspacesAsync(wsRoot);
         Assert.Equal(1, Assert.Single(listedBefore, w => w.Id == sessionId).ItemCount);
 
-        await using (var mutConn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
-        {
-            await mutConn.OpenAsync();
-            await using var insCmd = mutConn.CreateCommand();
-            insCmd.CommandText = "INSERT INTO Components VALUES ('Component_20261120_100000_009', 2, 'Article', NULL, '{}', 'Second', 'second-notes', NULL);";
-            await insCmd.ExecuteNonQueryAsync();
-        }
-        File.SetLastWriteTimeUtc(dbPath, DateTime.UtcNow.AddMinutes(2));
+        var comp2Res = reloaded.Session.AddComponent("Component_20261120_100000_009", ComponentKind.Article);
+        Assert.True(comp2Res.IsSuccess);
+        comp2Res.Value.SetTitle("Second");
+        comp2Res.Value.SetRefKey("second-notes");
+        await repo.SaveSessionAsync(reloaded.Session);
 
         var listedAfter = await repo.ListWorkspacesAsync(wsRoot);
         Assert.Equal(2, Assert.Single(listedAfter, w => w.Id == sessionId).ItemCount);
 
-        // Verify IX_EntityIndex_WorkspaceId secondary index exists in app_settings.db
+        // Verify managed catalog and vault secondary indexes exist in app_settings.db
         await using (var appConn = new SqliteConnection($"Data Source={Path.Combine(_fx.AppDataDir, "app_settings.db")};Pooling=False"))
         {
             await appConn.OpenAsync();
             await using var idxCmd = appConn.CreateCommand();
-            idxCmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'IX_EntityIndex_WorkspaceId';";
-            Assert.Equal("IX_EntityIndex_WorkspaceId", (await idxCmd.ExecuteScalarAsync())?.ToString());
+            idxCmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_WorkspaceRegistry_UpdatedAtUtc', 'IX_SessionAssetLinks_Sha256') ORDER BY name;";
+            var foundIndexes = new List<string>();
+            await using var r = await idxCmd.ExecuteReaderAsync();
+            while (await r.ReadAsync()) foundIndexes.Add(r.GetString(0));
+            Assert.Contains("IX_WorkspaceRegistry_UpdatedAtUtc", foundIndexes);
+            Assert.Contains("IX_SessionAssetLinks_Sha256", foundIndexes);
         }
     }
 
