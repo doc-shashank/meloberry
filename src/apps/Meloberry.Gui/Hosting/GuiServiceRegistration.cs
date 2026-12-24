@@ -52,6 +52,7 @@ public static class GuiServiceRegistration
         services.AddSingleton<RpcRouter>();
 
         RegisterController<WorkflowRpcController>(services, WorkflowRpcController.SupportedMethods);
+        RegisterController<SessionRpcController>(services, SessionRpcController.SupportedMethods);
         RegisterController<WorkspaceRpcController>(services, WorkspaceRpcController.SupportedMethods);
         RegisterController<DraftRpcController>(services, DraftRpcController.SupportedMethods);
         RegisterController<LayoutRpcController>(services, LayoutRpcController.SupportedMethods);

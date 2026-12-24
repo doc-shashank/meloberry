@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
@@ -20,7 +21,7 @@ public sealed class DraftCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "view", "title", "desc", "mode",
+        "workspace", "session", "view", "title", "desc", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
         "data", "body-file", "source", "out", "out-parent", "timeout", "signal-dir",
         "export-target", "package-out", "target-platform", "theme"
@@ -37,7 +38,8 @@ public sealed class DraftCliCommand : CliCommand
             Prerequisites: "Subcommands: 'get [--view outline|full]', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based. Pass '--verbose' to include full inline draft payloads on mutations/sync.",
             OptionsHelp:
             [
-                "--workspace <dir>             Target workspace directory (defaults to CWD).",
+                "--session <id>                Target managed LocalAppData session ID (auto-detected from .meloberry-session if present).",
+                "--workspace <dir>             Target workspace directory (defaults to CWD or .meloberry-session pointer).",
                 "--view <outline|full>         Output detail on 'draft get': 'outline' (default, omits inline data blobs) or 'full'.",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
                 "--mode <mode>                 Workflow mode: 'direct' or 'liveAgent'.",
@@ -85,7 +87,8 @@ public sealed class DraftCliCommand : CliCommand
         ReplaceDraftHandler replaceHandler,
         MutateDraftHandler mutateHandler,
         FinalizeDraftHandler finalizeHandler,
-        SyncDraftFromSourceHandler syncHandler) : ICommandHandler
+        SyncDraftFromSourceHandler syncHandler,
+        ManagedSessionResolver sessionResolver) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -94,6 +97,30 @@ public sealed class DraftCliCommand : CliCommand
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             var workspace = context.GetOptionValue("workspace");
+            string? resolvedSessionId = null;
+
+            var explicitSession = context.GetOptionValue("session");
+            if (!string.IsNullOrWhiteSpace(explicitSession))
+            {
+                var sessionRes = await sessionResolver.ResolveTargetSessionAsync(explicitSession, workingDirectory: null, context.CancellationToken);
+                if (!sessionRes.IsSuccess)
+                    return sessionRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+                resolvedSessionId = sessionRes.Value.SessionId;
+                workspace = sessionRes.Value.StorageDirectory;
+            }
+            else if (string.IsNullOrWhiteSpace(workspace))
+            {
+                var pointerSessionId = sessionResolver.TryReadPointerSessionId();
+                if (!string.IsNullOrWhiteSpace(pointerSessionId))
+                {
+                    var sessionRes = await sessionResolver.ResolveTargetSessionAsync(pointerSessionId, workingDirectory: null, context.CancellationToken);
+                    if (sessionRes.IsSuccess)
+                    {
+                        resolvedSessionId = sessionRes.Value.SessionId;
+                        workspace = sessionRes.Value.StorageDirectory;
+                    }
+                }
+            }
             var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
             var source = context.GetOptionValue("source");
 
@@ -229,7 +256,8 @@ public sealed class DraftCliCommand : CliCommand
                                 IncludeLayout: context.HasFlag("include-layout"),
                                 Source: source,
                                 SuppressSignal: suppressSignal,
-                                ThemeOverride: context.GetOptionValue("theme")),
+                                ThemeOverride: context.GetOptionValue("theme"),
+                                SessionId: resolvedSessionId),
                             context.CancellationToken),
                         r => r.ExportTarget switch
                         {

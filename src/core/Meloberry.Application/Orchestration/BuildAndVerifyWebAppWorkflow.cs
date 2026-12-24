@@ -1,7 +1,6 @@
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.WebApp;
-using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
@@ -35,14 +34,10 @@ public sealed record BuildWebAppResponse(
 
 public sealed class BuildWebAppHandler(
     CompileWebAppHandler compileHandler,
-    VerifyWebAppHandler? verifyHandler = null,
-    IWorkspaceRepository? workspaceRepository = null)
+    VerifyWebAppHandler? verifyHandler = null)
 {
     public async Task<Result<BuildWebAppResponse>> HandleAsync(BuildWebAppCommand command, CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(command.WorkspaceParentDirectory) && workspaceRepository is not null)
-            await workspaceRepository.ListWorkspacesAsync(command.WorkspaceParentDirectory, includeAll: false, cancellationToken);
-
         var compileRes = await compileHandler.HandleAsync(ToCompileCommand(command), cancellationToken);
         if (!compileRes.IsSuccess) return compileRes.Error!;
 

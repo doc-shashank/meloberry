@@ -56,6 +56,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddWorkspacesDomain(this IServiceCollection services)
     {
+        services.AddScoped<ManagedSessionResolver>();
         services.AddScoped<EntityAddressResolver>();
         services.AddScoped<WorkspaceMediaAdapter>();
         services.AddScoped<IWorkspaceDirectoryResolver>(sp => sp.GetRequiredService<WorkspaceMediaAdapter>());
@@ -155,6 +156,11 @@ public static class DependencyInjection
         services.AddScoped<ActivateWorkspaceHandler>();
         services.AddScoped<OpenPackageForEditingHandler>();
         services.AddScoped<BuildReviewDeckWorkflow>();
+        services.AddScoped<CreateManagedSessionHandler>();
+        services.AddScoped<CheckoutAgentWorkbenchHandler>();
+        services.AddScoped<PullSessionMetadataHandler>();
+        services.AddScoped<UploadSessionAssetHandler>();
+        services.AddScoped<CleanupUploadVaultHandler>();
         return services;
     }
 }

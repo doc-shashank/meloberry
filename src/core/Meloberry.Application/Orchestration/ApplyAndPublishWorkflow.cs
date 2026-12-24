@@ -28,7 +28,9 @@ public sealed record ApplySpecCommand(
     string? SignalDirectory = null,
     bool SyncDraft = false,
     bool SuppressSignal = false,
-    DeclarativeApplySpec? PreParsedSpec = null);
+    DeclarativeApplySpec? PreParsedSpec = null,
+    string? ExistingSessionId = null,
+    bool DeferPostPersistLint = false);
 
 public sealed record ApplySpecResponse(
     string TargetId,
@@ -59,15 +61,21 @@ public sealed class ApplySpecHandler(
         if ((command.VerifyWeb || command.StaticVerifyOnly) && string.IsNullOrWhiteSpace(command.BuildOutDir))
             return new Error("Cli.InvalidArgs", "Options '--verify' and '--static-only' require '--build <webDir>'.", ErrorType.Validation);
 
-        if ((command.IncludeAllThemes || command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory)) &&
-            string.IsNullOrWhiteSpace(command.BuildOutDir))
+        if (command.IncludeAllThemes && string.IsNullOrWhiteSpace(command.BuildOutDir))
         {
-            return new Error("Cli.InvalidArgs", "Options '--all-themes' and '--signal-dir' require '--build <webDir>'.", ErrorType.Validation);
+            return new Error("Cli.InvalidArgs", "Option '--all-themes' requires '--build <webDir>'.", ErrorType.Validation);
+        }
+
+        if ((command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory)) &&
+            string.IsNullOrWhiteSpace(command.BuildOutDir) &&
+            !command.SyncDraft)
+        {
+            return new Error("Cli.InvalidArgs", "Options '--emit-signal' and '--signal-dir' require '--build <webDir>' or '--sync-draft'.", ErrorType.Validation);
         }
 
         var cwd = workingDirectoryProvider.GetCurrentDirectory();
         bool deferLintToBuildOrExport = !command.DryRun &&
-            (!string.IsNullOrWhiteSpace(command.BuildOutDir) || !string.IsNullOrWhiteSpace(command.ExportSpec));
+            (command.DeferPostPersistLint || !string.IsNullOrWhiteSpace(command.BuildOutDir) || !string.IsNullOrWhiteSpace(command.ExportSpec));
 
         string? ephemeralRoot = command.Ephemeral && !command.DryRun
             ? Path.Combine(Path.GetTempPath(), $"mby_ephemeral_{Guid.NewGuid():N}")
@@ -84,7 +92,8 @@ public sealed class ApplySpecHandler(
                 Quiet: command.Quiet,
                 Verbose: command.Verbose,
                 AssetBaseDirectoryOverride: command.AssetBaseDirectoryOverride,
-                PreParsedSpec: command.PreParsedSpec),
+                PreParsedSpec: command.PreParsedSpec,
+                ExistingSessionId: command.ExistingSessionId),
             cancellationToken);
 
         if (!applyRes.IsSuccess || command.DryRun)

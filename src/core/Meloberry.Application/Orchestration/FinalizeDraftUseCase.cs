@@ -29,7 +29,8 @@ public sealed record FinalizeDraftCommand(
     bool IncludeLayout = false,
     string? Source = null,
     bool SuppressSignal = false,
-    string? ThemeOverride = null);
+    string? ThemeOverride = null,
+    string? SessionId = null);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -56,13 +57,29 @@ public sealed class FinalizeDraftHandler(
     IChainTransactionManager transactionManager,
     ISignalPolicy? signalPolicy = null,
     ExportPackageHandler? exportPackageHandler = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWorkspaceEventBus? eventBus = null,
+    IStoragePathProvider? storagePathProvider = null,
+    IWorkspaceRepository? workspaceRepository = null)
 {
     public async Task<Result<FinalizeDraftResponse>> HandleAsync(
         FinalizeDraftCommand command,
         CancellationToken cancellationToken = default)
     {
-        var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, command.WorkspacePath);
+        string? resolvedExplicitSessionId = string.IsNullOrWhiteSpace(command.SessionId) ? null : command.SessionId.Trim();
+        string? rawWorkspacePath = command.WorkspacePath;
+
+        if (string.IsNullOrWhiteSpace(rawWorkspacePath) && resolvedExplicitSessionId is not null)
+        {
+            var entry = workspaceRepository is not null
+                ? await workspaceRepository.GetCatalogEntryAsync(resolvedExplicitSessionId, cancellationToken)
+                : null;
+            rawWorkspacePath = entry?.StorageDirectory
+                ?? (storagePathProvider is not null
+                    ? Path.Combine(storagePathProvider.SessionsDirectory, resolvedExplicitSessionId)
+                    : null);
+        }
+
+        var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, rawWorkspacePath);
         if (!wsRes.IsSuccess) return wsRes.Error!;
         var fullWs = wsRes.Value;
 
@@ -105,7 +122,26 @@ public sealed class FinalizeDraftHandler(
             resolvedWebOut = Path.Combine(fullWs, $"{slug}_web");
         }
 
-        var applyWorkDir = Path.Combine(fullWs, ".meloberry", "workspaces");
+        string? existingSessionId = resolvedExplicitSessionId;
+        if (existingSessionId is null)
+        {
+            var dirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (dirName.StartsWith("Session_", StringComparison.Ordinal))
+            {
+                bool isUnderManagedSessions = storagePathProvider is not null &&
+                    fullWs.StartsWith(
+                        Path.GetFullPath(storagePathProvider.SessionsDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase);
+                bool isInCatalog = !isUnderManagedSessions && workspaceRepository is not null &&
+                    await workspaceRepository.GetCatalogEntryAsync(dirName, cancellationToken) is not null;
+                if (isUnderManagedSessions || isInCatalog)
+                    existingSessionId = dirName;
+            }
+        }
+
+        var applyWorkDir = existingSessionId is not null
+            ? fullWs
+            : (storagePathProvider?.SessionsDirectory ?? Path.Combine(fullWs, ".meloberry", "workspaces"));
         var stageDir = Path.Combine(fullWs, ".meloberry", "build-src", $"stage_{Guid.NewGuid():N}"[..14]);
 
         bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
@@ -192,13 +228,15 @@ public sealed class FinalizeDraftHandler(
                 return AttachStageHint(new Error(first.ErrorCode, $"{first.Path}: {first.Message}", ErrorType.Validation, Path: first.Path, Hint: first.Hint), stageDir);
             }
 
-            // 3. Apply in-memory spec directly to workspace store
+            // 3. Apply in-memory spec directly to workspace store (in-place when editing an existing managed session)
             var applyRes = await applySpecHandler.HandleAsync(
                 new ApplySpecCommand(
                     JsonFilePath: null,
                     WorkingDirectory: applyWorkDir,
                     AssetBaseDirectoryOverride: assetBaseDir,
-                    PreParsedSpec: irLoadRes.Spec),
+                    PreParsedSpec: irLoadRes.Spec,
+                    ExistingSessionId: existingSessionId,
+                    DeferPostPersistLint: buildWebApp || exportPkg),
                 cancellationToken);
 
             if (!applyRes.IsSuccess)

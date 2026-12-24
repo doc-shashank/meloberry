@@ -161,56 +161,48 @@ public sealed class AddressPatchAndLintTests : IDisposable
     }
 
     [Fact]
-    public async Task AddressResolver_ResolvesExternalWorkspaceFolderPath()
+    public async Task AddressResolver_ResolvesManagedSessionIdAndSubPaths_AndRejectsUnregisteredAppData()
     {
-        var externalParent = _fx.SubDir("external_unregistered_parent");
-        var externalWorkspaces = Path.Combine(externalParent, ".meloberry", "workspaces");
         string storageDir;
         string sessionId;
 
-        using (var sp1 = _fx.CreateProvider("appdata_creator"))
+        using (var sp1 = _fx.CreateProvider("appdata_managed_resolver"))
         using (var scope1 = sp1.CreateScope())
         {
             var apply = scope1.ServiceProvider.GetRequiredService<ApplySpecHandler>();
             var applied = await apply.HandleAsync(new ApplySpecCommand(
                 null,
-                """{"schemaVersion":"0.0","title":"External","components":[{"id":"intro","kind":"article","title":"Intro","specs":[{"id":"b_intro","topic":"text","data":{"text":"Hello external"}}]}]}""",
-                WorkingDirectory: externalWorkspaces));
-            Assert.True(applied.IsSuccess);
+                """{"schemaVersion":"0.0","title":"Managed","components":[{"id":"intro","kind":"article","title":"Intro","specs":[{"id":"b_intro","topic":"text","data":{"text":"Hello managed"}}]}]}"""));
+            Assert.True(applied.IsSuccess, applied.Error?.Description);
             storageDir = applied.Value.StorageDirectory;
             sessionId = applied.Value.TargetId;
+
+            var resolver = scope1.ServiceProvider.GetRequiredService<EntityAddressResolver>();
+
+            var directRes = await resolver.ResolveAsync(sessionId);
+            Assert.True(directRes.IsSuccess, directRes.Error?.Description);
+            Assert.Equal("session", directRes.Value.EntityKind);
+            Assert.Equal(sessionId, directRes.Value.WorkspaceId);
+
+            var pathRes = await resolver.ResolveAsync(storageDir);
+            Assert.True(pathRes.IsSuccess, pathRes.Error?.Description);
+            Assert.Equal(sessionId, pathRes.Value.WorkspaceId);
+
+            var subRes = await resolver.ResolveAsync($"{sessionId}#c1.b1");
+            Assert.True(subRes.IsSuccess, subRes.Error?.Description);
+            Assert.Equal("articleBlock", subRes.Value.EntityKind);
+            Assert.Equal("Hello managed", subRes.Value.ArticleBlock?.TextContent);
+
+            var refRes = await resolver.ResolveAsync($"{sessionId}#b_intro");
+            Assert.True(refRes.IsSuccess, refRes.Error?.Description);
+            Assert.Equal("articleBlock", refRes.Value.EntityKind);
         }
 
-        // Resolve using a completely fresh app_settings.db without prior discovery
-        using var sp2 = _fx.CreateProvider("appdata_fresh_resolver");
+        // An isolated fresh AppData catalog must NOT perform hidden disk scanning
+        using var sp2 = _fx.CreateProvider("appdata_isolated_resolver");
         using var scope2 = sp2.CreateScope();
-        var resolver = scope2.ServiceProvider.GetRequiredService<EntityAddressResolver>();
-
-        var directRes = await resolver.ResolveAsync(storageDir);
-        Assert.True(directRes.IsSuccess, directRes.Error?.Description);
-        Assert.Equal("session", directRes.Value.EntityKind);
-        Assert.Equal(sessionId, directRes.Value.WorkspaceId);
-
-        var subRes = await resolver.ResolveAsync($"{storageDir}#c1.b1");
-        Assert.True(subRes.IsSuccess, subRes.Error?.Description);
-        Assert.Equal("articleBlock", subRes.Value.EntityKind);
-        Assert.Equal("Hello external", subRes.Value.ArticleBlock?.TextContent);
-
-        var refRes = await resolver.ResolveAsync($"{storageDir}#b_intro");
-        Assert.True(refRes.IsSuccess, refRes.Error?.Description);
-        Assert.Equal("articleBlock", refRes.Value.EntityKind);
-
-        // Also resolve bare unregistered folder name + #subPath directly from CWD
-        using var sp3 = _fx.CreateProvider("appdata_fresh_cwd_bare", services =>
-        {
-            services.AddSingleton<IWorkingDirectoryProvider>(new FixedWorkingDirectoryProvider(externalParent));
-        });
-        using var scope3 = sp3.CreateScope();
-        var cwdResolver = scope3.ServiceProvider.GetRequiredService<EntityAddressResolver>();
-        var bareSubRes = await cwdResolver.ResolveAsync($"{sessionId}#c1.b1");
-        Assert.True(bareSubRes.IsSuccess, bareSubRes.Error?.Description);
-        Assert.Equal("articleBlock", bareSubRes.Value.EntityKind);
-        Assert.Equal("Hello external", bareSubRes.Value.ArticleBlock?.TextContent);
+        var isolatedResolver = scope2.ServiceProvider.GetRequiredService<EntityAddressResolver>();
+        Assert.False((await isolatedResolver.ResolveAsync(storageDir)).IsSuccess);
     }
 
     [Fact]
@@ -331,7 +323,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
             [new ClassifyItem(0, 0, "Na+"), new ClassifyItem(1, 0, "Cl-")],
             null));
         Assert.True(pq.SetPayloadJson(corruptedPayload).IsSuccess);
-        await repo.UpdateQuestionAsync(loadedSession.Session, pq);
+        await repo.SaveSessionAsync(loadedSession.Session);
 
         var corruptLint = await lint.HandleAsync(new LintCommand(quizId));
         Assert.True(corruptLint.IsSuccess);

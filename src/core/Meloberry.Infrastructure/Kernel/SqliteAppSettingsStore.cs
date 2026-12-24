@@ -21,10 +21,46 @@ public sealed class SqliteAppSettingsStore(MeloberryStorageOptions options)
             {
                 cmd.CommandText = """
                     CREATE TABLE IF NOT EXISTS LayoutProfiles (TargetType TEXT PRIMARY KEY, PropertiesJson TEXT NOT NULL, UpdatedAtUtc TEXT NOT NULL);
-                    CREATE TABLE IF NOT EXISTS WorkspaceRegistry (WorkspaceId TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, DbPath TEXT NOT NULL, StorageDirectory TEXT NOT NULL, UpdatedAtUtc TEXT NOT NULL, ItemCount INTEGER NULL, DbLastWriteUtc TEXT NULL);
-                    CREATE TABLE IF NOT EXISTS EntityIndex (EntityId TEXT NOT NULL, WorkspaceId TEXT NOT NULL, PRIMARY KEY (EntityId, WorkspaceId));
-                    CREATE INDEX IF NOT EXISTS IX_EntityIndex_EntityId ON EntityIndex(EntityId);
-                    CREATE INDEX IF NOT EXISTS IX_EntityIndex_WorkspaceId ON EntityIndex(WorkspaceId);
+                    CREATE TABLE IF NOT EXISTS WorkspaceRegistry (
+                        WorkspaceId TEXT PRIMARY KEY,
+                        Title TEXT NULL,
+                        Description TEXT NULL,
+                        Status TEXT NOT NULL DEFAULT 'Published',
+                        LastError TEXT NULL,
+                        DbPath TEXT NOT NULL,
+                        StorageDirectory TEXT NOT NULL,
+                        CreatedAtUtc TEXT NOT NULL,
+                        UpdatedAtUtc TEXT NOT NULL,
+                        ArticleCount INTEGER NOT NULL DEFAULT 0,
+                        QuestionCount INTEGER NOT NULL DEFAULT 0,
+                        ItemCount INTEGER NOT NULL DEFAULT 0,
+                        DbLastWriteUtc TEXT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_WorkspaceRegistry_UpdatedAtUtc ON WorkspaceRegistry(UpdatedAtUtc DESC);
+                    CREATE TABLE IF NOT EXISTS VaultAssets (
+                        Sha256 TEXT PRIMARY KEY,
+                        Extension TEXT NOT NULL,
+                        MediaKind TEXT NOT NULL,
+                        ByteLength INTEGER NOT NULL,
+                        CreatedAtUtc TEXT NOT NULL,
+                        MelomgCacheKey TEXT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS SessionAssetLinks (
+                        SessionId TEXT NOT NULL,
+                        AssetAlias TEXT NOT NULL,
+                        Sha256 TEXT NOT NULL,
+                        DisplayName TEXT NOT NULL,
+                        Role TEXT NOT NULL DEFAULT 'asset',
+                        LinkedAtUtc TEXT NOT NULL,
+                        PRIMARY KEY (SessionId, AssetAlias)
+                    );
+                    CREATE INDEX IF NOT EXISTS IX_SessionAssetLinks_Sha256 ON SessionAssetLinks(Sha256);
+                    CREATE TABLE IF NOT EXISTS GuiPresenceHint (
+                        Id INTEGER PRIMARY KEY CHECK (Id = 1),
+                        SessionId TEXT NULL,
+                        ProcessId INTEGER NULL,
+                        UpdatedAtUtc TEXT NOT NULL
+                    );
                     """;
                 await cmd.ExecuteNonQueryAsync(cancellationToken);
             }

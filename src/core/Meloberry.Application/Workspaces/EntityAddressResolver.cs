@@ -38,9 +38,8 @@ public sealed partial class EntityAddressResolver(
         var trimmed = address.Trim();
 
         // Direct workspace folder path (checked before splitting on '#' in case parent folders contain '#')
-        if (TryExtractWorkspaceDirectory(trimmed, out var directWsId, out var directParentDir))
+        if (TryExtractWorkspaceDirectory(trimmed, out var directWsId, out _))
         {
-            await repository.ListWorkspacesAsync(directParentDir, includeAll: false, cancellationToken);
             return await ResolveDirectSessionIdAsync(directWsId, cancellationToken);
         }
 
@@ -57,9 +56,8 @@ public sealed partial class EntityAddressResolver(
         {
             var folderBase = trimmed[..lastHash].Trim();
             var folderSub = trimmed[(lastHash + 1)..].Trim();
-            if (!string.IsNullOrWhiteSpace(folderSub) && TryExtractWorkspaceDirectory(folderBase, out var folderWsId, out var folderParentDir))
+            if (!string.IsNullOrWhiteSpace(folderSub) && TryExtractWorkspaceDirectory(folderBase, out var folderWsId, out _))
             {
-                await repository.ListWorkspacesAsync(folderParentDir, includeAll: false, cancellationToken);
                 wsId = folderWsId;
                 subPath = folderSub;
             }
