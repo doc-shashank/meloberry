@@ -20,7 +20,7 @@ public sealed class DraftCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "title", "desc", "mode",
+        "workspace", "view", "title", "desc", "mode",
         "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
         "data", "body-file", "source", "out", "out-parent", "timeout", "signal-dir",
         "export-target", "package-out", "target-platform", "theme"
@@ -34,10 +34,11 @@ public sealed class DraftCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'get', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based.",
+            Prerequisites: "Subcommands: 'get [--view outline|full]', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based. Pass '--verbose' to include full inline draft payloads on mutations/sync.",
             OptionsHelp:
             [
                 "--workspace <dir>             Target workspace directory (defaults to CWD).",
+                "--view <outline|full>         Output detail on 'draft get': 'outline' (default, omits inline data blobs) or 'full'.",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
                 "--mode <mode>                 Workflow mode: 'direct' or 'liveAgent'.",
                 "--use-melomg <true|false>     Enable or disable melomg PDF figure extraction guidance.",
@@ -108,10 +109,26 @@ public sealed class DraftCliCommand : CliCommand
                             context.GlobalOptions.Json,
                             hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
 
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        getHandler.HandleAsync(new GetDraftQuery(workspace), context.CancellationToken),
-                        FormatGetDraft);
+                    var rawView = context.GetOptionValue("view");
+                    var view = string.IsNullOrWhiteSpace(rawView)
+                        ? (context.GlobalOptions.Verbose ? "full" : "outline")
+                        : rawView.Trim().ToLowerInvariant();
+                    if (view is not ("outline" or "full"))
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            $"Invalid --view '{rawView}' for 'draft get'. Use 'outline' or 'full'.",
+                            context.GlobalOptions.Json);
+
+                    var getRes = await getHandler.HandleAsync(new GetDraftQuery(workspace), context.CancellationToken);
+                    if (!getRes.IsSuccess)
+                        return getRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var payload = view == "full"
+                        ? (object)getRes.Value
+                        : BuildDraftOutlinePayload(getRes.Value);
+                    CliCommandHelpers.WriteOutput(context, payload, FormatGetDraft(getRes.Value));
+                    return ExitCodes.Success;
                 }
 
                 case "replace":
@@ -122,12 +139,17 @@ public sealed class DraftCliCommand : CliCommand
                     var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
                     if (errExit is not null) return errExit.Value;
 
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        replaceHandler.HandleAsync(
-                            new ReplaceDraftCommand(workspace, filePath, inlineJson, emitSignal, signalDir, source, suppressSignal),
-                            context.CancellationToken),
-                        FormatGetDraft);
+                    var replaceRes = await replaceHandler.HandleAsync(
+                        new ReplaceDraftCommand(workspace, filePath, inlineJson, emitSignal, signalDir, source, suppressSignal),
+                        context.CancellationToken);
+                    if (!replaceRes.IsSuccess)
+                        return replaceRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var payload = context.GlobalOptions.Verbose
+                        ? (object)replaceRes.Value
+                        : BuildDraftSyncSummaryPayload(replaceRes.Value, op: "replace", dryRun: null, quiet: context.GlobalOptions.Quiet);
+                    CliCommandHelpers.WriteOutput(context, payload, FormatGetDraft(replaceRes.Value));
+                    return ExitCodes.Success;
                 }
 
                 case "patch":
@@ -144,12 +166,18 @@ public sealed class DraftCliCommand : CliCommand
                     if (context.PositionalArgs.Count != 2)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft sync <session.json|wsId> [--dry-run] [--workspace dir] [--no-signal]", context.GlobalOptions.Json);
 
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        syncHandler.HandleAsync(
-                            new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source, suppressSignal, DryRun: context.HasFlag("dry-run")),
-                            context.CancellationToken),
-                        FormatGetDraft);
+                    bool dryRun = context.HasFlag("dry-run");
+                    var syncRes = await syncHandler.HandleAsync(
+                        new SyncDraftFromSourceCommand(context.PositionalArgs[1], workspace, emitSignal, signalDir, source, suppressSignal, DryRun: dryRun),
+                        context.CancellationToken);
+                    if (!syncRes.IsSuccess)
+                        return syncRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var payload = context.GlobalOptions.Verbose
+                        ? (object)syncRes.Value
+                        : BuildDraftSyncSummaryPayload(syncRes.Value, op: "sync", dryRun: dryRun, quiet: context.GlobalOptions.Quiet);
+                    CliCommandHelpers.WriteOutput(context, payload, FormatGetDraft(syncRes.Value));
+                    return ExitCodes.Success;
                 }
 
                 case "finalize":
@@ -631,18 +659,100 @@ public sealed class DraftCliCommand : CliCommand
             if (!result.IsSuccess)
                 return result.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            if (context.GlobalOptions.Json && context.GlobalOptions.Quiet)
+            var r = result.Value;
+            if (context.GlobalOptions.Json && !context.GlobalOptions.Verbose)
             {
-                var r = result.Value;
-                CliCommandHelpers.WriteOutput(
-                    context,
-                    new { op = r.Op, summary = r.Summary, targetComponentId = r.TargetComponentId, targetSpecId = r.TargetSpecId },
-                    r.Summary);
+                object compact = context.GlobalOptions.Quiet
+                    ? new { op = r.Op, summary = r.Summary, targetComponentId = r.TargetComponentId, targetSpecId = r.TargetSpecId }
+                    : new
+                    {
+                        workspacePath = r.WorkspacePath,
+                        op = r.Op,
+                        summary = r.Summary,
+                        targetComponentId = r.TargetComponentId,
+                        targetSpecId = r.TargetSpecId,
+                        signalPath = r.SignalPath
+                    };
+                CliCommandHelpers.WriteOutput(context, compact, r.Summary);
                 return ExitCodes.Success;
             }
 
-            CliCommandHelpers.WriteOutput(context, result.Value, result.Value.Summary);
+            CliCommandHelpers.WriteOutput(context, r, r.Summary);
             return ExitCodes.Success;
+        }
+
+        private static object BuildDraftOutlinePayload(GetDraftResponse res)
+        {
+            var d = res.Draft;
+            var comps = d.Components ?? [];
+            int totalSpecs = comps.Sum(c => c.OrderedItems?.Count ?? 0);
+            int filledSpecs = comps.Sum(c => c.OrderedItems?.Count(i => i.Content is not null && i.Content.Mode != BlueprintContentMode.None) ?? 0);
+
+            return new
+            {
+                workspacePath = res.WorkspacePath,
+                view = "outline",
+                draft = new
+                {
+                    title = d.Title,
+                    description = d.Description,
+                    workflowMode = d.WorkflowMode,
+                    workingDirectory = d.WorkingDirectory,
+                    useMelomgForPdfs = d.UseMelomgForPdfs,
+                    allowPlaceholdersOnFinalize = d.AllowPlaceholdersOnFinalize,
+                    agentsMdExists = d.AgentsMdExists,
+                    attachmentCount = d.Attachments?.Count ?? 0,
+                    hasSourceText = !string.IsNullOrWhiteSpace(d.SourceText),
+                    componentCount = comps.Count,
+                    specCount = totalSpecs,
+                    filledSpecs,
+                    components = comps.Select(c => new
+                    {
+                        id = c.Id,
+                        kind = c.Kind,
+                        title = c.Title,
+                        specCount = c.OrderedItems?.Count ?? 0,
+                        specs = (c.OrderedItems ?? []).Select(s => new
+                        {
+                            id = s.Id,
+                            topic = s.Topic,
+                            subtype = s.Subtype,
+                            notes = s.Notes,
+                            contentMode = s.Content?.Mode ?? BlueprintContentMode.None,
+                            bodyFile = s.Content?.BodyFile,
+                            hasData = s.Content?.Data.HasValue == true
+                        }).ToList()
+                    }).ToList()
+                }
+            };
+        }
+
+        private static object BuildDraftSyncSummaryPayload(GetDraftResponse res, string op, bool? dryRun, bool quiet)
+        {
+            var d = res.Draft;
+            var comps = d.Components ?? [];
+            int totalSpecs = comps.Sum(c => c.OrderedItems?.Count ?? 0);
+            int filledSpecs = comps.Sum(c => c.OrderedItems?.Count(i => i.Content is not null && i.Content.Mode != BlueprintContentMode.None) ?? 0);
+
+            return new
+            {
+                workspacePath = res.WorkspacePath,
+                op,
+                dryRun,
+                title = d.Title,
+                componentCount = comps.Count,
+                specCount = totalSpecs,
+                filledSpecs,
+                components = quiet
+                    ? null
+                    : comps.Select(c => new
+                    {
+                        id = c.Id,
+                        kind = c.Kind,
+                        title = c.Title,
+                        specCount = c.OrderedItems?.Count ?? 0
+                    }).ToList()
+            };
         }
 
         private static string FormatGetDraft(GetDraftResponse res)

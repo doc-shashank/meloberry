@@ -45,19 +45,13 @@ public static class WebHostUtilities
         return (((IPEndPoint)tcp1.LocalEndpoint).Port, ((IPEndPoint)tcp2.LocalEndpoint).Port);
     }
 
-    public static bool IsImmutableHashedAsset(string relativePath)
-    {
-        var norm = relativePath.Replace('\\', '/').TrimStart('/');
-        return norm.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) ||
-               norm.StartsWith("katex/fonts/", StringComparison.OrdinalIgnoreCase);
-    }
-
     public static async Task<bool> TryServeStaticFileAsync(
         HttpListenerResponse response,
         string rootDir,
         string relativePath,
         bool addSvgSandboxHeader = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string, bool>? isImmutableAsset = null)
     {
         var normalizedRel = relativePath.Replace('/', Path.DirectorySeparatorChar);
         if (!PathConfinement.TryResolveInside(rootDir, normalizedRel, out var safePath) || !File.Exists(safePath))
@@ -66,7 +60,7 @@ public static class WebHostUtilities
         var ext = Path.GetExtension(safePath);
         if (addSvgSandboxHeader && string.Equals(ext, ".svg", StringComparison.OrdinalIgnoreCase))
             response.AddHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-        if (IsImmutableHashedAsset(relativePath))
+        if (isImmutableAsset is not null && isImmutableAsset(relativePath))
             response.AddHeader("Cache-Control", "public, max-age=31536000, immutable");
 
         await using var fs = new FileStream(

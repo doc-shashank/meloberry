@@ -5,7 +5,7 @@ using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Domain.AgentBridge;
+namespace Meloberry.Application.AgentBridge;
 
 public sealed record PromptRenderInput(
     WorkspaceDraftSnapshot Draft,
@@ -162,7 +162,7 @@ public static partial class PromptRenderer
             var runtimeNote = melomgRuntimeReady
                 ? string.Empty
                 : $" *(Run `{cmd} pdf install` first if the ONNX runtime/model has not been downloaded yet.)*";
-            sb.AppendLine($"2. **Extract PDF figures (if needed)**: Run `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json` (add `--obfuscate-labels --emit-boxes-json` for `relabel`; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
+            sb.AppendLine($"2. **Unpack PDF sources & figures (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/` and `./assets/` with a compact manifest (or `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --obfuscate-labels --emit-boxes-json --json` for targeted figures; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
             sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
             sb.AppendLine($"4. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.json --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.json --workspace . --json`.");
         }
@@ -173,7 +173,7 @@ public static partial class PromptRenderer
         }
         var checkStep = melomgAvailable && draft.UseMelomgForPdfs ? 5 : 4;
         var finalizeStep = checkStep + 1;
-        sb.AppendLine($"{checkStep}. **Verify readiness**: Run `{cmd} check --readiness --workspace . --json` (confirm `isReady: true` and `invalidSpecs: 0`).");
+        sb.AppendLine($"{checkStep}. **Verify lint & readiness**: Run `{cmd} check --lint --workspace . --json` (exits `2` on missing/invalid specs; use `{cmd} check --readiness --workspace . --json` for non-failing inspection).");
         sb.AppendLine($"{finalizeStep}. **Finalize & verify**: Run `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
         sb.AppendLine();
 
@@ -237,11 +237,12 @@ public static partial class PromptRenderer
 
         if (includeMelomgHint)
         {
-            sb.AppendLine("### PDF Figure Extraction (`mby pdf`)");
-            sb.AppendLine("Extract referenced textbook figures into `./assets` before embedding image/relabel/diagram-explore specs:");
+            sb.AppendLine("### PDF Unpack & Figure Extraction (`mby pdf`)");
+            sb.AppendLine("Unpack a textbook PDF into organized section Markdown + extracted figures (or extract individual figures into `./assets`):");
             if (!melomgRuntimeReady)
-                sb.AppendLine($"> **Note:** MELOMG ONNX runtime/model is not downloaded yet — run `{cmd} pdf install` before indexing/extracting.");
+                sb.AppendLine($"> **Note:** MELOMG ONNX runtime/model is not downloaded yet — run `{cmd} pdf install` before unpacking/indexing/extracting.");
             sb.AppendLine("```bash");
+            sb.AppendLine($"{cmd} pdf unpack <pdf> --workspace . --pattern sections --json");
             sb.AppendLine($"{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json");
             sb.AppendLine("```");
             sb.AppendLine();

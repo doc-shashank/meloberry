@@ -7,7 +7,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PresetCliCommand : CliCommand
 {
-    private const string UsageText = "preset <list|apply|export|import|save|rm> [args...] [--workspace dir] [-o file]";
+    private const string UsageText = "preset <list|show|apply|export|import|save|rm> [args...] [--workspace dir] [-o file]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "save", "no-signal"
@@ -22,11 +22,11 @@ public sealed class PresetCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "preset",
             Usage: UsageText,
-            Description: "Lists, applies, exports, imports, saves, and deletes reusable workflow and component '.mbypreset' blueprints.",
+            Description: "Lists, inspects, applies, exports, imports, saves, and deletes reusable workflow and component '.mbypreset' blueprints.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'list', 'apply (<id> | --file <file.mbypreset>) [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file>', 'save <file|->', 'rm <id>'.",
+            Prerequisites: "Subcommands: 'list', 'show <id>', 'apply (<id> | --file <file.mbypreset>) [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file>', 'save <file|->', 'rm <id>'.",
             OptionsHelp:
             [
                 "--workspace <dir>           Target workspace directory (defaults to CWD).",
@@ -70,10 +70,56 @@ public sealed class PresetCliCommand : CliCommand
             switch (sub)
             {
                 case "list":
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        listHandler.HandleAsync(context.CancellationToken),
-                        FormatList);
+                {
+                    var listRes = await listHandler.HandleAsync(context.CancellationToken);
+                    if (!listRes.IsSuccess)
+                        return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    object payload = context.GlobalOptions.Verbose
+                        ? listRes.Value
+                        : new
+                        {
+                            presets = listRes.Value.Presets.Select(p =>
+                            {
+                                var comps = p.Components ?? [];
+                                var topics = comps
+                                    .SelectMany(c => c.OrderedItems ?? [])
+                                    .Select(i => i.Topic)
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .ToList();
+                                return new
+                                {
+                                    p.Id,
+                                    p.Name,
+                                    p.Description,
+                                    p.IsBuiltIn,
+                                    componentCount = comps.Count,
+                                    specCount = comps.Sum(c => c.OrderedItems?.Count ?? 0),
+                                    topics
+                                };
+                            }).ToList()
+                        };
+                    CliCommandHelpers.WriteOutput(context, payload, FormatList(listRes.Value));
+                    return ExitCodes.Success;
+                }
+
+                case "show":
+                {
+                    if (context.PositionalArgs.Count != 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset show <presetId>", context.GlobalOptions.Json);
+
+                    var listRes = await listHandler.HandleAsync(context.CancellationToken);
+                    if (!listRes.IsSuccess)
+                        return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var targetId = context.PositionalArgs[1].Trim();
+                    var preset = listRes.Value.Presets.FirstOrDefault(p => string.Equals(p.Id, targetId, StringComparison.OrdinalIgnoreCase));
+                    if (preset is null)
+                        return CliResultExtensions.WriteNotFoundError(context.Console, "Preset.NotFound", $"Preset '{targetId}' was not found.", context.GlobalOptions.Json);
+
+                    CliCommandHelpers.WriteOutput(context, preset, FormatShow(preset));
+                    return ExitCodes.Success;
+                }
 
                 case "save":
                 {
@@ -157,27 +203,41 @@ public sealed class PresetCliCommand : CliCommand
 
                     var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
 
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        applyHandler.HandleAsync(
-                            new ApplyPresetCommand(
-                                PresetId: presetId,
-                                FilePath: filePath,
-                                WorkspacePath: context.GetOptionValue("workspace"),
-                                TargetComponentId: context.GetOptionValue("comp"),
-                                EmitSignal: emitSignal,
-                                SignalDirectory: signalDir,
-                                Source: context.GetOptionValue("source"),
-                                SuppressSignal: suppressSignal),
-                            context.CancellationToken),
-                        r => $"Applied {r.Scope} preset '{r.PresetName}' to {r.WorkspacePath}");
+                    var applyRes = await applyHandler.HandleAsync(
+                        new ApplyPresetCommand(
+                            PresetId: presetId,
+                            FilePath: filePath,
+                            WorkspacePath: context.GetOptionValue("workspace"),
+                            TargetComponentId: context.GetOptionValue("comp"),
+                            EmitSignal: emitSignal,
+                            SignalDirectory: signalDir,
+                            Source: context.GetOptionValue("source"),
+                            SuppressSignal: suppressSignal),
+                        context.CancellationToken);
+                    if (!applyRes.IsSuccess)
+                        return applyRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var r = applyRes.Value;
+                    object payload = context.GlobalOptions.Verbose
+                        ? r
+                        : new
+                        {
+                            workspacePath = r.WorkspacePath,
+                            presetName = r.PresetName,
+                            scope = r.Scope,
+                            componentCount = r.Draft.Components?.Count ?? 0,
+                            specCount = r.Draft.Components?.Sum(c => c.OrderedItems?.Count ?? 0) ?? 0,
+                            signalPath = r.SignalPath
+                        };
+                    CliCommandHelpers.WriteOutput(context, payload, $"Applied {r.Scope} preset '{r.PresetName}' to {r.WorkspacePath}");
+                    return ExitCodes.Success;
                 }
 
                 default:
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown preset subcommand '{sub}'. Use 'list', 'apply', 'export', 'import', 'save', or 'rm'.",
+                        $"Unknown preset subcommand '{sub}'. Use 'list', 'show', 'apply', 'export', 'import', 'save', or 'rm'.",
                         context.GlobalOptions.Json);
             }
         }
@@ -187,6 +247,17 @@ public sealed class PresetCliCommand : CliCommand
             var sb = new StringBuilder();
             foreach (var p in res.Presets)
                 sb.AppendLine($"{p.Id} | {(p.IsBuiltIn ? "built-in" : "custom")} | {p.Name}");
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string FormatShow(WorkflowPreset p)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"{p.Name} ({p.Id}) [{(p.IsBuiltIn ? "built-in" : "custom")}]");
+            if (!string.IsNullOrWhiteSpace(p.Description))
+                sb.AppendLine($"  {p.Description}");
+            foreach (var comp in p.Components ?? [])
+                sb.AppendLine($"  - {comp.Id} [{comp.Kind}] \"{comp.Title}\" ({comp.OrderedItems?.Count ?? 0} spec(s))");
             return sb.ToString().TrimEnd();
         }
     }

@@ -105,6 +105,7 @@ public static class DependencyInjection
         services.AddScoped<AddAssetHandler>();
         services.AddScoped<DiscoverWorkspacePdfsHandler>();
         services.AddScoped<ExtractPdfFiguresHandler>();
+        services.AddScoped<UnpackPdfHandler>();
         return services;
     }
 

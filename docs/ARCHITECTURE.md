@@ -32,7 +32,7 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 | `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v0 (`packageVersion: "0.0"`) reader, writer, export/import handlers |
 | `Media` | `Kernel`, `Media` | Image verification (`FileContentInspector`), PDF discovery, subprocess `ProcessMelomgAdapter` |
 | `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier`, Spaced-Repetition scheduler (`DynamicMultiplierReviewScheduler`, `SlideOutcomeMapper`, `SqliteReviewScheduleStore`, `RecordAnalysisToScheduleHandler`, `GetDueReviewQueueHandler`) |
-| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `mby prime`, `AGENTS.md`/docs/Python SDK renderers, signal writer/watcher, CLI resolver |
+| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `mby prime`, `Application/AgentBridge/` (`AGENTS.md`/docs/Python SDK renderers), signal writer/watcher, CLI resolver |
 | `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`, `BuildReviewDeckWorkflow`, `WebAppAnalysisIngestor`) |
 
 ---
@@ -42,14 +42,14 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`; 12 question: `mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `classify`, `match`, `numeric`, `case`) are modularized across four registries:
 
 * **Domain (`DomainContentSpecRegistry` / `IContentSpecDescriptor`)**: Canonical spec identity, payload rules, asset collection (`WorkspaceAssetCollector`), Markdown text enumeration, and `.mbypkg` payload validation.
-* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), and canonical JSON Session IR round-trip projection (`WorkspaceIrProjector`).
+* **Application (`ContentSpecRegistry` / `IContentSpecRegistry` / `IContentSpecModule` / `SpecMaterializer`)**: Schema & UI metadata (`GetSchemaHandler`), linting (`LintHandler`), canonical JSON Session IR round-trip projection (`WorkspaceIrProjector`), and unified spec/sidecar materialization (`SpecMaterializer`).
 * **Infrastructure WebApp (`WebSpecRendererRegistry` / `IWebSpecRenderer`)**: Slide/block HTML model rendering (`SlidingWebAppGenerator`, `DraftCanvasPageBuilder`) and `WebAppFeatureSet` tree-shaking contributions.
-* **Infrastructure Session IR (`SessionIrLoader` / `ISessionIrLoader`)**: Strict canonical JSON Session IR (`session.json`, `schemaVersion: "0.0"`) loader with plain Markdown `bodyFile` prose support, disallowed unmapped properties, and multi-error JSON path reporting.
+* **Infrastructure Session IR (`SessionIrLoader` / `SessionIrSpecParserRegistry` / `ISessionIrLoader`)**: Strict canonical JSON Session IR (`session.json`, `schemaVersion: "0.0"`) envelope validator dispatching to modular per-spec IR parsers under `Infrastructure/ContentSpecs/Parsers/` with plain Markdown `bodyFile` prose support, disallowed unmapped properties, and multi-error JSON path reporting.
 
 ### Adding a 20th Spec Checklist
 1. **Domain**: Add `Domain/ContentSpecs/Specs/<Name>/` payload record + `IContentSpecDescriptor` and register in `DomainContentSpecRegistry.Default` (plus `ArticleBlockKind` or `QuestionType` enum).
 2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, and IR projection) and register in `ContentSpecRegistry.Default`.
-3. **Infrastructure**: Add parsing in `SessionIrLoader`, `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
+3. **Infrastructure**: Add an `IArticleSpecIrParser` or `IQuizSpecIrParser` in `Infrastructure/ContentSpecs/Parsers/` (register in `SessionIrSpecParserRegistry.Default`), `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
 4. **Layouts & Tests**: Add bounds profile in `LayoutBoundsCatalog` and cover round-trip + CDP in `KitchenSinkGoldenIntegrationTests`.
 
 ---
@@ -57,7 +57,7 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 ## 4. Per-Domain DI Composition
 
 * **Application (`AddApplication()`):** Composes `AddKernel()` → `AddContentSpecsDomain()` → `AddWorkspacesDomain()` → `AddDraftingDomain()` → `AddLayoutsDomain()` → `AddWebAppDomain()` → `AddPackagingDomain()` → `AddMediaDomain()` → `AddAnalyticsDomain()` → `AddAgentBridgeDomain()` → `AddOrchestration()`.
-* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureAgentBridgeDomain()` → `AddInfrastructureOrchestration()`.
+* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureAgentBridgeDomain()`.
 * **Host Opt-Ins:** `AddProcessMelomgExtraction()` binds `IPdfFigureExtractionPort` and `IMelomgControlPanelManager` to standalone `melomg --json`; `AddMutableWorkingDirectory()` enables GUI workspace switching.
 
 ---

@@ -38,8 +38,7 @@ public static class DependencyInjection
             .AddInfrastructurePackagingDomain()
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
-            .AddInfrastructureAgentBridgeDomain()
-            .AddInfrastructureOrchestration();
+            .AddInfrastructureAgentBridgeDomain();
 
     public static IServiceCollection AddInfrastructureKernel(
         this IServiceCollection services,
@@ -129,9 +128,6 @@ public static class DependencyInjection
         services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
         return services;
     }
-
-    public static IServiceCollection AddInfrastructureOrchestration(this IServiceCollection services) =>
-        services;
 
     public static IServiceCollection AddProcessMelomgExtraction(this IServiceCollection services)
     {

@@ -1,11 +1,11 @@
-using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Kernel;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Infrastructure.ContentSpecs;
+namespace Meloberry.Application.ContentSpecs;
 
-internal sealed record SpecMaterializationIssue(
+public sealed record SpecMaterializationIssue(
     string ComponentId,
     string SpecId,
     string ErrorCode,
@@ -13,12 +13,98 @@ internal sealed record SpecMaterializationIssue(
     string? Hint = null);
 
 /// <summary>
-/// Shared in-memory materializer that turns parsed <see cref="DeclarativeApplySpec"/> fragments
-/// (including <c>.meta.json</c> sidecars and nested <c>case</c> sub-questions) into domain
-/// entities for both draft validation and live canvas rendering.
+/// Shared spec materializer for sidecar mask resolution (<c>diagram-explore</c> and
+/// <c>relabel</c>) and in-memory <see cref="DeclarativeApplySpec"/> entity materialization
+/// (used by draft validation, live Studio canvas rendering, and persistent workspace apply).
 /// </summary>
-internal static class DraftSpecMaterializer
+public static class SpecMaterializer
 {
+    public const long MaxSidecarBytes = 5L * 1024 * 1024;
+
+    public static Result<string> ResolveConfinedSidecarFile(
+        string rawPath,
+        string componentBaseDirectory,
+        string? specRootDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return new Error("Asset.InvalidPath", "Relabel masksPath cannot be empty.", ErrorType.Validation);
+
+        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath))
+            return new Error("Asset.InvalidPath", $"Relabel masksPath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
+
+        if (!File.Exists(resolvedPath))
+            return new Error("Json.FileNotFound", $"Relabel masks sidecar file '{rawPath}' was not found.", ErrorType.NotFound);
+
+        var fileInfo = new FileInfo(resolvedPath);
+        if (fileInfo.Length > MaxSidecarBytes)
+            return new Error("Relabel.SidecarTooLarge", $"Relabel masks sidecar '{rawPath}' exceeds the 5 MB limit ({fileInfo.Length} bytes).", ErrorType.Validation);
+
+        return resolvedPath;
+    }
+
+    public static async Task<Result<IReadOnlyList<DiagramHotspot>>> ResolveDiagramHotspotsFromSidecarAsync(
+        string rawMasksPath,
+        IReadOnlyList<DiagramHotspot>? rawHotspots,
+        string componentBaseDirectory,
+        string? specRootDirectory = null,
+        CancellationToken cancellationToken = default)
+    {
+        var sidecarRes = ResolveConfinedSidecarFile(rawMasksPath, componentBaseDirectory, specRootDirectory);
+        if (!sidecarRes.IsSuccess)
+            return sidecarRes.Error!;
+
+        return await LoadDiagramHotspotsFromFileAsync(sidecarRes.Value, rawHotspots, cancellationToken);
+    }
+
+    public static async Task<Result<IReadOnlyList<RelabelBox>>> ResolveRelabelBoxesFromSidecarAsync(
+        string rawMasksPath,
+        IReadOnlyList<string>? include,
+        string componentBaseDirectory,
+        string? specRootDirectory = null,
+        CancellationToken cancellationToken = default)
+    {
+        var sidecarRes = ResolveConfinedSidecarFile(rawMasksPath, componentBaseDirectory, specRootDirectory);
+        if (!sidecarRes.IsSuccess)
+            return sidecarRes.Error!;
+
+        return await LoadRelabelBoxesFromFileAsync(sidecarRes.Value, rawMasksPath, include, cancellationToken);
+    }
+
+    private static async Task<Result<IReadOnlyList<DiagramHotspot>>> LoadDiagramHotspotsFromFileAsync(
+        string sidecarFullPath,
+        IReadOnlyList<DiagramHotspot>? rawHotspots,
+        CancellationToken cancellationToken)
+    {
+        var rawSidecar = await File.ReadAllTextAsync(sidecarFullPath, cancellationToken);
+        var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
+        if (!boxesRes.IsSuccess)
+            return boxesRes.Error!;
+
+        var annotations = (rawHotspots ?? [])
+            .Where(h => h is not null)
+            .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
+            .ToList();
+
+        return PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+    }
+
+    private static async Task<Result<IReadOnlyList<RelabelBox>>> LoadRelabelBoxesFromFileAsync(
+        string sidecarFullPath,
+        string rawMasksPath,
+        IReadOnlyList<string>? include,
+        CancellationToken cancellationToken)
+    {
+        var rawSidecar = await File.ReadAllTextAsync(sidecarFullPath, cancellationToken);
+        var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, include);
+        if (!boxesRes.IsSuccess)
+            return boxesRes.Error!;
+
+        if (include is { Count: > 0 } && boxesRes.Value.Count == 0)
+            return new Error("Relabel.IncludeMatchedNoBoxes", $"Relabel 'include' filter matched 0 boxes in sidecar '{rawMasksPath}'.", ErrorType.Validation);
+
+        return Result<IReadOnlyList<RelabelBox>>.Success(boxesRes.Value);
+    }
+
     public static async Task CollectInMemoryEntitiesAsync(
         string componentId,
         string specId,
@@ -92,18 +178,7 @@ internal static class DraftSpecMaterializer
                                     "Extract or copy the .meta.json file into ./assets/."));
                                 continue;
                             }
-                            var rawSidecar = await File.ReadAllTextAsync(sidecarFull, cancellationToken);
-                            var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
-                            if (!boxesRes.IsSuccess)
-                            {
-                                issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
-                                continue;
-                            }
-                            var annotations = (parsedDiag.Hotspots ?? [])
-                                .Where(h => h is not null)
-                                .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
-                                .ToList();
-                            var resolved = PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+                            var resolved = await LoadDiagramHotspotsFromFileAsync(sidecarFull, parsedDiag.Hotspots, cancellationToken);
                             if (!resolved.IsSuccess)
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, resolved.Error!.Code, resolved.Error!.Description, resolved.Error!.Hint));
@@ -161,17 +236,10 @@ internal static class DraftSpecMaterializer
                                 "Extract or copy the .meta.json file into ./assets/."));
                             continue;
                         }
-                        var rawSidecar = await File.ReadAllTextAsync(sidecarFull, cancellationToken);
-                        var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, parsedRel.Include);
+                        var boxesRes = await LoadRelabelBoxesFromFileAsync(sidecarFull, parsedRel.MasksPath, parsedRel.Include, cancellationToken);
                         if (!boxesRes.IsSuccess)
                         {
                             issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
-                            continue;
-                        }
-                        if (parsedRel.Include is { Count: > 0 } && boxesRes.Value.Count == 0)
-                        {
-                            issues.Add(new SpecMaterializationIssue(componentId, specId, "Relabel.IncludeMatchedNoBoxes",
-                                $"Relabel 'include' filter matched 0 boxes in sidecar '{parsedRel.MasksPath}'."));
                             continue;
                         }
                         var imgPath = !string.IsNullOrWhiteSpace(parsedRel.ImagePath) ? parsedRel.ImagePath : (q.ImagePath ?? string.Empty);
@@ -187,40 +255,7 @@ internal static class DraftSpecMaterializer
                     {
                         if (PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var parsedCase) && parsedCase is not null)
                         {
-                            var subs = new List<CaseSubQuestion>(q.SubQuestions.Count);
-                            for (int si = 0; si < q.SubQuestions.Count; si++)
-                            {
-                                var sq = q.SubQuestions[si];
-                                var sqNorm = (sq.Type ?? string.Empty).Trim().ToLowerInvariant();
-                                CaseSubMcqData? subMcq = null;
-                                CaseSubFlashcardData? subFc = null;
-                                if (sqNorm == "mcq")
-                                {
-                                    var subOpts = (sq.Options ?? [])
-                                        .Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect))
-                                        .ToList();
-                                    int subMax = sq.MaxOptions ?? Math.Max(4, subOpts.Count > 0 ? subOpts.Max(o => o.Index) : 4);
-                                    subMcq = new CaseSubMcqData(
-                                        Text: sq.Text ?? string.Empty,
-                                        MaxOptions: subMax,
-                                        IsMultiCorrect: sq.IsMultiCorrect,
-                                        Options: subOpts,
-                                        ImagePath: sq.ImagePath,
-                                        Explanation: sq.Explanation);
-                                }
-                                else if (sqNorm == "flashcard")
-                                {
-                                    subFc = new CaseSubFlashcardData(
-                                        Front: new CaseSubFlashcardSide(sq.Front?.Text, sq.Front?.ImagePath, sq.Front?.TextPosition ?? "belowImage"),
-                                        Back: new CaseSubFlashcardSide(sq.Back?.Text, sq.Back?.ImagePath, sq.Back?.TextPosition ?? "belowImage"));
-                                }
-                                subs.Add(new CaseSubQuestion(
-                                    Index: si + 1,
-                                    Type: sqNorm,
-                                    Mcq: subMcq,
-                                    Flashcard: subFc,
-                                    PayloadJson: sq.PayloadJson));
-                            }
+                            var subs = BuildInMemoryCaseSubQuestions(q.SubQuestions);
                             payloadJson = PayloadCodec.Serialize(parsedCase with { Questions = subs });
                         }
                     }
@@ -230,4 +265,68 @@ internal static class DraftSpecMaterializer
             }
         }
     }
+
+    private static List<CaseSubQuestion> BuildInMemoryCaseSubQuestions(IReadOnlyList<JsonQuestionSpec> subSpecs)
+    {
+        var subs = new List<CaseSubQuestion>(subSpecs.Count);
+        for (int si = 0; si < subSpecs.Count; si++)
+        {
+            var sq = subSpecs[si];
+            var sqNorm = (sq.Type ?? string.Empty).Trim().ToLowerInvariant();
+            CaseSubMcqData? subMcq = null;
+            CaseSubFlashcardData? subFc = null;
+            if (sqNorm == "mcq")
+            {
+                var subOpts = (sq.Options ?? [])
+                    .Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect))
+                    .ToList();
+                int subMax = sq.MaxOptions ?? Math.Max(4, subOpts.Count > 0 ? subOpts.Max(o => o.Index) : 4);
+                subMcq = new CaseSubMcqData(
+                    Text: sq.Text ?? string.Empty,
+                    MaxOptions: subMax,
+                    IsMultiCorrect: sq.IsMultiCorrect,
+                    Options: subOpts,
+                    ImagePath: sq.ImagePath,
+                    Explanation: sq.Explanation);
+            }
+            else if (sqNorm == "flashcard")
+            {
+                subFc = new CaseSubFlashcardData(
+                    Front: new CaseSubFlashcardSide(sq.Front?.Text, sq.Front?.ImagePath, sq.Front?.TextPosition ?? "belowImage"),
+                    Back: new CaseSubFlashcardSide(sq.Back?.Text, sq.Back?.ImagePath, sq.Back?.TextPosition ?? "belowImage"));
+            }
+            subs.Add(new CaseSubQuestion(
+                Index: si + 1,
+                Type: sqNorm,
+                Mcq: subMcq,
+                Flashcard: subFc,
+                PayloadJson: sq.PayloadJson));
+        }
+        return subs;
+    }
+
+    public static CaseSubQuestion ToCaseSubQuestion(int index, Question question) => question switch
+    {
+        McqQuestion smcq => new CaseSubQuestion(
+            index,
+            "mcq",
+            Mcq: new CaseSubMcqData(
+                smcq.Text,
+                smcq.MaxOptions,
+                smcq.IsMultiCorrect,
+                smcq.Options.Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
+                smcq.ImagePath,
+                smcq.Explanation)),
+        FlashcardQuestion sfc => new CaseSubQuestion(
+            index,
+            "flashcard",
+            Flashcard: new CaseSubFlashcardData(
+                new(sfc.Front.Text, sfc.Front.ImagePath, FlashcardSide.PositionToWireString(sfc.Front.Position)),
+                new(sfc.Back.Text, sfc.Back.ImagePath, FlashcardSide.PositionToWireString(sfc.Back.Position)))),
+        PayloadQuestion spq => new CaseSubQuestion(
+            index,
+            Question.ToWireString(spq.Type),
+            PayloadJson: spq.PayloadJson),
+        _ => throw new ArgumentOutOfRangeException(nameof(question), $"Unsupported case sub-question type '{question.GetType().Name}'.")
+    };
 }

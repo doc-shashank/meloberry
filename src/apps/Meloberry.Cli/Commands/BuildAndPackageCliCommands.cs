@@ -301,13 +301,42 @@ public sealed class LayoutCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout get [<target>]", context.GlobalOptions.Json);
 
                 var targetType = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : null;
-                return await CliCommandHelpers.FinishAsync(
+                var boundsRes = await boundsHandler.HandleAsync(new GetLayoutBoundsQuery(targetType), context.CancellationToken);
+                if (!boundsRes.IsSuccess)
+                    return boundsRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                var allProps = boundsRes.Value.Properties;
+                if (targetType is null && !context.GlobalOptions.Verbose)
+                {
+                    var overrides = allProps
+                        .Where(p => !string.Equals(p.CurrentValue, p.DefaultValue, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    var summaryText = overrides.Count == 0
+                        ? $"All {LayoutBoundsCatalog.AllValidTargets.Count} layout targets are at default values. Pass '<target>' (e.g. 'mby layout get mcq') or '--verbose' to list all defaults."
+                        : string.Join(
+                            Environment.NewLine,
+                            overrides.Select(p =>
+                                $"{p.TargetType,-9} | {p.Property,-20} | current={p.CurrentValue,-10} | bounds=[{p.AllowedBounds}] (default={p.DefaultValue})"));
+                    var compactPayload = new
+                    {
+                        mode = "overrides",
+                        overrideCount = overrides.Count,
+                        totalTargets = LayoutBoundsCatalog.AllValidTargets.Count,
+                        hint = "Pass '<target>' (e.g. 'mby layout get mcq --json') or '--verbose' for all defaults.",
+                        properties = overrides
+                    };
+                    CliCommandHelpers.WriteOutput(context, compactPayload, summaryText);
+                    return ExitCodes.Success;
+                }
+
+                CliCommandHelpers.WriteOutput(
                     context,
-                    boundsHandler.HandleAsync(new GetLayoutBoundsQuery(targetType), context.CancellationToken),
-                    res => string.Join(
+                    boundsRes.Value,
+                    string.Join(
                         Environment.NewLine,
-                        res.Properties.Select(p =>
+                        allProps.Select(p =>
                             $"{p.TargetType,-9} | {p.Property,-20} | current={p.CurrentValue,-10} | bounds=[{p.AllowedBounds}] (default={p.DefaultValue})")));
+                return ExitCodes.Success;
             }
 
             if (sub == "set")

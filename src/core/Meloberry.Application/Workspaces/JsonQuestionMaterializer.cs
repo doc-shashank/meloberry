@@ -248,16 +248,13 @@ internal static class JsonQuestionMaterializer
                 IReadOnlyList<RelabelBox> resolvedBoxes;
                 if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
                 {
-                    var sidecarRes = ResolveConfinedSidecarFile(parsed.MasksPath, jsonBaseDirectory, specRootDirectory, workspaceCwdDirectory);
-                    if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
-
-                    var rawSidecar = await File.ReadAllTextAsync(sidecarRes.Value, cancellationToken);
-                    var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, parsed.Include);
+                    var boxesRes = await SpecMaterializer.ResolveRelabelBoxesFromSidecarAsync(
+                        parsed.MasksPath,
+                        parsed.Include,
+                        jsonBaseDirectory,
+                        specRootDirectory,
+                        cancellationToken: cancellationToken);
                     if (!boxesRes.IsSuccess) return boxesRes.Error!;
-
-                    if (parsed.Include is { Count: > 0 } && boxesRes.Value.Count == 0)
-                        return new Error("Relabel.IncludeMatchedNoBoxes", $"Relabel 'include' filter matched 0 boxes in sidecar '{parsed.MasksPath}'.", ErrorType.Validation);
-
                     resolvedBoxes = boxesRes.Value;
                 }
                 else
@@ -505,37 +502,7 @@ internal static class JsonQuestionMaterializer
                 specRootDirectory,
                 workspaceCwdDirectory);
             if (!subMat.IsSuccess) return subMat.Error!;
-
-            var sq = subMat.Value;
-            if (sq is McqQuestion smcq)
-            {
-                subQuestions.Add(new CaseSubQuestion(
-                    sIdx,
-                    "mcq",
-                    Mcq: new CaseSubMcqData(
-                        smcq.Text,
-                        smcq.MaxOptions,
-                        smcq.IsMultiCorrect,
-                        smcq.Options.Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
-                        smcq.ImagePath,
-                        smcq.Explanation)));
-            }
-            else if (sq is FlashcardQuestion sfc)
-            {
-                subQuestions.Add(new CaseSubQuestion(
-                    sIdx,
-                    "flashcard",
-                    Flashcard: new CaseSubFlashcardData(
-                        new(sfc.Front.Text, sfc.Front.ImagePath, FlashcardSide.PositionToWireString(sfc.Front.Position)),
-                        new(sfc.Back.Text, sfc.Back.ImagePath, FlashcardSide.PositionToWireString(sfc.Back.Position)))));
-            }
-            else if (sq is PayloadQuestion spq)
-            {
-                subQuestions.Add(new CaseSubQuestion(
-                    sIdx,
-                    Question.ToWireString(spq.Type),
-                    PayloadJson: spq.PayloadJson));
-            }
+            subQuestions.Add(SpecMaterializer.ToCaseSubQuestion(sIdx, subMat.Value));
         }
         return subQuestions;
     }
@@ -575,29 +542,5 @@ internal static class JsonQuestionMaterializer
 
         var copyRes = await contentInspector.CopyAndVerifyImageAsync(resolvedPath, storageDirectory, cancellationToken);
         return copyRes.IsSuccess ? copyRes.Value : copyRes.Error!;
-    }
-
-    private const long MaxSidecarBytes = 5L * 1024 * 1024;
-
-    internal static Result<string> ResolveConfinedSidecarFile(
-        string rawPath,
-        string componentBaseDirectory,
-        string? specRootDirectory = null,
-        string? workspaceCwdDirectory = null)
-    {
-        if (string.IsNullOrWhiteSpace(rawPath))
-            return new Error("Asset.InvalidPath", "Relabel masksPath cannot be empty.", ErrorType.Validation);
-
-        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath))
-            return new Error("Asset.InvalidPath", $"Relabel masksPath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
-
-        if (!File.Exists(resolvedPath))
-            return new Error("Json.FileNotFound", $"Relabel masks sidecar file '{rawPath}' was not found.", ErrorType.NotFound);
-
-        var fileInfo = new FileInfo(resolvedPath);
-        if (fileInfo.Length > MaxSidecarBytes)
-            return new Error("Relabel.SidecarTooLarge", $"Relabel masks sidecar '{rawPath}' exceeds the 5 MB limit ({fileInfo.Length} bytes).", ErrorType.Validation);
-
-        return resolvedPath;
     }
 }

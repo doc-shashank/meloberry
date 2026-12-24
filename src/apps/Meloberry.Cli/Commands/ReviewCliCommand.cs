@@ -205,7 +205,16 @@ public sealed class ReviewCliCommand : CliCommand
                 }
             }
 
-            CliCommandHelpers.WriteOutput(context, status, sb.ToString().TrimEnd());
+            object jsonPayload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    status.TotalTrackedCards,
+                    status.DueCount,
+                    status.NextDueAtUtc
+                }
+                : status;
+
+            CliCommandHelpers.WriteOutput(context, jsonPayload, sb.ToString().TrimEnd());
             return ExitCodes.Success;
         }
     }

@@ -1,7 +1,7 @@
 using System.Text;
 using Meloberry.Domain.Drafting.Drafts;
 
-namespace Meloberry.Domain.AgentBridge;
+namespace Meloberry.Application.AgentBridge;
 
 public sealed record AgentsMdRenderInput(
     string ExecutableName,
@@ -49,7 +49,7 @@ public static class AgentsMdRenderer
             sb.AppendLine($"- **Workspace Root**: `{input.WorkspacePath}`");
         }
 
-        sb.AppendLine($"- **CLI Command**: `{cmd}` (12-verb streamlined CLI; always pass `--json` or set `MBY_AGENT=1`)");
+        sb.AppendLine($"- **CLI Command**: `{cmd}` (12-verb streamlined CLI; always pass `--json` or set `MBY_AGENT=1`; `--json` returns compact summaries by default — add `--verbose` for full payloads or `--quiet` for minimal counts)");
         sb.AppendLine($"- **Python Builder SDK**: `./{WorkspaceDocsRenderer.BuilderSdkFileName}` (zero-dependency Python 3.10+ SDK)");
         sb.AppendLine($"- **Reference Docs**: `./{WorkspaceDocsRenderer.IndexDocPath}`, `./{WorkspaceDocsRenderer.PythonSdkDocPath}`, `./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`, `./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`");
         sb.AppendLine();
@@ -72,28 +72,36 @@ public static class AgentsMdRenderer
 
     private static void AppendWorkflowSection(StringBuilder sb, string cmd)
     {
-        sb.AppendLine("## 3. Canonical Authoring & Sync Workflow");
+        sb.AppendLine("## 3. Canonical Authoring & Validation Workflow");
         sb.AppendLine();
         sb.AppendLine($"- **Target Container**: {FormatContainerLabel()}");
+        sb.AppendLine($"- **Inspect Draft (outline default)**: `{cmd} draft get --workspace . --json` *(pass `--view full` for inline data)*");
         sb.AppendLine($"- **Refresh Docs / SDK (if missing)**: `{cmd} prime --workspace . --json`");
         sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit canonical `./session.json` (`schemaVersion: \"0.0\"`).");
         sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json`");
         sb.AppendLine($"- **Apply & Live Studio Sync**: `{cmd} draft sync ./session.json --workspace . --json`");
-        sb.AppendLine($"- **Readiness & Finalize**: `{cmd} check --readiness --workspace . --json` -> `{cmd} draft finalize --workspace . --all-themes --verify --json`");
+        sb.AppendLine($"- **Strict Lint Gate & Finalize**: `{cmd} check --lint --workspace . --json` *(exits `2` on any missing/invalid spec; use `{cmd} check --readiness --workspace . --json` for non-failing status)* -> `{cmd} draft finalize --workspace . --all-themes --verify --json`");
         sb.AppendLine($"- **Headless QA**: `{cmd} analyze ./dist_web --headless --json`");
         sb.AppendLine();
     }
 
     private static void AppendDocsIndexSection(StringBuilder sb, string cmd)
     {
-        sb.AppendLine("## 4. Exported Specification Documentation");
+        sb.AppendLine("## 4. Exported Specification Docs & Secondary Tools");
         sb.AppendLine();
-        sb.AppendLine($"Full definitions, subtypes, enums, good practices, and pitfalls are exported into `./docs/`:");
+        sb.AppendLine("Full definitions, subtypes, enums, good practices, and pitfalls are exported into `./docs/`:");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.IndexDocPath}`](./{WorkspaceDocsRenderer.IndexDocPath}) — Scope matrix & workflow overview");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.PythonSdkDocPath}`](./{WorkspaceDocsRenderer.PythonSdkDocPath}) — Complete `mby_builder.py` Python SDK API & examples");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.ArticleBlocksDocPath}`](./{WorkspaceDocsRenderer.ArticleBlocksDocPath}) — Exhaustive reference for all 7 article blocks");
         sb.AppendLine($"- [`./{WorkspaceDocsRenderer.QuizQuestionsDocPath}`](./{WorkspaceDocsRenderer.QuizQuestionsDocPath}) — Exhaustive reference for all 12 quiz questions");
-        sb.AppendLine($"- Quick terminal lookup: `{cmd} spec <topic>` or `{cmd} spec --schema --json` (Draft 2020-12 JSON Schema)");
+        sb.AppendLine($"- Quick terminal lookup: `{cmd} spec` (compact index), `{cmd} spec mcq relabel --json`, or `{cmd} spec --schema --json` (Draft 2020-12 JSON Schema).");
+        sb.AppendLine();
+        sb.AppendLine("### Secondary CLI Tools (discover flags on demand via `--help --json`)");
+        sb.AppendLine($"- **Surgical Draft Edits**: `{cmd} draft --help --json` (`draft patch`, `draft comp`, `draft spec` for small edits without regenerating `session.json`).");
+        sb.AppendLine($"- **Curriculum Presets**: `{cmd} preset list --json`, `{cmd} preset show <id> --json`, `{cmd} preset apply <id> --workspace . --json`.");
+        sb.AppendLine($"- **Layout Profiles**: `{cmd} layout get --json` (non-default overrides), `{cmd} layout get mcq --json`, `{cmd} layout set <target> <prop> <val> --json`, `{cmd} layout --help --json`.");
+        sb.AppendLine($"- **One-Shot Build & Packages**: `{cmd} build --help --json` (ephemeral WebApp builds), `{cmd} pkg --help --json` (`.mbypkg` v0 export/import).");
+        sb.AppendLine($"- **Spaced-Repetition Review**: `{cmd} review status --json`, `{cmd} review --help --json` (cross-workspace due decks).");
         sb.AppendLine();
     }
 
@@ -106,24 +114,19 @@ public static class AgentsMdRenderer
     {
         var pdfLines = includeMelomg
             ? $"""
-              - **PDF Figure Extraction (`{Cmd} pdf`)**:
+              - **PDF Unpack, Text & Figure Extraction (`{Cmd} pdf`)**:
                 - `{Cmd} pdf status --json`
-                -{(melomgRuntimeReady ? "" : $" `{Cmd} pdf install` *(run once before indexing/extracting)*\n  -")} `{Cmd} pdf index <pdf> --workspace . --json`
-                - `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --json`
-                - `{Cmd} pdf masks <figureId> --json`
+                -{(melomgRuntimeReady ? "" : $" `{Cmd} pdf install` *(run once before unpacking/indexing/extracting)*\n  -")} **One-Shot Unpack (recommended for unattached PDFs)**: `{Cmd} pdf unpack <pdf> --workspace . --pattern sections --json` *(extracts structured text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` and returns a compact manifest with section paths & token counts; supports `--pattern sections|pages|single`, `--pages 1-5`, `--no-figures`)*
+                - **Fast Outline / Text to File**: `{Cmd} pdf text <pdf|docId> --headings-only --json` or `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
+                - **Targeted Figure Extraction**: `{Cmd} pdf index <pdf> --workspace . --json` -> `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --obfuscate-labels --emit-boxes-json --for relabel --json`
+                - **Mask Inspection**: `{Cmd} pdf masks <figureId> --json`
               """
-            : "- **PDF Figure Extraction**: `melomg` is not installed in this environment; reference images directly from `./assets/` or ask the user to extract figures in Meloberry Studio.";
+            : "- **PDF Extraction**: `melomg` is not installed in this environment; reference images directly from `./assets/` or ask the user to extract figures in Meloberry Studio.";
 
         return $$"""
         ## 5. Live CLI & Workspace Sync Workflow
 
-        - **Primary CLI (`{{Cmd}}`)** (CWD/workspace-scoped):
-          - `{{Cmd}} draft get --workspace . --json`
-          - `{{Cmd}} draft sync ./session.json --dry-run --workspace . --json`
-          - `{{Cmd}} draft sync ./session.json --workspace . --json`
-          - `{{Cmd}} check --readiness --workspace . --json`
-          - `{{Cmd}} draft finalize --workspace . --all-themes --verify --json`
-        - **Live Studio Sync**: `{{Cmd}} draft` and `{{Cmd}} pdf extract` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
+        - **Live Studio Sync**: `{{Cmd}} draft`, `{{Cmd}} preset apply`, `{{Cmd}} pdf extract`/`unpack`, and `{{Cmd}} build` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
         {{pdfLines}}
         """;
     }

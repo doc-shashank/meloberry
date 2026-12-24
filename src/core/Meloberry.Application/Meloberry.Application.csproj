@@ -15,4 +15,8 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="AgentBridge\Resources\mby_builder.py" LogicalName="Meloberry.Application.AgentBridge.Resources.mby_builder.py" />
+  </ItemGroup>
+
 </Project>

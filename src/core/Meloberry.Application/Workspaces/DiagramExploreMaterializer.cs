@@ -1,3 +1,4 @@
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
 
@@ -16,18 +17,12 @@ internal static class DiagramExploreMaterializer
         IReadOnlyList<DiagramHotspot> hotspots = parsed.Hotspots ?? [];
         if (!string.IsNullOrWhiteSpace(parsed.MasksPath))
         {
-            var sidecarRes = JsonQuestionMaterializer.ResolveConfinedSidecarFile(parsed.MasksPath, compAssetDir, specRootDir, cwd);
-            if (!sidecarRes.IsSuccess) return sidecarRes.Error!;
-
-            var rawSidecar = await File.ReadAllTextAsync(sidecarRes.Value, ct);
-            var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
-            if (!boxesRes.IsSuccess) return boxesRes.Error!;
-
-            var annotations = hotspots
-                .Where(h => h is not null)
-                .Select(h => new DiagramHotspotAnnotation(h.Label ?? string.Empty, h.Note ?? string.Empty))
-                .ToList();
-            var resolvedHotspots = PayloadRules.ResolveHotspotsFromSidecar(boxesRes.Value, annotations);
+            var resolvedHotspots = await SpecMaterializer.ResolveDiagramHotspotsFromSidecarAsync(
+                parsed.MasksPath,
+                hotspots,
+                compAssetDir,
+                specRootDir,
+                cancellationToken: ct);
             if (!resolvedHotspots.IsSuccess) return resolvedHotspots.Error!;
             hotspots = resolvedHotspots.Value;
         }
