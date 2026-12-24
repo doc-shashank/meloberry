@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
@@ -148,35 +147,23 @@ public sealed class GetPrimeGuideHandler(
 
         if (query.InlineBlueprintJson is not null || !string.IsNullOrWhiteSpace(query.BlueprintFilePath))
         {
-            string rawJson;
-            if (query.InlineBlueprintJson is not null)
-            {
-                rawJson = query.InlineBlueprintJson.TrimStart('\uFEFF');
-            }
-            else
-            {
-                var path = query.BlueprintFilePath!.Trim();
-                if (!workingDirectoryProvider.FileExists(path))
-                    return new Error("Json.FileNotFound", $"Blueprint file '{path}' was not found.", ErrorType.NotFound);
-                rawJson = (await File.ReadAllTextAsync(path, cancellationToken)).TrimStart('\uFEFF');
-            }
+            var rawRes = await JsonInputLoader.ReadInlineOrWorkspaceFileAsync(
+                workingDirectoryProvider,
+                query.InlineBlueprintJson,
+                query.BlueprintFilePath,
+                entityLabel: "Blueprint",
+                missingInputErrorCode: "Draft.InvalidInput",
+                missingInputMessage: "Provide a blueprint JSON file path or inline blueprint JSON.",
+                cancellationToken: cancellationToken);
+            if (!rawRes.IsSuccess) return rawRes.Error!;
 
-            if (string.IsNullOrWhiteSpace(rawJson))
-                return new Error("Json.ParseError", "Blueprint JSON payload cannot be empty.", ErrorType.Validation);
+            var snapRes = JsonInputLoader.Deserialize<WorkspaceDraftSnapshot>(
+                rawRes.Value,
+                DraftValidationHelpers.JsonOptions,
+                entityLabel: "Blueprint");
+            if (!snapRes.IsSuccess) return snapRes.Error!;
 
-            WorkspaceDraftSnapshot? snapshot;
-            try
-            {
-                snapshot = JsonSerializer.Deserialize<WorkspaceDraftSnapshot>(rawJson, DraftValidationHelpers.JsonOptions);
-            }
-            catch (JsonException ex)
-            {
-                return new Error("Json.ParseError", $"Invalid blueprint JSON: {ex.Message}", ErrorType.Validation, Path: ex.Path);
-            }
-
-            if (snapshot is null)
-                return new Error("Json.ParseError", "Blueprint JSON payload cannot be null.", ErrorType.Validation);
-
+            var snapshot = snapRes.Value;
             effectiveWorkspace = !string.IsNullOrWhiteSpace(query.WorkspacePath)
                 ? NormalizeDir(query.WorkspacePath)
                 : (!string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? snapshot.WorkingDirectory.Trim() : null);
@@ -189,7 +176,9 @@ public sealed class GetPrimeGuideHandler(
             if (!workingDirectoryProvider.DirectoryExists(effectiveWorkspace))
                 return DraftErrors.WorkspaceNotFound(effectiveWorkspace);
 
-            draft = await draftRepository.LoadOrCreateDefaultAsync(effectiveWorkspace, cancellationToken);
+            var draftRes = await draftRepository.LoadOrCreateDefaultAsync(effectiveWorkspace, cancellationToken);
+            if (!draftRes.IsSuccess) return draftRes.Error!;
+            draft = draftRes.Value;
         }
 
         bool agentsExists = draft.AgentsMdExists;

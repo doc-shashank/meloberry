@@ -60,7 +60,9 @@ public sealed class ActivateWorkspaceHandler(
             return DraftErrors.InvalidPath(command.WorkspacePath ?? string.Empty, ex.Message);
         }
 
-        var draft = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
+        if (!draftRes.IsSuccess) return draftRes.Error!;
+        var draft = draftRes.Value;
 
         bool updateTitle = command.HasTitle || command.Title is not null;
         bool updateDescription = command.HasDescription || command.Description is not null;
@@ -89,7 +91,7 @@ public sealed class ActivateWorkspaceHandler(
             if (preset is null)
                 return PresetErrors.NotFound(command.PresetId.Trim());
 
-            if (draft.ResolveActiveComponents().Count == 0)
+            if (draft.Components.Count == 0)
             {
                 IReadOnlyList<BlueprintComponent> presetComponents = preset.Components is { Count: > 0 }
                     ? preset.Components.ToList()
@@ -103,7 +105,7 @@ public sealed class ActivateWorkspaceHandler(
                 draft = WorkspaceDraft.Rehydrate(updatedSnap, workingDirectoryOverride: fullWs);
             }
         }
-        else if (command.EnsureDefaultComponent && draft.ResolveActiveComponents().Count == 0)
+        else if (command.EnsureDefaultComponent && draft.Components.Count == 0)
         {
             var addRes = draft.AddComponent(BlueprintComponentKind.Article, "Article 1");
             if (!addRes.IsSuccess)

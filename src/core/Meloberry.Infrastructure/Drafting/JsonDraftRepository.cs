@@ -3,6 +3,7 @@ using System.Text.Json;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
 
 namespace Meloberry.Infrastructure.Drafting;
@@ -18,7 +19,7 @@ public sealed class JsonDraftRepository : IDraftRepository
 
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(PathComparer);
 
-    public async Task<WorkspaceDraft> LoadOrCreateDefaultAsync(
+    public async Task<Result<WorkspaceDraft>> LoadOrCreateDefaultAsync(
         string workspaceDirectory,
         CancellationToken cancellationToken = default)
     {
@@ -32,6 +33,7 @@ public sealed class JsonDraftRepository : IDraftRepository
             if (!File.Exists(draftPath))
                 return WorkspaceDraft.CreateDefault(normWs);
 
+            IOException? lastIoException = null;
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 try
@@ -41,21 +43,28 @@ public sealed class JsonDraftRepository : IDraftRepository
                         return WorkspaceDraft.CreateDefault(normWs);
 
                     var snapshot = JsonSerializer.Deserialize<WorkspaceDraftSnapshot>(raw, JsonOptions);
-                    return snapshot is null
-                        ? WorkspaceDraft.CreateDefault(normWs)
-                        : WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: normWs);
+                    if (snapshot is null)
+                        return DraftErrors.CorruptFile(draftPath, "Draft JSON deserialized to null.");
+
+                    return WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: normWs);
                 }
                 catch (OperationCanceledException)
                 {
                     throw;
                 }
-                catch (IOException) when (attempt < 3)
+                catch (JsonException ex)
                 {
-                    await Task.Delay(25, cancellationToken);
+                    return DraftErrors.CorruptFile(draftPath, ex.Message);
+                }
+                catch (IOException ex)
+                {
+                    lastIoException = ex;
+                    if (attempt < 3)
+                        await Task.Delay(25, cancellationToken);
                 }
             }
 
-            return WorkspaceDraft.CreateDefault(normWs);
+            return DraftErrors.IoError(draftPath, lastIoException?.Message ?? "File could not be read after retries.");
         }
         finally
         {

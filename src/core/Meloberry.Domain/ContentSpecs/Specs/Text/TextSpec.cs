@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 
@@ -17,4 +18,11 @@ public sealed class TextSpecDescriptor : IContentSpecDescriptor
         if (!string.IsNullOrWhiteSpace(block.TextContent))
             yield return block.TextContent;
     }
+
+    public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+        dataObject.TryGetProperty("text", out var txtEl) &&
+        txtEl.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(txtEl.GetString())
+            ? (true, null)
+            : (false, "Text spec requires a non-empty 'text' field.");
 }

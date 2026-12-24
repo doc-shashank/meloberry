@@ -34,10 +34,12 @@ public sealed class GetDraftCanvasHtmlHandler(
             ? workingDirectoryProvider.GetCurrentDirectory()
             : query.WorkspacePath.Trim();
 
-        var draft = await draftRepository.LoadOrCreateDefaultAsync(workspaceDir, cancellationToken);
+        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(workspaceDir, cancellationToken);
+        if (!draftRes.IsSuccess) return draftRes.Error!;
+        var draft = draftRes.Value;
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
 
-        var activeComponents = draft.ResolveActiveComponents();
+        var activeComponents = draft.Components;
         BlueprintComponent? activeComp = null;
         if (!string.IsNullOrWhiteSpace(query.ComponentId))
         {

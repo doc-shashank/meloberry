@@ -106,7 +106,7 @@ public static class AgentsMdRenderer
     }
 
     private static string FormatContainerLabel() =>
-        DraftDisplayLabels.FormatSessionLabel(includeStudySubtitle: true);
+        "Study Session (Articles + Quizzes)";
 
     public static string BuildLiveCliWorkflowSection(
         bool includeMelomg = true,

@@ -254,6 +254,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
             }
         }
 
+        public string? InferQuestionSubtype(Question question) =>
+            PayloadCodec.TryDeserialize<RelabelImagePayload>(question.PayloadJson, out var rel) &&
+            !string.IsNullOrWhiteSpace(rel?.Mode)
+                ? rel.Mode
+                : null;
+
         public bool IsValidPackagePayload(
             string? payloadJson,
             Func<string?, bool> isSafeRelativeAssetPath,

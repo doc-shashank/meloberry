@@ -19,4 +19,7 @@ public sealed class CalloutSpecDescriptor : IContentSpecDescriptor
         if (!string.IsNullOrWhiteSpace(block.TextContent))
             yield return block.TextContent;
     }
+
+    public string? InferBlockSubtype(ArticleBlock block) =>
+        block.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(block.CalloutTone.Value) : "pearl";
 }

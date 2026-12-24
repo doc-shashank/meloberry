@@ -85,7 +85,7 @@ public sealed class OpenPackageForEditingHandler(
             importedKind = importRes.Value.Workspace.Kind;
             var storageDir = importRes.Value.Workspace.StorageDirectory;
 
-            int copiedAssets = CopyAssetsToWorkspace(storageDir, workDir);
+            int copiedAssets = DraftAssetMaterializer.CopyWorkspaceAssetsDirectory(storageDir, workDir);
 
             WorkspaceDraft projectedDraft;
             if (string.Equals(importedKind, "session", StringComparison.OrdinalIgnoreCase))
@@ -157,30 +157,5 @@ public sealed class OpenPackageForEditingHandler(
                 importedId,
                 importStageDir);
         }
-    }
-
-    private static int CopyAssetsToWorkspace(string sourceStorageDir, string targetWorkspaceDir)
-    {
-        var srcAssets = Path.Combine(sourceStorageDir, "assets");
-        if (!Directory.Exists(srcAssets))
-            return 0;
-
-        var dstAssets = Path.Combine(targetWorkspaceDir, "assets");
-        int count = 0;
-        foreach (var srcFile in Directory.EnumerateFiles(srcAssets, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(srcAssets, srcFile);
-            if (!PathConfinement.TryResolveInside(dstAssets, rel, out var dstFile))
-                continue;
-
-            var parent = Path.GetDirectoryName(dstFile);
-            if (!string.IsNullOrWhiteSpace(parent))
-                Directory.CreateDirectory(parent);
-
-            File.Copy(srcFile, dstFile, overwrite: true);
-            count++;
-        }
-
-        return count;
     }
 }

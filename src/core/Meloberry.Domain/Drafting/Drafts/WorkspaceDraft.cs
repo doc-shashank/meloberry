@@ -1,6 +1,4 @@
-using System.Text.Json;
 using Meloberry.Domain.ContentSpecs;
-using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -9,6 +7,8 @@ namespace Meloberry.Domain.Drafting.Drafts;
 
 public sealed class WorkspaceDraft
 {
+    public const string DefaultTitle = "Untitled Study Session";
+
     public static IReadOnlySet<string> ArticleTopics => ContentTopicCatalog.ArticleTopicSet;
 
     public static IReadOnlySet<string> QuizTopics => ContentTopicCatalog.QuizTopicSet;
@@ -55,10 +55,9 @@ public sealed class WorkspaceDraft
     public bool AllowPlaceholdersOnFinalize { get; private set; }
     public bool AgentsMdExists { get; private set; }
 
-    public static WorkspaceDraft CreateDefault(string? workingDirectory = null)
-    {
-        return new WorkspaceDraft(
-            title: "Untitled Study Session",
+    public static WorkspaceDraft CreateDefault(string? workingDirectory = null) =>
+        new(
+            title: DefaultTitle,
             description: null,
             workflowMode: DraftWorkflowMode.Direct,
             workingDirectory: string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory.Trim(),
@@ -69,13 +68,12 @@ public sealed class WorkspaceDraft
             useMelomgForPdfs: false,
             allowPlaceholdersOnFinalize: false,
             agentsMdExists: false);
-    }
 
     public static WorkspaceDraft Rehydrate(WorkspaceDraftSnapshot snapshot, string? workingDirectoryOverride = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        var title = string.IsNullOrWhiteSpace(snapshot.Title) ? "Study Module" : snapshot.Title.Trim();
+        var title = string.IsNullOrWhiteSpace(snapshot.Title) ? DefaultTitle : snapshot.Title.Trim();
         var description = string.IsNullOrWhiteSpace(snapshot.Description) ? null : snapshot.Description.Trim();
         var rawComponents = snapshot.Components ?? [];
 
@@ -115,88 +113,28 @@ public sealed class WorkspaceDraft
             AllowPlaceholdersOnFinalize: AllowPlaceholdersOnFinalize,
             AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists);
 
-    public IReadOnlyList<BlueprintComponent> ResolveActiveComponents() =>
-        BlueprintComponentHelpers.ResolveActiveComponents(_components);
+    public NormalizedBlueprint ToBlueprint(bool? allowPlaceholdersOverride = null) =>
+        new(
+            Title: Title,
+            Description: Description,
+            Components: _components.ToList(),
+            AllowPlaceholders: allowPlaceholdersOverride ?? AllowPlaceholdersOnFinalize);
 
-    public DraftReadinessReport EvaluateReadiness()
+    public DraftReadinessReport EvaluateReadiness() =>
+        DraftReadinessEvaluator.Evaluate(_components);
+
+    public static bool IsSpecFilled(BlueprintSpecInstance inst) =>
+        DraftReadinessEvaluator.IsSpecFilled(inst);
+
+    public static (bool IsFilled, string? Reason) EvaluateSpecContentReadiness(BlueprintSpecInstance inst) =>
+        DraftReadinessEvaluator.EvaluateSpecContent(inst);
+
+    public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind) => kind switch
     {
-        var active = ResolveActiveComponents();
-        if (active.Count == 0)
-            return new DraftReadinessReport(IsReady: false, TotalSpecs: 0, FilledSpecs: 0, MissingSpecs: 1, Components: []);
-
-        var compReports = new List<DraftComponentReadiness>(active.Count);
-        int totalSpecs = 0;
-        int filledSpecs = 0;
-        int missingSpecs = 0;
-        bool allReady = true;
-
-        foreach (var comp in active)
-        {
-            var items = comp.OrderedItems ?? [];
-
-            if (items.Count == 0)
-            {
-                allReady = false;
-                missingSpecs++;
-                compReports.Add(new DraftComponentReadiness(
-                    comp.Id,
-                    comp.Title,
-                    comp.Kind,
-                    TotalSpecs: 0,
-                    FilledSpecs: 0,
-                    IsReady: false,
-                    Specs: []));
-                continue;
-            }
-
-            var specReports = new List<DraftSpecReadinessItem>(items.Count);
-            int compFilled = 0;
-
-            foreach (var inst in items)
-            {
-                var (isFilled, reason) = EvaluateSpecContentReadiness(inst);
-
-                totalSpecs++;
-                if (isFilled)
-                {
-                    filledSpecs++;
-                    compFilled++;
-                }
-                else
-                {
-                    missingSpecs++;
-                    allReady = false;
-                }
-
-                specReports.Add(new DraftSpecReadinessItem(
-                    comp.Id,
-                    comp.Title,
-                    inst.Id,
-                    inst.Topic,
-                    inst.InstanceNumber,
-                    inst.Subtype,
-                    isFilled,
-                    inst.Content?.Mode ?? BlueprintContentMode.None,
-                    reason));
-            }
-
-            compReports.Add(new DraftComponentReadiness(
-                comp.Id,
-                comp.Title,
-                comp.Kind,
-                TotalSpecs: items.Count,
-                FilledSpecs: compFilled,
-                IsReady: compFilled == items.Count,
-                Specs: specReports));
-        }
-
-        return new DraftReadinessReport(
-            IsReady: allReady && missingSpecs == 0,
-            TotalSpecs: totalSpecs,
-            FilledSpecs: filledSpecs,
-            MissingSpecs: missingSpecs,
-            Components: compReports);
-    }
+        BlueprintComponentKind.Article => ContentTopicCatalog.IsArticleTopic(topic),
+        BlueprintComponentKind.Quiz => ContentTopicCatalog.IsQuizTopic(topic),
+        _ => false
+    };
 
     public Result<DraftMutationOutcome> PatchMetadata(
         string? title,
@@ -213,7 +151,7 @@ public sealed class WorkspaceDraft
 
         if (hasTitle)
         {
-            Title = string.IsNullOrWhiteSpace(title) ? "Study Module" : title.Trim();
+            Title = string.IsNullOrWhiteSpace(title) ? DefaultTitle : title.Trim();
             changed.Add("title");
         }
 
@@ -226,7 +164,8 @@ public sealed class WorkspaceDraft
         if (workflowMode.HasValue)
         {
             WorkflowMode = workflowMode.Value;
-            changed.Add($"workflow mode ({FormatWorkflowLabel(workflowMode.Value)})");
+            var label = workflowMode.Value == DraftWorkflowMode.LiveAgent ? "Live Agent" : "Direct Build";
+            changed.Add($"workflow mode ({label})");
         }
 
         if (useMelomgForPdfs.HasValue)
@@ -655,61 +594,6 @@ public sealed class WorkspaceDraft
             ToSnapshot());
     }
 
-    public static bool IsSpecFilled(BlueprintSpecInstance inst) =>
-        EvaluateSpecContentReadiness(inst).IsFilled;
-
-    public static (bool IsFilled, string? Reason) EvaluateSpecContentReadiness(BlueprintSpecInstance inst)
-    {
-        var content = inst.Content;
-        var mode = content?.Mode ?? BlueprintContentMode.None;
-        var topicLower = inst.Topic.Trim().ToLowerInvariant();
-
-        return mode switch
-        {
-            BlueprintContentMode.BodyFile => !string.IsNullOrWhiteSpace(content?.BodyFile)
-                ? (true, null)
-                : (false, "Body Markdown file path is empty."),
-            BlueprintContentMode.Data => EvaluateJsonDataReadiness(topicLower, content?.Data),
-            _ => (false, "No content provided.")
-        };
-    }
-
-    private static (bool IsFilled, string? Reason) EvaluateJsonDataReadiness(string topicLower, JsonElement? data)
-    {
-        if (data is not { ValueKind: JsonValueKind.Object } obj)
-            return (false, "Structured spec data object is missing.");
-
-        if (!obj.EnumerateObject().Any())
-            return (false, "Structured spec data object is empty.");
-
-        if (topicLower == "image")
-        {
-            return obj.TryGetProperty("imagePath", out var imgEl) &&
-                   imgEl.ValueKind == JsonValueKind.String &&
-                   !string.IsNullOrWhiteSpace(imgEl.GetString())
-                ? (true, null)
-                : (false, "Image spec requires a non-empty 'imagePath'.");
-        }
-
-        if (topicLower == "text")
-        {
-            return obj.TryGetProperty("text", out var txtEl) &&
-                   txtEl.ValueKind == JsonValueKind.String &&
-                   !string.IsNullOrWhiteSpace(txtEl.GetString())
-                ? (true, null)
-                : (false, "Text spec requires a non-empty 'text' field.");
-        }
-
-        return (true, null);
-    }
-
-    public static bool IsValidTopicForKind(string topic, BlueprintComponentKind kind) => kind switch
-    {
-        BlueprintComponentKind.Article => ContentTopicCatalog.IsArticleTopic(topic),
-        BlueprintComponentKind.Quiz => ContentTopicCatalog.IsQuizTopic(topic),
-        _ => false
-    };
-
     private int FindComponentIndex(string componentId) =>
         _components.FindIndex(c => string.Equals(c.Id, componentId?.Trim(), StringComparison.OrdinalIgnoreCase));
 
@@ -789,6 +673,4 @@ public sealed class WorkspaceDraft
 
         return comp with { OrderedItems = renumbered };
     }
-
-    private static string FormatWorkflowLabel(DraftWorkflowMode mode) => DraftDisplayLabels.FormatWorkflowLabel(mode);
 }

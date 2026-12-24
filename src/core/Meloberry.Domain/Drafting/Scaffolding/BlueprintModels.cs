@@ -1,6 +1,4 @@
 using System.Text.Json;
-using Meloberry.Domain.ContentSpecs;
-using Meloberry.Domain.ContentSpecs.Ir;
 
 namespace Meloberry.Domain.Drafting.Scaffolding;
 
@@ -53,10 +51,3 @@ public sealed record GeneratedScaffoldOutput(
     IReadOnlyList<string> PlaceholderSpecsUsed,
     bool RequiresPlaceholderImage,
     IReadOnlyList<string> Warnings);
-
-public static class BlueprintComponentHelpers
-{
-    public static IReadOnlyList<BlueprintComponent> ResolveActiveComponents(
-        IReadOnlyList<BlueprintComponent>? components) =>
-        (components ?? []).ToList();
-}

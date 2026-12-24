@@ -39,14 +39,23 @@ public static partial class ScaffoldGenerator
     private static partial Regex MarkdownImageRegex();
 
     public static Result<GeneratedScaffoldOutput> GenerateSessionIrJson(
+        WorkspaceDraft draft,
+        bool? allowPlaceholdersOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var blueprint = draft.ToBlueprint(allowPlaceholdersOverride);
+        return GenerateSessionIrJson(blueprint, blueprint.AllowPlaceholders);
+    }
+
+    public static Result<GeneratedScaffoldOutput> GenerateSessionIrJson(
         NormalizedBlueprint blueprint,
         bool allowPlaceholders = false)
     {
-        var active = BlueprintComponentHelpers.ResolveActiveComponents(blueprint.Components);
+        var active = blueprint.Components ?? [];
         if (active.Count == 0)
             return new Error("Scaffold.EmptyBlueprint", "Cannot scaffold an empty blueprint. Add an Article or Quiz component first.", ErrorType.Validation);
 
-        var title = string.IsNullOrWhiteSpace(blueprint.Title) ? "Study Module" : blueprint.Title.Trim();
+        var title = string.IsNullOrWhiteSpace(blueprint.Title) ? WorkspaceDraft.DefaultTitle : blueprint.Title.Trim();
         var description = string.IsNullOrWhiteSpace(blueprint.Description) ? null : blueprint.Description.Trim();
         var slug = RefKeyValidator.Slugify(title, "study_module");
         var referencedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -80,7 +89,7 @@ public static partial class ScaffoldGenerator
                 if (!string.IsNullOrWhiteSpace(inst.Subtype))
                     specObj["subtype"] = inst.Subtype.Trim();
 
-                if (WorkspaceDraft.IsSpecFilled(inst))
+                if (DraftReadinessEvaluator.IsSpecFilled(inst))
                 {
                     var content = inst.Content!;
                     if (content.Mode == BlueprintContentMode.BodyFile && !string.IsNullOrWhiteSpace(content.BodyFile))
@@ -149,6 +158,30 @@ public static partial class ScaffoldGenerator
             PlaceholderSpecsUsed: placeholdersUsed,
             RequiresPlaceholderImage: requiresPlaceholderImage,
             Warnings: warnings);
+    }
+
+    public static void CollectImagePathsFromElement(JsonElement el, IList<string> paths)
+    {
+        if (el.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in el.EnumerateObject())
+            {
+                if (p.Name == "imagePath" && p.Value.ValueKind == JsonValueKind.String)
+                {
+                    var val = p.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(val)) paths.Add(val);
+                }
+                else if (p.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                {
+                    CollectImagePathsFromElement(p.Value, paths);
+                }
+            }
+        }
+        else if (el.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in el.EnumerateArray())
+                CollectImagePathsFromElement(item, paths);
+        }
     }
 
     public static void CollectAssetsFromJsonNode(

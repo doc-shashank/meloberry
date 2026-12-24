@@ -207,16 +207,16 @@ public sealed class DraftAndPresetTests : IDisposable
         var outsideFile = Path.Combine(_fx.WorkDir, "escape.md");
         await File.WriteAllTextAsync(outsideFile, "# Outside");
         var escapeAdd = await mutateDraft.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec", WorkspacePath: ws, ComponentId: "a1", Topic: "text",
-            ContentMode: BlueprintContentMode.BodyFile, BodyFile: outsideFile));
+            new DraftMutation.AddSpec("a1", "text", ContentMode: BlueprintContentMode.BodyFile, BodyFile: outsideFile),
+            WorkspacePath: ws));
         Assert.False(escapeAdd.IsSuccess);
         Assert.Equal("Draft.InvalidPath", escapeAdd.Error!.Code);
 
         var badExtPath = Path.Combine(ws, "notes", "bad.txt");
         await File.WriteAllTextAsync(badExtPath, "plain");
         var badExtSet = await mutateDraft.HandleAsync(new MutateDraftCommand(
-            Op: "set-content", WorkspacePath: ws, ComponentId: "a1", SpecId: "text_1",
-            ContentMode: BlueprintContentMode.BodyFile, BodyFile: "notes/bad.txt"));
+            new DraftMutation.SetSpecContent("a1", "text_1", BlueprintContentMode.BodyFile, BodyFile: "notes/bad.txt"),
+            WorkspacePath: ws));
         Assert.False(badExtSet.IsSuccess);
         Assert.Equal("Draft.InvalidExtension", badExtSet.Error!.Code);
     }
@@ -521,6 +521,117 @@ public sealed class DraftAndPresetTests : IDisposable
     }
 
     [Fact]
+    public async Task DraftRepository_FailsExplicitlyOnCorruptOrLockedDraftJson_InsteadOfSilentReset()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var getDraft = scope.ServiceProvider.GetRequiredService<GetDraftHandler>();
+        var mutateDraft = scope.ServiceProvider.GetRequiredService<MutateDraftHandler>();
+
+        // 1. Corrupt JSON must return Draft.CorruptFile and never overwrite draft.json with a blank draft
+        var corruptWs = _fx.SubDir("corrupt_draft_ws");
+        var corruptMeta = Path.Combine(corruptWs, ".meloberry");
+        Directory.CreateDirectory(corruptMeta);
+        var corruptPath = Path.Combine(corruptMeta, "draft.json");
+        await File.WriteAllTextAsync(corruptPath, "{ not valid json");
+
+        var corruptGet = await getDraft.HandleAsync(new GetDraftQuery(corruptWs));
+        Assert.False(corruptGet.IsSuccess);
+        Assert.Equal("Draft.CorruptFile", corruptGet.Error!.Code);
+
+        var corruptMutate = await mutateDraft.HandleAsync(new MutateDraftCommand(
+            new DraftMutation.PatchMeta(Title: "Should Not Clobber", HasTitle: true),
+            WorkspacePath: corruptWs));
+        Assert.False(corruptMutate.IsSuccess);
+        Assert.Equal("Draft.CorruptFile", corruptMutate.Error!.Code);
+        Assert.Equal("{ not valid json", await File.ReadAllTextAsync(corruptPath));
+
+        // 2. Exclusively locked draft.json must return Draft.IoError after retries
+        var lockedWs = _fx.SubDir("locked_draft_ws");
+        var lockedMeta = Path.Combine(lockedWs, ".meloberry");
+        Directory.CreateDirectory(lockedMeta);
+        var lockedPath = Path.Combine(lockedMeta, "draft.json");
+        await File.WriteAllTextAsync(lockedPath, """{"title":"Keep Me"}""");
+
+        using (var exclusiveLock = new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var lockedGet = await getDraft.HandleAsync(new GetDraftQuery(lockedWs));
+            Assert.False(lockedGet.IsSuccess);
+            Assert.Equal("Draft.IoError", lockedGet.Error!.Code);
+        }
+
+        // Once lock is released, draft loads cleanly
+        var recovered = await getDraft.HandleAsync(new GetDraftQuery(lockedWs));
+        Assert.True(recovered.IsSuccess, recovered.Error?.Description);
+        Assert.Equal("Keep Me", recovered.Value.Draft.Title);
+    }
+
+    [Fact]
+    public async Task ImportPreset_StripsContent_And_ApplyPresetReplacesDefaultTitleOnly()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var importPreset = scope.ServiceProvider.GetRequiredService<ImportPresetHandler>();
+        var applyPreset = scope.ServiceProvider.GetRequiredService<ApplyPresetHandler>();
+        var mutateDraft = scope.ServiceProvider.GetRequiredService<MutateDraftHandler>();
+
+        // 1. ImportPresetHandler strips workspace spec content consistently with Save/Export
+        var presetPath = Path.Combine(_fx.WorkDir, "leaky_import.mbypreset");
+        await File.WriteAllTextAsync(presetPath, """
+        {
+          "formatVersion": 0,
+          "scope": "workflow",
+          "name": "Imported Clean Template",
+          "description": "Content should be stripped on import",
+          "workflowPreset": {
+            "id": "custom-imported-clean",
+            "name": "Imported Clean Template",
+            "description": "Content should be stripped on import",
+            "components": [
+              {
+                "id": "a1",
+                "kind": "article",
+                "title": "Notes",
+                "orderedItems": [
+                  {
+                    "id": "text_1",
+                    "topic": "text",
+                    "instanceNumber": 1,
+                    "content": { "mode": "data", "data": { "text": "Private draft text" } }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+        """);
+
+        var imported = await importPreset.HandleAsync(new ImportPresetCommand(presetPath));
+        Assert.True(imported.IsSuccess, imported.Error?.Description);
+        Assert.All(imported.Value.Components![0].OrderedItems!, item => Assert.Null(item.Content));
+
+        // 2. Applying a workflow preset to a blank/default-titled draft adopts the preset's title
+        var ws = _fx.SubDir("apply_preset_title_ws");
+        var firstApply = await applyPreset.HandleAsync(new ApplyPresetCommand(
+            PresetId: "quiz-exam-drill",
+            WorkspacePath: ws));
+        Assert.True(firstApply.IsSuccess, firstApply.Error?.Description);
+        Assert.Equal("Exam Practice Drill", firstApply.Value.Draft.Title);
+
+        // 3. Applying a preset to a draft with a custom title preserves the user's title
+        var setCustomTitle = await mutateDraft.HandleAsync(new MutateDraftCommand(
+            new DraftMutation.PatchMeta(Title: "My Cardiology Notes", HasTitle: true),
+            WorkspacePath: ws));
+        Assert.True(setCustomTitle.IsSuccess, setCustomTitle.Error?.Description);
+
+        var secondApply = await applyPreset.HandleAsync(new ApplyPresetCommand(
+            PresetId: "session-rapid-revision",
+            WorkspacePath: ws));
+        Assert.True(secondApply.IsSuccess, secondApply.Error?.Description);
+        Assert.Equal("My Cardiology Notes", secondApply.Value.Draft.Title);
+    }
+
+    [Fact]
     public async Task DraftSpecUpdate_SynchronizesModes_And_ImageOnlyLinkPassesReadinessAndFinalize()
     {
         using var sp = _fx.CreateProvider();
@@ -541,38 +652,40 @@ public sealed class DraftAndPresetTests : IDisposable
 
         // B7: update-spec --subtype warning and "" update OrderedItems[].Subtype directly
         var updWarning = await mutateDraft.HandleAsync(new MutateDraftCommand(
-            "update-spec", WorkspacePath: ws, ComponentId: "a1", SpecId: defaultCallout.Id, Subtype: "warning", HasSubtype: true));
+            new DraftMutation.UpdateSpec("a1", defaultCallout.Id, Subtype: "warning", HasSubtype: true),
+            WorkspacePath: ws));
         Assert.True(updWarning.IsSuccess, updWarning.Error?.Description);
         var calloutItem1 = Assert.Single(updWarning.Value.Draft.Components![0].OrderedItems!, i => i.Id == defaultCallout.Id);
         Assert.Equal("warning", calloutItem1.Subtype);
 
         var updClear = await mutateDraft.HandleAsync(new MutateDraftCommand(
-            "update-spec", WorkspacePath: ws, ComponentId: "a1", SpecId: defaultCallout.Id, Subtype: "", HasSubtype: true));
+            new DraftMutation.UpdateSpec("a1", defaultCallout.Id, Subtype: "", HasSubtype: true),
+            WorkspacePath: ws));
         Assert.True(updClear.IsSuccess, updClear.Error?.Description);
         var calloutItem2 = Assert.Single(updClear.Value.Draft.Components![0].OrderedItems!, i => i.Id == defaultCallout.Id);
         Assert.Null(calloutItem2.Subtype);
 
         // B8: Image-only link spec passes readiness check and draft finalize
         foreach (var existingItem in updClear.Value.Draft.Components![0].OrderedItems!)
-            await mutateDraft.HandleAsync(new MutateDraftCommand("rm-spec", WorkspacePath: ws, ComponentId: "a1", SpecId: existingItem.Id));
-        await mutateDraft.HandleAsync(new MutateDraftCommand("rm-comp", WorkspacePath: ws, ComponentId: "q1"));
+            await mutateDraft.HandleAsync(new MutateDraftCommand(new DraftMutation.RemoveSpec("a1", existingItem.Id), WorkspacePath: ws));
+        await mutateDraft.HandleAsync(new MutateDraftCommand(new DraftMutation.RemoveComponent("q1"), WorkspacePath: ws));
 
         var addedText = await mutateDraft.HandleAsync(new MutateDraftCommand(
-            "add-spec",
-            WorkspacePath: ws,
-            ComponentId: "a1",
-            Topic: "text",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { text = "See [Card Fig](mby://card/card_fig)." })));
+            new DraftMutation.AddSpec(
+                "a1",
+                "text",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "See [Card Fig](mby://card/card_fig)." })),
+            WorkspacePath: ws));
         Assert.True(addedText.IsSuccess, addedText.Error?.Description);
 
         var addedLink = await mutateDraft.HandleAsync(new MutateDraftCommand(
-            "add-spec",
-            WorkspacePath: ws,
-            ComponentId: "a1",
-            Topic: "link",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { id = "card_fig", title = "Card Fig", imagePath = "card_fig.png" })));
+            new DraftMutation.AddSpec(
+                "a1",
+                "link",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { id = "card_fig", title = "Card Fig", imagePath = "card_fig.png" })),
+            WorkspacePath: ws));
         Assert.True(addedLink.IsSuccess, addedLink.Error?.Description);
 
         var readiness = WorkspaceDraft.Rehydrate(addedLink.Value.Draft, ws).EvaluateReadiness();
@@ -756,12 +869,10 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.True(File.Exists(Path.Combine(ws, "docs", "INDEX.md")));
         Assert.True(File.Exists(Path.Combine(ws, "docs", "python-sdk.md")));
 
-        // Add custom component then re-activate idempotently â€” existing components must survive
+        // Add custom component then re-activate idempotently — existing components must survive
         var addComp = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-comp",
-            WorkspacePath: ws,
-            ComponentKind: BlueprintComponentKind.Quiz,
-            Title: "Diuretics Drill"));
+            new DraftMutation.AddComponent(BlueprintComponentKind.Quiz, "Diuretics Drill"),
+            WorkspacePath: ws));
         Assert.True(addComp.IsSuccess, addComp.Error?.Description);
         var countBefore = addComp.Value.Draft.Components!.Count;
 
@@ -1000,19 +1111,17 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         // Mutate the reopened draft (reorder components and add a new text block) and re-finalize to a new .mbypkg
         var addExtra = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: editWs,
-            ComponentId: comps[0].Id,
-            Topic: "text",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { text = "Added after reopening package for edit." })));
+            new DraftMutation.AddSpec(
+                comps[0].Id,
+                "text",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "Added after reopening package for edit." })),
+            WorkspacePath: editWs));
         Assert.True(addExtra.IsSuccess, addExtra.Error?.Description);
 
         var moveQuizFirst = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "move-comp",
-            WorkspacePath: editWs,
-            ComponentId: comps[1].Id,
-            TargetIndex: 0));
+            new DraftMutation.MoveComponent(comps[1].Id, 0),
+            WorkspacePath: editWs));
         Assert.True(moveQuizFirst.IsSuccess, moveQuizFirst.Error?.Description);
 
         var reExportPkg = Path.Combine(_fx.SubDir("reexported_pkgs"), "cardio_v2.mbypkg");
@@ -1118,93 +1227,88 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         // Start from a clean, deterministic two-component draft via ReplaceDraft or MutateDraft
         var patch = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "patch-meta",
-            WorkspacePath: ws,
-            Title: "Cardiovascular Physiology",
-            HasTitle: true,
-            Description: "Core hemodynamics module",
-            HasDescription: true));
+            new DraftMutation.PatchMeta(
+                Title: "Cardiovascular Physiology",
+                HasTitle: true,
+                Description: "Core hemodynamics module",
+                HasDescription: true),
+            WorkspacePath: ws));
         Assert.True(patch.IsSuccess, patch.Error?.Description);
 
         // Remove default preset components to build deterministic components
         foreach (var existing in patch.Value.Draft.Components!.ToList())
         {
             var rm = await mutate.HandleAsync(new MutateDraftCommand(
-                Op: "rm-comp",
-                WorkspacePath: ws,
-                ComponentId: existing.Id));
+                new DraftMutation.RemoveComponent(existing.Id),
+                WorkspacePath: ws));
             Assert.True(rm.IsSuccess, rm.Error?.Description);
         }
 
         var addArt = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-comp",
-            WorkspacePath: ws,
-            ComponentKind: BlueprintComponentKind.Article,
-            Title: "Hemodynamics"));
+            new DraftMutation.AddComponent(BlueprintComponentKind.Article, "Hemodynamics"),
+            WorkspacePath: ws));
         Assert.True(addArt.IsSuccess, addArt.Error?.Description);
         var artId = addArt.Value.TargetComponentId!;
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: ws,
-            ComponentId: artId,
-            Topic: "text",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { text = "Cardiac output equals heart rate multiplied by stroke volume." })))).IsSuccess);
+            new DraftMutation.AddSpec(
+                artId,
+                "text",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "Cardiac output equals heart rate multiplied by stroke volume." })),
+            WorkspacePath: ws))).IsSuccess);
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: ws,
-            ComponentId: artId,
-            Topic: "callout",
-            Subtype: "clinical",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { tone = "clinical", text = "Preload increases stroke volume via the Frank-Starling mechanism." })))).IsSuccess);
+            new DraftMutation.AddSpec(
+                artId,
+                "callout",
+                Subtype: "clinical",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { tone = "clinical", text = "Preload increases stroke volume via the Frank-Starling mechanism." })),
+            WorkspacePath: ws))).IsSuccess);
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: ws,
-            ComponentId: artId,
-            Topic: "image",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { imagePath = "assets/heart.png", caption = "Pressure-volume loop", alt = "PV loop diagram" })))).IsSuccess);
+            new DraftMutation.AddSpec(
+                artId,
+                "image",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { imagePath = "assets/heart.png", caption = "Pressure-volume loop", alt = "PV loop diagram" })),
+            WorkspacePath: ws))).IsSuccess);
 
         var addQuiz = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-comp",
-            WorkspacePath: ws,
-            ComponentKind: BlueprintComponentKind.Quiz,
-            Title: "Rapid Check"));
+            new DraftMutation.AddComponent(BlueprintComponentKind.Quiz, "Rapid Check"),
+            WorkspacePath: ws));
         Assert.True(addQuiz.IsSuccess, addQuiz.Error?.Description);
         var quizId = addQuiz.Value.TargetComponentId!;
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: ws,
-            ComponentId: quizId,
-            Topic: "mcq",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new
-            {
-                text = "Which variable directly determines preload?",
-                options = new[]
+            new DraftMutation.AddSpec(
+                quizId,
+                "mcq",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new
                 {
-                    new { text = "End-diastolic volume", isCorrect = true },
-                    new { text = "Systemic vascular resistance", isCorrect = false }
-                },
-                explanation = "Preload reflects ventricular wall stretch at the end of diastole."
-            })))).IsSuccess);
+                    text = "Which variable directly determines preload?",
+                    options = new[]
+                    {
+                        new { text = "End-diastolic volume", isCorrect = true },
+                        new { text = "Systemic vascular resistance", isCorrect = false }
+                    },
+                    explanation = "Preload reflects ventricular wall stretch at the end of diastole."
+                })),
+            WorkspacePath: ws))).IsSuccess);
 
         Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: ws,
-            ComponentId: quizId,
-            Topic: "flashcard",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new
-            {
-                front = new { text = "Formula for Mean Arterial Pressure (MAP)?" },
-                back = new { text = "MAP = DBP + 1/3 (SBP - DBP)" }
-            })))).IsSuccess);
+            new DraftMutation.AddSpec(
+                quizId,
+                "flashcard",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new
+                {
+                    front = new { text = "Formula for Mean Arterial Pressure (MAP)?" },
+                    back = new { text = "MAP = DBP + 1/3 (SBP - DBP)" }
+                })),
+            WorkspacePath: ws))).IsSuccess);
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
@@ -1264,17 +1368,19 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var ws = _fx.SubDir("readiness_syntax_ws");
         var act = await activate.HandleAsync(new ActivateWorkspaceCommand(ws, Title: "Quiz"));
         Assert.True(act.IsSuccess, act.Error?.Description);
-        var addComp = await mutate.HandleAsync(new MutateDraftCommand(Op: "add-comp", WorkspacePath: ws, ComponentKind: BlueprintComponentKind.Quiz, Title: "Quiz"));
+        var addComp = await mutate.HandleAsync(new MutateDraftCommand(
+            new DraftMutation.AddComponent(BlueprintComponentKind.Quiz, "Quiz"),
+            WorkspacePath: ws));
         Assert.True(addComp.IsSuccess, addComp.Error?.Description);
         var qCompId = addComp.Value.TargetComponentId!;
 
         var addBad = await mutate.HandleAsync(new MutateDraftCommand(
-            Op: "add-spec",
-            WorkspacePath: ws,
-            ComponentId: qCompId,
-            Topic: "mcq",
-            ContentMode: BlueprintContentMode.Data,
-            Data: JsonSerializer.SerializeToElement(new { text = "Stem?", options = new[] { new { text = "Only one", isCorrect = true } } })));
+            new DraftMutation.AddSpec(
+                qCompId,
+                "mcq",
+                ContentMode: BlueprintContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "Stem?", options = new[] { new { text = "Only one", isCorrect = true } } })),
+            WorkspacePath: ws));
         Assert.True(addBad.IsSuccess, addBad.Error?.Description);
 
         var readyRes = await readiness.HandleAsync(new CheckDraftReadinessQuery(ws));
@@ -1449,7 +1555,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         var issues = await validator.ValidateDraftAsync(draft, ws);
         Assert.DoesNotContain(issues, i => i.ErrorCode == "Lint.RelabelMissingImage");
-        Assert.Contains(issues, i => i.ErrorCode is "Lint.SpotErrorSpans" or "Markdown.InvalidSpotError");
+        Assert.Contains(issues, i => i.ErrorCode is "Lint.InsufficientSpotErrorSpans" or "Json.InvalidSpec");
         Assert.Contains(issues, i => i.ErrorCode == "Draft.ImageNotFound");
 
         var draftAllowPlaceholders = WorkspaceDraft.Rehydrate(draft.ToSnapshot() with
@@ -1620,7 +1726,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             WorkspacePath: ws,
             Steps: [new DraftBatchStep("add-comp", Kind: "quizz", Title: "Typo")]));
         Assert.False(badKind.IsSuccess);
-        Assert.Equal("Cli.InvalidArgs", badKind.Error!.Code);
+        Assert.Equal("Draft.InvalidInput", badKind.Error!.Code);
 
         // 2. replace preserves Attachments, CopiedFolders, and OrderedItems metadata
         var replacement = new WorkspaceDraftSnapshot(

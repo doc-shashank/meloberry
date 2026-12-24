@@ -299,17 +299,17 @@ public sealed class DraftCliCommand : CliCommand
             }
 
             var cmd = new MutateDraftCommand(
-                Op: "patch-meta",
+                Mutation: new DraftMutation.PatchMeta(
+                    Title: context.GetOptionValue("title"),
+                    HasTitle: context.NamedOptions.ContainsKey("title"),
+                    Description: context.GetOptionValue("desc"),
+                    HasDescription: context.NamedOptions.ContainsKey("desc"),
+                    WorkflowMode: workflowMode,
+                    UseMelomgForPdfs: useMelomg,
+                    AllowPlaceholdersOnFinalize: allowPlaceholders,
+                    SourceText: context.GetOptionValue("source-text"),
+                    HasSourceText: context.NamedOptions.ContainsKey("source-text")),
                 WorkspacePath: workspace,
-                Title: context.GetOptionValue("title"),
-                HasTitle: context.NamedOptions.ContainsKey("title"),
-                Description: context.GetOptionValue("desc"),
-                HasDescription: context.NamedOptions.ContainsKey("desc"),
-                WorkflowMode: workflowMode,
-                UseMelomgForPdfs: useMelomg,
-                AllowPlaceholdersOnFinalize: allowPlaceholders,
-                SourceText: context.GetOptionValue("source-text"),
-                HasSourceText: context.NamedOptions.ContainsKey("source-text"),
                 EmitSignal: emitSignal,
                 SignalDirectory: signalDir,
                 Source: source,
@@ -344,7 +344,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("add-comp", workspace, Title: title, ComponentKind: kind, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.AddComponent(kind, title), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -361,7 +361,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("rename-comp", workspace, Title: title, ComponentId: compId, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.RenameComponent(compId, title), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -373,7 +373,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("rm-comp", workspace, ComponentId: context.PositionalArgs[2], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.RemoveComponent(context.PositionalArgs[2]), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -385,7 +385,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("move-comp", workspace, ComponentId: context.PositionalArgs[2], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.MoveComponent(context.PositionalArgs[2], targetIdx), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -431,20 +431,17 @@ public sealed class DraftCliCommand : CliCommand
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
-                                Op: "add-spec",
+                                Mutation: new DraftMutation.AddSpec(
+                                    ComponentId: compId,
+                                    Topic: topic,
+                                    Quantity: qty,
+                                    Subtype: context.GetOptionValue("subtype"),
+                                    Modes: modes,
+                                    Notes: context.GetOptionValue("notes"),
+                                    ContentMode: contentMode,
+                                    Data: dataEl,
+                                    BodyFile: bodyFile),
                                 WorkspacePath: workspace,
-                                ComponentId: compId,
-                                Topic: topic,
-                                Quantity: qty,
-                                Subtype: context.GetOptionValue("subtype"),
-                                HasSubtype: context.NamedOptions.ContainsKey("subtype"),
-                                Notes: context.GetOptionValue("notes"),
-                                HasNotes: context.NamedOptions.ContainsKey("notes"),
-                                Modes: modes,
-                                HasModes: hasModes,
-                                ContentMode: contentMode,
-                                Data: dataEl,
-                                BodyFile: bodyFile,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source,
@@ -464,16 +461,16 @@ public sealed class DraftCliCommand : CliCommand
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
-                                Op: "update-spec",
+                                Mutation: new DraftMutation.UpdateSpec(
+                                    ComponentId: context.PositionalArgs[2],
+                                    SpecId: context.PositionalArgs[3],
+                                    Subtype: context.GetOptionValue("subtype"),
+                                    HasSubtype: context.NamedOptions.ContainsKey("subtype"),
+                                    Notes: context.GetOptionValue("notes"),
+                                    HasNotes: context.NamedOptions.ContainsKey("notes"),
+                                    Modes: modes,
+                                    HasModes: hasModes),
                                 WorkspacePath: workspace,
-                                ComponentId: context.PositionalArgs[2],
-                                SpecId: context.PositionalArgs[3],
-                                Subtype: context.GetOptionValue("subtype"),
-                                HasSubtype: context.NamedOptions.ContainsKey("subtype"),
-                                Notes: context.GetOptionValue("notes"),
-                                HasNotes: context.NamedOptions.ContainsKey("notes"),
-                                Modes: modes,
-                                HasModes: hasModes,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source,
@@ -489,7 +486,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("rm-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.RemoveSpec(context.PositionalArgs[2], context.PositionalArgs[3]), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -501,7 +498,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("move-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], TargetIndex: targetIdx, EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.MoveSpec(context.PositionalArgs[2], context.PositionalArgs[3], targetIdx), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -513,7 +510,7 @@ public sealed class DraftCliCommand : CliCommand
                     return await FinishMutateAsync(
                         context,
                         mutateHandler.HandleAsync(
-                            new MutateDraftCommand("clone-spec", workspace, ComponentId: context.PositionalArgs[2], SpecId: context.PositionalArgs[3], EmitSignal: emitSignal, SignalDirectory: signalDir, Source: source, SuppressSignal: suppressSignal),
+                            new MutateDraftCommand(new DraftMutation.CloneSpec(context.PositionalArgs[2], context.PositionalArgs[3]), workspace, emitSignal, signalDir, source, suppressSignal),
                             context.CancellationToken));
                 }
 
@@ -534,12 +531,12 @@ public sealed class DraftCliCommand : CliCommand
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
-                                Op: "move-spec-to",
+                                Mutation: new DraftMutation.MoveSpecTo(
+                                    SourceComponentId: context.PositionalArgs[2],
+                                    SpecId: context.PositionalArgs[3],
+                                    TargetComponentId: context.PositionalArgs[4],
+                                    TargetIndex: targetIdx),
                                 WorkspacePath: workspace,
-                                ComponentId: context.PositionalArgs[2],
-                                SpecId: context.PositionalArgs[3],
-                                TargetComponentId: context.PositionalArgs[4],
-                                TargetIndex: targetIdx,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source,
@@ -562,13 +559,13 @@ public sealed class DraftCliCommand : CliCommand
                         context,
                         mutateHandler.HandleAsync(
                             new MutateDraftCommand(
-                                Op: "set-content",
+                                Mutation: new DraftMutation.SetSpecContent(
+                                    ComponentId: context.PositionalArgs[2],
+                                    SpecId: context.PositionalArgs[3],
+                                    ContentMode: contentMode.Value,
+                                    Data: dataEl,
+                                    BodyFile: bodyFile),
                                 WorkspacePath: workspace,
-                                ComponentId: context.PositionalArgs[2],
-                                SpecId: context.PositionalArgs[3],
-                                ContentMode: contentMode.Value,
-                                Data: dataEl,
-                                BodyFile: bodyFile,
                                 EmitSignal: emitSignal,
                                 SignalDirectory: signalDir,
                                 Source: source,

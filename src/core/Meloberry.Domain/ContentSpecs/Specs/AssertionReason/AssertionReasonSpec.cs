@@ -52,6 +52,12 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
         public string DisplayName => "Assertion-Reason";
         public QuestionType? QuestionType => Ir.QuestionType.AssertionReason;
 
+        public string? InferQuestionSubtype(Question question) =>
+            PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) &&
+            !string.IsNullOrWhiteSpace(ar?.Scheme)
+                ? ar.Scheme
+                : null;
+
         public bool IsValidPackagePayload(
             string? payloadJson,
             Func<string?, bool> isSafeRelativeAssetPath,
