@@ -465,7 +465,7 @@ public sealed class PdfCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{requestedFormat}'. Use 'markdown' or 'json'.", context.GlobalOptions.Json);
 
             var melomgFormat = headingsOnly ? "json" : requestedFormat;
-            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, melomgFormat, includeCaptions, context.CancellationToken);
+            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, melomgFormat, includeCaptions, ct: context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 

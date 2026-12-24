@@ -289,6 +289,20 @@ public sealed class ProcessMelomgAdapter(
 
         if (request.IncludeCaption) args.Add("--include-caption");
         if (request.DetectLabelsMetadataOnly) args.Add("--detect-labels");
+        if (request.EmitCoords) args.Add("--coords");
+        if (request.TightLabelMasks) args.Add("--tight-label-masks");
+        if (request.MaskPaddingPx.HasValue)
+        {
+            args.Add("--mask-padding");
+            args.Add(request.MaskPaddingPx.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        if (!string.IsNullOrWhiteSpace(request.TableFormat))
+        {
+            args.Add("--table-format");
+            args.Add(request.TableFormat.Trim());
+        }
+        if (request.SplitPanels) args.Add("--split-panels");
+        if (request.PreserveVectors) args.Add("--preserve-vectors");
         if (request.ObfuscateAllLabels) args.Add("--mask-all");
         if (!string.IsNullOrWhiteSpace(request.ObfuscateLabelPatterns))
         {
@@ -349,6 +363,18 @@ public sealed class ProcessMelomgAdapter(
                             nw = Clamp01(Math.Min(1.0 - nx, nw));
                             nh = Clamp01(Math.Min(1.0 - ny, nh));
                         }
+                        IReadOnlyList<double[]>? normPoly = null;
+                        if (TryGetProp(m, "normalizedPolygon", out var polyEl) && polyEl.ValueKind == JsonValueKind.Array)
+                        {
+                            var pts = new List<double[]>();
+                            foreach (var pt in polyEl.EnumerateArray())
+                            {
+                                if (pt.ValueKind == JsonValueKind.Object)
+                                    pts.Add([GetDouble(pt, "x"), GetDouble(pt, "y")]);
+                            }
+                            if (pts.Count >= 3)
+                                normPoly = pts;
+                        }
                         masks.Add(new NormalizedMaskBoxDto(
                             Index: GetInt(m, "index"),
                             X: nx,
@@ -356,7 +382,8 @@ public sealed class ProcessMelomgAdapter(
                             Width: nw,
                             Height: nh,
                             LabelText: GetString(m, "text"),
-                            Style: GetString(m, "style") ?? "solid"));
+                            Style: GetString(m, "style") ?? "solid",
+                            Polygon: normPoly));
                     }
                 }
 
@@ -369,7 +396,13 @@ public sealed class ProcessMelomgAdapter(
                     Caption: GetString(art, "caption"),
                     Label: GetString(art, "label"),
                     FigureNumber: GetString(art, "figureNumber"),
-                    Masks: masks));
+                    Masks: masks,
+                    Category: GetString(art, "category"),
+                    OutputMarkdownPath: GetString(art, "outputMarkdownPath"),
+                    CoordsJsonPath: GetString(art, "coordsJsonPath"),
+                    VectorSvgPath: GetString(art, "vectorSvgPath"),
+                    ParentFigureId: GetString(art, "parentFigureId"),
+                    PanelLabel: GetString(art, "panelLabel")));
             }
         }
 
@@ -507,7 +540,13 @@ public sealed class ProcessMelomgAdapter(
             TextFormat: GetString(data, "textFormat") ?? "markdown",
             ExcludeHeadersFooters: GetBool(data, "excludeHeadersFooters"),
             DeHyphenate: GetBool(data, "deHyphenate"),
-            NormalizeLigatures: GetBool(data, "normalizeLigatures"));
+            NormalizeLigatures: GetBool(data, "normalizeLigatures"),
+            TightLabelMasks: GetBool(data, "tightLabelMasks"),
+            MaskPaddingPx: TryGetProp(data, "maskPaddingPx", out var mpEl) && mpEl.ValueKind == JsonValueKind.Number && mpEl.TryGetInt32(out int mp) ? mp : 1,
+            EmitCoords: GetBool(data, "emitCoords"),
+            TableFormat: GetString(data, "tableFormat") ?? "image",
+            SplitPanels: GetBool(data, "splitPanels"),
+            PreserveVectors: GetBool(data, "preserveVectors"));
     }
 
     public async Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default)
@@ -549,6 +588,9 @@ public sealed class ProcessMelomgAdapter(
         string? pages = null,
         string format = "markdown",
         bool includeCaptions = false,
+        string? headingQuery = null,
+        int? headingLevel = null,
+        bool includeTables = true,
         CancellationToken ct = default)
     {
         var exe = ResolveExecutablePath();
@@ -560,6 +602,17 @@ public sealed class ProcessMelomgAdapter(
             args.Add("--pages");
             args.Add(pages.Trim());
         }
+        if (!string.IsNullOrWhiteSpace(headingQuery))
+        {
+            args.Add("--heading");
+            args.Add(headingQuery.Trim());
+        }
+        if (headingLevel.HasValue)
+        {
+            args.Add("--level");
+            args.Add(headingLevel.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        if (!includeTables) args.Add("--no-tables");
         if (includeCaptions) args.Add("--include-captions");
 
         var exec = await RunJsonCommandAsync(exe, args, onStderrLine: null, ct);
@@ -572,12 +625,12 @@ public sealed class ProcessMelomgAdapter(
             blocks = [];
             foreach (var b in blocksEl.EnumerateArray())
             {
-                int? headingLevel = TryGetProp(b, "headingLevel", out var hlEl) && hlEl.ValueKind == JsonValueKind.Number && hlEl.TryGetInt32(out int hl) ? hl : null;
+                int? blockHeadingLevel = TryGetProp(b, "headingLevel", out var hlEl) && hlEl.ValueKind == JsonValueKind.Number && hlEl.TryGetInt32(out int hl) ? hl : null;
                 blocks.Add(new PdfTextBlockDto(
                     Index: GetInt(b, "index"),
                     PageNumber: GetInt(b, "pageNumber"),
                     Kind: GetString(b, "kind") ?? "paragraph",
-                    HeadingLevel: headingLevel,
+                    HeadingLevel: blockHeadingLevel,
                     Text: GetString(b, "text") ?? string.Empty,
                     FontSize: GetDouble(b, "fontSize"),
                     IsBold: GetBool(b, "isBold"),
@@ -596,6 +649,149 @@ public sealed class ProcessMelomgAdapter(
             FromCache: GetBool(data, "fromCache"),
             Markdown: GetString(data, "markdown"),
             Blocks: blocks);
+    }
+
+    public async Task<Result<PdfBundleResultDto>> BundleDocumentAsync(
+        PdfBundleRequest request,
+        Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var exe = ResolveExecutablePath();
+        if (exe is null) return MissingExecutableError();
+
+        var args = new List<string> { "bundle", request.Target };
+        if (!string.IsNullOrWhiteSpace(request.OutputDirectory))
+        {
+            args.Add("-o");
+            args.Add(request.OutputDirectory);
+        }
+        if (!string.IsNullOrWhiteSpace(request.SplitMode))
+        {
+            args.Add("--split");
+            args.Add(request.SplitMode.Trim());
+        }
+        args.Add("--split-level");
+        args.Add(request.SplitLevel.ToString(CultureInfo.InvariantCulture));
+        args.Add("--folder-threshold");
+        args.Add(request.FolderThreshold.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrWhiteSpace(request.HeadingQuery))
+        {
+            args.Add("--heading");
+            args.Add(request.HeadingQuery.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(request.Pages))
+        {
+            args.Add("--pages");
+            args.Add(request.Pages.Trim());
+        }
+        if (!request.IncludeImages) args.Add("--no-images");
+        if (!string.IsNullOrWhiteSpace(request.AssetLayout))
+        {
+            args.Add("--asset-layout");
+            args.Add(request.AssetLayout.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(request.TableFormat))
+        {
+            args.Add("--table-format");
+            args.Add(request.TableFormat.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(request.Format))
+        {
+            args.Add("--format");
+            args.Add(request.Format.Trim());
+        }
+        if (request.Dpi.HasValue)
+        {
+            args.Add("--dpi");
+            args.Add(request.Dpi.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        if (!string.IsNullOrWhiteSpace(request.Quality))
+        {
+            args.Add("--quality");
+            args.Add(request.Quality.Trim());
+        }
+        if (request.EmitCoords) args.Add("--coords");
+        if (request.TightLabelMasks) args.Add("--tight-label-masks");
+        if (request.MaskPaddingPx.HasValue)
+        {
+            args.Add("--mask-padding");
+            args.Add(request.MaskPaddingPx.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        if (request.SplitPanels) args.Add("--split-panels");
+        if (request.PreserveVectors) args.Add("--preserve-vectors");
+        if (request.RetainDatabase) args.Add("--retain-db");
+        if (request.Offline) args.Add("--offline");
+        if (onProgress is not null) args.Add("--progress");
+
+        var exec = await RunJsonCommandAsync(exe, args, onStderrLine: line => TryForwardProgressLine(line, onProgress), ct);
+        if (!exec.IsSuccess) return exec.Error!;
+
+        var data = exec.Value;
+        var sections = new List<PdfBundleSectionDto>();
+        if (TryGetProp(data, "sections", out var secsEl) && secsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var sec in secsEl.EnumerateArray())
+            {
+                var parents = new List<string>();
+                if (TryGetProp(sec, "parentHeadings", out var pEl) && pEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var p in pEl.EnumerateArray())
+                        if (p.ValueKind == JsonValueKind.String && p.GetString() is { } ps)
+                            parents.Add(ps);
+                }
+
+                var assets = new List<PdfBundleAssetDto>();
+                if (TryGetProp(sec, "assets", out var aEl) && aEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var a in aEl.EnumerateArray())
+                    {
+                        assets.Add(new PdfBundleAssetDto(
+                            FigureId: GetString(a, "figureId") ?? string.Empty,
+                            Category: GetString(a, "category") ?? "figure",
+                            FigureNumber: GetString(a, "figureNumber"),
+                            PageNumber: GetInt(a, "pageNumber"),
+                            Caption: GetString(a, "caption"),
+                            ImagePath: GetString(a, "imagePath"),
+                            MarkdownPath: GetString(a, "markdownPath"),
+                            CoordsPath: GetString(a, "coordsPath"),
+                            VectorSvgPath: GetString(a, "vectorSvgPath"),
+                            ParentFigureId: GetString(a, "parentFigureId"),
+                            PanelLabel: GetString(a, "panelLabel")));
+                    }
+                }
+
+                sections.Add(new PdfBundleSectionDto(
+                    Index: GetInt(sec, "index"),
+                    Level: GetInt(sec, "level"),
+                    Title: GetString(sec, "title") ?? string.Empty,
+                    Slug: GetString(sec, "slug") ?? string.Empty,
+                    IsFolder: GetBool(sec, "isFolder"),
+                    ParentHeadings: parents,
+                    StartPage: GetInt(sec, "startPage"),
+                    EndPage: GetInt(sec, "endPage"),
+                    ContentPath: GetString(sec, "contentPath") ?? string.Empty,
+                    FolderPath: GetString(sec, "folderPath"),
+                    BlockCount: GetInt(sec, "blockCount"),
+                    Assets: assets));
+            }
+        }
+
+        return new PdfBundleResultDto(
+            DocumentId: GetString(data, "documentId") ?? string.Empty,
+            SourcePdfPath: GetString(data, "sourcePdfPath") ?? request.Target,
+            OutputDirectory: GetString(data, "outputDirectory") ?? request.OutputDirectory ?? string.Empty,
+            SplitMode: GetString(data, "splitMode") ?? request.SplitMode,
+            SplitLevel: GetInt(data, "splitLevel"),
+            FolderThreshold: GetInt(data, "folderThreshold"),
+            AssetLayout: GetString(data, "assetLayout") ?? request.AssetLayout,
+            TableFormat: GetString(data, "tableFormat") ?? request.TableFormat,
+            PageCount: GetInt(data, "pageCount"),
+            SectionCount: GetInt(data, "sectionCount"),
+            AssetCount: GetInt(data, "assetCount"),
+            ManifestPath: GetString(data, "manifestPath") ?? string.Empty,
+            BulkAssetsDirectory: GetString(data, "bulkAssetsDirectory"),
+            Sections: sections);
     }
 
     private const string MelomgRegistryDiscoverySubKey = @"Software\Quartz Technologies\Melomg";
