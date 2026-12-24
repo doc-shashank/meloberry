@@ -1,4 +1,4 @@
-namespace Meloberry.Application.Kernel;
+namespace Meloberry.Application.LiveSync;
 
 public sealed record BuildSignalRequest(
     string WorkspaceId,
@@ -33,4 +33,16 @@ public interface IBuildSignalWriter
 
     Task<string> WriteAssetsUpdatedSignalAsync(AssetsSignalRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(string.Empty);
+}
+
+public interface ISignalPolicy
+{
+    bool IsAutoSignalEnabled { get; }
+    string? DefaultSignalDirectory { get; }
+}
+
+public sealed class DefaultSignalPolicy(bool isAutoSignalEnabled = false, string? defaultSignalDirectory = null) : ISignalPolicy
+{
+    public bool IsAutoSignalEnabled { get; } = isAutoSignalEnabled;
+    public string? DefaultSignalDirectory { get; } = defaultSignalDirectory;
 }

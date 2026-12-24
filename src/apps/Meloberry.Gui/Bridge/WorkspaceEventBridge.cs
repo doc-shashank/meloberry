@@ -1,6 +1,6 @@
 using System.Threading.Channels;
 using Meloberry.Application.Drafting;
-using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Drafting.Drafts;
 using Microsoft.Extensions.DependencyInjection;
 

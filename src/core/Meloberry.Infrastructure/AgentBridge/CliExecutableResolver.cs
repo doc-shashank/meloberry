@@ -3,7 +3,7 @@ using Meloberry.Infrastructure.Kernel;
 
 namespace Meloberry.Infrastructure.AgentBridge;
 
-public sealed class WorkspaceAgentBridgeWriter(MeloberryStorageOptions storageOptions) : IWorkspaceAgentBridgeWriter
+public sealed class CliExecutableResolver(MeloberryStorageOptions storageOptions) : ICliExecutableResolver
 {
     private const string WindowsDirectName = "mby.exe";
     private static readonly string[] WindowsPathNames = ["mby.exe", "mby.cmd", "mby"];

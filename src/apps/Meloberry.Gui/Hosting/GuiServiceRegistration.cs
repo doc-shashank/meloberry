@@ -1,6 +1,6 @@
 using Meloberry.Application;
-using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.Infrastructure;

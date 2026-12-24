@@ -1,6 +1,6 @@
 # Meloberry Architecture (`v0.4.0+`)
 
-Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Architecture layers** (`.csproj` compile-time boundaries) with **10 Vertical Domains + `Application/Orchestration/`** (IL-level isolation). All rules are enforced automatically with **0 temporary exceptions** by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`.
+Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Architecture layers** (`.csproj` compile-time boundaries) with **11 Vertical Domains + `Application/Orchestration/`** (IL-level isolation). All rules are enforced automatically with **0 temporary exceptions** by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`.
 
 ---
 
@@ -26,13 +26,14 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 | `Kernel` | `Kernel` | Shared primitives (`Result`, `PathConfinement`, `ChainTransactionManager`, `SqliteAppSettingsStore`, `ExecutableResolver`) |
 | `ContentSpecs` | `Kernel`, `ContentSpecs` | 19-spec IR, payloads, registries, schema, linting, spec/Markdown projection, parsers |
 | `Workspaces` | `Kernel`, `ContentSpecs`, `Workspaces`, `Media` | Workspace listing, declarative apply, entity addressing, SQLite workspace persistence |
-| `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media` | Workspace drafts, presets, scaffolding, readiness validation |
+| `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `LiveSync` | Workspace drafts, presets, scaffolding, readiness validation |
 | `Layouts` | `Kernel`, `ContentSpecs`, `Layouts` | 20 layout profiles (Tier-1 + Tier-2), bounds catalog, `LayoutEditorPageBuilder`, SQLite layout store |
-| `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
+| `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp`, `LiveSync` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
 | `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v0 (`packageVersion: "0.0"`) reader, writer, export/import handlers |
-| `Media` | `Kernel`, `Media` | Image verification (`FileContentInspector`), PDF discovery, subprocess `ProcessMelomgAdapter` |
+| `Media` | `Kernel`, `Media`, `LiveSync` | Image verification (`FileContentInspector`), PDF discovery, subprocess `ProcessMelomgAdapter` |
 | `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier`, Spaced-Repetition scheduler (`DynamicMultiplierReviewScheduler`, `SlideOutcomeMapper`, `SqliteReviewScheduleStore`, `RecordAnalysisToScheduleHandler`, `GetDueReviewQueueHandler`) |
-| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `mby prime`, `Application/AgentBridge/` (`AGENTS.md`/docs/Python SDK renderers), signal writer/watcher, CLI resolver |
+| `LiveSync` | `Kernel`, `LiveSync` | Cross-process workspace signals (`IBuildSignalWriter`, `ISignalPolicy`, `IWorkspaceEventBus`, `IWorkspaceSignalWatcher`), `FileBuildSignalWriter`, and decomposed `FileSystemWorkspaceSignalWatcher` (`WorkspaceEventLogTailer`, `DraftFileChangeDetector`, `AssetDirectoryChangeTracker`) |
+| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `ExportWorkspaceDocsHandler`, `BuildAgentPromptHandler`, `ContentSpecs`-driven `AgentsMdRenderer` / `WorkspaceDocsRenderer`, embedded `mby_builder.py`, `ICliExecutableResolver`, `IAgentBridgeFileStore` |
 | `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`, `BuildReviewDeckWorkflow`, `WebAppAnalysisIngestor`) |
 
 ---
@@ -50,14 +51,15 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 1. **Domain**: Add `Domain/ContentSpecs/Specs/<Name>/` payload record + `IContentSpecDescriptor` and register in `DomainContentSpecRegistry.Default` (plus `ArticleBlockKind` or `QuestionType` enum).
 2. **Application**: Add `Application/ContentSpecs/Specs/<Name>/<Name>SpecModule.cs` (schema, lint, and IR projection) and register in `ContentSpecRegistry.Default`.
 3. **Infrastructure**: Add an `IArticleSpecIrParser` or `IQuizSpecIrParser` in `Infrastructure/ContentSpecs/Parsers/` (register in `SessionIrSpecParserRegistry.Default`), `IWebSpecRenderer` in `Infrastructure/WebApp/Specs/` (register in `WebSpecRendererRegistry.Default`), SVG icon(s) in `ContentSpecs/Assets/SpecIcons/`, and runtime CSS/JS module under `WebApp/RuntimeAssets/{blocks,questions}/` + `WebComponentCatalog`.
-4. **Layouts & Tests**: Add bounds profile in `LayoutBoundsCatalog` and cover round-trip + CDP in `KitchenSinkGoldenIntegrationTests`.
+4. **AgentBridge**: Add the matching builder method in `Application/AgentBridge/Resources/mby_builder.py` (on `Article` or `Quiz`, plus `CaseBuilder.add_<topic>()` for non-case quiz specs); `WorkspaceDocsRenderer` and `AgentsMdRenderer` derive topic docs automatically from `IContentSpecRegistry`.
+5. **Layouts & Tests**: Add bounds profile in `LayoutBoundsCatalog` and cover round-trip + CDP in `KitchenSinkGoldenIntegrationTests` (plus parity verification in `SessionManifestAndDocsTests`).
 
 ---
 
 ## 4. Per-Domain DI Composition
 
-* **Application (`AddApplication()`):** Composes `AddKernel()` → `AddContentSpecsDomain()` → `AddWorkspacesDomain()` → `AddDraftingDomain()` → `AddLayoutsDomain()` → `AddWebAppDomain()` → `AddPackagingDomain()` → `AddMediaDomain()` → `AddAnalyticsDomain()` → `AddAgentBridgeDomain()` → `AddOrchestration()`.
-* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureAgentBridgeDomain()`.
+* **Application (`AddApplication()`):** Composes `AddKernel()` → `AddContentSpecsDomain()` → `AddWorkspacesDomain()` → `AddDraftingDomain()` → `AddLayoutsDomain()` → `AddWebAppDomain()` → `AddPackagingDomain()` → `AddMediaDomain()` → `AddAnalyticsDomain()` → `AddLiveSyncDomain()` → `AddAgentBridgeDomain()` → `AddOrchestration()`.
+* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureLiveSyncDomain()` → `AddInfrastructureAgentBridgeDomain()`.
 * **Host Opt-Ins:** `AddProcessMelomgExtraction()` binds `IPdfFigureExtractionPort` and `IMelomgControlPanelManager` to standalone `melomg --json`; `AddMutableWorkingDirectory()` enables GUI workspace switching.
 
 ---

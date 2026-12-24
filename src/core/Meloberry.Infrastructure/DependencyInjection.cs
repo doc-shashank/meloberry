@@ -4,6 +4,7 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.WebApp;
@@ -14,6 +15,7 @@ using Meloberry.Infrastructure.ContentSpecs;
 using Meloberry.Infrastructure.Drafting;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Layouts;
+using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.Packaging;
 using Meloberry.Infrastructure.WebApp;
@@ -38,6 +40,7 @@ public static class DependencyInjection
             .AddInfrastructurePackagingDomain()
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
+            .AddInfrastructureLiveSyncDomain()
             .AddInfrastructureAgentBridgeDomain();
 
     public static IServiceCollection AddInfrastructureKernel(
@@ -120,12 +123,18 @@ public static class DependencyInjection
         return services;
     }
 
-    public static IServiceCollection AddInfrastructureAgentBridgeDomain(this IServiceCollection services)
+    public static IServiceCollection AddInfrastructureLiveSyncDomain(this IServiceCollection services)
     {
-        services.AddSingleton<IWorkspaceAgentBridgeWriter, WorkspaceAgentBridgeWriter>();
         services.AddSingleton<IWorkspaceSignalWatcher, FileSystemWorkspaceSignalWatcher>();
         services.AddScoped<FileBuildSignalWriter>();
         services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureAgentBridgeDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<ICliExecutableResolver, CliExecutableResolver>();
+        services.AddSingleton<IAgentBridgeFileStore, FileSystemAgentBridgeFileStore>();
         return services;
     }
 

@@ -1,4 +1,4 @@
-namespace Meloberry.Application.Kernel;
+namespace Meloberry.Application.LiveSync;
 
 public sealed record WebAppBuiltEvent(
     string WorkspaceId,

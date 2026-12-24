@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.WebApp;
 using Meloberry.Gui.Bridge;

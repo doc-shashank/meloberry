@@ -7,6 +7,7 @@ using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
@@ -19,6 +20,7 @@ using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure;
 using Meloberry.Infrastructure.AgentBridge;
 using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -900,19 +902,19 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         var pathMby = Path.Combine(pathDir, "mby.exe");
         File.WriteAllText(pathMby, "path");
-        Assert.Equal(pathMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
+        Assert.Equal(pathMby, CliExecutableResolver.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var siblingCliMby = Path.Combine(cliDir, "mby.exe");
         File.WriteAllText(siblingCliMby, "cli");
-        Assert.Equal(siblingCliMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, null, pathDir));
+        Assert.Equal(siblingCliMby, CliExecutableResolver.ResolveCliExecutablePath(null, guiDir, null, pathDir));
 
         var envMby = Path.Combine(_fx.SubDir("env_bin"), "mby.exe");
         File.WriteAllText(envMby, "env");
-        Assert.Equal(envMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(null, guiDir, envMby, pathDir));
+        Assert.Equal(envMby, CliExecutableResolver.ResolveCliExecutablePath(null, guiDir, envMby, pathDir));
 
         var explicitMby = Path.Combine(_fx.SubDir("explicit_bin"), "mby.exe");
         File.WriteAllText(explicitMby, "explicit");
-        Assert.Equal(explicitMby, WorkspaceAgentBridgeWriter.ResolveCliExecutablePath(explicitMby, guiDir, envMby, pathDir));
+        Assert.Equal(explicitMby, CliExecutableResolver.ResolveCliExecutablePath(explicitMby, guiDir, envMby, pathDir));
     }
 
     [Fact]
@@ -1404,9 +1406,9 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
+        var exportDocs = scope.ServiceProvider.GetRequiredService<ExportWorkspaceDocsHandler>();
 
-        var agentsMd = prime.RenderAgentsContractPreview(_fx.WorkDir, null);
+        var agentsMd = exportDocs.RenderAgentsContractPreview(_fx.WorkDir, null);
 
         Assert.True(agentsMd.Length < 16000, $"Expected compact AGENTS.md (<16KB), got {agentsMd.Length} chars");
         Assert.Contains("mby_builder.py", agentsMd);
@@ -1800,17 +1802,14 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
     }
 
     [Fact]
-    public async Task PrimeHandler_DefaultsToDocsExport_RejectsRemovedFormats_And_GeneratesTargetedPlaybook()
+    public async Task ExportWorkspaceDocsHandler_WritesBundleAtomically_And_GeneratesTargetedPlaybook()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
-
-        Assert.Equal("Prime.InvalidFormat", (await handler.HandleAsync(new GetPrimeGuideQuery(Format: "card"))).Error!.Code);
-        Assert.Equal("Prime.InvalidFormat", (await handler.HandleAsync(new GetPrimeGuideQuery(Format: "agents-md"))).Error!.Code);
+        var handler = scope.ServiceProvider.GetRequiredService<ExportWorkspaceDocsHandler>();
 
         var outFile = Path.Combine(_fx.WorkDir, "AGENTS.generated.md");
-        var docsResult = await handler.HandleAsync(new GetPrimeGuideQuery(
+        var docsResult = await handler.HandleAsync(new ExportWorkspaceDocsCommand(
             WorkspacePath: _fx.WorkDir,
             OutputFilePath: outFile));
 
@@ -1818,15 +1817,11 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Equal(outFile, docsResult.Value.WrittenPath);
         Assert.True(File.Exists(outFile));
         Assert.Contains("link", docsResult.Value.SpecTopics);
-        Assert.Contains("prime", docsResult.Value.Commands);
-        Assert.Contains("draft", docsResult.Value.Commands);
-        Assert.Contains("build", docsResult.Value.Commands);
-        Assert.Contains("review", docsResult.Value.Commands);
-        Assert.Equal(12, docsResult.Value.Commands.Count);
         Assert.DoesNotContain("patch", docsResult.Value.SpecTopics);
         Assert.DoesNotContain("batch", docsResult.Value.SpecTopics);
         Assert.True(docsResult.Value.ApproximateTokens > 0);
-        Assert.Equal(docsResult.Value.Guide.Length, docsResult.Value.CharacterCount);
+        Assert.Equal(docsResult.Value.Message.Length, docsResult.Value.CharacterCount);
+        Assert.True(docsResult.Value.ExportedFiles.Count >= 6);
 
         var text = await File.ReadAllTextAsync(outFile);
         Assert.Contains("mby", text);
@@ -1992,11 +1987,11 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task PrimePrompt_RendersWorkflowModes_MelomgHint_And_5McqFallback()
+    public async Task PrimePrompt_RendersWorkflowModes_MelomgHint_EducatorRole_And_5McqFallback()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
+        var promptHandler = scope.ServiceProvider.GetRequiredService<BuildAgentPromptHandler>();
 
         var ws = _fx.SubDir("prompt_ws");
         await File.WriteAllTextAsync(Path.Combine(ws, "AGENTS.md"), "# AGENTS");
@@ -2026,49 +2021,57 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         var rawJson = JsonSerializer.Serialize(blueprint, jsonOpts);
 
         // Removed classicPrompt mode is rejected
-        var removedMode = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Format: "prompt",
+        var removedMode = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
             InlineBlueprintJson: rawJson,
             Mode: "classicPrompt"));
         Assert.False(removedMode.IsSuccess);
         Assert.Equal("Cli.InvalidArgs", removedMode.Error!.Code);
+
         // Direct
-        var direct = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Format: "prompt",
+        var direct = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
             InlineBlueprintJson: rawJson,
             Mode: "direct"));
         Assert.True(direct.IsSuccess, direct.Error?.Description);
-        Assert.Contains("Direct Build Readiness", direct.Value.Guide);
-        Assert.Contains("draft finalize", direct.Value.Guide);
+        Assert.Contains("Direct Build Readiness", direct.Value.Markdown);
+        Assert.Contains("draft finalize", direct.Value.Markdown);
 
-        // LiveAgent (CLI-first mby draft + mby pdf)
-        var live = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Format: "prompt",
+        // LiveAgent (CLI-first mby draft + mby pdf, subject-neutral default educator role)
+        var live = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
             IncludeMelomgGuidance: true,
             MelomgRuntimeReady: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
-        Assert.Contains("Meloberry Live Agent Task", live.Value.Guide);
-        Assert.Contains("mby draft sync ./session.json --dry-run", live.Value.Guide);
-        Assert.Contains("mby check --readiness", live.Value.Guide);
-        Assert.Contains("mby pdf install", live.Value.Guide);
-        Assert.Contains("mby", live.Value.Guide);
-        Assert.DoesNotContain("meloberry_apply_plan", live.Value.Guide);
-        Assert.Contains("Exact Sequence", live.Value.Guide);
-        Assert.Contains("5 `mcq`", live.Value.Guide);
+        Assert.Contains("Meloberry Live Agent Task", live.Value.Markdown);
+        Assert.Contains("You are an expert educator and study-module author.", live.Value.Markdown);
+        Assert.DoesNotContain("medical/STEM", live.Value.Markdown);
+        Assert.Contains("mby draft sync ./session.json --dry-run", live.Value.Markdown);
+        Assert.Contains("mby check --readiness", live.Value.Markdown);
+        Assert.Contains("mby pdf install", live.Value.Markdown);
+        Assert.Contains("mby", live.Value.Markdown);
+        Assert.DoesNotContain("meloberry_apply_plan", live.Value.Markdown);
+        Assert.Contains("Exact Sequence", live.Value.Markdown);
+        Assert.Contains("5 `mcq`", live.Value.Markdown);
         Assert.False(string.IsNullOrWhiteSpace(live.Value.PlainText));
         Assert.DoesNotContain("**", live.Value.PlainText);
         Assert.NotNull(live.Value.Readiness);
-        Assert.False(live.Value.Readiness!.IsReady);
+        Assert.False(live.Value.Readiness.IsReady);
+
+        // Custom EducatorRole overrides default persona
+        var customRole = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
+            InlineBlueprintJson: rawJson,
+            Mode: "liveAgent",
+            EducatorRole: "Constitutional law professor"));
+        Assert.True(customRole.IsSuccess);
+        Assert.Contains("Role: Constitutional law professor.", customRole.Value.Markdown);
+
         // When MELOMG is unavailable, prompt omits mby pdf instructions
-        var liveNoMelomg = await prime.HandleAsync(new GetPrimeGuideQuery(
-            Format: "prompt",
+        var liveNoMelomg = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
             IncludeMelomgGuidance: false));
         Assert.True(liveNoMelomg.IsSuccess);
-        Assert.DoesNotContain("mby pdf", liveNoMelomg.Value.Guide);
+        Assert.DoesNotContain("mby pdf", liveNoMelomg.Value.Markdown);
     }
 
     [Fact]
@@ -2076,16 +2079,16 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var prime = scope.ServiceProvider.GetRequiredService<GetPrimeGuideHandler>();
+        var promptHandler = scope.ServiceProvider.GetRequiredService<BuildAgentPromptHandler>();
         var readiness = scope.ServiceProvider.GetRequiredService<CheckDraftReadinessHandler>();
 
         var missingPath = Path.Combine(_fx.WorkDir, "does_not_exist.json");
-        var pMissing = await prime.HandleAsync(new GetPrimeGuideQuery(Format: "prompt", BlueprintFilePath: missingPath));
+        var pMissing = await promptHandler.HandleAsync(new BuildAgentPromptQuery(BlueprintFilePath: missingPath));
         Assert.False(pMissing.IsSuccess);
         Assert.Equal("Json.FileNotFound", pMissing.Error!.Code);
         Assert.Equal(ErrorType.NotFound, pMissing.Error.Type);
 
-        var pBad = await prime.HandleAsync(new GetPrimeGuideQuery(Format: "prompt", InlineBlueprintJson: "{bad json"));
+        var pBad = await promptHandler.HandleAsync(new BuildAgentPromptQuery(InlineBlueprintJson: "{bad json"));
         Assert.False(pBad.IsSuccess);
         Assert.Equal("Json.ParseError", pBad.Error!.Code);
         Assert.Equal(ErrorType.Validation, pBad.Error.Type);

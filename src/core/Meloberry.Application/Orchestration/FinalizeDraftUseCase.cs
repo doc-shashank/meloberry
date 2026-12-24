@@ -2,6 +2,7 @@ using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.LiveSync;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;

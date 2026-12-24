@@ -80,18 +80,6 @@ public interface IStoragePathProvider
     string AppDataDirectory { get; }
 }
 
-public interface ISignalPolicy
-{
-    bool IsAutoSignalEnabled { get; }
-    string? DefaultSignalDirectory { get; }
-}
-
-public sealed class DefaultSignalPolicy(bool isAutoSignalEnabled = false, string? defaultSignalDirectory = null) : ISignalPolicy
-{
-    public bool IsAutoSignalEnabled { get; } = isAutoSignalEnabled;
-    public string? DefaultSignalDirectory { get; } = defaultSignalDirectory;
-}
-
 public interface IChainTransactionScope : IDisposable
 {
     void Commit();

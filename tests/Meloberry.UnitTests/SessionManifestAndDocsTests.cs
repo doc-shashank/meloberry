@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
 using Meloberry.Domain.ContentSpecs.Ir;
@@ -31,18 +32,49 @@ public sealed class SessionManifestAndDocsTests : IDisposable
     }
 
     [Fact]
-    public void WorkspaceDocsRenderer_EmitsAllFiveFilesIncludingPythonSdk()
+    public void WorkspaceDocsRenderer_EmitsAllFiveFilesIncludingPythonSdk_InParityWithContentSpecRegistry()
     {
-        var files = WorkspaceDocsRenderer.RenderAll();
+        var registry = ContentSpecRegistry.Default;
+        var files = WorkspaceDocsRenderer.RenderAll(registry);
         Assert.Equal(5, files.Count);
         Assert.True(files.ContainsKey("mby_builder.py"));
         Assert.True(files.ContainsKey("docs/INDEX.md"));
         Assert.True(files.ContainsKey("docs/python-sdk.md"));
         Assert.True(files.ContainsKey("docs/article-blocks.md"));
         Assert.True(files.ContainsKey("docs/quiz-questions.md"));
-        Assert.Contains("class Session:", files["mby_builder.py"]);
-        Assert.Contains("class Article(_ComponentBase):", files["mby_builder.py"]);
-        Assert.Contains("class Quiz(_ComponentBase):", files["mby_builder.py"]);
+
+        var sdk = files["mby_builder.py"];
+        var indexDoc = files["docs/INDEX.md"];
+        var blocksDoc = files["docs/article-blocks.md"];
+        var questionsDoc = files["docs/quiz-questions.md"];
+        var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", CliCommandCount: 12), registry);
+
+        Assert.Contains("class Session:", sdk);
+        Assert.Contains("class Article(_ComponentBase):", sdk);
+        Assert.Contains("class Quiz(_ComponentBase):", sdk);
+        Assert.Contains("class CaseBuilder:", sdk);
+
+        foreach (var module in registry.All)
+        {
+            var topicToken = $"`{module.Topic}`";
+            var pyMethod = module.Topic.Replace('-', '_');
+            Assert.Contains(topicToken, indexDoc);
+            Assert.Contains(topicToken, agentsMd);
+            Assert.Contains($"def {pyMethod}(", sdk);
+
+            if (string.Equals(module.Category, "block", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Contains(topicToken, blocksDoc);
+            }
+            else if (string.Equals(module.Category, "question", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Contains(topicToken, questionsDoc);
+                if (!string.Equals(module.Topic, "case", StringComparison.OrdinalIgnoreCase))
+                {
+                    Assert.Contains($"def add_{pyMethod}(", sdk);
+                }
+            }
+        }
     }
 
     [Fact]
@@ -247,7 +279,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var activate = scope.ServiceProvider.GetRequiredService<ActivateWorkspaceHandler>();
-        var prime = scope.ServiceProvider.GetRequiredService<Meloberry.Application.AgentBridge.GetPrimeGuideHandler>();
+        var exportDocs = scope.ServiceProvider.GetRequiredService<ExportWorkspaceDocsHandler>();
 
         var ws = Path.Combine(_fx.WorkDir, "prime_preserve_ws");
         var actRes = await activate.HandleAsync(new ActivateWorkspaceCommand(
@@ -256,8 +288,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
             SourcePackagePath: Path.Combine(ws, "orig.mbypkg")));
         Assert.True(actRes.IsSuccess, actRes.Error?.Description);
 
-        var primeRes = await prime.HandleAsync(new Meloberry.Application.AgentBridge.GetPrimeGuideQuery(
-            Format: "docs",
+        var primeRes = await exportDocs.HandleAsync(new ExportWorkspaceDocsCommand(
             WorkspacePath: ws));
         Assert.True(primeRes.IsSuccess, primeRes.Error?.Description);
 

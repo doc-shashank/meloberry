@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Meloberry.Application.AgentBridge;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
@@ -168,10 +169,10 @@ public sealed partial class CliAgentsContractTests : IDisposable
             ExecutableName: "mby",
             Version: "0.4.0",
             WorkspacePath: ".",
-            ExtraSections: [liveSection, pkgSection]));
+            ExtraSections: [liveSection, pkgSection]), ContentSpecRegistry.Default);
         docs.Add(("AgentsMdRenderer+ActivateWorkspace", agentsMd));
 
-        foreach (var (relPath, text) in WorkspaceDocsRenderer.RenderAll())
+        foreach (var (relPath, text) in WorkspaceDocsRenderer.RenderAll(ContentSpecRegistry.Default))
         {
             if (relPath.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 docs.Add(($"WorkspaceDocsRenderer:{relPath}", text));
