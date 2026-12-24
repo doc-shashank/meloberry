@@ -10,7 +10,6 @@ using Meloberry.Application.Kernel;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
-using Meloberry.Domain.AgentBridge;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
@@ -2005,7 +2004,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             ````
             """;
 
-        var plain = Meloberry.Domain.AgentBridge.PromptRenderer.ToPlainText(md);
+        var plain = Meloberry.Application.AgentBridge.PromptRenderer.ToPlainText(md);
         Assert.DoesNotContain("````", plain);
         Assert.DoesNotContain("markdown", plain);
         Assert.Contains("Title", plain);

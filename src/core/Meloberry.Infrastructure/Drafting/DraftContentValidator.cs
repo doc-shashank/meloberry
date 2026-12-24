@@ -7,7 +7,6 @@ using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
-using Meloberry.Infrastructure.ContentSpecs;
 
 namespace Meloberry.Infrastructure.Drafting;
 
@@ -85,7 +84,7 @@ public sealed class DraftContentValidator(
                 }
 
                 var matIssues = new List<SpecMaterializationIssue>();
-                await DraftSpecMaterializer.CollectInMemoryEntitiesAsync(
+                await SpecMaterializer.CollectInMemoryEntitiesAsync(
                     comp.Id,
                     spec.Id,
                     parseRes.Value,

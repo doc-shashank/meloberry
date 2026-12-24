@@ -7,8 +7,4 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="AgentBridge\Resources\mby_builder.py" LogicalName="Meloberry.Domain.AgentBridge.Resources.mby_builder.py" />
-  </ItemGroup>
-
 </Project>

@@ -6,21 +6,21 @@
 
 | Verb | Usage | Notes |
 | :--- | :--- | :--- |
-| `prime` | `prime [--workspace d] [--format docs\|card\|agents-md\|prompt]` | Default `docs` exports `AGENTS.md`, `mby_builder.py`, and `./docs/*.md` into the workspace |
-| `spec` | `spec [topic\|@group...] [--templates] [--nested] [--icons]` | Concise high-level spec lookup (exhaustive docs live in `<workspace>/docs/`) |
-| `preset` | `preset <list\|apply\|export\|import\|save\|rm> [args...]` | Manage and apply built-in/custom curriculum starter presets |
-| `pdf` | `pdf <status\|install\|index\|extract\|masks> [args...]` | WinRT-free facade over standalone `melomg.exe`; supports `--obfuscate-labels`, `--emit-boxes-yaml` (`--for relabel\|diagram-explore`), and persists DB for `pdf masks` |
-| `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft sync ./session.json --dry-run` runs strict JSON IR + full content lint and reports all errors at once |
-| `check` | `check <addr> \| check --readiness\|--lint [--workspace d]` | Mandatory lint validation, draft readiness, or full draft lint gate (`--lint` exits `2` on issues) |
+| `prime` | `prime [--workspace d] [--format docs\|prompt]` | Default `docs` exports `AGENTS.md`, `mby_builder.py`, and `./docs/*.md` into the workspace |
+| `spec` | `spec [topic\|@group...] [--templates] [--nested] [--icons] [--schema]` | Bare `spec` returns a compact topic index; pass topics/groups/`--schema`/`--verbose` for full details |
+| `preset` | `preset <list\|show\|apply\|export\|import\|save\|rm> [args...]` | Manage and apply built-in/custom curriculum starter presets (`list` returns compact metadata; `show <id>` returns full tree) |
+| `pdf` | `pdf <status\|install\|index\|extract\|masks\|text\|unpack> [args...]` | WinRT-free facade over standalone `melomg.exe`; `pdf unpack` extracts text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` with a compact manifest; `pdf extract` supports `--obfuscate-labels`, `--emit-boxes-json` & `--emit-boxes-yaml` (`--for relabel\|diagram-explore`); `pdf text` supports `--headings-only` & `-o <file>` |
+| `draft` | `draft <get\|replace\|patch\|comp\|spec\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft get` defaults to `--view outline` (`--view full` / `--verbose` for inline data); mutations & `draft sync` return compact summaries by default (`--verbose` for full snapshot) |
+| `check` | `check <addr> \| check --readiness\|--lint [--workspace d]` | Mandatory lint validation, draft readiness, or strict draft lint gate (`--lint` exits `2` on issues; returns summary + failing items unless `--verbose`) |
 | `build` | `build <target\|-> [-o webDir] [--verify\|--static-only] [--all-themes]` | Compiles standalone offline HTML/CSS/JS Study WebApp |
 | `pkg` | `pkg <export\|import> [args...]` | Portable `.mbypkg` v0 archive export/import (`desktop` / `android`) |
-| `layout` | `layout <get\|set\|reset\|edit> [args...]` | Global and entity layout profile configuration |
+| `layout` | `layout <get\|set\|reset\|edit> [args...]` | Global and entity layout profile configuration (bare `layout get` returns non-default overrides unless `<target>` or `--verbose` is given) |
 | `analyze` | `analyze <webDir\|report.json> [--headless\|--static-only] [--ingest f\|-]` | Headless Edge/Chrome CDP verification & telemetry analysis (feeds spaced-repetition store) |
-| `review` | `review <status\|build\|export> [--limit 30] [--workspace id] [--kind type]` | Spaced-repetition due queue inspection & cross-workspace review deck compilation (WebApp / `.mbypkg` v0) |
+| `review` | `review <status\|build\|export> [--limit 30] [--workspace id] [--kind type]` | Spaced-repetition due queue inspection (`--quiet` omits `dueCards` in both text and JSON) & cross-workspace review deck compilation (WebApp / `.mbypkg` v0) |
 | `version` | `version [--json]` | Component versions & toolchain diagnostics |
 
 ## `mby draft` Subcommands
-- `draft get [--workspace d]`
+- `draft get [--view outline|full] [--workspace d]`
 - `draft replace <file|-> [--workspace d]`
 - `draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--workspace d]`
 - `draft comp <add|rename|rm|move>` (0-based index for `move`)

@@ -9,7 +9,6 @@ using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
-using Meloberry.Infrastructure.ContentSpecs;
 using Meloberry.Infrastructure.WebApp.Components;
 using static Meloberry.Infrastructure.WebApp.SlidingWebAppGenerator;
 
@@ -881,7 +880,7 @@ body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { displa
         var quizQuestions = new List<Question>();
         var issues = new List<SpecMaterializationIssue>();
 
-        await DraftSpecMaterializer.CollectInMemoryEntitiesAsync(
+        await SpecMaterializer.CollectInMemoryEntitiesAsync(
             comp.Id,
             spec.Id,
             parseRes.Value,

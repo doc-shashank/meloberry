@@ -42,17 +42,22 @@ mby draft finalize --workspace . -o ./dist_web --all-themes --verify --json
 
 ---
 
-## 3. Low-Token PDF Figure Extraction (`mby pdf`)
+## 3. Low-Token PDF Unpack, Text & Figure Extraction (`mby pdf`)
 
 ```bash
 # 1. Check melomg availability & ONNX runtime
 mby pdf status --json
 
-# 2. Index figures in a textbook chapter
-mby pdf index ./chapter4.pdf --workspace . --json
+# 2. One-shot unpack: extract text + figures arranged by heading into .meloberry/sources/<slug>/ & assets/<slug>/
+mby pdf unpack ./chapter4.pdf --workspace . --pattern sections --json
 
-# 3. Extract figures (optionally obfuscated + ready-to-paste normalized [0..1] boxes YAML)
-mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-boxes-yaml --for relabel --json
+# 3. Fast heading outline or page-range text saved to file (zero stdout bloat)
+mby pdf text ./chapter4.pdf --headings-only --json
+mby pdf text ./chapter4.pdf --pages 1-5 -o ./chapter4_p1_5.md --json
+
+# 4. Targeted figure extraction (obfuscated + Session-IR-ready normalized [0..1] boxes JSON)
+mby pdf index ./chapter4.pdf --workspace . --json
+mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-boxes-json --for relabel --json
 ```
 
 Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).

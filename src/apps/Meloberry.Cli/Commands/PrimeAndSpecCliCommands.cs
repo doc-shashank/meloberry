@@ -108,18 +108,70 @@ public sealed class SpecCliCommand : CliCommand
 
     public sealed class Handler(GetSchemaHandler useCase) : ICommandHandler
     {
-        public Task<int> InvokeAsync(CliInvocationContext context) =>
-            CliCommandHelpers.FinishAsync(
-                context,
-                useCase.HandleAsync(
-                    new GetSchemaQuery(
-                        context.PositionalArgs,
-                        context.HasFlag("icons"),
-                        context.HasFlag("nested"),
-                        context.HasFlag("templates"),
-                        context.HasFlag("schema")),
-                    context.CancellationToken),
-                FormatSpec);
+        public async Task<int> InvokeAsync(CliInvocationContext context)
+        {
+            bool includeIcons = context.HasFlag("icons");
+            bool includeNested = context.HasFlag("nested");
+            bool includeTemplates = context.HasFlag("templates");
+            bool includeSchema = context.HasFlag("schema");
+            bool bareIndex = context.PositionalArgs.Count == 0 &&
+                             !includeIcons &&
+                             !includeNested &&
+                             !includeTemplates &&
+                             !includeSchema &&
+                             !context.GlobalOptions.Verbose;
+
+            var res = await useCase.HandleAsync(
+                new GetSchemaQuery(
+                    context.PositionalArgs,
+                    includeIcons,
+                    includeNested,
+                    includeTemplates,
+                    includeSchema),
+                context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            if (bareIndex)
+            {
+                var v = res.Value;
+                var indexPayload = new
+                {
+                    v.SchemaVersion,
+                    mode = "index",
+                    hint = "Pass topic names (e.g. 'mby spec mcq relabel --json'), group selectors ('@blocks', '@questions'), '--schema', or '--verbose' for full field definitions.",
+                    topics = v.Schemas.Select(s => new
+                    {
+                        s.Topic,
+                        s.Scope,
+                        s.Category,
+                        s.Summary
+                    }).ToList()
+                };
+                CliCommandHelpers.WriteOutput(context, indexPayload, FormatCompactIndex(v));
+                return ExitCodes.Success;
+            }
+
+            CliCommandHelpers.WriteOutput(context, res.Value, FormatSpec(res.Value));
+            return ExitCodes.Success;
+        }
+
+        private static string FormatCompactIndex(GetSchemaResponse res)
+        {
+            var sb = new StringBuilder();
+            foreach (var s in res.Schemas)
+            {
+                var scopeLabel = string.Equals(s.Category, "block", StringComparison.OrdinalIgnoreCase)
+                    ? "article-only"
+                    : string.Equals(s.Category, "question", StringComparison.OrdinalIgnoreCase)
+                        ? "quiz-only"
+                        : s.Category;
+                sb.AppendLine($"[{s.Topic}] ({scopeLabel}) {s.Summary}");
+            }
+            sb.AppendLine();
+            sb.AppendLine("Pass specific topics ('mby spec mcq relabel'), groups ('@blocks', '@questions'), '--schema', or '--verbose' for full details.");
+            return sb.ToString().TrimEnd();
+        }
 
         private static string FormatSpec(GetSchemaResponse res)
         {

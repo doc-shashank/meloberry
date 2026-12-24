@@ -65,6 +65,7 @@ public sealed class CheckCliCommand : CliCommand
                     return readinessRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
                 var reportVal = readinessRes.Value;
+                var jsonReport = BuildReadinessJsonPayload(reportVal, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet);
                 if (isDraftLint && !reportVal.IsReady)
                 {
                     if (context.GlobalOptions.Json)
@@ -73,13 +74,13 @@ public sealed class CheckCliCommand : CliCommand
                             "Lint.Failed",
                             $"Draft lint failed: {reportVal.MissingSpecs} missing spec(s), {reportVal.InvalidSpecs} invalid spec(s).",
                             ErrorType.Validation,
-                            Data: reportVal)).ToExitCode(context.Console, json: true);
+                            Data: jsonReport)).ToExitCode(context.Console, json: true);
                     }
                     context.Console.Error.WriteLine(FormatReadiness(reportVal));
                     return ExitCodes.ValidationError;
                 }
 
-                CliCommandHelpers.WriteOutput(context, reportVal, FormatReadiness(reportVal));
+                CliCommandHelpers.WriteOutput(context, jsonReport, FormatReadiness(reportVal));
                 return ExitCodes.Success;
             }
 
@@ -117,6 +118,48 @@ public sealed class CheckCliCommand : CliCommand
 
             CliCommandHelpers.WriteOutput(context, report, string.Join(Environment.NewLine, lines));
             return ExitCodes.Success;
+        }
+
+        private static object BuildReadinessJsonPayload(DraftReadinessReport report, bool verbose, bool quiet)
+        {
+            if (verbose)
+                return report;
+
+            if (quiet)
+            {
+                return new
+                {
+                    report.IsReady,
+                    report.TotalSpecs,
+                    report.FilledSpecs,
+                    report.MissingSpecs,
+                    report.InvalidSpecs
+                };
+            }
+
+            var incompleteComponents = report.Components
+                .Where(c => !c.IsReady)
+                .Select(c => new
+                {
+                    c.ComponentId,
+                    c.Title,
+                    c.Kind,
+                    c.TotalSpecs,
+                    c.FilledSpecs,
+                    c.IsReady,
+                    specs = c.Specs.Where(s => !s.IsFilled || !s.IsValid).ToList()
+                })
+                .ToList();
+
+            return new
+            {
+                report.IsReady,
+                report.TotalSpecs,
+                report.FilledSpecs,
+                report.MissingSpecs,
+                report.InvalidSpecs,
+                components = incompleteComponents
+            };
         }
 
         private static string FormatReadiness(DraftReadinessReport report)

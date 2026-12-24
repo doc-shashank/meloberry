@@ -1,10 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
-using Meloberry.Domain.AgentBridge;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
