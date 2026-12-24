@@ -9,7 +9,8 @@ public sealed record NormalizedMaskBoxDto(
     double Width,
     double Height,
     string? LabelText,
-    string Style);
+    string Style,
+    IReadOnlyList<double[]>? Polygon = null);
 
 public sealed record PdfExtractedFigureDto(
     string FigureId,
@@ -20,7 +21,13 @@ public sealed record PdfExtractedFigureDto(
     string? Caption,
     string? Label,
     string? FigureNumber,
-    IReadOnlyList<NormalizedMaskBoxDto> Masks);
+    IReadOnlyList<NormalizedMaskBoxDto> Masks,
+    string? Category = null,
+    string? OutputMarkdownPath = null,
+    string? CoordsJsonPath = null,
+    string? VectorSvgPath = null,
+    string? ParentFigureId = null,
+    string? PanelLabel = null);
 
 public sealed record PdfRuntimeStatusDto(
     bool IsInstalled,
@@ -91,7 +98,78 @@ public sealed record PdfExtractRequest(
     bool RetainDatabase = true,
     bool Offline = false,
     double? ConfidenceThreshold = null,
-    bool DetectLabelsMetadataOnly = false);
+    bool DetectLabelsMetadataOnly = false,
+    string? TableFormat = null,
+    bool EmitCoords = false,
+    bool TightLabelMasks = false,
+    int? MaskPaddingPx = null,
+    bool SplitPanels = false,
+    bool PreserveVectors = false);
+
+public sealed record PdfBundleRequest(
+    string Target,
+    string? OutputDirectory = null,
+    string SplitMode = "heading",
+    int SplitLevel = 2,
+    int FolderThreshold = 2,
+    string? HeadingQuery = null,
+    string? Pages = null,
+    bool IncludeImages = true,
+    string AssetLayout = "assigned",
+    string TableFormat = "both",
+    string Format = "png",
+    int? Dpi = null,
+    string? Quality = null,
+    bool EmitCoords = false,
+    bool TightLabelMasks = false,
+    int? MaskPaddingPx = null,
+    bool SplitPanels = false,
+    bool PreserveVectors = false,
+    bool RetainDatabase = true,
+    bool Offline = false);
+
+public sealed record PdfBundleAssetDto(
+    string FigureId,
+    string Category,
+    string? FigureNumber,
+    int PageNumber,
+    string? Caption,
+    string? ImagePath,
+    string? MarkdownPath,
+    string? CoordsPath,
+    string? VectorSvgPath,
+    string? ParentFigureId = null,
+    string? PanelLabel = null);
+
+public sealed record PdfBundleSectionDto(
+    int Index,
+    int Level,
+    string Title,
+    string Slug,
+    bool IsFolder,
+    IReadOnlyList<string> ParentHeadings,
+    int StartPage,
+    int EndPage,
+    string ContentPath,
+    string? FolderPath,
+    int BlockCount,
+    IReadOnlyList<PdfBundleAssetDto> Assets);
+
+public sealed record PdfBundleResultDto(
+    string DocumentId,
+    string SourcePdfPath,
+    string OutputDirectory,
+    string SplitMode,
+    int SplitLevel,
+    int FolderThreshold,
+    string AssetLayout,
+    string TableFormat,
+    int PageCount,
+    int SectionCount,
+    int AssetCount,
+    string ManifestPath,
+    string? BulkAssetsDirectory,
+    IReadOnlyList<PdfBundleSectionDto> Sections);
 
 public sealed record PdfCacheStatusDto(
     int CachedDocumentCount,
@@ -160,7 +238,13 @@ public sealed record MelomgDefaultsDto(
     string TextFormat,
     bool ExcludeHeadersFooters,
     bool DeHyphenate,
-    bool NormalizeLigatures);
+    bool NormalizeLigatures,
+    bool TightLabelMasks = false,
+    int MaskPaddingPx = 1,
+    bool EmitCoords = false,
+    string TableFormat = "image",
+    bool SplitPanels = false,
+    bool PreserveVectors = false);
 
 public interface IMelomgControlPanelManager : IDisposable
 {
@@ -228,8 +312,20 @@ public interface IPdfFigureExtractionPort
         string? pages = null,
         string format = "markdown",
         bool includeCaptions = false,
+        string? headingQuery = null,
+        int? headingLevel = null,
+        bool includeTables = true,
         CancellationToken ct = default) =>
         Task.FromResult(Result<PdfExtractedTextDto>.Failure(new Error(
+            "PdfExtraction.Unavailable",
+            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            ErrorType.Failure)));
+
+    Task<Result<PdfBundleResultDto>> BundleDocumentAsync(
+        PdfBundleRequest request,
+        Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result<PdfBundleResultDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
             "PDF figure extraction integration (MELOMG) is not available in this host.",
             ErrorType.Failure)));

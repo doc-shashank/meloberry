@@ -473,6 +473,9 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             string? pages = null,
             string format = "markdown",
             bool includeCaptions = false,
+            string? headingQuery = null,
+            int? headingLevel = null,
+            bool includeTables = true,
             CancellationToken ct = default)
         {
             var blocks = new List<PdfTextBlockDto>
