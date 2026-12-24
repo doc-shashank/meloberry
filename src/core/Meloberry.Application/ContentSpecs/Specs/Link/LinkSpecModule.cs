@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Specs.Link;
 
@@ -9,6 +10,17 @@ public sealed class LinkSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => LinkSpecDescriptor.Instance;
     public bool SupportsImage => true;
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["linkCard"] =
+            [
+                new("id", "string", true, "Unique link card slug referenced via [text](mby://card/<id>)."),
+                new("title", "string", false, "Optional hover card header title."),
+                new("text", "string", false, "Hover card Markdown/KaTeX body text."),
+                new("imagePath", "string", false, "Optional hover card image path.")
+            ]
+        };
     public string AuthoringHint => "Define {id, title?, text?, imagePath?} (or bodyFile); reference inline via [label](mby://card/<id>).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

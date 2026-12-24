@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 
@@ -34,6 +35,7 @@ public interface IContentSpecModule
 
     bool SupportsImage => false;
     IReadOnlyList<SchemaModeGroupSpec> ModeGroups => [];
+    IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes => EmptyNestedTypes;
     string AuthoringHint { get; }
 
     SchemaTopicDefinition BuildSchemaDefinition();
@@ -43,6 +45,9 @@ public interface IContentSpecModule
 
     Task LintQuestionAsync(Question question, SpecLintContext context, CancellationToken ct) =>
         Task.CompletedTask;
+
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> EmptyNestedTypes =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal);
 }
 
 public interface IContentSpecRegistry

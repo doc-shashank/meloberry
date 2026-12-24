@@ -45,6 +45,7 @@ public sealed class WorkspaceApplyHandler(
     IWorkspaceRepository repository,
     ISessionIrLoader sessionIrLoader,
     IContentInspector contentInspector,
+    ISidecarFileReader sidecarFileReader,
     LintHandler lintHandler)
 {
     public async Task<Result<ApplyWorkspaceSpecResponse>> HandleAsync(ApplyWorkspaceSpecCommand command, CancellationToken cancellationToken = default)
@@ -409,7 +410,7 @@ public sealed class WorkspaceApplyHandler(
                     return new Error("Json.InvalidSpec", "Article diagram-explore block requires a valid 'imagePath'.", ErrorType.Validation);
 
                 var canonicalDiagRes = await DiagramExploreMaterializer.MaterializeCanonicalPayloadAsync(
-                    parsedDiag, imgRes.Value, compAssetDir, specRootDir, cwd, ct);
+                    parsedDiag, imgRes.Value, compAssetDir, specRootDir, cwd, sidecarFileReader, ct);
                 if (!canonicalDiagRes.IsSuccess) return canonicalDiagRes.Error!;
 
                 var res = comp.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiagRes.Value, parsedDiag.Title, parsedDiag.Caption, b.Alt, cursor);
@@ -479,7 +480,7 @@ public sealed class WorkspaceApplyHandler(
         {
             var qId = idGenerator.NewQuestionId();
             var matRes = await JsonQuestionMaterializer.MaterializeAsync(
-                qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, storageDir, contentInspector, ct, specRootDir, cwd);
+                qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, storageDir, contentInspector, sidecarFileReader, ct, specRootDir, cwd);
             if (!matRes.IsSuccess) return matRes.Error!;
 
             if (matRes.Value.RefKey is not null && !usedRefs.Add(matRes.Value.RefKey))

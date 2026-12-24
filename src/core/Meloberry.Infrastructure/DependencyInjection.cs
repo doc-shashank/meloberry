@@ -66,6 +66,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<ISessionIrLoader, SessionIrLoader>();
         services.AddSingleton<ISpecIconProvider, EmbeddedSpecIconProvider>();
+        services.AddSingleton<ISidecarFileReader, FileSystemSidecarFileReader>();
         return services;
     }
 

@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
@@ -201,6 +203,46 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Table
                 foreach (var row in tbl.Rows)
                     foreach (var cell in row)
                         if (!string.IsNullOrWhiteSpace(cell)) yield return cell;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+            SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "headers") ||
+            SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "rows")
+                ? (true, null)
+                : (false, "Table spec requires non-empty 'headers' and 'rows' (or a Markdown bodyFile).");
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+        {
+            var obj = new JsonObject
+            {
+                ["title"] = "Comparison Table",
+                ["headers"] = new JsonArray("Feature", "Entity A", "Entity B"),
+                ["alignments"] = new JsonArray("left", "left", "left"),
+                ["rows"] = new JsonArray(
+                    new JsonArray("Mechanism", "Value A", "Value B"))
+            };
+            if (SpecDescriptorHelpers.HasToken(subtypeTokens, "stickyFirstCol"))
+                obj["stickyFirstCol"] = true;
+            if (SpecDescriptorHelpers.HasToken(subtypeTokens, "hideableCols"))
+                obj["hideableCols"] = new JsonArray(2);
+            return obj;
+        }
+
+        public JsonObject ProjectBlockToDataObject(ArticleBlock block)
+        {
+            var obj = new JsonObject();
+            if (PayloadCodec.TryDeserialize<TableBlockPayload>(block.PayloadJson, out var p) && p is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(p.Title)) obj["title"] = p.Title;
+                if (!string.IsNullOrWhiteSpace(p.Caption)) obj["caption"] = p.Caption;
+                if (p.StickyFirstCol) obj["stickyFirstCol"] = true;
+                if (p.HideableCols is { Count: > 0 }) obj["hideableCols"] = new JsonArray(p.HideableCols.Select(c => (JsonNode)c).ToArray());
+                obj["headers"] = new JsonArray((p.Headers ?? []).Select(h => (JsonNode)h).ToArray());
+                if (p.Alignments is { Count: > 0 }) obj["alignments"] = new JsonArray(p.Alignments.Select(a => (JsonNode)a).ToArray());
+                obj["rows"] = new JsonArray((p.Rows ?? []).Select(r => (JsonNode)new JsonArray(r.Select(c => (JsonNode)c).ToArray())).ToArray());
+                if (!string.IsNullOrWhiteSpace(p.Footnote)) obj["footnote"] = p.Footnote;
+            }
+            return obj;
         }
     }
 }

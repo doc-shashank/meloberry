@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Specs.Image;
 
@@ -26,9 +28,26 @@ public sealed class ImageSpecDescriptor : IContentSpecDescriptor
     }
 
     public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
-        dataObject.TryGetProperty("imagePath", out var imgEl) &&
-        imgEl.ValueKind == JsonValueKind.String &&
-        !string.IsNullOrWhiteSpace(imgEl.GetString())
+        SpecDescriptorHelpers.HasNonEmptyString(dataObject, "imagePath")
             ? (true, null)
             : (false, "Image spec requires a non-empty 'imagePath'.");
+
+    public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+    {
+        requiresPlaceholderImage = true;
+        return new JsonObject
+        {
+            ["imagePath"] = PathConfinement.PlaceholderAssetPath,
+            ["caption"] = "Placeholder diagram",
+            ["alt"] = "Placeholder diagram"
+        };
+    }
+
+    public JsonObject ProjectBlockToDataObject(ArticleBlock block)
+    {
+        var obj = new JsonObject { ["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(block.ImagePath) ?? string.Empty };
+        if (!string.IsNullOrWhiteSpace(block.Caption)) obj["caption"] = block.Caption.Trim();
+        if (!string.IsNullOrWhiteSpace(block.Alt)) obj["alt"] = block.Alt.Trim();
+        return obj;
+    }
 }

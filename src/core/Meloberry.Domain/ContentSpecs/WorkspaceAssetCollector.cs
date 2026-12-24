@@ -1,5 +1,4 @@
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.ContentSpecs.Specs.DiagramExplore;
 
 namespace Meloberry.Domain.ContentSpecs;
 
@@ -13,20 +12,11 @@ public static class WorkspaceAssetCollector
         {
             if (comp.Kind == ComponentKind.Article)
             {
-                List<string>? diagPayloadPaths = null;
                 foreach (var b in comp.ArticleBlocks)
                 {
                     if (DomainContentSpecRegistry.TryGetByBlockKind(b.Kind, out var descriptor))
                         descriptor.CollectBlockAssets(b, assets);
-
-                    if (b.Kind == ArticleBlockKind.DiagramExplore &&
-                        DiagramExploreSpecDescriptor.TryGetPayloadImagePath(b) is { } diagImg)
-                    {
-                        (diagPayloadPaths ??= []).Add(diagImg);
-                    }
                 }
-                if (diagPayloadPaths is not null)
-                    assets.AddRange(diagPayloadPaths);
                 foreach (var l in comp.LinkCards)
                 {
                     if (!string.IsNullOrWhiteSpace(l.ImagePath))

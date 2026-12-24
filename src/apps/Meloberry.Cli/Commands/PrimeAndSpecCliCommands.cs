@@ -141,23 +141,26 @@ public sealed class SpecCliCommand : CliCommand
     public SpecCliCommand()
         : base(new CommandDescriptor(
             Verb: "spec",
-            Usage: "spec [type|@group...] [--icons] [--nested] [--templates] [--schema]",
+            Usage: "spec [type|@group...] [--icons] [--nested] [--templates] [--subtype variant] [--schema]",
             Description: "Prints compact schemas for implemented specs (Session IR v0.0 & 19 Content Specs) and layout bounds.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "icons", "nested", "templates", "schema" },
-            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit to print all.",
+            AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },
+            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, layouts, pkg, build, analyze) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit to print all.",
             OptionsHelp:
             [
-                "--icons      Include embedded SVG spec/subtype icons in JSON output.",
-                "--nested     Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",
-                "--templates  Include authoringHint and typed JSON starterData templates on content topics.",
-                "--schema     Emit strict JSON Schema (Draft 2020-12) for canonical session.json (schemaVersion '0.0')."
+                "--icons              Include embedded SVG spec/subtype icons in JSON output.",
+                "--nested             Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",
+                "--templates          Include authoringHint and typed JSON starterData templates on content topics.",
+                "--subtype <variant>  Optional variant/mode token(s) for --templates (e.g. 'multi', 'spot-wrong', 'blur recall').",
+                "--schema             Emit strict JSON Schema (Draft 2020-12) for canonical session.json (schemaVersion '0.0')."
             ],
             Examples:
             [
                 "mby spec --schema --json",
                 "mby spec @questions --json",
                 "mby spec --icons --templates --json",
+                "mby spec mcq --templates --subtype multi --json",
                 "mby spec relabel --nested --json",
                 "mby spec mcq flashcard layouts --json"
             ]))
@@ -170,7 +173,8 @@ public sealed class SpecCliCommand : CliCommand
         {
             bool includeIcons = context.HasFlag("icons");
             bool includeNested = context.HasFlag("nested");
-            bool includeTemplates = context.HasFlag("templates");
+            var subtype = context.GetOptionValue("subtype");
+            bool includeTemplates = context.HasFlag("templates") || !string.IsNullOrWhiteSpace(subtype);
             bool includeSchema = context.HasFlag("schema");
             bool bareIndex = context.PositionalArgs.Count == 0 &&
                              !includeIcons &&
@@ -185,7 +189,8 @@ public sealed class SpecCliCommand : CliCommand
                     includeIcons,
                     includeNested,
                     includeTemplates,
-                    includeSchema),
+                    includeSchema,
+                    subtype),
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);

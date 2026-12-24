@@ -128,6 +128,13 @@ public interface ISessionIrLoader
 
 public interface ISpecIconProvider { IReadOnlyDictionary<string, string> GetIcons(IEnumerable<string>? topics = null); }
 
+public interface ISidecarFileReader
+{
+    bool FileExists(string fullPath);
+    long GetFileLength(string fullPath);
+    Task<string> ReadAllTextAsync(string fullPath, CancellationToken cancellationToken = default);
+}
+
 public sealed record ResolvedLintEntity(
     string EntityKind,
     string EntityId,

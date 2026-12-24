@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
 
@@ -6,7 +7,8 @@ namespace Meloberry.Domain.ContentSpecs.Contracts;
 
 /// <summary>
 /// Canonical Domain-layer descriptor for one of Meloberry's 19 content specs.
-/// Owns identity, asset extraction, markdown text enumeration, draft readiness/subtype rules, and package payload validation.
+/// Owns identity, asset extraction, markdown text enumeration, starter templates,
+/// JSON IR projection, draft readiness/subtype rules, and package payload validation.
 /// </summary>
 public interface IContentSpecDescriptor
 {
@@ -20,8 +22,14 @@ public interface IContentSpecDescriptor
     void CollectQuestionAssets(Question question, List<string> assets) { }
 
     IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block) => [];
+    IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question) => [];
 
     (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) => (true, null);
+
+    JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage);
+
+    JsonObject? ProjectBlockToDataObject(ArticleBlock block) => null;
+    JsonObject? ProjectQuestionToDataObject(Question question) => null;
 
     string? InferBlockSubtype(ArticleBlock block) => null;
 

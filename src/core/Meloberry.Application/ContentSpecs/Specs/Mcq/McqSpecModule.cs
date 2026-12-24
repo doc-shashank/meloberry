@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Mcq;
@@ -19,6 +20,17 @@ public sealed class McqSpecModule : IContentSpecModule
             new("mixed", "Mixed", "mcq-mixed")
         ])
     ];
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["mcqOption"] =
+            [
+                new("index", "integer", false, "Optional 1-based option slot index (auto-assigned if omitted).", null, null, null, 1, 26),
+                new("text", "string", false, "Option Markdown/KaTeX text (provide text and/or imagePath)."),
+                new("imagePath", "string", false, "Optional option image path (provide text and/or imagePath)."),
+                new("isCorrect", "boolean", false, "Marks this option as a correct answer (default false).")
+            ]
+        };
     public string AuthoringHint => "Provide prompt text, 2..26 options [{text, imagePath?, isCorrect}], optional isMultiCorrect and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
@@ -75,11 +87,16 @@ public sealed class McqSpecModule : IContentSpecModule
             context.AddError("Lint.NoCorrectOption", mcq.Id, "MCQ has no option marked correct.");
         else if (!mcq.IsMultiCorrect && correctCount > 1)
             context.AddError("Lint.MultipleCorrectInSingle", mcq.Id, $"Single-select MCQ has {correctCount} correct options.");
+        else if (mcq.IsMultiCorrect && correctCount < 2)
+            context.AddWarning("Lint.MultiCorrectSingleAnswer", mcq.Id, $"Multi-select MCQ has only {correctCount} correct option; set isMultiCorrect to false or mark additional correct options.");
 
+        var seenOptionTexts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var opt in mcq.Options)
         {
             if (string.IsNullOrWhiteSpace(opt.Text) && string.IsNullOrWhiteSpace(opt.ImagePath))
                 context.AddError("Lint.EmptyOption", mcq.Id, $"Option {opt.Index} has neither text nor image.");
+            if (!string.IsNullOrWhiteSpace(opt.Text) && string.IsNullOrWhiteSpace(opt.ImagePath) && !seenOptionTexts.Add(opt.Text.Trim()))
+                context.AddWarning("Lint.DuplicateMcqOption", mcq.Id, $"MCQ contains duplicate option text '{opt.Text.Trim()}'.");
             if (!string.IsNullOrWhiteSpace(opt.ImagePath))
                 await context.CheckImageAssetAsync(opt.ImagePath, $"{mcq.Id}:option-{opt.Index}", ct);
         }

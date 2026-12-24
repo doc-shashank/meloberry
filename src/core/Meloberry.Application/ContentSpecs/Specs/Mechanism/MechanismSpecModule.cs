@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -18,6 +19,17 @@ public sealed class MechanismSpecModule : IContentSpecModule
             new("distractors", "Distractors", "mechanism-distractors")
         ])
     ];
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["mechanismStep"] =
+            [
+                new("stepId", "integer", false, "Optional step identifier (auto-assigned if omitted)."),
+                new("orderGroup", "integer", false, "1-based sequence group; equal values are parallel/commutative (required when isDistractor is false).", null, null, null, 1, null),
+                new("text", "string", true, "Step Markdown/KaTeX text."),
+                new("isDistractor", "boolean", false, "Marks a decoy step excluded from the correct sequence (default false).")
+            ]
+        };
     public string AuthoringHint => "Provide steps [{orderGroup, text, isDistractor?}]; equal orderGroup marks parallel/commutative steps.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

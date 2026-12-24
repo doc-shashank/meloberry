@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.Flashcard;
@@ -19,6 +20,16 @@ public sealed class FlashcardSpecModule : IContentSpecModule
             new("mixed", "Mixed", "flashcard-mixed")
         ])
     ];
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["flashcardSide"] =
+            [
+                new("text", "string", false, "Face Markdown/KaTeX text (provide text and/or imagePath)."),
+                new("imagePath", "string", false, "Optional face image path (provide text and/or imagePath)."),
+                new("position", "string", false, "Text placement relative to image (default 'belowImage').", ["belowImage", "aboveImage"])
+            ]
+        };
     public string AuthoringHint => "Provide front and back objects ({text?, imagePath?, position?}).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

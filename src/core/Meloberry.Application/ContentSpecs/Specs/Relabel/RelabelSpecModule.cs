@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -27,6 +28,16 @@ public sealed class RelabelSpecModule : IContentSpecModule
             new("whiteout", "Whiteout", "relabel-whiteout")
         ])
     ];
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["relabelBox"] =
+            [
+                new("label", "string", true, "Primary canonical label text."),
+                new("aliases", "array<string>", false, "Optional additional accepted answers in recall mode."),
+                new("rect", "array<number>", true, "Normalized [x, y, w, h] coordinates in 0..1.")
+            ]
+        };
     public string AuthoringHint => "Provide imagePath + mode/style and either masksPath (.meta.json) or inline boxes [{label, aliases?, rect:[x,y,w,h]}].";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
@@ -86,6 +97,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
             context.AddError("Lint.EmptyRelabelBoxes", pq.Id, "Relabel question must define at least 1 overlay box.");
             return;
         }
+        var seenLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < p.Boxes.Count; i++)
         {
             var box = p.Boxes[i];
@@ -96,6 +108,8 @@ public sealed class RelabelSpecModule : IContentSpecModule
             }
             if (string.IsNullOrWhiteSpace(box.Label))
                 context.AddError("Lint.EmptyRelabelLabel", pq.Id, $"Relabel box #{i + 1} has an empty label.");
+            else if (!seenLabels.Add(box.Label.Trim()))
+                context.AddWarning("Lint.DuplicateRelabelBox", pq.Id, $"Relabel question contains duplicate box label '{box.Label.Trim()}'.");
             if (!PayloadRules.HasValidRelabelBoxBounds(box))
                 context.AddError("Lint.InvalidRelabelBoxBounds", pq.Id, $"Relabel box #{i + 1} ('{box.Label}') has out-of-bounds rect [{string.Join(", ", box.Rect ?? [])}]. Coordinates must stay within 0..1 with x+w<=1 and y+h<=1.");
         }

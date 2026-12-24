@@ -11,7 +11,8 @@ public sealed record GetSchemaQuery(
     bool IncludeIcons = false,
     bool IncludeNested = false,
     bool IncludeTemplates = false,
-    bool IncludeJsonSchema = false);
+    bool IncludeJsonSchema = false,
+    string? Subtype = null);
 
 public sealed record SchemaModeOptionSpec(
     string Key,
@@ -69,71 +70,78 @@ public sealed record SchemaLayoutPropertySpec(
     IReadOnlyList<string> ApplicableTargets,
     string Description);
 
-public sealed class GetSchemaHandler(
-    ISpecIconProvider iconProvider,
-    IContentSpecRegistry specRegistry)
+public sealed class GetSchemaHandler
 {
-    private static readonly Dictionary<string, string> NonSpecTopicDisplayNames = new(StringComparer.OrdinalIgnoreCase)
+    public sealed record TopicClassification(string Topic, string Scope, string Category);
+
+    private static readonly Dictionary<string, string> CoreNonSpecDisplayNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["session"] = "Study Session",
         ["article"] = "Study Article",
         ["quiz"] = "Practice Quiz",
-        ["session-ir"] = "Canonical Session IR",
-        ["layouts"] = "Layout Properties",
-        ["pkg"] = "Package Export/Import",
-        ["build"] = "WebApp Build",
-        ["analyze"] = "Verification & Telemetry"
+        ["session-ir"] = "Canonical Session IR"
     };
 
-    public sealed record TopicClassification(string Topic, string Scope, string Category);
-
-    public static readonly IReadOnlyList<TopicClassification> TopicCatalog =
+    private static readonly IReadOnlyList<TopicClassification> CoreTopicCatalog =
     [
         new("session", "content", "container"),
         new("article", "content", "container"),
         new("quiz", "content", "container"),
-        new("text", "content", "block"),
-        new("image", "content", "block"),
-        new("callout", "content", "block"),
-        new("table", "content", "block"),
-        new("diagram-explore", "content", "block"),
-        new("reveal", "content", "block"),
-        new("link", "content", "block"),
-        new("mcq", "content", "question"),
-        new("flashcard", "content", "question"),
-        new("fill-blank", "content", "question"),
-        new("assertion-reason", "content", "question"),
-        new("spot-error", "content", "question"),
-        new("diff", "content", "question"),
-        new("mechanism", "content", "question"),
-        new("relabel", "content", "question"),
-        new("case", "content", "question"),
-        new("classify", "content", "question"),
-        new("match", "content", "question"),
-        new("numeric", "content", "question"),
-        new("session-ir", "other", "format"),
-        new("layouts", "other", "format"),
-        new("pkg", "other", "workflow"),
-        new("build", "other", "workflow"),
-        new("analyze", "other", "workflow")
+        .. ContentTopicCatalog.ArticleTopics.Select(t => new TopicClassification(t, "content", "block")),
+        .. ContentTopicCatalog.QuizTopics.Select(t => new TopicClassification(t, "content", "question")),
+        new("session-ir", "other", "format")
     ];
 
     public static readonly IReadOnlyList<string> SupportedTopics =
-        TopicCatalog.Select(t => t.Topic).ToArray();
+        CoreTopicCatalog.Select(t => t.Topic).ToArray();
 
     public static readonly IReadOnlyList<string> SupportedGroups =
         ["@content", "@containers", "@blocks", "@questions", "@other", "@formats", "@workflows"];
 
-    private static readonly Dictionary<string, Func<SchemaTopicDefinition>> NonSpecTopicSchemaBuilders = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, Func<SchemaTopicDefinition>> CoreNonSpecBuilders = new(StringComparer.Ordinal)
     {
         ["session"] = BuildSessionSchema,
         ["article"] = BuildArticleSchema,
         ["quiz"] = BuildQuizSchema,
-        ["session-ir"] = BuildSessionIrSchema,
-        ["analyze"] = BuildAnalyzeSchema,
-        ["pkg"] = BuildPkgSchema,
-        ["build"] = BuildBuildSchema,
+        ["session-ir"] = BuildSessionIrSchema
     };
+
+    private readonly ISpecIconProvider _iconProvider;
+    private readonly IContentSpecRegistry _specRegistry;
+    private readonly IReadOnlyList<TopicClassification> _topicCatalog;
+    private readonly IReadOnlyList<string> _supportedTopics;
+    private readonly Dictionary<string, ISchemaTopicContributor> _contributorsByTopic;
+
+    public GetSchemaHandler(
+        ISpecIconProvider iconProvider,
+        IContentSpecRegistry specRegistry,
+        IEnumerable<ISchemaTopicContributor>? topicContributors = null)
+    {
+        _iconProvider = iconProvider ?? throw new ArgumentNullException(nameof(iconProvider));
+        _specRegistry = specRegistry ?? throw new ArgumentNullException(nameof(specRegistry));
+
+        var catalog = new List<TopicClassification>(CoreTopicCatalog);
+        var seen = new HashSet<string>(catalog.Select(t => t.Topic), StringComparer.OrdinalIgnoreCase);
+        _contributorsByTopic = new Dictionary<string, ISchemaTopicContributor>(StringComparer.OrdinalIgnoreCase);
+
+        if (topicContributors is not null)
+        {
+            foreach (var contributor in topicContributors)
+            {
+                if (contributor is null || string.IsNullOrWhiteSpace(contributor.Topic))
+                    continue;
+                var topicKey = contributor.Topic.Trim().ToLowerInvariant();
+                _contributorsByTopic[topicKey] = contributor;
+                if (seen.Add(topicKey))
+                    catalog.Add(new TopicClassification(topicKey, contributor.Scope, contributor.Category));
+            }
+        }
+
+        _topicCatalog = catalog;
+        _supportedTopics = catalog.Select(t => t.Topic).ToArray();
+    }
+
+    public IReadOnlyList<string> GetSupportedTopics() => _supportedTopics;
 
     public Task<Result<GetSchemaResponse>> HandleAsync(GetSchemaQuery query, CancellationToken cancellationToken = default)
     {
@@ -152,7 +160,7 @@ public sealed class GetSchemaHandler(
                 {
                     return Task.FromResult(Result<GetSchemaResponse>.Failure(new Error(
                         "Schema.TopicNotFound",
-                        $"Unknown spec group '{token}'. Supported groups: {string.Join(", ", SupportedGroups)}. Supported topics: {string.Join(", ", SupportedTopics)}.",
+                        $"Unknown spec group '{token}'. Supported groups: {string.Join(", ", SupportedGroups)}. Supported topics: {string.Join(", ", _supportedTopics)}.",
                         ErrorType.NotFound)));
                 }
                 foreach (var topic in expanded)
@@ -163,11 +171,11 @@ public sealed class GetSchemaHandler(
                 continue;
             }
 
-            if (!SupportedTopics.Contains(token, StringComparer.Ordinal))
+            if (!_supportedTopics.Contains(token, StringComparer.Ordinal))
             {
                 return Task.FromResult(Result<GetSchemaResponse>.Failure(new Error(
                     "Schema.TopicNotFound",
-                    $"Unknown spec topic '{token}'. Supported topics: {string.Join(", ", SupportedTopics)}. Supported groups: {string.Join(", ", SupportedGroups)}.",
+                    $"Unknown spec topic '{token}'. Supported topics: {string.Join(", ", _supportedTopics)}. Supported groups: {string.Join(", ", SupportedGroups)}.",
                     ErrorType.NotFound)));
             }
 
@@ -175,19 +183,20 @@ public sealed class GetSchemaHandler(
                 requested.Add(token);
         }
 
-        var activeTopics = requested.Count == 0 ? SupportedTopics.ToList() : requested;
+        var activeTopics = requested.Count == 0 ? _supportedTopics.ToList() : requested;
         var schemas = new List<SchemaTopicDefinition>();
+        IReadOnlyList<SchemaLayoutPropertySpec>? layoutProps = null;
 
         foreach (var t in activeTopics)
         {
-            if (specRegistry.TryGetByTopic(t, out var module))
+            if (_specRegistry.TryGetByTopic(t, out var module))
             {
                 var def = module.BuildSchemaDefinition();
                 JsonElement? starterData = null;
                 if (query.IncludeTemplates)
                 {
                     bool dummyPh = false;
-                    var starterNode = ContentSpecStarterFactory.BuildPlaceholderData(t, null, $"{t}_1", ref dummyPh);
+                    var starterNode = ContentSpecStarterFactory.BuildPlaceholderData(t, query.Subtype, $"{t}_1", ref dummyPh);
                     starterData = WorkspaceIrProjector.ToJsonElement(starterNode);
                 }
 
@@ -202,23 +211,32 @@ public sealed class GetSchemaHandler(
                 };
                 schemas.Add(def);
             }
-            else if (NonSpecTopicSchemaBuilders.TryGetValue(t, out var builder))
+            else if (CoreNonSpecBuilders.TryGetValue(t, out var coreBuilder))
             {
-                var def = builder();
-                def = def with { DisplayName = def.DisplayName ?? NonSpecTopicDisplayNames.GetValueOrDefault(t, t) };
+                var def = coreBuilder();
+                def = def with { DisplayName = def.DisplayName ?? CoreNonSpecDisplayNames.GetValueOrDefault(t, t) };
                 schemas.Add(def);
+            }
+            else if (_contributorsByTopic.TryGetValue(t, out var contributor))
+            {
+                var def = contributor.BuildSchemaDefinition();
+                if (def is not null)
+                    schemas.Add(def with { DisplayName = def.DisplayName ?? contributor.DisplayName });
+
+                var contributedLayouts = contributor.BuildLayoutProperties();
+                if (contributedLayouts is { Count: > 0 })
+                    layoutProps = contributedLayouts;
             }
         }
 
-        var layoutProps = activeTopics.Contains("layouts", StringComparer.Ordinal) ? BuildLayoutSpecs() : null;
         IReadOnlyDictionary<string, string>? icons = query.IncludeIcons
-            ? iconProvider.GetIcons(requested.Count == 0 ? null : activeTopics)
+            ? _iconProvider.GetIcons(requested.Count == 0 ? null : activeTopics)
             : null;
         IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? nestedTypes = query.IncludeNested
             ? BuildNestedTypes(activeTopics, includeAll: requested.Count == 0)
             : null;
         JsonElement? sessionIrJsonSchema = query.IncludeJsonSchema
-            ? BuildStrictSessionIrJsonSchema()
+            ? BuildStrictSessionIrJsonSchema(_specRegistry)
             : null;
 
         return Task.FromResult(Result<GetSchemaResponse>.Success(
@@ -232,8 +250,177 @@ public sealed class GetSchemaHandler(
                 SessionIrJsonSchema: sessionIrJsonSchema)));
     }
 
-    public static JsonElement BuildStrictSessionIrJsonSchema()
+    public static JsonElement BuildStrictSessionIrJsonSchema(IContentSpecRegistry? registry = null)
     {
+        var activeRegistry = registry ?? ContentSpecRegistry.Default;
+        var defs = new JsonObject
+        {
+            ["slug"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["pattern"] = RefKeyValidator.Pattern,
+                ["maxLength"] = RefKeyValidator.MaxLength
+            },
+            ["layoutOverrides"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["additionalProperties"] = new JsonObject { ["type"] = "string" }
+            },
+            ["normalizedRect"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["minItems"] = 4,
+                ["maxItems"] = 4,
+                ["items"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 1 }
+            }
+        };
+
+        var knownNestedTypes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var module in activeRegistry.All)
+        {
+            foreach (var (nestedName, fields) in module.NestedTypes)
+            {
+                if (knownNestedTypes.Add(nestedName))
+                    defs[nestedName] = BuildObjectSchemaFromFields(fields, knownNestedTypes, nestedName);
+            }
+        }
+
+        // Second pass ensures nested types referencing other nested types resolve $ref cleanly
+        foreach (var module in activeRegistry.All)
+        {
+            foreach (var (nestedName, fields) in module.NestedTypes)
+                defs[nestedName] = BuildObjectSchemaFromFields(fields, knownNestedTypes, nestedName);
+        }
+
+        var specAllOf = new JsonArray();
+        foreach (var module in activeRegistry.All)
+        {
+            var topic = module.Topic;
+            var defName = $"specData_{topic.Replace('-', '_')}";
+            defs[defName] = BuildSpecDataJsonSchema(module, knownNestedTypes);
+
+            var thenObj = new JsonObject
+            {
+                ["properties"] = new JsonObject
+                {
+                    ["data"] = new JsonObject { ["$ref"] = $"#/$defs/{defName}" }
+                }
+            };
+
+            if (!ContentTopicCatalog.SupportsBodyFile(topic))
+            {
+                thenObj["required"] = new JsonArray("data");
+                thenObj["not"] = new JsonObject { ["required"] = new JsonArray("bodyFile") };
+            }
+
+            specAllOf.Add(new JsonObject
+            {
+                ["if"] = new JsonObject
+                {
+                    ["properties"] = new JsonObject
+                    {
+                        ["topic"] = new JsonObject { ["const"] = topic }
+                    },
+                    ["required"] = new JsonArray("topic")
+                },
+                ["then"] = thenObj
+            });
+        }
+
+        defs["component"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["required"] = new JsonArray("kind", "title", "specs"),
+            ["properties"] = new JsonObject
+            {
+                ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
+                ["kind"] = new JsonObject { ["enum"] = new JsonArray("article", "quiz") },
+                ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
+                ["quizType"] = new JsonObject { ["enum"] = new JsonArray("mcq", "flashcard", "mixed") },
+                ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" },
+                ["specs"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JsonObject { ["$ref"] = "#/$defs/spec" }
+                }
+            },
+            ["allOf"] = new JsonArray(
+                new JsonObject
+                {
+                    ["if"] = new JsonObject
+                    {
+                        ["properties"] = new JsonObject { ["kind"] = new JsonObject { ["const"] = "article" } },
+                        ["required"] = new JsonArray("kind")
+                    },
+                    ["then"] = new JsonObject
+                    {
+                        ["not"] = new JsonObject { ["required"] = new JsonArray("quizType") },
+                        ["properties"] = new JsonObject
+                        {
+                            ["specs"] = new JsonObject
+                            {
+                                ["items"] = new JsonObject
+                                {
+                                    ["properties"] = new JsonObject
+                                    {
+                                        ["topic"] = new JsonObject
+                                        {
+                                            ["enum"] = new JsonArray(ContentTopicCatalog.ArticleTopics.Select(t => (JsonNode)t).ToArray())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                new JsonObject
+                {
+                    ["if"] = new JsonObject
+                    {
+                        ["properties"] = new JsonObject { ["kind"] = new JsonObject { ["const"] = "quiz" } },
+                        ["required"] = new JsonArray("kind")
+                    },
+                    ["then"] = new JsonObject
+                    {
+                        ["properties"] = new JsonObject
+                        {
+                            ["specs"] = new JsonObject
+                            {
+                                ["items"] = new JsonObject
+                                {
+                                    ["properties"] = new JsonObject
+                                    {
+                                        ["topic"] = new JsonObject
+                                        {
+                                            ["enum"] = new JsonArray(ContentTopicCatalog.QuizTopics.Select(t => (JsonNode)t).ToArray())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                })
+        };
+
+        defs["spec"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["required"] = new JsonArray("topic"),
+            ["properties"] = new JsonObject
+            {
+                ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
+                ["topic"] = new JsonObject { ["enum"] = new JsonArray(ContentTopicCatalog.AllTopics.Select(t => (JsonNode)t).ToArray()) },
+                ["subtype"] = new JsonObject { ["type"] = "string" },
+                ["notes"] = new JsonObject { ["type"] = "string" },
+                ["bodyFile"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
+                ["data"] = new JsonObject { ["type"] = "object" },
+                ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" }
+            },
+            ["allOf"] = specAllOf
+        };
+
         var schema = new JsonObject
         {
             ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
@@ -254,79 +441,237 @@ public sealed class GetSchemaHandler(
                     ["items"] = new JsonObject { ["$ref"] = "#/$defs/component" }
                 }
             },
-            ["$defs"] = new JsonObject
-            {
-                ["slug"] = new JsonObject
-                {
-                    ["type"] = "string",
-                    ["pattern"] = RefKeyValidator.Pattern,
-                    ["maxLength"] = RefKeyValidator.MaxLength
-                },
-                ["layoutOverrides"] = new JsonObject
-                {
-                    ["type"] = "object",
-                    ["additionalProperties"] = new JsonObject { ["type"] = "string" }
-                },
-                ["normalizedRect"] = new JsonObject
-                {
-                    ["type"] = "array",
-                    ["minItems"] = 4,
-                    ["maxItems"] = 4,
-                    ["items"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 1 }
-                },
-                ["component"] = new JsonObject
-                {
-                    ["type"] = "object",
-                    ["additionalProperties"] = false,
-                    ["required"] = new JsonArray("kind", "title", "specs"),
-                    ["properties"] = new JsonObject
-                    {
-                        ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
-                        ["kind"] = new JsonObject { ["enum"] = new JsonArray("article", "quiz") },
-                        ["title"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
-                        ["quizType"] = new JsonObject { ["enum"] = new JsonArray("mcq", "flashcard", "mixed") },
-                        ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" },
-                        ["specs"] = new JsonObject
-                        {
-                            ["type"] = "array",
-                            ["items"] = new JsonObject { ["$ref"] = "#/$defs/spec" }
-                        }
-                    }
-                },
-                ["spec"] = new JsonObject
-                {
-                    ["type"] = "object",
-                    ["additionalProperties"] = false,
-                    ["required"] = new JsonArray("topic"),
-                    ["properties"] = new JsonObject
-                    {
-                        ["id"] = new JsonObject { ["$ref"] = "#/$defs/slug" },
-                        ["topic"] = new JsonObject { ["enum"] = new JsonArray(ContentTopicCatalog.AllTopics.Select(t => (JsonNode)t).ToArray()) },
-                        ["subtype"] = new JsonObject { ["type"] = "string" },
-                        ["notes"] = new JsonObject { ["type"] = "string" },
-                        ["bodyFile"] = new JsonObject { ["type"] = "string", ["minLength"] = 1 },
-                        ["data"] = new JsonObject { ["type"] = "object" },
-                        ["layoutOverrides"] = new JsonObject { ["$ref"] = "#/$defs/layoutOverrides" }
-                    }
-                }
-            }
+            ["$defs"] = defs
         };
 
         return WorkspaceIrProjector.ToJsonElement(schema);
     }
 
-    private static IReadOnlyList<string>? ExpandGroupToken(string groupToken) =>
+    private static JsonObject BuildSpecDataJsonSchema(IContentSpecModule module, HashSet<string> knownNestedTypes)
+    {
+        var def = module.BuildSchemaDefinition();
+        var topic = module.Topic;
+        bool isLink = string.Equals(topic, "link", StringComparison.OrdinalIgnoreCase);
+
+        var dataFields = def.Fields
+            .Where(f => !string.Equals(f.Name, "topic", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(f.Name, "layoutOverrides", StringComparison.OrdinalIgnoreCase) &&
+                        (isLink || !string.Equals(f.Name, "id", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        var props = new JsonObject();
+        var required = new JsonArray();
+        bool supportsBodyFile = ContentTopicCatalog.SupportsBodyFile(topic);
+
+        foreach (var field in dataFields)
+        {
+            props[field.Name] = BuildFieldJsonSchema(field, knownNestedTypes, contextName: topic);
+
+            if (!field.Required)
+                continue;
+
+            // Body fields may be supplied externally via spec.bodyFile
+            if (supportsBodyFile && field.Name is "text" or "headers" or "rows")
+                continue;
+            // MCQ allows image-only prompt via imagePath
+            if (string.Equals(topic, "mcq", StringComparison.OrdinalIgnoreCase) && field.Name == "text")
+                continue;
+
+            required.Add(field.Name);
+        }
+
+        var obj = new JsonObject
+        {
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["properties"] = props
+        };
+        if (required.Count > 0)
+            obj["required"] = required;
+
+        if (string.Equals(topic, "relabel", StringComparison.OrdinalIgnoreCase))
+        {
+            obj["oneOf"] = new JsonArray(
+                new JsonObject { ["required"] = new JsonArray("masksPath") },
+                new JsonObject { ["required"] = new JsonArray("boxes") });
+        }
+        else if (string.Equals(topic, "mcq", StringComparison.OrdinalIgnoreCase))
+        {
+            obj["anyOf"] = new JsonArray(
+                new JsonObject { ["required"] = new JsonArray("text") },
+                new JsonObject { ["required"] = new JsonArray("imagePath") });
+        }
+
+        return obj;
+    }
+
+    private static JsonObject BuildObjectSchemaFromFields(
+        IReadOnlyList<TopicFieldSpec> fields,
+        HashSet<string> knownNestedTypes,
+        string nestedName)
+    {
+        var props = new JsonObject();
+        var required = new JsonArray();
+        foreach (var f in fields)
+        {
+            props[f.Name] = BuildFieldJsonSchema(f, knownNestedTypes, nestedName);
+            if (f.Required)
+                required.Add(f.Name);
+        }
+
+        var obj = new JsonObject
+        {
+            ["type"] = "object",
+            ["additionalProperties"] = false,
+            ["properties"] = props
+        };
+        if (required.Count > 0)
+            obj["required"] = required;
+        return obj;
+    }
+
+    private static JsonObject BuildFieldJsonSchema(
+        TopicFieldSpec field,
+        HashSet<string> knownNestedTypes,
+        string contextName)
+    {
+        if (string.Equals(field.Name, "rect", StringComparison.Ordinal))
+            return new JsonObject { ["$ref"] = "#/$defs/normalizedRect" };
+
+        if (string.Equals(contextName, "caseSubQuestion", StringComparison.Ordinal) &&
+            string.Equals(field.Name, "topic", StringComparison.Ordinal))
+        {
+            var nonCaseQuiz = ContentTopicCatalog.QuizTopics
+                .Where(t => !string.Equals(t, "case", StringComparison.OrdinalIgnoreCase))
+                .Select(t => (JsonNode)t)
+                .ToArray();
+            return new JsonObject
+            {
+                ["type"] = "string",
+                ["enum"] = new JsonArray(nonCaseQuiz)
+            };
+        }
+
+        var rawType = (field.Type ?? "string").Trim();
+        JsonObject schema;
+
+        if (rawType.StartsWith("array<", StringComparison.Ordinal) && rawType.EndsWith('>'))
+        {
+            var inner = rawType[6..^1].Trim();
+            schema = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = BuildInnerTypeSchema(inner, knownNestedTypes)
+            };
+        }
+        else if (knownNestedTypes.Contains(rawType))
+        {
+            return new JsonObject { ["$ref"] = $"#/$defs/{rawType}" };
+        }
+        else if (rawType.StartsWith("object<string,string>", StringComparison.Ordinal))
+        {
+            schema = new JsonObject
+            {
+                ["type"] = "object",
+                ["additionalProperties"] = new JsonObject { ["type"] = "string" }
+            };
+        }
+        else
+        {
+            schema = rawType switch
+            {
+                "boolean" => new JsonObject { ["type"] = "boolean" },
+                "integer" => new JsonObject { ["type"] = "integer" },
+                "number" => new JsonObject { ["type"] = "number" },
+                "object" => new JsonObject { ["type"] = "object" },
+                _ => new JsonObject { ["type"] = "string" }
+            };
+        }
+
+        if (field.AllowedValues is { Count: > 0 })
+            schema["enum"] = new JsonArray(field.AllowedValues.Select(v => (JsonNode)v).ToArray());
+        if (field.MinValue.HasValue)
+            schema["minimum"] = field.MinValue.Value;
+        if (field.MaxValue.HasValue)
+            schema["maximum"] = field.MaxValue.Value;
+        if (field.MaxLength.HasValue)
+            schema["maxLength"] = field.MaxLength.Value;
+        if (!string.IsNullOrWhiteSpace(field.Pattern))
+            schema["pattern"] = field.Pattern;
+
+        return schema;
+    }
+
+    private static JsonObject BuildInnerTypeSchema(string innerType, HashSet<string> knownNestedTypes)
+    {
+        if (innerType.StartsWith("array<", StringComparison.Ordinal) && innerType.EndsWith('>'))
+        {
+            var nested = innerType[6..^1].Trim();
+            return new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = BuildInnerTypeSchema(nested, knownNestedTypes)
+            };
+        }
+
+        if (knownNestedTypes.Contains(innerType))
+            return new JsonObject { ["$ref"] = $"#/$defs/{innerType}" };
+
+        return innerType switch
+        {
+            "boolean" => new JsonObject { ["type"] = "boolean" },
+            "integer" => new JsonObject { ["type"] = "integer" },
+            "number" => new JsonObject { ["type"] = "number" },
+            "object" => new JsonObject { ["type"] = "object" },
+            _ => new JsonObject { ["type"] = "string" }
+        };
+    }
+
+    private IReadOnlyList<string>? ExpandGroupToken(string groupToken) =>
         groupToken switch
         {
-            "@content" => TopicCatalog.Where(t => t.Scope == "content").Select(t => t.Topic).ToList(),
-            "@containers" => TopicCatalog.Where(t => t.Category == "container").Select(t => t.Topic).ToList(),
-            "@blocks" => TopicCatalog.Where(t => t.Category == "block").Select(t => t.Topic).ToList(),
-            "@questions" => TopicCatalog.Where(t => t.Category == "question").Select(t => t.Topic).ToList(),
-            "@other" => TopicCatalog.Where(t => t.Scope == "other").Select(t => t.Topic).ToList(),
-            "@formats" => TopicCatalog.Where(t => t.Category == "format").Select(t => t.Topic).ToList(),
-            "@workflows" => TopicCatalog.Where(t => t.Category == "workflow").Select(t => t.Topic).ToList(),
+            "@content" => _topicCatalog.Where(t => t.Scope == "content").Select(t => t.Topic).ToList(),
+            "@containers" => _topicCatalog.Where(t => t.Category == "container").Select(t => t.Topic).ToList(),
+            "@blocks" => _topicCatalog.Where(t => t.Category == "block").Select(t => t.Topic).ToList(),
+            "@questions" => _topicCatalog.Where(t => t.Category == "question").Select(t => t.Topic).ToList(),
+            "@other" => _topicCatalog.Where(t => t.Scope == "other").Select(t => t.Topic).ToList(),
+            "@formats" => _topicCatalog.Where(t => t.Category == "format").Select(t => t.Topic).ToList(),
+            "@workflows" => _topicCatalog.Where(t => t.Category == "workflow").Select(t => t.Topic).ToList(),
             _ => null
         };
+
+    private IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? BuildNestedTypes(
+        IReadOnlyList<string> activeTopics,
+        bool includeAll)
+    {
+        var result = new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal);
+        if (includeAll)
+        {
+            foreach (var module in _specRegistry.All)
+            {
+                foreach (var (name, fields) in module.NestedTypes)
+                    result[name] = fields;
+            }
+            return result.Count > 0 ? result : null;
+        }
+
+        foreach (var topic in activeTopics)
+        {
+            if (_specRegistry.TryGetByTopic(topic, out var module))
+            {
+                foreach (var (name, fields) in module.NestedTypes)
+                    result[name] = fields;
+            }
+            else if (string.Equals(topic, "article", StringComparison.OrdinalIgnoreCase) &&
+                     _specRegistry.TryGetByTopic("link", out var linkMod))
+            {
+                foreach (var (name, fields) in linkMod.NestedTypes)
+                    result[name] = fields;
+            }
+        }
+
+        return result.Count > 0 ? result : null;
+    }
 
     private static SchemaTopicDefinition BuildSessionSchema() =>
         new(
@@ -447,191 +792,4 @@ public sealed class GetSchemaHandler(
             },
             Scope: "other",
             Category: "format");
-
-    private static SchemaTopicDefinition BuildAnalyzeSchema() =>
-        new(
-            Topic: "analyze",
-            CompactSignature: """
-                // Zero-touch browser verification OR live telemetry analysis
-                // Headless check: mby analyze <webDir> --headless [--static-only] [--timeout 30] [--json]
-                // Telemetry check: mby analyze <webDir> [--all] [--live] [--no-wait] [--json]
-                """,
-            Command: "mby analyze <webDir|report.json> [--headless] [--static-only] [--timeout 30] [--ingest file|-] [--all] [--live] [--no-wait]",
-            Summary: "Verifies generated WebApp DOM/assets/console/overflow headlessly, ingests external telemetry, or reads runtime *.analysis.json.",
-            DisallowUnmappedProperties: false,
-            Fields:
-            [
-                new("--headless", "boolean", false, "Zero-touch headless Edge/Chrome CDP check (slides, images, overflow, KaTeX, console errors -> reports/verify.latest.json)."),
-                new("--static-only", "boolean", false, "Validate HTML/JS/CSS/DATA/asset existence without launching a browser."),
-                new("--timeout", "integer", false, "Headless browser timeout in seconds (default 30).", null, null, null, 5, 180),
-                new("--ingest", "string", false, "Validate and store an analysis telemetry payload (file or '-') into <webDir>/reports/."),
-                new("--live", "boolean", false, "Launch interactive browser preview + /api/analysis endpoint to record *.analysis.json."),
-                new("--all", "boolean", false, "Aggregate all saved *.analysis.json reports in <webDir>/reports.")
-            ],
-            Example: new { command = "mby analyze ./study_web --headless --json" },
-            Scope: "other",
-            Category: "workflow");
-
-    private static SchemaTopicDefinition BuildPkgSchema() =>
-        new(
-            Topic: "pkg",
-            CompactSignature: """
-                // Export/Import portable .mbypkg archive (v0 schema, packageVersion 0.0; desktop or android target)
-                // Export: mby pkg export <wsId> <desktop|android> [outPath.mbypkg] [--include-layout]
-                // Import: mby pkg import <file.mbypkg> [destDir]
-                """,
-            Command: "mby pkg export <wsId> <desktop|android> [outPath] [--include-layout] | mby pkg import <file.mbypkg> [destDir]",
-            Summary: "Mandatory lint runs before export; default export writes <wsId>.mbypkg into the workspace's project root or parent directory.",
-            DisallowUnmappedProperties: false,
-            Fields:
-            [
-                new("targetPlatform", "string", true, "Target package consumer.", ["desktop", "android"]),
-                new("--include-layout", "boolean", false, "Bundle non-default global/entity layout overrides."),
-                new("outputPath", "string", false, "Optional .mbypkg output file path or directory."),
-                new("destDir", "string", false, "Optional import destination directory (defaults to CWD).")
-            ],
-            Example: new { exportCmd = "mby pkg export Session_123 android ./chapter2.mbypkg --json" },
-            Scope: "other",
-            Category: "workflow");
-
-    private static SchemaTopicDefinition BuildBuildSchema() =>
-        new(
-            Topic: "build",
-            CompactSignature: """
-                // Compile Study WebApp from Workspace ID or Canonical session.json (or '-' stdin)
-                // mby build <addr|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
-                """,
-            Command: "mby build <addr|session.json|-> [-o webDir] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
-            Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (+ search index), optionally emits all themes, syncs draft, or runs --verify CDP / --static-only check.",
-            DisallowUnmappedProperties: false,
-            Fields:
-            [
-                new("target", "string", true, "Existing Session_* ID (or workspace DB folder), session.json file, or '-'."),
-                new("-o", "string", false, "Output web directory."),
-                new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
-                new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
-                new("--ephemeral", "boolean", false, "For one-shot builds, compile inside a temporary workspace and delete it afterwards."),
-                new("--all-themes", "boolean", false, "Emit all 4 CSS themes (berry, light, dark, paper) and postMessage theme bridge."),
-                new("--no-signal", "boolean", false, "Suppress .meloberry/events.jsonl event emission."),
-                new("--signal-dir", "string", false, "Override directory for .meloberry/events.jsonl."),
-                new("--sync-draft", "boolean", false, "Sync .meloberry/draft.json from the built source/workspace."),
-                new("--timeout", "integer", false, "Headless browser verification timeout in seconds (default 30).", null, null, null, 5, 180),
-                new("--preview", "boolean", false, "Open interactive local preview server."),
-                new("--no-wait", "boolean", false, "Exit immediately after printing preview URL (with --preview).")
-            ],
-            Example: new { buildCmd = "mby build ./session.json -o ./study_web --verify --json" },
-            Scope: "other",
-            Category: "workflow");
-
-    private static IReadOnlyList<SchemaLayoutPropertySpec> BuildLayoutSpecs() =>
-        EntityLayoutValidationRegistry.GetAllLayoutPropertyDescriptors()
-            .Select(v => new SchemaLayoutPropertySpec(
-                v.Name,
-                v.ValueType,
-                v.DefaultValue,
-                v.MinValue,
-                v.MaxValue,
-                v.AllowedValues,
-                v.ApplicableTargets,
-                v.Description))
-            .ToList();
-
-    private static readonly Dictionary<string, string[]> TopicNestedTypeMap = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["article"] = ["linkCard"],
-        ["mcq"] = ["mcqOption"],
-        ["flashcard"] = ["flashcardSide"],
-        ["relabel"] = ["relabelBox"],
-        ["diagram-explore"] = ["diagramHotspot"],
-        ["reveal"] = ["revealStep"],
-        ["mechanism"] = ["mechanismStep"],
-        ["classify"] = ["classifyItem"],
-        ["match"] = ["matchPair"],
-        ["case"] = ["caseSubQuestion"]
-    };
-
-    private static readonly Dictionary<string, IReadOnlyList<TopicFieldSpec>> AllNestedTypes = new(StringComparer.Ordinal)
-    {
-        ["mcqOption"] =
-        [
-            new("index", "integer", false, "Optional 1-based option slot index (auto-assigned if omitted).", null, null, null, 1, 26),
-            new("text", "string", false, "Option Markdown/KaTeX text (provide text and/or imagePath)."),
-            new("imagePath", "string", false, "Optional option image path (provide text and/or imagePath)."),
-            new("isCorrect", "boolean", false, "Marks this option as a correct answer (default false).")
-        ],
-        ["flashcardSide"] =
-        [
-            new("text", "string", false, "Face Markdown/KaTeX text (provide text and/or imagePath)."),
-            new("imagePath", "string", false, "Optional face image path (provide text and/or imagePath)."),
-            new("position", "string", false, "Text placement relative to image (default 'belowImage').", ["belowImage", "aboveImage"])
-        ],
-        ["relabelBox"] =
-        [
-            new("label", "string", true, "Primary canonical label text."),
-            new("aliases", "array<string>", false, "Optional additional accepted answers in recall mode."),
-            new("rect", "array<number>", true, "Normalized [x, y, w, h] coordinates in 0..1.")
-        ],
-        ["diagramHotspot"] =
-        [
-            new("label", "string", true, "Hotspot label (matched against sidecar when masksPath is set, or displayed directly)."),
-            new("note", "string", true, "Markdown/KaTeX annotation revealed when clicked."),
-            new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (required when no masksPath).")
-        ],
-        ["revealStep"] =
-        [
-            new("heading", "string", true, "Step cue/header text."),
-            new("body", "string", true, "Step Markdown/KaTeX body revealed on click.")
-        ],
-        ["mechanismStep"] =
-        [
-            new("stepId", "integer", false, "Optional step identifier (auto-assigned if omitted)."),
-            new("orderGroup", "integer", false, "1-based sequence group; equal values are parallel/commutative (required when isDistractor is false).", null, null, null, 1, null),
-            new("text", "string", true, "Step Markdown/KaTeX text."),
-            new("isDistractor", "boolean", false, "Marks a decoy step excluded from the correct sequence (default false).")
-        ],
-        ["classifyItem"] =
-        [
-            new("bucket", "string", true, "Target bucket name matching an entry in 'buckets'."),
-            new("text", "string", true, "Sortable item chip Markdown/KaTeX text.")
-        ],
-        ["matchPair"] =
-        [
-            new("left", "string", true, "Left-column prompt item."),
-            new("right", "string", true, "Right-column matching item.")
-        ],
-        ["linkCard"] =
-        [
-            new("id", "string", true, "Unique link card slug referenced via [text](mby://card/<id>)."),
-            new("title", "string", false, "Optional hover card header title."),
-            new("text", "string", false, "Hover card Markdown/KaTeX body text."),
-            new("imagePath", "string", false, "Optional hover card image path.")
-        ],
-        ["caseSubQuestion"] =
-        [
-            new("topic", "string", true, "Non-case quiz topic (mcq, flashcard, fill-blank, assertion-reason, spot-error, diff, mechanism, relabel, classify, match, numeric)."),
-            new("data", "object", true, "Typed payload object matching the sub-question topic schema.")
-        ]
-    };
-
-    private static IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>>? BuildNestedTypes(
-        IReadOnlyList<string> activeTopics,
-        bool includeAll)
-    {
-        if (includeAll)
-            return new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(AllNestedTypes, StringComparer.Ordinal);
-
-        var result = new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal);
-        foreach (var topic in activeTopics)
-        {
-            if (!TopicNestedTypeMap.TryGetValue(topic, out var typeNames))
-                continue;
-            foreach (var typeName in typeNames)
-            {
-                if (AllNestedTypes.TryGetValue(typeName, out var fields))
-                    result[typeName] = fields;
-            }
-        }
-
-        return result.Count > 0 ? result : null;
-    }
 }

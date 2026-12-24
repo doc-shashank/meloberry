@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -17,6 +18,15 @@ public sealed class RevealSpecModule : IContentSpecModule
             new("showFirst", "Show first", "reveal-showFirst")
         ])
     ];
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["revealStep"] =
+            [
+                new("heading", "string", true, "Step cue/header text."),
+                new("body", "string", true, "Step Markdown/KaTeX body revealed on click.")
+            ]
+        };
     public string AuthoringHint => "Provide ordered steps [{heading, body}] with optional title and showFirst.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

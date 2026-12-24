@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -10,6 +11,15 @@ public sealed class ClassifySpecModule : IContentSpecModule
     public static ClassifySpecModule Instance { get; } = new();
 
     public IContentSpecDescriptor Descriptor => ClassifySpecDescriptor.Instance;
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["classifyItem"] =
+            [
+                new("bucket", "string", true, "Target bucket name matching an entry in 'buckets'."),
+                new("text", "string", true, "Sortable item chip Markdown/KaTeX text.")
+            ]
+        };
     public string AuthoringHint => "Provide 2..4 buckets[] and items [{bucket, text}] with optional title and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -36,6 +38,67 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
         public string Category => "question";
         public string DisplayName => "Classification";
         public QuestionType? QuestionType => Ir.QuestionType.Classify;
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<ClassifyPayload>(pq.PayloadJson, out var cl) ||
+                cl is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(cl.Title)) yield return cl.Title;
+            if (cl.Buckets is not null)
+                foreach (var b in cl.Buckets)
+                    if (!string.IsNullOrWhiteSpace(b.Name)) yield return b.Name;
+            if (cl.Items is not null)
+                foreach (var it in cl.Items)
+                    if (!string.IsNullOrWhiteSpace(it.Text)) yield return it.Text;
+            if (!string.IsNullOrWhiteSpace(cl.Explanation)) yield return cl.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "buckets"))
+                return (false, "Classify spec requires a non-empty 'buckets' array.");
+            if (!SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "items"))
+                return (false, "Classify spec requires a non-empty 'items' array.");
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["title"] = "Classify Items",
+                ["buckets"] = new JsonArray("Category A", "Category B"),
+                ["items"] = new JsonArray(
+                    new JsonObject { ["bucket"] = "Category A", ["text"] = "Item 1" },
+                    new JsonObject { ["bucket"] = "Category B", ["text"] = "Item 2" })
+            };
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<ClassifyPayload>(pq.PayloadJson, out var cl) ||
+                cl is null)
+                return null;
+
+            var obj = new JsonObject();
+            if (!string.IsNullOrWhiteSpace(cl.Title)) obj["title"] = cl.Title;
+            var bucketById = (cl.Buckets ?? []).ToDictionary(b => b.BucketId, b => b.Name);
+            obj["buckets"] = new JsonArray((cl.Buckets ?? []).Select(b => (JsonNode)b.Name).ToArray());
+            var items = new JsonArray();
+            foreach (var it in cl.Items ?? [])
+            {
+                items.Add(new JsonObject
+                {
+                    ["bucket"] = bucketById.TryGetValue(it.BucketId, out var bn) ? bn : string.Empty,
+                    ["text"] = it.Text
+                });
+            }
+            obj["items"] = items;
+            if (!string.IsNullOrWhiteSpace(cl.Explanation)) obj["explanation"] = cl.Explanation;
+            return obj;
+        }
 
         public bool IsValidPackagePayload(
             string? payloadJson,

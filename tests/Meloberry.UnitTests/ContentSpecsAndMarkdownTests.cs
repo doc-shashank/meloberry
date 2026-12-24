@@ -185,6 +185,340 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
             var node = ContentSpecStarterFactory.BuildPlaceholderData(topic, null, $"{topic}_1", ref reqPh);
             Assert.NotNull(node);
             Assert.True(node.Count > 0, $"Starter for '{topic}' was empty.");
+
+            var el = WorkspaceIrProjector.ToJsonElement(node);
+            var (isFilled, reason) = DraftReadinessEvaluator.EvaluateSpecContent(
+                new BlueprintSpecInstance($"{topic}_1", topic, 1, Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: el)));
+            Assert.True(isFilled, $"Starter for '{topic}' failed draft readiness: {reason}");
         }
+
+        // Relabel default style is aligned to 'solid' across starter, parser, and schema
+        bool relPh = false;
+        var relStarter = ContentSpecStarterFactory.BuildPlaceholderData("relabel", null, "rel_1", ref relPh);
+        Assert.Equal("solid", relStarter["style"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void DraftReadinessEvaluator_ValidatesCoreFieldsAcrossAll19Specs()
+    {
+        var hollowObj = JsonSerializer.SerializeToElement(new { title = "Placeholder title only" });
+        foreach (var topic in ContentTopicCatalog.AllTopics)
+        {
+            var (isFilled, reason) = DraftReadinessEvaluator.EvaluateSpecContent(
+                new BlueprintSpecInstance($"{topic}_1", topic, 1, Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: hollowObj)));
+            Assert.False(isFilled, $"Topic '{topic}' should reject hollow data lacking core fields.");
+            Assert.False(string.IsNullOrWhiteSpace(reason));
+        }
+    }
+
+    [Fact]
+    public async Task DraftContentValidator_ResolvesMasksPathInsideNestedCaseRelabel_AndLabelsDiagramSidecarErrors()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<IDraftContentValidator>();
+        var sidecarReader = scope.ServiceProvider.GetRequiredService<ISidecarFileReader>();
+
+        var ws = _fx.SubDir("case_relabel_ws");
+        var assetsDir = Path.Combine(ws, "assets");
+        Directory.CreateDirectory(assetsDir);
+        await TestAssets.WritePngAsync(Path.Combine(assetsDir, "nephron.png"));
+        await File.WriteAllTextAsync(Path.Combine(assetsDir, "nephron.meta.json"), """
+            {
+              "pixelWidth": 1000,
+              "pixelHeight": 500,
+              "appliedMasks": [
+                { "text": "Glomerulus", "pixelX": 100, "pixelY": 50, "pixelWidth": 200, "pixelHeight": 100 }
+              ]
+            }
+            """);
+
+        var draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
+            Title: "Case Relabel Sidecar",
+            WorkingDirectory: ws,
+            Components:
+            [
+                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Renal Quiz",
+                [
+                    new BlueprintSpecInstance("c1", "case", 1, Content: new BlueprintContentSource(
+                        BlueprintContentMode.Data,
+                        Data: JsonSerializer.SerializeToElement(new
+                        {
+                            title = "Renal Case",
+                            stem = "Patient presents with proteinuria.",
+                            questions = new object[]
+                            {
+                                new
+                                {
+                                    topic = "relabel",
+                                    data = new
+                                    {
+                                        imagePath = "assets/nephron.png",
+                                        mode = "bank",
+                                        style = "solid",
+                                        masksPath = "assets/nephron.meta.json"
+                                    }
+                                },
+                                new
+                                {
+                                    topic = "numeric",
+                                    data = new
+                                    {
+                                        prompt = "Normal GFR (mL/min)?",
+                                        answer = 120,
+                                        tolerance = 10,
+                                        toleranceMode = "percent"
+                                    }
+                                }
+                            }
+                        })))
+                ])
+            ]), ws);
+
+        var issues = await validator.ValidateDraftAsync(draft, ws);
+        Assert.Empty(issues);
+
+        // Diagram-explore sidecar error reports 'Diagram-explore' (not 'Relabel')
+        var missingDiagSidecar = await SpecMaterializer.ResolveDiagramHotspotsFromSidecarAsync(
+            "assets/missing.meta.json",
+            [new DiagramHotspot(0, "Glomerulus", "Note", [])],
+            ws,
+            sidecarReader);
+        Assert.False(missingDiagSidecar.IsSuccess);
+        Assert.Contains("Diagram-explore", missingDiagSidecar.Error!.Description);
+        Assert.DoesNotContain("Relabel", missingDiagSidecar.Error.Description);
+    }
+
+    [Fact]
+    public async Task GetSchemaHandler_SupportsContributors_VariantSubtypes_ModuleNestedTypes_AndFullJsonSchema()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var schemaHandler = scope.ServiceProvider.GetRequiredService<GetSchemaHandler>();
+
+        // Contributed non-content topics resolve cleanly via ISchemaTopicContributor
+        var contribRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["layouts", "build", "pkg", "analyze"]));
+        Assert.True(contribRes.IsSuccess, contribRes.Error?.Description);
+        Assert.NotNull(contribRes.Value.LayoutProperties);
+        Assert.NotEmpty(contribRes.Value.LayoutProperties!);
+        Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "build");
+        Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "pkg");
+        Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "analyze");
+
+        // Variant-aware starter templates via Subtype
+        var mcqMultiRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["mcq"], IncludeTemplates: true, IncludeNested: true, Subtype: "multi"));
+        Assert.True(mcqMultiRes.IsSuccess, mcqMultiRes.Error?.Description);
+        var mcqStarter = Assert.Single(mcqMultiRes.Value.Schemas).StarterData!.Value;
+        Assert.True(mcqStarter.GetProperty("isMultiCorrect").GetBoolean());
+        Assert.NotNull(mcqMultiRes.Value.NestedTypes);
+        Assert.True(mcqMultiRes.Value.NestedTypes!.ContainsKey("mcqOption"));
+
+        var diffSpotRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["diff"], IncludeTemplates: true, Subtype: "spot-wrong bank"));
+        Assert.True(diffSpotRes.IsSuccess, diffSpotRes.Error?.Description);
+        var diffStarter = Assert.Single(diffSpotRes.Value.Schemas).StarterData!.Value;
+        Assert.Equal("spot-wrong", diffStarter.GetProperty("mode").GetString());
+        Assert.True(diffStarter.GetProperty("bank").GetBoolean());
+
+        // Full Draft 2020-12 JSON Schema emits per-topic specData_* $defs and allOf discriminators for all 19 specs
+        var fullSchemaRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["session-ir"], IncludeJsonSchema: true));
+        Assert.True(fullSchemaRes.IsSuccess, fullSchemaRes.Error?.Description);
+        var jsonSchema = fullSchemaRes.Value.SessionIrJsonSchema!.Value;
+        var defs = jsonSchema.GetProperty("$defs");
+        foreach (var topic in ContentTopicCatalog.AllTopics)
+        {
+            var defKey = $"specData_{topic.Replace('-', '_')}";
+            Assert.True(defs.TryGetProperty(defKey, out var topicDataDef), $"Missing $defs.{defKey} in strict JSON Schema.");
+            Assert.Equal("object", topicDataDef.GetProperty("type").GetString());
+        }
+        var specAllOf = defs.GetProperty("spec").GetProperty("allOf");
+        Assert.Equal(ContentTopicCatalog.AllTopics.Count, specAllOf.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task SessionIrLoader_SuggestsClosestPropertyNameOnTypo()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var loader = scope.ServiceProvider.GetRequiredService<ISessionIrLoader>();
+
+        var typoJson = """
+            {
+              "schemaVersion": "0.0",
+              "title": "Typo Hints",
+              "components": [
+                {
+                  "id": "a1",
+                  "kind": "article",
+                  "title": "Art",
+                  "specs": [
+                    { "id": "img1", "topic": "image", "data": { "imgPath": "assets/a.png", "ImagePath": "assets/a.png" } }
+                  ]
+                },
+                {
+                  "id": "q1",
+                  "kind": "quiz",
+                  "title": "Quiz",
+                  "specs": [
+                    {
+                      "id": "m1",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Q?",
+                        "explanationText": "Because.",
+                        "zzzTotallyUnrelated": 1,
+                        "options": [
+                          { "text": "A", "isCorrect": true },
+                          { "text": "B", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var res = await loader.LoadJsonAsync(typoJson, _fx.WorkDir);
+        Assert.False(res.IsSuccess);
+
+        var imgPathIssue = Assert.Single(res.Issues, i => i.Path.EndsWith(".imgPath", StringComparison.Ordinal));
+        Assert.Equal("Did you mean 'imagePath'?", imgPathIssue.Hint);
+
+        var caseIssue = Assert.Single(res.Issues, i => i.Path.EndsWith(".ImagePath", StringComparison.Ordinal));
+        Assert.Equal("Did you mean 'imagePath'?", caseIssue.Hint);
+
+        var expIssue = Assert.Single(res.Issues, i => i.Path.EndsWith(".explanationText", StringComparison.Ordinal));
+        Assert.Equal("Did you mean 'explanation'?", expIssue.Hint);
+
+        var unrelatedIssue = Assert.Single(res.Issues, i => i.Path.EndsWith(".zzzTotallyUnrelated", StringComparison.Ordinal));
+        Assert.Null(unrelatedIssue.Hint);
+    }
+
+    [Fact]
+    public async Task SmarterLinter_SessionCensus_And_SubtypeRoundTrip_WorkTogether()
+    {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var lint = scope.ServiceProvider.GetRequiredService<LintHandler>();
+        var censusHandler = scope.ServiceProvider.GetRequiredService<GetSessionCensusHandler>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+        var srcDir = _fx.SubDir("smart_lint_src");
+        await TestAssets.WritePngAsync(Path.Combine(srcDir, "fig.png"));
+
+        var json = """
+            {
+              "schemaVersion": "0.0",
+              "title": "Smart Lint & Census",
+              "components": [
+                {
+                  "id": "art_main",
+                  "kind": "article",
+                  "title": "Article",
+                  "specs": [
+                    { "id": "s_txt", "topic": "text", "data": { "text": "Review $E = mc^2$ and [used](mby://card/used_card)." } },
+                    { "id": "s_call", "topic": "callout", "data": { "tone": "warning", "text": "Watch out." } },
+                    {
+                      "id": "s_diag",
+                      "topic": "diagram-explore",
+                      "data": {
+                        "imagePath": "fig.png",
+                        "hotspots": [
+                          { "label": "Node A", "note": "First", "rect": [0.1, 0.1, 0.2, 0.2] },
+                          { "label": "node a", "note": "Duplicate label", "rect": [0.4, 0.1, 0.2, 0.2] }
+                        ]
+                      }
+                    },
+                    { "id": "l_used", "topic": "link", "data": { "id": "used_card", "text": "Used card body." } },
+                    { "id": "l_unused", "topic": "link", "data": { "id": "orphan_card", "text": "Never referenced." } }
+                  ]
+                },
+                {
+                  "id": "quiz_main",
+                  "kind": "quiz",
+                  "title": "Quiz",
+                  "specs": [
+                    {
+                      "id": "q_mcq",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Pick one?",
+                        "isMultiCorrect": true,
+                        "explanation": "See [missing card](mby://card/ghost_card) and [missing art](mby://article/no_such_art).",
+                        "options": [
+                          { "text": "Same", "isCorrect": true },
+                          { "text": "same", "isCorrect": false }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "q_rel",
+                      "topic": "relabel",
+                      "data": {
+                        "imagePath": "fig.png",
+                        "mode": "recall",
+                        "boxes": [
+                          { "label": "Aorta", "rect": [0.1, 0.1, 0.2, 0.2] },
+                          { "label": "aorta", "rect": [0.5, 0.1, 0.2, 0.2] }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var irPath = Path.Combine(srcDir, "session.json");
+        await File.WriteAllTextAsync(irPath, json);
+
+        var applied = await apply.HandleAsync(new ApplySpecCommand(irPath, WorkingDirectory: _fx.WorkDir));
+        Assert.True(applied.IsSuccess, applied.Error?.Description);
+
+        var lintRes = await lint.HandleAsync(new LintCommand(applied.Value.TargetId));
+        Assert.True(lintRes.IsSuccess, lintRes.Error?.Description);
+        var report = lintRes.Value;
+
+        Assert.Contains(report.Issues, i => i.Code == "Lint.UnusedLinkCard" && i.Severity == "Warning");
+        var missingCardIssue = Assert.Single(report.Issues, i => i.Code == "Lint.MissingLinkCard");
+        Assert.DoesNotContain(":::link", missingCardIssue.Message);
+        Assert.Contains("topic 'link'", missingCardIssue.Message);
+        Assert.Contains(report.Issues, i => i.Code == "Lint.UnresolvedArticleLink");
+        Assert.Contains(report.Issues, i => i.Code == "Lint.MultiCorrectSingleAnswer" && i.Severity == "Warning");
+        Assert.Contains(report.Issues, i => i.Code == "Lint.DuplicateMcqOption" && i.Severity == "Warning");
+        Assert.Contains(report.Issues, i => i.Code == "Lint.DuplicateDiagramHotspot" && i.Severity == "Warning");
+        Assert.Contains(report.Issues, i => i.Code == "Lint.DuplicateRelabelBox" && i.Severity == "Warning");
+
+        // Census is attached to session lint reports and available via GetSessionCensusHandler
+        Assert.NotNull(report.Census);
+        var censusRes = await censusHandler.HandleAsync(new GetSessionCensusQuery(applied.Value.TargetId));
+        Assert.True(censusRes.IsSuccess, censusRes.Error?.Description);
+        var census = censusRes.Value.Census;
+        Assert.Equal(2, census.ComponentCount);
+        Assert.Equal(1, census.ArticleCount);
+        Assert.Equal(1, census.QuizCount);
+        Assert.Equal(3, census.BlockCount);
+        Assert.Equal(2, census.LinkCardCount);
+        Assert.Equal(2, census.QuestionCount);
+        Assert.Equal(7, census.TotalSpecs);
+        Assert.Equal(1, census.UniqueAssetCount);
+        Assert.Equal(2, census.HotspotCount);
+        Assert.Equal(2, census.RelabelBoxCount);
+        Assert.True(census.HasMath);
+        Assert.True(census.WordCount > 20);
+        Assert.True(census.EstimatedReadingMinutes >= 1);
+
+        // Projected IR preserves inferred subtypes across both blocks and questions
+        var loaded = await repo.FindSessionAsync(applied.Value.TargetId);
+        Assert.NotNull(loaded);
+        using var projectedDoc = JsonDocument.Parse(WorkspaceIrProjector.ProjectSessionToIrJson(loaded!.Session));
+        var comps = projectedDoc.RootElement.GetProperty("components");
+        var calloutSpec = comps[0].GetProperty("specs").EnumerateArray().Single(s => s.GetProperty("topic").GetString() == "callout");
+        Assert.Equal("warning", calloutSpec.GetProperty("subtype").GetString());
+        var mcqSpec = comps[1].GetProperty("specs").EnumerateArray().Single(s => s.GetProperty("topic").GetString() == "mcq");
+        Assert.Equal("multi", mcqSpec.GetProperty("subtype").GetString());
+        var relSpec = comps[1].GetProperty("specs").EnumerateArray().Single(s => s.GetProperty("topic").GetString() == "relabel");
+        Assert.Equal("recall", relSpec.GetProperty("subtype").GetString());
     }
 }

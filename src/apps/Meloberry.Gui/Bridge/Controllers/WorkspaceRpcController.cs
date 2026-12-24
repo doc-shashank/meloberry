@@ -77,12 +77,15 @@ public sealed class WorkspaceRpcController(
             case "spec.get":
             {
                 var topics = RpcParams.GetStringList(parameters, "topics");
+                var subtype = RpcParams.GetString(parameters, "subtype");
 
                 var query = new GetSchemaQuery(
                     Topics: topics,
                     IncludeIcons: RpcParams.GetBool(parameters, "includeIcons"),
                     IncludeNested: RpcParams.GetBool(parameters, "includeNested"),
-                    IncludeTemplates: RpcParams.GetBool(parameters, "includeTemplates"));
+                    IncludeTemplates: RpcParams.GetBool(parameters, "includeTemplates") || !string.IsNullOrWhiteSpace(subtype),
+                    IncludeJsonSchema: RpcParams.GetBool(parameters, "includeJsonSchema"),
+                    Subtype: subtype);
                 return RpcParams.Box(await getSchemaHandler.HandleAsync(query, cancellationToken));
             }
 

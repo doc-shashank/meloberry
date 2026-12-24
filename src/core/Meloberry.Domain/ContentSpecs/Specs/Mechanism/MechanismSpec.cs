@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -26,6 +28,64 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
         public string Category => "question";
         public string DisplayName => "Mechanism Sequence";
         public QuestionType? QuestionType => Ir.QuestionType.Mechanism;
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var mp) ||
+                mp is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(mp.Title)) yield return mp.Title;
+            if (mp.Steps is not null)
+                foreach (var st in mp.Steps)
+                    if (!string.IsNullOrWhiteSpace(st.Text)) yield return st.Text;
+            if (!string.IsNullOrWhiteSpace(mp.Explanation)) yield return mp.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+            SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "steps")
+                ? (true, null)
+                : (false, "Mechanism spec requires a non-empty 'steps' array.");
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+        {
+            var steps = new JsonArray(
+                new JsonObject { ["orderGroup"] = 1, ["text"] = "Initial trigger", ["isDistractor"] = false },
+                new JsonObject { ["orderGroup"] = 2, ["text"] = "Downstream cascade", ["isDistractor"] = false });
+            if (SpecDescriptorHelpers.HasToken(subtypeTokens, "parallel"))
+                steps.Add(new JsonObject { ["orderGroup"] = 2, ["text"] = "Parallel branch effect", ["isDistractor"] = false });
+            if (SpecDescriptorHelpers.HasToken(subtypeTokens, "distractors"))
+                steps.Add(new JsonObject { ["text"] = "Decoy distractor step", ["isDistractor"] = true });
+
+            return new JsonObject
+            {
+                ["title"] = "Mechanism Sequence",
+                ["steps"] = steps
+            };
+        }
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<MechanismPayload>(pq.PayloadJson, out var mp) ||
+                mp is null)
+                return null;
+
+            var obj = new JsonObject();
+            if (!string.IsNullOrWhiteSpace(mp.Title)) obj["title"] = mp.Title;
+            var steps = new JsonArray();
+            foreach (var st in mp.Steps ?? [])
+            {
+                var stObj = new JsonObject { ["text"] = st.Text };
+                if (st.IsDistractor) stObj["isDistractor"] = true;
+                else stObj["orderGroup"] = st.OrderGroup;
+                steps.Add(stObj);
+            }
+            obj["steps"] = steps;
+            if (!string.IsNullOrWhiteSpace(mp.Explanation)) obj["explanation"] = mp.Explanation;
+            return obj;
+        }
 
         public bool IsValidPackagePayload(
             string? payloadJson,
