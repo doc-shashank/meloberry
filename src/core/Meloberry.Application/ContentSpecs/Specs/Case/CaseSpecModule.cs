@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,6 +12,15 @@ public sealed class CaseSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => CaseSpecDescriptor.Instance;
     public bool SupportsImage => true;
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["caseSubQuestion"] =
+            [
+                new("topic", "string", true, "Non-case quiz topic (mcq, flashcard, fill-blank, assertion-reason, spot-error, diff, mechanism, relabel, classify, match, numeric)."),
+                new("data", "object", true, "Typed payload object matching the sub-question topic schema.")
+            ]
+        };
     public string AuthoringHint => "Provide shared stem and >=2 non-case sub-questions [{topic, data}].";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

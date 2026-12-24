@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
@@ -183,6 +185,49 @@ namespace Meloberry.Domain.ContentSpecs.Specs.SpotError
             {
                 assets.Add(se.ImagePath);
             }
+        }
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var se) ||
+                se is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(se.Text)) yield return se.Text;
+            if (!string.IsNullOrWhiteSpace(se.Explanation)) yield return se.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+            SpecDescriptorHelpers.HasNonEmptyString(dataObject, "text")
+                ? (true, null)
+                : (false, "Spot-error spec requires a non-empty 'text' statement.");
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["text"] = "The [left ventricle] pumps blood into the [~~pulmonary artery~~ -> aorta].",
+                ["requireFix"] = SpecDescriptorHelpers.HasToken(subtypeTokens, "requireFix"),
+                ["allowNoError"] = SpecDescriptorHelpers.HasToken(subtypeTokens, "allowNoError")
+            };
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<SpotErrorPayload>(pq.PayloadJson, out var se) ||
+                se is null)
+                return null;
+
+            var obj = new JsonObject
+            {
+                ["text"] = se.Text,
+                ["requireFix"] = se.RequireFix,
+                ["allowNoError"] = se.AllowNoError,
+                ["noError"] = se.NoError
+            };
+            if (!string.IsNullOrWhiteSpace(se.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(se.ImagePath);
+            if (!string.IsNullOrWhiteSpace(se.Explanation)) obj["explanation"] = se.Explanation;
+            return obj;
         }
 
         public bool IsValidPackagePayload(

@@ -21,7 +21,8 @@ namespace Meloberry.Infrastructure.WebApp;
 /// </summary>
 public sealed class DraftCanvasPageBuilder(
     ISessionIrLoader sessionIrLoader,
-    ISpecIconProvider specIconProvider) : IDraftCanvasPageBuilder
+    ISpecIconProvider specIconProvider,
+    ISidecarFileReader sidecarFileReader) : IDraftCanvasPageBuilder
 {
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
@@ -885,6 +886,7 @@ body[data-canvas-mode="interact"] .cv-empty-placeholder .cv-starter-btn { displa
             spec.Id,
             parseRes.Value,
             fullWs,
+            sidecarFileReader,
             articleBlocks,
             linkCards,
             quizQuestions,

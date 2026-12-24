@@ -8,7 +8,8 @@ public static class ConfinedFileResolver
         string rawPath,
         string componentBaseDir,
         string? specRootDir,
-        out string resolvedPath)
+        out string resolvedPath,
+        Func<string, bool>? fileExists = null)
     {
         resolvedPath = string.Empty;
         if (string.IsNullOrWhiteSpace(rawPath)) return false;
@@ -22,9 +23,10 @@ public static class ConfinedFileResolver
         else
             return false;
 
-        if (!File.Exists(resolvedPath) && !PathConfinement.StartsWithParentTraversal(rawPath))
+        var existsCheck = fileExists ?? File.Exists;
+        if (!existsCheck(resolvedPath) && !PathConfinement.StartsWithParentTraversal(rawPath))
         {
-            if (!string.IsNullOrWhiteSpace(specRootDir) && PathConfinement.TryResolveInside(specRootDir, rawPath, out var rootFallback) && File.Exists(rootFallback))
+            if (!string.IsNullOrWhiteSpace(specRootDir) && PathConfinement.TryResolveInside(specRootDir, rawPath, out var rootFallback) && existsCheck(rootFallback))
                 resolvedPath = rootFallback;
         }
 

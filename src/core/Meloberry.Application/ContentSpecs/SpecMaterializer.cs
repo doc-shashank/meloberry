@@ -24,20 +24,25 @@ public static class SpecMaterializer
     public static Result<string> ResolveConfinedSidecarFile(
         string rawPath,
         string componentBaseDirectory,
-        string? specRootDirectory = null)
+        ISidecarFileReader fileReader,
+        string? specRootDirectory = null,
+        string specLabel = "Relabel",
+        string errorPrefix = "Relabel")
     {
+        ArgumentNullException.ThrowIfNull(fileReader);
+
         if (string.IsNullOrWhiteSpace(rawPath))
-            return new Error("Asset.InvalidPath", "Relabel masksPath cannot be empty.", ErrorType.Validation);
+            return new Error("Asset.InvalidPath", $"{specLabel} masksPath cannot be empty.", ErrorType.Validation);
 
-        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath))
-            return new Error("Asset.InvalidPath", $"Relabel masksPath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
+        if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath, fileReader.FileExists))
+            return new Error("Asset.InvalidPath", $"{specLabel} masksPath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
 
-        if (!File.Exists(resolvedPath))
-            return new Error("Json.FileNotFound", $"Relabel masks sidecar file '{rawPath}' was not found.", ErrorType.NotFound);
+        if (!fileReader.FileExists(resolvedPath))
+            return new Error("Json.FileNotFound", $"{specLabel} masks sidecar file '{rawPath}' was not found.", ErrorType.NotFound);
 
-        var fileInfo = new FileInfo(resolvedPath);
-        if (fileInfo.Length > MaxSidecarBytes)
-            return new Error("Relabel.SidecarTooLarge", $"Relabel masks sidecar '{rawPath}' exceeds the 5 MB limit ({fileInfo.Length} bytes).", ErrorType.Validation);
+        var fileLength = fileReader.GetFileLength(resolvedPath);
+        if (fileLength > MaxSidecarBytes)
+            return new Error($"{errorPrefix}.SidecarTooLarge", $"{specLabel} masks sidecar '{rawPath}' exceeds the 5 MB limit ({fileLength} bytes).", ErrorType.Validation);
 
         return resolvedPath;
     }
@@ -46,36 +51,51 @@ public static class SpecMaterializer
         string rawMasksPath,
         IReadOnlyList<DiagramHotspot>? rawHotspots,
         string componentBaseDirectory,
+        ISidecarFileReader fileReader,
         string? specRootDirectory = null,
         CancellationToken cancellationToken = default)
     {
-        var sidecarRes = ResolveConfinedSidecarFile(rawMasksPath, componentBaseDirectory, specRootDirectory);
+        var sidecarRes = ResolveConfinedSidecarFile(
+            rawMasksPath,
+            componentBaseDirectory,
+            fileReader,
+            specRootDirectory,
+            specLabel: "Diagram-explore",
+            errorPrefix: "DiagramExplore");
         if (!sidecarRes.IsSuccess)
             return sidecarRes.Error!;
 
-        return await LoadDiagramHotspotsFromFileAsync(sidecarRes.Value, rawHotspots, cancellationToken);
+        return await LoadDiagramHotspotsFromFileAsync(sidecarRes.Value, rawHotspots, fileReader, cancellationToken);
     }
 
     public static async Task<Result<IReadOnlyList<RelabelBox>>> ResolveRelabelBoxesFromSidecarAsync(
         string rawMasksPath,
         IReadOnlyList<string>? include,
         string componentBaseDirectory,
+        ISidecarFileReader fileReader,
         string? specRootDirectory = null,
         CancellationToken cancellationToken = default)
     {
-        var sidecarRes = ResolveConfinedSidecarFile(rawMasksPath, componentBaseDirectory, specRootDirectory);
+        var sidecarRes = ResolveConfinedSidecarFile(
+            rawMasksPath,
+            componentBaseDirectory,
+            fileReader,
+            specRootDirectory,
+            specLabel: "Relabel",
+            errorPrefix: "Relabel");
         if (!sidecarRes.IsSuccess)
             return sidecarRes.Error!;
 
-        return await LoadRelabelBoxesFromFileAsync(sidecarRes.Value, rawMasksPath, include, cancellationToken);
+        return await LoadRelabelBoxesFromFileAsync(sidecarRes.Value, rawMasksPath, include, fileReader, cancellationToken);
     }
 
     private static async Task<Result<IReadOnlyList<DiagramHotspot>>> LoadDiagramHotspotsFromFileAsync(
         string sidecarFullPath,
         IReadOnlyList<DiagramHotspot>? rawHotspots,
+        ISidecarFileReader fileReader,
         CancellationToken cancellationToken)
     {
-        var rawSidecar = await File.ReadAllTextAsync(sidecarFullPath, cancellationToken);
+        var rawSidecar = await fileReader.ReadAllTextAsync(sidecarFullPath, cancellationToken);
         var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar);
         if (!boxesRes.IsSuccess)
             return boxesRes.Error!;
@@ -92,9 +112,10 @@ public static class SpecMaterializer
         string sidecarFullPath,
         string rawMasksPath,
         IReadOnlyList<string>? include,
+        ISidecarFileReader fileReader,
         CancellationToken cancellationToken)
     {
-        var rawSidecar = await File.ReadAllTextAsync(sidecarFullPath, cancellationToken);
+        var rawSidecar = await fileReader.ReadAllTextAsync(sidecarFullPath, cancellationToken);
         var boxesRes = PayloadRules.ParseMaskSidecarJson(rawSidecar, include);
         if (!boxesRes.IsSuccess)
             return boxesRes.Error!;
@@ -110,6 +131,7 @@ public static class SpecMaterializer
         string specId,
         DeclarativeApplySpec parsed,
         string fullWs,
+        ISidecarFileReader fileReader,
         List<ArticleBlock> articleBlocks,
         List<ArticleLinkCard> linkCards,
         List<Question> quizQuestions,
@@ -117,6 +139,7 @@ public static class SpecMaterializer
         List<SpecMaterializationIssue> issues,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(fileReader);
         var blocks = parsed.Blocks ?? parsed.Components?.FirstOrDefault()?.Blocks;
         var links = parsed.Links ?? parsed.Components?.FirstOrDefault()?.Links;
         var questions = parsed.Questions ?? parsed.Components?.FirstOrDefault()?.Questions;
@@ -171,14 +194,14 @@ public static class SpecMaterializer
                         imgPath = !string.IsNullOrWhiteSpace(parsedDiag.ImagePath) ? parsedDiag.ImagePath : b.ImagePath;
                         if (!string.IsNullOrWhiteSpace(parsedDiag.MasksPath))
                         {
-                            if (!PathConfinement.TryResolveInside(fullWs, parsedDiag.MasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
+                            if (!PathConfinement.TryResolveInside(fullWs, parsedDiag.MasksPath, out var sidecarFull) || !fileReader.FileExists(sidecarFull))
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
                                     $"Referenced masks sidecar '{parsedDiag.MasksPath}' was not found.",
                                     "Extract or copy the .meta.json file into ./assets/."));
                                 continue;
                             }
-                            var resolved = await LoadDiagramHotspotsFromFileAsync(sidecarFull, parsedDiag.Hotspots, cancellationToken);
+                            var resolved = await LoadDiagramHotspotsFromFileAsync(sidecarFull, parsedDiag.Hotspots, fileReader, cancellationToken);
                             if (!resolved.IsSuccess)
                             {
                                 issues.Add(new SpecMaterializationIssue(componentId, specId, resolved.Error!.Code, resolved.Error!.Description, resolved.Error!.Hint));
@@ -224,38 +247,22 @@ public static class SpecMaterializer
                 else if (Quiz.TryParseQuestionType(qTypeNorm, out var qType))
                 {
                     string payloadJson = q.PayloadJson ?? "{}";
-                    if (qType == QuestionType.RelabelImage &&
-                        PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var parsedRel) &&
-                        parsedRel is not null &&
-                        !string.IsNullOrWhiteSpace(parsedRel.MasksPath))
+                    if (qType == QuestionType.RelabelImage)
                     {
-                        if (!PathConfinement.TryResolveInside(fullWs, parsedRel.MasksPath, out var sidecarFull) || !File.Exists(sidecarFull))
-                        {
-                            issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
-                                $"Referenced masks sidecar '{parsedRel.MasksPath}' was not found.",
-                                "Extract or copy the .meta.json file into ./assets/."));
+                        var resolvedPayload = await TryResolveInMemoryRelabelPayloadAsync(
+                            componentId, specId, payloadJson, q.ImagePath, fullWs, fileReader, issues, cancellationToken);
+                        if (resolvedPayload is null)
                             continue;
-                        }
-                        var boxesRes = await LoadRelabelBoxesFromFileAsync(sidecarFull, parsedRel.MasksPath, parsedRel.Include, cancellationToken);
-                        if (!boxesRes.IsSuccess)
-                        {
-                            issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
-                            continue;
-                        }
-                        var imgPath = !string.IsNullOrWhiteSpace(parsedRel.ImagePath) ? parsedRel.ImagePath : (q.ImagePath ?? string.Empty);
-                        payloadJson = PayloadCodec.Serialize(parsedRel with
-                        {
-                            ImagePath = imgPath,
-                            Boxes = boxesRes.Value,
-                            MasksPath = null,
-                            Include = null
-                        });
+                        payloadJson = resolvedPayload;
                     }
                     else if (qType == QuestionType.CaseGroup && q.SubQuestions is { Count: > 0 })
                     {
                         if (PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var parsedCase) && parsedCase is not null)
                         {
-                            var subs = BuildInMemoryCaseSubQuestions(q.SubQuestions);
+                            var subs = await BuildInMemoryCaseSubQuestionsAsync(
+                                componentId, specId, q.SubQuestions, fullWs, fileReader, issues, cancellationToken);
+                            if (subs is null)
+                                continue;
                             payloadJson = PayloadCodec.Serialize(parsedCase with { Questions = subs });
                         }
                     }
@@ -266,15 +273,66 @@ public static class SpecMaterializer
         }
     }
 
-    private static List<CaseSubQuestion> BuildInMemoryCaseSubQuestions(IReadOnlyList<JsonQuestionSpec> subSpecs)
+    private static async Task<string?> TryResolveInMemoryRelabelPayloadAsync(
+        string componentId,
+        string specId,
+        string payloadJson,
+        string? fallbackImagePath,
+        string fullWs,
+        ISidecarFileReader fileReader,
+        List<SpecMaterializationIssue> issues,
+        CancellationToken cancellationToken)
+    {
+        if (!PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var parsedRel) ||
+            parsedRel is null ||
+            string.IsNullOrWhiteSpace(parsedRel.MasksPath))
+        {
+            return payloadJson;
+        }
+
+        if (!PathConfinement.TryResolveInside(fullWs, parsedRel.MasksPath, out var sidecarFull) || !fileReader.FileExists(sidecarFull))
+        {
+            issues.Add(new SpecMaterializationIssue(componentId, specId, "Draft.AssetNotFound",
+                $"Referenced masks sidecar '{parsedRel.MasksPath}' was not found.",
+                "Extract or copy the .meta.json file into ./assets/."));
+            return null;
+        }
+
+        var boxesRes = await LoadRelabelBoxesFromFileAsync(sidecarFull, parsedRel.MasksPath, parsedRel.Include, fileReader, cancellationToken);
+        if (!boxesRes.IsSuccess)
+        {
+            issues.Add(new SpecMaterializationIssue(componentId, specId, boxesRes.Error!.Code, boxesRes.Error!.Description, boxesRes.Error!.Hint));
+            return null;
+        }
+
+        var imgPath = !string.IsNullOrWhiteSpace(parsedRel.ImagePath) ? parsedRel.ImagePath : (fallbackImagePath ?? string.Empty);
+        return PayloadCodec.Serialize(parsedRel with
+        {
+            ImagePath = imgPath,
+            Boxes = boxesRes.Value,
+            MasksPath = null,
+            Include = null
+        });
+    }
+
+    private static async Task<List<CaseSubQuestion>?> BuildInMemoryCaseSubQuestionsAsync(
+        string componentId,
+        string specId,
+        IReadOnlyList<JsonQuestionSpec> subSpecs,
+        string fullWs,
+        ISidecarFileReader fileReader,
+        List<SpecMaterializationIssue> issues,
+        CancellationToken cancellationToken)
     {
         var subs = new List<CaseSubQuestion>(subSpecs.Count);
+        bool failed = false;
         for (int si = 0; si < subSpecs.Count; si++)
         {
             var sq = subSpecs[si];
             var sqNorm = (sq.Type ?? string.Empty).Trim().ToLowerInvariant();
             CaseSubMcqData? subMcq = null;
             CaseSubFlashcardData? subFc = null;
+            string? subPayloadJson = sq.PayloadJson;
             if (sqNorm == "mcq")
             {
                 var subOpts = (sq.Options ?? [])
@@ -295,14 +353,25 @@ public static class SpecMaterializer
                     Front: new CaseSubFlashcardSide(sq.Front?.Text, sq.Front?.ImagePath, sq.Front?.TextPosition ?? "belowImage"),
                     Back: new CaseSubFlashcardSide(sq.Back?.Text, sq.Back?.ImagePath, sq.Back?.TextPosition ?? "belowImage"));
             }
+            else if (sqNorm == "relabel" && !string.IsNullOrWhiteSpace(subPayloadJson))
+            {
+                var resolvedSubPayload = await TryResolveInMemoryRelabelPayloadAsync(
+                    componentId, specId, subPayloadJson, sq.ImagePath, fullWs, fileReader, issues, cancellationToken);
+                if (resolvedSubPayload is null)
+                {
+                    failed = true;
+                    continue;
+                }
+                subPayloadJson = resolvedSubPayload;
+            }
             subs.Add(new CaseSubQuestion(
                 Index: si + 1,
                 Type: sqNorm,
                 Mcq: subMcq,
                 Flashcard: subFc,
-                PayloadJson: sq.PayloadJson));
+                PayloadJson: subPayloadJson));
         }
-        return subs;
+        return failed ? null : subs;
     }
 
     public static CaseSubQuestion ToCaseSubQuestion(int index, Question question) => question switch

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
@@ -175,6 +177,79 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
         public string Category => "question";
         public string DisplayName => "Differentiation Table";
         public QuestionType? QuestionType => Ir.QuestionType.Differentiation;
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<DifferentiationPayload>(pq.PayloadJson, out var dp) ||
+                dp is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(dp.Title)) yield return dp.Title;
+            if (dp.Headers is not null)
+                foreach (var h in dp.Headers)
+                    if (!string.IsNullOrWhiteSpace(h)) yield return h;
+            if (dp.Rows is not null)
+                foreach (var row in dp.Rows)
+                    if (row is not null)
+                        foreach (var cell in row)
+                            if (!string.IsNullOrWhiteSpace(cell)) yield return cell;
+            if (!string.IsNullOrWhiteSpace(dp.Explanation)) yield return dp.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "mode"))
+                return (false, "Diff spec requires a 'mode' ('fill', 'spot-wrong', or 'rearrange').");
+            if (!SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "headers") &&
+                !SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "rows"))
+            {
+                return (false, "Diff spec requires non-empty 'headers' and 'rows' (or a Markdown bodyFile).");
+            }
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+        {
+            var mode = SpecDescriptorHelpers.FirstMatchingToken(subtypeTokens, "fill", "spot-wrong", "rearrange") ?? "fill";
+            bool bank = SpecDescriptorHelpers.HasToken(subtypeTokens, "bank");
+            var row = mode switch
+            {
+                "spot-wrong" => new JsonArray("Onset", "Acute", "~~Instantaneous~~ -> Chronic"),
+                "rearrange" => new JsonArray("Onset", "Acute", "Chronic"),
+                _ => new JsonArray("Onset", "{{Acute}}", "{{Chronic}}")
+            };
+            return new JsonObject
+            {
+                ["mode"] = mode,
+                ["bank"] = bank,
+                ["title"] = "Differentiation Table",
+                ["headers"] = new JsonArray("Feature", "Condition A", "Condition B"),
+                ["alignments"] = new JsonArray("left", "left", "left"),
+                ["rows"] = new JsonArray(row)
+            };
+        }
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<DifferentiationPayload>(pq.PayloadJson, out var dp) ||
+                dp is null)
+                return null;
+
+            var obj = new JsonObject { ["mode"] = dp.Mode };
+            if (!string.IsNullOrWhiteSpace(dp.Title)) obj["title"] = dp.Title;
+            if (dp.Bank) obj["bank"] = true;
+            obj["fuzzy"] = dp.Fuzzy;
+            if (dp.CaseSensitive) obj["caseSensitive"] = true;
+            if (dp.AllowNoError) obj["allowNoError"] = true;
+            if (!string.IsNullOrWhiteSpace(dp.Placeholder)) obj["placeholder"] = dp.Placeholder;
+            obj["headers"] = new JsonArray((dp.Headers ?? []).Select(h => (JsonNode)h).ToArray());
+            if (dp.Alignments is { Count: > 0 }) obj["alignments"] = new JsonArray(dp.Alignments.Select(a => (JsonNode)a).ToArray());
+            obj["rows"] = new JsonArray((dp.Rows ?? []).Select(r => (JsonNode)new JsonArray(r.Select(c => (JsonNode)c).ToArray())).ToArray());
+            if (!string.IsNullOrWhiteSpace(dp.Explanation)) obj["explanation"] = dp.Explanation;
+            return obj;
+        }
 
         public string? InferQuestionSubtype(Question question) =>
             PayloadCodec.TryDeserialize<DifferentiationPayload>(question.PayloadJson, out var dp) &&

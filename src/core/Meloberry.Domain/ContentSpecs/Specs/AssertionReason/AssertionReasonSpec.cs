@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -51,6 +53,60 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
         public string Category => "question";
         public string DisplayName => "Assertion-Reason";
         public QuestionType? QuestionType => Ir.QuestionType.AssertionReason;
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<AssertionReasonPayload>(pq.PayloadJson, out var ar) ||
+                ar is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(ar.Assertion)) yield return ar.Assertion;
+            if (!string.IsNullOrWhiteSpace(ar.Reason)) yield return ar.Reason;
+            if (!string.IsNullOrWhiteSpace(ar.Explanation)) yield return ar.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "assertion"))
+                return (false, "Assertion-Reason spec requires a non-empty 'assertion'.");
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "reason"))
+                return (false, "Assertion-Reason spec requires a non-empty 'reason'.");
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "answer"))
+                return (false, "Assertion-Reason spec requires a non-empty 'answer'.");
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+        {
+            bool bothFalse = SpecDescriptorHelpers.HasToken(subtypeTokens, "both-false");
+            var scheme = bothFalse || SpecDescriptorHelpers.HasToken(subtypeTokens, "5opt") ? "5opt" : "4opt";
+            return new JsonObject
+            {
+                ["assertion"] = "Placeholder assertion statement.",
+                ["reason"] = "Placeholder reason statement.",
+                ["answer"] = bothFalse ? "both-false" : "both-explain",
+                ["scheme"] = scheme
+            };
+        }
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<AssertionReasonPayload>(pq.PayloadJson, out var ar) ||
+                ar is null)
+                return null;
+
+            var obj = new JsonObject
+            {
+                ["assertion"] = ar.Assertion,
+                ["reason"] = ar.Reason,
+                ["answer"] = ar.Answer,
+                ["scheme"] = ar.Scheme
+            };
+            if (!string.IsNullOrWhiteSpace(ar.Explanation)) obj["explanation"] = ar.Explanation;
+            return obj;
+        }
 
         public string? InferQuestionSubtype(Question question) =>
             PayloadCodec.TryDeserialize<AssertionReasonPayload>(question.PayloadJson, out var ar) &&

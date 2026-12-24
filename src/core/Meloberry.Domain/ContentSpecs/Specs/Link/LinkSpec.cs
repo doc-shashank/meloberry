@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.Kernel;
 
@@ -273,5 +275,25 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Link
         public string Topic => "link";
         public string Category => "block";
         public string DisplayName => "Hover Link Card";
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "id"))
+                return (false, "Link spec requires a non-empty 'id' field.");
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "text") &&
+                !SpecDescriptorHelpers.HasNonEmptyString(dataObject, "imagePath"))
+            {
+                return (false, "Link spec requires non-empty 'text' or 'imagePath'.");
+            }
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["id"] = RefKeyValidator.Slugify(specId, "card_1"),
+                ["title"] = "Reference Card",
+                ["text"] = "Concise definition shown on hover."
+            };
     }
 }

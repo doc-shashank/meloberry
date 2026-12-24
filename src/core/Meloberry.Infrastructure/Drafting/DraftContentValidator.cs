@@ -13,6 +13,7 @@ namespace Meloberry.Infrastructure.Drafting;
 public sealed class DraftContentValidator(
     ISessionIrLoader sessionIrLoader,
     IContentInspector contentInspector,
+    ISidecarFileReader sidecarFileReader,
     LintHandler? lintHandler = null) : IDraftContentValidator
 {
     public async Task<IReadOnlyList<DraftSpecValidationIssue>> ValidateDraftAsync(
@@ -82,6 +83,7 @@ public sealed class DraftContentValidator(
                     spec.Id,
                     parseRes.Value,
                     fullWs,
+                    sidecarFileReader,
                     articleBlocks,
                     linkCards,
                     quizQuestions,

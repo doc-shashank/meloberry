@@ -18,6 +18,7 @@ internal static class JsonQuestionMaterializer
         string jsonBaseDirectory,
         string storageDirectory,
         IContentInspector contentInspector,
+        ISidecarFileReader sidecarFileReader,
         CancellationToken cancellationToken,
         string? specRootDirectory = null,
         string? workspaceCwdDirectory = null)
@@ -252,6 +253,7 @@ internal static class JsonQuestionMaterializer
                         parsed.MasksPath,
                         parsed.Include,
                         jsonBaseDirectory,
+                        sidecarFileReader,
                         specRootDirectory,
                         cancellationToken: cancellationToken);
                     if (!boxesRes.IsSuccess) return boxesRes.Error!;
@@ -392,6 +394,7 @@ internal static class JsonQuestionMaterializer
                         jsonBaseDirectory,
                         storageDirectory,
                         contentInspector,
+                        sidecarFileReader,
                         cancellationToken,
                         specRootDirectory,
                         workspaceCwdDirectory);
@@ -479,6 +482,7 @@ internal static class JsonQuestionMaterializer
         string jsonBaseDirectory,
         string storageDirectory,
         IContentInspector contentInspector,
+        ISidecarFileReader sidecarFileReader,
         CancellationToken cancellationToken,
         string? specRootDirectory = null,
         string? workspaceCwdDirectory = null)
@@ -488,7 +492,7 @@ internal static class JsonQuestionMaterializer
         {
             var subSpec = subSpecs[sIdx];
             if (Quiz.TryParseQuestionType(subSpec.Type, out var subQType) && subQType == QuestionType.CaseGroup)
-                return new Error("Case.NestedCaseNotAllowed", "Nested 'case' sub-questions inside ':::case' are not allowed.", ErrorType.Validation);
+                return new Error("Case.NestedCaseNotAllowed", "Nested 'case' sub-questions inside 'case' are not allowed.", ErrorType.Validation);
 
             var subMat = await MaterializeAsync(
                 $"{questionId}_sub{sIdx}",
@@ -498,6 +502,7 @@ internal static class JsonQuestionMaterializer
                 jsonBaseDirectory,
                 storageDirectory,
                 contentInspector,
+                sidecarFileReader,
                 cancellationToken,
                 specRootDirectory,
                 workspaceCwdDirectory);

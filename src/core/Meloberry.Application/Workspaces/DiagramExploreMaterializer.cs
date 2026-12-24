@@ -12,6 +12,7 @@ internal static class DiagramExploreMaterializer
         string compAssetDir,
         string specRootDir,
         string cwd,
+        ISidecarFileReader sidecarFileReader,
         CancellationToken ct)
     {
         IReadOnlyList<DiagramHotspot> hotspots = parsed.Hotspots ?? [];
@@ -21,6 +22,7 @@ internal static class DiagramExploreMaterializer
                 parsed.MasksPath,
                 hotspots,
                 compAssetDir,
+                sidecarFileReader,
                 specRootDir,
                 cancellationToken: ct);
             if (!resolvedHotspots.IsSuccess) return resolvedHotspots.Error!;

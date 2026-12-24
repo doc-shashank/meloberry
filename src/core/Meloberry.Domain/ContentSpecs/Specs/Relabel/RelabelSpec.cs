@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -252,6 +253,94 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
             {
                 assets.Add(rel.ImagePath);
             }
+        }
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<RelabelImagePayload>(pq.PayloadJson, out var rel) ||
+                rel is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(rel.Prompt)) yield return rel.Prompt;
+            if (rel.Boxes is not null)
+                foreach (var b in rel.Boxes)
+                    if (!string.IsNullOrWhiteSpace(b.Label)) yield return b.Label;
+            if (!string.IsNullOrWhiteSpace(rel.Explanation)) yield return rel.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "imagePath"))
+                return (false, "Relabel spec requires a non-empty 'imagePath'.");
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "masksPath") &&
+                !SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "boxes"))
+            {
+                return (false, "Relabel spec requires either 'masksPath' or a non-empty 'boxes' array.");
+            }
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+        {
+            requiresPlaceholderImage = true;
+            var mode = SpecDescriptorHelpers.FirstMatchingToken(subtypeTokens, "reveal", "bank", "recall") ?? "bank";
+            var style = SpecDescriptorHelpers.FirstMatchingToken(subtypeTokens, "solid", "blur", "pixelate", "whiteout") ?? "solid";
+            return new JsonObject
+            {
+                ["imagePath"] = PathConfinement.PlaceholderAssetPath,
+                ["prompt"] = "Identify the labeled structures.",
+                ["mode"] = mode,
+                ["style"] = style,
+                ["boxes"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["label"] = "Structure A",
+                        ["rect"] = new JsonArray(0.15, 0.2, 0.25, 0.12)
+                    })
+            };
+        }
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<RelabelImagePayload>(pq.PayloadJson, out var rel) ||
+                rel is null)
+                return null;
+
+            var obj = new JsonObject
+            {
+                ["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(rel.ImagePath) ?? string.Empty,
+                ["mode"] = rel.Mode,
+                ["style"] = rel.Style
+            };
+            if (!string.IsNullOrWhiteSpace(rel.Prompt)) obj["prompt"] = rel.Prompt;
+            if (!string.IsNullOrWhiteSpace(rel.MasksPath))
+            {
+                obj["masksPath"] = SpecDescriptorHelpers.NormalizeAsset(rel.MasksPath);
+                if (rel.Include is { Count: > 0 })
+                    obj["include"] = new JsonArray(rel.Include.Select(i => (JsonNode)i).ToArray());
+            }
+            else
+            {
+                var boxes = new JsonArray();
+                foreach (var b in rel.Boxes ?? [])
+                {
+                    var bObj = new JsonObject { ["label"] = b.Label };
+                    if (b.Aliases is { Count: > 0 })
+                        bObj["aliases"] = new JsonArray(b.Aliases.Select(a => (JsonNode)a).ToArray());
+                    if (b.Rect is { Count: 4 })
+                        bObj["rect"] = new JsonArray(b.Rect[0], b.Rect[1], b.Rect[2], b.Rect[3]);
+                    boxes.Add(bObj);
+                }
+                obj["boxes"] = boxes;
+            }
+            if (rel.Distractors is { Count: > 0 })
+                obj["distractors"] = new JsonArray(rel.Distractors.Select(d => (JsonNode)d).ToArray());
+            obj["fuzzy"] = rel.Fuzzy;
+            if (rel.CaseSensitive) obj["caseSensitive"] = true;
+            if (!string.IsNullOrWhiteSpace(rel.Explanation)) obj["explanation"] = rel.Explanation;
+            return obj;
         }
 
         public string? InferQuestionSubtype(Question question) =>

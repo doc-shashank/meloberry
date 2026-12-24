@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
@@ -8,7 +9,14 @@ namespace Meloberry.Application.ContentSpecs;
 
 public sealed record LintCommand(string Address, bool Quiet = false, bool Verbose = false);
 public sealed record LintIssue(string Severity, string Code, string TargetId, string Message);
-public sealed record LintReportResponse(string TargetId, bool IsClean, int ErrorCount, int WarningCount, IReadOnlyList<LintIssue> Issues);
+public sealed record LintReportResponse(
+    string TargetId,
+    bool IsClean,
+    int ErrorCount,
+    int WarningCount,
+    IReadOnlyList<LintIssue> Issues,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    StudySessionCensus? Census = null);
 public sealed record ApplyLintSummary(bool IsClean, int Errors, int Warnings);
 
 internal sealed record ResolvedWorkspaceLint(StudySession Session, string StorageDirectory, LintReportResponse Report);
@@ -52,7 +60,12 @@ public sealed class LintHandler(
                 break;
         }
 
-        var report = BuildReport(entity.EntityId, issues);
+        var report = BuildReport(
+            entity.EntityId,
+            issues,
+            entity.EntityKind == "session" && entity.Session is not null
+                ? StudySessionCensusCalculator.Compute(entity.Session)
+                : null);
         if (command.Quiet && report.ErrorCount == 0 && !command.Verbose)
             return report with { Issues = [] };
         return report;
@@ -72,7 +85,7 @@ public sealed class LintHandler(
         if (entity.EntityKind == "session" && entity.Session is not null)
         {
             await LintSessionAsync(entity.Session, entity.StorageDirectory, issues, verifiedAssets, cancellationToken);
-            var report = BuildReport(entity.Session.Id, issues);
+            var report = BuildReport(entity.Session.Id, issues, StudySessionCensusCalculator.Compute(entity.Session));
             return report.ErrorCount > 0
                 ? FailLint(entity.Session.Id, report)
                 : new ResolvedWorkspaceLint(entity.Session, entity.StorageDirectory, report);
@@ -91,7 +104,7 @@ public sealed class LintHandler(
         var issues = new List<LintIssue>();
         var verifiedAssets = new Dictionary<string, Result>(StringComparer.OrdinalIgnoreCase);
         await LintSessionAsync(session, storageDirectory, issues, verifiedAssets, ct, checkAssetDirectory, allowPlaceholderImages);
-        return BuildReport(session.Id, issues);
+        return BuildReport(session.Id, issues, StudySessionCensusCalculator.Compute(session));
     }
 
     internal static Error FailLint(string targetId, LintReportResponse report)
@@ -100,10 +113,10 @@ public sealed class LintHandler(
         return LintErrors.FailedLintCheck(targetId, report.ErrorCount, summary, report);
     }
 
-    private static LintReportResponse BuildReport(string targetId, List<LintIssue> issues)
+    private static LintReportResponse BuildReport(string targetId, List<LintIssue> issues, StudySessionCensus? census = null)
     {
         int errors = issues.Count(i => i.Severity == "Error");
-        return new LintReportResponse(targetId, errors == 0, errors, issues.Count - errors, issues);
+        return new LintReportResponse(targetId, errors == 0, errors, issues.Count - errors, issues, census);
     }
 
     private void CheckAssetDirectory(string storageDirectory, string targetId, List<LintIssue> issues)
@@ -162,72 +175,98 @@ public sealed class LintHandler(
         }
 
         var allCardIds = cardOwnerById.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-
+        var referencedCardIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var externalSessionCache = new Dictionary<string, StudySession?>(StringComparer.Ordinal);
+
+        async Task CheckLinksInMarkdownAsync(string targetId, IReadOnlySet<string>? localCardIds, string mdText)
+        {
+            if (string.IsNullOrWhiteSpace(mdText))
+                return;
+
+            foreach (var link in ArticleLinkRules.ExtractMbyLinksFromMarkdown(mdText))
+            {
+                if (link.Kind == "card")
+                {
+                    referencedCardIds.Add(link.TargetId);
+                    bool foundCard = (localCardIds is not null && localCardIds.Contains(link.TargetId)) ||
+                                     allCardIds.Contains(link.TargetId);
+                    if (!foundCard)
+                    {
+                        issues.Add(new LintIssue(
+                            "Error",
+                            "Lint.MissingLinkCard",
+                            targetId,
+                            $"Native link 'mby://card/{link.TargetId}' in '{targetId}' references an undefined link card. Add a spec with topic 'link' and data.id '{link.TargetId}' inside an article component."));
+                    }
+                }
+                else if (link.Kind == "article")
+                {
+                    if (!MatchesArticleInSession(sessionArticles, link.TargetId))
+                    {
+                        issues.Add(new LintIssue(
+                            "Error",
+                            "Lint.UnresolvedArticleLink",
+                            targetId,
+                            $"Native link 'mby://article/{link.TargetId}' in '{targetId}' does not match any article component in session '{session.Id}'."));
+                    }
+                }
+                else if (link.Kind == "session")
+                {
+                    if (!externalSessionCache.TryGetValue(link.TargetId, out var extSession))
+                    {
+                        extSession = await entityResolver.FindSessionAsync(link.TargetId, ct);
+                        externalSessionCache[link.TargetId] = extSession;
+                    }
+
+                    if (extSession is null)
+                    {
+                        issues.Add(new LintIssue(
+                            "Warning",
+                            "Lint.UnresolvedSessionLink",
+                            targetId,
+                            $"Cross-session link 'mby://session/{link.TargetId}' points to a session not yet indexed; preview will load dynamically once built."));
+                    }
+                    else if (!string.IsNullOrWhiteSpace(link.SubTargetId))
+                    {
+                        var extArticles = extSession.Components.Where(c => c.Kind == ComponentKind.Article).ToList();
+                        if (!MatchesArticleInSession(extArticles, link.SubTargetId))
+                        {
+                            issues.Add(new LintIssue(
+                                "Warning",
+                                "Lint.UnresolvedSessionLink",
+                                targetId,
+                                $"Cross-session link 'mby://session/{link.TargetId}/{link.SubTargetId}' could not match article '{link.SubTargetId}' in '{link.TargetId}'."));
+                        }
+                    }
+                }
+            }
+        }
 
         foreach (var comp in sessionArticles)
         {
             var localCardIds = comp.LinkCards.Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var mdText in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
+                await CheckLinksInMarkdownAsync(comp.Id, localCardIds, mdText);
+        }
+
+        foreach (var comp in session.Components.Where(c => c.Kind == ComponentKind.Quiz && c.Quiz is not null))
+        {
+            foreach (var q in comp.Quiz!.Questions)
             {
-                if (string.IsNullOrWhiteSpace(mdText))
-                    continue;
+                foreach (var mdText in PayloadRules.EnumerateQuestionMarkdownStrings(q))
+                    await CheckLinksInMarkdownAsync(q.Id, localCardIds: null, mdText);
+            }
+        }
 
-                foreach (var link in ArticleLinkRules.ExtractMbyLinksFromMarkdown(mdText))
-                {
-                    if (link.Kind == "card")
-                    {
-                        if (!localCardIds.Contains(link.TargetId) && !allCardIds.Contains(link.TargetId))
-                        {
-                            issues.Add(new LintIssue(
-                                "Error",
-                                "Lint.MissingLinkCard",
-                                comp.Id,
-                                $"Native link 'mby://card/{link.TargetId}' in '{comp.Id}' references an undefined link card. Define ':::link{{id=\"{link.TargetId}\"}}'."));
-                        }
-                    }
-                    else if (link.Kind == "article")
-                    {
-                        bool foundArt = MatchesArticleInSession(sessionArticles, link.TargetId);
-                        if (!foundArt)
-                        {
-                            issues.Add(new LintIssue(
-                                "Error",
-                                "Lint.UnresolvedArticleLink",
-                                comp.Id,
-                                $"Native link 'mby://article/{link.TargetId}' in '{comp.Id}' does not match any article component in session '{session.Id}'."));
-                        }
-                    }
-                    else if (link.Kind == "session")
-                    {
-                        if (!externalSessionCache.TryGetValue(link.TargetId, out var extSession))
-                        {
-                            extSession = await entityResolver.FindSessionAsync(link.TargetId, ct);
-                            externalSessionCache[link.TargetId] = extSession;
-                        }
-
-                        if (extSession is null)
-                        {
-                            issues.Add(new LintIssue(
-                                "Warning",
-                                "Lint.UnresolvedSessionLink",
-                                comp.Id,
-                                $"Cross-session link 'mby://session/{link.TargetId}' points to a session not yet indexed; preview will load dynamically once built."));
-                        }
-                        else if (!string.IsNullOrWhiteSpace(link.SubTargetId))
-                        {
-                            var extArticles = extSession.Components.Where(c => c.Kind == ComponentKind.Article).ToList();
-                            if (!MatchesArticleInSession(extArticles, link.SubTargetId))
-                            {
-                                issues.Add(new LintIssue(
-                                    "Warning",
-                                    "Lint.UnresolvedSessionLink",
-                                    comp.Id,
-                                    $"Cross-session link 'mby://session/{link.TargetId}/{link.SubTargetId}' could not match article '{link.SubTargetId}' in '{link.TargetId}'."));
-                            }
-                        }
-                    }
-                }
+        foreach (var (cardId, ownerCompId) in cardOwnerById)
+        {
+            if (!referencedCardIds.Contains(cardId))
+            {
+                issues.Add(new LintIssue(
+                    "Warning",
+                    "Lint.UnusedLinkCard",
+                    $"{ownerCompId}:link:{cardId}",
+                    $"Hover link card '{cardId}' in article '{ownerCompId}' is never referenced via 'mby://card/{cardId}'."));
             }
         }
     }

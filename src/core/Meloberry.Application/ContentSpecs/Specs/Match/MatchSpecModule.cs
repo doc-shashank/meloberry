@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -10,6 +11,15 @@ public sealed class MatchSpecModule : IContentSpecModule
     public static MatchSpecModule Instance { get; } = new();
 
     public IContentSpecDescriptor Descriptor => MatchSpecDescriptor.Instance;
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["matchPair"] =
+            [
+                new("left", "string", true, "Left-column prompt item."),
+                new("right", "string", true, "Right-column matching item.")
+            ]
+        };
     public string AuthoringHint => "Provide >=2 pairs [{left, right}] with optional distractors[], title, and explanation.";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>

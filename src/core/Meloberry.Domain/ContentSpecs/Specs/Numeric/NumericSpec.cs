@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -47,6 +49,57 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Numeric
             {
                 assets.Add(numP.ImagePath);
             }
+        }
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<NumericPayload>(pq.PayloadJson, out var nm) ||
+                nm is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(nm.Prompt)) yield return nm.Prompt;
+            if (!string.IsNullOrWhiteSpace(nm.Explanation)) yield return nm.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "prompt"))
+                return (false, "Numeric spec requires a non-empty 'prompt'.");
+            if (!SpecDescriptorHelpers.HasFiniteNumber(dataObject, "answer"))
+                return (false, "Numeric spec requires a finite numeric 'answer'.");
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["prompt"] = "Calculate the expected value.",
+                ["answer"] = 42,
+                ["tolerance"] = 5,
+                ["toleranceMode"] = "percent",
+                ["unit"] = "units"
+            };
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<NumericPayload>(pq.PayloadJson, out var nm) ||
+                nm is null)
+                return null;
+
+            var obj = new JsonObject
+            {
+                ["prompt"] = nm.Prompt,
+                ["answer"] = nm.Answer,
+                ["tolerance"] = nm.Tolerance,
+                ["toleranceMode"] = PayloadRules.NormalizeToleranceMode(nm.ToleranceMode)
+            };
+            if (!string.IsNullOrWhiteSpace(nm.Unit)) obj["unit"] = nm.Unit;
+            if (!string.IsNullOrWhiteSpace(nm.Placeholder)) obj["placeholder"] = nm.Placeholder;
+            if (!string.IsNullOrWhiteSpace(nm.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(nm.ImagePath);
+            if (!string.IsNullOrWhiteSpace(nm.Explanation)) obj["explanation"] = nm.Explanation;
+            return obj;
         }
 
         public bool IsValidPackagePayload(

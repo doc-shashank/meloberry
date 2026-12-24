@@ -1,3 +1,4 @@
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -11,6 +12,16 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
 
     public IContentSpecDescriptor Descriptor => DiagramExploreSpecDescriptor.Instance;
     public bool SupportsImage => true;
+    public IReadOnlyDictionary<string, IReadOnlyList<TopicFieldSpec>> NestedTypes { get; } =
+        new Dictionary<string, IReadOnlyList<TopicFieldSpec>>(StringComparer.Ordinal)
+        {
+            ["diagramHotspot"] =
+            [
+                new("label", "string", true, "Hotspot label (matched against sidecar when masksPath is set, or displayed directly)."),
+                new("note", "string", true, "Markdown/KaTeX annotation revealed when clicked."),
+                new("rect", "array<number>", false, "Normalized [x, y, w, h] coordinates in 0..1 (required when no masksPath).")
+            ]
+        };
     public string AuthoringHint => "Provide imagePath and hotspots [{label, note, rect:[x,y,w,h]}] (or masksPath + [{label, note}]).";
 
     public SchemaTopicDefinition BuildSchemaDefinition() =>
@@ -62,6 +73,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
         }
         if (p.Hotspots.Count > PayloadRules.MaxHotspots)
             context.AddWarning("Lint.ExcessiveDiagramHotspots", block.Id, $"Diagram Explorer block has {p.Hotspots.Count} hotspots (recommended max {PayloadRules.MaxHotspots}).");
+        var seenHotspots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < p.Hotspots.Count; i++)
         {
             var hs = p.Hotspots[i];
@@ -72,6 +84,8 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
             }
             if (string.IsNullOrWhiteSpace(hs.Label))
                 context.AddError("Lint.EmptyDiagramHotspotLabel", block.Id, $"Diagram hotspot #{i + 1} has an empty label.");
+            else if (!seenHotspots.Add(hs.Label.Trim()))
+                context.AddWarning("Lint.DuplicateDiagramHotspot", block.Id, $"Diagram Explorer contains duplicate hotspot label '{hs.Label.Trim()}'.");
             if (string.IsNullOrWhiteSpace(hs.Note))
                 context.AddError("Lint.EmptyDiagramHotspotNote", block.Id, $"Diagram hotspot #{i + 1} ('{hs.Label}') has an empty annotation note.");
             if (!PayloadRules.HasValidNormalizedRect(hs.Rect))

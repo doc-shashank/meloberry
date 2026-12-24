@@ -173,4 +173,13 @@ public static partial class PayloadRules
             if (!string.IsNullOrWhiteSpace(card.Text)) yield return card.Text;
         }
     }
+
+    public static IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+    {
+        if (DomainContentSpecRegistry.TryGetByQuestionType(question.Type, out var descriptor))
+        {
+            foreach (var text in descriptor.EnumerateQuestionMarkdownStrings(question))
+                yield return text;
+        }
+    }
 }

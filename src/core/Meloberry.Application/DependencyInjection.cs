@@ -50,6 +50,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IContentSpecRegistry>(ContentSpecRegistry.Default);
         services.AddScoped<LintHandler>();
         services.AddScoped<GetSchemaHandler>();
+        services.AddScoped<GetSessionCensusHandler>();
         return services;
     }
 
@@ -83,6 +84,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddLayoutsDomain(this IServiceCollection services)
     {
+        services.AddSingleton<ISchemaTopicContributor, LayoutsSchemaTopicContributor>();
         services.AddScoped<GetLayoutBoundsHandler>();
         services.AddScoped<SetLayoutPropertyHandler>();
         services.AddScoped<SaveLayoutProfilesHandler>();
@@ -93,6 +95,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddWebAppDomain(this IServiceCollection services)
     {
+        services.AddSingleton<ISchemaTopicContributor, WebAppSchemaTopicContributor>();
         services.AddScoped<CompileWebAppHandler>();
         services.AddScoped<CloseViewerTargetHandler>();
         return services;
@@ -100,6 +103,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddPackagingDomain(this IServiceCollection services)
     {
+        services.AddSingleton<ISchemaTopicContributor, PackagingSchemaTopicContributor>();
         services.AddScoped<ExportPackageHandler>();
         services.AddScoped<ImportPackageHandler>();
         return services;
@@ -138,6 +142,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddOrchestration(this IServiceCollection services)
     {
+        services.AddSingleton<ISchemaTopicContributor, AnalyzeSchemaTopicContributor>();
         services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
         services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();
         services.AddScoped<IWebAppAnalysisIngestor, WebAppAnalysisIngestor>();

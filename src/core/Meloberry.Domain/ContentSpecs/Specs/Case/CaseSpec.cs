@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -105,6 +107,104 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Case
                         WorkspaceAssetCollector.CollectQuestionAssets(sub.RehydrateToDomainQuestion(subType, $"{question.Id}:sub-{sub.Index}", question.ContainerId), assets);
                 }
             }
+        }
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var cg) ||
+                cg is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(cg.Title)) yield return cg.Title;
+            if (!string.IsNullOrWhiteSpace(cg.Stem)) yield return cg.Stem;
+            if (!string.IsNullOrWhiteSpace(cg.Caption)) yield return cg.Caption;
+            if (!string.IsNullOrWhiteSpace(cg.Explanation)) yield return cg.Explanation;
+            if (cg.Questions is not null)
+            {
+                foreach (var sub in cg.Questions)
+                {
+                    if (sub is null || !Quiz.TryParseQuestionType(sub.Type, out var subType) || subType == Ir.QuestionType.CaseGroup)
+                        continue;
+                    if (DomainContentSpecRegistry.TryGetByQuestionType(subType, out var subDesc))
+                    {
+                        var rehydrated = sub.RehydrateToDomainQuestion(subType, $"{question.Id}:sub-{sub.Index}", question.ContainerId);
+                        foreach (var txt in subDesc.EnumerateQuestionMarkdownStrings(rehydrated))
+                            yield return txt;
+                    }
+                }
+            }
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "stem"))
+                return (false, "Case spec requires a non-empty 'stem' vignette.");
+            if (!SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "questions"))
+                return (false, "Case spec requires a non-empty 'questions' array.");
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["title"] = "Clinical Vignette",
+                ["stem"] = "A patient presents with classic clinical findings.",
+                ["questions"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["topic"] = "mcq",
+                        ["data"] = new JsonObject
+                        {
+                            ["text"] = "Most likely diagnosis?",
+                            ["options"] = new JsonArray(
+                                new JsonObject { ["text"] = "Diagnosis A", ["isCorrect"] = true },
+                                new JsonObject { ["text"] = "Diagnosis B", ["isCorrect"] = false })
+                        }
+                    },
+                    new JsonObject
+                    {
+                        ["topic"] = "numeric",
+                        ["data"] = new JsonObject
+                        {
+                            ["prompt"] = "Expected lab value?",
+                            ["answer"] = 10,
+                            ["tolerance"] = 1,
+                            ["toleranceMode"] = "absolute"
+                        }
+                    })
+            };
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var cg) ||
+                cg is null)
+                return null;
+
+            var obj = new JsonObject();
+            if (!string.IsNullOrWhiteSpace(cg.Title)) obj["title"] = cg.Title;
+            obj["stem"] = cg.Stem;
+            if (!string.IsNullOrWhiteSpace(cg.ImagePath)) obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(cg.ImagePath);
+            if (!string.IsNullOrWhiteSpace(cg.Caption)) obj["caption"] = cg.Caption;
+            var subs = new JsonArray();
+            foreach (var sub in cg.Questions ?? [])
+            {
+                if (sub is null || !Quiz.TryParseQuestionType(sub.Type, out var subType) || subType == Ir.QuestionType.CaseGroup)
+                    continue;
+                var rehydrated = sub.RehydrateToDomainQuestion(subType, $"sub_{sub.Index}", "case");
+                var subData = DomainContentSpecRegistry.TryGetByQuestionType(subType, out var subDesc)
+                    ? subDesc.ProjectQuestionToDataObject(rehydrated) ?? new JsonObject()
+                    : new JsonObject();
+                subs.Add(new JsonObject
+                {
+                    ["topic"] = Question.ToWireString(subType),
+                    ["data"] = subData
+                });
+            }
+            obj["questions"] = subs;
+            if (!string.IsNullOrWhiteSpace(cg.Explanation)) obj["explanation"] = cg.Explanation;
+            return obj;
         }
 
         public bool IsValidPackagePayload(

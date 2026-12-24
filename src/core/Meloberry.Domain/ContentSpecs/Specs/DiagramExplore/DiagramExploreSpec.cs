@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -84,13 +86,13 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
         {
             if (!string.IsNullOrWhiteSpace(block.ImagePath))
                 assets.Add(block.ImagePath);
+            if (PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var dp) &&
+                !string.IsNullOrWhiteSpace(dp?.ImagePath) &&
+                !string.Equals(dp.ImagePath, block.ImagePath, StringComparison.OrdinalIgnoreCase))
+            {
+                assets.Add(dp.ImagePath);
+            }
         }
-
-        public static string? TryGetPayloadImagePath(ArticleBlock block) =>
-            PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var dp) &&
-            !string.IsNullOrWhiteSpace(dp?.ImagePath)
-                ? dp.ImagePath
-                : null;
 
         public IEnumerable<string> EnumerateBlockMarkdownStrings(ArticleBlock block)
         {
@@ -105,6 +107,59 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
                     if (!string.IsNullOrWhiteSpace(hs.Label)) yield return hs.Label;
                     if (!string.IsNullOrWhiteSpace(hs.Note)) yield return hs.Note;
                 }
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject)
+        {
+            if (!SpecDescriptorHelpers.HasNonEmptyString(dataObject, "imagePath"))
+                return (false, "Diagram-explore spec requires a non-empty 'imagePath'.");
+            if (!SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "hotspots"))
+                return (false, "Diagram-explore spec requires at least one entry in 'hotspots'.");
+            return (true, null);
+        }
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage)
+        {
+            requiresPlaceholderImage = true;
+            return new JsonObject
+            {
+                ["title"] = "Diagram Explorer",
+                ["imagePath"] = PathConfinement.PlaceholderAssetPath,
+                ["hotspots"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["label"] = "Structure A",
+                        ["note"] = "Placeholder annotation.",
+                        ["rect"] = new JsonArray(0.15, 0.2, 0.25, 0.12)
+                    })
+            };
+        }
+
+        public JsonObject ProjectBlockToDataObject(ArticleBlock block)
+        {
+            var obj = new JsonObject();
+            if (PayloadCodec.TryDeserialize<DiagramExplorePayload>(block.PayloadJson, out var dp) && dp is not null)
+            {
+                obj["imagePath"] = SpecDescriptorHelpers.NormalizeAsset(!string.IsNullOrWhiteSpace(dp.ImagePath) ? dp.ImagePath : block.ImagePath) ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(dp.Title)) obj["title"] = dp.Title;
+                if (!string.IsNullOrWhiteSpace(dp.Caption)) obj["caption"] = dp.Caption;
+                if (!string.IsNullOrWhiteSpace(block.Alt)) obj["alt"] = block.Alt;
+                if (!string.IsNullOrWhiteSpace(dp.MasksPath)) obj["masksPath"] = SpecDescriptorHelpers.NormalizeAsset(dp.MasksPath);
+                var hotspots = new JsonArray();
+                foreach (var hs in dp.Hotspots ?? [])
+                {
+                    var hsObj = new JsonObject
+                    {
+                        ["label"] = hs.Label,
+                        ["note"] = hs.Note
+                    };
+                    if (string.IsNullOrWhiteSpace(dp.MasksPath) && hs.Rect is { Count: 4 })
+                        hsObj["rect"] = new JsonArray(hs.Rect[0], hs.Rect[1], hs.Rect[2], hs.Rect[3]);
+                    hotspots.Add(hsObj);
+                }
+                obj["hotspots"] = hotspots;
+            }
+            return obj;
         }
     }
 }

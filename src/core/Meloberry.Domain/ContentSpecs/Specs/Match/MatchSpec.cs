@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -32,6 +34,59 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Match
         public string Category => "question";
         public string DisplayName => "Matching";
         public QuestionType? QuestionType => Ir.QuestionType.Match;
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<MatchPayload>(pq.PayloadJson, out var mt) ||
+                mt is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(mt.Title)) yield return mt.Title;
+            if (mt.Pairs is not null)
+                foreach (var p in mt.Pairs)
+                {
+                    if (!string.IsNullOrWhiteSpace(p.Left)) yield return p.Left;
+                    if (!string.IsNullOrWhiteSpace(p.Right)) yield return p.Right;
+                }
+            if (mt.Distractors is not null)
+                foreach (var d in mt.Distractors)
+                    if (!string.IsNullOrWhiteSpace(d)) yield return d;
+            if (!string.IsNullOrWhiteSpace(mt.Explanation)) yield return mt.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+            SpecDescriptorHelpers.HasNonEmptyArray(dataObject, "pairs")
+                ? (true, null)
+                : (false, "Match spec requires a non-empty 'pairs' array.");
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["title"] = "Match Pairs",
+                ["pairs"] = new JsonArray(
+                    new JsonObject { ["left"] = "Term A", ["right"] = "Definition A" },
+                    new JsonObject { ["left"] = "Term B", ["right"] = "Definition B" })
+            };
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<MatchPayload>(pq.PayloadJson, out var mt) ||
+                mt is null)
+                return null;
+
+            var obj = new JsonObject();
+            if (!string.IsNullOrWhiteSpace(mt.Title)) obj["title"] = mt.Title;
+            var pairs = new JsonArray();
+            foreach (var p in mt.Pairs ?? [])
+                pairs.Add(new JsonObject { ["left"] = p.Left, ["right"] = p.Right });
+            obj["pairs"] = pairs;
+            if (mt.Distractors is { Count: > 0 })
+                obj["distractors"] = new JsonArray(mt.Distractors.Select(d => (JsonNode)d).ToArray());
+            if (!string.IsNullOrWhiteSpace(mt.Explanation)) obj["explanation"] = mt.Explanation;
+            return obj;
+        }
 
         public bool IsValidPackagePayload(
             string? payloadJson,

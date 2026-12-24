@@ -91,11 +91,79 @@ internal static class SessionIrJsonReader
         {
             if (!allowed.Contains(prop.Name))
             {
+                var suggestion = FindClosestAllowedKey(prop.Name, allowed);
+                var hint = suggestion is not null ? $"Did you mean '{suggestion}'?" : null;
                 issues.Add(new($"{path}.{prop.Name}", "Json.UnknownProperty",
                     $"Unknown property '{prop.Name}' at '{path}'. Allowed properties: {string.Join(", ", allowed.OrderBy(k => k, StringComparer.Ordinal))}.",
-                    null, compId, specId));
+                    hint, compId, specId));
             }
         }
+    }
+
+    internal static string? FindClosestAllowedKey(string unknownKey, IEnumerable<string> allowedKeys)
+    {
+        if (string.IsNullOrWhiteSpace(unknownKey))
+            return null;
+
+        var needle = unknownKey.Trim();
+        string? best = null;
+        int bestDist = int.MaxValue;
+
+        foreach (var candidate in allowedKeys)
+        {
+            if (string.Equals(needle, candidate, StringComparison.OrdinalIgnoreCase))
+                return candidate;
+
+            int dist = ComputeLevenshteinDistance(needle.ToLowerInvariant(), candidate.ToLowerInvariant());
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best = candidate;
+            }
+        }
+
+        if (best is null)
+            return null;
+
+        int maxLen = Math.Max(needle.Length, best.Length);
+        int threshold = maxLen <= 4 ? 1 : (maxLen <= 7 ? 2 : 3);
+        if (bestDist <= threshold)
+            return best;
+
+        // Also catch common prefix/substring typos (e.g. "explanationText" -> "explanation", "imgPath" -> "imagePath")
+        if (needle.Length >= 4 &&
+            (needle.Contains(best, StringComparison.OrdinalIgnoreCase) ||
+             best.Contains(needle, StringComparison.OrdinalIgnoreCase)))
+        {
+            return best;
+        }
+
+        return null;
+    }
+
+    private static int ComputeLevenshteinDistance(string a, string b)
+    {
+        if (a.Length == 0) return b.Length;
+        if (b.Length == 0) return a.Length;
+
+        var prev = new int[b.Length + 1];
+        var curr = new int[b.Length + 1];
+        for (int j = 0; j <= b.Length; j++) prev[j] = j;
+
+        for (int i = 1; i <= a.Length; i++)
+        {
+            curr[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                curr[j] = Math.Min(
+                    Math.Min(curr[j - 1] + 1, prev[j] + 1),
+                    prev[j - 1] + cost);
+            }
+            (prev, curr) = (curr, prev);
+        }
+
+        return prev[b.Length];
     }
 
     public static string? GetRequiredString(

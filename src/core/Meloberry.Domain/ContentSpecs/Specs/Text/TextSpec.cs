@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 
@@ -20,9 +21,13 @@ public sealed class TextSpecDescriptor : IContentSpecDescriptor
     }
 
     public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
-        dataObject.TryGetProperty("text", out var txtEl) &&
-        txtEl.ValueKind == JsonValueKind.String &&
-        !string.IsNullOrWhiteSpace(txtEl.GetString())
+        SpecDescriptorHelpers.HasNonEmptyString(dataObject, "text")
             ? (true, null)
             : (false, "Text spec requires a non-empty 'text' field.");
+
+    public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+        new() { ["text"] = $"## {specId}\n\nPlaceholder study notes." };
+
+    public JsonObject ProjectBlockToDataObject(ArticleBlock block) =>
+        new() { ["text"] = block.TextContent ?? string.Empty };
 }

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
@@ -129,6 +131,48 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
         public string Category => "question";
         public string DisplayName => "Fill in the Blank";
         public QuestionType? QuestionType => Ir.QuestionType.FillBlank;
+
+        public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<FillBlankPayload>(pq.PayloadJson, out var fb) ||
+                fb is null)
+                yield break;
+
+            if (!string.IsNullOrWhiteSpace(fb.Text)) yield return fb.Text;
+            if (!string.IsNullOrWhiteSpace(fb.Explanation)) yield return fb.Explanation;
+        }
+
+        public (bool IsFilled, string? Reason) EvaluateDraftDataReadiness(JsonElement dataObject) =>
+            SpecDescriptorHelpers.HasNonEmptyString(dataObject, "text")
+                ? (true, null)
+                : (false, "Fill-blank spec requires a non-empty 'text' template.");
+
+        public JsonObject BuildPlaceholderData(string specId, IReadOnlyList<string> subtypeTokens, ref bool requiresPlaceholderImage) =>
+            new()
+            {
+                ["text"] = "The primary ion entering during depolarization is {{sodium | Na+}}.",
+                ["fuzzy"] = !SpecDescriptorHelpers.HasToken(subtypeTokens, "exact"),
+                ["caseSensitive"] = SpecDescriptorHelpers.HasToken(subtypeTokens, "caseSensitive")
+            };
+
+        public JsonObject? ProjectQuestionToDataObject(Question question)
+        {
+            if (question is not PayloadQuestion pq ||
+                !PayloadCodec.TryDeserialize<FillBlankPayload>(pq.PayloadJson, out var fb) ||
+                fb is null)
+                return null;
+
+            var obj = new JsonObject
+            {
+                ["text"] = fb.Text,
+                ["fuzzy"] = fb.Fuzzy,
+                ["caseSensitive"] = fb.CaseSensitive
+            };
+            if (!string.IsNullOrWhiteSpace(fb.Placeholder)) obj["placeholder"] = fb.Placeholder;
+            if (!string.IsNullOrWhiteSpace(fb.Explanation)) obj["explanation"] = fb.Explanation;
+            return obj;
+        }
 
         public bool IsValidPackagePayload(
             string? payloadJson,
