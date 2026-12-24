@@ -23,13 +23,13 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Meloberry.Infrastructure", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Meloberry.Cli", "src\apps\Meloberry.Cli\Meloberry.Cli.csproj", "{E4A21D9D-37B4-46E4-B891-A5D066230A6F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Domain", "modules\melomg\src\Melomg.Domain\Melomg.Domain.csproj", "{B2C3D4E5-2222-4000-8000-000000000002}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Domain", "modules\melomg\src\core\Melomg.Domain\Melomg.Domain.csproj", "{B2C3D4E5-2222-4000-8000-000000000002}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Application", "modules\melomg\src\Melomg.Application\Melomg.Application.csproj", "{C3D4E5F6-3333-4000-8000-000000000003}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Application", "modules\melomg\src\core\Melomg.Application\Melomg.Application.csproj", "{C3D4E5F6-3333-4000-8000-000000000003}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Infrastructure", "modules\melomg\src\Melomg.Infrastructure\Melomg.Infrastructure.csproj", "{D4E5F6A7-4444-4000-8000-000000000004}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Infrastructure", "modules\melomg\src\core\Melomg.Infrastructure\Melomg.Infrastructure.csproj", "{D4E5F6A7-4444-4000-8000-000000000004}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Cli", "modules\melomg\src\Melomg.Cli\Melomg.Cli.csproj", "{E5F6A7B8-5555-4000-8000-000000000005}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Melomg.Cli", "modules\melomg\src\apps\Melomg.Cli\Melomg.Cli.csproj", "{E5F6A7B8-5555-4000-8000-000000000005}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Meloberry.UnitTests", "tests\Meloberry.UnitTests\Meloberry.UnitTests.csproj", "{CEE5459C-CDA0-4AA3-B09C-A9BC144C81FB}"
 EndProject
