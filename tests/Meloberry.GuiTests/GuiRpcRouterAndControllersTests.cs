@@ -1783,8 +1783,12 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var folderRes = await CallRpcAsync(router, "analytics.ingestFolder", new { folderPath = importDir });
             Assert.True(folderRes.GetProperty("ok").GetBoolean(), folderRes.GetRawText());
-            Assert.Equal(1, folderRes.GetProperty("data").GetProperty("importedCount").GetInt32());
-            Assert.Equal(1, folderRes.GetProperty("data").GetProperty("duplicateCount").GetInt32());
+            var folderData = folderRes.GetProperty("data");
+            Assert.Equal(2, folderData.GetProperty("scannedFiles").GetInt32());
+            Assert.Equal(1, folderData.GetProperty("importedCount").GetInt32());
+            Assert.Equal(1, folderData.GetProperty("duplicateCount").GetInt32());
+            Assert.Equal(0, folderData.GetProperty("failedCount").GetInt32());
+            Assert.Equal(1, folderData.GetProperty("totalCardsUpdated").GetInt32());
 
             var examDelRes = await CallRpcAsync(router, "analytics.examTarget.delete", new { workspaceId = session.Id });
             Assert.True(examDelRes.GetProperty("ok").GetBoolean(), examDelRes.GetRawText());
@@ -1950,6 +1954,154 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(batchRes.GetProperty("ok").GetBoolean(), batchRes.GetRawText());
             Assert.Equal(2, batchRes.GetProperty("data").GetProperty("addedCount").GetInt32());
             Assert.Equal(2, batchRes.GetProperty("data").GetProperty("applied").GetArrayLength());
+        }
+    }
+
+    [Fact]
+    public async Task GuiOverhaul_SessionStudyInitialUploadsPresetImportExportAndReviewParity_WorkEndToEnd()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_overhaul_parity");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+
+        await using (provider)
+        {
+            // 1. ShellRpcController removed dead shell.file.download and exposes defaultExportDirectory
+            Assert.DoesNotContain("shell.file.download", ShellRpcController.SupportedMethods);
+            var deadDownload = await CallRpcAsync(router, "shell.file.download", new { sourceFilePath = "a.png" });
+            Assert.False(deadDownload.GetProperty("ok").GetBoolean());
+            Assert.Equal("Rpc.MethodNotFound", deadDownload.GetProperty("error").GetProperty("code").GetString());
+
+            var hostInfo = await CallRpcAsync(router, "shell.host.info");
+            Assert.True(hostInfo.GetProperty("ok").GetBoolean(), hostInfo.GetRawText());
+            Assert.False(string.IsNullOrWhiteSpace(hostInfo.GetProperty("data").GetProperty("defaultExportDirectory").GetString()));
+
+            // 2. session.create with initialUploads ingests into Vault
+            var srcImg = Path.Combine(fixture.SubDir("incoming"), "anatomy.png");
+            await TestAssets.WritePngAsync(srcImg);
+            var created = await CallRpcAsync(router, "session.create", new
+            {
+                title = "Cardiology Review",
+                description = "Managed study session",
+                initialUploads = new[] { srcImg }
+            });
+            Assert.True(created.GetProperty("ok").GetBoolean(), created.GetRawText());
+            var sessionId = created.GetProperty("data").GetProperty("sessionId").GetString()!;
+            var storageDir = created.GetProperty("data").GetProperty("storageDirectory").GetString()!;
+            Assert.Equal(1, created.GetProperty("data").GetProperty("uploads").GetArrayLength());
+
+            // 3. session.study returns Session.NotPublished on an unfinalized Draft
+            var draftStudy = await CallRpcAsync(router, "session.study", new { sessionId });
+            Assert.False(draftStudy.GetProperty("ok").GetBoolean());
+            Assert.Equal("Session.NotPublished", draftStudy.GetProperty("error").GetProperty("code").GetString());
+
+            // Add a valid quiz question, check draft.readiness, export/import preset, then finalize with defaultExportDirectory
+            var addComp = await CallRpcAsync(router, "draft.mutate", new
+            {
+                workspacePath = storageDir,
+                op = "add-comp",
+                componentKind = "quiz",
+                title = "Core Quiz"
+            });
+            Assert.True(addComp.GetProperty("ok").GetBoolean(), addComp.GetRawText());
+            var compId = addComp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+
+            var addSpec = await CallRpcAsync(router, "draft.mutate", new
+            {
+                workspacePath = storageDir,
+                op = "add-spec",
+                componentId = compId,
+                topic = "mcq",
+                contentMode = "data",
+                data = new
+                {
+                    text = "Which valve separates the left atrium and left ventricle?",
+                    isMultiCorrect = false,
+                    options = new object[]
+                    {
+                        new { text = "Mitral valve", isCorrect = true },
+                        new { text = "Tricuspid valve", isCorrect = false }
+                    }
+                }
+            });
+            Assert.True(addSpec.GetProperty("ok").GetBoolean(), addSpec.GetRawText());
+
+            var readiness = await CallRpcAsync(router, "draft.readiness", new { workspacePath = storageDir });
+            Assert.True(readiness.GetProperty("ok").GetBoolean(), readiness.GetRawText());
+            Assert.True(readiness.GetProperty("data").GetProperty("isReady").GetBoolean());
+
+            // 4. preset.export and preset.import round-trip
+            var exportDir = fixture.SubDir("exports");
+            var presetFile = Path.Combine(exportDir, "cardio.mbypreset");
+            var exportedPreset = await CallRpcAsync(router, "preset.export", new
+            {
+                outputFilePath = presetFile,
+                workspacePath = storageDir,
+                name = "Cardio Quiz Template"
+            });
+            Assert.True(exportedPreset.GetProperty("ok").GetBoolean(), exportedPreset.GetRawText());
+            Assert.True(File.Exists(presetFile));
+
+            var importedPreset = await CallRpcAsync(router, "preset.import", new { filePath = presetFile });
+            Assert.True(importedPreset.GetProperty("ok").GetBoolean(), importedPreset.GetRawText());
+            Assert.Equal("Cardio Quiz Template", importedPreset.GetProperty("data").GetProperty("name").GetString());
+
+            // 5. Finalize into defaultExportDirectory and open via session.study
+            var finRes = await CallRpcAsync(router, "draft.finalize", new
+            {
+                workspacePath = storageDir,
+                exportTarget = "both",
+                defaultExportDirectory = exportDir
+            });
+            Assert.True(finRes.GetProperty("ok").GetBoolean(), finRes.GetRawText());
+            var pkgOut = finRes.GetProperty("data").GetProperty("packagePath").GetString()!;
+            Assert.StartsWith(exportDir, pkgOut, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(pkgOut));
+
+            var studyRes = await CallRpcAsync(router, "session.study", new { sessionId });
+            Assert.True(studyRes.GetProperty("ok").GetBoolean(), studyRes.GetRawText());
+            Assert.StartsWith("http://127.0.0.1:", studyRes.GetProperty("data").GetProperty("url").GetString());
+            Assert.True((await CallRpcAsync(router, "viewer.close")).GetProperty("ok").GetBoolean());
+
+            // 6. review.reconcile works cleanly across workspaces and review.exportDeck exports a due .mbypkg
+            var recRes = await CallRpcAsync(router, "review.reconcile", new { });
+            Assert.True(recRes.GetProperty("ok").GetBoolean(), recRes.GetRawText());
+            Assert.True(recRes.GetProperty("data").GetProperty("scannedWorkspaces").GetInt32() >= 1);
+
+            // Seed a due review item via analytics.ingestReport so review.exportDeck has due cards
+            using var scope = provider.CreateScope();
+            var wsRepo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+            var resolved = await wsRepo.FindSessionAsync(sessionId);
+            Assert.NotNull(resolved);
+            var qId = resolved!.Session.Components[0].Quiz!.Questions[0].Id;
+            var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
+            var seedReport = new SessionAnalysisReport(
+                "1.0",
+                sessionId,
+                "Cardiology Review",
+                completedAt.AddMinutes(-1).ToString("O"),
+                completedAt.ToString("O"),
+                12_000,
+                new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
+                [new SlideAnalysisEntry(1, qId, "mcq", 8_000, 1, 1, [2], [1], false, false, null, null)],
+                [qId]);
+            var jsonOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            var ingestRes = await CallRpcAsync(router, "analytics.ingestReport", new
+            {
+                inlineJson = JsonSerializer.Serialize(seedReport, jsonOpts),
+                sourceOrigin = "unit-test"
+            });
+            Assert.True(ingestRes.GetProperty("ok").GetBoolean(), ingestRes.GetRawText());
+
+            var reviewPkgPath = Path.Combine(exportDir, "due-review.mbypkg");
+            var exportDeckRes = await CallRpcAsync(router, "review.exportDeck", new
+            {
+                outputPath = reviewPkgPath,
+                targetPlatform = "android",
+                limit = 20
+            });
+            Assert.True(exportDeckRes.GetProperty("ok").GetBoolean(), exportDeckRes.GetRawText());
+            Assert.True(File.Exists(reviewPkgPath));
+            Assert.Equal(1, exportDeckRes.GetProperty("data").GetProperty("includedCount").GetInt32());
         }
     }
 

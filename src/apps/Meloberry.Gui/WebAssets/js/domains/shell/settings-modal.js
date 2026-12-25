@@ -1,0 +1,451 @@
+import { rpc, toast, esc } from "../../core/rpc.js";
+import { formatBytes, copyToClipboard } from "../../core/utils.js";
+import {
+  appState,
+  setState,
+  setTheme,
+  setExportDirectory,
+  getEffectiveExportDirectory
+} from "../../core/state.js";
+import { formatWorkspaceLabel } from "./chrome.js";
+
+const $ = (id) => document.getElementById(id);
+
+let settingsReqId = 0;
+
+export async function refreshToolchainStatus() {
+  if (!rpc.isAvailable) return appState.toolchain;
+  try {
+    const tc = await rpc.call("shell.toolchain.status");
+    const nextToolchain = {
+      checked: true,
+      cliInstalled: Boolean(tc?.cliInstalled),
+      cliPath: tc?.cliPath || null,
+      pdfEngineAvailable: true,
+      pdfRuntimeReady: Boolean(tc?.pdfRuntimeReady),
+      pdfEngine: tc?.pdfEngine || "",
+      pdfDiagnostic: tc?.pdfDiagnostic || ""
+    };
+    const patch = {
+      toolchain: nextToolchain,
+      pdfEngineAvailable: true,
+      pdfRuntimeReady: Boolean(tc?.pdfRuntimeReady)
+    };
+    if (tc?.pdfStatus) {
+      patch.pdfStatus = tc.pdfStatus;
+    }
+    setState(patch, "toolchain");
+    return nextToolchain;
+  } catch {
+    return appState.toolchain;
+  }
+}
+
+export function openSettingsModal({ onClearPdfCache } = {}) {
+  const modal = $("settingsModal");
+  const body = $("settingsModalBody");
+  if (!modal || !body) return;
+  const myReqId = ++settingsReqId;
+
+  const themes = [
+    { id: "berry", name: "Berry", desc: "Warm plum & rose accent (Default)", swatches: ["#fdf6f9", "#ffffff", "#b8295b"] },
+    { id: "light", name: "Light", desc: "Crisp neutral daylight", swatches: ["#f6f8fa", "#ffffff", "#2563eb"] },
+    { id: "dark", name: "Dark", desc: "Low-glare slate night mode", swatches: ["#0f1117", "#181b24", "#f43f5e"] },
+    { id: "paper", name: "Paper", desc: "Warm editorial study paper", swatches: ["#f7f3e9", "#fffdf8", "#9a3412"] }
+  ];
+
+  const meta = appState.hostInfo?.metadata;
+  const tc = appState.toolchain || {};
+  const cliPath = tc.cliPath || "";
+  const activeWs = appState.activeWorkspaceDir || "";
+  const productMetaText = meta?.productName
+    ? `${meta.productName} · ${meta.runtime || ".NET Desktop"}`
+    : "";
+
+  const reopen = () => openSettingsModal({ onClearPdfCache });
+
+  body.innerHTML = `
+    <section class="card settings-block">
+      <h3>Appearance Theme</h3>
+      <div class="form-grid">
+        ${themes
+          .map(
+            (t) => `
+          <button type="button" class="card settings-theme-card ${appState.theme === t.id ? "drop-target-active" : ""}" data-pick-theme="${t.id}">
+            <div>
+              <strong>${esc(t.name)}</strong>
+              <div class="muted">${esc(t.desc)}</div>
+            </div>
+            <span class="settings-theme-swatches" aria-hidden="true">
+              ${t.swatches.map((hex) => `<span class="settings-theme-swatch" style="background:${hex};"></span>`).join("")}
+            </span>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    </section>
+
+    <section class="card settings-block">
+      <div class="row-between gap-8 wrap" style="margin-bottom:10px;">
+        <h3 style="margin:0;">Toolchain &amp; Runtime Status</h3>
+        <button id="btnRecheckToolchain" class="btn btn-xs btn-ghost" type="button">Re-check Toolchain</button>
+      </div>
+      <div class="settings-status-list">
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Host Version</span>
+            <div class="row gap-8 wrap">
+              <span class="pill pill-accent">${esc(appState.hostVersion)}</span>
+              ${productMetaText ? `<span class="muted" style="font-size:12px;">${esc(productMetaText)}</span>` : ""}
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Meloberry CLI (mby)</span>
+            <span class="pill ${tc.cliInstalled ? "pill-ok" : "pill-warn"}">${tc.cliInstalled ? "Installed" : "Not Detected"}</span>
+          </div>
+          ${tc.cliInstalled && cliPath ? `
+            <div class="settings-path-row">
+              <span class="settings-path-text" title="${esc(cliPath)}">${esc(cliPath)}</span>
+              <button id="btnSettingsCopyCliPath" class="btn btn-xs btn-ghost" type="button">Copy</button>
+            </div>
+          ` : (!tc.cliInstalled ? `<div class="muted" style="font-size:11.5px;">Agentic Pipeline disabled until <code>mby</code> is installed.</div>` : "")}
+        </div>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">PDF Extraction &amp; ONNX Engine</span>
+            <div class="row gap-6 wrap">
+              <span class="pill ${tc.pdfRuntimeReady ? "pill-ok" : "pill-warn"}">
+                ${tc.pdfRuntimeReady ? "ONNX Ready" : "Runtime Not Downloaded"}
+              </span>
+              <span class="pill">${esc(tc.pdfEngine || "pdfium")}</span>
+              ${!tc.pdfRuntimeReady ? `
+                <button id="btnSettingsDownloadDirectMl" class="btn btn-xs btn-primary" type="button">Download DirectML</button>
+                <button id="btnSettingsDownloadCpu" class="btn btn-xs btn-ghost" type="button">CPU Only</button>
+              ` : `
+                <button id="btnSettingsSwitchProvider" class="btn btn-xs btn-ghost" type="button">
+                  Switch to ${String(appState.pdfStatus?.installedProvider || "").toLowerCase() === "directml" ? "CPU" : "DirectML"}
+                </button>
+                <button id="btnSettingsRemoveRuntime" class="btn btn-xs btn-danger-ghost" type="button">Remove Runtime</button>
+              `}
+              <button id="btnSettingsClearPdfCache" class="btn btn-xs btn-ghost" type="button">Clear Cache</button>
+            </div>
+          </div>
+          <div id="settingsPdfCacheInfo" class="muted" style="font-size:11.5px;">Checking PDF document cache...</div>
+
+          <details class="settings-pdf-details" id="settingsPdfAdvancedDetails">
+            <summary>Extraction Defaults &amp; Model Thresholds</summary>
+            <div id="settingsPdfAdvancedHost" class="muted" style="font-size:12px;margin-top:8px;">Loading PDF defaults and ONNX model settings...</div>
+          </details>
+        </div>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Active Workspace</span>
+            <div class="row gap-6 wrap">
+              <strong style="font-size:12.5px;" title="${esc(activeWs || "None selected")}">${esc(formatWorkspaceLabel(activeWs, "None selected"))}</strong>
+              ${activeWs ? `<button id="btnSettingsCopyWsPath" class="btn btn-xs btn-ghost" type="button">Copy</button>` : ""}
+              ${activeWs ? `<button id="btnSettingsOpenWsFolder" class="btn btn-xs btn-ghost" type="button">Open Folder</button>` : ""}
+            </div>
+          </div>
+          ${activeWs ? `<div class="settings-path-text" title="${esc(activeWs)}">${esc(activeWs)}</div>` : ""}
+        </div>
+
+        <div class="settings-status-row">
+          <div class="settings-status-row-head">
+            <span class="settings-status-label">Default Export Folder</span>
+            <div class="row gap-6 wrap">
+              <button id="btnSettingsPickExportDir" class="btn btn-xs btn-ghost" type="button">Change...</button>
+              ${appState.exportDirectory ? `<button id="btnSettingsResetExportDir" class="btn btn-xs btn-ghost" type="button">Reset Default</button>` : ""}
+            </div>
+          </div>
+          <div class="settings-path-text" title="${esc(getEffectiveExportDirectory() || "Downloads\\Meloberry")}">${esc(getEffectiveExportDirectory() || "Downloads\\Meloberry")}</div>
+          <div class="muted" style="font-size:11.5px;margin-top:4px;">Used as the default save location for WebApp, .mbypkg, Course Pack, and Review Pack exports.</div>
+        </div>
+      </div>
+    </section>
+  `;
+
+  body.querySelector("#btnSettingsCopyCliPath")?.addEventListener("click", async () => {
+    if (await copyToClipboard(cliPath)) toast("CLI path copied to clipboard.", "ok");
+    else toast("Could not copy CLI path.", "warn");
+  });
+
+  body.querySelector("#btnSettingsCopyWsPath")?.addEventListener("click", async () => {
+    if (await copyToClipboard(activeWs)) toast("Workspace path copied to clipboard.", "ok");
+    else toast("Could not copy workspace path.", "warn");
+  });
+
+  body.querySelector("#btnSettingsOpenWsFolder")?.addEventListener("click", async () => {
+    try {
+      await rpc.call("shell.openPath", { path: activeWs });
+    } catch (err) {
+      toast(`Could not open folder: ${err.message}`, "error");
+    }
+  });
+
+  body.querySelector("#btnSettingsPickExportDir")?.addEventListener("click", async () => {
+    try {
+      const res = await rpc.call("shell.dialog.openFolder", { title: "Select Default Export Folder" });
+      if (res?.path) {
+        setExportDirectory(res.path);
+        toast("Default export folder updated.", "ok");
+        reopen();
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  body.querySelector("#btnSettingsResetExportDir")?.addEventListener("click", () => {
+    setExportDirectory("");
+    toast("Reset export folder to Downloads\\Meloberry.", "ok");
+    reopen();
+  });
+
+  for (const btn of body.querySelectorAll("[data-pick-theme]")) {
+    btn.addEventListener("click", () => {
+      const picked = btn.dataset.pickTheme;
+      setTheme(picked);
+      for (const card of body.querySelectorAll("[data-pick-theme]")) {
+        card.classList.toggle("drop-target-active", card.dataset.pickTheme === appState.theme);
+      }
+    });
+  }
+
+  body.querySelector("#btnRecheckToolchain")?.addEventListener("click", async () => {
+    const btn = body.querySelector("#btnRecheckToolchain");
+    if (btn?.disabled) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking...";
+    }
+    const prevScrollTop = body.scrollTop;
+    try {
+      await refreshToolchainStatus();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      reopen();
+      body.scrollTop = prevScrollTop;
+      toast("Toolchain status refreshed.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+      if (btn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        btn.disabled = false;
+        btn.textContent = "Re-check Toolchain";
+      }
+    }
+  });
+
+  const installRuntime = async (provider, btnEl) => {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Downloading...";
+    }
+    try {
+      await rpc.call("pdf.runtime.install", { provider, includeModel: true });
+      await refreshToolchainStatus();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      reopen();
+      toast(`PDF ONNX runtime (${provider}) ready.`, "ok");
+    } catch (err) {
+      toast(err.message, "error");
+      if (btnEl && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        btnEl.disabled = false;
+        btnEl.textContent = provider === "cpu" ? "CPU Only" : "Download DirectML";
+      }
+    }
+  };
+
+  body.querySelector("#btnSettingsDownloadDirectMl")?.addEventListener("click", (e) => void installRuntime("directml", e.currentTarget));
+  body.querySelector("#btnSettingsDownloadCpu")?.addEventListener("click", (e) => void installRuntime("cpu", e.currentTarget));
+  body.querySelector("#btnSettingsSwitchProvider")?.addEventListener("click", (e) => {
+    const nextProv = String(appState.pdfStatus?.installedProvider || "").toLowerCase() === "directml" ? "cpu" : "directml";
+    void installRuntime(nextProv, e.currentTarget);
+  });
+  body.querySelector("#btnSettingsRemoveRuntime")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Removing...";
+    try {
+      await rpc.call("pdf.runtime.uninstall", { keepModel: false });
+      await refreshToolchainStatus();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      reopen();
+      toast("Removed PDF ONNX runtime.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+      if (myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        btn.disabled = false;
+        btn.textContent = "Remove Runtime";
+      }
+    }
+  });
+
+  rpc.call("pdf.cache.status")
+    .then((cs) => {
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const infoEl = body.querySelector("#settingsPdfCacheInfo");
+      if (!infoEl) return;
+      const docs = Number(cs?.cachedDocumentCount || 0);
+      const temps = Number(cs?.orphanTempCount || 0);
+      const sizeLabel = formatBytes(cs?.totalBytes);
+      infoEl.textContent = `Document cache: ${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} (${sizeLabel})`;
+    })
+    .catch(() => {
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const infoEl = body.querySelector("#settingsPdfCacheInfo");
+      if (infoEl) infoEl.textContent = "";
+    });
+
+  body.querySelector("#btnSettingsClearPdfCache")?.addEventListener("click", async () => {
+    const clrBtn = body.querySelector("#btnSettingsClearPdfCache");
+    if (clrBtn) {
+      clrBtn.disabled = true;
+      clrBtn.textContent = "Clearing...";
+    }
+    try {
+      const res = await rpc.call("pdf.cache.clear");
+      onClearPdfCache?.();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const sizeLabel = formatBytes(res?.freedBytes);
+      toast(`Cleared ${res?.removedDocuments || 0} cached PDF doc(s) (${sizeLabel} freed).`, "ok");
+      reopen();
+    } catch (err) {
+      toast(err.message, "error");
+      if (clrBtn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        clrBtn.disabled = false;
+        clrBtn.textContent = "Clear Cache";
+      }
+    }
+  });
+
+  Promise.allSettled([rpc.call("pdf.config.get"), rpc.call("pdf.model.info")]).then(([cfgRes, modRes]) => {
+    if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+    const host = body.querySelector("#settingsPdfAdvancedHost");
+    if (!host) return;
+    const cfg = cfgRes.status === "fulfilled" ? cfgRes.value : null;
+    const mod = modRes.status === "fulfilled" ? modRes.value : null;
+    if (!cfg && !mod) {
+      host.textContent = "PDF configuration unavailable.";
+      return;
+    }
+
+    host.innerHTML = `
+      <div class="settings-pdf-grid">
+        <label class="field"><span>Default DPI</span><input id="spdfDpi" type="number" class="input input-sm" min="72" max="600" value="${Number(cfg?.dpi || 220)}" /></label>
+        <label class="field"><span>Image Format</span>
+          <select id="spdfFormat" class="select select-h30">
+            <option value="png" ${cfg?.format === "png" ? "selected" : ""}>PNG</option>
+            <option value="jpg" ${cfg?.format === "jpg" ? "selected" : ""}>JPG</option>
+          </select>
+        </label>
+        <label class="field"><span>Mask Style</span>
+          <select id="spdfMaskStyle" class="select select-h30">
+            ${["solid", "blur", "pixelate", "whiteout"].map((s) => `<option value="${s}" ${cfg?.maskStyle === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>Mask Color</span><input id="spdfMaskColor" type="color" class="input input-sm" style="height:30px;padding:2px;" value="${esc(cfg?.maskColorHex || "#18181b")}" /></label>
+        <label class="field"><span>Confidence (<span id="spdfConfVal">${Number(mod?.confidenceThreshold ?? 0.35).toFixed(2)}</span>)</span>
+          <input id="spdfConf" type="range" min="0.05" max="0.95" step="0.01" value="${Number(mod?.confidenceThreshold ?? 0.35)}" />
+        </label>
+        <label class="field"><span>IoU (<span id="spdfIouVal">${Number(mod?.iouThreshold ?? 0.45).toFixed(2)}</span>)</span>
+          <input id="spdfIou" type="range" min="0.10" max="0.95" step="0.01" value="${Number(mod?.iouThreshold ?? 0.45)}" />
+        </label>
+      </div>
+      <div class="row gap-12 wrap mt-8">
+        <label class="check-label"><input type="checkbox" id="spdfTightMasks" ${cfg?.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
+        <label class="check-label"><input type="checkbox" id="spdfPreserveVectors" ${cfg?.preserveVectors ? "checked" : ""} /> Preserve vector SVG</label>
+      </div>
+      <div class="row gap-6 mt-8 wrap">
+        <input id="spdfModelPath" type="text" class="input input-sm" style="flex:1 1 200px;" value="${esc(mod?.modelPath || "")}" placeholder="Built-in / DocLayout-YOLO ONNX path..." readonly />
+        <button id="btnSpdfBrowseModel" class="btn btn-xs btn-ghost" type="button">Custom .onnx...</button>
+        <button id="btnSpdfResetModel" class="btn btn-xs btn-ghost" type="button">Reset Model</button>
+      </div>
+      <div class="row-between gap-8 mt-8">
+        <button id="btnSpdfResetDefaults" class="btn btn-xs btn-ghost" type="button">Reset Defaults</button>
+        <button id="btnSpdfSaveDefaults" class="btn btn-xs btn-primary" type="button">Save PDF Defaults</button>
+      </div>
+    `;
+
+    host.querySelector("#spdfConf")?.addEventListener("input", (e) => {
+      const lbl = host.querySelector("#spdfConfVal");
+      if (lbl) lbl.textContent = Number(e.target.value).toFixed(2);
+    });
+    host.querySelector("#spdfIou")?.addEventListener("input", (e) => {
+      const lbl = host.querySelector("#spdfIouVal");
+      if (lbl) lbl.textContent = Number(e.target.value).toFixed(2);
+    });
+    host.querySelector("#btnSpdfSaveDefaults")?.addEventListener("click", async () => {
+      try {
+        await rpc.call("pdf.config.update", {
+          dpi: parseInt(host.querySelector("#spdfDpi")?.value, 10) || 220,
+          format: host.querySelector("#spdfFormat")?.value || "png",
+          maskStyle: host.querySelector("#spdfMaskStyle")?.value || "solid",
+          maskColorHex: host.querySelector("#spdfMaskColor")?.value || "#18181b",
+          tightLabelMasks: Boolean(host.querySelector("#spdfTightMasks")?.checked),
+          preserveVectors: Boolean(host.querySelector("#spdfPreserveVectors")?.checked)
+        });
+        await rpc.call("pdf.model.threshold", {
+          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
+          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
+        });
+        toast("Saved PDF extraction defaults & model thresholds.", "ok");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    host.querySelector("#btnSpdfResetDefaults")?.addEventListener("click", async () => {
+      try {
+        await rpc.call("pdf.config.reset");
+        toast("Reset PDF extraction defaults.", "ok");
+        reopen();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    host.querySelector("#btnSpdfBrowseModel")?.addEventListener("click", async () => {
+      try {
+        const res = await rpc.call("shell.dialog.openFile", {
+          title: "Select Custom Layout ONNX Model",
+          filter: "ONNX Models (*.onnx)|*.onnx"
+        });
+        if (!res?.path) return;
+        await rpc.call("pdf.model.set", {
+          modelPath: res.path,
+          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
+          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
+        });
+        toast("Updated layout ONNX model.", "ok");
+        reopen();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    host.querySelector("#btnSpdfResetModel")?.addEventListener("click", async () => {
+      try {
+        await rpc.call("pdf.model.reset", {});
+        toast("Reset layout ONNX model to default.", "ok");
+        reopen();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
+  modal.classList.remove("hidden");
+}
+
+export function bindSettingsModalControls({ closeHeaderPopovers, onClearPdfCache }) {
+  $("btnOpenSettings")?.addEventListener("click", () => {
+    closeHeaderPopovers();
+    openSettingsModal({ onClearPdfCache });
+  });
+  $("btnCloseSettings")?.addEventListener("click", () => $("settingsModal")?.classList.add("hidden"));
+  $("settingsModal")?.addEventListener("click", (e) => {
+    if (e.target === $("settingsModal")) $("settingsModal")?.classList.add("hidden");
+  });
+}
