@@ -282,7 +282,7 @@ public sealed class WorkspaceAndLintTests
     }
 
     [Fact]
-    public async Task SettingsDatabase_StaleModelSlotsSchema_RecreatesTableWithoutCrashingRuntimeStatus()
+    public async Task AppSettingsDatabase_StalePdfModelConfigSchema_RecreatesTableWithoutCrashingRuntimeStatus()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "mby_pdf_stale_schema_" + Guid.NewGuid().ToString("N"));
         var appData = Path.Combine(tempRoot, "appdata");
@@ -290,21 +290,19 @@ public sealed class WorkspaceAndLintTests
 
         try
         {
-            var settingsDbPath = Path.Combine(appData, "pdf_settings.db");
-            await using (var conn = new SqliteConnection($"Data Source={settingsDbPath};Pooling=False"))
+            var appSettingsDbPath = Path.Combine(appData, "app_settings.db");
+            await using (var conn = new SqliteConnection($"Data Source={appSettingsDbPath};Pooling=False"))
             {
                 await conn.OpenAsync();
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = """
-                    CREATE TABLE ModelSlots (
-                        Role TEXT PRIMARY KEY,
+                    CREATE TABLE PdfModelConfig (
+                        Id INTEGER PRIMARY KEY,
                         ModelName TEXT NOT NULL,
-                        ModelPath TEXT NOT NULL,
-                        Enabled INTEGER NOT NULL DEFAULT 1,
                         UpdatedAtUtc TEXT NOT NULL
                     );
-                    INSERT INTO ModelSlots (Role, ModelName, ModelPath, Enabled, UpdatedAtUtc)
-                    VALUES ('layout', 'legacy', '', 1, '2026-12-10T00:00:00Z');
+                    INSERT INTO PdfModelConfig (Id, ModelName, UpdatedAtUtc)
+                    VALUES (1, 'legacy', '2026-12-10T00:00:00Z');
                     """;
                 await cmd.ExecuteNonQueryAsync();
             }

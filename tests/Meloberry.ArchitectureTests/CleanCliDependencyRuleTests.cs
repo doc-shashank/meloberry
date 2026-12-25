@@ -385,10 +385,10 @@ public sealed class CleanCliDependencyRuleTests
         ["WebApp"] = ["Kernel", "ContentSpecs", "Layouts", "WebApp", "LiveSync"],
         ["Packaging"] = ["Kernel", "ContentSpecs", "Layouts", "Media", "Packaging"],
         ["Pdf"] = ["Kernel", "Pdf"],
-        ["Media"] = ["Kernel", "Media", "Pdf", "LiveSync"],
+        ["Media"] = ["Kernel", "Media", "LiveSync"],
         ["Analytics"] = ["Kernel", "Analytics"],
         ["LiveSync"] = ["Kernel", "LiveSync"],
-        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "Pdf", "AgentBridge"]
+        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "AgentBridge"]
     };
 
     [Fact]

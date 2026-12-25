@@ -39,3 +39,7 @@ pre code { background: transparent; color: var(--text); border: none; padding: 0
 .mby-article-blocks h3, .mby-flashcard-body h3 { margin: 0.3em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * var(--mby-reader-scale, 1) * 0.88); font-family: var(--prompt-font-family, inherit); line-height: var(--prompt-line-height, 1.35); font-weight: var(--prompt-font-weight, 700); color: var(--prompt-color, var(--text)); }
 .mby-article-blocks h4, .mby-flashcard-body h4 { margin: 0.25em 0 0.15em; font-size: calc(var(--prompt-font-size, 22px) * var(--mby-reader-scale, 1) * 0.8); font-family: var(--prompt-font-family, inherit); line-height: var(--prompt-line-height, 1.4); font-weight: var(--prompt-font-weight, 700); color: var(--prompt-color, var(--text)); }
 .mby-print-reveal-body { display: none; }
+.mby-citation-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+.mby-citation-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; font-weight: 600; line-height: 1.3; cursor: pointer; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }
+.mby-citation-badge:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.mby-citation-badge svg { width: 12px; height: 12px; flex-shrink: 0; }

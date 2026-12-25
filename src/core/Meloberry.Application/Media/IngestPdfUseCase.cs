@@ -7,7 +7,8 @@ public sealed record IngestPdfWithCacheCommand(
     string WorkspaceDirectory,
     double? ConfidenceOverride = null,
     bool Refresh = false,
-    Action<PdfProgressDto>? OnProgress = null);
+    Action<PdfProgressDto>? OnProgress = null,
+    string? Password = null);
 
 public sealed record IngestPdfWithCacheResponse(
     PdfDocumentSummaryDto Summary,
@@ -58,13 +59,22 @@ public sealed class IngestPdfWithCacheHandler(
             }
         }
 
-        var ingestRes = await pdfPort.IngestPdfAsync(
-            target,
-            command.WorkspaceDirectory,
-            command.ConfidenceOverride,
-            command.Refresh,
-            command.OnProgress,
-            cancellationToken);
+        var ingestRes = string.IsNullOrEmpty(command.Password)
+            ? await pdfPort.IngestPdfAsync(
+                target,
+                command.WorkspaceDirectory,
+                command.ConfidenceOverride,
+                command.Refresh,
+                command.OnProgress,
+                cancellationToken)
+            : await pdfPort.IngestPdfAsync(
+                target,
+                command.WorkspaceDirectory,
+                command.ConfidenceOverride,
+                command.Refresh,
+                command.OnProgress,
+                command.Password,
+                cancellationToken);
 
         if (!ingestRes.IsSuccess)
             return ingestRes.Error!;

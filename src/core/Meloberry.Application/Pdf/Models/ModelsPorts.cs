@@ -8,14 +8,6 @@ public interface IModelSettingsRepository
     Task<OnnxModelProfile> GetActiveModelProfileAsync(CancellationToken cancellationToken = default);
     Task SaveModelProfileAsync(OnnxModelProfile profile, CancellationToken cancellationToken = default);
     Task<OnnxModelProfile> ResetModelProfileAsync(CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ModelSlotProfile>> GetModelSlotsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<ModelSlotProfile>>([]);
-    Task<ModelSlotProfile?> GetModelSlotAsync(ModelRole role, CancellationToken cancellationToken = default) =>
-        Task.FromResult<ModelSlotProfile?>(null);
-    Task SaveModelSlotAsync(ModelSlotProfile slot, CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
-    Task DeleteModelSlotAsync(ModelRole role, CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
 }
 
 public sealed record OnnxModelMetadata(

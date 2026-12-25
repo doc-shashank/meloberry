@@ -7,23 +7,20 @@ using Meloberry.Infrastructure.Pdf;
 namespace Meloberry.Infrastructure.Pdf.Models;
 
 public sealed class SqliteModelSettingsRepository(
-    PdfSettingsDatabase settingsDb,
+    SqliteAppSettingsStore appSettings,
     IOnnxModelInspector modelInspector) : IModelSettingsRepository
 {
     public async Task<OnnxModelProfile> GetActiveModelProfileAsync(CancellationToken cancellationToken = default)
     {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
+        await appSettings.EnsureInitializedAsync(cancellationToken);
 
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: false);
-
+        await using var conn = await appSettings.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText =
             """
             SELECT ModelName, ModelPath, IsBuiltIn, ConfidenceThreshold, IouThreshold,
                    InputWidth, InputHeight, OpsetVersion, IrVersion, SupportedClassesJson
-            FROM ModelSlots WHERE Role = 'layout' LIMIT 1;
+            FROM PdfModelConfig WHERE Id = 1 LIMIT 1;
             """;
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -45,20 +42,17 @@ public sealed class SqliteModelSettingsRepository(
 
     public async Task SaveModelProfileAsync(OnnxModelProfile profile, CancellationToken cancellationToken = default)
     {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
+        await appSettings.EnsureInitializedAsync(cancellationToken);
 
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: true);
-
+        await using var conn = await appSettings.OpenConfiguredAppConnectionAsync(cancellationToken);
         const string sql =
             """
-            INSERT INTO ModelSlots (
-                Role, ModelName, ModelPath, EncoderPath, Enabled, IsBuiltIn, ConfidenceThreshold, IouThreshold,
+            INSERT INTO PdfModelConfig (
+                Id, ModelName, ModelPath, IsBuiltIn, ConfidenceThreshold, IouThreshold,
                 InputWidth, InputHeight, OpsetVersion, IrVersion, SupportedClassesJson, UpdatedAtUtc
             )
-            VALUES ('layout', $name, $path, NULL, 1, $builtIn, $conf, $iou, $w, $h, $opset, $ir, $classes, $ts)
-            ON CONFLICT(Role) DO UPDATE SET
+            VALUES (1, $name, $path, $builtIn, $conf, $iou, $w, $h, $opset, $ir, $classes, $ts)
+            ON CONFLICT(Id) DO UPDATE SET
                 ModelName = excluded.ModelName, ModelPath = excluded.ModelPath, IsBuiltIn = excluded.IsBuiltIn,
                 ConfidenceThreshold = excluded.ConfidenceThreshold, IouThreshold = excluded.IouThreshold,
                 InputWidth = excluded.InputWidth, InputHeight = excluded.InputHeight,
@@ -76,114 +70,14 @@ public sealed class SqliteModelSettingsRepository(
             ("$h", profile.InputHeight),
             ("$opset", profile.OpsetVersion),
             ("$ir", profile.IrVersion),
-            ("$classes", JsonSerializer.Serialize(profile.SupportedClasses, KernelJsonContext.Default.IReadOnlyListString)),
+            ("$classes", JsonSerializer.Serialize(profile.SupportedClasses.ToList(), KernelJsonContext.Default.ListString)),
             ("$ts", TimeProvider.System.GetUtcNow().ToString("O")));
     }
 
     public async Task<OnnxModelProfile> ResetModelProfileAsync(CancellationToken cancellationToken = default)
     {
-        var defaults = await modelInspector.GetBuiltInDefaultProfileAsync(cancellationToken);
-        await SaveModelProfileAsync(defaults, cancellationToken);
-        return defaults;
-    }
-
-    public async Task<IReadOnlyList<ModelSlotProfile>> GetModelSlotsAsync(CancellationToken cancellationToken = default)
-    {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
-        var slots = new List<ModelSlotProfile>();
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText =
-            """
-            SELECT Role, ModelName, ModelPath, EncoderPath, Enabled, ConfidenceThreshold, IouThreshold, InputWidth, InputHeight
-            FROM ModelSlots WHERE Role <> 'layout' ORDER BY Role ASC;
-            """;
-        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            if (!ModelRoleHelper.TryParse(reader.GetString(0), out var role))
-                continue;
-            slots.Add(new ModelSlotProfile(
-                role,
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetInt32(4) != 0,
-                reader.GetDouble(5),
-                reader.GetDouble(6),
-                reader.GetInt32(7),
-                reader.GetInt32(8),
-                reader.IsDBNull(3) ? null : reader.GetString(3)));
-        }
-        return slots;
-    }
-
-    public async Task<ModelSlotProfile?> GetModelSlotAsync(ModelRole role, CancellationToken cancellationToken = default)
-    {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText =
-            """
-            SELECT Role, ModelName, ModelPath, EncoderPath, Enabled, ConfidenceThreshold, IouThreshold, InputWidth, InputHeight
-            FROM ModelSlots WHERE Role = $role LIMIT 1;
-            """;
-        cmd.Parameters.AddWithValue("$role", ModelRoleHelper.Format(role));
-        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-            return null;
-        return new ModelSlotProfile(
-            role,
-            reader.GetString(1),
-            reader.GetString(2),
-            reader.GetInt32(4) != 0,
-            reader.GetDouble(5),
-            reader.GetDouble(6),
-            reader.GetInt32(7),
-            reader.GetInt32(8),
-            reader.IsDBNull(3) ? null : reader.GetString(3));
-    }
-
-    public async Task SaveModelSlotAsync(ModelSlotProfile slot, CancellationToken cancellationToken = default)
-    {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: true);
-        const string sql =
-            """
-            INSERT INTO ModelSlots (
-                Role, ModelName, ModelPath, EncoderPath, Enabled, ConfidenceThreshold, IouThreshold, InputWidth, InputHeight, UpdatedAtUtc
-            ) VALUES ($role, $name, $path, $enc, $enabled, $conf, $iou, $w, $h, $ts)
-            ON CONFLICT(Role) DO UPDATE SET
-                ModelName = excluded.ModelName, ModelPath = excluded.ModelPath, EncoderPath = excluded.EncoderPath,
-                Enabled = excluded.Enabled, ConfidenceThreshold = excluded.ConfidenceThreshold,
-                IouThreshold = excluded.IouThreshold, InputWidth = excluded.InputWidth,
-                InputHeight = excluded.InputHeight, UpdatedAtUtc = excluded.UpdatedAtUtc;
-            """;
-        await PdfSettingsDatabase.ExecuteNonQueryAsync(conn, null, sql, cancellationToken,
-            ("$role", ModelRoleHelper.Format(slot.Role)),
-            ("$name", slot.ModelName),
-            ("$path", slot.ModelPath),
-            ("$enc", slot.EncoderPath),
-            ("$enabled", slot.Enabled ? 1 : 0),
-            ("$conf", slot.ConfidenceThreshold),
-            ("$iou", slot.IouThreshold),
-            ("$w", slot.InputWidth),
-            ("$h", slot.InputHeight),
-            ("$ts", TimeProvider.System.GetUtcNow().ToString("O")));
-    }
-
-    public async Task DeleteModelSlotAsync(ModelRole role, CancellationToken cancellationToken = default)
-    {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: true);
-        await PdfSettingsDatabase.ExecuteNonQueryAsync(conn, null, "DELETE FROM ModelSlots WHERE Role = $role;", cancellationToken,
-            ("$role", ModelRoleHelper.Format(role)));
+        var builtIn = await modelInspector.GetBuiltInDefaultProfileAsync(cancellationToken);
+        await SaveModelProfileAsync(builtIn, cancellationToken);
+        return builtIn;
     }
 }

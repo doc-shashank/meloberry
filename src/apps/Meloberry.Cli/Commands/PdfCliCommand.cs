@@ -37,7 +37,7 @@ public sealed partial class PdfCliCommand : CliCommand
         "table-format", "mask-padding", "padding", "split-level", "folder-threshold", "asset-layout", "heading",
         "dpi", "quality", "dir", "view", "category", "min-conf",
         "box", "rect", "poly", "number", "label", "caption", "title", "index", "move",
-        "style", "color", "match", "role", "mask-style", "mask-color", "mask-mode"
+        "style", "color", "match", "mask-style", "mask-color", "mask-mode"
     };
 
     public PdfCliCommand()
@@ -72,7 +72,6 @@ public sealed partial class PdfCliCommand : CliCommand
                 "--color <#RRGGBB>         Mask solid fill hex color.",
                 "--index <n>               1-based index (for 'pdf add' or 'pdf masks <figId> rm').",
                 "--move <n>                Reorder figure to 1-based index (for 'pdf patch <figId>').",
-                "--role <role>             ONNX model slot: layout|segmentation|text-det.",
                 "--provider <directml|cpu> ONNX execution provider for 'pdf install' / 'pdf config set' (default: directml).",
                 "--skip-model              Skip pretrained YOLO model download during 'pdf install'.",
                 "--force                   Force reinstall during 'pdf install'.",

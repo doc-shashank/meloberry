@@ -33,9 +33,32 @@ public interface IPdfRenderSession : IAsyncDisposable
         int pageNumber, PdfPageInfo pageInfo, BoundingBox regionPts, int dpi, int paddingPx, CancellationToken cancellationToken = default);
 }
 
+public interface IPdfPasswordVault
+{
+    void SetPassword(string pdfPath, string password);
+    string? GetPassword(string pdfPath);
+    void ClearPassword(string pdfPath);
+}
+
+public sealed record PdfBookmarkNode(
+    string Title,
+    int PageNumber,
+    int Level,
+    IReadOnlyList<PdfBookmarkNode> Children);
+
+public interface IPdfOutlineExtractor
+{
+    Task<Result<IReadOnlyList<PdfBookmarkNode>>> ExtractBookmarksAsync(
+        string pdfPath,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IPdfPageRenderer
 {
-    Task<Result<IPdfRenderSession>> OpenSessionAsync(string pdfPath, CancellationToken cancellationToken = default);
+    Task<Result<IPdfRenderSession>> OpenSessionAsync(
+        string pdfPath,
+        CancellationToken cancellationToken = default,
+        string? password = null);
 }
 
 public interface IFigureLabelDetector
@@ -104,7 +127,8 @@ public interface IPdfIngestionEngine
         string pdfPath, CancellationToken cancellationToken = default);
     Task<Result<PdfIngestionAnalysis>> AnalyzePdfAsync(
         string pdfPath, OnnxModelProfile modelProfile, double? confidenceOverride = null, OnnxRuntimeStatus? precomputedRuntimeStatus = null,
-        Action<string, string, int?, int?, int?>? onProgress = null, CancellationToken cancellationToken = default);
+        Action<string, string, int?, int?, int?>? onProgress = null, CancellationToken cancellationToken = default,
+        string? password = null);
     Task<Result> InitializeWorkspaceAsync(string workspaceDirectory, CancellationToken cancellationToken = default);
     Task<Result<string>> MovePdfToProjectDirectoryAsync(string sourcePdfPath, string projectDirectory, CancellationToken cancellationToken = default);
     Task<Result> VerifyPdfIntegrityAsync(string storedPdfPath, string expectedSha256, CancellationToken cancellationToken = default);

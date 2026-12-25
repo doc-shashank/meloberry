@@ -139,7 +139,7 @@ public sealed class ExpandedCapabilitiesTests
             var tableExt = new PdfTableStructureExtractor(engine);
             var vecExp = new PdfVectorSvgExporter(engine);
             var panelDet = new SubPanelDetector(engine);
-            var extractor = new PngJpegFigureExtractor(renderer, engine, null, null, tableExt, vecExp, panelDet);
+            var extractor = new PngJpegFigureExtractor(renderer, engine, tableExt, vecExp, panelDet);
 
             var page = new PdfPageInfo(1, 612, 792);
             var doc = PdfDocument.Create("Doc_Exp", "Rich", pdfPath, pdfPath, "sha256", tempRoot, "builtin", 0.35, DateTimeOffset.UtcNow, [page]).Value;

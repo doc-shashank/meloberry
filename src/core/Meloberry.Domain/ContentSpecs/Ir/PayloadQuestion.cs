@@ -51,8 +51,9 @@ public sealed class PayloadQuestion : Question
         return Result.Success();
     }
 
-    public override Question CloneWithNewId(string newQuestionId, string targetContainerId, string? newRefKey = null) =>
-        Rehydrate(
+    public override Question CloneWithNewId(string newQuestionId, string targetContainerId, string? newRefKey = null)
+    {
+        var clone = Rehydrate(
             newQuestionId,
             targetContainerId,
             1,
@@ -60,4 +61,7 @@ public sealed class PayloadQuestion : Question
             PayloadJson ?? "{}",
             CloneLayoutOverrides(),
             newRefKey);
+        clone.SetSourceCitation(SourceCitation);
+        return clone;
+    }
 }

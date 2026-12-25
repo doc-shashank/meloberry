@@ -10,6 +10,8 @@ public static class DocumentErrors
     public static Error InvalidPageNumber(int pageNumber, int pageCount) => new("Page.NotFound", $"Page {pageNumber} is outside valid document range [1..{pageCount}].", ErrorType.NotFound);
     public static Error InvalidConfidenceThreshold(double threshold) => new("Document.InvalidConfidenceThreshold", $"Confidence threshold {threshold:F2} must be within [0.05..0.99].", ErrorType.Validation);
     public static Error InvalidPdfFormat(string path, string reason) => new("Pdf.InvalidFormat", $"'{path}' is not a valid PDF file: {reason}", ErrorType.Validation);
+    public static Error PasswordRequired(string path) => new("Document.PasswordRequired", $"'{path}' is password-protected. Provide a password to unlock and index this PDF.", ErrorType.Validation, Hint: "Pass --password <pw> or unlock the document in the PDF Workbench.");
+    public static Error InvalidPassword(string path) => new("Document.InvalidPassword", $"The password provided for '{path}' is incorrect.", ErrorType.Validation);
     public static Error PdfFileNotFound(string path) => new("File.NotFound", $"Input PDF file '{path}' was not found.", ErrorType.NotFound);
     public static Error PdfRenderFailed(string path, int pageNumber, string reason) => new("Pdf.RenderFailed", $"Failed to render PDF '{path}' page {pageNumber}: {reason}", ErrorType.Failure);
     public static Error ProjectPdfAlreadyExists(string destPath) => new("Project.PdfConflict", $"Destination project PDF '{destPath}' already exists.", ErrorType.Conflict);

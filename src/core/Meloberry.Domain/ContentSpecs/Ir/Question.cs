@@ -40,6 +40,7 @@ public abstract class Question : IIndexedEntity
     public QuestionType Type { get; private set; }
     public string? RefKey { get; private set; }
     public string? PayloadJson { get; protected set; }
+    public SourceCitation? SourceCitation { get; private set; }
     public IReadOnlyDictionary<string, string> LayoutOverrides => _layoutOverrides;
     public string LayoutTargetKey => ToWireString(Type);
 
@@ -59,6 +60,8 @@ public abstract class Question : IIndexedEntity
         QuestionType.Numeric => "numeric",
         _ => type.ToString().ToLowerInvariant()
     };
+
+    public void SetSourceCitation(SourceCitation? citation) => SourceCitation = citation;
 
     public Result SetRefKey(string? refKey)
     {

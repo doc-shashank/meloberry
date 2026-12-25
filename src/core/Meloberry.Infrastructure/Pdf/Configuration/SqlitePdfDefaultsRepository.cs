@@ -6,16 +6,14 @@ using Meloberry.Infrastructure.Pdf;
 
 namespace Meloberry.Infrastructure.Pdf.Configuration;
 
-public sealed class SqlitePdfDefaultsRepository(PdfSettingsDatabase settingsDb) : IPdfDefaultsRepository
+public sealed class SqlitePdfDefaultsRepository(SqliteAppSettingsStore appSettings) : IPdfDefaultsRepository
 {
     public async Task<PdfExtractionDefaultsProfile> GetDefaultsAsync(CancellationToken cancellationToken = default)
     {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: false);
+        await appSettings.EnsureInitializedAsync(cancellationToken);
+        await using var conn = await appSettings.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT SettingsJson FROM DefaultSettings WHERE Id = 1 LIMIT 1;";
+        cmd.CommandText = "SELECT SettingsJson FROM PdfDefaultSettings WHERE Id = 1 LIMIT 1;";
         var raw = await cmd.ExecuteScalarAsync(cancellationToken) as string;
         if (string.IsNullOrWhiteSpace(raw))
             return PdfExtractionDefaultsProfile.CreateDefault();
@@ -42,15 +40,13 @@ public sealed class SqlitePdfDefaultsRepository(PdfSettingsDatabase settingsDb) 
 
     public async Task SaveDefaultsAsync(PdfExtractionDefaultsProfile profile, CancellationToken cancellationToken = default)
     {
-        await settingsDb.EnsureInitializedAsync(cancellationToken);
-        await using var conn = settingsDb.OpenSettingsConnection();
-        await conn.OpenAsync(cancellationToken);
-        await PdfSettingsDatabase.ConfigurePragmasAsync(conn, cancellationToken, enableWal: true);
+        await appSettings.EnsureInitializedAsync(cancellationToken);
+        await using var conn = await appSettings.OpenConfiguredAppConnectionAsync(cancellationToken);
         var dto = PdfDefaultsDto.FromDomain(profile);
         string json = JsonSerializer.Serialize(dto, DefaultsSettingsJsonContext.Default.PdfDefaultsDto);
         const string sql =
             """
-            INSERT INTO DefaultSettings (Id, SettingsJson, UpdatedAtUtc)
+            INSERT INTO PdfDefaultSettings (Id, SettingsJson, UpdatedAtUtc)
             VALUES (1, $json, $ts)
             ON CONFLICT(Id) DO UPDATE SET SettingsJson = excluded.SettingsJson, UpdatedAtUtc = excluded.UpdatedAtUtc;
             """;

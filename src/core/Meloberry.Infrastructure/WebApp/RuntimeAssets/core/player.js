@@ -125,7 +125,9 @@ const ctx = {
 
 function renderSingleQuestionWidget(q, onChanged, onFlipStart, onFlipEnd) {
   const builder = MBY.questions[q.kind];
-  return builder ? builder(q, ctx, onChanged, onFlipStart, onFlipEnd) : mk('div', 'mby-card', 'Unsupported question type: ' + q.kind);
+  const node = builder ? builder(q, ctx, onChanged, onFlipStart, onFlipEnd) : mk('div', 'mby-card', 'Unsupported question type: ' + q.kind);
+  if (q.sourceCitation) appendCitationBadge(node, q.sourceCitation);
+  return node;
 }
 
 function buildAnalysisReport() {
@@ -341,14 +343,14 @@ function ensureSlideRendered(idx, eagerImages = false) {
       const card = mk('div', 'mby-card', null, [createUpperTab(slide.title ? 'ARTICLE • ' + slide.title : 'ARTICLE')]);
       applySlideLayoutVars(card, resolveSlideLayout(slide, 'article', 'text'));
       const stack = mk('div', 'mby-article-blocks', null, (slide.articleBlocks || []).map(b => {
+        let out = null;
         if (b.kind === 'text' && b.textHtml) {
           const d = mk('div');
           d.dataset.blockId = b.id;
           d.innerHTML = b.textHtml;
           renderMathIn(d);
-          return d;
-        }
-        if (b.kind === 'image' && b.imagePath) {
+          out = d;
+        } else if (b.kind === 'image' && b.imagePath) {
           const plainCap = htmlToPlainText(b.captionHtml);
           const figChildren = [ctx.makeZoomImg(b.imagePath, b.alt || plainCap)];
           if (b.captionHtml) {
@@ -360,13 +362,16 @@ function ensureSlideRendered(idx, eagerImages = false) {
           const fig = mk('figure', 'mby-figure', null, figChildren);
           fig.dataset.blockId = b.id;
           applySlideLayoutVars(fig, resolveSlideLayout(slide, 'article', 'image'));
-          return fig;
+          out = fig;
+        } else {
+          const blockBuilder = MBY.blocks[b.kind];
+          if (!blockBuilder) return null;
+          const blockEl = blockBuilder(b, ctx);
+          if (blockEl) applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind));
+          out = blockEl;
         }
-        const blockBuilder = MBY.blocks[b.kind];
-        if (!blockBuilder) return null;
-        const blockEl = blockBuilder(b, ctx);
-        if (blockEl) applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind));
-        return blockEl;
+        if (out && b.sourceCitation) appendCitationBadge(out, b.sourceCitation);
+        return out;
       }));
       card.appendChild(mk('div', 'mby-card-body', null, [stack]));
       slideEl.appendChild(card);

@@ -9,7 +9,7 @@
 | Flag | Description |
 | :--- | :--- |
 | `--workspace <dir>` | Activate `<dir>` on launch (or hand off to the already-running instance via `WM_COPYDATA`). |
-| `--app-data <dir>` | Override the `%LOCALAPPDATA%\Meloberry\studio` user-data directory (`app_settings.db`, `pdf_settings.db`, `review_schedule.db`, `uploads/`, `pdf_cache/`, `onnx/`, `webview2/`). |
+| `--app-data <dir>` | Override the `%LOCALAPPDATA%\Meloberry\studio` user-data directory (`app_settings.db`, `review_schedule.db`, `uploads/`, `pdf_cache/`, `onnx/`, `webview2/`). |
 | `--borderless` | Use the default 50px extended titlebar chrome (enabled by default). |
 | `--native-frame` | Opt out of custom borderless chrome and render the standard OS window frame. |
 | `--smoke-report <path>` | Boot Win32 + WebView2, verify `workspace.list` and `pdf.runtime.status` RPC round-trips, write a JSON report to `<path>`, and exit. |
@@ -95,14 +95,17 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | Method | Key Parameters | Purpose |
 | :--- | :--- | :--- |
 | `pdf.runtime.status` / `install` / `uninstall` | `provider?`, `includeModel?`, `keepModel?` | Manage in-process ONNX Runtime (`directml`/`cpu`) and DocLayout-YOLO weights. |
-| `pdf.model.info` / `set` / `threshold` / `reset` | `modelPath?`, `confidenceThreshold?`, `iouThreshold?`, `role?` | Inspect and configure ONNX model slots and detection thresholds. |
-| `pdf.config.get` / `update` / `reset` | `dpi?`, `format?`, `maskStyle?`, `maskColorHex?`, `tightBounds?`, `preserveVectors?`, ... | Read, update, and reset native PDF extraction defaults (`pdf_settings.db`). |
-| `pdf.cache.status` / `clear` | — | Report and clear cached PDF document indexes (`pdf_cache/`). |
-| `pdf.doc.ingest` / `get` / `check` | `pdfPath`, `documentId`, `workspaceDirectory?`, `confidenceOverride?`, `refresh?` | Ingest/re-index PDFs in-place, fetch full figure/page metadata, and run sequence anomaly lint checks. |
+| `pdf.model.info` / `set` / `threshold` / `reset` | `modelPath?`, `confidenceThreshold?`, `iouThreshold?` | Inspect and configure the DocLayout-YOLO ONNX model and detection thresholds (`app_settings.db`). |
+| `pdf.config.get` / `update` / `reset` | `dpi?`, `format?`, `maskStyle?`, `maskColorHex?`, `tightBounds?`, `preserveVectors?`, ... | Read, update, and reset native PDF extraction defaults (`app_settings.db`). |
+| `pdf.cache.status` / `clear` | — | Report and clear cached PDF document indexes (`pdf_cache/index.db`). |
+| `pdf.doc.ingest` / `get` / `check` / `outline` | `pdfPath`, `documentId`, `workspaceDirectory?`, `confidenceOverride?`, `refresh?`, `password?` | Ingest/re-index PDFs (including password-protected PDFs), fetch metadata, run missing-figure quality checks, and extract bookmark/heading outlines. |
 | `pdf.page.render` | `documentId`, `pageNumber?`, `dpi?`, `overlay?` | Render a PDF page via PDFium and register its preview URL under `https://assets.meloberry.local/`. |
-| `pdf.figure.add` / `patch` / `delete` / `extract` | `documentId`, `figureId`, `pageNumber`, `x`, `y`, `width`, `height`, `category?`, ... | Surgically add, resize/move, delete, or extract PDF figures. |
+| `pdf.figure.add` / `patch` / `delete` / `extract` / `ocr` | `documentId`, `figureId`, `pageNumber`, `x`, `y`, `width`, `height`, `saveAsMasks?`, `dpi?`, ... | Surgically add, resize/move, delete, extract figures, or run local Windows OCR on raster diagrams. |
+| `pdf.equation.extract` | `figureId`, `pageNumber?` | Reconstruct KaTeX-ready LaTeX from PDF vector/glyph geometry with Windows OCR and image fallback advisories. |
 | `pdf.mask.list` / `auto` / `add` / `remove` / `clear` | `figureId`, `x`/`y`/`width`/`height` or `polygon`, `labelText?`, `style?`, `colorHex?`, `maskIndex?` | Manage rectangle and polygon label obfuscation masks on figures. |
-| `pdf.workbench.applyToSpec` | `figureId`, `specTopic`, `workspacePath?`, `componentId?`, `specId?`, `labelOverrides?`, ... | Extract final figure/SVG/table into `assets/`, apply `SpecExtractionPreset` mapping (`relabel`, `diagram-explore`, `table`, `image`, etc.), mutate the draft spec, and return updated draft + preview URL. |
+| `pdf.workbench.applyToSpec` / `batchApplyToSpec` | `figureId` or `items[]`, `specTopic`, `workspacePath?`, `equationLatex?`, `preferEquationImage?`, ... | Extract and apply single or multi-item PDF queues (`relabel`, `diagram-explore`, `table`, `equation`, `image`) atomically with page `sourceCitation` metadata. |
+| `pdf.workbench.unpackToDraft` | `documentId`, `workspacePath?`, `sections[]?`, `includeText?`, `includeFigures?`, `includeTables?`, `includeEquations?` | Unpack selected PDF outline chapters/sections into Article draft specs with page citations. |
+| `pdf.citation.open` | `pageNumber`, `documentId?`, `sourcePath?`, `figureId?`, `region?` | Resolve a study card's citation back-link to its indexed PDF page and bounding region for Workbench jump-to-source. |
 
 ### `ReviewRpcController`
 | Method | Key Parameters | Purpose |

@@ -168,6 +168,9 @@ public static class DependencyInjection
         services.AddScoped<AddressResolver>();
         services.AddScoped<ListDocumentsHandler>();
         services.AddScoped<GetTargetHandler>();
+        services.AddScoped<GetDocumentOutlineHandler>();
+        services.AddScoped<RunFigureOcrHandler>();
+        services.AddScoped<ExtractEquationLatexHandler>();
         services.AddScoped<DeleteTargetHandler>();
         services.AddScoped<AddManualFigureHandler>();
         services.AddScoped<PatchTargetHandler>();
@@ -243,6 +246,10 @@ public static class DependencyInjection
 
     public static IServiceCollection AddOrchestration(this IServiceCollection services)
     {
+        services.AddScoped<ApplyPdfToSpecHandler>();
+        services.AddScoped<BatchApplyPdfItemsHandler>();
+        services.AddScoped<UnpackPdfToDraftHandler>();
+        services.AddScoped<ResolvePdfCitationTargetHandler>();
         services.AddSingleton<IEngineCapabilityContributor>(_ =>
             new StaticEngineCapabilityContributor("batch.atomic", "draft.sync"));
         services.AddSingleton<ISchemaTopicContributor, AnalyzeSchemaTopicContributor>();

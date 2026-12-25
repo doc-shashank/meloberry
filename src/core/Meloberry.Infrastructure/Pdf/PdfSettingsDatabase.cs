@@ -3,7 +3,8 @@ using Microsoft.Data.Sqlite;
 namespace Meloberry.Infrastructure.Pdf;
 
 /// <summary>
-/// Shared SQLite connection and schema bootstrap helper for <c>pdf_settings.db</c>.
+/// Disposable SQLite cache index helper for <c>pdf_cache/index.db</c> (stores only DocumentRegistry and FigureEntityIndex;
+/// user PDF extraction defaults and ONNX model settings live in shared <c>app_settings.db</c>).
 /// </summary>
 public sealed class PdfSettingsDatabase(PdfInfrastructureOptions options)
 {
@@ -12,14 +13,14 @@ public sealed class PdfSettingsDatabase(PdfInfrastructureOptions options)
 
     public async Task EnsureInitializedAsync(CancellationToken cancellationToken = default)
     {
-        if (_initialized && File.Exists(options.PdfSettingsDbPath)) return;
+        if (_initialized && File.Exists(options.PdfCacheIndexDbPath)) return;
 
         await _initLock.WaitAsync(cancellationToken);
         try
         {
-            if (_initialized && File.Exists(options.PdfSettingsDbPath)) return;
+            if (_initialized && File.Exists(options.PdfCacheIndexDbPath)) return;
 
-            Directory.CreateDirectory(options.AppDataDirectory);
+            Directory.CreateDirectory(options.PdfCacheDirectory);
 
             await using var conn = OpenSettingsConnection();
             await conn.OpenAsync(cancellationToken);
@@ -29,16 +30,6 @@ public sealed class PdfSettingsDatabase(PdfInfrastructureOptions options)
                 conn,
                 "DocumentRegistry",
                 ["DocumentId", "Title", "PageCount", "FigureCount", "ModelName", "ConfidenceThreshold", "DbPath", "StorageDirectory", "IngestedAtUtc", "WorkspaceMode", "VocabPrimaryPrefix", "SourceCanonicalPath", "SourceSha256", "SourceFileSizeBytes", "SourceLastWriteTimeUtc"],
-                cancellationToken);
-            await DropTableIfMissingColumnsAsync(
-                conn,
-                "ModelSlots",
-                ["Role", "ModelName", "ModelPath", "EncoderPath", "Enabled", "IsBuiltIn", "ConfidenceThreshold", "IouThreshold", "InputWidth", "InputHeight", "OpsetVersion", "IrVersion", "SupportedClassesJson", "UpdatedAtUtc"],
-                cancellationToken);
-            await DropTableIfMissingColumnsAsync(
-                conn,
-                "DefaultSettings",
-                ["Id", "SettingsJson", "UpdatedAtUtc"],
                 cancellationToken);
 
             await using var cmd = conn.CreateCommand();
@@ -52,27 +43,6 @@ public sealed class PdfSettingsDatabase(PdfInfrastructureOptions options)
                     SourceFileSizeBytes INTEGER NULL, SourceLastWriteTimeUtc TEXT NULL
                 );
                 CREATE TABLE IF NOT EXISTS FigureEntityIndex (FigureId TEXT PRIMARY KEY, DocumentId TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS ModelSlots (
-                    Role TEXT PRIMARY KEY,
-                    ModelName TEXT NOT NULL,
-                    ModelPath TEXT NOT NULL,
-                    EncoderPath TEXT NULL,
-                    Enabled INTEGER NOT NULL DEFAULT 1,
-                    IsBuiltIn INTEGER NOT NULL DEFAULT 0,
-                    ConfidenceThreshold REAL NOT NULL DEFAULT 0.35,
-                    IouThreshold REAL NOT NULL DEFAULT 0.45,
-                    InputWidth INTEGER NOT NULL DEFAULT 640,
-                    InputHeight INTEGER NOT NULL DEFAULT 640,
-                    OpsetVersion INTEGER NOT NULL DEFAULT 17,
-                    IrVersion INTEGER NOT NULL DEFAULT 9,
-                    SupportedClassesJson TEXT NULL,
-                    UpdatedAtUtc TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS DefaultSettings (
-                    Id INTEGER PRIMARY KEY CHECK (Id = 1),
-                    SettingsJson TEXT NOT NULL,
-                    UpdatedAtUtc TEXT NOT NULL
-                );
                 """;
             await cmd.ExecuteNonQueryAsync(cancellationToken);
             _initialized = true;
@@ -86,7 +56,7 @@ public sealed class PdfSettingsDatabase(PdfInfrastructureOptions options)
     public SqliteConnection OpenSettingsConnection() =>
         new(new SqliteConnectionStringBuilder
         {
-            DataSource = options.PdfSettingsDbPath,
+            DataSource = options.PdfCacheIndexDbPath,
             Pooling = false,
             DefaultTimeout = 5
         }.ToString());

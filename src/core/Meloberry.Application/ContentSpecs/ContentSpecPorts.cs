@@ -20,7 +20,8 @@ public sealed record JsonQuestionSpec(
     string? Explanation = null,
     string? Ref = null,
     string? PayloadJson = null,
-    IReadOnlyList<JsonQuestionSpec>? SubQuestions = null);
+    IReadOnlyList<JsonQuestionSpec>? SubQuestions = null,
+    SourceCitation? SourceCitation = null);
 
 public sealed record DeclarativeArticleBlockSpec(
     string Kind,
@@ -31,7 +32,8 @@ public sealed record DeclarativeArticleBlockSpec(
     string? Alt = null,
     string? Tone = null,
     string? Title = null,
-    string? PayloadJson = null);
+    string? PayloadJson = null,
+    SourceCitation? SourceCitation = null);
 
 public sealed record DeclarativeLinkCardSpec(
     string Id,

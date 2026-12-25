@@ -83,6 +83,8 @@ public sealed class WorkspaceSessionDbStore
             return null;
 
         await using var conn = await OpenConfiguredConnectionAsync(dbPath, cancellationToken);
+        await EnsureColumnExistsAsync(conn, "ArticleBlocks", "SourceCitationJson", "TEXT NULL", cancellationToken);
+        await EnsureColumnExistsAsync(conn, "Questions", "SourceCitationJson", "TEXT NULL", cancellationToken);
 
         string sessionId;
         string? activeId;
@@ -173,9 +175,30 @@ public sealed class WorkspaceSessionDbStore
         await ExecAsync(conn, null, """
             CREATE TABLE IF NOT EXISTS WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
             CREATE TABLE IF NOT EXISTS Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL, SourceCitationJson TEXT NULL);
+            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL, SourceCitationJson TEXT NULL);
             """, ct);
+        await EnsureColumnExistsAsync(conn, "ArticleBlocks", "SourceCitationJson", "TEXT NULL", ct);
+        await EnsureColumnExistsAsync(conn, "Questions", "SourceCitationJson", "TEXT NULL", ct);
+    }
+
+    private static async Task EnsureColumnExistsAsync(
+        SqliteConnection conn,
+        string tableName,
+        string columnName,
+        string columnDefinition,
+        CancellationToken ct)
+    {
+        await using var checkCmd = conn.CreateCommand();
+        checkCmd.CommandText = $"PRAGMA table_info({tableName});";
+        await using var reader = await checkCmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        await reader.CloseAsync();
+        await ExecAsync(conn, null, $"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnDefinition};", ct);
     }
 
     private static SqliteCommand PrepareInsertComponentCommand(SqliteConnection conn, SqliteTransaction tx)
@@ -212,7 +235,7 @@ public sealed class WorkspaceSessionDbStore
     {
         var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $title, $pj);";
+        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson, SourceCitationJson) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $title, $pj, $cite);";
         cmd.Parameters.Add("$id", SqliteType.Text);
         cmd.Parameters.Add("$cid", SqliteType.Text);
         cmd.Parameters.Add("$idx", SqliteType.Integer);
@@ -225,12 +248,14 @@ public sealed class WorkspaceSessionDbStore
         cmd.Parameters.Add("$tone", SqliteType.Text);
         cmd.Parameters.Add("$title", SqliteType.Text);
         cmd.Parameters.Add("$pj", SqliteType.Text);
+        cmd.Parameters.Add("$cite", SqliteType.Text);
         return cmd;
     }
 
     private static Task ExecuteInsertArticleBlockAsync(SqliteCommand cmd, ArticleBlock b, CancellationToken ct)
     {
         string? toneStr = b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null;
+        string? citeJson = b.SourceCitation is not null ? PayloadCodec.Serialize(b.SourceCitation) : null;
         cmd.Parameters["$id"].Value = b.Id;
         cmd.Parameters["$cid"].Value = b.ComponentId;
         cmd.Parameters["$idx"].Value = b.Index;
@@ -243,6 +268,7 @@ public sealed class WorkspaceSessionDbStore
         cmd.Parameters["$tone"].Value = (object?)toneStr ?? DBNull.Value;
         cmd.Parameters["$title"].Value = (object?)b.Title ?? DBNull.Value;
         cmd.Parameters["$pj"].Value = (object?)b.PayloadJson ?? DBNull.Value;
+        cmd.Parameters["$cite"].Value = (object?)citeJson ?? DBNull.Value;
         return cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -251,8 +277,8 @@ public sealed class WorkspaceSessionDbStore
         var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson)
-            VALUES ($id, $cid, $idx, $qt, $lj, $ref, $pj);
+            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson, SourceCitationJson)
+            VALUES ($id, $cid, $idx, $qt, $lj, $ref, $pj, $cite);
             """;
         cmd.Parameters.Add("$id", SqliteType.Text);
         cmd.Parameters.Add("$cid", SqliteType.Text);
@@ -261,11 +287,13 @@ public sealed class WorkspaceSessionDbStore
         cmd.Parameters.Add("$lj", SqliteType.Text);
         cmd.Parameters.Add("$ref", SqliteType.Text);
         cmd.Parameters.Add("$pj", SqliteType.Text);
+        cmd.Parameters.Add("$cite", SqliteType.Text);
         return cmd;
     }
 
     private static Task ExecuteInsertQuestionAsync(SqliteCommand qCmd, Question question, CancellationToken ct)
     {
+        string? citeJson = question.SourceCitation is not null ? PayloadCodec.Serialize(question.SourceCitation) : null;
         qCmd.Parameters["$id"].Value = question.Id;
         qCmd.Parameters["$cid"].Value = question.ContainerId;
         qCmd.Parameters["$idx"].Value = question.Index;
@@ -273,6 +301,7 @@ public sealed class WorkspaceSessionDbStore
         qCmd.Parameters["$lj"].Value = JsonSerializer.Serialize(question.LayoutOverrides);
         qCmd.Parameters["$ref"].Value = (object?)question.RefKey ?? DBNull.Value;
         qCmd.Parameters["$pj"].Value = SerializeQuestionPayload(question);
+        qCmd.Parameters["$cite"].Value = (object?)citeJson ?? DBNull.Value;
         return qCmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -296,7 +325,7 @@ public sealed class WorkspaceSessionDbStore
     {
         var map = new Dictionary<string, List<ArticleBlock>>(StringComparer.Ordinal);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson FROM ArticleBlocks ORDER BY SortIndex;";
+        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson, SourceCitationJson FROM ArticleBlocks ORDER BY SortIndex;";
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
@@ -321,6 +350,14 @@ public sealed class WorkspaceSessionDbStore
                 calloutTone = parsedTone;
             }
 
+            SourceCitation? citation = null;
+            if (!r.IsDBNull(12))
+            {
+                var rawCite = r.GetString(12);
+                if (PayloadCodec.TryDeserialize<SourceCitation>(rawCite, out var parsedCite))
+                    citation = parsedCite;
+            }
+
             var block = ArticleBlock.Rehydrate(
                 r.GetString(0),
                 compId,
@@ -333,7 +370,8 @@ public sealed class WorkspaceSessionDbStore
                 r.IsDBNull(8) ? null : r.GetString(8),
                 calloutTone,
                 r.IsDBNull(10) ? null : r.GetString(10),
-                r.IsDBNull(11) ? null : r.GetString(11));
+                r.IsDBNull(11) ? null : r.GetString(11),
+                citation);
 
             (map.TryGetValue(compId, out var list) ? list : map[compId] = []).Add(block);
         }
@@ -345,7 +383,7 @@ public sealed class WorkspaceSessionDbStore
     {
         var map = new Dictionary<string, List<Question>>(StringComparer.Ordinal);
         await using var qCmd = conn.CreateCommand();
-        qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson FROM Questions ORDER BY SortIndex;";
+        qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson, SourceCitationJson FROM Questions ORDER BY SortIndex;";
         await using var r = await qCmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
@@ -359,6 +397,13 @@ public sealed class WorkspaceSessionDbStore
             var ov = DeserializeOverrides(r.IsDBNull(4) ? null : r.GetString(4));
             var refKey = r.IsDBNull(5) ? null : r.GetString(5);
             var payloadJson = r.IsDBNull(6) ? "{}" : r.GetString(6);
+            SourceCitation? citation = null;
+            if (!r.IsDBNull(7))
+            {
+                var rawCite = r.GetString(7);
+                if (PayloadCodec.TryDeserialize<SourceCitation>(rawCite, out var parsedCite))
+                    citation = parsedCite;
+            }
 
             Question q = qType switch
             {
@@ -368,6 +413,8 @@ public sealed class WorkspaceSessionDbStore
                     PayloadQuestion.Rehydrate(qid, cid, idx, qType, payloadJson, ov, refKey),
                 _ => throw new InvalidDataException($"Unsupported persisted question type '{qType}'.")
             };
+            if (citation is not null)
+                q.SetSourceCitation(citation);
 
             (map.TryGetValue(cid, out var qList) ? qList : map[cid] = []).Add(q);
         }

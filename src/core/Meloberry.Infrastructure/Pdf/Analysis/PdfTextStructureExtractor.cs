@@ -11,7 +11,9 @@ namespace Meloberry.Infrastructure.Pdf.Analysis;
 /// from parsed PDF page scenes, excluding figure-interior diagram labels and repeated running headers/footers.
 /// </summary>
 public sealed partial class PdfTextStructureExtractor(
-    HybridOnnxPdfIngestionEngine pdfEngine) : IPdfTextExtractor
+    HybridOnnxPdfIngestionEngine pdfEngine,
+    IPdfPageRenderer? pageRenderer = null,
+    IPdfOcrEngine? ocrEngine = null) : IPdfTextExtractor
 {
     public async Task<Result<ExtractedTextDocument>> ExtractTextAsync(
         string pdfPath,
@@ -32,8 +34,45 @@ public sealed partial class PdfTextStructureExtractor(
         var headerFooterFreq = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var bodyFontSamples = new List<double>();
 
-        foreach (var scene in scenes)
+        IPdfRenderSession? ocrRenderSession = null;
+        try
         {
+        foreach (var rawScene in scenes)
+        {
+            var scene = rawScene;
+            int nativeCharCount = scene.TextSpans.Sum(s => s.Text?.Trim().Length ?? 0);
+            if (nativeCharCount < 15 && pageRenderer is not null && ocrEngine is { IsAvailable: true })
+            {
+                if (ocrRenderSession is null)
+                {
+                    var sRes = await pageRenderer.OpenSessionAsync(pdfPath, cancellationToken);
+                    if (sRes.IsSuccess) ocrRenderSession = sRes.Value;
+                }
+                if (ocrRenderSession is not null)
+                {
+                    var bmpRes = await ocrRenderSession.RenderPageAsync(scene.PageInfo.PageNumber, dpi: 150, cancellationToken);
+                    if (bmpRes.IsSuccess)
+                    {
+                        var ocrRes = await ocrEngine.RecognizeBitmapAsync(bmpRes.Value, cancellationToken);
+                        if (ocrRes.IsSuccess && ocrRes.Value.Lines.Count > 0)
+                        {
+                            double sx = scene.PageInfo.WidthPts / Math.Max(1.0, bmpRes.Value.Width);
+                            double sy = scene.PageInfo.HeightPts / Math.Max(1.0, bmpRes.Value.Height);
+                            var ocrSpans = ocrRes.Value.Lines
+                                .Select(l => new ParsedTextSpan(
+                                    X: l.PixelBounds.X * sx,
+                                    Y: l.PixelBounds.Y * sy,
+                                    Width: Math.Max(1.0, l.PixelBounds.Width * sx),
+                                    FontSize: Math.Max(7.0, l.PixelBounds.Height * sy * 0.85),
+                                    Text: l.Text,
+                                    Height: Math.Max(1.0, l.PixelBounds.Height * sy)))
+                                .ToList();
+                            scene = scene with { TextSpans = ocrSpans };
+                        }
+                    }
+                }
+            }
+
             var merged = PageFigureDetector.MergeTextSpansOnSameLine(scene.TextSpans, maxGapPts: 14.0);
             var lines = new List<ParsedTextSpan>(merged.Count);
             figuresByPage.TryGetValue(scene.PageInfo.PageNumber, out var pageFigs);
@@ -63,6 +102,12 @@ public sealed partial class PdfTextStructureExtractor(
             }
 
             pageLineSets.Add((scene, lines));
+        }
+        }
+        finally
+        {
+            if (ocrRenderSession is not null)
+                await ocrRenderSession.DisposeAsync();
         }
 
         double bodyMedianFont = ComputeMedian(bodyFontSamples, fallback: 10.5);

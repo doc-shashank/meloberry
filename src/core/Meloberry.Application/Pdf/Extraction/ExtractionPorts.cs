@@ -44,17 +44,7 @@ public sealed record ImageCoordinatesDocument(
     int Dpi,
     IReadOnlyList<ImageElementCoordinate> Elements);
 
-public interface IFigureContourSegmenter
-{
-    Task<IReadOnlyList<PdfPoint>?> TrySegmentFigureContourAsync(
-        RenderedRgbBitmap bitmap, CancellationToken cancellationToken = default);
-}
 
-public interface IBitmapTextBoxDetector
-{
-    Task<IReadOnlyList<DetectedTextLabel>> DetectBitmapLabelsAsync(
-        RenderedRgbBitmap bitmap, BoundingBox cropBoxPts, CancellationToken cancellationToken = default);
-}
 
 public sealed record RenderedPageArtifact(
     int PageNumber, string OutputImagePath, string Format, int Dpi, int PixelWidth, int PixelHeight,
