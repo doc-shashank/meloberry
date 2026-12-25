@@ -6,16 +6,14 @@ using Meloberry.Application.Pdf.Analysis;
 using Meloberry.Domain.Pdf.Documents;
 using Meloberry.Domain.Pdf.Extraction;
 using Meloberry.Domain.Kernel;
+using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Pdf.Documents;
-using Meloberry.Infrastructure.Pdf.Extraction.Encoders;
 
 namespace Meloberry.Infrastructure.Pdf.Extraction;
 
 public sealed class PngJpegFigureExtractor(
     IPdfPageRenderer pageRenderer,
     IFigureLabelDetector labelDetector,
-    IFigureContourSegmenter? contourSegmenter = null,
-    IBitmapTextBoxDetector? bitmapTextDetector = null,
     IPdfTableExtractor? tableExtractor = null,
     IPdfVectorExporter? vectorExporter = null,
     ISubPanelDetector? subPanelDetector = null) : IFigureImageExtractor, IPageSnapshotExporter
@@ -196,15 +194,9 @@ public sealed class PngJpegFigureExtractor(
             }
             if (options.ExtractContour)
             {
-                contourPx = contourSegmenter is not null
-                    ? await contourSegmenter.TrySegmentFigureContourAsync(bitmap, cancellationToken)
-                    : null;
-                if (contourPx is not { Count: >= 3 })
-                {
-                    var bg = PixelContourExtractor.EstimateBorderBackground(bitmap.RgbPixels, bitmap.Width, bitmap.Height);
-                    var fgMask = PixelContourExtractor.ExtractForegroundMask(bitmap.RgbPixels, bitmap.Width, bitmap.Height, bg);
-                    contourPx = PixelContourExtractor.TraceOuterContour(fgMask, bitmap.Width, bitmap.Height);
-                }
+                var bg = PixelContourExtractor.EstimateBorderBackground(bitmap.RgbPixels, bitmap.Width, bitmap.Height);
+                var fgMask = PixelContourExtractor.ExtractForegroundMask(bitmap.RgbPixels, bitmap.Width, bitmap.Height, bg);
+                contourPx = PixelContourExtractor.TraceOuterContour(fgMask, bitmap.Width, bitmap.Height);
                 if (contourPx is { Count: >= 3 })
                 {
                     contourNorm = contourPx
@@ -628,16 +620,7 @@ public sealed class PngJpegFigureExtractor(
         var labelsRes = await labelDetector.DetectLabelsInRegionAsync(pdfPath, figure.PageNumber, figure.BoundingBox, cancellationToken);
         var detectedLabels = labelsRes.IsSuccess ? labelsRes.Value.ToList() : new List<DetectedTextLabel>();
 
-        // Tier-2 fallback/supplement: if optional bitmap text-det ONNX slot is enabled, detect rasterized diagram labels
-        if (bitmapTextDetector is not null)
-        {
-            var bmpLabels = await bitmapTextDetector.DetectBitmapLabelsAsync(bitmap, cropBoxPts, cancellationToken);
-            foreach (var bl in bmpLabels)
-            {
-                if (!detectedLabels.Any(v => v.BoundingBox.ComputeIoU(bl.BoundingBox) >= 0.45))
-                    detectedLabels.Add(bl);
-            }
-        }
+
 
         foreach (var lbl in detectedLabels)
         {
@@ -834,9 +817,7 @@ public sealed class PngJpegFigureExtractor(
     }
 
     private static byte[] EncodeBitmap(RenderedRgbBitmap bmp, string format, int dpi, int quality) =>
-        format == "jpg"
-            ? JpegBaselineEncoder.EncodeRgb(bmp.RgbPixels, bmp.Width, bmp.Height, dpi, quality)
-            : PngRgbEncoder.EncodeRgb(bmp.RgbPixels, bmp.Width, bmp.Height, dpi, quality);
+        RgbImageEncoder.EncodeRgb(bmp.RgbPixels, bmp.Width, bmp.Height, format, dpi, quality);
 
     private static BoundingBox ComputeClampedRenderBox(
         BoundingBox effectiveBox,

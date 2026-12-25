@@ -214,6 +214,10 @@ public static class SpecMaterializer
 
                     articleBlocks.Add(ArticleBlock.Rehydrate(entityId, componentId, articleBlocks.Count + 1, ArticleBlockKind.DiagramExplore, null, imgPath, b.Ref, b.Caption, b.Alt, title: b.Title, payloadJson: payloadJson));
                 }
+                if (b.SourceCitation is not null && articleBlocks.Count > 0 && articleBlocks[^1].Id == entityId)
+                {
+                    articleBlocks[^1].SetSourceCitation(b.SourceCitation);
+                }
             }
         }
 
@@ -269,6 +273,10 @@ public static class SpecMaterializer
                     }
 
                     quizQuestions.Add(PayloadQuestion.Rehydrate(entityId, componentId, quizQuestions.Count + 1, qType, payloadJson, q.LayoutOverrides, q.Ref));
+                }
+                if (q.SourceCitation is not null && quizQuestions.Count > 0 && quizQuestions[^1].Id == entityId)
+                {
+                    quizQuestions[^1].SetSourceCitation(q.SourceCitation);
                 }
             }
         }
@@ -429,7 +437,9 @@ public static class SpecMaterializer
                 return new Error("Json.InvalidFieldForType", "Article text block only supports 'kind', 'text', and optional 'ref'.", ErrorType.Validation);
             }
 
-            return component.AddTextBlock(blockId, blockSpec.Text ?? string.Empty);
+            var res = component.AddTextBlock(blockId, blockSpec.Text ?? string.Empty);
+            if (res.IsSuccess && blockSpec.SourceCitation is not null) res.Value.SetSourceCitation(blockSpec.SourceCitation);
+            return res;
         }
 
         if (bKind == "image")
@@ -445,7 +455,9 @@ public static class SpecMaterializer
             if (string.IsNullOrWhiteSpace(imgRes.Value))
                 return new Error("Json.InvalidSpec", "Article image block requires a valid 'imagePath'.", ErrorType.Validation);
 
-            return component.AddImageBlock(blockId, imgRes.Value, caption: blockSpec.Caption, alt: blockSpec.Alt);
+            var res = component.AddImageBlock(blockId, imgRes.Value, caption: blockSpec.Caption, alt: blockSpec.Alt);
+            if (res.IsSuccess && blockSpec.SourceCitation is not null) res.Value.SetSourceCitation(blockSpec.SourceCitation);
+            return res;
         }
 
         if (bKind == "callout")
@@ -458,7 +470,9 @@ public static class SpecMaterializer
             if (!string.IsNullOrWhiteSpace(blockSpec.Tone) && !ArticleBlock.TryParseCalloutTone(blockSpec.Tone, out tone))
                 return ArticleErrors.InvalidCalloutTone(blockSpec.Tone);
 
-            return component.AddCalloutBlock(blockId, tone, blockSpec.Text ?? string.Empty, blockSpec.Title);
+            var res = component.AddCalloutBlock(blockId, tone, blockSpec.Text ?? string.Empty, blockSpec.Title);
+            if (res.IsSuccess && blockSpec.SourceCitation is not null) res.Value.SetSourceCitation(blockSpec.SourceCitation);
+            return res;
         }
 
         if (bKind == "table")
@@ -471,7 +485,9 @@ public static class SpecMaterializer
                 return ArticleErrors.InvalidTablePayload("Table block requires valid 'headers' and 'rows' data.");
 
             var canonicalJson = PayloadCodec.Serialize(tablePayload);
-            return component.AddTableBlock(blockId, canonicalJson, tablePayload.Title ?? blockSpec.Title);
+            var res = component.AddTableBlock(blockId, canonicalJson, tablePayload.Title ?? blockSpec.Title);
+            if (res.IsSuccess && blockSpec.SourceCitation is not null) res.Value.SetSourceCitation(blockSpec.SourceCitation);
+            return res;
         }
 
         if (bKind == "diagram-explore")
@@ -495,7 +511,9 @@ public static class SpecMaterializer
                 parsedDiag, imgRes.Value, componentAssetDirectory, specRootDirectory, sidecarFileReader, cancellationToken);
             if (!canonicalDiagRes.IsSuccess) return canonicalDiagRes.Error!;
 
-            return component.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiagRes.Value, parsedDiag.Title, parsedDiag.Caption, blockSpec.Alt);
+            var res = component.AddDiagramExploreBlock(blockId, imgRes.Value, canonicalDiagRes.Value, parsedDiag.Title, parsedDiag.Caption, blockSpec.Alt);
+            if (res.IsSuccess && blockSpec.SourceCitation is not null) res.Value.SetSourceCitation(blockSpec.SourceCitation);
+            return res;
         }
 
         if (bKind == "reveal")
@@ -520,7 +538,9 @@ public static class SpecMaterializer
                 parsedRev.ShowFirst,
                 revSteps));
 
-            return component.AddRevealBlock(blockId, canonicalRev, revTitle);
+            var res = component.AddRevealBlock(blockId, canonicalRev, revTitle);
+            if (res.IsSuccess && blockSpec.SourceCitation is not null) res.Value.SetSourceCitation(blockSpec.SourceCitation);
+            return res;
         }
 
         return new Error("Json.InvalidSpec", $"Unsupported article block kind '{blockSpec.Kind}'. Use 'text', 'image', 'callout', 'table', 'diagram-explore', or 'reveal'.", ErrorType.Validation);
@@ -662,6 +682,7 @@ public static class SpecMaterializer
                 }
             }
 
+            if (spec.SourceCitation is not null) mcq.SetSourceCitation(spec.SourceCitation);
             var layoutRes = ApplyQuestionLayoutOverrides(mcq, spec.LayoutOverrides);
             return layoutRes.IsSuccess ? mcq : layoutRes.Error!;
         }
@@ -689,6 +710,7 @@ public static class SpecMaterializer
                 if (!backRes.IsSuccess) return backRes.Error!;
             }
 
+            if (spec.SourceCitation is not null) card.SetSourceCitation(spec.SourceCitation);
             var layoutRes = ApplyQuestionLayoutOverrides(card, spec.LayoutOverrides);
             return layoutRes.IsSuccess ? card : layoutRes.Error!;
         }
@@ -718,6 +740,7 @@ public static class SpecMaterializer
                 if (!refRes.IsSuccess) return refRes.Error!;
             }
 
+            if (spec.SourceCitation is not null) pq.SetSourceCitation(spec.SourceCitation);
             var layoutRes = ApplyQuestionLayoutOverrides(pq, spec.LayoutOverrides);
             return layoutRes.IsSuccess ? pq : layoutRes.Error!;
         }

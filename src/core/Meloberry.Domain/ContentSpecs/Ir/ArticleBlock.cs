@@ -21,7 +21,8 @@ public sealed class ArticleBlock : IIndexedEntity
         string? alt = null,
         CalloutTone? calloutTone = null,
         string? title = null,
-        string? payloadJson = null)
+        string? payloadJson = null,
+        SourceCitation? sourceCitation = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentException.ThrowIfNullOrWhiteSpace(componentId);
@@ -38,6 +39,7 @@ public sealed class ArticleBlock : IIndexedEntity
         CalloutTone = calloutTone;
         Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
         PayloadJson = string.IsNullOrWhiteSpace(payloadJson) ? null : payloadJson.Trim();
+        SourceCitation = sourceCitation;
     }
 
     public static string ToWireString(ArticleBlockKind kind) => kind switch
@@ -77,6 +79,7 @@ public sealed class ArticleBlock : IIndexedEntity
     public CalloutTone? CalloutTone { get; private set; }
     public string? Title { get; private set; }
     public string? PayloadJson { get; private set; }
+    public SourceCitation? SourceCitation { get; private set; }
 
     public static bool TryParseCalloutTone(string? raw, out CalloutTone tone)
     {
@@ -157,8 +160,11 @@ public sealed class ArticleBlock : IIndexedEntity
         string? alt = null,
         CalloutTone? calloutTone = null,
         string? title = null,
-        string? payloadJson = null) =>
-        new(id, componentId, index, kind, textContent, imagePath, refKey, caption, alt, calloutTone, title, payloadJson);
+        string? payloadJson = null,
+        SourceCitation? sourceCitation = null) =>
+        new(id, componentId, index, kind, textContent, imagePath, refKey, caption, alt, calloutTone, title, payloadJson, sourceCitation);
+
+    public void SetSourceCitation(SourceCitation? citation) => SourceCitation = citation;
 
     public Result SetRefKey(string? refKey)
     {
@@ -275,7 +281,8 @@ public sealed class ArticleBlock : IIndexedEntity
             Alt,
             CalloutTone,
             Title,
-            PayloadJson);
+            PayloadJson,
+            SourceCitation);
 
     void IIndexedEntity.SetIndexInternal(int index)
     {

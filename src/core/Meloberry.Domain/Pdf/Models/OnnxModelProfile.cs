@@ -2,47 +2,6 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.Pdf.Models;
 
-public enum ModelRole { Layout, Segmentation, TextDetection }
-
-public static class ModelRoleHelper
-{
-    public static bool TryParse(string? raw, out ModelRole role)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            role = ModelRole.Layout;
-            return false;
-        }
-
-        (bool ok, role) = raw.Trim().ToLowerInvariant() switch
-        {
-            "layout" => (true, ModelRole.Layout),
-            "segmentation" => (true, ModelRole.Segmentation),
-            "text-det" => (true, ModelRole.TextDetection),
-            _ => (false, ModelRole.Layout)
-        };
-        return ok;
-    }
-
-    public static string Format(ModelRole role) => role switch
-    {
-        ModelRole.Segmentation => "segmentation",
-        ModelRole.TextDetection => "text-det",
-        _ => "layout"
-    };
-}
-
-public sealed record ModelSlotProfile(
-    ModelRole Role,
-    string ModelName,
-    string ModelPath,
-    bool Enabled,
-    double ConfidenceThreshold,
-    double IouThreshold,
-    int InputWidth,
-    int InputHeight,
-    string? EncoderPath = null);
-
 public sealed class OnnxModelProfile
 {
     public const string BuiltInModelName = "heuristic-fallback";

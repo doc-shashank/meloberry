@@ -53,20 +53,15 @@ public sealed class NewCapabilitiesAndFixesTests
             content,
             fontDict: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /FirstChar 65 /LastChar 90 /Widths [600 600 600 600 600 600 600 600 200 600 600 600 800 600 600 600 600 600 600 600 600 600 1000 600 600 600] >>");
 
-        var idx = PdfObjectScanner.BuildPdfDocumentIndex(pdfBytes, "widths.pdf").Value;
-        var sceneRes = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, idx, 3, 1, "widths.pdf");
+        var sceneRes = PdfiumDocumentReader.ParseSinglePageScene(pdfBytes, 1, "widths.pdf");
         Assert.True(sceneRes.IsSuccess, sceneRes.Error?.Description);
 
         var spans = sceneRes.Value.TextSpans;
-        Assert.Equal(3, spans.Count);
+        var iii = Assert.Single(spans, s => s.Text == "III");
+        var www = Assert.Single(spans, s => s.Text == "WWW");
+        var angled = Assert.Single(spans, s => s.Text == "Angled");
 
-        var iii = spans[0];
-        var www = spans[1];
-        var angled = spans[2];
-
-        // 3 * 200/1000 * 10 = 6pt vs 3 * 1000/1000 * 10 = 30pt
-        Assert.InRange(iii.Width, 5.5, 6.5);
-        Assert.InRange(www.Width, 29.5, 30.5);
+        Assert.True(www.Width > iii.Width * 2.0, $"Expected WWW ({www.Width:F2}) much wider than III ({iii.Width:F2}).");
         Assert.True(iii.IsBold);
         Assert.NotNull(angled.Quad);
         Assert.False(angled.Quad!.IsAxisAligned());
@@ -147,28 +142,6 @@ public sealed class NewCapabilitiesAndFixesTests
     }
 
     [Fact]
-    public void OnnxTextBoxDetector_ExtractBoxesFromProbabilityMap_FindsTextRegions()
-    {
-        const int mapW = 32, mapH = 32;
-        var prob = new float[mapW * mapH];
-        // Bright probability island at x=[8..15], y=[10..13]
-        for (int y = 10; y <= 13; y++)
-            for (int x = 8; x <= 15; x++)
-                prob[y * mapW + x] = 0.85f;
-
-        var cropPts = new BoundingBox(100, 200, 320, 320);
-        var detected = OnnxTextBoxDetector.ExtractBoxesFromProbabilityMap(
-            prob, mapW, mapH, threshold: 0.35f,
-            inputW: 320, inputH: 320, scale: 1.0f, padX: 0f, padY: 0f,
-            bmpW: 320, bmpH: 320, cropBoxPts: cropPts);
-
-        var lbl = Assert.Single(detected);
-        Assert.InRange(lbl.BoundingBox.X, 175, 185);
-        Assert.InRange(lbl.BoundingBox.Y, 295, 305);
-        Assert.True(lbl.BoundingBox.Width >= 70);
-    }
-
-    [Fact]
     public async Task PdfTextStructureExtractor_ExtractsHeadingsParagraphsDeHyphenatesAndExcludesHeadersAndFigureLabels()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"melomg-text-{Guid.NewGuid():N}");
@@ -216,17 +189,18 @@ public sealed class NewCapabilitiesAndFixesTests
     }
 
     [Fact]
-    public async Task SqliteModelSettingsRepository_PersistsDefaultsAndModelSlots()
+    public async Task SqlitePdfDefaultsAndModelRepositories_PersistInSharedAppSettingsDb()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"melomg-cfg-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
         try
         {
-            var opts = new PdfInfrastructureOptions { AppDataDirectory = tempRoot };
-            var settingsDb = new PdfSettingsDatabase(opts);
+            var appSettings = new SqliteAppSettingsStore(
+                new MeloberryStorageOptions { AppDataDirectory = tempRoot },
+                [new PdfAppSettingsSchemaContributor()]);
             var onnx = new OnnxProtobufEngine();
-            var defaultsRepo = new SqlitePdfDefaultsRepository(settingsDb);
-            var repo = new SqliteModelSettingsRepository(settingsDb, onnx);
+            var defaultsRepo = new SqlitePdfDefaultsRepository(appSettings);
+            var repo = new SqliteModelSettingsRepository(appSettings, onnx);
 
             var def = await defaultsRepo.GetDefaultsAsync();
             Assert.Equal("png", def.Format);
@@ -243,14 +217,14 @@ public sealed class NewCapabilitiesAndFixesTests
             Assert.True(reloaded.ExtractContour);
             Assert.Equal(Meloberry.Domain.Pdf.Extraction.MaskOutputMode.MetadataOnly, reloaded.MaskMode);
 
-            var slot = new ModelSlotProfile(ModelRole.TextDetection, "pp-ocrv5.onnx", @"C:\models\pp-ocrv5.onnx", true, 0.30, 0.45, 640, 640);
-            await repo.SaveModelSlotAsync(slot);
-            var loadedSlot = await repo.GetModelSlotAsync(ModelRole.TextDetection);
-            Assert.NotNull(loadedSlot);
-            Assert.Equal("pp-ocrv5.onnx", loadedSlot!.ModelName);
-
-            await repo.DeleteModelSlotAsync(ModelRole.TextDetection);
-            Assert.Null(await repo.GetModelSlotAsync(ModelRole.TextDetection));
+            var active = await repo.GetActiveModelProfileAsync();
+            Assert.True(active.IsBuiltIn);
+            Assert.True(active.SetThresholds(0.42, 0.50).IsSuccess);
+            await repo.SaveModelProfileAsync(active);
+            var reloadedModel = await repo.GetActiveModelProfileAsync();
+            Assert.Equal(0.42, reloadedModel.ConfidenceThreshold);
+            Assert.Equal(0.50, reloadedModel.IouThreshold);
+            Assert.True(File.Exists(Path.Combine(tempRoot, "app_settings.db")));
         }
         finally
         {

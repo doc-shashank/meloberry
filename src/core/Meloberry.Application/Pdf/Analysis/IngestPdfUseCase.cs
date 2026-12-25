@@ -20,7 +20,8 @@ public sealed record IngestPdfCommand(
     bool RetainDatabase = false,
     bool Quiet = false,
     bool Verbose = false,
-    Action<string, string, int?, int?, int?>? OnProgress = null);
+    Action<string, string, int?, int?, int?>? OnProgress = null,
+    string? Password = null);
 
 public sealed record IngestPdfResponse(
     string Id,
@@ -102,7 +103,7 @@ public sealed class IngestPdfHandler(
         command.OnProgress?.Invoke("parse", $"Analyzing '{Path.GetFileName(fullTarget)}'...", null, null, 5);
         var analysisResult = await PdfAnalysisOrchestratorHelper.PrepareAndAnalyzePdfAsync(
             fullTarget, command.ModelPath, command.ConfidenceThreshold, command.Offline,
-            runtimeManager, modelSettings, modelInspector, pdfEngine, workingDirectoryProvider, command.OnProgress, cancellationToken);
+            runtimeManager, modelSettings, modelInspector, pdfEngine, workingDirectoryProvider, command.OnProgress, cancellationToken, command.Password);
         if (!analysisResult.IsSuccess) return analysisResult.Error!;
         command.OnProgress?.Invoke("infer", $"Detected {analysisResult.Value.Candidates.Count} figure(s).", analysisResult.Value.Pages.Count, analysisResult.Value.Pages.Count, 100);
 
@@ -215,7 +216,7 @@ public sealed class IngestPdfHandler(
         command.OnProgress?.Invoke("parse", $"Analyzing '{Path.GetFileName(fullPdfPath)}'...", null, null, 5);
         var analysisResult = await PdfAnalysisOrchestratorHelper.PrepareAndAnalyzePdfAsync(
             fullPdfPath, command.ModelPath, command.ConfidenceThreshold, command.Offline,
-            runtimeManager, modelSettings, modelInspector, pdfEngine, workingDirectoryProvider, command.OnProgress, cancellationToken);
+            runtimeManager, modelSettings, modelInspector, pdfEngine, workingDirectoryProvider, command.OnProgress, cancellationToken, command.Password);
         if (!analysisResult.IsSuccess) return analysisResult.Error!;
         command.OnProgress?.Invoke("infer", $"Detected {analysisResult.Value.Candidates.Count} figure(s).", analysisResult.Value.Pages.Count, analysisResult.Value.Pages.Count, 100);
 
@@ -277,7 +278,7 @@ public sealed class IngestPdfHandler(
         command.OnProgress?.Invoke("parse", $"Refreshing '{Path.GetFileName(doc.StoredPdfPath)}'...", null, null, 5);
         var analysisResult = await PdfAnalysisOrchestratorHelper.PrepareAndAnalyzePdfAsync(
             doc.StoredPdfPath, command.ModelPath, command.ConfidenceThreshold, command.Offline,
-            runtimeManager, modelSettings, modelInspector, pdfEngine, workingDirectoryProvider, command.OnProgress, cancellationToken);
+            runtimeManager, modelSettings, modelInspector, pdfEngine, workingDirectoryProvider, command.OnProgress, cancellationToken, command.Password);
         if (!analysisResult.IsSuccess) return analysisResult.Error!;
         command.OnProgress?.Invoke("infer", $"Refreshed {analysisResult.Value.Candidates.Count} figure(s).", analysisResult.Value.Pages.Count, analysisResult.Value.Pages.Count, 100);
 

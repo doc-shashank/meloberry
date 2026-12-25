@@ -27,6 +27,14 @@ const SPEC_PRESETS = {
     includeCaption: false,
     tableFormat: "both"
   },
+  equation: {
+    label: "Equation (KaTeX) Preset",
+    summary: "Extracts KaTeX LaTeX math block with optional high-DPI image fallback",
+    obfuscateLabels: false,
+    emitCoords: false,
+    includeCaption: false,
+    tableFormat: "image"
+  },
   image: {
     label: "Image Preset",
     summary: "Clean Bitmap · Caption OFF in PNG → imagePath + caption & alt",
@@ -49,6 +57,7 @@ export function getSpecPdfPreset(specTopic) {
   const key = String(specTopic || "").trim().toLowerCase();
   if (key === "question-relabel") return SPEC_PRESETS.relabel;
   if (key === "diagram_explore") return SPEC_PRESETS["diagram-explore"];
+  if (key === "formula") return SPEC_PRESETS.equation;
   return SPEC_PRESETS[key] || SPEC_PRESETS.default;
 }
 
@@ -75,6 +84,24 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
   let activeMaskIndex = -1;
   let busyMessage = "";
   let applying = false;
+
+  // Parity feature state: quality check, outline unpack, password unlock, Windows OCR, KaTeX equations, batch queue, citation pulse
+  let railTab = "figures"; // "figures" | "outline"
+  let outlineState = null; // { source, nodes, loading }
+  let selectedOutlineKeys = new Set();
+  let unpackOpts = { includeText: true, includeFigures: true, includeTables: true, includeEquations: true };
+  let unpacking = false;
+  let qualityExpanded = true;
+  let qualityDismissed = false;
+  let passwordPrompt = null; // { pdfPath, errorMessage }
+  let ocrResultByFig = new Map(); // figureId -> { engine, languageTag, fullText, words }
+  let runningOcr = false;
+  let equationByFig = new Map(); // figureId -> { latex, confidence, source, recommendImageFallback, preferImage }
+  let loadingEquation = false;
+  let batchQueue = new Map(); // figureId -> { figureId, label, category, pageNumber, specTopic }
+  let batchApplying = false;
+  let citationHighlight = null; // { pageNumber, region }
+  let citationHighlightTimer = null;
 
   let extractOpts = {
     dpi: 220,
@@ -133,16 +160,259 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
     }
   };
 
-  const loadDocument = async (pdfPath, { refresh = false } = {}) => {
+  const defaultSpecTopicForCategory = (cat) => {
+    const c = String(cat || "").toLowerCase();
+    if (c === "table") return "table";
+    if (c === "formula") return "equation";
+    return "image";
+  };
+
+  const renderLatexPreviewHtml = (latex) => {
+    const clean = String(latex || "").trim().replace(/^\$\$\s*/, "").replace(/\s*\$\$$/, "");
+    if (!clean) return '<span class="muted" style="font-size:11.5px;">No LaTeX extracted yet.</span>';
+    if (window.katex?.renderToString) {
+      try {
+        return window.katex.renderToString(clean, { displayMode: true, throwOnError: false });
+      } catch { /* fall back */ }
+    }
+    return `<code style="font-family:var(--font-mono);font-size:12px;">${esc(clean)}</code>`;
+  };
+
+  const loadOutline = async () => {
+    if (!docState?.documentId) return;
+    outlineState = { source: "", nodes: [], loading: true };
+    render();
+    try {
+      const res = await rpc.call("pdf.doc.outline", { documentId: docState.documentId });
+      const nodes = Array.isArray(res?.nodes) ? res.nodes : [];
+      outlineState = { source: res?.source || "none", nodes, loading: false };
+      selectedOutlineKeys = new Set();
+      for (const n of nodes) {
+        selectedOutlineKeys.add(`${n.title}::${n.startPage}-${n.endPage}`);
+      }
+    } catch (err) {
+      outlineState = { source: "none", nodes: [], loading: false };
+      toast(err?.message || "Failed to load PDF outline.", "error");
+    } finally {
+      if (active) render();
+    }
+  };
+
+  const runQualityCheck = async () => {
+    if (!docState?.documentId) return;
+    try {
+      const res = await rpc.call("pdf.doc.check", { documentId: docState.documentId });
+      const issues = Array.isArray(res?.issues) ? res.issues : [];
+      const anomalies = issues.map((i) => ({
+        code: i.code,
+        severity: String(i.severity || "warning").toLowerCase(),
+        message: i.message
+      }));
+      docState = {
+        ...docState,
+        anomalies,
+        suspectPages: Array.isArray(res?.suspectPages) ? res.suspectPages : []
+      };
+      qualityDismissed = false;
+      qualityExpanded = true;
+      toast(anomalies.length === 0 ? "Quality check passed: no missing figures detected." : `Found ${anomalies.length} quality notice(s).`, anomalies.length === 0 ? "ok" : "warn");
+      render();
+    } catch (err) {
+      toast(err?.message || "Quality check failed.", "error");
+    }
+  };
+
+  const ensureEquationLoaded = async (fig) => {
+    if (!fig?.figureId) return;
+    const isFormula = String(fig.category || "").toLowerCase() === "formula" ||
+      String(context?.specTopic || "").toLowerCase() === "equation";
+    if (!isFormula) return;
+    if (equationByFig.has(fig.figureId) || loadingEquation) return;
+    loadingEquation = true;
+    render();
+    try {
+      const res = await rpc.call("pdf.equation.extract", { figureId: fig.figureId, dpi: extractOpts.dpi });
+      equationByFig.set(fig.figureId, {
+        latex: res?.latex || "",
+        confidence: Number(res?.confidence) || 0,
+        source: res?.source || "geometry",
+        recommendImageFallback: Boolean(res?.recommendImageFallback),
+        preferImage: Boolean(res?.recommendImageFallback)
+      });
+    } catch (err) {
+      equationByFig.set(fig.figureId, {
+        latex: "",
+        confidence: 0,
+        source: "fallback",
+        recommendImageFallback: true,
+        preferImage: true
+      });
+      toast(err?.message || "Equation recognition fell back to image.", "warn");
+    } finally {
+      loadingEquation = false;
+      if (active) render();
+    }
+  };
+
+  const runFigureOcr = async () => {
+    if (!selectedFigureId || runningOcr) return;
+    runningOcr = true;
+    busyMessage = "Running local Windows OCR...";
+    render();
+    try {
+      const res = await rpc.call("pdf.figure.ocr", { figureId: selectedFigureId, dpi: Math.max(220, extractOpts.dpi) });
+      const boxes = Array.isArray(res?.boxes) ? res.boxes : [];
+      ocrResultByFig.set(selectedFigureId, {
+        engine: res?.engine || "windows-ocr",
+        fullText: res?.fullText || "",
+        words: boxes
+      });
+      toast(boxes.length > 0 ? `Windows OCR detected ${boxes.length} text region(s).` : "Windows OCR found no text inside this crop.", boxes.length > 0 ? "ok" : "warn");
+    } catch (err) {
+      toast(err?.message || "Windows OCR failed.", "error");
+    } finally {
+      runningOcr = false;
+      busyMessage = "";
+      if (active) render();
+    }
+  };
+
+  const convertOcrToMasks = async () => {
+    if (!selectedFigureId) return;
+    busyMessage = "Saving OCR detections as label masks...";
+    render();
+    try {
+      const res = await rpc.call("pdf.figure.ocr", {
+        figureId: selectedFigureId,
+        saveAsMasks: true,
+        dpi: Math.max(220, extractOpts.dpi),
+        style: extractOpts.maskStyle,
+        colorHex: extractOpts.maskColorHex
+      });
+      await refreshFigureMaskStage();
+      toast(`Saved ${res?.savedMaskCount ?? 0} Windows OCR mask(s).`, "ok");
+    } catch (err) {
+      toast(err?.message || "Failed to save OCR masks.", "error");
+    } finally {
+      busyMessage = "";
+      if (active) render();
+    }
+  };
+
+  const toggleBatchQueueItem = (fig) => {
+    if (!fig?.figureId) return;
+    if (batchQueue.has(fig.figureId)) {
+      batchQueue.delete(fig.figureId);
+    } else {
+      batchQueue.set(fig.figureId, {
+        figureId: fig.figureId,
+        label: fig.label || fig.figureId,
+        category: fig.category || "figure",
+        pageNumber: fig.pageNumber || currentPage,
+        specTopic: defaultSpecTopicForCategory(fig.category)
+      });
+    }
+    render();
+  };
+
+  const handleBatchSend = async () => {
+    if (batchQueue.size === 0 || batchApplying) return;
+    if (!appState.activeWorkspaceDir) {
+      toast("Activate a study workspace first to batch-add items.", "warn");
+      return;
+    }
+    batchApplying = true;
+    busyMessage = `Adding ${batchQueue.size} PDF item(s) to study draft...`;
+    render();
+    try {
+      const items = [];
+      for (const entry of batchQueue.values()) {
+        const eq = equationByFig.get(entry.figureId);
+        items.push({
+          figureId: entry.figureId,
+          specTopic: entry.specTopic,
+          equationLatex: entry.specTopic === "equation" && eq?.latex ? eq.latex : undefined,
+          preferEquationImage: entry.specTopic === "equation" && Boolean(eq?.preferImage)
+        });
+      }
+      const res = await rpc.call("pdf.workbench.batchApplyToSpec", {
+        workspacePath: appState.activeWorkspaceDir,
+        items,
+        format: extractOpts.format,
+        dpi: extractOpts.dpi
+      });
+      if (res?.draft) {
+        setState({ draft: res.draft }, "pdf-workbench-batch-applied");
+      }
+      batchQueue.clear();
+      toast(`Added ${res?.addedCount ?? items.length} item(s) to the active study draft.`, "ok");
+    } catch (err) {
+      toast(err?.message || "Batch import failed.", "error");
+    } finally {
+      batchApplying = false;
+      busyMessage = "";
+      if (active) render();
+    }
+  };
+
+  const handleUnpackSelected = async () => {
+    if (!docState?.documentId || unpacking) return;
+    if (!appState.activeWorkspaceDir) {
+      toast("Activate a study workspace first to unpack chapters.", "warn");
+      return;
+    }
+    const flatNodes = [];
+    const collectNodes = (list) => {
+      for (const n of list || []) {
+        const key = `${n.title}::${n.startPage}-${n.endPage}`;
+        if (selectedOutlineKeys.has(key)) {
+          flatNodes.push({ title: n.title, startPage: n.startPage, endPage: n.endPage });
+        }
+        if (Array.isArray(n.children) && n.children.length > 0) collectNodes(n.children);
+      }
+    };
+    collectNodes(outlineState?.nodes || []);
+
+    unpacking = true;
+    busyMessage = flatNodes.length > 0 ? `Unpacking ${flatNodes.length} section(s)...` : "Unpacking document into draft...";
+    render();
+    try {
+      const res = await rpc.call("pdf.workbench.unpackToDraft", {
+        documentId: docState.documentId,
+        workspacePath: appState.activeWorkspaceDir,
+        sections: flatNodes.length > 0 ? flatNodes : undefined,
+        includeText: unpackOpts.includeText,
+        includeFigures: unpackOpts.includeFigures,
+        includeTables: unpackOpts.includeTables,
+        includeEquations: unpackOpts.includeEquations,
+        format: extractOpts.format,
+        dpi: extractOpts.dpi
+      });
+      if (res?.draft) {
+        setState({ draft: res.draft }, "pdf-workbench-unpacked");
+      }
+      toast(`Unpacked ${res?.sectionsCreated ?? 1} section(s) (${res?.specsCreated ?? 0} spec(s)) with page citations.`, "ok");
+    } catch (err) {
+      toast(err?.message || "Failed to unpack sections.", "error");
+    } finally {
+      unpacking = false;
+      busyMessage = "";
+      if (active) render();
+    }
+  };
+
+  const loadDocument = async (pdfPath, { refresh = false, password = undefined, targetPage = null, targetFigureId = "" } = {}) => {
     if (!pdfPath) return;
     selectedPdfPath = pdfPath;
+    passwordPrompt = null;
     busyMessage = `Indexing ${pdfPath.split(/[\\/]/).pop()}...`;
     render();
     try {
       const res = await rpc.call("pdf.doc.ingest", {
         pdfPath,
         workspaceDirectory: appState.activeWorkspaceDir || undefined,
-        refresh
+        refresh,
+        password
       });
       docState = res;
       stage = "page";
@@ -152,12 +422,30 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       figurePreview = null;
       figureDetail = null;
       labelOverrides = {};
+      outlineState = null;
+      selectedOutlineKeys = new Set();
+      ocrResultByFig.clear();
+      equationByFig.clear();
+      batchQueue.clear();
+      qualityDismissed = false;
+      qualityExpanded = true;
 
       const figs = Array.isArray(res?.fullFigures) ? res.fullFigures : [];
-      if (figs.length > 0) {
-        const preferred = String(context?.specTopic || "").toLowerCase() === "table"
+      if (targetFigureId && figs.some((f) => f.figureId === targetFigureId)) {
+        const hit = figs.find((f) => f.figureId === targetFigureId);
+        selectedFigureId = hit.figureId;
+        currentPage = targetPage || hit.pageNumber || 1;
+      } else if (targetPage && targetPage >= 1 && targetPage <= (res?.pageCount || 1)) {
+        currentPage = targetPage;
+        const onPage = figs.find((f) => Number(f.pageNumber) === Number(targetPage));
+        selectedFigureId = onPage ? onPage.figureId : (figs[0]?.figureId || "");
+      } else if (figs.length > 0) {
+        const specLow = String(context?.specTopic || "").toLowerCase();
+        const preferred = specLow === "table"
           ? figs.find((f) => String(f.category || "").toLowerCase() === "table") || figs[0]
-          : figs[0];
+          : specLow === "equation"
+            ? figs.find((f) => String(f.category || "").toLowerCase() === "formula") || figs[0]
+            : figs[0];
         selectedFigureId = preferred.figureId;
         currentPage = preferred.pageNumber || 1;
       } else {
@@ -165,8 +453,17 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         currentPage = 1;
       }
       await renderCurrentPage();
+      const sel = getSelectedFigure();
+      if (sel) void ensureEquationLoaded(sel);
     } catch (err) {
-      toast(err.message || "Failed to index PDF.", "error");
+      const code = String(err?.code || "");
+      const msg = String(err?.message || "Failed to index PDF.");
+      if (code === "Document.PasswordRequired" || code === "Document.InvalidPassword" || /password/i.test(msg)) {
+        docState = null;
+        passwordPrompt = { pdfPath, errorMessage: msg };
+      } else {
+        toast(msg, "error");
+      }
     } finally {
       busyMessage = "";
       if (active) render();
@@ -322,7 +619,9 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         splitPanels: extractOpts.splitPanels,
         preserveVectors: extractOpts.preserveVectors,
         tableFormat: extractOpts.tableFormat,
-        labelOverrides
+        labelOverrides,
+        equationLatex: equationByFig.get(selectedFigureId)?.latex || undefined,
+        preferEquationImage: Boolean(equationByFig.get(selectedFigureId)?.preferImage)
       });
 
       if (res?.draft) {
@@ -401,11 +700,54 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
           <input id="wbPdfPathInput" type="text" class="input input-sm" style="flex:1 1 200px;" value="${esc(selectedPdfPath)}" placeholder="Or browse any PDF file on disk..." />
           <button type="button" id="wbBtnBrowsePdf" class="btn btn-h30 btn-ghost">Browse PDF...</button>
           <button type="button" id="wbBtnIndexPdf" class="btn btn-h30 btn-ghost" ${!selectedPdfPath ? "disabled" : ""}>${docState ? "Re-index" : "Open &amp; Index"}</button>
+          ${docState ? `<button type="button" id="wbBtnQualityCheck" class="btn btn-h30 btn-ghost" title="Scan for missing figures or numbering gaps">Check Quality</button>` : ""}
           ${docState ? `<span class="pill">${esc(docState.inferenceEngine || "pdfium")}</span>` : ""}
-          ${anomalyCount > 0 ? `<span class="pill pill-warn" title="${esc(docState.anomalies.map((a) => a.message).join("\n"))}">${anomalyCount} lint notice(s)</span>` : ""}
+          ${anomalyCount > 0 ? `<button type="button" id="wbQualityPillBtn" class="pill pill-warn" style="cursor:pointer;border:none;" title="Toggle Quality Check banner">${anomalyCount} quality notice(s)</button>` : ""}
         </div>
 
-        ${!docState ? `
+        ${docState && !qualityDismissed && (anomalyCount > 0 || (docState.suspectPages?.length || 0) > 0) ? `
+          <div class="pdf-wb-quality-banner" id="wbQualityBanner">
+            <div class="pdf-wb-quality-head">
+              <div class="row gap-8 wrap">
+                <strong>Quality Check: ${anomalyCount} notice(s)</strong>
+                ${(docState.suspectPages || []).length > 0 ? `
+                  <div class="pdf-wb-suspect-chips">
+                    <span class="muted">Suspect pages (click to jump &amp; draw):</span>
+                    ${(docState.suspectPages || []).map((p) => `<button type="button" class="pdf-wb-suspect-chip" data-wb-suspect-page="${p}">p. ${p}</button>`).join("")}
+                  </div>
+                ` : ""}
+              </div>
+              <div class="row gap-6">
+                <button type="button" id="wbToggleQuality" class="btn btn-xs btn-ghost">${qualityExpanded ? "Hide Details" : "Show Details"}</button>
+                <button type="button" id="wbDismissQuality" class="btn btn-xs btn-ghost" title="Dismiss banner">&times;</button>
+              </div>
+            </div>
+            ${qualityExpanded && anomalyCount > 0 ? `
+              <div class="pdf-wb-quality-list">
+                ${docState.anomalies.slice(0, 6).map((a) => `<div>&bull; ${esc(a.message)}</div>`).join("")}
+              </div>
+            ` : ""}
+          </div>
+        ` : ""}
+
+        ${passwordPrompt ? `
+          <div class="pdf-wb-canvas-viewport">
+            <div class="pdf-wb-password-card">
+              <h3 style="margin:0;">Password-Protected PDF</h3>
+              <p class="muted" style="margin:0;font-size:12.5px;line-height:1.45;">
+                ${esc(passwordPrompt.errorMessage || "Enter the document password to unlock and index this PDF.")}
+              </p>
+              <label class="field">
+                <span>PDF Password</span>
+                <input id="wbPdfPasswordInput" type="password" class="input input-sm" placeholder="Enter password..." autocomplete="off" />
+              </label>
+              <div class="row gap-8">
+                <button type="button" id="wbUnlockPdfBtn" class="btn btn-h30 btn-primary">Unlock &amp; Index</button>
+                <button type="button" id="wbCancelPasswordBtn" class="btn btn-h30 btn-ghost">Cancel</button>
+              </div>
+            </div>
+          </div>
+        ` : !docState ? `
           <div class="pdf-wb-canvas-viewport">
             <div class="pdf-wb-empty">
               <span class="landing-icon" data-icon="ui/wand"></span>
@@ -421,8 +763,14 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
           </div>
         ` : `
           <div class="pdf-wb-body">
-            <!-- Left Rail: Pages & Figure List -->
+            <!-- Left Rail: Figures or Outline & Chapters -->
             <aside class="pdf-wb-rail">
+              <div class="segmented segmented-inline" style="width:100%;">
+                <button type="button" class="seg-btn ${railTab === "figures" ? "active" : ""}" id="wbRailTabFigures" style="flex:1;">Figures</button>
+                <button type="button" class="seg-btn ${railTab === "outline" ? "active" : ""}" id="wbRailTabOutline" style="flex:1;">Outline</button>
+              </div>
+
+              ${railTab === "outline" ? renderOutlineRailHtml() : `
               <div>
                 <div class="row-between mb-6">
                   <strong style="font-size:12px;">Pages (${pageCount})</strong>
@@ -468,7 +816,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
                     : pageFigs.map((f) => `
                         <div class="pdf-wb-fig-item ${f.figureId === selectedFigureId ? "selected" : ""}" data-wb-fig="${esc(f.figureId)}">
                           <div class="row-between gap-4">
-                            <strong style="font-size:12px;">${esc(f.label || f.figureId)}</strong>
+                            <label class="pdf-wb-fig-check-row" style="cursor:pointer;">
+                              <input type="checkbox" data-wb-batch-check="${esc(f.figureId)}" ${batchQueue.has(f.figureId) ? "checked" : ""} title="Queue for batch send to study draft" />
+                              <strong style="font-size:12px;">${esc(f.label || f.figureId)}</strong>
+                            </label>
                             <span class="pill" style="font-size:10px;">${esc(f.category)}</span>
                           </div>
                           ${f.caption ? `<div class="muted" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(f.caption)}</div>` : ""}
@@ -476,6 +827,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
                       `).join("")}
                 </div>
               </div>
+              `}
             </aside>
 
             <!-- Center Interactive Stage -->
@@ -488,12 +840,102 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
               ${stage === "page" ? renderPageInspectorHtml(selFig, preset) : renderMaskInspectorHtml(selFig, preset)}
             </aside>
           </div>
+          ${batchQueue.size > 0 ? renderBatchTrayHtml() : ""}
         `}
       </div>
     `;
 
     hydrateIcons(containerEl);
     bindEvents(pageFigs, selFig);
+  };
+
+  const renderOutlineNodeHtml = (node, depth = 0) => {
+    const key = `${node.title}::${node.startPage}-${node.endPage}`;
+    const checked = selectedOutlineKeys.has(key);
+    const counts = [];
+    if (node.figureCount > 0) counts.push(`${node.figureCount} fig`);
+    if (node.tableCount > 0) counts.push(`${node.tableCount} tbl`);
+    if (node.equationCount > 0) counts.push(`${node.equationCount} eq`);
+    return `
+      <div class="pdf-wb-outline-item" style="margin-left:${Math.min(depth, 3) * 10}px;">
+        <input type="checkbox" data-wb-outline-key="${esc(key)}" ${checked ? "checked" : ""} style="margin-top:2px;" />
+        <div style="flex:1 1 auto;min-width:0;cursor:pointer;" data-wb-outline-jump="${node.startPage}">
+          <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(node.title)}">${esc(node.title)}</div>
+          <div class="pdf-wb-outline-meta">
+            <span>p. ${node.startPage}${node.endPage > node.startPage ? `–${node.endPage}` : ""}</span>
+            ${counts.length > 0 ? `<span>&middot; ${counts.join(", ")}</span>` : ""}
+          </div>
+        </div>
+      </div>
+      ${(node.children || []).map((c) => renderOutlineNodeHtml(c, depth + 1)).join("")}
+    `;
+  };
+
+  const renderOutlineRailHtml = () => {
+    if (!outlineState || outlineState.loading) {
+      return '<div class="muted" style="font-size:12px;">Loading document outline...</div>';
+    }
+    const nodes = outlineState.nodes || [];
+    return `
+      <div class="row-between">
+        <strong style="font-size:12px;">Chapters &amp; Sections (${nodes.length})</strong>
+        <div class="row gap-4">
+          <button type="button" class="btn btn-xs btn-ghost" id="wbOutlineSelectAll">All</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="wbOutlineSelectNone">None</button>
+        </div>
+      </div>
+      <div class="pdf-wb-outline-list" style="flex:1 1 auto;min-height:0;">
+        ${nodes.length === 0
+          ? '<div class="muted" style="font-size:11.5px;line-height:1.45;">No bookmarks or headings detected. You can still unpack the entire PDF below.</div>'
+          : nodes.map((n) => renderOutlineNodeHtml(n, 0)).join("")}
+      </div>
+      <div class="pdf-wb-unpack-panel">
+        <strong style="font-size:11.5px;">Include in Study Draft</strong>
+        <div class="row gap-8 wrap" style="font-size:11.5px;">
+          <label class="check-label"><input type="checkbox" id="wbUnpackText" ${unpackOpts.includeText ? "checked" : ""} /> Text</label>
+          <label class="check-label"><input type="checkbox" id="wbUnpackFigs" ${unpackOpts.includeFigures ? "checked" : ""} /> Figures</label>
+          <label class="check-label"><input type="checkbox" id="wbUnpackTables" ${unpackOpts.includeTables ? "checked" : ""} /> Tables</label>
+          <label class="check-label"><input type="checkbox" id="wbUnpackEqs" ${unpackOpts.includeEquations ? "checked" : ""} /> Equations</label>
+        </div>
+        <button type="button" id="wbBtnUnpackSelected" class="btn btn-xs btn-primary" ${unpacking ? "disabled" : ""}>
+          ${unpacking ? "Unpacking..." : (selectedOutlineKeys.size > 0 ? `Unpack ${selectedOutlineKeys.size} Section(s) to Draft` : "Unpack Full PDF to Draft")}
+        </button>
+      </div>
+    `;
+  };
+
+  const renderBatchTrayHtml = () => {
+    const entries = Array.from(batchQueue.values());
+    const topicOptions = [
+      ["image", "Image"],
+      ["table", "Table"],
+      ["equation", "Equation"],
+      ["relabel", "Relabel"],
+      ["diagram-explore", "Diagram"],
+      ["question-image", "Q-Image"]
+    ];
+    return `
+      <div class="pdf-wb-batch-tray" id="wbBatchTray">
+        <div class="pdf-wb-batch-chips">
+          <strong style="font-size:12px;">Batch Queue (${entries.length}):</strong>
+          ${entries.map((item) => `
+            <span class="pdf-wb-batch-chip">
+              <span>${esc(item.label)} (p.${item.pageNumber})</span>
+              <select data-wb-batch-topic="${esc(item.figureId)}" aria-label="Spec type for ${esc(item.label)}">
+                ${topicOptions.map(([val, lbl]) => `<option value="${val}" ${item.specTopic === val ? "selected" : ""}>${lbl}</option>`).join("")}
+              </select>
+              <button type="button" class="btn btn-xs btn-ghost" style="padding:0 4px;height:20px;" data-wb-batch-rm="${esc(item.figureId)}" title="Remove from queue">&times;</button>
+            </span>
+          `).join("")}
+        </div>
+        <div class="row gap-6">
+          <button type="button" id="wbBatchClearBtn" class="btn btn-xs btn-ghost">Clear</button>
+          <button type="button" id="wbBatchSendBtn" class="btn btn-xs btn-primary" ${batchApplying ? "disabled" : ""}>
+            ${batchApplying ? "Adding..." : `Add ${entries.length} Item(s) to Session`}
+          </button>
+        </div>
+      </div>
+    `;
   };
 
   const renderPageStageHtml = (pageFigs) => {
@@ -538,6 +980,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
                   </div>
                 `;
               }).join("")}
+              ${citationHighlight && Number(citationHighlight.pageNumber) === Number(currentPage) && Array.isArray(citationHighlight.region) && citationHighlight.region.length === 4 ? `
+                <div class="pdf-wb-citation-highlight"
+                     style="left:${(citationHighlight.region[0] * 100).toFixed(2)}%;top:${(citationHighlight.region[1] * 100).toFixed(2)}%;width:${(citationHighlight.region[2] * 100).toFixed(2)}%;height:${(citationHighlight.region[3] * 100).toFixed(2)}%;"></div>
+              ` : ""}
             </div>
           </div>
         ` : `<div class="muted" style="margin:auto;">Rendering page preview...</div>`}
@@ -554,6 +1000,8 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       <div class="pdf-wb-canvas-toolbar">
         <div class="row gap-6 wrap">
           <button type="button" id="wbAutoMaskBtn" class="btn btn-xs btn-primary">Auto-Detect Labels</button>
+          <button type="button" id="wbRunOcrBtn" class="btn btn-xs btn-ghost" ${runningOcr ? "disabled" : ""} title="Run local Windows 10/11 OCR on this cropped figure">${runningOcr ? "Running OCR..." : "Run Windows OCR"}</button>
+          ${(ocrResultByFig.get(selectedFigureId)?.words?.length || 0) > 0 ? `<button type="button" id="wbOcrToMasksBtn" class="btn btn-xs btn-ghost">Save OCR as Masks (${ocrResultByFig.get(selectedFigureId).words.length})</button>` : ""}
           <button type="button" id="wbMaskRectBtn" class="btn btn-xs ${maskDrawMode === "rect" ? "btn-primary" : "btn-ghost"}">+ Draw Rect Mask</button>
           <button type="button" id="wbMaskPolyBtn" class="btn btn-xs ${maskDrawMode === "poly" ? "btn-primary" : "btn-ghost"}">
             ${maskDrawMode === "poly" ? `Polygon (${polyDraftPts.length} pts · DblClick or Finish)` : "+ Draw Polygon Mask"}
@@ -605,6 +1053,15 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
                        title="${esc(labelOverrides[m.index] ?? m.labelText ?? `Mask #${m.index}`)}"></div>
                 `;
               }).join("")}
+              ${(ocrResultByFig.get(selectedFigureId)?.words || []).map((w) => {
+                const wb = w.boundingBoxPts;
+                if (!wb) return "";
+                const olx = ((wb.x - figBox.x) / Math.max(1, figBox.width)) * 100;
+                const oty = ((wb.y - figBox.y) / Math.max(1, figBox.height)) * 100;
+                const orw = (wb.width / Math.max(1, figBox.width)) * 100;
+                const orh = (wb.height / Math.max(1, figBox.height)) * 100;
+                return `<div class="pdf-wb-ocr-word-box" style="left:${olx.toFixed(2)}%;top:${oty.toFixed(2)}%;width:${orw.toFixed(2)}%;height:${orh.toFixed(2)}%;" title="OCR: ${esc(w.text || "")}"></div>`;
+              }).join("")}
               <svg class="pdf-wb-mask-svg" id="wbMaskSvg" viewBox="0 0 100 100" preserveAspectRatio="none">
                 ${masks.filter((m) => Array.isArray(m.polygon) && m.polygon.length >= 3).map((m) => {
                   const pts = m.polygon
@@ -644,10 +1101,34 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
           <span>Caption</span>
           <textarea id="wbFigCaption" class="textarea" rows="3" placeholder="Optional caption...">${esc(selFig.caption || "")}</textarea>
         </label>
-        <div class="row-between gap-6">
+        <div class="row-between gap-6 wrap">
           <button type="button" id="wbSaveFigMeta" class="btn btn-xs btn-primary">Save Metadata</button>
+          <button type="button" id="wbToggleBatchCurrent" class="btn btn-xs btn-ghost">${batchQueue.has(selFig.figureId) ? "Remove from Batch" : "+ Batch Queue"}</button>
           <button type="button" id="wbDeleteFig" class="btn btn-xs btn-danger-ghost">Delete Box</button>
         </div>
+        ${(String(selFig.category || "").toLowerCase() === "formula" || String(context?.specTopic || "").toLowerCase() === "equation") ? (() => {
+          const eq = equationByFig.get(selFig.figureId);
+          return `
+            <div class="pdf-wb-equation-card">
+              <div class="row-between gap-4">
+                <strong style="font-size:12px;">Equation (KaTeX)</strong>
+                <div class="row gap-4">
+                  ${eq ? `<span class="pill" style="font-size:10px;">${Math.round((eq.confidence || 0) * 100)}% &middot; ${esc(eq.source)}</span>` : ""}
+                  <button type="button" id="wbReExtractEquation" class="btn btn-xs btn-ghost" ${loadingEquation ? "disabled" : ""}>${loadingEquation ? "..." : "Re-scan"}</button>
+                </div>
+              </div>
+              <div class="pdf-wb-katex-preview" id="wbKatexPreview">${renderLatexPreviewHtml(eq?.latex || "")}</div>
+              <label class="field">
+                <span>LaTeX Source</span>
+                <textarea id="wbEquationLatex" class="textarea" rows="2" style="font-family:var(--font-mono);font-size:11.5px;" placeholder="e.g. \\frac{a+b}{c}">${esc(eq?.latex || "")}</textarea>
+              </label>
+              <label class="check-label">
+                <input type="checkbox" id="wbEquationImgFallback" ${eq?.preferImage ? "checked" : ""} />
+                Use High-DPI Image Fallback${eq?.recommendImageFallback ? " (recommended)" : ""}
+              </label>
+            </div>
+          `;
+        })() : ""}
       `}
     </div>
 
@@ -807,9 +1288,150 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       });
     }
 
+    // Password unlock card events
+    containerEl.querySelector("#wbUnlockPdfBtn")?.addEventListener("click", () => {
+      const pw = containerEl.querySelector("#wbPdfPasswordInput")?.value || "";
+      if (!pw) { toast("Enter a password first.", "warn"); return; }
+      const p = passwordPrompt?.pdfPath || selectedPdfPath;
+      void loadDocument(p, { refresh: true, password: pw });
+    });
+    containerEl.querySelector("#wbPdfPasswordInput")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") containerEl.querySelector("#wbUnlockPdfBtn")?.click();
+    });
+    containerEl.querySelector("#wbCancelPasswordBtn")?.addEventListener("click", () => {
+      passwordPrompt = null;
+      render();
+    });
+
+    // Quality check banner events
+    containerEl.querySelector("#wbBtnQualityCheck")?.addEventListener("click", () => void runQualityCheck());
+    containerEl.querySelector("#wbQualityPillBtn")?.addEventListener("click", () => {
+      qualityDismissed = false;
+      qualityExpanded = !qualityExpanded;
+      render();
+    });
+    containerEl.querySelector("#wbToggleQuality")?.addEventListener("click", () => {
+      qualityExpanded = !qualityExpanded;
+      render();
+    });
+    containerEl.querySelector("#wbDismissQuality")?.addEventListener("click", () => {
+      qualityDismissed = true;
+      render();
+    });
+    for (const sChip of containerEl.querySelectorAll("[data-wb-suspect-page]")) {
+      sChip.addEventListener("click", () => {
+        const p = Number(sChip.dataset.wbSuspectPage);
+        if (!p) return;
+        currentPage = p;
+        stage = "page";
+        pageDrawMode = true;
+        void renderCurrentPage();
+      });
+    }
+
+    // Left rail tabs (Figures | Outline)
+    containerEl.querySelector("#wbRailTabFigures")?.addEventListener("click", () => {
+      railTab = "figures";
+      render();
+    });
+    containerEl.querySelector("#wbRailTabOutline")?.addEventListener("click", () => {
+      railTab = "outline";
+      if (!outlineState) void loadOutline();
+      else render();
+    });
+    containerEl.querySelector("#wbOutlineSelectAll")?.addEventListener("click", () => {
+      const addAll = (list) => {
+        for (const n of list || []) {
+          selectedOutlineKeys.add(`${n.title}::${n.startPage}-${n.endPage}`);
+          addAll(n.children);
+        }
+      };
+      addAll(outlineState?.nodes || []);
+      render();
+    });
+    containerEl.querySelector("#wbOutlineSelectNone")?.addEventListener("click", () => {
+      selectedOutlineKeys.clear();
+      render();
+    });
+    for (const cb of containerEl.querySelectorAll("[data-wb-outline-key]")) {
+      cb.addEventListener("change", (e) => {
+        const key = cb.dataset.wbOutlineKey;
+        if (e.target.checked) selectedOutlineKeys.add(key);
+        else selectedOutlineKeys.delete(key);
+        render();
+      });
+    }
+    for (const jmp of containerEl.querySelectorAll("[data-wb-outline-jump]")) {
+      jmp.addEventListener("click", () => {
+        const p = Number(jmp.dataset.wbOutlineJump);
+        if (p && p !== currentPage) {
+          currentPage = p;
+          stage = "page";
+          void renderCurrentPage();
+        }
+      });
+    }
+    containerEl.querySelector("#wbUnpackText")?.addEventListener("change", (e) => { unpackOpts.includeText = e.target.checked; });
+    containerEl.querySelector("#wbUnpackFigs")?.addEventListener("change", (e) => { unpackOpts.includeFigures = e.target.checked; });
+    containerEl.querySelector("#wbUnpackTables")?.addEventListener("change", (e) => { unpackOpts.includeTables = e.target.checked; });
+    containerEl.querySelector("#wbUnpackEqs")?.addEventListener("change", (e) => { unpackOpts.includeEquations = e.target.checked; });
+    containerEl.querySelector("#wbBtnUnpackSelected")?.addEventListener("click", () => void handleUnpackSelected());
+
+    // Batch queue checkboxes & tray controls
+    for (const cb of containerEl.querySelectorAll("[data-wb-batch-check]")) {
+      cb.addEventListener("click", (e) => e.stopPropagation());
+      cb.addEventListener("change", () => {
+        const fig = (docState?.fullFigures || []).find((f) => f.figureId === cb.dataset.wbBatchCheck);
+        if (fig) toggleBatchQueueItem(fig);
+      });
+    }
+    containerEl.querySelector("#wbToggleBatchCurrent")?.addEventListener("click", () => {
+      if (selFig) toggleBatchQueueItem(selFig);
+    });
+    for (const sel of containerEl.querySelectorAll("[data-wb-batch-topic]")) {
+      sel.addEventListener("change", (e) => {
+        const entry = batchQueue.get(sel.dataset.wbBatchTopic);
+        if (entry) entry.specTopic = e.target.value;
+      });
+    }
+    for (const rm of containerEl.querySelectorAll("[data-wb-batch-rm]")) {
+      rm.addEventListener("click", () => {
+        batchQueue.delete(rm.dataset.wbBatchRm);
+        render();
+      });
+    }
+    containerEl.querySelector("#wbBatchClearBtn")?.addEventListener("click", () => {
+      batchQueue.clear();
+      render();
+    });
+    containerEl.querySelector("#wbBatchSendBtn")?.addEventListener("click", () => void handleBatchSend());
+
+    // Live KaTeX equation inspector bindings
+    containerEl.querySelector("#wbReExtractEquation")?.addEventListener("click", () => {
+      if (!selFig) return;
+      equationByFig.delete(selFig.figureId);
+      void ensureEquationLoaded(selFig);
+    });
+    containerEl.querySelector("#wbEquationLatex")?.addEventListener("input", (e) => {
+      if (!selFig) return;
+      const prev = equationByFig.get(selFig.figureId) || { latex: "", confidence: 1, source: "manual", recommendImageFallback: false, preferImage: false };
+      prev.latex = e.target.value;
+      equationByFig.set(selFig.figureId, prev);
+      const previewEl = containerEl.querySelector("#wbKatexPreview");
+      if (previewEl) previewEl.innerHTML = renderLatexPreviewHtml(prev.latex);
+    });
+    containerEl.querySelector("#wbEquationImgFallback")?.addEventListener("change", (e) => {
+      if (!selFig) return;
+      const prev = equationByFig.get(selFig.figureId) || { latex: "", confidence: 0, source: "manual", recommendImageFallback: false, preferImage: false };
+      prev.preferImage = e.target.checked;
+      equationByFig.set(selFig.figureId, prev);
+    });
+
     for (const item of containerEl.querySelectorAll("[data-wb-fig]")) {
       item.addEventListener("click", () => {
         selectedFigureId = item.dataset.wbFig || "";
+        const nextFig = getSelectedFigure();
+        if (nextFig) void ensureEquationLoaded(nextFig);
         if (stage === "masks") void refreshFigureMaskStage();
         else render();
       });
@@ -1061,6 +1683,9 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       render();
     });
 
+    containerEl.querySelector("#wbRunOcrBtn")?.addEventListener("click", () => void runFigureOcr());
+    containerEl.querySelector("#wbOcrToMasksBtn")?.addEventListener("click", () => void convertOcrToMasks());
+
     containerEl.querySelector("#wbAutoMaskBtn")?.addEventListener("click", async () => {
       if (!selectedFigureId) return;
       try {
@@ -1249,8 +1874,34 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       await applyPresetFromContext();
       await discoverPdfs();
       const targetPdf = context.pdfPath || selectedPdfPath || discoveredPdfs[0]?.fullPath || "";
+      const targetPage = Number(context.targetPage) || null;
+      const targetFigureId = context.targetFigureId || "";
+
+      if (citationHighlightTimer) {
+        clearTimeout(citationHighlightTimer);
+        citationHighlightTimer = null;
+      }
+      if (targetPage && Array.isArray(context.highlightRegion) && context.highlightRegion.length === 4) {
+        citationHighlight = { pageNumber: targetPage, region: context.highlightRegion };
+        citationHighlightTimer = setTimeout(() => {
+          citationHighlight = null;
+          if (active) render();
+        }, 4500);
+      } else {
+        citationHighlight = null;
+      }
+
       if (targetPdf && (!docState || targetPdf !== selectedPdfPath)) {
-        await loadDocument(targetPdf);
+        await loadDocument(targetPdf, { targetPage, targetFigureId });
+      } else if (docState && (targetPage || targetFigureId)) {
+        stage = "page";
+        if (targetFigureId) selectedFigureId = targetFigureId;
+        if (targetPage && targetPage !== currentPage) {
+          currentPage = Math.max(1, Math.min(docState.pageCount || 1, targetPage));
+          await renderCurrentPage();
+        } else {
+          render();
+        }
       } else {
         render();
       }

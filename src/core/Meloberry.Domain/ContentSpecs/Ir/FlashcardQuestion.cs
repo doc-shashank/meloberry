@@ -60,8 +60,9 @@ public sealed class FlashcardQuestion : Question
         return side.Position;
     }
 
-    public override Question CloneWithNewId(string newQuestionId, string targetContainerId, string? newRefKey = null) =>
-        Rehydrate(
+    public override Question CloneWithNewId(string newQuestionId, string targetContainerId, string? newRefKey = null)
+    {
+        var clone = Rehydrate(
             newQuestionId,
             targetContainerId,
             1,
@@ -69,6 +70,9 @@ public sealed class FlashcardQuestion : Question
             FlashcardSide.Rehydrate(Back.Text, Back.ImagePath, Back.Position, Back.IsPositionExplicit),
             CloneLayoutOverrides(),
             newRefKey);
+        clone.SetSourceCitation(SourceCitation);
+        return clone;
+    }
 
     private FlashcardSide GetSide(FlashcardFace face) => face == FlashcardFace.Front ? Front : Back;
 }

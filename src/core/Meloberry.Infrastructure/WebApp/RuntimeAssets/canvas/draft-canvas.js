@@ -41,7 +41,9 @@ const ctx = {
   updateScrollDownHint: () => {},
   renderSingleQuestionWidget: (q, onChanged, onFlipStart, onFlipEnd) => {
     const builder = MBY.questions[q.kind];
-    return builder ? builder(q, ctx, onChanged, onFlipStart, onFlipEnd) : mk('div', 'mby-card', 'Unsupported question type: ' + q.kind);
+    const node = builder ? builder(q, ctx, onChanged, onFlipStart, onFlipEnd) : mk('div', 'mby-card', 'Unsupported question type: ' + q.kind);
+    if (q.sourceCitation) appendCitationBadge(node, q.sourceCitation);
+    return node;
   },
   closePrevCompMenu: () => {},
   flushActiveLeafTime: () => {},
@@ -100,15 +102,15 @@ function renderErrorBlock(spec) {
 }
 
 function renderArticleBlockNode(b, slideStub) {
+  let out = null;
   if (b.kind === 'text' && b.textHtml) {
     const d = mk('div');
     d.dataset.blockId = b.id;
     d.innerHTML = b.textHtml;
     applySlideLayoutVars(d, resolveSlideLayout(slideStub, 'article', 'text'));
     renderMathIn(d);
-    return d;
-  }
-  if (b.kind === 'image' && b.imagePath) {
+    out = d;
+  } else if (b.kind === 'image' && b.imagePath) {
     const plainCap = htmlToPlainText(b.captionHtml);
     const figChildren = [ctx.makeZoomImg(b.imagePath, b.alt || plainCap)];
     if (b.captionHtml) {
@@ -120,13 +122,16 @@ function renderArticleBlockNode(b, slideStub) {
     const fig = mk('figure', 'mby-figure', null, figChildren);
     fig.dataset.blockId = b.id;
     applySlideLayoutVars(fig, resolveSlideLayout(slideStub, 'article', 'image'));
-    return fig;
+    out = fig;
+  } else {
+    const builder = MBY.blocks[b.kind];
+    if (!builder) return null;
+    const el = builder(b, ctx);
+    if (el) applySlideLayoutVars(el, resolveSlideLayout(slideStub, 'article', b.kind));
+    out = el;
   }
-  const builder = MBY.blocks[b.kind];
-  if (!builder) return null;
-  const el = builder(b, ctx);
-  if (el) applySlideLayoutVars(el, resolveSlideLayout(slideStub, 'article', b.kind));
-  return el;
+  if (out && b.sourceCitation) appendCitationBadge(out, b.sourceCitation);
+  return out;
 }
 
 function renderLinkCardPreview(lc) {

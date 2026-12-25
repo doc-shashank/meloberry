@@ -408,9 +408,9 @@ begin
         DeleteFile(StudioDir + '\app_settings.db');
         DeleteFile(StudioDir + '\app_settings.db-wal');
         DeleteFile(StudioDir + '\app_settings.db-shm');
-        DeleteFile(StudioDir + '\pdf_settings.db');
-        DeleteFile(StudioDir + '\pdf_settings.db-wal');
-        DeleteFile(StudioDir + '\pdf_settings.db-shm');
+        DeleteFile(StudioDir + '\pdf_cache\index.db');
+        DeleteFile(StudioDir + '\pdf_cache\index.db-wal');
+        DeleteFile(StudioDir + '\pdf_cache\index.db-shm');
         DeleteFile(StudioDir + '\review_schedule.db');
         DeleteFile(StudioDir + '\review_schedule.db-wal');
         DeleteFile(StudioDir + '\review_schedule.db-shm');

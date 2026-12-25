@@ -122,26 +122,6 @@ public sealed class Phase1To6FeatureTests
     }
 
     [Fact]
-    public void OnnxTextBoxDetector_ExtractsBoxesFromProbabilityMap()
-    {
-        int mapW = 64, mapH = 64;
-        var prob = new float[mapW * mapH];
-        for (int y = 20; y <= 26; y++)
-            for (int x = 10; x <= 28; x++)
-                prob[y * mapW + x] = 0.88f;
-
-        var boxes = OnnxTextBoxDetector.ExtractBoxesFromProbabilityMap(
-            prob, mapW, mapH, threshold: 0.35f,
-            inputW: 640, inputH: 640, scale: 1.0f, padX: 0f, padY: 0f,
-            bmpW: 640, bmpH: 640, cropBoxPts: new BoundingBox(100, 100, 320, 320));
-
-        var detected = Assert.Single(boxes);
-        Assert.InRange(detected.BoundingBox.X, 145, 155);
-        Assert.InRange(detected.BoundingBox.Y, 195, 205);
-        Assert.True(detected.BoundingBox.Width > 80);
-    }
-
-    [Fact]
     public async Task PdfTextStructureExtractor_ExtractsHeadingsParagraphsDeHyphenationLigatures_AndExcludesHeaders()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"melomg-text-{Guid.NewGuid():N}");

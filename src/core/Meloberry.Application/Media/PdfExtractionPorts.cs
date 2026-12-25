@@ -1,4 +1,3 @@
-using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -230,6 +229,15 @@ public interface IPdfFigureExtractionPort
         bool refresh = false,
         Action<PdfProgressDto>? onProgress = null,
         CancellationToken ct = default);
+    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride,
+        bool refresh,
+        Action<PdfProgressDto>? onProgress,
+        string? password,
+        CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh, onProgress, ct);
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
         PdfExtractRequest request,
         Action<PdfProgressDto>? onProgress = null,
@@ -253,12 +261,6 @@ public interface IPdfFigureExtractionPort
         Task.FromResult(Result<PdfDocumentSummaryDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
             "Cached document outline lookup is not available in this host.",
-            ErrorType.Failure)));
-
-    Task<Result<PdfDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
-        Task.FromResult(Result<PdfDefaultsDto>.Failure(new Error(
-            "PdfExtraction.Unavailable",
-            "PDF extraction defaults are not available in this host.",
             ErrorType.Failure)));
 
     Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>

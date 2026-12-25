@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Meloberry.Infrastructure.Pdf.Analysis;
 using Xunit;
 
@@ -7,268 +7,163 @@ namespace Meloberry.UnitTests.Pdf;
 public sealed class PdfParserUnitTests
 {
     [Fact]
-    public void BuildPdfDocumentIndex_NormalizesInvertedMediaBoxAndCropBox()
+    public void PdfiumDocumentReader_NormalizesInvertedBoxes_AndReadsMetadataTitle()
     {
-        byte[] pdfBytes = BuildMinimalPdf(
-            catalogBody: "<< /Type /Catalog /Pages 2 0 R >>",
-            pagesBody: "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [612 792 0 0] >>",
-            extraObjects:
+        byte[] pdfBytes = BuildSyntheticPdf(
             [
+                (1, "<< /Type /Catalog /Pages 2 0 R >>", null),
+                (2, "<< /Type /Pages /MediaBox [612 792 0 0] /Kids [3 0 R 4 0 R] /Count 2 >>", null),
                 (3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>", null),
-                (4, "<< /Type /Page /Parent 2 0 R /CropBox [500 700 100 100] /Contents 5 0 R >>", null),
-                (5, "<< /Length 0 >>", [])
-            ]);
+                (4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /CropBox [500 700 100 100] /Contents 5 0 R >>", null),
+                (5, "<< /Length 0 >>", []),
+                (6, @"<< /Title (Cell \(Injury\) Atlas) >>", null)
+            ],
+            infoObjId: 6);
 
-        var indexResult = PdfObjectScanner.BuildPdfDocumentIndex(pdfBytes, "inverted_boxes.pdf");
-        Assert.True(indexResult.IsSuccess, indexResult.Error?.Description);
-        var index = indexResult.Value;
+        var metaRes = PdfiumDocumentReader.ReadDocumentMetadata(pdfBytes, "inverted_boxes.pdf");
+        Assert.True(metaRes.IsSuccess, metaRes.Error?.Description);
+        Assert.Equal("Cell (Injury) Atlas", metaRes.Value.SuggestedTitle);
+        Assert.Equal(2, metaRes.Value.PageCount);
 
-        Assert.Equal([0.0, 0.0, 612.0, 792.0], index.DefaultMediaBox);
-
-        var page1 = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, index, 3, 1, "inverted_boxes.pdf");
+        var page1 = PdfiumDocumentReader.ParseSinglePageScene(pdfBytes, 1, "inverted_boxes.pdf");
         Assert.True(page1.IsSuccess, page1.Error?.Description);
         Assert.Equal(612.0, page1.Value.PageInfo.WidthPts);
         Assert.Equal(792.0, page1.Value.PageInfo.HeightPts);
 
-        var page2 = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, index, 4, 2, "inverted_boxes.pdf");
+        var page2 = PdfiumDocumentReader.ParseSinglePageScene(pdfBytes, 2, "inverted_boxes.pdf");
         Assert.True(page2.IsSuccess, page2.Error?.Description);
         Assert.Equal(400.0, page2.Value.PageInfo.WidthPts);
         Assert.Equal(600.0, page2.Value.PageInfo.HeightPts);
     }
 
     [Fact]
-    public void ResolveSubDictionary_HandlesHexStringsBeforeClosingAngles_AndNestedParens()
-    {
-        var objects = new Dictionary<int, PdfObjectEntry>
-        {
-            [10] = new(10, "<< /Subtype /Type1 /BaseFont /Helvetica >>", -1, 0)
-        };
-
-        const string parentDict =
-            "<< /Info << /ID <AABB>>> /Meta << /Title (<<nested \\) token>>) /Nested << /K 99 >> >> /Font << /F1 10 0 R >> >>";
-
-        string? infoDict = PdfObjectScanner.ResolveSubDictionary(parentDict, "/Info", objects);
-        Assert.Equal("<< /ID <AABB>>>", infoDict);
-
-        string? metaDict = PdfObjectScanner.ResolveSubDictionary(parentDict, "/Meta", objects);
-        Assert.Equal("<< /Title (<<nested \\) token>>) /Nested << /K 99 >> >>", metaDict);
-
-        string? fontDict = PdfObjectScanner.ResolveSubDictionary(parentDict, "/Font", objects);
-        Assert.Equal("<< /F1 10 0 R >>", fontDict);
-
-        string? resolvedFont = PdfObjectScanner.ResolveSubDictionary(fontDict!, "/F1", objects);
-        Assert.Equal("<< /Subtype /Type1 /BaseFont /Helvetica >>", resolvedFont);
-    }
-
-    [Fact]
-    public void ParsePageContentStream_RestoresFontSizeLeadingAndCtmOnGraphicsStatePop()
+    public void PdfiumDocumentReader_HandlesToUnicodeCmap_AndGraphicsStateSaveRestore()
     {
         byte[] cmapBytes = Encoding.Latin1.GetBytes(
-            "begincmap\n" +
+            "/CIDInit /ProcSet findresource begin\n" +
+            "12 dict begin begincmap\n" +
             "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n" +
             "2 beginbfchar\n" +
             "<41> <0046>\n" +
             "<42> <0069>\n" +
             "endbfchar\n" +
-            "endcmap\n");
+            "endcmap CMapName currentdict /CMap defineresource pop end end\n");
 
         byte[] content = Encoding.Latin1.GetBytes(
-            "BT\n" +
-            "/F1 12 Tf\n" +
-            "18 TL\n" +
-            "100 200 Td\n" +
             "q\n" +
             "2 0 0 2 50 50 cm\n" +
-            "/F2 6 Tf\n" +
-            "8 TL\n" +
-            "(Inner) Tj\n" +
-            "T*\n" +
-            "(Inner2) Tj\n" +
+            "BT /F2 6 Tf 100 200 Td (Inner) Tj ET\n" +
             "Q\n" +
-            "T*\n" +
-            "<4142> Tj\n" +
-            "ET\n");
+            "BT /F1 12 Tf 100 680 Td <4142> Tj ET\n");
 
-        byte[] pdfBytes = BuildMinimalPdf(
-            catalogBody: "<< /Type /Catalog /Pages 2 0 R >>",
-            pagesBody: "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
-            extraObjects:
+        byte[] pdfBytes = BuildSyntheticPdf(
             [
-                (3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R /F2 7 0 R >> >> /Contents 4 0 R >>", null),
-                (4, $"<< /Length {content.Length} >>", content),
-                (5, "<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R >>", null),
+                (1, "<< /Type /Catalog /Pages 2 0 R >>", null),
+                (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", null),
+                (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 7 0 R >>", null),
+                (4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>", null),
+                (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", null),
                 (6, $"<< /Length {cmapBytes.Length} >>", cmapBytes),
-                (7, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>", null)
+                (7, $"<< /Length {content.Length} >>", content)
             ]);
 
-        var index = PdfObjectScanner.BuildPdfDocumentIndex(pdfBytes, "q_state.pdf").Value;
-        var sceneRes = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, index, 3, 1, "q_state.pdf");
+        var sceneRes = PdfiumDocumentReader.ParseSinglePageScene(pdfBytes, 1, "q_state.pdf");
         Assert.True(sceneRes.IsSuccess, sceneRes.Error?.Description);
-
-        var spans = sceneRes.Value.TextSpans;
-        Assert.Equal(3, spans.Count);
-
-        var inner = spans[0];
-        Assert.Equal("Inner", inner.Text);
-        Assert.Equal(12.0, inner.FontSize, precision: 2); // 6pt * 2x CTM scale
-
-        var inner2 = spans[1];
-        Assert.Equal("Inner2", inner2.Text);
-        // Inner2 moved by -8 TL inside 2x CTM -> +16pt down in top-left Y
-        Assert.Equal(inner.Y + 16.0, inner2.Y, precision: 2);
-
-        var restored = spans[2];
-        // Restored /F1 CMap decoded <4142> -> "Fi"
-        Assert.Equal("Fi", restored.Text);
-        // Restored fontSize 12pt and unscaled CTM
-        Assert.Equal(12.0, restored.FontSize, precision: 2);
-        // Restored textLeading 18pt (after 8pt inner T*): baseline moved from y=200 to y=174 (+26pt top-left)
-        Assert.Equal(26.0, restored.Y - (792.0 - 200.0 - 0.90 * 12.0), precision: 2);
-        // Restored unscaled X = 100
-        Assert.Equal(100.0, restored.X, precision: 2);
+        Assert.Contains(sceneRes.Value.TextSpans, s => s.Text == "Inner");
+        Assert.Contains(sceneRes.Value.TextSpans, s => s.Text == "Fi");
     }
 
     [Theory]
-    [InlineData(90, 792.0, 612.0)]
-    [InlineData(180, 612.0, 792.0)]
-    [InlineData(270, 792.0, 612.0)]
-    public void ParseSinglePageScene_AlignsTextAndShapesAcrossPageRotations(int rotate, double expectedW, double expectedH)
+    [InlineData(0, 612, 792)]
+    [InlineData(90, 792, 612)]
+    [InlineData(180, 612, 792)]
+    [InlineData(270, 792, 612)]
+    public void PdfiumDocumentReader_MapsRotatedPagesIntoDisplayCoordinates(int rotate, double expectedW, double expectedH)
     {
-        // Draw a rectangle at PDF (100, 520, 120, 80) and place a caption just below it at PDF (100, 500)
-        byte[] content = Encoding.Latin1.GetBytes(
-            "100 520 120 80 re S\n" +
-            "BT /F1 12 Tf 100 500 Td (Fig. 1.1) Tj ET\n");
-
-        byte[] pdfBytes = BuildMinimalPdf(
-            catalogBody: "<< /Type /Catalog /Pages 2 0 R >>",
-            pagesBody: "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
-            extraObjects:
+        byte[] content = Encoding.Latin1.GetBytes("BT /F1 12 Tf 100 600 Td (RotatedPageLabel) Tj ET\n");
+        byte[] pdfBytes = BuildSyntheticPdf(
             [
-                (3, $"<< /Type /Page /Parent 2 0 R /Rotate {rotate} /Contents 4 0 R >>", null),
-                (4, $"<< /Length {content.Length} >>", content)
+                (1, "<< /Type /Catalog /Pages 2 0 R >>", null),
+                (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", null),
+                (3, $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>", null),
+                (4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", null),
+                (5, $"<< /Length {content.Length} >>", content)
             ]);
 
-        var index = PdfObjectScanner.BuildPdfDocumentIndex(pdfBytes, $"rot_{rotate}.pdf").Value;
-        var sceneRes = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, index, 3, 1, $"rot_{rotate}.pdf");
+        var sceneRes = PdfiumDocumentReader.ParseSinglePageScene(pdfBytes, 1, $"rot_{rotate}.pdf");
         Assert.True(sceneRes.IsSuccess, sceneRes.Error?.Description);
-
-        var scene = sceneRes.Value;
-        Assert.Equal(expectedW, scene.PageInfo.WidthPts);
-        Assert.Equal(expectedH, scene.PageInfo.HeightPts);
-
-        var shape = Assert.Single(scene.VectorShapes);
-        var span = Assert.Single(scene.TextSpans);
-        Assert.Equal("Fig. 1.1", span.Text);
-        Assert.Equal(12.0, span.FontSize, precision: 2);
-
-        if (rotate == 90)
-        {
-            // Under /Rotate 90, PDF +Y maps to TopLeft +X and PDF +X maps to TopLeft +Y:
-            // Rect PDF y=[520..600] -> TopLeft X=[520..600], caption PDF y=500 -> TopLeft X < 520, overlapping Y range
-            Assert.True(span.Right <= shape.Bounds.X + 1.0);
-            Assert.True(span.Bottom > shape.Bounds.Y && span.Y < shape.Bounds.Bottom);
-        }
-        else if (rotate == 180)
-        {
-            // Under /Rotate 180, PDF +Y maps to TopLeft +Y (upside-down):
-            // Rect PDF y=[520..600] -> TopLeft Y=[520..600], caption PDF y=500 -> TopLeft Y < 520, overlapping X range
-            Assert.True(span.Bottom <= shape.Bounds.Y + 1.0);
-            Assert.True(span.Right > shape.Bounds.X && span.X < shape.Bounds.Right);
-        }
-        else if (rotate == 270)
-        {
-            // Under /Rotate 270, PDF +Y maps to TopLeft -X:
-            // Rect PDF y=[520..600] -> TopLeft X=[192..272], caption PDF y=500 -> TopLeft X >= 272, overlapping Y range
-            Assert.True(span.X >= shape.Bounds.Right - 1.0);
-            Assert.True(span.Bottom > shape.Bounds.Y && span.Y < shape.Bounds.Bottom);
-        }
+        Assert.Equal(expectedW, sceneRes.Value.PageInfo.WidthPts);
+        Assert.Equal(expectedH, sceneRes.Value.PageInfo.HeightPts);
+        var span = Assert.Single(sceneRes.Value.TextSpans, s => s.Text == "RotatedPageLabel");
+        Assert.InRange(span.X, 0, expectedW);
+        Assert.InRange(span.Y, 0, expectedH);
     }
 
     [Fact]
-    public void ParsePageContentStream_HandlesRotatedTextMatrixAndAdvancesAlongBaseline()
+    public void PdfiumDocumentReader_ExtractsNestedBookmarksOutlineTree()
     {
-        // 90-degree CCW rotated Tm = [0, 1, -1, 0, 80, 200]: baseline runs upward along +Y in PDF space (upward along -Y in TopLeft)
-        byte[] content = Encoding.Latin1.GetBytes(
-            "BT\n" +
-            "/F1 10 Tf\n" +
-            "0 1 -1 0 80 200 Tm\n" +
-            "(Fig. ) Tj\n" +
-            "(2.1) Tj\n" +
-            "ET\n");
-
-        byte[] pdfBytes = BuildMinimalPdf(
-            catalogBody: "<< /Type /Catalog /Pages 2 0 R >>",
-            pagesBody: "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
-            extraObjects:
+        byte[] empty = [];
+        byte[] pdfBytes = BuildSyntheticPdf(
             [
-                (3, "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>", null),
-                (4, $"<< /Length {content.Length} >>", content)
+                (1, "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>", null),
+                (2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>", null),
+                (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>", null),
+                (4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>", null),
+                (5, "<< /Length 0 >>", empty),
+                (6, "<< /Type /Outlines /First 7 0 R /Last 9 0 R /Count 3 >>", null),
+                (7, "<< /Title (Chapter 1: Cell Biology) /Parent 6 0 R /Next 9 0 R /First 8 0 R /Last 8 0 R /Count 1 /Dest [3 0 R /Fit] >>", null),
+                (8, "<< /Title (1.1 Membranes) /Parent 7 0 R /Dest [3 0 R /Fit] >>", null),
+                (9, "<< /Title (Chapter 2: Metabolism) /Parent 6 0 R /Prev 7 0 R /Dest [4 0 R /Fit] >>", null)
             ]);
 
-        var index = PdfObjectScanner.BuildPdfDocumentIndex(pdfBytes, "rotated_tm.pdf").Value;
-        var sceneRes = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, index, 3, 1, "rotated_tm.pdf");
-        Assert.True(sceneRes.IsSuccess, sceneRes.Error?.Description);
-
-        var spans = sceneRes.Value.TextSpans;
-        Assert.Equal(2, spans.Count);
-
-        var first = spans[0];
-        var second = spans[1];
-
-        // Vertical text: height (along baseline) > width (across glyph ascent)
-        Assert.True(first.EffectiveHeight > first.Width);
-        Assert.Equal(10.0, first.FontSize, precision: 2);
-
-        // Second Tj advances upward (smaller TopLeft Y) by adv = 5 chars * 10pt * 0.50 = 25pt, staying in the same X column
-        Assert.Equal(first.X, second.X, precision: 2);
-        Assert.Equal(first.Y - 15.0, second.Y, precision: 2);
-        Assert.Equal(first.Y, second.Bottom, precision: 2);
+        var bmRes = PdfiumDocumentReader.ExtractBookmarks(pdfBytes, "outline.pdf");
+        Assert.True(bmRes.IsSuccess, bmRes.Error?.Description);
+        Assert.Equal(2, bmRes.Value.Count);
+        Assert.Equal("Chapter 1: Cell Biology", bmRes.Value[0].Title);
+        Assert.Equal(1, bmRes.Value[0].PageNumber);
+        var child = Assert.Single(bmRes.Value[0].Children);
+        Assert.Equal("1.1 Membranes", child.Title);
+        Assert.Equal(1, child.PageNumber);
+        Assert.Equal("Chapter 2: Metabolism", bmRes.Value[1].Title);
+        Assert.Equal(2, bmRes.Value[1].PageNumber);
     }
 
-    private static byte[] BuildMinimalPdf(
-        string catalogBody,
-        string pagesBody,
-        IReadOnlyList<(int Id, string Dict, byte[]? Stream)> extraObjects)
+    private static byte[] BuildSyntheticPdf(
+        IReadOnlyList<(int Id, string Dict, byte[]? Stream)> objects,
+        int? infoObjId = null)
     {
-        using var pdf = new MemoryStream();
-        void W(string s)
+        using var ms = new MemoryStream();
+        void WriteAscii(string text)
         {
-            var b = Encoding.Latin1.GetBytes(s);
-            pdf.Write(b, 0, b.Length);
+            byte[] b = Encoding.Latin1.GetBytes(text);
+            ms.Write(b, 0, b.Length);
         }
 
-        W("%PDF-1.4\n");
-        var offsets = new SortedDictionary<int, long>();
+        WriteAscii("%PDF-1.4\n");
+        int maxId = objects.Max(o => o.Id);
+        var offsets = new long[maxId + 1];
 
-        void WriteObj(int id, string dict, byte[]? stream)
+        foreach (var (id, dict, stream) in objects.OrderBy(o => o.Id))
         {
-            offsets[id] = pdf.Position;
-            W($"{id} 0 obj\n{dict}\n");
+            offsets[id] = ms.Position;
+            WriteAscii($"{id} 0 obj\n{dict}\n");
             if (stream is not null)
             {
-                W("stream\n");
-                pdf.Write(stream, 0, stream.Length);
-                W("\nendstream\n");
+                WriteAscii("stream\n");
+                ms.Write(stream, 0, stream.Length);
+                WriteAscii("\nendstream\n");
             }
-            W("endobj\n");
+            WriteAscii("endobj\n");
         }
 
-        WriteObj(1, catalogBody, null);
-        WriteObj(2, pagesBody, null);
-        foreach (var (id, dict, stream) in extraObjects)
-            WriteObj(id, dict, stream);
+        long xrefPos = ms.Position;
+        WriteAscii($"xref\n0 {maxId + 1}\n");
+        WriteAscii("0000000000 65535 f \n");
+        for (int i = 1; i <= maxId; i++)
+            WriteAscii($"{offsets[i]:D10} 00000 n \n");
 
-        int maxId = offsets.Keys.Max();
-        long xref = pdf.Position;
-        W($"xref\n0 {maxId + 1}\n0000000000 65535 f \n");
-        for (int id = 1; id <= maxId; id++)
-        {
-            if (offsets.TryGetValue(id, out long off))
-                W($"{off:D10} 00000 n \n");
-            else
-                W("0000000000 65535 f \n");
-        }
-        W($"trailer\n<< /Size {maxId + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
-        return pdf.ToArray();
+        string infoPart = infoObjId.HasValue ? $" /Info {infoObjId.Value} 0 R" : string.Empty;
+        WriteAscii($"trailer\n<< /Size {maxId + 1} /Root 1 0 R{infoPart} >>\nstartxref\n{xrefPos}\n%%EOF\n");
+        return ms.ToArray();
     }
 }

@@ -1841,6 +1841,71 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
+    [Fact]
+    public async Task PdfRpcController_NewParityMethods_OutlineOcrEquationCitationAndBatch_RouteCleanly()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_pdf_parity");
+        var wsDir = fixture.SubDir("ws_parity");
+        var fakePort = new FakePdfExtractionPort(wsDir);
+        var (provider, router, _, _) = CreateGuiHost(fixture, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(fakePort));
+        });
+
+        await using (provider)
+        {
+            // Verify all new parity methods are registered in SupportedMethods
+            Assert.Contains("pdf.doc.outline", PdfRpcController.SupportedMethods);
+            Assert.Contains("pdf.figure.ocr", PdfRpcController.SupportedMethods);
+            Assert.Contains("pdf.equation.extract", PdfRpcController.SupportedMethods);
+            Assert.Contains("pdf.workbench.batchApplyToSpec", PdfRpcController.SupportedMethods);
+            Assert.Contains("pdf.workbench.unpackToDraft", PdfRpcController.SupportedMethods);
+            Assert.Contains("pdf.citation.open", PdfRpcController.SupportedMethods);
+
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = false });
+            Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+
+            // 1. pdf.citation.open validates pageNumber and resolves fallback sourcePath cleanly
+            var badCite = await CallRpcAsync(router, "pdf.citation.open", new { pageNumber = 0 });
+            Assert.False(badCite.GetProperty("ok").GetBoolean());
+
+            var citeRes = await CallRpcAsync(router, "pdf.citation.open", new
+            {
+                pageNumber = 7,
+                sourcePath = Path.Combine(wsDir, "cardiology.pdf"),
+                region = new[] { 0.1, 0.2, 0.4, 0.3 }
+            });
+            Assert.True(citeRes.GetProperty("ok").GetBoolean(), citeRes.GetRawText());
+            Assert.Equal(7, citeRes.GetProperty("data").GetProperty("pageNumber").GetInt32());
+            Assert.Equal("cardiology", citeRes.GetProperty("data").GetProperty("sourceTitle").GetString());
+
+            // 2. Missing-param validation on outline, ocr, equation, unpack
+            var missingOutline = await CallRpcAsync(router, "pdf.doc.outline", new { });
+            Assert.False(missingOutline.GetProperty("ok").GetBoolean());
+            var missingOcr = await CallRpcAsync(router, "pdf.figure.ocr", new { });
+            Assert.False(missingOcr.GetProperty("ok").GetBoolean());
+            var missingEq = await CallRpcAsync(router, "pdf.equation.extract", new { });
+            Assert.False(missingEq.GetProperty("ok").GetBoolean());
+            var missingUnpack = await CallRpcAsync(router, "pdf.workbench.unpackToDraft", new { });
+            Assert.False(missingUnpack.GetProperty("ok").GetBoolean());
+
+            // 3. Atomic batch apply queues multiple items into the active draft
+            await TestAssets.WritePngAsync(Path.Combine(wsDir, "assets", "fig_2.1.png"));
+            var batchRes = await CallRpcAsync(router, "pdf.workbench.batchApplyToSpec", new
+            {
+                workspacePath = wsDir,
+                items = new object[]
+                {
+                    new { figureId = "Fig_1", specTopic = "image" },
+                    new { figureId = "Fig_2", specTopic = "equation", equationLatex = "\\frac{a}{b}" }
+                }
+            });
+            Assert.True(batchRes.GetProperty("ok").GetBoolean(), batchRes.GetRawText());
+            Assert.Equal(2, batchRes.GetProperty("data").GetProperty("addedCount").GetInt32());
+            Assert.Equal(2, batchRes.GetProperty("data").GetProperty("applied").GetArrayLength());
+        }
+    }
+
     private sealed class DelegateAssetUrlResolver(Func<string, string?> resolver) : IAssetUrlResolver
     {
         public string? ResolveAssetUrl(string fullFilePath) => resolver(fullFilePath);

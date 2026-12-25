@@ -59,7 +59,7 @@ public sealed class ListFigureMasksHandler(
     }
 }
 
-public sealed record AutoMaskFigureLabelsCommand(string Address, string? MatchPatterns = null, string? Style = null, string? ColorHex = null);
+public sealed record AutoMaskFigureLabelsCommand(string Address, string? MatchPatterns = null, string? Style = null, string? ColorHex = null, bool UseOcrFallback = true);
 
 public sealed record AutoMaskFigureLabelsResponse(string FigureId, int AddedCount, int TotalMasks, IReadOnlyList<FigureMaskDto> AddedMasks);
 
@@ -67,7 +67,9 @@ public sealed class AutoMaskFigureLabelsHandler(
     AddressResolver resolver,
     IDocumentWorkspaceRepository repository,
     IFigureLabelDetector labelDetector,
-    IWorkingDirectoryProvider workingDirectoryProvider)
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IPdfPageRenderer? pageRenderer = null,
+    IPdfOcrEngine? ocrEngine = null)
 {
     public async Task<Result<AutoMaskFigureLabelsResponse>> HandleAsync(AutoMaskFigureLabelsCommand command, CancellationToken cancellationToken = default)
     {
@@ -92,10 +94,47 @@ public sealed class AutoMaskFigureLabelsHandler(
         var labelsRes = await labelDetector.DetectLabelsInRegionAsync(doc.StoredPdfPath, fig.PageNumber, fig.BoundingBox, cancellationToken);
         if (!labelsRes.IsSuccess) return labelsRes.Error!;
 
+        IReadOnlyList<DetectedTextLabel> detectedLabels = labelsRes.Value;
+        if (detectedLabels.Count == 0 && command.UseOcrFallback && pageRenderer is not null && ocrEngine is { IsAvailable: true })
+        {
+            var sessRes = await pageRenderer.OpenSessionAsync(doc.StoredPdfPath, cancellationToken);
+            if (sessRes.IsSuccess)
+            {
+                await using (sessRes.Value)
+                {
+                    var bmpRes = await sessRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi: 200, paddingPx: 4, cancellationToken);
+                    if (bmpRes.IsSuccess)
+                    {
+                        var ocrRes = await ocrEngine.RecognizeBitmapAsync(bmpRes.Value, cancellationToken);
+                        if (ocrRes.IsSuccess && ocrRes.Value.Lines.Count > 0)
+                        {
+                            double sx = fig.BoundingBox.Width / Math.Max(1.0, bmpRes.Value.Width);
+                            double sy = fig.BoundingBox.Height / Math.Max(1.0, bmpRes.Value.Height);
+                            var ocrLabels = new List<DetectedTextLabel>();
+                            foreach (var line in ocrRes.Value.Lines)
+                            {
+                                foreach (var word in line.Words)
+                                {
+                                    if (string.IsNullOrWhiteSpace(word.Text)) continue;
+                                    var box = new BoundingBox(
+                                        fig.BoundingBox.X + word.PixelBounds.X * sx,
+                                        fig.BoundingBox.Y + word.PixelBounds.Y * sy,
+                                        Math.Max(1.0, word.PixelBounds.Width * sx),
+                                        Math.Max(1.0, word.PixelBounds.Height * sy));
+                                    ocrLabels.Add(new DetectedTextLabel(box, word.Text.Trim(), Math.Max(6.0, box.Height * 0.85)));
+                                }
+                            }
+                            detectedLabels = ocrLabels;
+                        }
+                    }
+                }
+            }
+        }
+
         var patterns = ExtractionOptions.ParsePatterns(command.MatchPatterns);
         var addedDtos = new List<FigureMaskDto>();
 
-        foreach (var label in labelsRes.Value)
+        foreach (var label in detectedLabels)
         {
             if (patterns.Count > 0 && !ExtractionOptions.MatchesAnyPattern(label.Text, patterns))
                 continue;

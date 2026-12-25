@@ -1,16 +1,13 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
+using Meloberry.Application.Orchestration;
 using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Application.Pdf.Models;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
-using Meloberry.Domain.Pdf.Extraction;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
@@ -39,8 +36,13 @@ public sealed class PdfRpcController(
     AddFigureMaskHandler addFigureMaskHandler,
     RemoveFigureMaskHandler removeFigureMaskHandler,
     ClearFigureMasksHandler clearFigureMasksHandler,
-    MutateDraftHandler mutateDraftHandler,
-    GetDraftHandler getDraftHandler,
+    GetDocumentOutlineHandler getDocumentOutlineHandler,
+    RunFigureOcrHandler runFigureOcrHandler,
+    ExtractEquationLatexHandler extractEquationLatexHandler,
+    ApplyPdfToSpecHandler applyPdfToSpecHandler,
+    BatchApplyPdfItemsHandler batchApplyPdfItemsHandler,
+    UnpackPdfToDraftHandler unpackPdfToDraftHandler,
+    ResolvePdfCitationTargetHandler resolvePdfCitationTargetHandler,
     IAssetPreviewHost? assetPreviewHost = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
@@ -60,17 +62,23 @@ public sealed class PdfRpcController(
         "pdf.doc.ingest",
         "pdf.doc.get",
         "pdf.doc.check",
+        "pdf.doc.outline",
         "pdf.page.render",
         "pdf.figure.add",
         "pdf.figure.patch",
         "pdf.figure.delete",
         "pdf.figure.extract",
+        "pdf.figure.ocr",
+        "pdf.equation.extract",
         "pdf.mask.list",
         "pdf.mask.auto",
         "pdf.mask.add",
         "pdf.mask.remove",
         "pdf.mask.clear",
-        "pdf.workbench.applyToSpec"
+        "pdf.workbench.applyToSpec",
+        "pdf.workbench.batchApplyToSpec",
+        "pdf.workbench.unpackToDraft",
+        "pdf.citation.open"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -117,8 +125,7 @@ public sealed class PdfRpcController(
                     new SetModelCommand(
                         modelPath,
                         RpcParams.GetNullableDouble(parameters, "confidenceThreshold"),
-                        RpcParams.GetNullableDouble(parameters, "iouThreshold"),
-                        RpcParams.GetString(parameters, "role")),
+                        RpcParams.GetNullableDouble(parameters, "iouThreshold")),
                     cancellationToken);
                 return RpcParams.Box(res);
             }
@@ -130,15 +137,14 @@ public sealed class PdfRpcController(
                 var res = await setModelThresholdHandler.HandleAsync(
                     new SetModelThresholdCommand(
                         conf.Value,
-                        RpcParams.GetNullableDouble(parameters, "iouThreshold"),
-                        RpcParams.GetString(parameters, "role")),
+                        RpcParams.GetNullableDouble(parameters, "iouThreshold")),
                     cancellationToken);
                 return RpcParams.Box(res);
             }
 
             case "pdf.model.reset":
                 return RpcParams.Box(await resetModelHandler.HandleAsync(
-                    new ResetModelCommand(RpcParams.GetString(parameters, "role")),
+                    new ResetModelCommand(),
                     cancellationToken));
 
             case "pdf.config.get":
@@ -196,6 +202,40 @@ public sealed class PdfRpcController(
                 var docId = RpcParams.GetString(parameters, "documentId");
                 if (string.IsNullOrWhiteSpace(docId)) return RpcParams.MissingParam("documentId");
                 return RpcParams.Box(await lintDocumentHandler.HandleAsync(new LintDocumentQuery(docId.Trim()), cancellationToken));
+            }
+
+            case "pdf.doc.outline":
+            {
+                var docId = RpcParams.GetString(parameters, "documentId") ?? RpcParams.GetString(parameters, "target");
+                if (string.IsNullOrWhiteSpace(docId)) return RpcParams.MissingParam("documentId");
+                return RpcParams.Box(await getDocumentOutlineHandler.HandleAsync(new GetDocumentOutlineQuery(docId.Trim()), cancellationToken));
+            }
+
+            case "pdf.figure.ocr":
+            {
+                var figureId = RpcParams.GetString(parameters, "figureId") ?? RpcParams.GetString(parameters, "target");
+                if (string.IsNullOrWhiteSpace(figureId)) return RpcParams.MissingParam("figureId");
+                bool saveAsMasks = RpcParams.GetBool(parameters, "saveAsMasks", defaultValue: false);
+                int dpi = Math.Clamp(RpcParams.GetNullableInt(parameters, "dpi") ?? 240, 120, 400);
+                return RpcParams.Box(await runFigureOcrHandler.HandleAsync(
+                    new RunFigureOcrCommand(
+                        figureId.Trim(),
+                        SaveAsMasks: saveAsMasks,
+                        Dpi: dpi,
+                        Style: RpcParams.GetString(parameters, "style"),
+                        ColorHex: RpcParams.GetString(parameters, "colorHex")),
+                    cancellationToken));
+            }
+
+            case "pdf.equation.extract":
+            {
+                var figureId = RpcParams.GetString(parameters, "figureId") ?? RpcParams.GetString(parameters, "target");
+                if (string.IsNullOrWhiteSpace(figureId)) return RpcParams.MissingParam("figureId");
+                return RpcParams.Box(await extractEquationLatexHandler.HandleAsync(
+                    new ExtractEquationLatexCommand(
+                        figureId.Trim(),
+                        PageNumber: RpcParams.GetNullableInt(parameters, "pageNumber")),
+                    cancellationToken));
             }
 
             case "pdf.page.render":
@@ -272,6 +312,15 @@ public sealed class PdfRpcController(
             case "pdf.workbench.applytospec":
                 return await HandleApplyToSpecAsync(parameters, cancellationToken);
 
+            case "pdf.workbench.batchapplytospec":
+                return await HandleBatchApplyToSpecAsync(parameters, cancellationToken);
+
+            case "pdf.workbench.unpacktodraft":
+                return await HandleUnpackToDraftAsync(parameters, cancellationToken);
+
+            case "pdf.citation.open":
+                return await HandleCitationOpenAsync(parameters, cancellationToken);
+
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported PDF method '{method}'.", ErrorType.NotFound);
         }
@@ -286,6 +335,7 @@ public sealed class PdfRpcController(
             ?? workingDirectoryProvider.GetCurrentDirectory();
         var confidenceOverride = RpcParams.GetNullableDouble(parameters, "confidenceOverride");
         var refresh = RpcParams.GetBool(parameters, "refresh");
+        var password = RpcParams.GetString(parameters, "password");
 
         transport.PostEvent("pdf.progress", new { stage = "pdf.ingest", message = $"Analyzing '{Path.GetFileName(pdfPath)}'..." });
         var res = await ingestPdfHandler.HandleAsync(
@@ -294,7 +344,8 @@ public sealed class PdfRpcController(
                 WorkspaceDirectory: workspaceDir,
                 ConfidenceOverride: confidenceOverride,
                 Refresh: refresh,
-                OnProgress: p => transport.PostEvent("pdf.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent })),
+                OnProgress: p => transport.PostEvent("pdf.progress", new { stage = p.Stage, message = p.Message, current = p.Current, total = p.Total, percent = p.Percent }),
+                Password: password),
             ct);
 
         if (!res.IsSuccess) return res.Error!;
@@ -567,7 +618,6 @@ public sealed class PdfRpcController(
             previews = mapped
         });
     }
-
     private async Task<Result<object?>> HandleApplyToSpecAsync(JsonElement? parameters, CancellationToken ct)
     {
         var target = RpcParams.GetString(parameters, "figureId")
@@ -576,70 +626,11 @@ public sealed class PdfRpcController(
         if (string.IsNullOrWhiteSpace(target)) return RpcParams.MissingParam("figureId");
 
         var workspaceDir = RpcParams.GetString(parameters, "workspacePath") ?? workingDirectoryProvider.GetCurrentDirectory();
-        var specTopic = (RpcParams.GetString(parameters, "specTopic") ?? "image").Trim().ToLowerInvariant();
-        var componentId = RpcParams.GetString(parameters, "componentId");
-        var specId = RpcParams.GetString(parameters, "specId");
-        var preset = SpecExtractionPreset.ForSpecTopic(specTopic);
 
-        bool obfuscateLabels = RpcParams.GetNullableBool(parameters, "obfuscateLabels") ?? preset.ObfuscateLabels;
-        bool emitCoords = RpcParams.GetNullableBool(parameters, "emitCoords") ?? preset.EmitCoords;
-        bool includeCaption = RpcParams.GetNullableBool(parameters, "includeCaption") ?? preset.IncludeCaptionInBitmap;
-        bool detectLabelsOnly = !obfuscateLabels && (emitCoords || preset.DetectLabelsMetadataOnly);
-        string tableFormat = RpcParams.GetString(parameters, "tableFormat")
-            ?? ExtractionOptions.FormatTableFormat(preset.TableFormat);
-
-        bool? explicitSavedMasksOnly = RpcParams.GetNullableBool(parameters, "useSavedMasksOnly");
-        bool useSavedMasksOnly = explicitSavedMasksOnly ?? false;
-        if (!explicitSavedMasksOnly.HasValue)
-        {
-            var detailRes = await getTargetHandler.HandleAsync(new GetTargetQuery(target.Trim(), ViewMode.Full), ct);
-            if (detailRes.IsSuccess && detailRes.Value.Figure?.LabelMasks is { Count: > 0 })
-                useSavedMasksOnly = true;
-        }
-
-        string? explicitOutDir = RpcParams.GetString(parameters, "outputDirectory");
-        string? outputSubdir = string.IsNullOrWhiteSpace(explicitOutDir) ? (RpcParams.GetString(parameters, "outputSubdirectory") ?? "assets") : null;
-
-        var extractRes = await extractFiguresHandler.HandleAsync(
-            new ExtractPdfFiguresCommand(
-                WorkspaceDirectory: workspaceDir,
-                PdfPath: target.Trim(),
-                Selectors: RpcParams.GetStringList(parameters, "selectors"),
-                OutputSubdirectory: outputSubdir,
-                Format: RpcParams.GetString(parameters, "format") ?? "png",
-                IncludeCaption: includeCaption,
-                ObfuscateAllLabels: obfuscateLabels,
-                Source: "gui",
-                EmitSignal: true,
-                SuppressSignal: false,
-                SignalDirectory: workspaceDir,
-                ExplicitOutputDirectory: explicitOutDir,
-                Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
-                PaddingPx: RpcParams.GetNullableInt(parameters, "paddingPx"),
-                ObfuscateStyle: RpcParams.GetString(parameters, "maskStyle"),
-                ObfuscateColorHex: RpcParams.GetString(parameters, "maskColorHex"),
-                IncludeMetadata: emitCoords || obfuscateLabels || detectLabelsOnly,
-                RetainDatabase: true,
-                DetectLabelsMetadataOnly: detectLabelsOnly,
-                TableFormat: tableFormat,
-                EmitCoords: emitCoords,
-                TightLabelMasks: RpcParams.GetBool(parameters, "tightLabelMasks"),
-                MaskPaddingPx: RpcParams.GetNullableInt(parameters, "maskPaddingPx"),
-                SplitPanels: RpcParams.GetBool(parameters, "splitPanels"),
-                PreserveVectors: RpcParams.GetBool(parameters, "preserveVectors"),
-                UseSavedMasksOnly: useSavedMasksOnly),
-            ct);
-        if (!extractRes.IsSuccess) return extractRes.Error!;
-
-        var artifact = extractRes.Value.Figures.FirstOrDefault();
-        var rawArtifact = extractRes.Value.RawFigures?.FirstOrDefault();
-        if (artifact is null || rawArtifact is null)
-            return new Error("Pdf.ExtractEmpty", "No figure was extracted from the PDF.", ErrorType.Failure);
-
-        // Optional proofread label overrides from workbench inline editor
-        var customLabels = new Dictionary<int, string>();
+        Dictionary<int, string>? customLabels = null;
         if (RpcParams.TryGetProperty(parameters, "labelOverrides", out var ovEl) && ovEl.ValueKind == JsonValueKind.Object)
         {
+            customLabels = new Dictionary<int, string>();
             foreach (var prop in ovEl.EnumerateObject())
             {
                 if (int.TryParse(prop.Name, out int idx) && prop.Value.ValueKind == JsonValueKind.String)
@@ -647,242 +638,167 @@ public sealed class PdfRpcController(
             }
         }
 
-        // Start from existing spec data (if provided, or loaded from draft) so existing prompt/options are preserved
-        JsonObject dataObj = new();
+        JsonElement? existingData = null;
         if (RpcParams.TryGetProperty(parameters, "existingData", out var existingEl) && existingEl.ValueKind == JsonValueKind.Object)
-        {
-            dataObj = JsonNode.Parse(existingEl.GetRawText()) as JsonObject ?? new JsonObject();
-        }
-        else if (!string.IsNullOrWhiteSpace(componentId) && !string.IsNullOrWhiteSpace(specId))
-        {
-            var curDraftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspaceDir), ct);
-            var existingSpec = curDraftRes.IsSuccess
-                ? (curDraftRes.Value.Draft.Components ?? [])
-                    .FirstOrDefault(c => string.Equals(c.Id, componentId, StringComparison.Ordinal))
-                    ?.OrderedItems?.FirstOrDefault(s => string.Equals(s.Id, specId, StringComparison.Ordinal))
-                : null;
-            if (existingSpec?.Content?.Data is { ValueKind: JsonValueKind.Object } savedData)
-                dataObj = JsonNode.Parse(savedData.GetRawText()) as JsonObject ?? new JsonObject();
-        }
+            existingData = existingEl.Clone();
 
-        string relImagePath = artifact.ImagePath ?? string.Empty;
-        var (cleanCaption, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(artifact.Caption);
-        var (cleanLabel, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(artifact.Label);
+        var res = await applyPdfToSpecHandler.HandleAsync(
+            new ApplyPdfToSpecCommand(
+                Target: target.Trim(),
+                WorkspaceDirectory: workspaceDir,
+                SpecTopic: RpcParams.GetString(parameters, "specTopic") ?? "image",
+                ComponentId: RpcParams.GetString(parameters, "componentId"),
+                SpecId: RpcParams.GetString(parameters, "specId"),
+                Selectors: RpcParams.GetStringList(parameters, "selectors"),
+                OutputDirectory: RpcParams.GetString(parameters, "outputDirectory"),
+                OutputSubdirectory: RpcParams.GetString(parameters, "outputSubdirectory") ?? "assets",
+                Format: RpcParams.GetString(parameters, "format") ?? "png",
+                Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
+                PaddingPx: RpcParams.GetNullableInt(parameters, "paddingPx"),
+                IncludeCaption: RpcParams.GetNullableBool(parameters, "includeCaption"),
+                ObfuscateLabels: RpcParams.GetNullableBool(parameters, "obfuscateLabels"),
+                EmitCoords: RpcParams.GetNullableBool(parameters, "emitCoords"),
+                TableFormat: RpcParams.GetString(parameters, "tableFormat"),
+                MaskStyle: RpcParams.GetString(parameters, "maskStyle"),
+                MaskColorHex: RpcParams.GetString(parameters, "maskColorHex"),
+                TightLabelMasks: RpcParams.GetBool(parameters, "tightLabelMasks"),
+                MaskPaddingPx: RpcParams.GetNullableInt(parameters, "maskPaddingPx"),
+                SplitPanels: RpcParams.GetBool(parameters, "splitPanels"),
+                PreserveVectors: RpcParams.GetBool(parameters, "preserveVectors"),
+                UseSavedMasksOnly: RpcParams.GetNullableBool(parameters, "useSavedMasksOnly"),
+                LabelOverrides: customLabels,
+                ExistingData: existingData,
+                EquationLatex: RpcParams.GetString(parameters, "equationLatex"),
+                PreferEquationImage: RpcParams.GetBool(parameters, "preferEquationImage"),
+                Source: "gui"),
+            ct);
 
-        var mappingRes = ApplyPresetDataMapping(specTopic, dataObj, relImagePath, cleanCaption, cleanLabel, artifact.Masks, rawArtifact.OutputMarkdownPath, customLabels);
-        if (!mappingRes.IsSuccess) return mappingRes.Error!;
+        if (!res.IsSuccess) return res.Error!;
 
-        using var docJson = JsonDocument.Parse(dataObj.ToJsonString());
-        JsonElement shapedData = docJson.RootElement.Clone();
-
-        object? mutatedDraft = null;
-        if (!string.IsNullOrWhiteSpace(componentId) && !string.IsNullOrWhiteSpace(specId))
-        {
-            var mutRes = await mutateDraftHandler.HandleAsync(
-                new MutateDraftCommand(
-                    Mutation: new DraftMutation.SetSpecContent(
-                        ComponentId: componentId.Trim(),
-                        SpecId: specId.Trim(),
-                        ContentMode: BlueprintContentMode.Data,
-                        Data: shapedData,
-                        BodyFile: null),
-                    WorkspacePath: workspaceDir,
-                    EmitSignal: true,
-                    Source: "gui"),
-                ct);
-            if (!mutRes.IsSuccess) return mutRes.Error!;
-            mutatedDraft = mutRes.Value.Draft;
-        }
-
-        var previewUrl = !string.IsNullOrWhiteSpace(rawArtifact.ImagePath)
-            ? assetPreviewHost?.BuildAssetUrl(rawArtifact.ImagePath)
+        var val = res.Value;
+        var previewUrl = !string.IsNullOrWhiteSpace(val.RawImagePath)
+            ? assetPreviewHost?.BuildAssetUrl(val.RawImagePath)
             : null;
 
         return Result<object?>.Success(new
         {
-            preset,
-            specTopic,
-            componentId,
-            specId,
-            imagePath = relImagePath,
+            preset = val.Preset,
+            specTopic = val.SpecTopic,
+            componentId = val.ComponentId,
+            specId = val.SpecId,
+            imagePath = val.ImagePath,
             previewUrl,
-            specData = shapedData,
-            draft = mutatedDraft,
-            artifact
+            specData = val.SpecData,
+            draft = val.Draft,
+            artifact = val.Artifact
         });
     }
 
-    internal static Result ApplyPresetDataMapping(
-        string specTopic,
-        JsonObject dataObj,
-        string relImagePath,
-        string? cleanCaption,
-        string? cleanLabel,
-        IReadOnlyList<NormalizedMaskBoxDto>? masks,
-        string? outputMarkdownPath,
-        IReadOnlyDictionary<int, string>? customLabels = null)
+    private async Task<Result<object?>> HandleBatchApplyToSpecAsync(JsonElement? parameters, CancellationToken ct)
     {
-        var normalizedTopic = (specTopic ?? string.Empty).Trim().ToLowerInvariant();
-        if (normalizedTopic == "table")
+        var workspaceDir = RpcParams.GetString(parameters, "workspacePath") ?? workingDirectoryProvider.GetCurrentDirectory();
+        if (!RpcParams.TryGetProperty(parameters, "items", out var itemsEl) || itemsEl.ValueKind != JsonValueKind.Array)
+            return RpcParams.MissingParam("items");
+
+        var items = new List<BatchPdfQueueItem>();
+        foreach (var itemEl in itemsEl.EnumerateArray())
         {
-            if (!string.IsNullOrWhiteSpace(outputMarkdownPath) && File.Exists(outputMarkdownPath))
-            {
-                var md = File.ReadAllText(outputMarkdownPath);
-                if (TryParseGfmTable(md, out var headers, out var rows))
-                {
-                    if (!string.IsNullOrWhiteSpace(cleanCaption) || !string.IsNullOrWhiteSpace(cleanLabel))
-                        dataObj["title"] = cleanCaption ?? cleanLabel;
-
-                    var hdrArr = new JsonArray();
-                    foreach (var h in headers) hdrArr.Add(h);
-                    dataObj["headers"] = hdrArr;
-
-                    var rowArr = new JsonArray();
-                    foreach (var r in rows)
-                    {
-                        var cells = new JsonArray();
-                        foreach (var c in r) cells.Add(c);
-                        rowArr.Add(cells);
-                    }
-                    dataObj["rows"] = rowArr;
-                    return Result.Success();
-                }
-            }
-
-            return new Error(
-                "Pdf.TableParseFailed",
-                "No structured GFM Markdown table could be parsed from the selected PDF region.",
-                ErrorType.Validation,
-                Hint: "Select a figure with category 'table' containing selectable PDF text, or attach this crop as an 'image' spec instead.");
+            if (itemEl.ValueKind != JsonValueKind.Object) continue;
+            var figId = RpcParams.GetString(itemEl, "figureId") ?? RpcParams.GetString(itemEl, "target");
+            if (string.IsNullOrWhiteSpace(figId)) continue;
+            items.Add(new BatchPdfQueueItem(
+                FigureId: figId.Trim(),
+                SpecTopic: RpcParams.GetString(itemEl, "specTopic") ?? "image",
+                TargetComponentId: RpcParams.GetString(itemEl, "componentId"),
+                EquationLatex: RpcParams.GetString(itemEl, "equationLatex"),
+                PreferEquationImage: RpcParams.GetBool(itemEl, "preferEquationImage")));
         }
 
-        if (!string.IsNullOrWhiteSpace(relImagePath))
-            dataObj["imagePath"] = relImagePath;
+        var res = await batchApplyPdfItemsHandler.HandleAsync(
+            new BatchApplyPdfItemsCommand(
+                WorkspaceDirectory: workspaceDir,
+                Items: items,
+                DefaultArticleComponentId: RpcParams.GetString(parameters, "defaultArticleComponentId"),
+                DefaultQuizComponentId: RpcParams.GetString(parameters, "defaultQuizComponentId"),
+                Format: RpcParams.GetString(parameters, "format") ?? "png",
+                Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
+                Source: "gui"),
+            ct);
 
-        if (normalizedTopic == "image")
-        {
-            if (!string.IsNullOrWhiteSpace(cleanCaption))
-                dataObj["caption"] = cleanCaption;
-            if (string.IsNullOrWhiteSpace(dataObj["alt"]?.GetValue<string>()) &&
-                (!string.IsNullOrWhiteSpace(cleanCaption) || !string.IsNullOrWhiteSpace(cleanLabel)))
-            {
-                dataObj["alt"] = cleanCaption ?? cleanLabel;
-            }
-            return Result.Success();
-        }
-
-        if (normalizedTopic is "relabel" or "question-relabel")
-        {
-            if (masks is { Count: > 0 })
-            {
-                var boxesArr = new JsonArray();
-                for (int i = 0; i < masks.Count; i++)
-                {
-                    var m = masks[i];
-                    var rawLbl = customLabels is not null && customLabels.TryGetValue(m.Index, out var ov) && !string.IsNullOrWhiteSpace(ov)
-                        ? ov.Trim()
-                        : (PdfTextNormalizer.NormalizeLigaturesAndCheckReview(m.LabelText).Text ?? $"Label {i + 1}");
-
-                    boxesArr.Add(new JsonObject
-                    {
-                        ["label"] = rawLbl,
-                        ["rect"] = new JsonArray(Math.Round(m.X, 4), Math.Round(m.Y, 4), Math.Round(m.Width, 4), Math.Round(m.Height, 4))
-                    });
-                }
-                dataObj["boxes"] = boxesArr;
-            }
-            if (string.IsNullOrWhiteSpace(dataObj["prompt"]?.GetValue<string>()))
-                dataObj["prompt"] = !string.IsNullOrWhiteSpace(cleanCaption)
-                    ? $"Label the structures shown in {cleanCaption}."
-                    : "Label the highlighted structures in the diagram.";
-            return Result.Success();
-        }
-
-        if (normalizedTopic is "diagram-explore" or "diagram_explore")
-        {
-            if (masks is { Count: > 0 })
-            {
-                var hsArr = new JsonArray();
-                for (int i = 0; i < masks.Count; i++)
-                {
-                    var m = masks[i];
-                    var rawLbl = customLabels is not null && customLabels.TryGetValue(m.Index, out var ov) && !string.IsNullOrWhiteSpace(ov)
-                        ? ov.Trim()
-                        : (PdfTextNormalizer.NormalizeLigaturesAndCheckReview(m.LabelText).Text ?? $"Region {i + 1}");
-
-                    hsArr.Add(new JsonObject
-                    {
-                        ["label"] = rawLbl,
-                        ["rect"] = new JsonArray(Math.Round(m.X, 4), Math.Round(m.Y, 4), Math.Round(m.Width, 4), Math.Round(m.Height, 4)),
-                        ["note"] = $"Explain the role of {rawLbl}."
-                    });
-                }
-                dataObj["hotspots"] = hsArr;
-            }
-            if (string.IsNullOrWhiteSpace(dataObj["title"]?.GetValue<string>()) &&
-                (!string.IsNullOrWhiteSpace(cleanCaption) || !string.IsNullOrWhiteSpace(cleanLabel)))
-            {
-                dataObj["title"] = cleanCaption ?? cleanLabel;
-            }
-        }
-
-        return Result.Success();
+        return RpcParams.Box(res);
     }
 
-    internal static bool TryParseGfmTable(string markdown, out List<string> headers, out List<List<string>> rows)
+    private async Task<Result<object?>> HandleUnpackToDraftAsync(JsonElement? parameters, CancellationToken ct)
     {
-        headers = [];
-        rows = [];
-        if (string.IsNullOrWhiteSpace(markdown))
-            return false;
+        var target = RpcParams.GetString(parameters, "documentId") ?? RpcParams.GetString(parameters, "target");
+        if (string.IsNullOrWhiteSpace(target)) return RpcParams.MissingParam("documentId");
 
-        var lines = markdown
-            .Split('\n')
-            .Select(l => l.Trim())
-            .Where(l => l.Contains('|'))
-            .ToList();
-        if (lines.Count < 2)
-            return false;
+        var workspaceDir = RpcParams.GetString(parameters, "workspacePath") ?? workingDirectoryProvider.GetCurrentDirectory();
 
-        static List<string> SplitCells(string line)
+        List<UnpackSectionSelection>? sections = null;
+        if (RpcParams.TryGetProperty(parameters, "sections", out var secEl) && secEl.ValueKind == JsonValueKind.Array)
         {
-            var trimmed = line.Trim();
-            if (trimmed.StartsWith('|')) trimmed = trimmed[1..];
-            if (trimmed.EndsWith('|')) trimmed = trimmed[..^1];
-            return trimmed.Split('|').Select(c => c.Trim()).ToList();
-        }
-
-        static bool IsSeparatorLine(string line)
-        {
-            var cells = SplitCells(line);
-            return cells.Count > 0 && cells.All(c => c.Length > 0 && c.All(ch => ch is '-' or ':' or ' '));
-        }
-
-        int sepIdx = -1;
-        for (int i = 1; i < lines.Count; i++)
-        {
-            if (IsSeparatorLine(lines[i]))
+            sections = [];
+            foreach (var item in secEl.EnumerateArray())
             {
-                sepIdx = i;
-                break;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                int startPage = RpcParams.GetNullableInt(item, "startPage") ?? 1;
+                int endPage = RpcParams.GetNullableInt(item, "endPage") ?? startPage;
+                string title = RpcParams.GetString(item, "title") ?? $"Pages {startPage}-{endPage}";
+                sections.Add(new UnpackSectionSelection(title, startPage, endPage));
             }
         }
-        if (sepIdx < 1)
-            return false;
 
-        headers = SplitCells(lines[sepIdx - 1]);
-        if (headers.Count == 0)
-            return false;
+        var res = await unpackPdfToDraftHandler.HandleAsync(
+            new UnpackPdfToDraftCommand(
+                Target: target.Trim(),
+                WorkspaceDirectory: workspaceDir,
+                Sections: sections,
+                IncludeText: RpcParams.GetBool(parameters, "includeText", defaultValue: true),
+                IncludeFigures: RpcParams.GetBool(parameters, "includeFigures", defaultValue: true),
+                IncludeTables: RpcParams.GetBool(parameters, "includeTables", defaultValue: true),
+                IncludeEquations: RpcParams.GetBool(parameters, "includeEquations", defaultValue: true),
+                Format: RpcParams.GetString(parameters, "format") ?? "png",
+                Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
+                Source: "gui"),
+            ct);
 
-        for (int i = sepIdx + 1; i < lines.Count; i++)
+        return RpcParams.Box(res);
+    }
+
+    private async Task<Result<object?>> HandleCitationOpenAsync(JsonElement? parameters, CancellationToken ct)
+    {
+        var pageNumber = RpcParams.GetNullableInt(parameters, "pageNumber") ?? 0;
+        if (pageNumber < 1) return RpcParams.MissingParam("pageNumber");
+
+        double[]? region = null;
+        if (RpcParams.TryGetProperty(parameters, "region", out var regEl) &&
+            regEl.ValueKind == JsonValueKind.Array &&
+            regEl.GetArrayLength() == 4)
         {
-            if (IsSeparatorLine(lines[i])) continue;
-            var cells = SplitCells(lines[i]);
-            while (cells.Count < headers.Count) cells.Add(string.Empty);
-            if (cells.Count > headers.Count) cells = cells.Take(headers.Count).ToList();
-            rows.Add(cells);
+            var arr = new double[4];
+            int idx = 0;
+            bool ok = true;
+            foreach (var el in regEl.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Number || !el.TryGetDouble(out arr[idx++]))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) region = arr;
         }
 
-        return headers.Count > 0;
+        var res = await resolvePdfCitationTargetHandler.HandleAsync(
+            new ResolvePdfCitationQuery(
+                PageNumber: pageNumber,
+                DocumentId: RpcParams.GetString(parameters, "documentId"),
+                SourcePath: RpcParams.GetString(parameters, "sourcePath"),
+                FigureId: RpcParams.GetString(parameters, "figureId"),
+                Region: region),
+            ct);
+
+        return RpcParams.Box(res);
     }
 }

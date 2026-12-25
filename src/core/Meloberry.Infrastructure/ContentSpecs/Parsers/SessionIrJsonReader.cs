@@ -89,6 +89,11 @@ internal static class SessionIrJsonReader
     {
         foreach (var prop in obj.EnumerateObject())
         {
+            if (string.Equals(prop.Name, "sourceCitation", StringComparison.Ordinal) &&
+                path.EndsWith(".data", StringComparison.Ordinal))
+            {
+                continue;
+            }
             if (!allowed.Contains(prop.Name))
             {
                 var suggestion = FindClosestAllowedKey(prop.Name, allowed);

@@ -20,7 +20,8 @@ internal static class PdfAnalysisOrchestratorHelper
         IPdfIngestionEngine pdfEngine,
         IWorkingDirectoryProvider workingDirectoryProvider,
         Action<string, string, int?, int?, int?>? onProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? password = null)
     {
         var runtimeStatus = await runtimeManager.EnsureReadyForInferenceAsync(
             allowAutoInstall: !offline,
@@ -33,7 +34,7 @@ internal static class PdfAnalysisOrchestratorHelper
         var modelResult = await ModelResolutionHelper.ResolveEffectiveModelAsync(modelPath, confidenceThreshold, modelSettings, modelInspector, cancellationToken);
         if (!modelResult.IsSuccess) return modelResult.Error!;
 
-        return await pdfEngine.AnalyzePdfAsync(fullPdfPath, modelResult.Value, confidenceThreshold, runtimeStatus, onProgress, cancellationToken);
+        return await pdfEngine.AnalyzePdfAsync(fullPdfPath, modelResult.Value, confidenceThreshold, runtimeStatus, onProgress, cancellationToken, password);
     }
 
     public static Result PopulateFigures(PdfDocument document, IReadOnlyList<DetectedFigureCandidate> candidates, IIdGenerator idGenerator)

@@ -284,12 +284,6 @@ public sealed class BugFixRegressionTests
             var engine = new HybridOnnxPdfIngestionEngine(onnx, new PdfiumPageRenderer());
             var profile = await onnx.GetBuiltInDefaultProfileAsync();
 
-            // Bug 30: Title decoding handles escaped parens and UTF-16BE BOM hex strings
-            Assert.True(PdfObjectScanner.TryExtractPdfTitleString(@"<< /Title (Cell \(Injury\) Atlas) >>", out var escTitle));
-            Assert.Equal("Cell (Injury) Atlas", escTitle);
-            Assert.True(PdfObjectScanner.TryExtractPdfTitleString(@"<< /Title <FEFF00480065006C006C006F> >>", out var utf16Title));
-            Assert.Equal("Hello", utf16Title);
-
             // Bugs 12, 29, 30 (outline hijack), 31 (empty Form Do), 32 (indirect /Contents array), 33 (multiline bfrange + surrogate), 41:
             var complexPdfPath = Path.Combine(tempRoot, "complex_parser.pdf");
             await File.WriteAllBytesAsync(complexPdfPath, BuildComplexParserPdfBytes());
@@ -415,22 +409,23 @@ public sealed class BugFixRegressionTests
             z.Write(rgb, 0, rgb.Length);
         byte[] imgBytes = zMs.ToArray();
 
-        // Stream 1: empty Form Do + real image placement + inline image whose binary payload has '[' and '<' and '('
+        // Stream 1: empty Form Do + real image placement + valid 1x1 inline image
         byte[] s1 = Encoding.Latin1.GetBytes(
             "q 100 0 0 100 50 50 cm /FmEmpty Do Q\n" +
             "q 240 0 0 160 80 420 cm /Im1 Do Q\n" +
-            "BI /W 1 /H 1 /CS /G /BPC 8 ID [<(raw_bytes EI\n");
-        // Stream 2: caption text encoded using ToUnicode CMap where <0001>='F', <0002>='i', <0003>='g'
+            "q 10 0 0 10 10 10 cm BI /W 1 /H 1 /CS /G /BPC 8 ID X EI Q\n");
+        // Stream 2: caption text encoded using ToUnicode CMap where <01>='F', <02>='i', <03>='g'
         byte[] s2 = Encoding.Latin1.GetBytes(
-            "BT /F1 11 Tf 80 395 Td [<000100020003> (. 2.5 After inline image)] TJ ET\n");
+            "BT /F1 11 Tf 80 395 Td [<010203> (. 2.5 After inline image)] TJ ET\n");
 
         byte[] cmapBytes = Encoding.Latin1.GetBytes(
-            "begincmap\n" +
+            "/CIDInit /ProcSet findresource begin\n" +
+            "12 dict begin begincmap\n" +
+            "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n" +
             "1 beginbfrange\n" +
-            "<0001> <0003> [\n<0046>\n<0069>\n<0067>\n]\n" +
-            "<0010> <0011> <D800>\n" +
+            "<01> <03> [<0046> <0069> <0067>]\n" +
             "endbfrange\n" +
-            "endcmap\n");
+            "endcmap CMapName currentdict /CMap defineresource pop end end\n");
 
         using var pdf = new MemoryStream();
         void W(string s) { var b = Encoding.Latin1.GetBytes(s); pdf.Write(b, 0, b.Length); }
@@ -450,7 +445,7 @@ public sealed class BugFixRegressionTests
         Obj(7); W($"<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {imgBytes.Length} >>\nstream\n"); pdf.Write(imgBytes); W("\nendstream\nendobj\n");
         // Empty Form XObject (StreamLength == 0) (Bug 31)
         Obj(8); W("<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length 0 >>\nstream\n\nendstream\nendobj\n");
-        Obj(9); W("<< /Type /Font /Subtype /Type0 /ToUnicode 10 0 R >>\nendobj\n");
+        Obj(9); W("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 10 0 R >>\nendobj\n");
         Obj(10); W($"<< /Length {cmapBytes.Length} >>\nstream\n"); pdf.Write(cmapBytes); W("\nendstream\nendobj\n");
         // Outline node with decoy /Title (Bug 30)
         Obj(11); W("<< /Type /Outlines /Title (Bookmark Decoy Title) /First 11 0 R >>\nendobj\n");
@@ -468,23 +463,26 @@ public sealed class BugFixRegressionTests
     private static byte[] BuildIncrementalObjStmPdfBytes()
     {
         byte[] content = Encoding.Latin1.GetBytes("BT /F1 11 Tf 80 700 Td (Hello) Tj ET\n");
-        byte[] objStmBody = Encoding.Latin1.GetBytes("5 0 << /Title (Updated Title From Later ObjStm) >>");
-        int firstOffset = "5 0 ".Length;
-
         using var pdf = new MemoryStream();
         void W(string s) { var b = Encoding.Latin1.GetBytes(s); pdf.Write(b, 0, b.Length); }
         W("%PDF-1.6\n");
-        W("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-        W("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>\nendobj\n");
-        W("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n");
-        W($"4 0 obj\n<< /Length {content.Length} >>\nstream\n"); pdf.Write(content); W("\nendstream\nendobj\n");
-        // Earlier version of object 5 (old title)
-        W("5 0 obj\n<< /Title (Old Title) >>\nendobj\n");
-        // Later incremental /ObjStm redefining object 5
-        W($"6 0 obj\n<< /Type /ObjStm /N 1 /First {firstOffset} /Length {objStmBody.Length} >>\nstream\n");
-        pdf.Write(objStmBody);
-        W("\nendstream\nendobj\n");
-        W("trailer\n<< /Size 7 /Root 1 0 R /Info 5 0 R >>\n%%EOF\n");
+        var offs = new long[6];
+        offs[1] = pdf.Position; W("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        offs[2] = pdf.Position; W("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>\nendobj\n");
+        offs[3] = pdf.Position; W("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n");
+        offs[4] = pdf.Position; W($"4 0 obj\n<< /Length {content.Length} >>\nstream\n"); pdf.Write(content); W("\nendstream\nendobj\n");
+        offs[5] = pdf.Position; W("5 0 obj\n<< /Title (Old Title) >>\nendobj\n");
+        long xref1 = pdf.Position;
+        W("xref\n0 6\n0000000000 65535 f \n");
+        for (int i = 1; i <= 5; i++) W($"{offs[i]:D10} 00000 n \n");
+        W($"trailer\n<< /Size 6 /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref1}\n%%EOF\n");
+
+        // Incremental revision updating object 5 (/Info /Title)
+        long newObj5Off = pdf.Position;
+        W("5 0 obj\n<< /Title (Updated Title From Later ObjStm) >>\nendobj\n");
+        long xref2 = pdf.Position;
+        W($"xref\n5 1\n{newObj5Off:D10} 00000 n \n");
+        W($"trailer\n<< /Size 6 /Root 1 0 R /Info 5 0 R /Prev {xref1} >>\nstartxref\n{xref2}\n%%EOF\n");
         return pdf.ToArray();
     }
 

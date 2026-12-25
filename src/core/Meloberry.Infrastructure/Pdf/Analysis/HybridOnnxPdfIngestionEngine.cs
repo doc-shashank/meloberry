@@ -17,7 +17,8 @@ public sealed class HybridOnnxPdfIngestionEngine(
     OnnxProtobufEngine onnxEngine,
     IPdfPageRenderer pageRenderer,
     NativeOnnxRuntimeSessionHost? sessionHost = null,
-    IOnnxRuntimeManager? runtimeManager = null) : IPdfIngestionEngine, IFigureLabelDetector
+    IOnnxRuntimeManager? runtimeManager = null,
+    IPdfPasswordVault? passwordVault = null) : IPdfIngestionEngine, IFigureLabelDetector
 {
     private sealed record CachedPdfDocument(
         string FullPath,
@@ -25,7 +26,8 @@ public sealed class HybridOnnxPdfIngestionEngine(
         long LastWriteTimeUtcTicks,
         string Sha256,
         byte[] PdfBytes,
-        PdfDocumentIndex Index,
+        PdfiumDocumentMetadata Metadata,
+        string? Password,
         ConcurrentDictionary<int, ParsedPageScene> Scenes);
 
     private readonly Lock _sceneCacheLock = new();
@@ -34,7 +36,8 @@ public sealed class HybridOnnxPdfIngestionEngine(
     private async Task<Result<CachedPdfDocument>> GetOrBuildCachedDocumentAsync(
         string fullPath,
         byte[]? preloadedBytes = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? explicitPassword = null)
     {
         var fi = new FileInfo(fullPath);
         if (!fi.Exists)
@@ -82,9 +85,20 @@ public sealed class HybridOnnxPdfIngestionEngine(
             }
         }
 
-        var indexResult = PdfObjectScanner.BuildPdfDocumentIndex(pdfBytes, fullPath);
-        if (!indexResult.IsSuccess)
-            return indexResult.Error!;
+        string? effectivePassword = !string.IsNullOrEmpty(explicitPassword)
+            ? explicitPassword
+            : passwordVault?.GetPassword(fullPath);
+
+        var metaResult = PdfiumDocumentReader.ReadDocumentMetadata(pdfBytes, fullPath, effectivePassword);
+        if (!metaResult.IsSuccess)
+        {
+            if (!string.IsNullOrEmpty(explicitPassword) && metaResult.Error?.Code == "Document.InvalidPassword")
+                passwordVault?.ClearPassword(fullPath);
+            return metaResult.Error!;
+        }
+
+        if (!string.IsNullOrEmpty(effectivePassword))
+            passwordVault?.SetPassword(fullPath, effectivePassword);
 
         var entry = new CachedPdfDocument(
             fullPath,
@@ -92,7 +106,8 @@ public sealed class HybridOnnxPdfIngestionEngine(
             lastWriteTicks,
             sha256,
             pdfBytes,
-            indexResult.Value,
+            metaResult.Value,
+            effectivePassword,
             new ConcurrentDictionary<int, ParsedPageScene>());
 
         lock (_sceneCacheLock)
@@ -115,30 +130,35 @@ public sealed class HybridOnnxPdfIngestionEngine(
             return cachedResult.Error!;
 
         var cachedDoc = cachedResult.Value;
-        var docIndex = cachedDoc.Index;
         var sceneMap = cachedDoc.Scenes;
-        int totalPages = docIndex.OrderedPageIds.Count;
+        int totalPages = cachedDoc.Metadata.PageCount;
 
         var targetPages = requestedPages is { Count: > 0 }
             ? requestedPages
             : Enumerable.Range(1, totalPages).ToList();
 
+        var missingPages = new List<int>();
+        foreach (int pageNum in targetPages)
+        {
+            if (pageNum < 1 || pageNum > totalPages)
+                return DocumentErrors.InvalidPageNumber(pageNum, totalPages);
+            if (!sceneMap.ContainsKey(pageNum))
+                missingPages.Add(pageNum);
+        }
+
+        if (missingPages.Count > 0)
+        {
+            var batchRes = PdfiumDocumentReader.ParsePageScenes(cachedDoc.PdfBytes, missingPages, fullPath, cachedDoc.Password);
+            if (!batchRes.IsSuccess) return batchRes.Error!;
+            foreach (var parsed in batchRes.Value)
+                sceneMap[parsed.PageInfo.PageNumber] = parsed;
+        }
+
         var scenes = new List<ParsedPageScene>(targetPages.Count);
         foreach (int pageNum in targetPages)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (pageNum < 1 || pageNum > totalPages)
-                return DocumentErrors.InvalidPageNumber(pageNum, totalPages);
-
-            if (!sceneMap.TryGetValue(pageNum, out var scene) || scene is null)
-            {
-                var sceneRes = PdfContentStreamParser.ParseSinglePageScene(
-                    cachedDoc.PdfBytes, docIndex, docIndex.OrderedPageIds[pageNum - 1], pageNum, fullPath);
-                if (!sceneRes.IsSuccess) return sceneRes.Error!;
-                scene = sceneRes.Value;
-                sceneMap[pageNum] = scene;
-            }
-            scenes.Add(scene);
+            scenes.Add(sceneMap[pageNum]);
         }
 
         return (totalPages, scenes);
@@ -174,7 +194,8 @@ public sealed class HybridOnnxPdfIngestionEngine(
         double? confidenceOverride = null,
         OnnxRuntimeStatus? precomputedRuntimeStatus = null,
         Action<string, string, int?, int?, int?>? onProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? password = null)
     {
         if (string.IsNullOrWhiteSpace(pdfPath))
             return DocumentErrors.PdfFileNotFound(string.Empty);
@@ -211,17 +232,17 @@ public sealed class HybridOnnxPdfIngestionEngine(
                 return modelInspection.Error!;
             modelMeta = modelInspection.Value;
         }
-        var cachedResult = await GetOrBuildCachedDocumentAsync(fullPath, preloadedBytes: null, cancellationToken);
+        var cachedResult = await GetOrBuildCachedDocumentAsync(fullPath, preloadedBytes: null, cancellationToken, password);
         if (!cachedResult.IsSuccess)
             return cachedResult.Error!;
 
         var cachedDoc = cachedResult.Value;
         byte[] pdfBytes = cachedDoc.PdfBytes;
-        var docIndex = cachedDoc.Index;
+        var docMeta = cachedDoc.Metadata;
         var sceneMap = cachedDoc.Scenes;
         string sha256 = cachedDoc.Sha256;
         var allCandidates = new List<DetectedFigureCandidate>();
-        var pageInfos = new List<PdfPageInfo>(docIndex.OrderedPageIds.Count);
+        var pageInfos = new List<PdfPageInfo>(docMeta.PageCount);
         string actualInferenceEngine = "managed-fallback";
         string[] scannedPrefixes = [];
         string? neuralDiagnostic = null;
@@ -229,7 +250,7 @@ public sealed class HybridOnnxPdfIngestionEngine(
         IPdfRenderSession? renderSession = null;
         try
         {
-            var sessionRes = await pageRenderer.OpenSessionAsync(fullPath, cancellationToken);
+            var sessionRes = await pageRenderer.OpenSessionAsync(fullPath, cancellationToken, cachedDoc.Password);
             if (sessionRes.IsSuccess && !string.IsNullOrWhiteSpace(sessionRes.Value.RenderEngine))
                 renderSession = sessionRes.Value;
             else if (sessionRes.IsSuccess)
@@ -243,19 +264,22 @@ public sealed class HybridOnnxPdfIngestionEngine(
                 File.Exists(modelMeta.ModelPath) &&
                 renderSession is not null;
 
-            var scenes = new List<(ParsedPageScene Scene, List<ParsedTextSpan> MergedTextSpans)>(docIndex.OrderedPageIds.Count);
+            var missingPageNums = Enumerable.Range(1, docMeta.PageCount).Where(p => !sceneMap.ContainsKey(p)).ToList();
+            if (missingPageNums.Count > 0)
+            {
+                var batchScenesRes = PdfiumDocumentReader.ParsePageScenes(pdfBytes, missingPageNums, fullPath, cachedDoc.Password);
+                if (!batchScenesRes.IsSuccess) return batchScenesRes.Error!;
+                foreach (var s in batchScenesRes.Value)
+                    sceneMap[s.PageInfo.PageNumber] = s;
+            }
+
+            var scenes = new List<(ParsedPageScene Scene, List<ParsedTextSpan> MergedTextSpans)>(docMeta.PageCount);
             var scannedPrefixCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < docIndex.OrderedPageIds.Count; i++)
+            for (int i = 0; i < docMeta.PageCount; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int pageNum = i + 1;
-                if (!sceneMap.TryGetValue(pageNum, out var scene) || scene is null)
-                {
-                    var sceneResult = PdfContentStreamParser.ParseSinglePageScene(pdfBytes, docIndex, docIndex.OrderedPageIds[i], pageNum, fullPath);
-                    if (!sceneResult.IsSuccess) return sceneResult.Error!;
-                    scene = sceneResult.Value;
-                    sceneMap[pageNum] = scene;
-                }
+                var scene = sceneMap[pageNum];
 
                 var mergedTextSpans = PageFigureDetector.MergeTextSpansOnSameLine(scene.TextSpans, maxGapPts: 14.0);
                 scenes.Add((scene, mergedTextSpans));
@@ -336,7 +360,7 @@ public sealed class HybridOnnxPdfIngestionEngine(
         string canonicalPath = PathFileHelpers.ResolveCanonicalFilePath(fullPath);
         var fileInfo = new FileInfo(canonicalPath);
         return new PdfIngestionAnalysis(
-            docIndex.SuggestedTitle, sha256, pageInfos, allCandidates, modelMeta,
+            docMeta.SuggestedTitle, sha256, pageInfos, allCandidates, modelMeta,
             effectiveConfidence, actualInferenceEngine, scannedPrefixes, canonicalPath,
             fileInfo.Exists ? fileInfo.Length : pdfBytes.LongLength,
             fileInfo.Exists ? new DateTimeOffset(fileInfo.LastWriteTimeUtc, TimeSpan.Zero) : null,
@@ -358,14 +382,13 @@ public sealed class HybridOnnxPdfIngestionEngine(
             return cachedResult.Error!;
 
         var cachedDoc = cachedResult.Value;
-        var docIndex = cachedDoc.Index;
         var sceneMap = cachedDoc.Scenes;
-        if (pageNumber < 1 || pageNumber > docIndex.OrderedPageIds.Count)
-            return DocumentErrors.InvalidPageNumber(pageNumber, docIndex.OrderedPageIds.Count);
+        if (pageNumber < 1 || pageNumber > cachedDoc.Metadata.PageCount)
+            return DocumentErrors.InvalidPageNumber(pageNumber, cachedDoc.Metadata.PageCount);
 
         if (!sceneMap.TryGetValue(pageNumber, out var scene) || scene is null)
         {
-            var sceneRes = PdfContentStreamParser.ParseSinglePageScene(cachedDoc.PdfBytes, docIndex, docIndex.OrderedPageIds[pageNumber - 1], pageNumber, fullPath);
+            var sceneRes = PdfiumDocumentReader.ParseSinglePageScene(cachedDoc.PdfBytes, pageNumber, fullPath, cachedDoc.Password);
             if (!sceneRes.IsSuccess)
                 return sceneRes.Error!;
             scene = sceneRes.Value;

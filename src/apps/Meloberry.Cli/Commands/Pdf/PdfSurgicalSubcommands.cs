@@ -384,7 +384,6 @@ public sealed partial class PdfCliCommand
         private async Task<int> HandleModelAsync(CliInvocationContext context)
         {
             var action = context.PositionalArgs.Count >= 2 ? context.PositionalArgs[1].Trim().ToLowerInvariant() : "info";
-            var role = context.GetOptionValue("role");
 
             switch (action)
             {
@@ -398,16 +397,16 @@ public sealed partial class PdfCliCommand
                 case "set":
                 {
                     if (context.PositionalArgs.Count != 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model set <onnxPath> [--role layout|segmentation|text-det] [--confidence 0..1] [--iou 0..1]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model set <onnxPath> [--confidence 0..1] [--iou 0..1]", context.GlobalOptions.Json);
 
                     if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? conf, out int? confErr))
                         return confErr!.Value;
                     if (TryParseOptionalDouble(context, "iou", 0.1, 0.95, out double? iou, out var iouErr))
                         return iouErr!.Value;
 
-                    var res = await setModelHandler.HandleAsync(new SetModelCommand(context.PositionalArgs[2].Trim(), conf, iou, role), context.CancellationToken);
+                    var res = await setModelHandler.HandleAsync(new SetModelCommand(context.PositionalArgs[2].Trim(), conf, iou), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Updated ONNX model ({role ?? "layout"}): {res.Value.ModelName}.");
+                    CliCommandHelpers.WriteOutput(context, res.Value, $"Updated ONNX layout model: {res.Value.ModelName}.");
                     return ExitCodes.Success;
                 }
                 case "threshold":
@@ -419,21 +418,21 @@ public sealed partial class PdfCliCommand
                         return confErr!.Value;
 
                     if (!conf.HasValue)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model threshold <0.05..0.99> [--iou <0.1..0.95>] [--role layout|segmentation|text-det]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model threshold <0.05..0.99> [--iou <0.1..0.95>]", context.GlobalOptions.Json);
 
                     if (TryParseOptionalDouble(context, "iou", 0.1, 0.95, out double? iou, out var iouErr))
                         return iouErr!.Value;
 
-                    var res = await setModelThresholdHandler.HandleAsync(new SetModelThresholdCommand(conf.Value, iou, role), context.CancellationToken);
+                    var res = await setModelThresholdHandler.HandleAsync(new SetModelThresholdCommand(conf.Value, iou), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Updated thresholds: confidence={res.Value.ConfidenceThreshold}, iou={res.Value.IouThreshold}.");
                     return ExitCodes.Success;
                 }
                 case "reset":
                 {
-                    var res = await resetModelHandler.HandleAsync(new ResetModelCommand(role), context.CancellationToken);
+                    var res = await resetModelHandler.HandleAsync(new ResetModelCommand(), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Reset model ({role ?? "layout"}) to default ({res.Value.ModelName}).");
+                    CliCommandHelpers.WriteOutput(context, res.Value, $"Reset layout model to default ({res.Value.ModelName}).");
                     return ExitCodes.Success;
                 }
                 default:

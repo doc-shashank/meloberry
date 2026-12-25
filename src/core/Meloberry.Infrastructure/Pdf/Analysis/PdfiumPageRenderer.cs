@@ -14,12 +14,12 @@ namespace Meloberry.Infrastructure.Pdf.Analysis;
 /// Operates on pinned in-memory PDF bytes (zero OS file locks) and serializes PDFium calls
 /// behind a process-wide lock since PDFium is not thread-safe.
 /// </summary>
-public sealed class PdfiumPageRenderer : IPdfPageRenderer
+public sealed class PdfiumPageRenderer(IPdfPasswordVault? passwordVault = null) : IPdfPageRenderer
 {
-    private static readonly Lock PdfiumLock = new();
+    internal static readonly Lock PdfiumLock = new();
     private static bool s_initialized;
 
-    private static void EnsureInitializedLocked()
+    internal static void EnsureInitializedLocked()
     {
         if (s_initialized)
             return;
@@ -30,7 +30,8 @@ public sealed class PdfiumPageRenderer : IPdfPageRenderer
 
     public async Task<Result<IPdfRenderSession>> OpenSessionAsync(
         string pdfPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? password = null)
     {
         if (string.IsNullOrWhiteSpace(pdfPath) || !File.Exists(pdfPath))
             return DocumentErrors.PdfFileNotFound(pdfPath ?? string.Empty);
@@ -39,6 +40,7 @@ public sealed class PdfiumPageRenderer : IPdfPageRenderer
         if (pdfBytes.Length == 0)
             return DocumentErrors.InvalidPdfFormat(pdfPath, "PDF file is empty.");
 
+        string? effectivePassword = !string.IsNullOrEmpty(password) ? password : passwordVault?.GetPassword(pdfPath);
         GCHandle pinnedHandle = default;
         FpdfDocumentT? doc = null;
 
@@ -51,11 +53,11 @@ public sealed class PdfiumPageRenderer : IPdfPageRenderer
             lock (PdfiumLock)
             {
                 EnsureInitializedLocked();
-                doc = fpdfview.FPDF_LoadMemDocument(dataPtr, pdfBytes.Length, null);
+                doc = fpdfview.FPDF_LoadMemDocument(dataPtr, pdfBytes.Length, effectivePassword);
                 if (doc is null || doc.__Instance == IntPtr.Zero)
                 {
                     pinnedHandle.Free();
-                    return DocumentErrors.InvalidPdfFormat(pdfPath, "PDFium failed to load PDF document.");
+                    return PdfiumDocumentReader.MapLoadError(pdfPath, effectivePassword);
                 }
 
                 pageCount = fpdfview.FPDF_GetPageCount(doc);

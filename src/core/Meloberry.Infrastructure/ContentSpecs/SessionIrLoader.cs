@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.ContentSpecs.Parsers;
 using static Meloberry.Infrastructure.ContentSpecs.Parsers.SessionIrJsonReader;
@@ -447,6 +448,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
 
         if (_registry.TryGetArticleParser(topic, out var parser))
         {
+            int beforeCount = blocks.Count;
             parser.Parse(new ArticleSpecParseContext(
                 Data: data,
                 LoadedBody: loadedBody,
@@ -458,6 +460,13 @@ public sealed class SessionIrLoader : ISessionIrLoader
                 Blocks: blocks,
                 Links: links,
                 Issues: issues));
+
+            var citation = TryParseSourceCitation(data);
+            if (citation is not null)
+            {
+                for (int i = beforeCount; i < blocks.Count; i++)
+                    blocks[i] = blocks[i] with { SourceCitation = citation };
+            }
         }
     }
 
@@ -498,6 +507,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
 
         if (_registry.TryGetQuizParser(topic, out var parser))
         {
+            int beforeCount = questions.Count;
             parser.Parse(new QuizSpecParseContext(
                 Data: d,
                 LoadedBody: loadedBody,
@@ -511,7 +521,52 @@ public sealed class SessionIrLoader : ISessionIrLoader
                 Questions: questions,
                 Issues: issues,
                 Registry: _registry));
+
+            var citation = TryParseSourceCitation(d);
+            if (citation is not null)
+            {
+                for (int i = beforeCount; i < questions.Count; i++)
+                    questions[i] = questions[i] with { SourceCitation = citation };
+            }
         }
+    }
+
+    private static SourceCitation? TryParseSourceCitation(JsonElement? data)
+    {
+        if (data is not { ValueKind: JsonValueKind.Object } obj)
+            return null;
+        if (!obj.TryGetProperty("sourceCitation", out var el) || el.ValueKind != JsonValueKind.Object)
+            return null;
+
+        int pageNumber = 0;
+        if (el.TryGetProperty("pageNumber", out var pnEl) && pnEl.ValueKind == JsonValueKind.Number && pnEl.TryGetInt32(out var pn))
+            pageNumber = pn;
+        if (pageNumber < 1)
+            return null;
+
+        string? documentId = el.TryGetProperty("documentId", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
+        string? sourceTitle = el.TryGetProperty("sourceTitle", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+        string? sourcePath = el.TryGetProperty("sourcePath", out var pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null;
+        string? figureId = el.TryGetProperty("figureId", out var fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+
+        double[]? region = null;
+        if (el.TryGetProperty("region", out var rEl) && rEl.ValueKind == JsonValueKind.Array && rEl.GetArrayLength() == 4)
+        {
+            var arr = new double[4];
+            bool ok = true;
+            int idx = 0;
+            foreach (var item in rEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out arr[idx++]))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) region = arr;
+        }
+
+        return SourceCitation.TryCreate(pageNumber, documentId, sourceTitle, sourcePath, figureId, region);
     }
 
     private static Error BuildAggregateError(IReadOnlyList<SessionIrValidationIssue> issues)

@@ -58,8 +58,8 @@ public sealed class OnnxRuntimeAndYoloTests
             var onnxEngine = new OnnxProtobufEngine();
             using var sessionHost = new NativeOnnxRuntimeSessionHost();
             var rtManager = new OnnxRuntimeManager(opts, onnxEngine, sessionHost);
-            var settingsDb = new PdfSettingsDatabase(opts);
-            var settingsRepo = new SqliteModelSettingsRepository(settingsDb, onnxEngine);
+            var appSettings = new SqliteAppSettingsStore(new MeloberryStorageOptions { AppDataDirectory = opts.AppDataDirectory }, [new PdfAppSettingsSchemaContributor()]);
+            var settingsRepo = new SqliteModelSettingsRepository(appSettings, onnxEngine);
             var workingDir = new WorkingDirectoryProvider();
 
             var initial = await rtManager.GetStatusAsync();
@@ -139,8 +139,8 @@ public sealed class OnnxRuntimeAndYoloTests
             var onnxEngine = new OnnxProtobufEngine();
             using var sessionHost = new NativeOnnxRuntimeSessionHost();
             var rtManager = new OnnxRuntimeManager(opts, onnxEngine, sessionHost);
-            var settingsDb = new PdfSettingsDatabase(opts);
-            var settingsRepo = new SqliteModelSettingsRepository(settingsDb, onnxEngine);
+            var appSettings = new SqliteAppSettingsStore(new MeloberryStorageOptions { AppDataDirectory = opts.AppDataDirectory }, [new PdfAppSettingsSchemaContributor()]);
+            var settingsRepo = new SqliteModelSettingsRepository(appSettings, onnxEngine);
             var workingDir = new WorkingDirectoryProvider();
 
             // Auto-install attempt on network failure degrades gracefully to managed-fallback without throwing

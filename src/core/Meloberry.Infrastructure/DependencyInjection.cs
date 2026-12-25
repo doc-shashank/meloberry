@@ -23,6 +23,7 @@ using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Layouts;
 using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
+using Meloberry.Infrastructure.Orchestration;
 using Meloberry.Infrastructure.Packaging;
 using Meloberry.Infrastructure.Pdf;
 using Meloberry.Infrastructure.Pdf.Analysis;
@@ -146,6 +147,7 @@ public static class DependencyInjection
             return pdfOptions;
         });
 
+        services.AddSingleton<IAppSettingsSchemaContributor, PdfAppSettingsSchemaContributor>();
         services.AddSingleton<IPdfWorkspaceFileSystem, PdfWorkspaceFileSystem>();
         services.AddSingleton<PdfSettingsDatabase>();
 
@@ -161,17 +163,19 @@ public static class DependencyInjection
         services.AddSingleton<SqliteModelSettingsRepository>();
         services.AddSingleton<IModelSettingsRepository>(sp => sp.GetRequiredService<SqliteModelSettingsRepository>());
 
+        services.AddSingleton<IPdfPasswordVault, InMemoryPdfPasswordVault>();
+        services.AddSingleton<IPdfOutlineExtractor, PdfiumOutlineExtractor>();
         services.AddSingleton<IPdfPageRenderer, PdfiumPageRenderer>();
         services.AddSingleton<HybridOnnxPdfIngestionEngine>();
         services.AddSingleton<IPdfIngestionEngine>(sp => sp.GetRequiredService<HybridOnnxPdfIngestionEngine>());
         services.AddSingleton<IFigureLabelDetector>(sp => sp.GetRequiredService<HybridOnnxPdfIngestionEngine>());
+        services.AddSingleton<IPdfOcrEngine, WindowsOcrAdapter>();
+        services.AddSingleton<IEquationLatexExtractor, FormulaToLatexConverter>();
         services.AddSingleton<IPdfTextExtractor, PdfTextStructureExtractor>();
         services.AddSingleton<IPdfTableExtractor, PdfTableStructureExtractor>();
         services.AddSingleton<IPdfVectorExporter, PdfVectorSvgExporter>();
         services.AddSingleton<ISubPanelDetector, SubPanelDetector>();
 
-        services.AddSingleton<IFigureContourSegmenter, OnnxSegmentationRunner>();
-        services.AddSingleton<IBitmapTextBoxDetector, OnnxTextBoxDetector>();
         services.AddSingleton<PngJpegFigureExtractor>();
         services.AddSingleton<IFigureImageExtractor>(sp => sp.GetRequiredService<PngJpegFigureExtractor>());
         services.AddSingleton<IPageSnapshotExporter>(sp => sp.GetRequiredService<PngJpegFigureExtractor>());

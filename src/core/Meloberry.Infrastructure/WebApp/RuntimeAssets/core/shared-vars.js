@@ -235,3 +235,37 @@ function resolveSlideLayout(slide, baseProfileKey, specKey) {
   return { ...(profiles[key] || {}), ...(sk && sk !== key ? (profiles[sk] || {}) : {}), ...(slide.layoutOverrides || {}) };
 }
 function createUpperTab(label) { return mk('div', 'mby-type-tab', label); }
+function createCitationBadge(citation) {
+  if (!citation || !citation.pageNumber) return null;
+  const label = citation.label || (citation.sourceTitle ? (citation.sourceTitle + ' · p. ' + citation.pageNumber) : ('p. ' + citation.pageNumber));
+  const btn = mk('button', 'mby-citation-badge');
+  btn.type = 'button';
+  btn.title = 'Open source PDF at page ' + citation.pageNumber;
+  btn.dataset.citationPage = String(citation.pageNumber);
+  if (citation.documentId) btn.dataset.citationDocId = citation.documentId;
+  if (citation.figureId) btn.dataset.citationFigureId = citation.figureId;
+  btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M9.5 2.5V6H13"/></svg><span></span>';
+  const span = btn.querySelector('span');
+  if (span) span.textContent = label;
+  btn.addEventListener('click', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const payload = { type: 'meloberry.openCitation', citation };
+    try {
+      if (window.parent && window.parent !== window) window.parent.postMessage(payload, '*');
+    } catch {}
+    try {
+      if (window.chrome?.webview?.postMessage) window.chrome.webview.postMessage(payload);
+    } catch {}
+  });
+  return btn;
+}
+function appendCitationBadge(container, citation) {
+  if (!container || !citation || !citation.pageNumber) return container;
+  const badge = createCitationBadge(citation);
+  if (!badge) return container;
+  const target = container.querySelector?.('.mby-card-body') || container;
+  const row = mk('div', 'mby-citation-row', null, [badge]);
+  target.appendChild(row);
+  return container;
+}

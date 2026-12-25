@@ -8,7 +8,7 @@ using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
 using Meloberry.Domain.Pdf.Extraction;
 
-namespace Meloberry.Infrastructure.Media;
+namespace Meloberry.Infrastructure.Orchestration;
 
 /// <summary>
 /// In-process adapter implementing <see cref="IPdfFigureExtractionPort"/> directly over the
@@ -21,11 +21,11 @@ public sealed class InProcessPdfExtractionAdapter(
     GetTargetHandler getTargetHandler,
     ExtractFiguresHandler extractFiguresHandler,
     AutoMaskFigureLabelsHandler autoMaskHandler,
-    GetPdfDefaultsHandler getDefaultsHandler,
     GetCacheStatusHandler getCacheStatusHandler,
     ClearCacheHandler clearCacheHandler,
     ExtractTextHandler extractTextHandler,
     BundleDocumentHandler bundleDocumentHandler,
+    GetPdfDefaultsHandler getDefaultsHandler,
     AddressResolver addressResolver) : IPdfFigureExtractionPort
 {
     public bool IsAvailable => true;
@@ -57,12 +57,22 @@ public sealed class InProcessPdfExtractionAdapter(
         return res.IsSuccess ? MapRuntimeStatus(res.Value) : res.Error!;
     }
 
-    public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
         string pdfPath,
         string workspaceDirectory,
         double? confidenceOverride = null,
         bool refresh = false,
         Action<PdfProgressDto>? onProgress = null,
+        CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh, onProgress, password: null, ct);
+
+    public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride,
+        bool refresh,
+        Action<PdfProgressDto>? onProgress,
+        string? password,
         CancellationToken ct = default)
     {
         var defaultsRes = await getDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), ct);
@@ -79,7 +89,8 @@ public sealed class InProcessPdfExtractionAdapter(
                 RetainDatabase: true,
                 OnProgress: onProgress is null
                     ? null
-                    : (stage, msg, cur, tot, pct) => onProgress(new PdfProgressDto(stage, msg, cur, tot, pct))),
+                    : (stage, msg, cur, tot, pct) => onProgress(new PdfProgressDto(stage, msg, cur, tot, pct)),
+                Password: password),
             ct);
 
         if (!res.IsSuccess) return res.Error!;
@@ -266,9 +277,6 @@ public sealed class InProcessPdfExtractionAdapter(
 
         return normalized;
     }
-
-    public Task<Result<PdfDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
-        getDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), ct);
 
     public async Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default)
     {

@@ -274,10 +274,13 @@ public sealed partial class SlidingWebAppGenerator(
     internal static ArticleBlockRenderModel BuildArticleBlockRenderModel(ArticleBlock b, WebRenderContext? renderContext = null)
     {
         var specCtx = CreateSpecRenderContext(renderContext);
-        if (WebSpecRendererRegistry.Default.TryGetByBlockKind(b.Kind, out var renderer))
-            return renderer.BuildArticleBlock(b, specCtx);
+        var model = WebSpecRendererRegistry.Default.TryGetByBlockKind(b.Kind, out var renderer)
+            ? renderer.BuildArticleBlock(b, specCtx)
+            : TextWebSpecRenderer.Instance.BuildArticleBlock(b, specCtx);
 
-        return TextWebSpecRenderer.Instance.BuildArticleBlock(b, specCtx);
+        return b.SourceCitation is not null
+            ? model with { SourceCitation = ToSourceCitationRenderModel(b.SourceCitation) }
+            : model;
     }
 
     private static string? RenderOptionalTitleHtml(string? title, WebRenderContext? renderContext = null)
@@ -311,11 +314,17 @@ public sealed partial class SlidingWebAppGenerator(
         var mergedLayout = PruneLayoutForWire(specTarget, layouts, fullLayout);
         var specCtx = CreateSpecRenderContext(renderContext);
 
-        if (WebSpecRendererRegistry.Default.TryGetByQuestionType(question.Type, out var renderer))
-            return renderer.BuildQuestionSlide(question, layouts, componentOverrides, mergedLayout, fullLayout, specCtx);
+        var model = WebSpecRendererRegistry.Default.TryGetByQuestionType(question.Type, out var renderer)
+            ? renderer.BuildQuestionSlide(question, layouts, componentOverrides, mergedLayout, fullLayout, specCtx)
+            : new SlideRenderModel(question.Id, specTarget, mergedLayout, null, null, null, null);
 
-        return new SlideRenderModel(question.Id, specTarget, mergedLayout, null, null, null, null);
+        return question.SourceCitation is not null
+            ? model with { SourceCitation = ToSourceCitationRenderModel(question.SourceCitation) }
+            : model;
     }
+
+    private static SourceCitationRenderModel ToSourceCitationRenderModel(SourceCitation c) =>
+        new(c.PageNumber, c.ToDisplayLabel(), c.DocumentId, c.SourceTitle, c.SourcePath, c.FigureId, c.Region);
 
     internal static Dictionary<string, Dictionary<string, string>> BuildProfilesMap(IReadOnlyDictionary<string, LayoutProfile> layouts)
     {
@@ -1072,7 +1081,16 @@ public sealed partial class SlidingWebAppGenerator(
         NumericRenderModel? Numeric = null,
         CaseGroupRenderModel? CaseGroup = null,
         string? SourceWorkspaceId = null,
-        string? SourceQuestionId = null);
+        string? SourceQuestionId = null,
+        SourceCitationRenderModel? SourceCitation = null);
+    internal sealed record SourceCitationRenderModel(
+        int PageNumber,
+        string Label,
+        string? DocumentId = null,
+        string? SourceTitle = null,
+        string? SourcePath = null,
+        string? FigureId = null,
+        double[]? Region = null);
     internal sealed record ArticleBlockRenderModel(
         string Id,
         string Kind,
@@ -1085,7 +1103,8 @@ public sealed partial class SlidingWebAppGenerator(
         TableRenderModel? Table = null,
         string? TitleHtml = null,
         DiagramExploreRenderModel? DiagramExplore = null,
-        RevealBlockRenderModel? Reveal = null);
+        RevealBlockRenderModel? Reveal = null,
+        SourceCitationRenderModel? SourceCitation = null);
     internal sealed record TableRenderModel(
         string? Title,
         string? CaptionHtml,
