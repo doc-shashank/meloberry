@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
@@ -39,12 +38,7 @@ public sealed record DraftBatchStep(
 public sealed record BatchDraftMutationsCommand(
     string? WorkspacePath,
     IReadOnlyList<DraftBatchStep> Steps,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
-    string? Source = null,
-    bool ValidateContent = true,
-    bool PublishBusEvents = true,
-    bool SuppressSignal = false);
+    bool ValidateContent = true);
 
 public sealed record BatchDraftStepResult(
     int StepIndex,
@@ -62,9 +56,6 @@ public sealed record BatchDraftMutationsResponse(
 public sealed class BatchDraftMutationsHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
-    IBuildSignalWriter signalWriter,
-    ISignalPolicy signalPolicy,
-    IWorkspaceEventBus eventBus,
     IDraftContentValidator contentValidator)
 {
     public async Task<Result<BatchDraftMutationsResponse>> HandleAsync(
@@ -102,47 +93,18 @@ public sealed class BatchDraftMutationsHandler(
         if (command.ValidateContent)
         {
             var issues = await contentValidator.ValidateDraftAsync(dryClone, fullWs, cancellationToken);
-            if (issues.Count > 0)
+            var blocking = issues.Where(i => !string.Equals(i.Severity, "Warning", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (blocking.Count > 0)
             {
-                var first = issues[0];
-                var msg = issues.Count == 1
+                var first = blocking[0];
+                var msg = blocking.Count == 1
                     ? $"Draft validation failed on {first.ComponentId}.{first.SpecId}: {first.Message}"
-                    : $"Draft validation failed ({issues.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
+                    : $"Draft validation failed ({blocking.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
                 return new Error(first.ErrorCode, msg, ErrorType.Validation, Hint: first.Hint);
             }
         }
 
         await draftRepository.SaveAsync(fullWs, dryClone, cancellationToken);
-
-        var changedIds = new List<string>();
-        var seenChangedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var stepResult in dryResults)
-        {
-            if (!string.IsNullOrWhiteSpace(stepResult.TargetComponentId) && seenChangedIds.Add(stepResult.TargetComponentId))
-                changedIds.Add(stepResult.TargetComponentId);
-            if (!string.IsNullOrWhiteSpace(stepResult.TargetSpecId) && seenChangedIds.Add(stepResult.TargetSpecId))
-                changedIds.Add(stepResult.TargetSpecId);
-        }
-
-        var lastOutcome = dryResults[^1];
-        var batchSummary = $"Applied {dryResults.Count} batch step(s).";
-
-        await DraftSignalPublisher.PublishAsync(
-            signalWriter,
-            signalPolicy,
-            eventBus,
-            fullWs,
-            op: "batch",
-            summary: batchSummary,
-            targetComponentId: lastOutcome.TargetComponentId,
-            targetSpecId: lastOutcome.TargetSpecId,
-            source: string.IsNullOrWhiteSpace(command.Source) ? "batch" : command.Source,
-            emitSignal: command.EmitSignal,
-            suppressSignal: command.SuppressSignal,
-            signalDirectory: command.SignalDirectory,
-            changedIds: changedIds,
-            publishBusEvent: command.PublishBusEvents,
-            cancellationToken: cancellationToken);
 
         var rawReadiness = dryClone.EvaluateReadiness();
         // When ValidateContent is true, ValidateDraftAsync already succeeded with 0 issues above — avoid running it twice.

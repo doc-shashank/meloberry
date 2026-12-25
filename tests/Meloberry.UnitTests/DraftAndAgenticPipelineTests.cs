@@ -7,7 +7,6 @@ using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
@@ -20,7 +19,6 @@ using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure;
 using Meloberry.Infrastructure.AgentBridge;
 using Meloberry.Infrastructure.Kernel;
-using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -190,10 +188,9 @@ public sealed class DraftAndPresetTests : IDisposable
                 Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
             });
 
-        var replaced = await replaceDraft.HandleAsync(new ReplaceDraftCommand(ws, InlineJson: replacePayload, EmitSignal: true, Source: "unit-test"));
+        var replaced = await replaceDraft.HandleAsync(new ReplaceDraftCommand(ws, InlineJson: replacePayload));
         Assert.True(replaced.IsSuccess, replaced.Error?.Description);
         Assert.True(File.Exists(Path.Combine(metaDir, "draft.json")));
-        Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var draftJsonOnDisk = await File.ReadAllTextAsync(Path.Combine(metaDir, "draft.json"));
         Assert.Contains("\"direct\"", draftJsonOnDisk);
@@ -224,91 +221,77 @@ public sealed class DraftAndPresetTests : IDisposable
     }
 
     [Fact]
-    public async Task FinalizeDraft_NormalizesRootedPaths_BuildsFromUnrelatedCwd_SupportsOutParent_AndRespectsSignalGuard()
+    public async Task FinalizeDraft_NormalizesRootedPaths_BuildsFromUnrelatedCwd_AndSupportsOutParent()
     {
-        var prevSignalEnv = Environment.GetEnvironmentVariable("MBY_SIGNAL");
-        Environment.SetEnvironmentVariable("MBY_SIGNAL", null);
-        try
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
+
+        var ws = _fx.SubDir("finalize_ws");
+        Directory.CreateDirectory(Path.Combine(ws, ".meloberry"));
+        Directory.CreateDirectory(Path.Combine(ws, "notes"));
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
+        var absMd = Path.Combine(ws, "notes", "part1.md");
+        var absImg = Path.Combine(ws, "assets", "diagram.png");
+        await File.WriteAllTextAsync(absMd, "## Concept\n\nBody text from absolute workspace path.");
+        await TestAssets.WritePngAsync(absImg);
+
+        // Hand-edited draft.json containing rooted-inside-workspace paths
+        var handEditedDraft = $$"""
         {
-            using var sp = _fx.CreateProvider();
-            using var scope = sp.CreateScope();
-            var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
-
-            var ws = _fx.SubDir("finalize_ws");
-            Directory.CreateDirectory(Path.Combine(ws, ".meloberry"));
-            Directory.CreateDirectory(Path.Combine(ws, "notes"));
-            Directory.CreateDirectory(Path.Combine(ws, "assets"));
-            var absMd = Path.Combine(ws, "notes", "part1.md");
-            var absImg = Path.Combine(ws, "assets", "diagram.png");
-            await File.WriteAllTextAsync(absMd, "## Concept\n\nBody text from absolute workspace path.");
-            await TestAssets.WritePngAsync(absImg);
-
-            // Hand-edited draft.json containing rooted-inside-workspace paths
-            var handEditedDraft = $$"""
+          "title": "Hand Edited Module",
+          "workflowMode": "direct",
+          "components": [
             {
-              "title": "Hand Edited Module",
-              "workflowMode": "direct",
-              "components": [
+              "id": "a1",
+              "kind": "article",
+              "title": "Lesson 1",
+              "orderedItems": [
                 {
-                  "id": "a1",
-                  "kind": "article",
-                  "title": "Lesson 1",
-                  "orderedItems": [
-                    {
-                      "id": "text_1",
-                      "topic": "text",
-                      "instanceNumber": 1,
-                      "content": { "mode": "bodyFile", "bodyFile": {{JsonSerializer.Serialize(absMd)}} }
-                    },
-                    {
-                      "id": "image_1",
-                      "topic": "image",
-                      "instanceNumber": 1,
-                      "content": { "mode": "data", "data": { "imagePath": {{JsonSerializer.Serialize(absImg)}}, "caption": "Diagram 1" } }
-                    }
-                  ]
+                  "id": "text_1",
+                  "topic": "text",
+                  "instanceNumber": 1,
+                  "content": { "mode": "bodyFile", "bodyFile": {{JsonSerializer.Serialize(absMd)}} }
+                },
+                {
+                  "id": "image_1",
+                  "topic": "image",
+                  "instanceNumber": 1,
+                  "content": { "mode": "data", "data": { "imagePath": {{JsonSerializer.Serialize(absImg)}}, "caption": "Diagram 1" } }
                 }
               ]
             }
-            """;
-            await File.WriteAllTextAsync(Path.Combine(ws, ".meloberry", "draft.json"), handEditedDraft);
-
-            var outParent = _fx.SubDir("out_parent_dir");
-            var res = await finalize.HandleAsync(new FinalizeDraftCommand(
-                WorkspacePath: ws,
-                AllowPlaceholders: false,
-                OutputParentDirectory: outParent,
-                IncludeAllThemes: true,
-                VerifyWeb: true,
-                StaticVerifyOnly: true,
-                EmitSignal: false));
-
-            Assert.True(res.IsSuccess, res.Error?.Description);
-            Assert.StartsWith(Path.GetFullPath(outParent), Path.GetFullPath(res.Value.WebAppDirectory), StringComparison.OrdinalIgnoreCase);
-            Assert.True(File.Exists(res.Value.IndexHtmlPath));
-            Assert.NotNull(res.Value.Verify);
-            Assert.True(res.Value.Verify!.Passed);
-
-            // Signal must NOT be written when EmitSignal == false and MBY_SIGNAL is unset
-            Assert.Null(res.Value.SignalPath);
-            Assert.False(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
-
-            // Transient staging dir must be cleaned up
-            var buildSrcDir = Path.Combine(ws, ".meloberry", "build-src");
-            if (Directory.Exists(buildSrcDir))
-                Assert.Empty(Directory.GetDirectories(buildSrcDir));
-
-            // Pre-validation rejects missing ImagePath before scaffold
-            var missingImgDraft = handEditedDraft.Replace(JsonSerializer.Serialize(absImg), "\"assets/missing.png\"");
-            await File.WriteAllTextAsync(Path.Combine(ws, ".meloberry", "draft.json"), missingImgDraft);
-            var failRes = await finalize.HandleAsync(new FinalizeDraftCommand(WorkspacePath: ws));
-            Assert.False(failRes.IsSuccess);
-            Assert.Equal("Draft.FileNotFound", failRes.Error!.Code);
+          ]
         }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MBY_SIGNAL", prevSignalEnv);
-        }
+        """;
+        await File.WriteAllTextAsync(Path.Combine(ws, ".meloberry", "draft.json"), handEditedDraft);
+
+        var outParent = _fx.SubDir("out_parent_dir");
+        var res = await finalize.HandleAsync(new FinalizeDraftCommand(
+            WorkspacePath: ws,
+            AllowPlaceholders: false,
+            OutputParentDirectory: outParent,
+            IncludeAllThemes: true,
+            VerifyWeb: true,
+            StaticVerifyOnly: true));
+
+        Assert.True(res.IsSuccess, res.Error?.Description);
+        Assert.StartsWith(Path.GetFullPath(outParent), Path.GetFullPath(res.Value.WebAppDirectory), StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(res.Value.IndexHtmlPath));
+        Assert.NotNull(res.Value.Verify);
+        Assert.True(res.Value.Verify!.Passed);
+
+        // Transient staging dir must be cleaned up
+        var buildSrcDir = Path.Combine(ws, ".meloberry", "build-src");
+        if (Directory.Exists(buildSrcDir))
+            Assert.Empty(Directory.GetDirectories(buildSrcDir));
+
+        // Pre-validation rejects missing ImagePath before scaffold
+        var missingImgDraft = handEditedDraft.Replace(JsonSerializer.Serialize(absImg), "\"assets/missing.png\"");
+        await File.WriteAllTextAsync(Path.Combine(ws, ".meloberry", "draft.json"), missingImgDraft);
+        var failRes = await finalize.HandleAsync(new FinalizeDraftCommand(WorkspacePath: ws));
+        Assert.False(failRes.IsSuccess);
+        Assert.Equal("Draft.FileNotFound", failRes.Error!.Code);
     }
 
     [Fact]
@@ -788,8 +771,7 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         var agentsMd = await File.ReadAllTextAsync(res1.Value.AgentsMdPath!);
         Assert.Contains("mby", agentsMd);
-        Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
-        Assert.Contains("events.jsonl", agentsMd);
+        Assert.Contains("## 5. CLI & PDF Extraction Workflow", agentsMd);
         Assert.Contains("draft sync ./session.json", agentsMd);
         Assert.True(File.Exists(Path.Combine(ws, "mby_builder.py")));
         Assert.True(File.Exists(Path.Combine(ws, "docs", "INDEX.md")));
@@ -839,84 +821,6 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         var explicitMby = Path.Combine(_fx.SubDir("explicit_bin"), "mby.exe");
         File.WriteAllText(explicitMby, "explicit");
         Assert.Equal(explicitMby, CliExecutableResolver.ResolveCliExecutablePath(explicitMby, guiDir, envMby, pathDir));
-    }
-
-    [Fact]
-    public async Task FileSystemWorkspaceSignalWatcher_PublishesExternalSignals_SuppressesGuiEchoes_AndCatchesDirectDraftEdits()
-    {
-        var ws = _fx.SubDir("watched_ws");
-        var bus = new InMemoryWorkspaceEventBus();
-        var draftEvents = new ConcurrentQueue<DraftUpdatedEvent>();
-        var webEvents = new ConcurrentQueue<WebAppBuiltEvent>();
-        using var sub1 = bus.SubscribeDraftUpdated(e => draftEvents.Enqueue(e));
-        using var sub2 = bus.SubscribeWebAppBuilt(e => webEvents.Enqueue(e));
-
-        using var watcher = new FileSystemWorkspaceSignalWatcher(bus, debounceMs: 120);
-        watcher.Watch(ws);
-        Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(ws)), watcher.WatchedDirectory);
-
-        var metadataProvider = new AssemblyHostMetadataProvider(typeof(Phase2WorkflowEnginesTests).Assembly, "mby");
-        var writer = new FileBuildSignalWriter(metadataProvider, new ChainTransactionManager(new MeloberryStorageOptions { AppDataDirectory = _fx.AppDataDir }), new WorkingDirectoryProvider());
-
-        // 1. Self-originated GUI signal + companion draft.json write must NOT echo
-        var mbyDir = Path.Combine(ws, ".meloberry");
-        Directory.CreateDirectory(mbyDir);
-        await File.WriteAllTextAsync(Path.Combine(mbyDir, "draft.json"), """{"title":"From GUI"}""");
-        await writer.WriteDraftUpdatedSignalAsync(new DraftSignalRequest(
-            WorkspacePath: ws,
-            Op: "patch-meta",
-            Summary: "GUI title update",
-            Source: "gui",
-            SignalDirectory: ws));
-
-        await Task.Delay(350);
-        Assert.Empty(draftEvents);
-
-        // 2. External agent draft_updated signal triggers DraftUpdatedEvent
-        await File.WriteAllTextAsync(Path.Combine(mbyDir, "draft.json"), """{"title":"From Agent"}""");
-        await writer.WriteDraftUpdatedSignalAsync(new DraftSignalRequest(
-            WorkspacePath: ws,
-            Op: "add-spec",
-            Summary: "Added callout block",
-            TargetComponentId: "a1",
-            TargetSpecId: "callout_1",
-            Source: "agent",
-            SignalDirectory: ws));
-
-        var gotDraft = await WaitUntilAsync(() => !draftEvents.IsEmpty, TimeSpan.FromSeconds(4));
-        Assert.True(gotDraft, "Expected DraftUpdatedEvent from external .meloberry/events.jsonl");
-        Assert.True(draftEvents.TryDequeue(out var draftEvt));
-        Assert.Equal("add-spec", draftEvt.Op);
-        Assert.Equal("a1", draftEvt.TargetComponentId);
-        Assert.Equal("callout_1", draftEvt.TargetSpecId);
-        Assert.Equal("agent", draftEvt.Source);
-
-        // Wait briefly to confirm companion draft.json did not double-fire
-        await Task.Delay(180);
-        Assert.Empty(draftEvents);
-
-        // 3. External webapp_built signal triggers WebAppBuiltEvent
-        var fakeWebOut = _fx.SubDir("watched_web_out");
-        await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
-            WorkspaceId: "Session_123",
-            StorageDirectory: ws,
-            WebOutputDirectory: fakeWebOut,
-            Title: "Cardio Deck",
-            SignalDirectory: ws,
-            Source: "cli"));
-
-        var gotWeb = await WaitUntilAsync(() => !webEvents.IsEmpty, TimeSpan.FromSeconds(4));
-        Assert.True(gotWeb, "Expected WebAppBuiltEvent from external .meloberry/events.jsonl");
-        Assert.True(webEvents.TryDequeue(out var webEvt));
-        Assert.Equal("Session_123", webEvt.WorkspaceId);
-        Assert.Equal("Cardio Deck", webEvt.Title);
-
-        // 4. Direct external edit to .meloberry/draft.json without writing .meloberry/events.jsonl triggers fallback event
-        await File.WriteAllTextAsync(Path.Combine(mbyDir, "draft.json"), """{"title":"Direct External Edit"}""");
-        var gotFallback = await WaitUntilAsync(() => !draftEvents.IsEmpty, TimeSpan.FromSeconds(4));
-        Assert.True(gotFallback, "Expected fallback DraftUpdatedEvent on direct .meloberry/draft.json edit");
-        Assert.True(draftEvents.TryDequeue(out var fallbackEvt));
-        Assert.Equal("external-file", fallbackEvt.Op);
     }
 
     [Fact]
@@ -1406,34 +1310,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
     }
 
     [Fact]
-    public async Task FileBuildSignalWriter_AppendsEventsWithoutClobbering()
-    {
-        var ws = _fx.SubDir("signal_preserve_ws");
-        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), new ChainTransactionManager(new MeloberryStorageOptions { AppDataDirectory = _fx.AppDataDir }), new WorkingDirectoryProvider());
-
-        await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
-            WorkspaceId: "Session_1",
-            StorageDirectory: ws,
-            WebOutputDirectory: Path.Combine(ws, "dist_web"),
-            Title: "Cardiac Deck",
-            SignalDirectory: ws));
-
-        var sigPath = await writer.WriteDraftUpdatedSignalAsync(new DraftSignalRequest(
-            WorkspacePath: ws,
-            Op: "add-spec",
-            Summary: "Added mcq",
-            SignalDirectory: ws));
-
-        var lines = await File.ReadAllLinesAsync(sigPath);
-        Assert.Equal(2, lines.Length);
-        Assert.Contains("\"event\":\"webapp_built\"", lines[0]);
-        Assert.Contains("\"workspaceId\":\"Session_1\"", lines[0]);
-        Assert.Contains("\"title\":\"Cardiac Deck\"", lines[0]);
-        Assert.Contains("\"event\":\"draft_updated\"", lines[1]);
-        Assert.Contains("\"op\":\"add-spec\"", lines[1]);
-    }
-
-    [Fact]
     public async Task DraftContentValidator_ValidatesRelabel_Placeholders_And_SpotErrorSpans()
     {
         using var sp = _fx.CreateProvider();
@@ -1496,78 +1372,6 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
 
         var placeholderIssues = await validator.ValidateDraftAsync(draftAllowPlaceholders, ws);
         Assert.Empty(placeholderIssues);
-    }
-
-    [Fact]
-    public async Task SignalWatcher_TailsNewEventsFromEof_WatchesAssets_And_RollsBackTransaction()
-    {
-        var ws = _fx.SubDir("signal_watcher_regressions_ws");
-        using var sp = _fx.CreateProvider();
-        var bus = sp.GetRequiredService<IWorkspaceEventBus>();
-        var builtEvents = new List<WebAppBuiltEvent>();
-        var assetEvents = new List<WorkspaceAssetsUpdatedEvent>();
-        using var sub1 = bus.SubscribeWebAppBuilt(e => builtEvents.Add(e));
-        using var sub2 = bus.SubscribeAssetsUpdated(e => assetEvents.Add(e));
-
-        var writer = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), new ChainTransactionManager(new MeloberryStorageOptions { AppDataDirectory = _fx.AppDataDir }), new WorkingDirectoryProvider());
-        // Pre-existing event before Watch() must be ignored (EOF seeding)
-        await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
-            WorkspaceId: "Session_Prior",
-            StorageDirectory: ws,
-            WebOutputDirectory: Path.Combine(ws, "prior_web"),
-            Title: "Prior Deck",
-            SignalDirectory: ws,
-            Source: "cli"));
-
-        using var watcher = new FileSystemWorkspaceSignalWatcher(bus, debounceMs: 25);
-        watcher.Watch(ws);
-        await Task.Delay(120);
-        Assert.Empty(builtEvents);
-
-        // Appending webapp_built followed immediately by draft_updated preserves BOTH events in .meloberry/events.jsonl
-        await writer.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
-            WorkspaceId: "Session_2",
-            StorageDirectory: ws,
-            WebOutputDirectory: Path.Combine(ws, "dist_web"),
-            Title: "Renal Deck",
-            SignalDirectory: ws,
-            Source: "build"));
-
-        await writer.WriteDraftUpdatedSignalAsync(new DraftSignalRequest(
-            WorkspacePath: ws,
-            Op: "sync",
-            Summary: "Synced",
-            SignalDirectory: ws,
-            Source: "build"));
-
-        await Task.Delay(220);
-        Assert.Single(builtEvents);
-        Assert.Equal("Session_2", builtEvents[0].WorkspaceId);
-        Assert.Equal("Renal Deck", builtEvents[0].Title);
-
-        // Direct asset file creation under assets/ emits debounced WorkspaceAssetsUpdatedEvent
-        var assetsDir = Path.Combine(ws, "assets");
-        Directory.CreateDirectory(assetsDir);
-        await File.WriteAllBytesAsync(Path.Combine(assetsDir, "fig_cardiac.png"), [0x89, 0x50, 0x4E, 0x47]);
-        await Task.Delay(450);
-        Assert.Contains(assetEvents, e => e.ChangedRelativePaths.Any(p => p.Contains("fig_cardiac.png", StringComparison.OrdinalIgnoreCase)));
-
-        // Transaction rollback should restore/remove .meloberry/events.jsonl
-        var txMgr = sp.GetRequiredService<IChainTransactionManager>();
-        var txWriter = new FileBuildSignalWriter(new AssemblyHostMetadataProvider(typeof(FileBuildSignalWriter).Assembly, "mby"), txMgr, new WorkingDirectoryProvider());
-        var eventsPath = FileBuildSignalWriter.ResolveEventsFilePath(ws);
-        using (var tx = txMgr.Begin())
-        {
-            await txWriter.WriteWebAppBuiltSignalAsync(new BuildSignalRequest(
-                WorkspaceId: "Session_RolledBack",
-                StorageDirectory: ws,
-                WebOutputDirectory: Path.Combine(ws, "dist_rb"),
-                Title: "Should Rollback",
-                SignalDirectory: ws));
-            Assert.Contains("Session_RolledBack", await File.ReadAllTextAsync(eventsPath));
-            // Dispose without Commit -> Rollback
-        }
-        Assert.DoesNotContain("Session_RolledBack", await File.ReadAllTextAsync(eventsPath));
     }
 
     [Fact]
@@ -1757,7 +1561,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
     }
 
     [Fact]
-    public async Task Build_AllThemes_And_Signal_EmitFourThemesBridge_And_AtomicSignalFile()
+    public async Task Build_AllThemes_EmitsFourThemesBridge()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -1767,7 +1571,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var specJson = """
         {
           "schemaVersion": "0.0",
-          "title": "Theme Signal Study",
+          "title": "Theme Study",
           "components": [
             {
               "id": "art_intro",
@@ -1784,13 +1588,10 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         var wsId = applied.Value.TargetId;
 
         var outWeb = _fx.SubDir("all_themes_web");
-        var signalDir = _fx.SubDir("signal_root");
         var built = await build.HandleAsync(new BuildWebAppCommand(
             wsId,
             outWeb,
-            IncludeAllThemes: true,
-            EmitSignal: true,
-            SignalDirectory: signalDir));
+            IncludeAllThemes: true));
 
         Assert.True(built.IsSuccess, built.Error?.Description);
         var css = await File.ReadAllTextAsync(Path.Combine(outWeb, "styles.css"));
@@ -1804,16 +1605,6 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
         Assert.Contains("mby-theme-applied", js);
         Assert.Contains("127.0.0.1", js);
         Assert.Contains("localhost", js);
-
-        var signalFile = Path.Combine(signalDir, ".meloberry", "events.jsonl");
-        Assert.True(File.Exists(signalFile));
-        Assert.False(File.Exists(signalFile + ".tmp"));
-        var signalText = await File.ReadAllTextAsync(signalFile);
-        Assert.Contains("\"version\":0", signalText);
-        Assert.Contains("\"event\":\"webapp_built\"", signalText);
-        Assert.Contains($"\"workspaceId\":\"{wsId}\"", signalText);
-        Assert.Contains("Theme Signal Study", signalText);
-        Assert.Contains("\"producer\":\"mby/", signalText);
     }
 
     [Fact]
@@ -2161,52 +1952,5 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.True(File.Exists(Path.Combine(mdOutDir, "keep.txt")));
         Assert.DoesNotContain(Directory.GetFiles(mdOutDir), f => f.EndsWith(".md", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("{\"stale\":true}", await File.ReadAllTextAsync(jsonOut));
-    }
-
-    [Fact]
-    public async Task SignalWatcher_DetectsTrimRewrite_And_PreservesUnseenEvents()
-    {
-        var wsDir = _fx.SubDir("sig_rewrite_ws");
-        var metaDir = Path.Combine(wsDir, ".meloberry");
-        Directory.CreateDirectory(metaDir);
-        var eventsPath = FileBuildSignalWriter.ResolveEventsFilePath(wsDir);
-
-        var seedLine = JsonSerializer.Serialize(new
-        {
-            version = 1, id = "sig-0", timestamp = DateTimeOffset.UtcNow.ToString("O"),
-            @event = "draft_updated", source = "cli", producer = "mby/0.3.0",
-            workspacePath = wsDir, op = "patch", summary = "Seed"
-        }) + "\n";
-        await File.WriteAllTextAsync(eventsPath, seedLine);
-
-        var bus = new InMemoryWorkspaceEventBus();
-        var observed = new ConcurrentQueue<DraftUpdatedEvent>();
-        using var sub = bus.SubscribeDraftUpdated(observed.Enqueue);
-        using var watcher = new FileSystemWorkspaceSignalWatcher(bus, debounceMs: 25);
-        watcher.Watch(wsDir);
-
-        // Simulate trim rewrite where prefix changes AND file length exceeds original offset
-        var rewritten =
-            JsonSerializer.Serialize(new
-            {
-                version = 1, id = "sig-1", timestamp = DateTimeOffset.UtcNow.ToString("O"),
-                @event = "draft_updated", source = "cli", producer = "mby/0.3.0",
-                workspacePath = wsDir, op = "patch", summary = "After trim 1"
-            }) + "\n" +
-            JsonSerializer.Serialize(new
-            {
-                version = 1, id = "sig-2", timestamp = DateTimeOffset.UtcNow.ToString("O"),
-                @event = "draft_updated", source = "cli", producer = "mby/0.3.0",
-                workspacePath = wsDir, op = "patch", summary = "After trim 2 with extra payload"
-            }) + "\n";
-        await File.WriteAllTextAsync(eventsPath, rewritten);
-
-        var deadline = DateTime.UtcNow.AddSeconds(4);
-        while (DateTime.UtcNow < deadline && observed.Count < 2)
-            await Task.Delay(40);
-
-        Assert.Contains(observed, e => e.Summary == "After trim 1");
-        Assert.Contains(observed, e => e.Summary == "After trim 2 with extra payload");
-        Assert.DoesNotContain(observed, e => e.Summary == "Seed");
     }
 }

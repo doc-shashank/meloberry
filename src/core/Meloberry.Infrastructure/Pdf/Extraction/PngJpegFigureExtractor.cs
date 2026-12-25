@@ -7,6 +7,7 @@ using Meloberry.Domain.Pdf.Documents;
 using Meloberry.Domain.Pdf.Extraction;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.Pdf.Analysis;
 using Meloberry.Infrastructure.Pdf.Documents;
 
 namespace Meloberry.Infrastructure.Pdf.Extraction;
@@ -16,7 +17,8 @@ public sealed class PngJpegFigureExtractor(
     IFigureLabelDetector labelDetector,
     IPdfTableExtractor? tableExtractor = null,
     IPdfVectorExporter? vectorExporter = null,
-    ISubPanelDetector? subPanelDetector = null) : IFigureImageExtractor, IPageSnapshotExporter
+    ISubPanelDetector? subPanelDetector = null,
+    HybridOnnxPdfIngestionEngine? pdfEngine = null) : IFigureImageExtractor, IPageSnapshotExporter
 {
     public async Task<Result<ExtractedFigureArtifact>> ExtractFigureAsync(
         PdfDocument document,
@@ -89,6 +91,27 @@ public sealed class PngJpegFigureExtractor(
                 markdownPath = Path.Combine(outputDirectory, $"{baseStem}.md");
                 await File.WriteAllTextAsync(markdownPath, tableMd, cancellationToken);
                 markdownBytes = new FileInfo(markdownPath).Length;
+            }
+            else if (!isTable && pdfEngine is not null &&
+                     figure.Category is FigureCategory.Box or FigureCategory.Diagram or FigureCategory.Figure)
+            {
+                var boxScenesRes = await pdfEngine.GetOrParsePageScenesAsync(document.StoredPdfPath, [figure.PageNumber], cancellationToken);
+                var boxScene = boxScenesRes.IsSuccess ? boxScenesRes.Value.Scenes.FirstOrDefault() : null;
+                if (boxScene is not null && PdfTextStructureExtractor.IsTextCalloutBox(boxScene, figure))
+                {
+                    string boxMd = PdfTextStructureExtractor.ExtractBoxMarkdown(
+                        boxScene,
+                        figure,
+                        deHyphenate: true,
+                        normalizeLigatures: true,
+                        bodyMedianFont: 9.5);
+                    if (!string.IsNullOrWhiteSpace(boxMd))
+                    {
+                        markdownPath = Path.Combine(outputDirectory, $"{baseStem}.md");
+                        await File.WriteAllTextAsync(markdownPath, boxMd, cancellationToken);
+                        markdownBytes = new FileInfo(markdownPath).Length;
+                    }
+                }
             }
 
             string? vectorSvgPath = null;

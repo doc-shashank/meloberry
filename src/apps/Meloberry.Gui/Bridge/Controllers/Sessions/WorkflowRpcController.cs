@@ -2,7 +2,6 @@ using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Domain.Kernel;
@@ -16,7 +15,6 @@ public sealed class WorkflowRpcController(
     CloseViewerTargetHandler closeViewerTargetHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
     IMutableWorkingDirectoryProvider workingDirectoryProvider,
-    IWorkspaceSignalWatcher signalWatcher,
     ICliExecutableResolver cliExecutableResolver) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
@@ -52,8 +50,6 @@ public sealed class WorkflowRpcController(
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
                     EnsureDefaultComponent: RpcParams.GetBool(parameters, "ensureDefaultComponent", defaultValue: false),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
-                    Source: "gui",
                     WriteAgentsMd: agenticMode,
                     PdfRuntimeReady: pdfRuntimeReady,
                     PresetId: RpcParams.GetString(parameters, "presetId"));
@@ -61,7 +57,7 @@ public sealed class WorkflowRpcController(
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 
-                GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, res.Value.WorkspacePath);
+                workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
 
                 return Result<object?>.Success(new
                 {
@@ -70,9 +66,7 @@ public sealed class WorkflowRpcController(
                     agentsMdPath = res.Value.AgentsMdPath,
                     exportedDocPaths = res.Value.ExportedDocPaths,
                     cliResolved = res.Value.CliResolved,
-                    cliPath = res.Value.CliPath,
-                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
-                    watchedDirectory = signalWatcher.WatchedDirectory
+                    cliPath = res.Value.CliPath
                 });
             }
 
@@ -101,7 +95,7 @@ public sealed class WorkflowRpcController(
                 var res = await openPackageForEditingHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
 
-                GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, res.Value.WorkspacePath);
+                workingDirectoryProvider.SetActiveDirectory(res.Value.WorkspacePath);
 
                 return Result<object?>.Success(new
                 {
@@ -112,9 +106,7 @@ public sealed class WorkflowRpcController(
                     copiedAssetCount = res.Value.CopiedAssetCount,
                     agentsMdPath = res.Value.AgentsMdPath,
                     cliResolved = res.Value.CliResolved,
-                    cliPath = res.Value.CliPath,
-                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
-                    watchedDirectory = signalWatcher.WatchedDirectory
+                    cliPath = res.Value.CliPath
                 });
             }
 

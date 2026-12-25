@@ -9,7 +9,8 @@ public sealed record DraftSpecValidationIssue(
     string SpecId,
     string ErrorCode,
     string Message,
-    string? Hint = null);
+    string? Hint = null,
+    string Severity = "Error");
 
 public sealed record DraftValidationErrorData(
     int IssueCount,

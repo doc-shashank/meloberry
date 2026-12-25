@@ -293,7 +293,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         Assert.True(primeRes.IsSuccess, primeRes.Error?.Description);
 
         var agentsMd = await File.ReadAllTextAsync(Path.Combine(ws, "AGENTS.md"));
-        Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", agentsMd);
+        Assert.Contains("## 5. CLI & PDF Extraction Workflow", agentsMd);
         Assert.DoesNotContain("## 6. Editing Existing `.mbypkg` Package", agentsMd);
     }
 

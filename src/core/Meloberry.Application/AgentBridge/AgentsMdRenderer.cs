@@ -73,7 +73,8 @@ public static class AgentsMdRenderer
         sb.AppendLine($"  - **Quiz questions ({questions.Count})**: {string.Join(", ", questions)}.");
         sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) provide structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
         sb.AppendLine("- **PDF Ligature & OCR Proofreading**: PDF-extracted captions and mask labels may contain font-ligature or OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`). Always proofread and clean extracted text before embedding.");
-        sb.AppendLine("- **Assets**: All `image` / `masks` paths must be workspace-relative (`assets/...`) and pass magic-byte verification (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`).");
+        sb.AppendLine("- **Assets**: Any workspace-relative image/mask path (including `.meloberry/sources/<slug>/...` straight from `mby pdf unpack` or `assets/...`) works directly and is magic-byte verified (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`). Do NOT bulk-copy unused figures into `assets/`; `draft finalize` stages and Vault-deduplicates only referenced images.");
+        sb.AppendLine("- **PDF Cache vs Media Vault**: `mby pdf unpack` / `index` stores extraction indexes in `pdf_cache` only (it does not attach the PDF to the session's Media Vault). To attach the source PDF to the published session, pass `--attach-source <pdf>` on `mby draft finalize` or run `mby media upload <pdf> --session <id> --json`.");
         sb.AppendLine("- **Never block on servers**: pass `--no-wait` on `build --preview` or `layout edit`.");
         sb.AppendLine();
     }
@@ -87,8 +88,8 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- **Refresh Docs / SDK (if missing)**: `{cmd} prime --workspace . --json`");
         sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit canonical `./session.json` (`schemaVersion: \"0.0\"`).");
         sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json`");
-        sb.AppendLine($"- **Apply & Live Studio Sync**: `{cmd} draft sync ./session.json --workspace . --json`");
-        sb.AppendLine($"- **Strict Lint Gate & Finalize**: `{cmd} check --lint --workspace . --json` *(exits `2` on any missing/invalid spec; use `{cmd} check --readiness --workspace . --json` for non-failing status)* -> `{cmd} draft finalize --workspace . --all-themes --verify --json`");
+        sb.AppendLine($"- **Apply Draft**: `{cmd} draft sync ./session.json --workspace . --json`");
+        sb.AppendLine($"- **Strict Lint Gate & Finalize**: `{cmd} check --lint --workspace . --json` *(exits `2` on any missing/invalid spec; use `{cmd} check --readiness --workspace . --json` for non-failing status)* -> `{cmd} draft finalize --workspace . --all-themes --verify --json` *(updates the workspace's bound session in place; pass `--new-session` to create a separate copy or `--attach-source <pdf>` to save the source PDF in the Media Vault)*");
         sb.AppendLine($"- **Headless QA**: `{cmd} verify ./dist_web --json`");
         sb.AppendLine($"- **Post-Study Remediation Loop**: Inspect `.meloberry/study-summary.json` or run `{cmd} review insights --workspace . --top 15 --json` to retrieve hydrated weak/leech prompts, recurring distractors, and missed sub-items -> strengthen explanations, callouts, or mnemonics in `build_study.py` / `./content/*.md` (preserving `refKey` values so SRS history reconciles) -> `{cmd} draft sync ./session.json --workspace . --json` -> `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
         sb.AppendLine();
@@ -136,9 +137,7 @@ public static class AgentsMdRenderer
           """;
 
         return $$"""
-        ## 5. Live CLI & Workspace Sync Workflow
-
-        - **Live Studio Sync**: `{{Cmd}} draft`, `{{Cmd}} preset apply`, `{{Cmd}} pdf extract`/`unpack`, and `{{Cmd}} build` append structured events to `.meloberry/events.jsonl` by default (opt out with `--no-signal` or `MBY_SIGNAL=0`). Meloberry Studio tails new events and `./assets/` changes live.
+        ## 5. CLI & PDF Extraction Workflow
         {{pdfLines}}
         """;
     }

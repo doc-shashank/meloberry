@@ -71,22 +71,6 @@
 
 ---
 
-## `.meloberry/events.jsonl` v0 Schema
-
-Each line is a self-contained JSON object appended atomically:
-
-```json
-{"version":0,"id":"a1b2c3d4e5f6...","timestamp":"2026-12-06T04:30:00.0000000Z","event":"draft_updated","source":"cli","producer":"mby/1.0.0","workspacePath":"C:/ws","op":"add-spec","summary":"Added spec"}
-```
-
-| `event` | Key Fields | Emitted By |
-| :--- | :--- | :--- |
-| `draft_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `op`, `summary`, `targetComponentId?`, `targetSpecId?`, `changedIds?` | `mby draft *`, `mby preset apply`, `mby build --sync-draft` |
-| `webapp_built` | `version`, `id`, `timestamp`, `source`, `producer`, `workspaceId`, `webOutputPath`, `title` | `mby build`, `mby draft finalize` |
-| `assets_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `changedAssets` | `mby pdf extract`, GUI `pdf.figure.extract` / `pdf.workbench.applyToSpec` |
-
----
-
 ## `.mbypkg` v0 Package Format
 
 A `.mbypkg` v0 archive (`packageVersion: "0.0"`) is a ZIP archive containing:

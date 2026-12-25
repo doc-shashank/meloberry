@@ -1,6 +1,5 @@
 using Meloberry.Application;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Gui.Bridge;
 using Meloberry.Gui.Bridge.Controllers;
 using Meloberry.Infrastructure;
@@ -47,10 +46,7 @@ public static class GuiServiceRegistration
                 typeof(GuiServiceRegistration).Assembly,
                 "Meloberry.Gui",
                 sp.GetServices<IEngineCapabilityContributor>())));
-        services.Replace(ServiceDescriptor.Singleton<ISignalPolicy>(new DefaultSignalPolicy(isAutoSignalEnabled: true)));
-        services.Replace(ServiceDescriptor.Scoped<IBuildSignalWriter, GuiEventSignalWriter>());
 
-        services.AddSingleton<WorkspaceEventBridge>();
         services.AddSingleton<RpcRouter>();
 
         RegisterController<WorkflowRpcController>(services, WorkflowRpcController.SupportedMethods);

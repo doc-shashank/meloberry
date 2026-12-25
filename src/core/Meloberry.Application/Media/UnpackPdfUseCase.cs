@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -19,8 +18,6 @@ public sealed record UnpackPdfCommand(
     bool ObfuscateLabels = false,
     string Format = "png",
     double? ConfidenceThreshold = null,
-    bool SuppressSignal = false,
-    string Source = "cli",
     int SplitLevel = 2,
     int FolderThreshold = 2,
     string? HeadingQuery = null,
@@ -30,7 +27,8 @@ public sealed record UnpackPdfCommand(
     bool TightLabelMasks = false,
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
-    bool PreserveVectors = false);
+    bool PreserveVectors = false,
+    [property: JsonIgnore] Action<PdfProgressDto>? OnProgress = null);
 
 public sealed record UnpackedFigureRef(
     string FigureId,
@@ -92,8 +90,6 @@ public sealed record UnpackPdfResponse(
     int ApproximateTokens,
     IReadOnlyList<UnpackedSectionItem> Sections,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? SignalPath = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<string>? Warnings = null,
     bool UsedSinglePassBundle = false);
 
@@ -102,10 +98,7 @@ public sealed class UnpackPdfHandler(
     ExtractPdfFiguresHandler extractFiguresHandler,
     IWorkingDirectoryProvider workingDirectoryProvider,
     IChainTransactionManager? transactionManager = null,
-    IUploadVaultStore? uploadVaultStore = null,
-    IBuildSignalWriter? signalWriter = null,
-    ISignalPolicy? signalPolicy = null,
-    IWorkspaceEventBus? eventBus = null)
+    IUploadVaultStore? uploadVaultStore = null)
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -205,11 +198,11 @@ public sealed class UnpackPdfHandler(
                 PreserveVectors: command.PreserveVectors,
                 RetainDatabase: true);
 
-            var bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(bundleTarget), onProgress: null, cancellationToken);
+            var bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(bundleTarget), command.OnProgress, cancellationToken);
             if (!bundleRes.IsSuccess && !string.Equals(bundleTarget, fullPdf, StringComparison.Ordinal) &&
                 bundleRes.Error?.Type == ErrorType.NotFound)
             {
-                bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(fullPdf), onProgress: null, cancellationToken);
+                bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(fullPdf), command.OnProgress, cancellationToken);
             }
 
             if (bundleRes.IsSuccess)
@@ -265,11 +258,20 @@ public sealed class UnpackPdfHandler(
         int totalFigures = 0;
         bool anyReview = false;
 
+        static string ResolveBundlePath(string bundleRoot, string relativeOrFull) =>
+            Path.IsPathRooted(relativeOrFull)
+                ? Path.GetFullPath(relativeOrFull)
+                : Path.GetFullPath(Path.Combine(bundleRoot, relativeOrFull));
+
+        static string? ResolveOptionalBundlePath(string bundleRoot, string? relativeOrFull) =>
+            string.IsNullOrWhiteSpace(relativeOrFull) ? null : ResolveBundlePath(bundleRoot, relativeOrFull);
+
         foreach (var sec in bundle.Sections)
         {
-            var contentRel = ToWorkspaceRelative(fullWorkspace, sec.ContentPath);
-            string markdownText = File.Exists(sec.ContentPath)
-                ? await File.ReadAllTextAsync(sec.ContentPath, cancellationToken)
+            var fullContentPath = ResolveBundlePath(fullSourcesDir, sec.ContentPath);
+            var contentRel = ToWorkspaceRelative(fullWorkspace, fullContentPath);
+            string markdownText = File.Exists(fullContentPath)
+                ? await File.ReadAllTextAsync(fullContentPath, cancellationToken)
                 : string.Empty;
 
             int words = UnpackPdfFormatting.CountWords(markdownText);
@@ -283,10 +285,10 @@ public sealed class UnpackPdfHandler(
                 var (cleanCap, capReview) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(asset.Caption);
                 if (capReview) anyReview = true;
 
-                var relImg = ToOptionalWorkspaceRelative(fullWorkspace, asset.ImagePath);
-                var relMd = ToOptionalWorkspaceRelative(fullWorkspace, asset.MarkdownPath);
-                var relCoords = ToOptionalWorkspaceRelative(fullWorkspace, asset.CoordsPath);
-                var relSvg = ToOptionalWorkspaceRelative(fullWorkspace, asset.VectorSvgPath);
+                var relImg = ToOptionalWorkspaceRelative(fullWorkspace, ResolveOptionalBundlePath(fullSourcesDir, asset.ImagePath));
+                var relMd = ToOptionalWorkspaceRelative(fullWorkspace, ResolveOptionalBundlePath(fullSourcesDir, asset.MarkdownPath));
+                var relCoords = ToOptionalWorkspaceRelative(fullWorkspace, ResolveOptionalBundlePath(fullSourcesDir, asset.CoordsPath));
+                var relSvg = ToOptionalWorkspaceRelative(fullWorkspace, ResolveOptionalBundlePath(fullSourcesDir, asset.VectorSvgPath));
 
                 if (!string.IsNullOrWhiteSpace(relImg)) changedAssets.Add(relImg);
                 if (!string.IsNullOrWhiteSpace(relMd)) changedAssets.Add(relMd);
@@ -341,26 +343,8 @@ public sealed class UnpackPdfHandler(
         var manifestRel = $"{sourcesRel}/manifest.json";
         var manifestFull = Path.Combine(fullWorkspace, manifestRel.Replace('/', Path.DirectorySeparatorChar));
         var effectiveAssetsRel = !string.IsNullOrWhiteSpace(bundle.BulkAssetsDirectory)
-            ? ToOptionalWorkspaceRelative(fullWorkspace, bundle.BulkAssetsDirectory)
+            ? ToOptionalWorkspaceRelative(fullWorkspace, ResolveOptionalBundlePath(fullSourcesDir, bundle.BulkAssetsDirectory))
             : (totalFigures > 0 ? sourcesRel : null);
-
-        string? signalPath = null;
-        var distinctChanged = changedAssets.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (!command.SuppressSignal && distinctChanged.Count > 0)
-        {
-            var source = string.IsNullOrWhiteSpace(command.Source) ? "cli" : command.Source.Trim();
-            if (signalWriter is not null)
-            {
-                signalPath = await signalWriter.WriteAssetsUpdatedSignalAsync(
-                    new AssetsSignalRequest(
-                        WorkspacePath: fullWorkspace,
-                        ChangedRelativePaths: distinctChanged,
-                        Source: source,
-                        SignalDirectory: signalPolicy?.DefaultSignalDirectory ?? fullWorkspace),
-                    cancellationToken);
-            }
-            eventBus?.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(fullWorkspace, distinctChanged, source));
-        }
 
         var response = new UnpackPdfResponse(
             DocumentId: bundle.DocumentId,
@@ -380,7 +364,6 @@ public sealed class UnpackPdfHandler(
             TotalWords: totalWords,
             ApproximateTokens: totalTokens,
             Sections: sectionItems,
-            SignalPath: signalPath,
             Warnings: warnings.Count > 0 ? warnings : null,
             UsedSinglePassBundle: true);
 
@@ -423,6 +406,7 @@ public sealed class UnpackPdfHandler(
                 fullPdf,
                 fullWorkspace,
                 command.ConfidenceThreshold,
+                onProgress: command.OnProgress,
                 ct: cancellationToken);
             if (!ingestRes.IsSuccess)
                 return ingestRes.Error!;
@@ -449,7 +433,6 @@ public sealed class UnpackPdfHandler(
 
         // 3. Extract figures unless --no-figures or document has none
         var unpackedFigures = new List<UnpackedFigureRef>();
-        string? signalPath = null;
         string? effectiveAssetsRel = null;
 
         if (!command.SkipFigures && doc.FigureCount > 0)
@@ -477,10 +460,8 @@ public sealed class UnpackPdfHandler(
                         ObfuscateAllLabels: command.ObfuscateLabels,
                         IncludeMetadata: true,
                         ConfidenceThreshold: command.ConfidenceThreshold,
-                        Source: command.Source,
-                        EmitSignal: !command.SuppressSignal,
-                        SuppressSignal: command.SuppressSignal,
                         RetainDatabase: true,
+                        OnProgress: command.OnProgress,
                         DetectLabelsMetadataOnly: !command.ObfuscateLabels,
                         SourcePdfPath: fullPdf,
                         TableFormat: command.TableFormat,
@@ -494,7 +475,6 @@ public sealed class UnpackPdfHandler(
                 if (!extractRes.IsSuccess)
                     return extractRes.Error!;
 
-                signalPath = extractRes.Value.SignalFilePath;
                 effectiveAssetsRel = assetsRel;
 
                 foreach (var fig in extractRes.Value.Figures)
@@ -612,7 +592,6 @@ public sealed class UnpackPdfHandler(
             TotalWords: totalWords,
             ApproximateTokens: totalTokens,
             Sections: sectionItems,
-            SignalPath: signalPath,
             Warnings: warnings.Count > 0 ? warnings : null,
             UsedSinglePassBundle: false);
 

@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
@@ -321,9 +320,7 @@ public sealed class ScanUnusedSessionAssetsHandler(
 public sealed class PruneUnusedSessionAssetsHandler(
     ScanUnusedSessionAssetsHandler scanHandler,
     IUploadVaultStore? uploadVaultStore = null,
-    IChainTransactionManager? transactionManager = null,
-    IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null)
+    IChainTransactionManager? transactionManager = null)
 {
     public async Task<Result<PruneUnusedSessionAssetsResponse>> HandleAsync(
         PruneUnusedSessionAssetsCommand command,
@@ -419,18 +416,6 @@ public sealed class PruneUnusedSessionAssetsHandler(
             var cleanup = await uploadVaultStore.PruneOrphanedAssetsAsync(cancellationToken);
             vaultOrphansRemoved = cleanup.RemovedAssetCount;
             vaultReclaimed = cleanup.ReclaimedBytes;
-        }
-
-        if (removedPaths.Count > 0)
-        {
-            var src = string.IsNullOrWhiteSpace(command.Source) ? "cli" : command.Source.Trim();
-            if (signalWriter is not null)
-            {
-                await signalWriter.WriteAssetsUpdatedSignalAsync(
-                    new AssetsSignalRequest(report.StorageDirectory, removedPaths, src, report.StorageDirectory),
-                    cancellationToken);
-            }
-            eventBus?.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(report.StorageDirectory, removedPaths, src));
         }
 
         return new PruneUnusedSessionAssetsResponse(

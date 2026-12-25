@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Kernel;
 using Meloberry.Gui.Hosting;
 
@@ -12,7 +11,6 @@ public sealed class ShellRpcController(
     IHostMetadataProvider hostMetadataProvider,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
     GetToolchainStatusHandler toolchainStatusHandler,
-    IWorkspaceSignalWatcher? signalWatcher = null,
     IAssetPreviewHost? assetPreviewHost = null,
     GuiHostOptions? hostOptions = null) : IRpcController
 {
@@ -70,7 +68,6 @@ public sealed class ShellRpcController(
                 metadata = hostMetadataProvider.GetMetadata(),
                 activeWorkspaceDirectory = activeWorkspaceDirectory.ActiveDirectory,
                 workspaceSpecifiedByCli = !string.IsNullOrWhiteSpace(hostOptions?.InitialWorkspaceDirectory),
-                watchedDirectory = signalWatcher?.WatchedDirectory,
                 borderlessChrome = hostOptions?.BorderlessChrome ?? false,
                 isMaximized = windowBridge.IsMaximized,
                 defaultExportDirectory = ResolveDefaultExportDirectory()

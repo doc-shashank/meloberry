@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics;
 
@@ -26,8 +25,7 @@ public sealed record WorkspaceStudySummarySidecar(
 
 public sealed class WorkspaceStudySidecarObserver(
     IReviewScheduleStore scheduleStore,
-    IWorkspaceRepository workspaceRepository,
-    IBuildSignalWriter? signalWriter = null) : IStudySidecarObserver
+    IWorkspaceRepository workspaceRepository) : IStudySidecarObserver
 {
     public const string StudySummaryRelativePath = ".meloberry/study-summary.json";
 
@@ -97,21 +95,6 @@ public sealed class WorkspaceStudySidecarObserver(
 
             var json = JsonSerializer.Serialize(sidecar, MeloberryJsonOptions.IndentedCamelCase);
             await File.WriteAllTextAsync(sidecarPath, json, cancellationToken);
-
-            if (signalWriter is not null)
-            {
-                await signalWriter.WriteStudySessionCompletedSignalAsync(
-                    new StudySessionSignalRequest(
-                        WorkspacePath: storageDir,
-                        WorkspaceId: wsId,
-                        SessionMode: sessionMode,
-                        GradedAccuracyPercent: report.Summary?.GradedAccuracyPercent ?? dash.Kpis.RecentFinalAccuracyPercent,
-                        DueCount: dash.Kpis.DueTodayCount,
-                        LeechCount: dash.Kpis.ActiveLeechCount,
-                        WeakRefKeys: topWeakRefKeys.Count > 0 ? topWeakRefKeys : topWeakQIds,
-                        Source: report.SourceOrigin),
-                    cancellationToken);
-            }
         }
     }
 

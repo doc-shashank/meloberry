@@ -215,8 +215,6 @@ export function createCreateFlowController(
         activeSessionId: res.sessionId,
         activeSession: res.session || { id: res.sessionId, title: res.draft?.title || titleInput || res.sessionId },
         activeWorkspaceDir: res.storageDirectory,
-        watchedDirectory: res.watchedDirectory || "",
-        liveSyncActive: Boolean(res.liveSyncActive),
         agentsContract: { exists: false, path: "" },
         draft: res.draft,
         activation: null,
@@ -225,13 +223,6 @@ export function createCreateFlowController(
         lastPulseIds: new Map()
       }, "session-opened");
       onWorkspaceChanged?.();
-
-      addNotification({
-        title: "Session Created",
-        message: res.draft?.title || res.sessionId,
-        kind: "ok"
-      });
-      toast(`Created '${res.draft?.title || res.sessionId}' in Study Library.`, "ok");
 
       if (checkoutAi && aiTargetDir) {
         const wb = await rpc.call("session.workbench.checkout", {
@@ -242,9 +233,7 @@ export function createCreateFlowController(
         });
         setState({
           activation: { agentsMdPath: wb.agentsMdPath, workspacePath: wb.targetDirectory },
-          agentsContract: { exists: true, path: wb.agentsMdPath },
-          liveSyncActive: Boolean(wb.liveSyncActive ?? true),
-          watchedDirectory: wb.watchedDirectory || appState.watchedDirectory
+          agentsContract: { exists: true, path: wb.agentsMdPath }
         }, "workflow-activated");
         toast(`AI Workbench exported to ${wb.targetDirectory}.`, "ok");
         editingExisting = true;

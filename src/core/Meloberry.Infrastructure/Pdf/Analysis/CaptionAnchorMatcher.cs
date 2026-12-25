@@ -31,7 +31,7 @@ internal static class CaptionAnchorMatcher
             bool hasRightColumnNeighbor = visualLines.Any(s =>
                 !ReferenceEquals(s, lead) &&
                 s.X > pageW * 0.48 &&
-                Math.Abs(s.Y - lead.Y) <= 45);
+                Math.Abs(s.Y - lead.Y) <= 140);
             bool inLeftColumn = !bareNumberLine && lead.Right < pageW * 0.52 && (lead.Width >= pageW * 0.25 || hasRightColumnNeighbor);
             bool inRightColumn = lead.X > pageW * 0.48;
             double maxVerticalGap = Math.Max(lead.FontSize * 1.45, 11.0);
@@ -81,7 +81,16 @@ internal static class CaptionAnchorMatcher
                     break;
 
                 lines.Add(nextLine);
-                sb.Append(' ').Append(nextLine.Text.Trim());
+                string nextPart = nextLine.Text.Trim();
+                if (sb.Length >= 2 && sb[^1] == '-' && char.IsLetter(sb[^2]) && nextPart.Length > 0 && char.IsLower(nextPart[0]))
+                {
+                    sb.Length--;
+                    sb.Append(nextPart);
+                }
+                else
+                {
+                    sb.Append(' ').Append(nextPart);
+                }
                 prevLine = nextLine;
             }
 
@@ -126,8 +135,8 @@ internal static class CaptionAnchorMatcher
                 }
 
                 double hGap = span.X - prev.Right;
-                bool crossesColumns = prev.Right < pageW * 0.48 && span.X > pageW * 0.50;
-                if (crossesColumns || hGap < -6 || hGap > Math.Max(28, prev.FontSize * 2.5))
+                bool crossesColumns = prev.Right < pageW * 0.51 && span.X > pageW * 0.49 && hGap >= 5.0;
+                if (crossesColumns || hGap < -6 || hGap > Math.Max(14, prev.FontSize * 1.6))
                     continue;
 
                 double minX = Math.Min(prev.X, span.X);

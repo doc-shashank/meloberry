@@ -77,9 +77,6 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.Equal("Secondary Coagulation", sections[1].GetProperty("title").GetString());
             Assert.Equal(3, sections[1].GetProperty("pageStart").GetInt32());
             Assert.Equal(1, sections[1].GetProperty("figures").GetArrayLength());
-
-            // Live Studio sync event emitted for extracted figures
-            Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
         }
 
         // 2. --pattern pages --pages 2 --no-figures --quiet

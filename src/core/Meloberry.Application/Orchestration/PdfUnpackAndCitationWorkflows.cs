@@ -98,9 +98,7 @@ public sealed class UnpackPdfToDraftHandler(
                     Mutation: new DraftMutation.AddComponent(
                         Kind: BlueprintComponentKind.Article,
                         Title: section.Title),
-                    WorkspacePath: workspaceDir,
-                    EmitSignal: false,
-                    Source: command.Source),
+                    WorkspacePath: workspaceDir),
                 cancellationToken);
             if (!addCompRes.IsSuccess) return addCompRes.Error!;
 
@@ -139,9 +137,7 @@ public sealed class UnpackPdfToDraftHandler(
                         var addTextRes = await mutateDraftHandler.HandleAsync(
                             new MutateDraftCommand(
                                 Mutation: new DraftMutation.AddSpec(ComponentId: compId, Topic: "text"),
-                                WorkspacePath: workspaceDir,
-                                EmitSignal: false,
-                                Source: command.Source),
+                                WorkspacePath: workspaceDir),
                             cancellationToken);
                         if (!addTextRes.IsSuccess) return addTextRes.Error!;
                         string specId = addTextRes.Value.TargetSpecId!;
@@ -159,9 +155,7 @@ public sealed class UnpackPdfToDraftHandler(
                                     SpecId: specId,
                                     ContentMode: BlueprintContentMode.Data,
                                     Data: jsonDoc.RootElement.Clone()),
-                                WorkspacePath: workspaceDir,
-                                EmitSignal: false,
-                                Source: command.Source),
+                                WorkspacePath: workspaceDir),
                             cancellationToken);
                         if (!saveRes.IsSuccess) return saveRes.Error!;
                         latestDraft = saveRes.Value.Draft;
@@ -218,9 +212,7 @@ public sealed class UnpackPdfToDraftHandler(
                 var addSpecRes = await mutateDraftHandler.HandleAsync(
                     new MutateDraftCommand(
                         Mutation: new DraftMutation.AddSpec(ComponentId: compId, Topic: canonicalTopic),
-                        WorkspacePath: workspaceDir,
-                        EmitSignal: false,
-                        Source: command.Source),
+                        WorkspacePath: workspaceDir),
                     cancellationToken);
                 if (!addSpecRes.IsSuccess) return addSpecRes.Error!;
                 string specId = addSpecRes.Value.TargetSpecId!;

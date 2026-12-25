@@ -114,125 +114,571 @@ public sealed partial class PdfTextStructureExtractor(
         var blocks = new List<DocumentTextBlock>();
         int blockIdx = 1;
 
-        foreach (var (scene, lines) in pageLineSets)
+        foreach (var (scene, rawLines) in pageLineSets)
         {
-            if (lines.Count == 0) continue;
-
             double pageW = scene.PageInfo.WidthPts;
             double pageH = scene.PageInfo.HeightPts;
-            var orderedLines = OrderLinesInReadingOrder(lines, pageW);
+            var pageBlocks = new List<DocumentTextBlock>();
 
-            var currentGroup = new List<ParsedTextSpan>();
-            bool currentIsHeaderFooter = false;
-
-            void FlushGroup()
+            if (rawLines.Count > 0)
             {
-                if (currentGroup.Count == 0) return;
+                var lines = PreprocessPageSpans(rawLines, bodyMedianFont, pageW);
+                var orderedLines = OrderLinesInReadingOrder(lines, pageW);
+                double modalLineGap = ComputeModalLineGap(orderedLines, pageW);
 
-                string joined = JoinGroupLines(currentGroup, options.DeHyphenate, options.NormalizeLigatures);
-                if (!string.IsNullOrWhiteSpace(joined))
+                var currentGroup = new List<ParsedTextSpan>();
+                bool currentIsHeaderFooter = false;
+
+                void FlushGroup()
                 {
-                    double minX = currentGroup.Min(s => s.X);
-                    double minY = currentGroup.Min(s => s.Y);
-                    double maxX = currentGroup.Max(s => s.Right);
-                    double maxY = currentGroup.Max(s => s.Bottom);
-                    var box = new BoundingBox(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY)).ClampToPage(pageW, pageH);
-                    double avgFont = Math.Round(currentGroup.Average(s => s.FontSize), 2);
-                    bool isBold = currentGroup.Count(s => s.IsBold) * 2 >= currentGroup.Count;
-                    bool isItalic = currentGroup.Count(s => s.IsItalic) * 2 >= currentGroup.Count;
+                    if (currentGroup.Count == 0) return;
 
-                    var (kind, headingLevel) = ClassifyBlock(joined, currentGroup.Count, avgFont, isBold, bodyMedianFont, currentIsHeaderFooter);
-                    if (kind == TextBlockKind.HeaderFooter && options.ExcludeHeadersFooters)
+                    string joined = JoinGroupLines(currentGroup, options.DeHyphenate, options.NormalizeLigatures);
+                    if (!string.IsNullOrWhiteSpace(joined))
                     {
-                        currentGroup.Clear();
-                        return;
-                    }
-                    if (kind == TextBlockKind.Caption && !options.IncludeCaptions)
-                    {
-                        currentGroup.Clear();
-                        return;
+                        double minX = currentGroup.Min(s => s.X);
+                        double minY = currentGroup.Min(s => s.Y);
+                        double maxX = currentGroup.Max(s => s.Right);
+                        double maxY = currentGroup.Max(s => s.Bottom);
+                        var box = new BoundingBox(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY)).ClampToPage(pageW, pageH);
+                        double avgFont = Math.Round(currentGroup.Average(s => s.FontSize), 2);
+                        bool isBold = currentGroup.Count(s => s.IsBold) * 2 >= currentGroup.Count;
+                        bool isItalic = currentGroup.Count(s => s.IsItalic) * 2 >= currentGroup.Count;
+
+                        var (kind, headingLevel) = ClassifyBlock(joined, currentGroup.Count, avgFont, isBold, bodyMedianFont, currentIsHeaderFooter);
+                        if (kind == TextBlockKind.HeaderFooter && options.ExcludeHeadersFooters)
+                        {
+                            currentGroup.Clear();
+                            return;
+                        }
+                        if (kind == TextBlockKind.Caption && !options.IncludeCaptions)
+                        {
+                            currentGroup.Clear();
+                            return;
+                        }
+
+                        pageBlocks.Add(new DocumentTextBlock(
+                            blockIdx++,
+                            scene.PageInfo.PageNumber,
+                            kind,
+                            headingLevel,
+                            joined,
+                            box,
+                            avgFont,
+                            isBold,
+                            isItalic));
                     }
 
-                    blocks.Add(new DocumentTextBlock(
-                        blockIdx++,
-                        scene.PageInfo.PageNumber,
-                        kind,
-                        headingLevel,
-                        joined,
-                        box,
-                        avgFont,
-                        isBold,
-                        isItalic));
+                    currentGroup.Clear();
                 }
 
-                currentGroup.Clear();
+                foreach (var line in orderedLines)
+                {
+                    bool isEdgeHf = IsHeaderOrFooterLine(line, pageH, headerFooterFreq, pageLineSets.Count);
+                    if (currentGroup.Count == 0)
+                    {
+                        currentGroup.Add(line);
+                        currentIsHeaderFooter = isEdgeHf;
+                        continue;
+                    }
+
+                    var prev = currentGroup[^1];
+                    if (ShouldStartNewBlock(prev, line, currentIsHeaderFooter, isEdgeHf, pageW, bodyMedianFont, modalLineGap))
+                    {
+                        FlushGroup();
+                        currentGroup.Add(line);
+                        currentIsHeaderFooter = isEdgeHf;
+                    }
+                    else
+                    {
+                        currentGroup.Add(line);
+                    }
+                }
+
+                FlushGroup();
             }
 
-            foreach (var line in orderedLines)
+            // Reconstruct known Table & text-rich Box figures on this page and insert them into pageBlocks in column-aware reading order
+            if (figuresByPage.TryGetValue(scene.PageInfo.PageNumber, out var pageFigsOnPage))
             {
-                bool isEdgeHf = IsHeaderOrFooterLine(line, pageH, headerFooterFreq, pageLineSets.Count);
-                if (currentGroup.Count == 0)
+                if (options.IncludeTables)
                 {
-                    currentGroup.Add(line);
-                    currentIsHeaderFooter = isEdgeHf;
-                    continue;
+                    var tableFigs = pageFigsOnPage
+                        .Where(f => f.Category == FigureCategory.Table)
+                        .OrderBy(f => f.BoundingBox.Y)
+                        .ThenBy(f => f.BoundingBox.X)
+                        .ToList();
+
+                    foreach (var tf in tableFigs)
+                    {
+                        var table = PdfTableStructureExtractor.ReconstructFromScene(scene, tf.BoundingBox, tf.Id, tf.Caption, tf.FigureNumber);
+                        string md = table.ToMarkdown(includeCaption: options.IncludeCaptions);
+                        if (!string.IsNullOrWhiteSpace(md))
+                        {
+                            var tblBlock = new DocumentTextBlock(
+                                blockIdx++,
+                                scene.PageInfo.PageNumber,
+                                TextBlockKind.Table,
+                                null,
+                                md,
+                                tf.BoundingBox,
+                                bodyMedianFont,
+                                IsBold: false,
+                                IsItalic: false);
+                            InsertIntoPageBlocksInReadingOrder(pageBlocks, tblBlock, pageW);
+                        }
+                    }
                 }
 
-                var prev = currentGroup[^1];
-                if (ShouldStartNewBlock(prev, line, currentIsHeaderFooter, isEdgeHf, pageW, bodyMedianFont))
-                {
-                    FlushGroup();
-                    currentGroup.Add(line);
-                    currentIsHeaderFooter = isEdgeHf;
-                }
-                else
-                {
-                    currentGroup.Add(line);
-                }
-            }
-
-            FlushGroup();
-
-            // Reconstruct known Table figures on this page as structured Markdown Table blocks in reading order
-            if (options.IncludeTables &&
-                figuresByPage.TryGetValue(scene.PageInfo.PageNumber, out var pageTables))
-            {
-                var tableFigs = pageTables
-                    .Where(f => f.Category == FigureCategory.Table)
+                var calloutBoxes = pageFigsOnPage
+                    .Where(f => f.Category != FigureCategory.Table && IsTextCalloutBox(scene, f))
                     .OrderBy(f => f.BoundingBox.Y)
                     .ThenBy(f => f.BoundingBox.X)
                     .ToList();
 
-                foreach (var tf in tableFigs)
+                foreach (var bf in calloutBoxes)
                 {
-                    var table = PdfTableStructureExtractor.ReconstructFromScene(scene, tf.BoundingBox, tf.Id, tf.Caption, tf.FigureNumber);
-                    string md = table.ToMarkdown(includeCaption: options.IncludeCaptions);
-                    if (!string.IsNullOrWhiteSpace(md))
+                    string boxMd = ExtractBoxMarkdown(scene, bf, options.DeHyphenate, options.NormalizeLigatures, bodyMedianFont);
+                    if (!string.IsNullOrWhiteSpace(boxMd))
                     {
-                        blocks.Add(new DocumentTextBlock(
+                        var boxBlock = new DocumentTextBlock(
                             blockIdx++,
                             scene.PageInfo.PageNumber,
-                            TextBlockKind.Table,
+                            TextBlockKind.Paragraph,
                             null,
-                            md,
-                            tf.BoundingBox,
+                            boxMd,
+                            bf.BoundingBox,
                             bodyMedianFont,
                             IsBold: false,
-                            IsItalic: false));
+                            IsItalic: false);
+                        InsertIntoPageBlocksInReadingOrder(pageBlocks, boxBlock, pageW);
                     }
                 }
             }
+
+            blocks.AddRange(pageBlocks);
         }
 
-        // Keep blocks ordered by page, then vertical position on page so inline reconstructed tables land in reading order
+        // Preserve per-page column-aware reading order without scrambling two-column pages by global Y
         var orderedBlocks = blocks
-            .OrderBy(b => b.PageNumber)
-            .ThenBy(b => b.BoundingBoxPts.Y)
-            .ThenBy(b => b.Index)
             .Select((b, idx) => b with { Index = idx + 1 })
             .ToList();
 
         return new ExtractedTextDocument(documentId, pdfPath, totalPages, orderedBlocks, FromCache: false);
+    }
+
+    internal static bool IsTextCalloutBox(ParsedPageScene scene, DocumentFigure fig)
+    {
+        if (fig.Category == FigureCategory.Box)
+            return true;
+
+        if (fig.Category is not (FigureCategory.Diagram or FigureCategory.Figure))
+            return false;
+
+        var b = fig.BoundingBox;
+        // Skip figures that contain embedded raster images (photomicrographs, diagrams with bitmaps)
+        foreach (var img in scene.ImagePlacements)
+        {
+            double interLeft = Math.Max(b.X, img.Box.X);
+            double interTop = Math.Max(b.Y, img.Box.Y);
+            double interRight = Math.Min(b.Right, img.Box.Right);
+            double interBottom = Math.Min(b.Bottom, img.Box.Bottom);
+            if (interRight > interLeft + 4 && interBottom > interTop + 4)
+            {
+                double interArea = (interRight - interLeft) * (interBottom - interTop);
+                double figArea = Math.Max(1.0, b.Width * b.Height);
+                if (interArea / figArea >= 0.08)
+                    return false;
+            }
+        }
+
+        int wordCount = 0;
+        int lineCount = 0;
+        foreach (var span in scene.TextSpans)
+        {
+            if (string.IsNullOrWhiteSpace(span.Text)) continue;
+            double cx = span.X + span.Width * 0.5;
+            double cy = span.Y + span.EffectiveHeight * 0.5;
+            if (cx >= b.X - 2 && cx <= b.Right + 2 && cy >= b.Y - 2 && cy <= b.Bottom + 2)
+            {
+                lineCount++;
+                wordCount += span.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+            }
+        }
+
+        return wordCount >= 40 && lineCount >= 5;
+    }
+
+    internal static string ExtractBoxMarkdown(
+        ParsedPageScene scene,
+        DocumentFigure fig,
+        bool deHyphenate,
+        bool normalizeLigatures,
+        double bodyMedianFont)
+    {
+        var b = fig.BoundingBox;
+        var insideSpans = scene.TextSpans
+            .Where(s => !string.IsNullOrWhiteSpace(s.Text))
+            .Where(s =>
+            {
+                double cx = s.X + s.Width * 0.5;
+                double cy = s.Y + s.EffectiveHeight * 0.5;
+                return cx >= b.X - 2 && cx <= b.Right + 2 && cy >= b.Y - 2 && cy <= b.Bottom + 2;
+            })
+            .ToList();
+
+        if (insideSpans.Count == 0)
+            return string.Empty;
+
+        var boxFontSamples = insideSpans
+            .Where(s => s.Text.Trim().Length >= 10)
+            .Select(s => Math.Round(s.FontSize, 1))
+            .ToList();
+        double boxMedianFont = ComputeMedian(boxFontSamples, fallback: bodyMedianFont > 0 ? bodyMedianFont : 9.5);
+
+        // Merge same-line spans inside box, snap hanging bullets, and fold inline scripts
+        var merged = PageFigureDetector.MergeTextSpansOnSameLine(insideSpans, maxGapPts: 14.0);
+        var prepped = PreprocessPageSpans(merged, boxMedianFont, b.Width + b.X * 2);
+        var ordered = OrderBoxLines(prepped, b);
+        double modalGap = ComputeModalLineGap(ordered, b.Width + b.X * 2);
+
+        var paragraphs = new List<(bool IsListItem, bool IsHeading, string Text)>();
+        var group = new List<ParsedTextSpan>();
+
+        void FlushBoxGroup()
+        {
+            if (group.Count == 0) return;
+            string joined = JoinGroupLines(group, deHyphenate, normalizeLigatures);
+            if (!string.IsNullOrWhiteSpace(joined))
+            {
+                bool isList = ListItemPrefixRegex().IsMatch(joined);
+                bool isBold = group.Count(s => s.IsBold) * 2 >= group.Count;
+                double avgFont = group.Average(s => s.FontSize);
+                bool isHeading = !isList && group.Count <= 2 && joined.Length <= 100 && !joined.EndsWith('.') &&
+                                 (isBold || avgFont >= boxMedianFont * 1.12);
+                if (isList && joined.Length >= 2 && joined[0] is '•' or '◦' or '▪' or '▫' or '‣' or '●' or '○' or '■' or '□')
+                    joined = joined[1..].TrimStart();
+                paragraphs.Add((isList, isHeading, joined));
+            }
+            group.Clear();
+        }
+
+        foreach (var line in ordered)
+        {
+            if (group.Count == 0)
+            {
+                group.Add(line);
+                continue;
+            }
+            var prev = group[^1];
+            double vGap = line.Y - prev.Bottom;
+            double lineH = Math.Max(prev.EffectiveHeight, line.EffectiveHeight);
+            bool split = line.Y < prev.Y - 4.0 ||
+                         vGap > Math.Max(modalGap * 1.45, lineH * 0.45) ||
+                         Math.Abs(line.FontSize - prev.FontSize) >= 1.2 ||
+                         (prev.IsBold != line.IsBold && prev.Text.Trim().Length <= 60 && !prev.Text.TrimEnd().EndsWith(',')) ||
+                         ListItemPrefixRegex().IsMatch(line.Text.TrimStart());
+            if (split)
+            {
+                FlushBoxGroup();
+                group.Add(line);
+            }
+            else
+            {
+                group.Add(line);
+            }
+        }
+        FlushBoxGroup();
+
+        if (paragraphs.Count == 0)
+            return string.Empty;
+
+        string boxTag = !string.IsNullOrWhiteSpace(fig.Label)
+            ? fig.Label.Trim()
+            : (!string.IsNullOrWhiteSpace(fig.FigureNumber) ? $"Box {fig.FigureNumber}" : $"Box p{fig.PageNumber}.{fig.PageFigureIndex}");
+
+        var sb = new StringBuilder();
+        sb.Append("> **[").Append(boxTag).AppendLine("]**");
+        foreach (var (isList, isHeading, text) in paragraphs)
+        {
+            sb.AppendLine(">");
+            if (isList)
+                sb.Append("> - ").AppendLine(text);
+            else if (isHeading)
+                sb.Append("> **").Append(text).AppendLine("**");
+            else
+                sb.Append("> ").AppendLine(text);
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private static List<ParsedTextSpan> OrderBoxLines(List<ParsedTextSpan> lines, BoundingBox box)
+    {
+        double midX = box.X + box.Width * 0.5;
+        var leftOnly = lines.Where(l => l.Right < midX + box.Width * 0.04).ToList();
+        var rightOnly = lines.Where(l => l.X > midX - box.Width * 0.04).ToList();
+        bool isTwoColBox = box.Width >= 300 && leftOnly.Count >= 4 && rightOnly.Count >= 4;
+        if (!isTwoColBox)
+            return lines.OrderBy(l => Math.Round(l.Y / 2.5)).ThenBy(l => l.X).ToList();
+
+        var spanning = lines
+            .Where(l => !(l.Right < midX + box.Width * 0.04) && !(l.X > midX - box.Width * 0.04))
+            .OrderBy(l => Math.Round(l.Y / 2.5))
+            .ThenBy(l => l.X)
+            .ToList();
+
+        int bands = spanning.Count + 1;
+        var leftBands = Enumerable.Range(0, bands).Select(_ => new List<ParsedTextSpan>()).ToArray();
+        var rightBands = Enumerable.Range(0, bands).Select(_ => new List<ParsedTextSpan>()).ToArray();
+
+        foreach (var l in lines)
+        {
+            if (!(l.Right < midX + box.Width * 0.04) && !(l.X > midX - box.Width * 0.04))
+                continue;
+            double cy = l.Y + l.EffectiveHeight * 0.5;
+            int band = 0;
+            while (band < spanning.Count && cy >= spanning[band].Y + spanning[band].EffectiveHeight * 0.5)
+                band++;
+            if (l.X + l.Width * 0.5 < midX)
+                leftBands[band].Add(l);
+            else
+                rightBands[band].Add(l);
+        }
+
+        var ordered = new List<ParsedTextSpan>(lines.Count);
+        for (int i = 0; i < bands; i++)
+        {
+            ordered.AddRange(leftBands[i].OrderBy(l => Math.Round(l.Y / 2.5)).ThenBy(l => l.X));
+            ordered.AddRange(rightBands[i].OrderBy(l => Math.Round(l.Y / 2.5)).ThenBy(l => l.X));
+            if (i < spanning.Count)
+                ordered.Add(spanning[i]);
+        }
+        return ordered;
+    }
+
+    private static void InsertIntoPageBlocksInReadingOrder(
+        List<DocumentTextBlock> pageBlocks,
+        DocumentTextBlock inserted,
+        double pageW)
+    {
+        if (pageBlocks.Count == 0)
+        {
+            pageBlocks.Add(inserted);
+            return;
+        }
+
+        bool pageIsTwoCol = pageBlocks.Count(b => b.BoundingBoxPts.Right < pageW * 0.54) >= 2 &&
+                            pageBlocks.Count(b => b.BoundingBoxPts.X > pageW * 0.46) >= 2;
+        var ib = inserted.BoundingBoxPts;
+        bool insLeft = pageIsTwoCol && ib.Right < pageW * 0.54;
+        bool insRight = pageIsTwoCol && ib.X > pageW * 0.46;
+
+        if (!pageIsTwoCol || (!insLeft && !insRight))
+        {
+            int idx = pageBlocks.FindIndex(b => b.BoundingBoxPts.Y > ib.Y);
+            if (idx < 0) pageBlocks.Add(inserted);
+            else pageBlocks.Insert(idx, inserted);
+            return;
+        }
+
+        if (insLeft)
+        {
+            int lastLeftIdx = -1;
+            for (int i = 0; i < pageBlocks.Count; i++)
+            {
+                var bb = pageBlocks[i].BoundingBoxPts;
+                bool isLeft = bb.Right < pageW * 0.54;
+                if (isLeft)
+                {
+                    if (bb.Y > ib.Y)
+                    {
+                        pageBlocks.Insert(i, inserted);
+                        return;
+                    }
+                    lastLeftIdx = i;
+                }
+                else if (lastLeftIdx >= 0 && bb.X > pageW * 0.46)
+                {
+                    pageBlocks.Insert(lastLeftIdx + 1, inserted);
+                    return;
+                }
+            }
+            if (lastLeftIdx >= 0) pageBlocks.Insert(lastLeftIdx + 1, inserted);
+            else pageBlocks.Insert(0, inserted);
+            return;
+        }
+
+        // Right column
+        int lastRightIdx = -1;
+        for (int i = 0; i < pageBlocks.Count; i++)
+        {
+            var bb = pageBlocks[i].BoundingBoxPts;
+            bool isRight = bb.X > pageW * 0.46;
+            if (isRight)
+            {
+                if (bb.Y > ib.Y)
+                {
+                    pageBlocks.Insert(i, inserted);
+                    return;
+                }
+                lastRightIdx = i;
+            }
+        }
+        if (lastRightIdx >= 0) pageBlocks.Insert(lastRightIdx + 1, inserted);
+        else pageBlocks.Add(inserted);
+    }
+
+    private static List<ParsedTextSpan> PreprocessPageSpans(List<ParsedTextSpan> rawSpans, double bodyMedianFont, double pageW)
+    {
+        if (rawSpans.Count <= 1)
+            return rawSpans;
+
+        var working = rawSpans.ToList();
+        var consumed = new bool[working.Count];
+        double midX = pageW * 0.50;
+
+        // 1. Snap lone hanging-indent bullet spans onto the start of the text line immediately to their right
+        for (int i = 0; i < working.Count; i++)
+        {
+            if (consumed[i]) continue;
+            var b = working[i];
+            string bt = b.Text.Trim();
+            if (bt.Length != 1 || bt[0] is not ('•' or '◦' or '▪' or '▫' or '‣' or '●' or '○' or '■' or '□'))
+                continue;
+
+            double bMidY = b.Y + b.EffectiveHeight * 0.5;
+            int bestIdx = -1;
+            double bestScore = double.MaxValue;
+            for (int j = 0; j < working.Count; j++)
+            {
+                if (i == j || consumed[j]) continue;
+                var c = working[j];
+                if (string.IsNullOrWhiteSpace(c.Text)) continue;
+                if (b.Right < midX && c.X > midX + 4) continue;
+                double dx = c.X - b.Right;
+                if (dx < -4.0 || dx > Math.Max(28.0, bodyMedianFont * 3.0)) continue;
+                double cMidY = c.Y + c.EffectiveHeight * 0.5;
+                double dy = Math.Abs(cMidY - bMidY);
+                if (dy > Math.Max(5.5, bodyMedianFont * 0.65)) continue;
+
+                double score = dy * 3.0 + Math.Max(0, dx);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestIdx = j;
+                }
+            }
+
+            if (bestIdx >= 0)
+            {
+                var host = working[bestIdx];
+                double minX = Math.Min(b.X, host.X);
+                double maxX = Math.Max(b.Right, host.Right);
+                working[bestIdx] = host with
+                {
+                    X = minX,
+                    Width = Math.Max(1, maxX - minX),
+                    Text = $"• {host.Text.TrimStart()}"
+                };
+                consumed[i] = true;
+            }
+        }
+
+        // 2. Fold orphaned small subscript/superscript spans inline into their host line
+        for (int i = 0; i < working.Count; i++)
+        {
+            if (consumed[i]) continue;
+            var s = working[i];
+            string st = s.Text.Trim();
+            if (st.Length == 0 || st.Length > 8) continue;
+            if (s.FontSize > bodyMedianFont * 0.85) continue;
+            if (ListItemPrefixRegex().IsMatch(st)) continue;
+
+            double sMidY = s.Y + s.EffectiveHeight * 0.5;
+            int bestHost = -1;
+            double bestDist = double.MaxValue;
+            for (int j = 0; j < working.Count; j++)
+            {
+                if (i == j || consumed[j]) continue;
+                var h = working[j];
+                if (h.FontSize < bodyMedianFont * 0.85 && h.Text.Trim().Length <= 8) continue;
+                if ((s.Right < midX && h.X > midX + 4) || (h.Right < midX && s.X > midX + 4)) continue;
+
+                double vPad = Math.Max(4.5, h.EffectiveHeight * 0.55);
+                if (sMidY < h.Y - vPad || sMidY > h.Bottom + vPad) continue;
+
+                bool insideOrAdjacent = s.X >= h.X - 3.0 && s.X <= h.Right + Math.Max(12.0, h.FontSize * 1.25);
+                if (!insideOrAdjacent) continue;
+
+                double hMidY = h.Y + h.EffectiveHeight * 0.5;
+                double dist = Math.Abs(sMidY - hMidY) + Math.Max(0, s.X - h.Right);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestHost = j;
+                }
+            }
+
+            if (bestHost >= 0)
+            {
+                var h = working[bestHost];
+                string mergedText;
+                if (s.X >= h.Right - 2.0)
+                {
+                    mergedText = h.Text.TrimEnd() + st;
+                }
+                else
+                {
+                    double frac = Math.Clamp((s.X - h.X) / Math.Max(1.0, h.Width), 0.0, 1.0);
+                    int insertPos = Math.Clamp((int)Math.Round(frac * h.Text.Length), 0, h.Text.Length);
+                    // Snap to nearest space or token end so we don't split inside a normal word unnecessarily
+                    while (insertPos < h.Text.Length && !char.IsWhiteSpace(h.Text[insertPos]) && insertPos - (int)Math.Round(frac * h.Text.Length) <= 3)
+                        insertPos++;
+                    mergedText = h.Text.Insert(insertPos, st);
+                }
+
+                double minX = Math.Min(h.X, s.X);
+                double maxX = Math.Max(h.Right, s.Right);
+                working[bestHost] = h with
+                {
+                    X = minX,
+                    Width = Math.Max(1, maxX - minX),
+                    Text = mergedText
+                };
+                consumed[i] = true;
+            }
+        }
+
+        var result = new List<ParsedTextSpan>(working.Count);
+        for (int i = 0; i < working.Count; i++)
+        {
+            if (!consumed[i])
+                result.Add(working[i]);
+        }
+        return result;
+    }
+
+    private static double ComputeModalLineGap(List<ParsedTextSpan> orderedLines, double pageW)
+    {
+        var gaps = new List<double>();
+        for (int i = 1; i < orderedLines.Count; i++)
+        {
+            var prev = orderedLines[i - 1];
+            var curr = orderedLines[i];
+            if (curr.Y < prev.Y - 2.0) continue;
+            if (prev.Right < pageW * 0.52 && curr.X > pageW * 0.48) continue;
+            if (Math.Abs(curr.FontSize - prev.FontSize) >= 1.0) continue;
+            double gap = curr.Y - prev.Bottom;
+            if (gap is >= 0.0 and <= 12.0)
+                gaps.Add(Math.Round(gap, 1));
+        }
+
+        if (gaps.Count < 3)
+            return 3.0;
+
+        gaps.Sort();
+        return gaps[gaps.Count / 2];
     }
 
     private static bool IsInsideAnyFigureArtwork(ParsedTextSpan span, List<DocumentFigure> pageFigs)
@@ -311,8 +757,8 @@ public sealed partial class PdfTextStructureExtractor(
         var ordered = new List<ParsedTextSpan>(lines.Count);
         for (int b = 0; b < bands; b++)
         {
-            ordered.AddRange(leftBands[b].OrderBy(l => l.Y).ThenBy(l => l.X));
-            ordered.AddRange(rightBands[b].OrderBy(l => l.Y).ThenBy(l => l.X));
+            ordered.AddRange(leftBands[b].OrderBy(l => Math.Round(l.Y / 2.5)).ThenBy(l => l.X));
+            ordered.AddRange(rightBands[b].OrderBy(l => Math.Round(l.Y / 2.5)).ThenBy(l => l.X));
             if (b < spanning.Count)
                 ordered.Add(spanning[b]);
         }
@@ -325,7 +771,8 @@ public sealed partial class PdfTextStructureExtractor(
         bool prevHf,
         bool currHf,
         double pageW,
-        double bodyMedianFont)
+        double bodyMedianFont,
+        double modalLineGap = 3.0)
     {
         if (prevHf != currHf) return true;
 
@@ -335,7 +782,8 @@ public sealed partial class PdfTextStructureExtractor(
 
         double vGap = curr.Y - prev.Bottom;
         double lineH = Math.Max(prev.EffectiveHeight, curr.EffectiveHeight);
-        if (vGap > Math.Max(lineH * 0.65, 8.5)) return true;
+        double paragraphGapThreshold = Math.Clamp(Math.Max(modalLineGap * 1.45, lineH * 0.42), 3.5, Math.Max(lineH * 0.65, 8.5));
+        if (vGap > paragraphGapThreshold) return true;
 
         if (Math.Abs(curr.FontSize - prev.FontSize) >= 1.2) return true;
         if (prev.IsBold != curr.IsBold && (prev.FontSize >= bodyMedianFont * 1.05 || curr.FontSize >= bodyMedianFont * 1.05))
@@ -376,22 +824,28 @@ public sealed partial class PdfTextStructureExtractor(
             return (TextBlockKind.ListItem, null);
 
         double ratio = bodyMedianFont > 0 ? fontSize / bodyMedianFont : 1.0;
-        bool shortBlock = lineCount <= 3 && text.Length <= 160;
+        string trimmed = text.Trim();
+        bool shortBlock = lineCount <= 3 && trimmed.Length <= 160;
+        bool looksLikeTinyArtifact = trimmed.Length <= 2 ||
+                                     (trimmed.Length <= 4 && !trimmed.Any(char.IsLetter));
 
-        if (ratio >= 1.55 && shortBlock) return (TextBlockKind.Heading, 1);
-        if (ratio >= 1.30 && shortBlock) return (TextBlockKind.Heading, 2);
-        if (ratio >= 1.14 && shortBlock) return (TextBlockKind.Heading, 3);
-        if (ratio >= 1.04 && isBold && shortBlock && text.Length <= 120 && !text.EndsWith('.'))
-            return (TextBlockKind.Heading, 3);
-
-        if (isBold && shortBlock && text.Length <= 110 && !text.EndsWith('.'))
+        if (!looksLikeTinyArtifact && ratio >= 0.95)
         {
-            if (NumberedHeadingRegex().IsMatch(text))
+            if (ratio >= 1.55 && shortBlock) return (TextBlockKind.Heading, 1);
+            if (ratio >= 1.30 && shortBlock) return (TextBlockKind.Heading, 2);
+            if (ratio >= 1.14 && shortBlock) return (TextBlockKind.Heading, 3);
+            if (ratio >= 1.04 && isBold && shortBlock && trimmed.Length <= 120 && !trimmed.EndsWith('.'))
+                return (TextBlockKind.Heading, 3);
+
+            if (isBold && shortBlock && trimmed.Length <= 110 && !trimmed.EndsWith('.'))
             {
-                int dotCount = text.TakeWhile(c => !char.IsWhiteSpace(c)).Count(c => c == '.');
-                return (TextBlockKind.Heading, Math.Clamp(dotCount + 2, 2, 4));
+                if (NumberedHeadingRegex().IsMatch(trimmed))
+                {
+                    int dotCount = trimmed.TakeWhile(c => !char.IsWhiteSpace(c)).Count(c => c == '.');
+                    return (TextBlockKind.Heading, Math.Clamp(dotCount + 2, 2, 4));
+                }
+                return (TextBlockKind.Heading, 4);
             }
-            return (TextBlockKind.Heading, 4);
         }
 
         return (TextBlockKind.Paragraph, null);

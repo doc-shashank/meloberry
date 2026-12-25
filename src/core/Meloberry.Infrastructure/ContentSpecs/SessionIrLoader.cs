@@ -195,6 +195,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
             var declComponents = new List<DeclarativeComponentSpec>();
             var docComponents = new List<SessionIrComponentDocument>();
             var usedCompIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedSessionRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             int cIdx = 0;
             foreach (var compEl in compsEl.EnumerateArray())
@@ -241,6 +242,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
                     issues.Add(new($"{compPath}.quizType", "Json.InvalidSpec", $"Invalid quizType '{quizTypeRaw}'. Expected 'mcq', 'flashcard', or 'mixed'.", null, normalizedCompId, null));
 
                 var effectiveCompId = normalizedCompId ?? (isQuiz ? $"q{cIdx + 1}" : $"a{cIdx + 1}");
+                usedSessionRefs.Add(effectiveCompId);
 
                 if (!compEl.TryGetProperty("specs", out var specsEl) || specsEl.ValueKind != JsonValueKind.Array)
                 {
@@ -301,8 +303,21 @@ public sealed class SessionIrLoader : ISessionIrLoader
                     }
 
                     var effectiveSpecId = validatedSpecRef ?? $"{normTopic}_{topicNum}";
-                    if (!usedSpecIds.Add(effectiveSpecId))
+                    bool dupInComp = !usedSpecIds.Add(effectiveSpecId);
+                    if (dupInComp)
+                    {
                         issues.Add(new($"{specPath}.id", "Json.DuplicateId", $"Duplicate spec id '{effectiveSpecId}' in component '{effectiveCompId}'.", null, effectiveCompId, effectiveSpecId));
+                    }
+                    else if (!string.Equals(normTopic, "link", StringComparison.OrdinalIgnoreCase) && !usedSessionRefs.Add(effectiveSpecId))
+                    {
+                        issues.Add(new(
+                            $"{specPath}.id",
+                            "Address.DuplicateRef",
+                            $"Duplicate ref '{effectiveSpecId}' across session (component '{effectiveCompId}'). Spec IDs must be unique across all components.",
+                            "Assign a unique 'id' to each block/question or use component-prefixed IDs.",
+                            effectiveCompId,
+                            effectiveSpecId));
+                    }
 
                     if (isArticle)
                     {

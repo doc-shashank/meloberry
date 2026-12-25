@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.WebApp;
 using Meloberry.Gui.Bridge;
@@ -56,18 +55,17 @@ public static class GuiApplicationHost
             webViewHost.PrewarmEnvironment();
             using var router = provider.GetRequiredService<RpcRouter>();
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
-            var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
 
             var bootDir = parsed.WorkspaceDirectory ?? workingDirectoryProvider.GetCurrentDirectory();
             if (!string.IsNullOrWhiteSpace(bootDir) && Directory.Exists(bootDir))
-                GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, bootDir);
+                workingDirectoryProvider.SetActiveDirectory(bootDir);
 
             window.Resized += (width, height) => webViewHost.Resize(width, height, window.GetWebViewInset());
             window.MaximizedStateChanged += maximized => webViewHost.PostEvent("shell.window.stateChanged", new { maximized });
             window.WorkspaceHandoffRequested += wsPath =>
             {
-                var activeRes = GuiControllerHelpers.ActivateWorkspaceWatch(workingDirectoryProvider, signalWatcher, wsPath);
+                var activeRes = workingDirectoryProvider.SetActiveDirectory(wsPath);
                 if (activeRes.IsSuccess)
                     webViewHost.PostEvent("shell.workspace.switched", new { workspacePath = activeRes.Value });
             };
@@ -147,7 +145,6 @@ public static class GuiApplicationHost
             window.SyncContext.MarkClosed();
             SynchronizationContext.SetSynchronizationContext(null);
 
-            signalWatcher.Stop();
             viewerSessions.CloseAsync().GetAwaiter().GetResult();
             webViewHost.Dispose();
             return Volatile.Read(ref exitCode);

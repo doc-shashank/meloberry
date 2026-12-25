@@ -13,11 +13,14 @@ import math
 from pathlib import Path
 import re
 import subprocess
-from typing import Any, Sequence
+import sys
+from typing import Any, Iterator, Sequence
 
 __all__ = ["Session", "Article", "Quiz", "CaseBuilder", "blank", "error"]
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_CARD_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_CARD_URI_RE = re.compile(r"mby://card/([a-zA-Z0-9_-]+)")
 _RESERVED_SLUGS = re.compile(r"^[cq][0-9]+$")
 
 _CALLOUT_TONES = {"pearl", "clinical", "warning"}
@@ -155,7 +158,14 @@ class _ComponentBase:
             return explicit_id.strip().lower()
         n = self._counts.get(topic, 0) + 1
         self._counts[topic] = n
-        return f"{topic}_{n}"
+        short_topic = topic.replace("-", "_")
+        suffix = f"_{short_topic}_{n}"
+        if len(self.id) + len(suffix) <= 32:
+            return f"{self.id}{suffix}"
+        keep = max(1, 32 - len(suffix) - 5)
+        head = self.id[:keep].rstrip("-_") or "s"
+        tail = self.id[-4:].lstrip("-_") or "x"
+        return f"{head}_{tail}{suffix}"[:32]
 
     def __enter__(self):
         return self
@@ -995,6 +1005,7 @@ class Session:
         self.description = description
         self.workspace = Path(workspace).resolve()
         self.components: list[_ComponentBase] = []
+        self.warnings: list[str] = []
         self._a_seq = 0
         self._q_seq = 0
 
@@ -1012,33 +1023,114 @@ class Session:
         self.components.append(comp)
         return comp
 
+    @staticmethod
+    def _iter_strings(obj: Any) -> Iterator[str]:
+        if isinstance(obj, str):
+            yield obj
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                yield from Session._iter_strings(v)
+        elif isinstance(obj, (list, tuple)):
+            for item in obj:
+                yield from Session._iter_strings(item)
+
+    def validate_with_warnings(self) -> tuple[list[str], list[str]]:
+        errors = self.validate()
+        return errors, list(self.warnings)
+
     def validate(self) -> list[str]:
         errors: list[str] = []
+        warnings: list[str] = []
         if not self.components:
             errors.append("Session must contain at least one article or quiz component.")
         seen_comps: set[str] = set()
+        seen_refs: set[str] = set()
+        card_owners: dict[str, tuple[str, str]] = {}
+        referenced_cards: set[str] = set()
+        pending_card_refs: list[tuple[str, str]] = []
+
         for comp in self.components:
             if isinstance(comp, Quiz):
                 comp._finalize_cases()
             if not _SLUG_RE.match(comp.id):
                 errors.append(f"Component id '{comp.id}' must match ^[a-z0-9][a-z0-9_-]{{0,31}}$.")
-            if comp.id in seen_comps:
+            comp_key = comp.id.lower()
+            if comp_key in seen_comps:
                 errors.append(f"Duplicate component id '{comp.id}'.")
-            seen_comps.add(comp.id)
+            else:
+                seen_comps.add(comp_key)
+                seen_refs.add(comp_key)
             if not comp.specs:
                 errors.append(f"Component '{comp.id}' ('{comp.title}') has no specs.")
             seen_specs: set[str] = set()
             for sp in comp.specs:
                 _validate_slug(sp.spec_id, f"{comp.id}.{sp.spec_id}", errors)
-                if sp.spec_id in seen_specs:
+                spec_key = sp.spec_id.lower()
+                if spec_key in seen_specs:
                     errors.append(f"Duplicate spec id '{sp.spec_id}' in component '{comp.id}'.")
-                seen_specs.add(sp.spec_id)
+                seen_specs.add(spec_key)
+                if sp.topic != "link":
+                    if spec_key in seen_refs:
+                        errors.append(
+                            f"Address.DuplicateRef: Duplicate ref '{sp.spec_id}' across session (component '{comp.id}'). "
+                            "Spec IDs must be unique across all components in a session."
+                        )
+                    else:
+                        seen_refs.add(spec_key)
                 errors.extend(sp.raw_errors)
-                if sp.body_file and not (self.workspace / sp.body_file).exists():
-                    errors.append(f"{comp.id}.{sp.spec_id}: referenced bodyFile '{sp.body_file}' does not exist.")
+
+                body_text: str | None = None
+                if sp.body_file:
+                    body_path = self.workspace / sp.body_file
+                    if not body_path.exists():
+                        errors.append(f"{comp.id}.{sp.spec_id}: referenced bodyFile '{sp.body_file}' does not exist.")
+                    else:
+                        try:
+                            body_text = body_path.read_text(encoding="utf-8")
+                        except OSError:
+                            body_text = None
+
                 for asset_rel in sp.asset_paths:
                     if not (self.workspace / asset_rel).exists():
                         errors.append(f"{comp.id}.{sp.spec_id}: referenced asset '{asset_rel}' does not exist.")
+
+                if sp.topic == "link" and isinstance(sp.data, dict):
+                    raw_cid = str(sp.data.get("id", "")).strip()
+                    if raw_cid:
+                        if not _CARD_ID_RE.match(raw_cid.lower()):
+                            errors.append(f"{comp.id}.{sp.spec_id}: link card id '{raw_cid}' must match ^[a-z0-9][a-z0-9_-]{{0,63}}$.")
+                        cid_key = raw_cid.lower()
+                        if cid_key in card_owners:
+                            first_comp, _ = card_owners[cid_key]
+                            errors.append(f"Lint.DuplicateLinkCardId: Duplicate hover link card id '{raw_cid}' already defined in '{first_comp}'.")
+                        else:
+                            card_owners[cid_key] = (comp.id, raw_cid)
+                else:
+                    texts_to_scan: list[str] = []
+                    if sp.data is not None:
+                        texts_to_scan.extend(self._iter_strings(sp.data))
+                    if body_text:
+                        texts_to_scan.append(body_text)
+                    for txt in texts_to_scan:
+                        for match in _CARD_URI_RE.finditer(txt):
+                            target_id = match.group(1)
+                            referenced_cards.add(target_id.lower())
+                            pending_card_refs.append((f"{comp.id}.{sp.spec_id}", target_id))
+
+        for loc, target_id in pending_card_refs:
+            if target_id.lower() not in card_owners:
+                errors.append(
+                    f"Lint.MissingLinkCard: Native link 'mby://card/{target_id}' in '{loc}' references an undefined link card. "
+                    f"Add a.link('{target_id}', ...) inside an article component."
+                )
+
+        for cid_key, (owner_comp, raw_cid) in card_owners.items():
+            if cid_key not in referenced_cards:
+                warnings.append(
+                    f"Lint.UnusedLinkCard: Hover link card '{raw_cid}' in article '{owner_comp}' is never referenced via 'mby://card/{raw_cid}'."
+                )
+
+        self.warnings = warnings
         return errors
 
     def to_dict(self) -> dict[str, Any]:
@@ -1084,6 +1176,8 @@ class Session:
 
     def write(self, session_path: str | Path = "session.json") -> Path:
         payload = self.to_dict()
+        for w in self.warnings:
+            print(f"[mby_builder warning] {w}", file=sys.stderr)
         out_path = self.workspace / session_path
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

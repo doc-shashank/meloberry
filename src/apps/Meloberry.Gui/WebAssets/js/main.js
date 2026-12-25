@@ -22,6 +22,7 @@ import { bindSettingsModalControls, refreshToolchainStatus } from "./domains/she
 import { probeAgentsContract, bindWorkspaceMenuControls } from "./domains/shell/workspace-menu.js";
 import { bindLiveEvents } from "./domains/shell/live-events.js";
 import { createHomeLibraryController } from "./domains/home-library/home-view.js";
+import { createSessionsViewController } from "./domains/home-library/sessions-view.js";
 import { createCreateFlowController } from "./domains/home-library/create-flow.js";
 import { createViewerController } from "./domains/viewer/viewer.js";
 import { createAnalyticsController } from "./domains/analytics/analytics-view.js";
@@ -33,7 +34,7 @@ import { openAgentPromptModal } from "./domains/authoring/agent-prompt-modal.js"
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const VIEW_ORDER = ["landing", "create", "viewer", "analytics", "media-library", "layout-editor", "pdf-workbench"];
+const VIEW_ORDER = ["landing", "sessions", "create", "viewer", "analytics", "media-library", "layout-editor", "pdf-workbench"];
 
 let pendingLayoutExitAction = null;
 let layoutSaveInFlight = false;
@@ -61,8 +62,6 @@ async function openManagedSessionForEdit(sessionId) {
       activeSessionId: res?.sessionId || session?.id || sessionId,
       activeSession: session,
       activeWorkspaceDir: storageDir,
-      watchedDirectory: res?.watchedDirectory || "",
-      liveSyncActive: Boolean(res?.liveSyncActive),
       agentsContract: res?.agentsContract || { exists: false, path: "" },
       draft: res?.draft || null,
       activation: null,
@@ -105,9 +104,7 @@ async function checkoutAiWorkbenchForSession(sessionId, sessionTitle = "") {
     });
     setState({
       activation: { agentsMdPath: res.agentsMdPath, workspacePath: res.targetDirectory },
-      agentsContract: { exists: true, path: res.agentsMdPath },
-      liveSyncActive: Boolean(res.liveSyncActive ?? true),
-      watchedDirectory: res.watchedDirectory || appState.watchedDirectory
+      agentsContract: { exists: true, path: res.agentsMdPath }
     }, "workflow-activated");
     toast(`AI Workbench checked out to ${res.targetDirectory}.`, "ok");
     void openAgentPromptModal({
@@ -205,6 +202,7 @@ function switchViewImmediate(viewName) {
   }
   if (
     viewName === "landing" ||
+    viewName === "sessions" ||
     viewName === "viewer" ||
     viewName === "analytics" ||
     viewName === "media-library" ||
@@ -409,7 +407,6 @@ function bindShellControls() {
     if (!e.target.closest("#wsMenuWrap")) {
       $("wsUnifiedMenu")?.classList.add("hidden");
       $("wsRecentSubmenu")?.classList.add("hidden");
-      $("agentActivityPopover")?.classList.add("hidden");
       $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
       $("btnMenuRecentWorkspaces")?.setAttribute("aria-expanded", "false");
     }
@@ -433,11 +430,17 @@ async function boot() {
       controllers.create?.startNewSession?.();
       switchView("create");
     },
+    onOpenAllSessions: () => switchView("sessions"),
+    onSelectWorkflow: (wfId) => switchView(wfId)
+  });
+  controllers.sessions = createSessionsViewController($("view-sessions"), {
+    onCreateNew: () => {
+      controllers.create?.startNewSession?.();
+      switchView("create");
+    },
     onOpenSessionForEdit: (id) => void openManagedSessionForEdit(id),
     onStudySession: (id) => void studyManagedSession(id),
-    onCheckoutAiWorkbench: (id, title) => void checkoutAiWorkbenchForSession(id, title),
-    onSelectWorkflow: (wfId) => switchView(wfId),
-    onOpenReviewDeck: () => openReviewDeckInViewer({ limit: 30 })
+    onCheckoutAiWorkbench: (id, title) => void checkoutAiWorkbenchForSession(id, title)
   });
   controllers.create = createCreateFlowController($("view-create"), {
     onOpenInViewer: openTargetInViewer,
@@ -466,6 +469,11 @@ async function boot() {
   subscribe(updateChrome);
   bindShellControls();
   bindLiveEvents({ controllers, notifyWorkspaceSwitched, openPdfWorkbench });
+  window.addEventListener("focus", () => {
+    if (appState.activeView === "sessions") {
+      void controllers.sessions?.refreshSessions?.();
+    }
+  });
 
   updateMaximizeButton(true);
   updateChrome();
@@ -496,7 +504,6 @@ async function boot() {
       }, "host-info");
 
       const initialWorkspaceDir = hostInfo?.activeWorkspaceDirectory || "";
-      const initialWatchedDir = hostInfo?.watchedDirectory || "";
       if (hostInfo?.workspaceSpecifiedByCli && initialWorkspaceDir) {
         let initialDraft = null;
         try {
@@ -507,8 +514,6 @@ async function boot() {
         }
         setState({
           activeWorkspaceDir: initialWorkspaceDir,
-          watchedDirectory: initialWatchedDir,
-          liveSyncActive: Boolean(initialWatchedDir),
           draft: initialDraft
         }, "boot-workspace");
         void probeAgentsContract(initialWorkspaceDir);

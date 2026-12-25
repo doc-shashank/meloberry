@@ -54,7 +54,7 @@ public sealed class CliReviewTests : IDisposable
         // 1. Build a persisted workspace + WebApp
         var buildC = new TestConsole();
         var buildExit = await CliApplicationRunner.ExecuteAsync(
-            ["build", irPath, "-o", webOut, "--json"], buildC, _fx.AppDataDir);
+            ["build", irPath, "-o", webOut, "--save-session", "--json"], buildC, _fx.AppDataDir);
         Assert.True(buildExit == ExitCodes.Success, $"build failed: {buildC.StandardOutput}\n{buildC.StandardError}");
 
         string workspaceId;

@@ -14,7 +14,7 @@
 | `pdf` | `pdf <status\|install\|uninstall\|index\|extract\|text\|unpack\|render\|outline\|ocr\|latex\|ls\|get\|add\|patch\|rm\|check\|masks\|apply-spec\|batch-apply\|unpack-draft\|resolve-citation\|model\|config\|cache> [args...]` | Native integrated PDFium + ONNX PDF intelligence engine: `unpack`, `text` (`--headings-only`, `-o`), `extract` (`--obfuscate-labels`, `--emit-boxes-json`), `outline`, local Windows `ocr` (`--save-masks`), KaTeX `latex`, `render`, surgical `ls\|get\|add\|patch\|rm\|check\|masks`, draft bridges (`apply-spec`, `batch-apply`, `unpack-draft`, `resolve-citation`), and `model\|config\|cache` |
 | `draft` | `draft <get\|replace\|patch\|comp\|spec\|batch\|sync\|finalize> [args...]` | Manages `.meloberry/draft.json`; `draft get` defaults to `--view outline`; atomic multi-step `draft batch <plan.json\|->`; mutations & `draft sync` return compact summaries by default (`--verbose` for full snapshot); `finalize` supports opt-in `--all-themes` and `--single-file` |
 | `check` | `check <addr> \| check --readiness\|--lint [--workspace d] [--session id]` | Mandatory lint validation, draft readiness, or strict draft lint gate (`--lint` exits `2` on issues; returns summary + failing items unless `--verbose`) |
-| `build` | `build <wsId\|session.json\|-> [-o webDir\|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--all-themes]` | Compiles standalone offline HTML/CSS/JS Study WebApp (`--all-themes` is opt-in) |
+| `build` | `build <wsId\|session.json\|-> [-o webDir\|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--all-themes]` | Compiles standalone offline HTML/CSS/JS Study WebApp (`session.json` builds are ephemeral by default; pass `--save-session` to persist to the Sessions library, `--all-themes` is opt-in) |
 | `pkg` | `pkg <export\|export-course\|inspect\|import\|open-for-edit> [args...]` | Portable `.mbypkg` v0 archive export, multi-session Course Packs, SHA-256 inspection, conflict-safe import (`--copy`/`--overwrite`), and unpacking into editable draft workspaces (`open-for-edit`) |
 | `layout` | `layout <get\|set\|reset\|edit> [args...]` | Global and entity layout profile configuration (bare `layout get` returns non-default overrides unless `<target>` or `--verbose` is given) |
 | `verify` | `verify <webDir\|out.html> [--static-only] [--timeout 30]` | Automated WebApp QA statically (`--static-only`) or via zero-touch headless Edge/Chrome CDP inspection |
@@ -28,9 +28,9 @@
 - `draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--workspace d]`
 - `draft comp <add|rename|rm|move>` (0-based index for `move`)
 - `draft spec <add|update|rm|move|clone|move-to|set-content>` (0-based index for `move`/`move-to`)
-- `draft batch <plan.json|-> [--workspace d] [--session id] [--no-validate] [--no-signal]`
-- `draft sync <session.json|wsId> [--dry-run] [--workspace d] [--no-signal]`
-- `draft finalize [--workspace d] [--placeholders] [-o webDir] [--all-themes] [--single-file] [--verify] [--static-only]`
+- `draft batch <plan.json|-> [--workspace d] [--session id] [--no-validate]`
+- `draft sync <session.json|wsId> [--dry-run] [--workspace d]`
+- `draft finalize [--workspace d] [--placeholders] [-o webDir] [--all-themes] [--single-file] [--verify] [--static-only] [--new-session] [--attach-source <path>]`
 
 ## Exit Codes
 - `0` Success

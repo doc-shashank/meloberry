@@ -1,14 +1,13 @@
 import { rpc, esc } from "../../core/rpc.js";
 import { appState } from "../../core/state.js";
-import { renderNotifications, renderActivityList } from "./notifications.js";
+import { renderNotifications } from "./notifications.js";
 
 const $ = (id) => document.getElementById(id);
 
 const HEADER_POPOVER_IDS = [
   "notificationsPopover",
   "wsUnifiedMenu",
-  "wsRecentSubmenu",
-  "agentActivityPopover"
+  "wsRecentSubmenu"
 ];
 
 const MAXIMIZE_ICON_SVG = `<svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="1.5" width="8" height="8" rx="1"/></svg>`;
@@ -90,6 +89,7 @@ export function updateTitlebarCenter(stepperCfg, controllers) {
   }
 
   if (
+    appState.activeView === "sessions" ||
     appState.activeView === "viewer" ||
     appState.activeView === "analytics" ||
     appState.activeView === "media-library" ||
@@ -97,15 +97,17 @@ export function updateTitlebarCenter(stepperCfg, controllers) {
     appState.activeView === "pdf-workbench"
   ) {
     const label =
-      appState.activeView === "viewer"
-        ? "Viewer"
-        : appState.activeView === "analytics"
-          ? "Analytics"
-          : appState.activeView === "media-library"
-            ? "Media Library"
-            : appState.activeView === "layout-editor"
-              ? "Layout Editor"
-              : (controllers["pdf-workbench"]?.getTitleLabel?.() || "PDF Workbench");
+      appState.activeView === "sessions"
+        ? "Sessions"
+        : appState.activeView === "viewer"
+          ? "Viewer"
+          : appState.activeView === "analytics"
+            ? "Analytics"
+            : appState.activeView === "media-library"
+              ? "Media Library"
+              : appState.activeView === "layout-editor"
+                ? "Layout Editor"
+                : (controllers["pdf-workbench"]?.getTitleLabel?.() || "PDF Workbench");
     centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${esc(label)}</span>`;
     return;
   }
@@ -171,7 +173,7 @@ export function updateChrome() {
     wsStatusBadge.className = `pill ${hasWorkspace ? "pill-ok" : ""}`;
   }
   if (wsBtn) {
-    wsBtn.title = sessionTitle ? `Active Session: ${sessionTitle}` : (wsDir ? `Workspace: ${wsDir}` : "Active Session, AI Workbench & Live Sync");
+    wsBtn.title = sessionTitle ? `Active Session: ${sessionTitle}` : (wsDir ? `Workspace: ${wsDir}` : "Active Session & AI Workbench");
   }
   if (wsDot) {
     wsDot.classList.toggle("ready", hasWorkspace);
@@ -179,8 +181,10 @@ export function updateChrome() {
 
   const checkoutBtn = $("btnMenuCheckoutAi");
   const pullBtn = $("btnMenuPullSession");
+  const reloadDraftBtn = $("btnMenuReloadDraft");
   if (checkoutBtn) checkoutBtn.disabled = !appState.activeSessionId;
   if (pullBtn) pullBtn.disabled = !appState.activeSessionId;
+  if (reloadDraftBtn) reloadDraftBtn.disabled = !hasWorkspace;
 
   const agentsMdPath = appState.activation?.agentsMdPath || appState.agentsContract?.path || "";
   const hasAgents = Boolean(appState.activation?.agentsMdPath || appState.agentsContract?.exists);
@@ -200,32 +204,6 @@ export function updateChrome() {
       : "No AGENTS.md in active workspace";
   }
 
-  const liveSyncReady = Boolean(appState.liveSyncActive);
-  const liveSyncBadge = $("wsLiveSyncBadge");
-  const liveSyncBtn = $("btnMenuLiveSync");
-  const syncDot = $("live-sync-dot");
-  const syncText = $("live-sync-text");
-  const syncCount = $("wsLiveSyncCount");
-  if (liveSyncBadge) {
-    liveSyncBadge.textContent = liveSyncReady ? "On" : "Off";
-    liveSyncBadge.className = `pill ${liveSyncReady ? "pill-ok" : ""}`;
-  }
-  if (liveSyncBtn) liveSyncBtn.disabled = !liveSyncReady;
-  if (syncDot) {
-    syncDot.classList.toggle("is-active", liveSyncReady);
-  }
-  if (syncText) {
-    syncText.textContent = liveSyncReady ? "View Live Sync Activity" : "Live Sync Inactive";
-  }
-  if (syncCount) {
-    const count = appState.activityLog.length;
-    syncCount.textContent = String(count);
-    syncCount.classList.toggle("hidden", !liveSyncReady || count === 0);
-  }
-  if (!liveSyncReady) {
-    $("agentActivityPopover")?.classList.add("hidden");
-  }
-
   const versionEl = $("host-version");
   if (versionEl) {
     const versionText = appState.hostVersion || "";
@@ -241,7 +219,6 @@ export function updateChrome() {
   }
 
   renderNotifications();
-  renderActivityList();
 }
 
 export function bindTitlebarDragAndMaximize() {

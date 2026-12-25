@@ -69,7 +69,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Assert.Contains("a1.d1", dryBadTextC.StandardError);
         Assert.Contains("Hint:", dryBadTextC.StandardError);
 
-        // 2. Valid session.json -> dry-run passes without emitting events.jsonl, then real sync + finalize succeeds
+        // 2. Valid session.json -> dry-run passes without modifying draft, then real sync + finalize succeeds
         var validJsonPath = Path.Combine(ws, "session.json");
         await File.WriteAllTextAsync(validJsonPath, """
             {
@@ -113,14 +113,12 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
             ["draft", "sync", validJsonPath, "--dry-run", "--workspace", ws, "--json"],
             dryOkC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, dryOkExit);
-        Assert.False(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var syncC = new TestConsole();
         var syncExit = await CliApplicationRunner.ExecuteAsync(
             ["draft", "sync", validJsonPath, "--workspace", ws, "--json"],
             syncC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, syncExit);
-        Assert.True(File.Exists(Path.Combine(ws, ".meloberry", "events.jsonl")));
 
         var outWeb = Path.Combine(ws, "dist_web");
         var finC = new TestConsole();
@@ -169,8 +167,8 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 bq.mcq("Prompt", [("A", True), ("B", False)], image="assets/no_such_img.png")
                 bq.relabel("assets/fig1.png", boxes=[{"label": "P", "rect": [0.1, 0.1, 0.2, 0.2]}], include=["P"])
                 bq.case("Single sub-q case").add_mcq("Q?", [("A", True), ("B", False)])
-                fb_auto = bq.fill_blank(f"Auto ID uses hyphen: {blank('ok')}.")
-                assert fb_auto == "fill-blank_1", fb_auto
+                fb_auto = bq.fill_blank(f"Auto ID uses component prefix: {blank('ok')}.")
+                assert fb_auto == "q_bad_fill_blank_1", fb_auto
             bad_errs = bad.validate()
             assert any("Component id" in e for e in bad_errs), bad_errs
             assert any("requires a non-empty 'note'" in e for e in bad_errs), bad_errs
@@ -288,11 +286,11 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
             """);
 
         var b1 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", s1Json, "-o", Path.Combine(ws, "w1"), "--json"], b1, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", s1Json, "-o", Path.Combine(ws, "w1"), "--save-session", "--json"], b1, _fx.AppDataDir));
         var s1Id = JsonDocument.Parse(b1.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
 
         var b2 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", s2Json, "-o", Path.Combine(ws, "w2"), "--json"], b2, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", s2Json, "-o", Path.Combine(ws, "w2"), "--save-session", "--json"], b2, _fx.AppDataDir));
         var s2Id = JsonDocument.Parse(b2.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
 
         var coursePkg = Path.Combine(ws, "bundle.mbypkg");
@@ -335,11 +333,11 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         var owExit = await CliApplicationRunner.ExecuteAsync(["pkg", "import", coursePkg, _fx.SubDir("imp_cli_ow"), "--overwrite", "--json"], owC, _fx.AppDataDir);
         Assert.True(owExit == ExitCodes.Success, $"--overwrite failed: {owC.StandardOutput}\n{owC.StandardError}");
 
-        // Single-file portable HTML export via CLI build --single-file --static-only
+        // Single-file portable HTML export via CLI build --single-file --static-only (ephemeral by default)
         var singleHtmlOut = Path.Combine(ws, "handout.html");
         var sfC = new TestConsole();
         var sfExit = await CliApplicationRunner.ExecuteAsync(
-            ["build", s1Json, "-o", singleHtmlOut, "--single-file", "--static-only", "--ephemeral", "--json"],
+            ["build", s1Json, "-o", singleHtmlOut, "--single-file", "--static-only", "--json"],
             sfC, _fx.AppDataDir);
         Assert.True(sfExit == ExitCodes.Success, $"build --single-file failed: {sfC.StandardOutput}\n{sfC.StandardError}");
         Assert.True(File.Exists(singleHtmlOut));
@@ -347,6 +345,112 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Assert.Contains("id=\"readerControlsBtn\"", sfHtml);
         Assert.Contains("id=\"printSheetBtn\"", sfHtml);
         Assert.DoesNotContain("src=\"app.js\"", sfHtml);
+    }
+
+    [Fact]
+    public async Task Phase2_Parity_LinkWarnings_IdempotentFinalize_AttachSource_And_EphemeralBuild()
+    {
+        var ws = _fx.SubDir("phase2_ws");
+        var pdfSource = Path.Combine(ws, "source_ch2.pdf");
+        await File.WriteAllBytesAsync(pdfSource, "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"u8.ToArray());
+
+        // 1. Cross-component duplicate ref is caught immediately on draft sync --dry-run (parity with draft finalize)
+        var dupJson = Path.Combine(ws, "dup.json");
+        await File.WriteAllTextAsync(dupJson, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Duplicate Ref Parity",
+              "components": [
+                { "id": "art_1", "kind": "article", "title": "Art 1", "specs": [{ "id": "reveal_1", "topic": "reveal", "data": { "steps": [{ "heading": "S1", "body": "B1" }] } }] },
+                { "id": "art_2", "kind": "article", "title": "Art 2", "specs": [{ "id": "reveal_1", "topic": "reveal", "data": { "steps": [{ "heading": "S2", "body": "B2" }] } }] }
+              ]
+            }
+            """);
+        var dupDryC = new TestConsole();
+        var dupDryExit = await CliApplicationRunner.ExecuteAsync(["draft", "sync", dupJson, "--dry-run", "--workspace", ws, "--json"], dupDryC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.ValidationError, dupDryExit);
+        Assert.Contains("Address.DuplicateRef", dupDryC.StandardOutput + dupDryC.StandardError);
+
+        // 2. Unused link card surfaces non-blocking Lint.UnusedLinkCard warning across sync --dry-run, check --lint, and finalize
+        var warnJson = Path.Combine(ws, "warn.json");
+        await File.WriteAllTextAsync(warnJson, """
+            {
+              "schemaVersion": "0.0",
+              "title": "Idempotent Study",
+              "components": [
+                {
+                  "id": "art_1",
+                  "kind": "article",
+                  "title": "Art 1",
+                  "specs": [
+                    { "id": "art_1_text_1", "topic": "text", "data": { "text": "See [used](mby://card/used_card)." } },
+                    { "id": "art_1_link_1", "topic": "link", "data": { "id": "used_card", "text": "Used hover definition." } },
+                    { "id": "art_1_link_2", "topic": "link", "data": { "id": "orphan_card", "text": "Unreferenced hover definition." } }
+                  ]
+                },
+                {
+                  "id": "art_2",
+                  "kind": "article",
+                  "title": "Art 2",
+                  "specs": [
+                    { "id": "art_2_reveal_1", "topic": "reveal", "data": { "steps": [{ "heading": "Step", "body": "Detail" }] } }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var dryWarnC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "sync", warnJson, "--dry-run", "--workspace", ws, "--json"], dryWarnC, _fx.AppDataDir));
+        Assert.Contains("Lint.UnusedLinkCard", dryWarnC.StandardOutput);
+
+        var syncC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "sync", warnJson, "--workspace", ws, "--json"], syncC, _fx.AppDataDir));
+
+        var lintC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["check", "--lint", "--workspace", ws, "--json"], lintC, _fx.AppDataDir));
+        Assert.Contains("Lint.UnusedLinkCard", lintC.StandardOutput);
+
+        // 3. One-shot mby build is ephemeral by default (0 sessions persisted)
+        var ephOut = Path.Combine(ws, "eph_web");
+        var ephC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["build", warnJson, "-o", ephOut, "--json"], ephC, _fx.AppDataDir));
+        var listAfterEph = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "list", "--all", "--json"], listAfterEph, _fx.AppDataDir));
+        Assert.Equal(0, JsonDocument.Parse(listAfterEph.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32());
+
+        // 4. Finalizing twice updates the SAME session in place; --attach-source saves PDF into Vault; --new-session creates a 2nd session
+        var fin1C = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "dist1"), "--attach-source", pdfSource, "--json"],
+            fin1C, _fx.AppDataDir));
+        using var fin1Doc = JsonDocument.Parse(fin1C.StandardOutput);
+        var fin1Data = fin1Doc.RootElement.GetProperty("data");
+        var sid1 = fin1Data.GetProperty("targetId").GetString()!;
+        Assert.Contains("Lint.UnusedLinkCard", fin1C.StandardOutput);
+        Assert.Equal("source_ch2.pdf", fin1Data.GetProperty("attachedSources")[0].GetString());
+
+        var fin2C = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "dist2"), "--json"],
+            fin2C, _fx.AppDataDir));
+        var sid2 = JsonDocument.Parse(fin2C.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+        Assert.Equal(sid1, sid2);
+
+        var listAfterFin2 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "list", "--all", "--json"], listAfterFin2, _fx.AppDataDir));
+        Assert.Equal(1, JsonDocument.Parse(listAfterFin2.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32());
+
+        var finNewC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "dist3"), "--new-session", "--json"],
+            finNewC, _fx.AppDataDir));
+        var sid3 = JsonDocument.Parse(finNewC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+        Assert.NotEqual(sid1, sid3);
+
+        var listAfterNew = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "list", "--all", "--json"], listAfterNew, _fx.AppDataDir));
+        Assert.Equal(2, JsonDocument.Parse(listAfterNew.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32());
     }
 
     private static string? FindPythonExecutable()

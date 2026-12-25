@@ -4,7 +4,6 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.Pdf;
@@ -22,7 +21,6 @@ using Meloberry.Infrastructure.ContentSpecs;
 using Meloberry.Infrastructure.Drafting;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Layouts;
-using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.Orchestration;
 using Meloberry.Infrastructure.Packaging;
@@ -59,7 +57,6 @@ public static class DependencyInjection
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
             .AddInfrastructureVerificationDomain()
-            .AddInfrastructureLiveSyncDomain()
             .AddInfrastructureAgentBridgeDomain(configureAgentBridge);
 
     public static IServiceCollection AddInfrastructureKernel(
@@ -210,14 +207,6 @@ public static class DependencyInjection
     public static IServiceCollection AddInfrastructureVerificationDomain(this IServiceCollection services)
     {
         services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
-        return services;
-    }
-
-    public static IServiceCollection AddInfrastructureLiveSyncDomain(this IServiceCollection services)
-    {
-        services.AddSingleton<IWorkspaceSignalWatcher, FileSystemWorkspaceSignalWatcher>();
-        services.AddScoped<FileBuildSignalWriter>();
-        services.AddScoped<IBuildSignalWriter>(sp => sp.GetRequiredService<FileBuildSignalWriter>());
         return services;
     }
 

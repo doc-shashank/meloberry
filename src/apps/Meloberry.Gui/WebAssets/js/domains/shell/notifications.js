@@ -49,28 +49,6 @@ export function renderNotifications() {
   }
 }
 
-export function renderActivityList() {
-  const list = $("agentActivityList");
-  if (!list) return;
-  if (!appState.activityLog.length) {
-    list.innerHTML = `<div class="muted" style="padding:10px">No external workspace events yet.</div>`;
-    return;
-  }
-  list.innerHTML = appState.activityLog
-    .map(
-      (a) => `
-      <div class="notif-item kind-${esc(a.kind)}">
-        <div class="notif-item-top">
-          <span>${esc(a.summary)}</span>
-          <span class="notif-time muted">${esc(a.time)}</span>
-        </div>
-        <div class="muted">Source: ${esc(a.source)}</div>
-      </div>
-    `
-    )
-    .join("");
-}
-
 export function bindNotificationControls({ closeHeaderPopovers }) {
   $("btnNotifications")?.addEventListener("click", (e) => {
     e.stopPropagation();

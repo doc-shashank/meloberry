@@ -24,10 +24,7 @@ public sealed record ApplySpecCommand(
     bool Ephemeral = false,
     string? AssetBaseDirectoryOverride = null,
     bool IncludeAllThemes = false,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
     bool SyncDraft = false,
-    bool SuppressSignal = false,
     DeclarativeApplySpec? PreParsedSpec = null,
     string? ExistingSessionId = null,
     bool DeferPostPersistLint = false,
@@ -47,7 +44,6 @@ public sealed record ApplySpecResponse(
     string? PackagePath = null,
     WebAppVerificationReport? Verify = null,
     [property: JsonIgnore] StudySession? InMemorySession = null,
-    string? SignalPath = null,
     IReadOnlyList<string>? Warnings = null);
 
 public sealed class ApplySpecHandler(
@@ -66,13 +62,6 @@ public sealed class ApplySpecHandler(
         if (command.IncludeAllThemes && string.IsNullOrWhiteSpace(command.BuildOutDir))
         {
             return new Error("Cli.InvalidArgs", "Option '--all-themes' requires '--build <webDir>'.", ErrorType.Validation);
-        }
-
-        if ((command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory)) &&
-            string.IsNullOrWhiteSpace(command.BuildOutDir) &&
-            !command.SyncDraft)
-        {
-            return new Error("Cli.InvalidArgs", "Options '--emit-signal' and '--signal-dir' require '--build <webDir>' or '--sync-draft'.", ErrorType.Validation);
         }
 
         var cwd = workingDirectoryProvider.GetCurrentDirectory();
@@ -108,7 +97,6 @@ public sealed class ApplySpecHandler(
         try
         {
             string? webOut = null;
-            string? signalOut = null;
             string? pkgOut = null;
             ApplyLintSummary? lintSummary = res.Lint;
             LintReportResponse? cachedLintReport = null;
@@ -128,9 +116,6 @@ public sealed class ApplySpecHandler(
                     command.StaticVerifyOnly,
                     command.VerifyTimeoutSeconds,
                     IncludeAllThemes: command.IncludeAllThemes,
-                    EmitSignal: command.EmitSignal,
-                    SignalDirectory: command.SignalDirectory,
-                    SuppressSignal: command.SuppressSignal,
                     SingleFile: command.SingleFile);
                 var buildRes = res.InMemorySession is not null
                     ? await buildWebHandler.BuildResolvedWorkspaceAsync(
@@ -142,7 +127,6 @@ public sealed class ApplySpecHandler(
                     : await buildWebHandler.HandleAsync(buildCmd, cancellationToken);
                 if (!buildRes.IsSuccess) return buildRes.Error!;
                 webOut = buildRes.Value.IndexHtmlPath;
-                signalOut = buildRes.Value.SignalPath;
                 lintSummary = buildRes.Value.Lint;
                 cachedLintReport = buildRes.Value.LintReport;
                 verifyReport = buildRes.Value.Verify;
@@ -183,11 +167,7 @@ public sealed class ApplySpecHandler(
                         var syncRes = await syncDraftHandler.HandleAsync(
                             new SyncDraftFromSourceCommand(
                                 Target: syncTarget,
-                                WorkspacePath: syncWsDir,
-                                EmitSignal: command.EmitSignal,
-                                SignalDirectory: command.SignalDirectory,
-                                Source: "apply",
-                                SuppressSignal: command.SuppressSignal),
+                                WorkspacePath: syncWsDir),
                             cancellationToken);
                         if (!syncRes.IsSuccess) return syncRes.Error!;
                     }
@@ -208,7 +188,6 @@ public sealed class ApplySpecHandler(
                 PackagePath: pkgOut,
                 Verify: verifyReport,
                 InMemorySession: null,
-                SignalPath: signalOut,
                 Warnings: buildWarnings);
         }
         finally

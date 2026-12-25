@@ -1,7 +1,7 @@
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
+using Meloberry.Application.Media;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
@@ -21,17 +21,15 @@ public sealed record FinalizeDraftCommand(
     bool VerifyWeb = false,
     bool StaticVerifyOnly = false,
     int VerifyTimeoutSeconds = 30,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
     DraftExportTarget ExportTarget = DraftExportTarget.WebApp,
     string? PackageOutputPath = null,
     string TargetPlatform = "desktop",
     bool IncludeLayout = false,
-    string? Source = null,
-    bool SuppressSignal = false,
     string? ThemeOverride = null,
     string? SessionId = null,
-    bool SingleFile = false);
+    bool SingleFile = false,
+    bool ForceNewSession = false,
+    IReadOnlyList<string>? AttachSourcePaths = null);
 
 public sealed record FinalizeDraftResponse(
     string WorkspacePath,
@@ -42,11 +40,11 @@ public sealed record FinalizeDraftResponse(
     WebAppVerificationReport? Verify = null,
     IReadOnlyList<string>? PlaceholderSpecsUsed = null,
     IReadOnlyList<string>? Warnings = null,
-    string? SignalPath = null,
     string? PackagePath = null,
     IReadOnlyList<string>? PackageWarnings = null,
     DraftExportTarget ExportTarget = DraftExportTarget.WebApp,
-    string? Title = null);
+    string? Title = null,
+    IReadOnlyList<string>? AttachedSources = null);
 
 public sealed class FinalizeDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
@@ -56,12 +54,11 @@ public sealed class FinalizeDraftHandler(
     ApplySpecHandler applySpecHandler,
     BuildWebAppHandler buildWebAppHandler,
     IChainTransactionManager transactionManager,
-    ISignalPolicy? signalPolicy = null,
     ExportPackageHandler? exportPackageHandler = null,
-    IWorkspaceEventBus? eventBus = null,
     IStoragePathProvider? storagePathProvider = null,
     IWorkspaceRepository? workspaceRepository = null,
-    ReconcileRefKeyWorkflow? reconcileRefKeyWorkflow = null)
+    ReconcileRefKeyWorkflow? reconcileRefKeyWorkflow = null,
+    UploadSessionAssetHandler? uploadSessionAssetHandler = null)
 {
     public async Task<Result<FinalizeDraftResponse>> HandleAsync(
         FinalizeDraftCommand command,
@@ -128,32 +125,57 @@ public sealed class FinalizeDraftHandler(
                 : Path.Combine(fullWs, $"{slug}_web");
         }
 
-        string? existingSessionId = resolvedExplicitSessionId;
-        if (existingSessionId is null)
+        string? existingSessionId = null;
+        if (!command.ForceNewSession)
         {
-            var dirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (dirName.StartsWith("Session_", StringComparison.Ordinal))
+            existingSessionId = resolvedExplicitSessionId;
+
+            if (existingSessionId is null)
             {
-                bool isUnderManagedSessions = storagePathProvider is not null &&
-                    fullWs.StartsWith(
-                        Path.GetFullPath(storagePathProvider.SessionsDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar,
-                        StringComparison.OrdinalIgnoreCase);
-                bool isInCatalog = !isUnderManagedSessions && workspaceRepository is not null &&
-                    await workspaceRepository.GetCatalogEntryAsync(dirName, cancellationToken) is not null;
-                if (isUnderManagedSessions || isInCatalog)
-                    existingSessionId = dirName;
+                var pointerPath = Path.Combine(fullWs, ".meloberry-session");
+                if (File.Exists(pointerPath))
+                {
+                    var ptrId = (await File.ReadAllTextAsync(pointerPath, cancellationToken)).Trim();
+                    if (!string.IsNullOrWhiteSpace(ptrId) && workspaceRepository is not null &&
+                        await workspaceRepository.GetCatalogEntryAsync(ptrId, cancellationToken) is not null)
+                    {
+                        existingSessionId = ptrId;
+                    }
+                }
+            }
+
+            if (existingSessionId is null && !string.IsNullOrWhiteSpace(loadedDraft.PublishedSessionId))
+            {
+                var pubId = loadedDraft.PublishedSessionId.Trim();
+                if (workspaceRepository is not null &&
+                    await workspaceRepository.GetCatalogEntryAsync(pubId, cancellationToken) is not null)
+                {
+                    existingSessionId = pubId;
+                }
+            }
+
+            if (existingSessionId is null)
+            {
+                var dirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (dirName.StartsWith("Session_", StringComparison.Ordinal))
+                {
+                    bool isUnderManagedSessions = storagePathProvider is not null &&
+                        fullWs.StartsWith(
+                            Path.GetFullPath(storagePathProvider.SessionsDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar,
+                            StringComparison.OrdinalIgnoreCase);
+                    bool isInCatalog = !isUnderManagedSessions && workspaceRepository is not null &&
+                        await workspaceRepository.GetCatalogEntryAsync(dirName, cancellationToken) is not null;
+                    if (isUnderManagedSessions || isInCatalog)
+                        existingSessionId = dirName;
+                }
             }
         }
 
-        var applyWorkDir = existingSessionId is not null
+        var fullWsDirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var applyWorkDir = existingSessionId is not null && string.Equals(fullWsDirName, existingSessionId, StringComparison.Ordinal)
             ? fullWs
             : (storagePathProvider?.SessionsDirectory ?? Path.Combine(fullWs, ".meloberry", "workspaces"));
         var stageDir = Path.Combine(fullWs, ".meloberry", "build-src", $"stage_{Guid.NewGuid():N}"[..14]);
-
-        bool autoSignal = signalPolicy?.IsAutoSignalEnabled == true;
-        var effectiveSignalDir = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || autoSignal)
-            ? (command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory ?? fullWs)
-            : null;
 
         bool buildWebApp = command.ExportTarget is DraftExportTarget.WebApp or DraftExportTarget.Both;
         bool exportPkg = command.ExportTarget is DraftExportTarget.Mbypkg or DraftExportTarget.Both;
@@ -257,7 +279,6 @@ public sealed class FinalizeDraftHandler(
                 await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(applied.TargetId, applied.InMemorySession, cancellationToken);
             }
 
-            bool deferWebBuiltEvent = buildWebApp && exportPkg;
             BuildWebAppResponse? webBuilt = null;
             if (buildWebApp)
             {
@@ -266,16 +287,12 @@ public sealed class FinalizeDraftHandler(
                         Address: applied.TargetId,
                         OutputDirectory: resolvedWebOut,
                         Verify: command.VerifyWeb,
+                        Verbose: true,
                         StaticVerifyOnly: command.StaticVerifyOnly,
                         VerifyTimeoutSeconds: command.VerifyTimeoutSeconds,
                         WorkspaceParentDirectory: fullWs,
                         IncludeAllThemes: command.IncludeAllThemes,
-                        EmitSignal: command.EmitSignal,
-                        SignalDirectory: effectiveSignalDir,
-                        Source: command.Source,
-                        SuppressSignal: command.SuppressSignal,
                         ThemeOverride: command.ThemeOverride,
-                        PublishEventBus: !deferWebBuiltEvent,
                         SingleFile: command.SingleFile),
                     cancellationToken);
 
@@ -303,15 +320,31 @@ public sealed class FinalizeDraftHandler(
             tx.Commit();
             succeeded = true;
 
-            if (deferWebBuiltEvent && webBuilt is not null)
+            if (!string.Equals(loadedDraft.PublishedSessionId, applied.TargetId, StringComparison.Ordinal))
             {
-                eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(
-                    applied.TargetId,
-                    applied.StorageDirectory,
-                    webBuilt.OutputDirectory,
-                    normalizedDraft.Title ?? applied.TargetId,
-                    webBuilt.SignalPath,
-                    command.Source));
+                loadedDraft.BindPublishedSession(applied.TargetId);
+                await draftRepository.SaveAsync(fullWs, loadedDraft, cancellationToken);
+            }
+
+            List<string>? attachedSources = null;
+            if (command.AttachSourcePaths is { Count: > 0 })
+            {
+                if (uploadSessionAssetHandler is null)
+                    return new Error("Draft.UploadUnavailable", "Media Vault upload handler is not configured for '--attach-source'.", ErrorType.Failure);
+
+                attachedSources = [];
+                foreach (var rawSrc in command.AttachSourcePaths.Where(s => !string.IsNullOrWhiteSpace(s)))
+                {
+                    var resolvedSrc = Path.IsPathRooted(rawSrc.Trim())
+                        ? Path.GetFullPath(rawSrc.Trim())
+                        : Path.GetFullPath(Path.Combine(fullWs, rawSrc.Trim()));
+                    var upRes = await uploadSessionAssetHandler.HandleAsync(
+                        new UploadSessionAssetCommand(applied.TargetId, resolvedSrc, Role: "source"),
+                        cancellationToken);
+                    if (!upRes.IsSuccess)
+                        return upRes.Error!;
+                    attachedSources.Add(upRes.Value.DisplayName);
+                }
             }
 
             var lintSummary = webBuilt?.Lint
@@ -319,13 +352,23 @@ public sealed class FinalizeDraftHandler(
                     ? new ApplyLintSummary(pkgExported.LintReport.IsClean, pkgExported.LintReport.ErrorCount, pkgExported.LintReport.WarningCount)
                     : applied.Lint ?? new ApplyLintSummary(true, 0, 0));
 
-            List<string>? combinedWarnings = null;
-            if (generatedScaffold.Warnings is { Count: > 0 } || webBuilt?.Warnings is { Count: > 0 })
+            var warningSet = new List<string>();
+            if (generatedScaffold.Warnings is { Count: > 0 }) warningSet.AddRange(generatedScaffold.Warnings);
+            if (webBuilt?.Warnings is { Count: > 0 }) warningSet.AddRange(webBuilt.Warnings);
+            var lintIssues = webBuilt?.LintReport?.Issues ?? pkgExported?.LintReport?.Issues;
+            if (lintIssues is { Count: > 0 })
             {
-                combinedWarnings = [];
-                if (generatedScaffold.Warnings is { Count: > 0 }) combinedWarnings.AddRange(generatedScaffold.Warnings);
-                if (webBuilt?.Warnings is { Count: > 0 }) combinedWarnings.AddRange(webBuilt.Warnings);
+                foreach (var li in lintIssues)
+                {
+                    if (string.Equals(li.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var formatted = $"[{li.Code}] ({li.TargetId}): {li.Message}";
+                        if (!warningSet.Contains(formatted, StringComparer.Ordinal))
+                            warningSet.Add(formatted);
+                    }
+                }
             }
+            List<string>? combinedWarnings = warningSet.Count > 0 ? warningSet : null;
 
             return new FinalizeDraftResponse(
                 WorkspacePath: fullWs,
@@ -336,11 +379,11 @@ public sealed class FinalizeDraftHandler(
                 Verify: webBuilt?.Verify,
                 PlaceholderSpecsUsed: generatedScaffold.PlaceholderSpecsUsed,
                 Warnings: combinedWarnings,
-                SignalPath: webBuilt?.SignalPath,
                 PackagePath: pkgExported?.PackagePath,
                 PackageWarnings: pkgExported?.Warnings,
                 ExportTarget: command.ExportTarget,
-                Title: normalizedDraft.Title);
+                Title: normalizedDraft.Title,
+                AttachedSources: attachedSources);
         }
         finally
         {

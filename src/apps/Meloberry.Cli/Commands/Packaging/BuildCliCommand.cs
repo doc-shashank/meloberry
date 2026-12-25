@@ -8,9 +8,9 @@ namespace Meloberry.Cli.Commands;
 
 public sealed partial class BuildCliCommand : CliCommand
 {
-    private const string UsageText = "build <wsId|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--all-themes] [--sync-draft] [--no-signal] [--signal-dir dir] [--timeout 30] [--preview] [--no-wait]";
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "ephemeral", "all-themes", "single-file", "no-signal", "sync-draft" };
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout", "signal-dir" };
+    private const string UsageText = "build <wsId|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--all-themes] [--sync-draft] [--timeout 30] [--preview] [--no-wait]";
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "preview", "no-wait", "verify", "static-only", "save-session", "all-themes", "single-file", "sync-draft" };
+    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "out", "timeout" };
 
     [GeneratedRegex(@"^Session_\d{8}_\d{6}_\d{3}$", RegexOptions.Compiled)]
     private static partial Regex StrictWorkspaceIdRegex();
@@ -23,18 +23,16 @@ public sealed partial class BuildCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Workspace ID must already exist in CWD or .meloberry/workspaces, or pass a canonical session.json file / '-' for one-shot compile (persists workspace DB under .meloberry/workspaces unless --ephemeral is passed).",
+            Prerequisites: "Workspace ID must already exist in CWD or LocalAppData, or pass a canonical session.json file / '-' for one-shot compile (ephemeral by default; pass --save-session to persist into LocalAppData).",
             OptionsHelp:
             [
                 "-o, --out <path>     Output WebApp directory (or .html path when --single-file is set).",
                 "--single-file        Compile into a single portable self-contained .html file (inlines CSS, JS, KaTeX, and base64 images).",
                 "--verify             Run automated runtime verification after building (exits 2 on failure).",
                 "--static-only        Check static HTML/JS/CSS/asset integrity without launching a browser.",
-                "--ephemeral          For one-shot builds, compile inside a temporary workspace and delete it afterwards.",
+                "--save-session       For one-shot builds, persist the compiled session into LocalAppData instead of using an ephemeral workspace.",
                 "--all-themes         Emit all 4 CSS themes (berry, light, dark, paper) and the postMessage theme override bridge.",
                 "--sync-draft         Sync .meloberry/draft.json from the built source/workspace.",
-                "--no-signal          Suppress .meloberry/events.jsonl event emission.",
-                "--signal-dir <dir>   Target directory for .meloberry/events.jsonl.",
                 "--timeout <sec>      Headless browser verification timeout in seconds (default 30, range 5..180).",
                 "--preview            Serve built WebApp locally.",
                 "--no-wait            Exit immediately after printing preview URL (useful with --preview)."
@@ -42,7 +40,7 @@ public sealed partial class BuildCliCommand : CliCommand
             Examples:
             [
                 "mby build ./session.json -o ./study_web --verify --json",
-                "mby build ./session.json -o ./study_web --ephemeral --all-themes --json",
+                "mby build ./session.json -o ./study_web --save-session --all-themes --json",
                 "mby build Session_2026... -o ./study_web --json"
             ]))
     {
@@ -68,11 +66,10 @@ public sealed partial class BuildCliCommand : CliCommand
             bool noWait = context.HasFlag("no-wait");
             bool verify = context.HasFlag("verify");
             bool staticOnly = context.HasFlag("static-only");
-            bool ephemeral = context.HasFlag("ephemeral");
+            bool saveSession = context.HasFlag("save-session");
             bool allThemes = context.HasFlag("all-themes");
             bool singleFile = context.HasFlag("single-file");
             bool syncDraft = context.HasFlag("sync-draft");
-            var (emitSignal, suppressSignal, signalDir) = CliCommandHelpers.ResolveSignalOptions(context);
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                 return timeoutErr!.Value;
 
@@ -100,12 +97,9 @@ public sealed partial class BuildCliCommand : CliCommand
                         VerifyWeb: verify,
                         StaticVerifyOnly: staticOnly,
                         VerifyTimeoutSeconds: timeout,
-                        Ephemeral: ephemeral,
+                        Ephemeral: !saveSession,
                         IncludeAllThemes: allThemes,
-                        EmitSignal: emitSignal,
-                        SignalDirectory: signalDir,
                         SyncDraft: syncDraft,
-                        SuppressSignal: suppressSignal,
                         SingleFile: singleFile),
                     context.CancellationToken);
                 if (!applyRes.IsSuccess) return applyRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -128,8 +122,8 @@ public sealed partial class BuildCliCommand : CliCommand
             }
             else if (isStrictWsId || isWorkspaceDbFolder)
             {
-                if (ephemeral)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--ephemeral' is only supported for one-shot spec/file/dir/'-' builds.", context.GlobalOptions.Json);
+                if (saveSession)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--save-session' is only supported for one-shot spec/file/dir/'-' builds.", context.GlobalOptions.Json);
 
                 var trimmedTarget = target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 var effectiveWsId = isWorkspaceDbFolder
@@ -139,7 +133,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     ? Path.GetDirectoryName(Path.GetFullPath(trimmedTarget))
                     : null;
                 var buildRes = await buildWebHandler.HandleAsync(
-                    new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, emitSignal, signalDir, SuppressSignal: suppressSignal, SingleFile: singleFile),
+                    new BuildWebAppCommand(effectiveWsId, outDir, verify, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet, staticOnly, timeout, workspaceParentDir, allThemes, SingleFile: singleFile),
                     context.CancellationToken);
                 if (!buildRes.IsSuccess) return buildRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -148,11 +142,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     var syncRes = await syncDraftHandler.HandleAsync(
                         new SyncDraftFromSourceCommand(
                             Target: effectiveWsId,
-                            WorkspacePath: workingDirectoryProvider.GetCurrentDirectory(),
-                            EmitSignal: emitSignal,
-                            SignalDirectory: signalDir,
-                            Source: "build",
-                            SuppressSignal: suppressSignal),
+                            WorkspacePath: workingDirectoryProvider.GetCurrentDirectory()),
                         context.CancellationToken);
                     if (!syncRes.IsSuccess) return syncRes.ToExitCode(context.Console, context.GlobalOptions.Json);
                 }

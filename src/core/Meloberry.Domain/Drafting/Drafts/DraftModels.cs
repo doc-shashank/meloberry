@@ -35,13 +35,20 @@ public sealed record DraftComponentReadiness(
     bool IsReady,
     IReadOnlyList<DraftSpecReadinessItem> Specs);
 
+public sealed record DraftValidationWarning(
+    string ComponentId,
+    string SpecId,
+    string Code,
+    string Message);
+
 public sealed record DraftReadinessReport(
     bool IsReady,
     int TotalSpecs,
     int FilledSpecs,
     int MissingSpecs,
     IReadOnlyList<DraftComponentReadiness> Components,
-    int InvalidSpecs = 0);
+    int InvalidSpecs = 0,
+    IReadOnlyList<DraftValidationWarning>? Warnings = null);
 
 public sealed record WorkspaceDraftSnapshot(
     string? Title = null,
@@ -54,7 +61,8 @@ public sealed record WorkspaceDraftSnapshot(
     IReadOnlyList<BlueprintComponent>? Components = null,
     bool UsePdfExtraction = false,
     bool AllowPlaceholdersOnFinalize = false,
-    bool AgentsMdExists = false);
+    bool AgentsMdExists = false,
+    string? PublishedSessionId = null);
 
 public sealed record DraftMutationOutcome(
     string Op,

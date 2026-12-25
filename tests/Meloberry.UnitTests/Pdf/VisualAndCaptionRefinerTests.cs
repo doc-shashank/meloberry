@@ -135,4 +135,69 @@ public sealed class VisualAndCaptionRefinerTests
         var single = Assert.Single(assigned);
         Assert.Equal("3.2", single.Anchor?.Parsed.Number);
     }
+
+    [Fact]
+    public void SymbolFontMapping_CaptionDehyphenation_And_NeedsReviewPrecision()
+    {
+        // Elsevier MathematicalPi / MathPiOneItalic / YorkChemistryPi2 mappings
+        Assert.Equal("α", PdfiumDocumentReader.NormalizeSymbolFontChar('a', "MathematicalPi-One"));
+        Assert.Equal("β", PdfiumDocumentReader.NormalizeSymbolFontChar('b', "MathPiOneItalic"));
+        Assert.Equal("+", PdfiumDocumentReader.NormalizeSymbolFontChar('1', "MathematicalPi-One"));
+        Assert.Equal("−", PdfiumDocumentReader.NormalizeSymbolFontChar('2', "MathematicalPi-One"));
+        Assert.Equal("→", PdfiumDocumentReader.NormalizeSymbolFontChar('n', "YorkChemistryPi2"));
+        Assert.Equal("a", PdfiumDocumentReader.NormalizeSymbolFontChar('a', "MinionPro-Regular"));
+
+        // 2-column caption bleed guard & de-hyphenation
+        var spans = new List<ParsedTextSpan>
+        {
+            new(40, 300, 240, 9.5, "Fig. 2.11 Liquefactive necrosis. Showing dissolu-"),
+            new(40, 312, 160, 9.5, "tion of brain tissue."),
+            new(315, 300, 240, 9.5, "Fig. 2.13 Fat necrosis. Chalky deposits of saponi-"),
+            new(315, 312, 180, 9.5, "fication in adipose tissue.")
+        };
+        var anchors = CaptionAnchorMatcher.ExtractPageCaptionAnchors(spans, pageW: 612, pageH: 792);
+        var cap211 = Assert.Single(anchors, a => a.Parsed.Number == "2.11");
+        var cap213 = Assert.Single(anchors, a => a.Parsed.Number == "2.13");
+        Assert.Contains("dissolution", cap211.Text);
+        Assert.DoesNotContain("saponification", cap211.Text);
+        Assert.Contains("saponification", cap213.Text);
+
+        // NeedsReview precision: normal English ("Hofstra") is NOT flagged; real corruption IS flagged
+        var (_, hofstraReview) = Meloberry.Application.Media.PdfTextNormalizer.NormalizeLigaturesAndCheckReview(
+            "Department of Pathology, Hofstra Northwell School of Medicine.");
+        Assert.False(hofstraReview);
+
+        var (_, fbrinReview) = Meloberry.Application.Media.PdfTextNormalizer.NormalizeLigaturesAndCheckReview(
+            "Platelet fbrin plug and elevated Ca21.");
+        Assert.True(fbrinReview);
+    }
+
+    [Fact]
+    public void BoxMarkdownExtraction_ReconstructsVectorBoxAndStripsDoubleBullets()
+    {
+        var page = new PdfPageInfo(1, 612, 792);
+        var boxBounds = new BoundingBox(40, 100, 260, 160);
+        var fig = DocumentFigure.Create(
+            "Fig_Box_1", "Doc_1", 1, FigureCategory.Box, boxBounds, page, 0.95,
+            caption: null, label: "Box p1.1", DetectionSource.OnnxModel).Value;
+
+        var scene = new ParsedPageScene(
+            page,
+            ImagePlacements: [],
+            VectorShapes: [],
+            TextSpans:
+            [
+                new(50, 110, 120, 11.0, "KEY CONCEPTS", IsBold: true),
+                new(50, 128, 6, 9.5, "•"),
+                new(62, 127.5, 220, 9.5, "Coagulative necrosis preserves tissue architec-"),
+                new(62, 139, 180, 9.5, "ture for days.")
+            ]);
+
+        Assert.True(PdfTextStructureExtractor.IsTextCalloutBox(scene, fig));
+        var md = PdfTextStructureExtractor.ExtractBoxMarkdown(scene, fig, deHyphenate: true, normalizeLigatures: true, bodyMedianFont: 9.5);
+        Assert.Contains("> **[Box p1.1]**", md);
+        Assert.Contains("> **KEY CONCEPTS**", md);
+        Assert.Contains("> - Coagulative necrosis preserves tissue architecture for days.", md);
+        Assert.DoesNotContain("- •", md);
+    }
 }

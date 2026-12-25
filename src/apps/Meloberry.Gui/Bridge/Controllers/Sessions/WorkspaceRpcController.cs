@@ -3,7 +3,6 @@ using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Kernel;
@@ -20,8 +19,7 @@ public sealed class WorkspaceRpcController(
     BuildAgentPromptHandler buildAgentPromptHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
     ReadWorkspaceAgentsContractHandler readAgentsContractHandler,
-    IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
-    IWorkspaceSignalWatcher signalWatcher) : IRpcController
+    IMutableWorkingDirectoryProvider activeWorkspaceDirectory) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -169,19 +167,13 @@ public sealed class WorkspaceRpcController(
             {
                 var dir = RpcParams.GetString(parameters, "directory");
                 if (string.IsNullOrWhiteSpace(dir)) return RpcParams.MissingParam("directory");
-                var activeRes = GuiControllerHelpers.ActivateWorkspaceWatch(
-                    activeWorkspaceDirectory,
-                    RpcParams.GetBool(parameters, "watch", defaultValue: true) ? signalWatcher : null,
-                    dir);
+                var activeRes = activeWorkspaceDirectory.SetActiveDirectory(dir);
                 if (!activeRes.IsSuccess)
                     return Result<object?>.Failure(activeRes.Error!);
 
-                var watched = signalWatcher.WatchedDirectory;
                 return Result<object?>.Success(new
                 {
-                    directory = activeRes.Value,
-                    watchedDirectory = watched,
-                    liveSyncActive = !string.IsNullOrWhiteSpace(watched)
+                    directory = activeRes.Value
                 });
             }
 
