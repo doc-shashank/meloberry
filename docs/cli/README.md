@@ -4,7 +4,7 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 
 ## Docs
 
-- [COMMANDS.md](COMMANDS.md) — Complete reference for all 13 core `mby` commands, `draft`, `preset`, native `pdf`, and `review`
+- [COMMANDS.md](COMMANDS.md) — Complete reference for all 15 core `mby` commands (`prime`, `spec`, `session`, `media`, `preset`, `pdf`, `draft`, `check`, `build`, `pkg`, `layout`, `verify`, `analyze`, `review`, `version`)
 - [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `draft sync --dry-run`, `mby pdf`)
 - [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Strict JSON/Markdown schemas, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v0 & error codes
 - [LAYOUTS_LINT_AND_WEBAPP.md](LAYOUTS_LINT_AND_WEBAPP.md) — Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output & CDP verifier
@@ -39,7 +39,7 @@ Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg ex
 | `--json` | Minified single-line JSON on stdout/stderr |
 | `--app-data <dir>` | Override `app_settings.db`, `review_schedule.db`, & `.mby_id_clock` directory |
 | `--quiet` / `--verbose` | Minimal summary output vs full lists/reports |
-| `-h`, `--help` | Print prime grammar card (or command-specific help when paired with `<cmd>`) |
+| `-h`, `--help` | Print global command card, command summary, or subcommand-scoped help (`mby <cmd> <subcmd> --help --json` / `mby help <cmd> <subcmd> --json`) |
 | `-v`, `--version` | Print CLI version and .NET runtime |
 | `--` | End of options (required before positional arguments starting with `-`; bare `-` reads `stdin`) |
 | `MBY_AGENT=1` | Implicitly enables `--json` (also accepts `true`) |

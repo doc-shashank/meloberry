@@ -81,12 +81,96 @@ internal static class CliCommandHelpers
         if (string.IsNullOrWhiteSpace(raw))
             return true;
 
-        if (!int.TryParse(raw, out int parsed))
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 1)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
                 "Cli.InvalidArgs",
                 $"Invalid --{optionName} value '{raw}'. Pass a 1-based integer.",
+                context.GlobalOptions.Json);
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    public static bool TryParseBoundedIntOption(
+        CliInvocationContext context,
+        string optionName,
+        int min,
+        int max,
+        int defaultValue,
+        out int value,
+        out int? errorExit)
+    {
+        value = defaultValue;
+        errorExit = null;
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) || value < min || value > max)
+        {
+            errorExit = CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Cli.InvalidArgs",
+                $"Invalid --{optionName} '{raw}'. Pass an integer between {min} and {max}.",
+                context.GlobalOptions.Json);
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool TryParseOptionalIntOption(
+        CliInvocationContext context,
+        string optionName,
+        int min,
+        int max,
+        out int? value,
+        out int? errorExit)
+    {
+        value = null;
+        errorExit = null;
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < min || parsed > max)
+        {
+            errorExit = CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Cli.InvalidArgs",
+                $"Invalid --{optionName} '{raw}'. Pass an integer between {min} and {max}.",
+                context.GlobalOptions.Json);
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    public static bool TryParseOptionalDoubleOption(
+        CliInvocationContext context,
+        string optionName,
+        double min,
+        double max,
+        out double? value,
+        out int? errorExit)
+    {
+        value = null;
+        errorExit = null;
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || !double.IsFinite(parsed) || parsed < min || parsed > max)
+        {
+            errorExit = CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Cli.InvalidArgs",
+                $"Invalid --{optionName} '{raw}'. Pass a number between {min} and {max}.",
                 context.GlobalOptions.Json);
             return false;
         }

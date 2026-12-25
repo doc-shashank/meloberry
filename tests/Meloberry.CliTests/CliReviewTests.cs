@@ -142,7 +142,7 @@ public sealed class CliReviewTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("passed").GetBoolean());
         }
 
-        // 8. mby review insights --workspace <id> --top 10 --json
+        // 8. mby review insights --workspace <id> --top 10 --json (compact omits remediationPrompt unless --prompt)
         var insightsC = new TestConsole();
         var insightsExit = await CliApplicationRunner.ExecuteAsync(
             ["review", "insights", "--workspace", workspaceId, "--top", "10", "--json"], insightsC, _fx.AppDataDir);
@@ -152,8 +152,61 @@ public sealed class CliReviewTests : IDisposable
             var data = doc.RootElement.GetProperty("data");
             Assert.Equal(1, data.GetProperty("totalReturned").GetInt32());
             Assert.Contains("corneal reflex", data.GetProperty("items")[0].GetProperty("promptExcerpt").GetString(), StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("Meloberry Post-Study Remediation Brief", data.GetProperty("remediationPrompt").GetString());
+            Assert.False(data.TryGetProperty("remediationPrompt", out _), "Compact JSON should omit duplicate remediationPrompt unless --prompt or --verbose.");
         }
+
+        var insightsPromptC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["review", "insights", "--workspace", workspaceId, "--top", "10", "--prompt", "--json"], insightsPromptC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(insightsPromptC.StandardOutput))
+        {
+            Assert.Contains("Meloberry Post-Study Remediation Brief", doc.RootElement.GetProperty("data").GetProperty("remediationPrompt").GetString());
+        }
+
+        // 8b. mby review dashboard, exam targets, reconcile, session census, and folder ingest
+        var dashC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "dashboard", "--workspace", workspaceId, "--days", "30", "--json"], dashC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(dashC.StandardOutput))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("kpis").GetProperty("totalTrackedCards").GetInt32());
+        }
+
+        var examSetC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["review", "exam", "set", workspaceId, "--name", "Neuro Final", "--date", "2026-06-01", "--daily-cap", "25", "--json"], examSetC, _fx.AppDataDir));
+        var examListC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "exam", "list", "--workspace", workspaceId, "--json"], examListC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(examListC.StandardOutput))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("count").GetInt32());
+        }
+        var examRmC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "exam", "rm", workspaceId, "--json"], examRmC, _fx.AppDataDir));
+
+        var recC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "reconcile", workspaceId, "--json"], recC, _fx.AppDataDir));
+
+        var censusC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "census", workspaceId, "--json"], censusC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(censusC.StandardOutput))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("census").GetProperty("questionCount").GetInt32());
+        }
+
+        var folderIngestC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["analyze", "--ingest", webOut, "--json"], folderIngestC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(folderIngestC.StandardOutput))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("scannedFiles").GetInt32());
+            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("duplicateCount").GetInt32());
+        }
+
+        // 8c. pkg open-for-edit unpacks exported review package into editable draft workspace
+        var editWs = _fx.SubDir("edit_review_pkg_ws");
+        var openEditC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["pkg", "open-for-edit", reviewPkgPath, "--workspace", editWs, "--json"], openEditC, _fx.AppDataDir));
+        Assert.True(File.Exists(Path.Combine(editWs, ".meloberry", "draft.json")));
 
         // 9. mby review cram --workspace <id> -o <cramDir> --json
         var cramWebDir = _fx.SubDir("cli_cram_web");

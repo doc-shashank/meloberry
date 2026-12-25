@@ -68,7 +68,20 @@ public sealed class VerifyCliCommand : CliCommand
                 return ExitCodes.ValidationError;
             }
 
-            CliCommandHelpers.WriteOutput(context, report, summary);
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    report.Passed,
+                    report.Engine,
+                    report.SlidesChecked,
+                    report.ImagesChecked,
+                    consoleErrors = report.ConsoleErrors.Count,
+                    brokenAssets = report.BrokenAssets.Count,
+                    overflowIssues = report.OverflowIssues.Count,
+                    katexErrors = report.KatexErrors.Count
+                }
+                : report;
+            CliCommandHelpers.WriteOutput(context, payload, summary);
             return ExitCodes.Success;
         }
     }

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Drafting;
+using Meloberry.Application.Kernel;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
@@ -13,10 +14,10 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class DraftCliCommand : CliCommand
 {
-    private const string UsageText = "draft <get|replace|patch|comp|spec|sync|finalize> [args...] [--workspace dir] [--no-signal]";
+    private const string UsageText = "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir] [--no-signal]";
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "single-file", "verify", "static-only", "no-signal", "clear", "dry-run", "include-layout"
+        "placeholders", "all-themes", "single-file", "verify", "static-only", "no-signal", "clear", "dry-run", "include-layout", "no-validate"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -27,6 +28,94 @@ public sealed class DraftCliCommand : CliCommand
         "export-target", "package-out", "target-platform", "theme"
     };
 
+    private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
+        new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["get"] = new(
+                "draft get [--view outline|full] [--workspace dir] [--session id]",
+                "Reads the active workspace draft (outline by default; omits inline data blobs).",
+                OptionsHelp:
+                [
+                    "--view <outline|full>  Output detail: 'outline' (default) or 'full'.",
+                    "--workspace <dir>      Target workspace directory.",
+                    "--session <id>         Target managed session ID."
+                ],
+                Examples: ["mby draft get --workspace ./my_ws --json", "mby draft get --view full --json"]),
+            ["replace"] = new(
+                "draft replace <file|-> [--workspace dir] [--session id] [--no-signal]",
+                "Replaces the workspace draft from a draft JSON file or stdin ('-').",
+                Examples: ["mby draft replace ./draft.json --workspace ./my_ws --json"]),
+            ["patch"] = new(
+                "draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--use-pdf bool] [--allow-placeholders bool] [--source-text s] [--workspace dir]",
+                "Patches top-level draft metadata fields.",
+                OptionsHelp:
+                [
+                    "--title / --desc <text>      Draft title or description (pass \"\" to clear).",
+                    "--mode <direct|liveAgent>    Workflow mode.",
+                    "--use-pdf <true|false>       Toggle PDF extraction guidance.",
+                    "--allow-placeholders <bool>  Persist allowPlaceholdersOnFinalize.",
+                    "--source-text <text>         Update or clear (\"\") inline draft source notes."
+                ],
+                Examples: ["mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --json"]),
+            ["comp"] = new(
+                "draft comp <add|rename|rm|move> [args...] [--workspace dir]",
+                "Adds, renames, removes, or reorders (0-based index) article/quiz components.",
+                OptionsHelp: ["--title <text>  Component title for 'add' or 'rename'."],
+                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp move q1 0 --json"]),
+            ["spec"] = new(
+                "draft spec <add|update|rm|move|clone|move-to|set-content> [args...] [--workspace dir]",
+                "Adds, updates, removes, clones, reorders (0-based), or sets content on specs.",
+                OptionsHelp:
+                [
+                    "--qty <1..50>          Quantity for 'spec add' (default 1).",
+                    "--subtype <str>        Spec subtype on 'spec add'/'update'.",
+                    "--modes <csv>          Comma-separated modes on 'spec add'/'update'.",
+                    "--notes <str>          Topic notes on 'spec add'/'update'.",
+                    "--data <json|->        Structured spec JSON object or '-' (stdin).",
+                    "--body-file <relPath>  Workspace-confined plain Markdown file (.md/.markdown).",
+                    "--clear                Clear content back to None on 'set-content'."
+                ],
+                Examples:
+                [
+                    "mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json",
+                    "mby draft spec set-content a1 text_1 --body-file content/01_intro.md --json"
+                ]),
+            ["batch"] = new(
+                "draft batch <plan.json|-> [--workspace dir] [--session id] [--no-validate] [--no-signal]",
+                "Atomically applies a sequence of draft mutations from a JSON array or {\"steps\":[...]} plan.",
+                OptionsHelp:
+                [
+                    "--no-validate    Skip post-batch content validation (readiness still reports issues).",
+                    "--workspace <d>  Target workspace directory.",
+                    "--session <id>   Target managed session ID.",
+                    "--no-signal      Suppress .meloberry/events.jsonl signal emission."
+                ],
+                Examples: ["mby draft batch ./plan.json --workspace ./my_ws --json", "mby draft batch - --workspace ./my_ws --json"]),
+            ["sync"] = new(
+                "draft sync <session.json|wsId> [--dry-run] [--workspace dir] [--session id] [--no-signal]",
+                "Validates and syncs canonical session.json (or persisted workspace ID) into the active draft.",
+                OptionsHelp: ["--dry-run  Validate in memory without saving or emitting signals."],
+                Examples: ["mby draft sync ./session.json --dry-run --workspace ./my_ws --json"]),
+            ["finalize"] = new(
+                "draft finalize [--workspace dir] [--session id] [--placeholders] [-o webDir] [--out-parent dir] [--export-target webApp|mbypkg|both] [--package-out path] [--target-platform desktop|android] [--include-layout] [--theme name] [--all-themes] [--single-file] [--verify] [--static-only] [--timeout 30]",
+                "Compiles and validates the workspace draft into a WebApp, portable .mbypkg v0 archive, or both.",
+                OptionsHelp:
+                [
+                    "--placeholders                Allow placeholder content during finalization.",
+                    "-o, --out <webDir>            Explicit WebApp output directory (or .html with --single-file).",
+                    "--out-parent <dir>            Parent directory for '<slug>_web' / '<slug>.mbypkg'.",
+                    "--export-target <target>      'webApp' (default), 'mbypkg', or 'both'.",
+                    "--package-out <path>          Explicit .mbypkg output path.",
+                    "--target-platform <platform>  'desktop' (default) or 'android'.",
+                    "--include-layout              Bundle non-default layout profiles inside .mbypkg.",
+                    "--theme <name>                Default theme ('berry', 'light', 'dark', or 'paper').",
+                    "--all-themes                  Emit all 4 CSS themes and postMessage bridge.",
+                    "--single-file                 Compile a single portable self-contained .html file.",
+                    "--verify / --static-only      Verify built WebApp (--timeout 5..180)."
+                ],
+                Examples: ["mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"])
+        };
+
     public DraftCliCommand()
         : base(new CommandDescriptor(
             Verb: "draft",
@@ -35,7 +124,7 @@ public sealed class DraftCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'get [--view outline|full]', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices for 'comp move', 'spec move', and 'spec move-to' are 0-based. Pass '--verbose' to include full inline draft payloads on mutations/sync.",
+            Prerequisites: "Subcommands: 'get [--view outline|full]', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'batch <plan.json|->', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices are 0-based. Pass '--verbose' for full inline draft payloads.",
             OptionsHelp:
             [
                 "--session <id>                Target managed LocalAppData session ID (auto-detected from .meloberry-session if present).",
@@ -53,6 +142,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--data <json|->               Structured spec JSON object (or '-' to read stdin) on 'spec add'/'set-content'.",
                 "--body-file <relPath>         Workspace-confined plain Markdown file (.md/.markdown) for text/callout/table/link/diff.",
                 "--clear                       Clear content back to None on 'draft spec set-content'.",
+                "--no-validate                 Skip content validation gate during 'draft batch'.",
                 "--placeholders                Allow placeholders during 'draft finalize'.",
                 "-o, --out <webDir>            Explicit WebApp output directory on 'draft finalize'.",
                 "--out-parent <dir>            Parent directory for '<slug>_web' / '<slug>.mbypkg' output on 'draft finalize'.",
@@ -61,7 +151,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--target-platform <platform>  Package platform on 'draft finalize': 'desktop' (default) or 'android'.",
                 "--include-layout              Bundle non-default layouts inside exported .mbypkg on 'draft finalize'.",
                 "--theme <theme>               Override default WebApp theme ('berry', 'light', 'dark', or 'paper') on 'draft finalize'.",
-                "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize' (enabled by default).",
+                "--all-themes                  Emit all 4 CSS themes and postMessage bridge on 'draft finalize'.",
                 "--single-file                 Compile a single portable self-contained .html file on 'draft finalize'.",
                 "--verify / --static-only      Verify built WebApp on 'draft finalize' (--timeout 5..180).",
                 "--no-signal                   Suppress automatic .meloberry/events.jsonl signal emission.",
@@ -74,12 +164,12 @@ public sealed class DraftCliCommand : CliCommand
                 "mby draft get --workspace ./my_ws --json",
                 "mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --json",
                 "mby draft comp add quiz --title \"Review Quiz\" --json",
-                "mby draft comp move q1 0 --json",
                 "mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json",
-                "mby draft spec set-content a1 text_1 --body-file content/01_intro.md --json",
+                "mby draft batch ./plan.json --workspace ./my_ws --json",
                 "mby draft sync ./session.json --dry-run --workspace ./my_ws --json",
                 "mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"
-            ]))
+            ],
+            Subcommands: SubcommandDocs))
     {
     }
 
@@ -87,6 +177,7 @@ public sealed class DraftCliCommand : CliCommand
         GetDraftHandler getHandler,
         ReplaceDraftHandler replaceHandler,
         MutateDraftHandler mutateHandler,
+        BatchDraftMutationsHandler batchHandler,
         FinalizeDraftHandler finalizeHandler,
         SyncDraftFromSourceHandler syncHandler,
         ManagedSessionResolver sessionResolver) : ICommandHandler
@@ -154,7 +245,7 @@ public sealed class DraftCliCommand : CliCommand
 
                     var payload = view == "full"
                         ? (object)getRes.Value
-                        : BuildDraftOutlinePayload(getRes.Value);
+                        : BuildDraftOutlinePayload(getRes.Value, context.GlobalOptions.Quiet);
                     CliCommandHelpers.WriteOutput(context, payload, FormatGetDraft(getRes.Value));
                     return ExitCodes.Success;
                 }
@@ -188,6 +279,9 @@ public sealed class DraftCliCommand : CliCommand
 
                 case "spec":
                     return await HandleSpecAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
+
+                case "batch":
+                    return await HandleBatchAsync(context, workspace, emitSignal, signalDir, source, suppressSignal);
 
                 case "sync":
                 {
@@ -237,45 +331,169 @@ public sealed class DraftCliCommand : CliCommand
                     if (string.IsNullOrWhiteSpace(targetPlatform))
                         targetPlatform = "desktop";
 
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        finalizeHandler.HandleAsync(
-                            new FinalizeDraftCommand(
-                                WorkspacePath: workspace,
-                                AllowPlaceholders: context.HasFlag("placeholders"),
-                                OutputDirectory: context.GetOptionValue("out"),
-                                OutputParentDirectory: context.GetOptionValue("out-parent"),
-                                IncludeAllThemes: context.HasFlag("all-themes") || true,
-                                VerifyWeb: context.HasFlag("verify"),
-                                StaticVerifyOnly: context.HasFlag("static-only"),
-                                VerifyTimeoutSeconds: timeout,
-                                EmitSignal: emitSignal,
-                                SignalDirectory: signalDir,
-                                ExportTarget: exportTarget,
-                                PackageOutputPath: context.GetOptionValue("package-out"),
-                                TargetPlatform: targetPlatform,
-                                IncludeLayout: context.HasFlag("include-layout"),
-                                Source: source,
-                                SuppressSignal: suppressSignal,
-                                ThemeOverride: context.GetOptionValue("theme"),
-                                SessionId: resolvedSessionId,
-                                SingleFile: context.HasFlag("single-file")),
-                            context.CancellationToken),
-                        r => r.ExportTarget switch
+                    var finRes = await finalizeHandler.HandleAsync(
+                        new FinalizeDraftCommand(
+                            WorkspacePath: workspace,
+                            AllowPlaceholders: context.HasFlag("placeholders"),
+                            OutputDirectory: context.GetOptionValue("out"),
+                            OutputParentDirectory: context.GetOptionValue("out-parent"),
+                            IncludeAllThemes: context.HasFlag("all-themes"),
+                            VerifyWeb: context.HasFlag("verify"),
+                            StaticVerifyOnly: context.HasFlag("static-only"),
+                            VerifyTimeoutSeconds: timeout,
+                            EmitSignal: emitSignal,
+                            SignalDirectory: signalDir,
+                            ExportTarget: exportTarget,
+                            PackageOutputPath: context.GetOptionValue("package-out"),
+                            TargetPlatform: targetPlatform,
+                            IncludeLayout: context.HasFlag("include-layout"),
+                            Source: source,
+                            SuppressSignal: suppressSignal,
+                            ThemeOverride: context.GetOptionValue("theme"),
+                            SessionId: resolvedSessionId,
+                            SingleFile: context.HasFlag("single-file")),
+                        context.CancellationToken);
+                    if (!finRes.IsSuccess)
+                        return finRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var r = finRes.Value;
+                    object payload = context.GlobalOptions.Quiet
+                        ? new
                         {
-                            DraftExportTarget.Mbypkg => $"Finalized {r.TargetId} -> {r.PackagePath}",
-                            DraftExportTarget.Both => $"Finalized {r.TargetId} -> {r.WebAppDirectory} & {r.PackagePath}",
-                            _ => $"Finalized {r.TargetId} -> {r.WebAppDirectory}"
-                        });
+                            r.TargetId,
+                            r.ExportTarget,
+                            r.WebAppDirectory,
+                            r.IndexHtmlPath,
+                            r.PackagePath,
+                            verifyPassed = r.Verify?.Passed
+                        }
+                        : r;
+                    var text = r.ExportTarget switch
+                    {
+                        DraftExportTarget.Mbypkg => $"Finalized {r.TargetId} -> {r.PackagePath}",
+                        DraftExportTarget.Both => $"Finalized {r.TargetId} -> {r.WebAppDirectory} & {r.PackagePath}",
+                        _ => $"Finalized {r.TargetId} -> {r.WebAppDirectory}"
+                    };
+                    CliCommandHelpers.WriteOutput(context, payload, text);
+                    return ExitCodes.Success;
                 }
 
                 default:
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown draft subcommand '{sub}'. Use 'get', 'replace', 'patch', 'comp', 'spec', 'sync', or 'finalize'.",
+                        $"Unknown draft subcommand '{sub}'. Use 'get', 'replace', 'patch', 'comp', 'spec', 'batch', 'sync', or 'finalize'.",
                         context.GlobalOptions.Json);
             }
+        }
+
+        private async Task<int> HandleBatchAsync(
+            CliInvocationContext context,
+            string? workspace,
+            bool emitSignal,
+            string? signalDir,
+            string? source,
+            bool suppressSignal)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft batch <plan.json|-> [--workspace dir] [--no-validate] [--no-signal]", context.GlobalOptions.Json);
+
+            var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
+            if (errExit is not null) return errExit.Value;
+
+            string rawJson;
+            if (inlineJson is not null)
+            {
+                rawJson = inlineJson;
+            }
+            else
+            {
+                var fullPath = Path.GetFullPath(filePath!);
+                if (!File.Exists(fullPath))
+                    return CliResultExtensions.WriteNotFoundError(context.Console, "Json.FileNotFound", $"Batch plan file '{filePath}' was not found.", context.GlobalOptions.Json);
+                rawJson = (await File.ReadAllTextAsync(fullPath, context.CancellationToken)).TrimStart('\uFEFF');
+            }
+
+            List<DraftBatchStep>? steps;
+            try
+            {
+                using var doc = JsonDocument.Parse(rawJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(rawJson, MeloberryJsonOptions.LenientCamelCase);
+                }
+                else if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                         doc.RootElement.TryGetProperty("steps", out var stepsEl) &&
+                         stepsEl.ValueKind == JsonValueKind.Array)
+                {
+                    steps = JsonSerializer.Deserialize<List<DraftBatchStep>>(stepsEl.GetRawText(), MeloberryJsonOptions.LenientCamelCase);
+                }
+                else
+                {
+                    return CliResultExtensions.WriteValidationError(
+                        context.Console,
+                        "Json.ParseError",
+                        "Batch plan must be a JSON array of steps or an object with a 'steps' array.",
+                        context.GlobalOptions.Json);
+                }
+            }
+            catch (JsonException ex)
+            {
+                return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch plan JSON: {ex.Message}", context.GlobalOptions.Json);
+            }
+
+            var batchRes = await batchHandler.HandleAsync(
+                new BatchDraftMutationsCommand(
+                    WorkspacePath: workspace,
+                    Steps: steps ?? [],
+                    EmitSignal: emitSignal,
+                    SignalDirectory: signalDir,
+                    Source: source,
+                    ValidateContent: !context.HasFlag("no-validate"),
+                    SuppressSignal: suppressSignal),
+                context.CancellationToken);
+            if (!batchRes.IsSuccess)
+                return batchRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var v = batchRes.Value;
+            object payload;
+            if (context.GlobalOptions.Quiet)
+            {
+                payload = new
+                {
+                    v.StepsApplied,
+                    isReady = v.Readiness.IsReady,
+                    v.Readiness.FilledSpecs,
+                    v.Readiness.TotalSpecs
+                };
+            }
+            else if (context.GlobalOptions.Verbose)
+            {
+                payload = v;
+            }
+            else
+            {
+                payload = new
+                {
+                    v.WorkspacePath,
+                    v.StepsApplied,
+                    v.Results,
+                    readiness = new
+                    {
+                        v.Readiness.IsReady,
+                        v.Readiness.TotalSpecs,
+                        v.Readiness.FilledSpecs,
+                        v.Readiness.MissingSpecs,
+                        v.Readiness.InvalidSpecs
+                    }
+                };
+            }
+
+            CliCommandHelpers.WriteOutput(
+                context,
+                payload,
+                $"Applied {v.StepsApplied} batch step(s) to {v.WorkspacePath} (ready={v.Readiness.IsReady}, {v.Readiness.FilledSpecs}/{v.Readiness.TotalSpecs} filled).");
+            return ExitCodes.Success;
         }
 
         private async Task<int> HandlePatchAsync(
@@ -446,10 +664,8 @@ public sealed class DraftCliCommand : CliCommand
                     var compId = context.PositionalArgs[2];
                     var topic = context.PositionalArgs[3];
 
-                    int qty = 1;
-                    var rawQty = context.GetOptionValue("qty");
-                    if (rawQty is not null && (!int.TryParse(rawQty, out qty) || qty is < 1 or > 50))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --qty '{rawQty}'. Expected integer 1..50.", context.GlobalOptions.Json);
+                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "qty", 1, 50, 1, out int qty, out int? qtyErr))
+                        return qtyErr!.Value;
 
                     var (contentMode, dataEl, bodyFile, contentErr) = await ResolveContentOptionsAsync(context);
                     if (contentErr is not null) return contentErr.Value;
@@ -651,14 +867,10 @@ public sealed class DraftCliCommand : CliCommand
             }
 
             if (hasBodyFile)
-            {
                 return (BlueprintContentMode.BodyFile, parsedData, context.GetOptionValue("body-file"), null);
-            }
 
             if (parsedData is not null)
-            {
                 return (BlueprintContentMode.Data, parsedData, null, null);
-            }
 
             return (null, null, null, null);
         }
@@ -708,12 +920,26 @@ public sealed class DraftCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
-        private static object BuildDraftOutlinePayload(GetDraftResponse res)
+        private static object BuildDraftOutlinePayload(GetDraftResponse res, bool quiet)
         {
             var d = res.Draft;
             var comps = d.Components ?? [];
             int totalSpecs = comps.Sum(c => c.OrderedItems?.Count ?? 0);
             int filledSpecs = comps.Sum(c => c.OrderedItems?.Count(i => i.Content is not null && i.Content.Mode != BlueprintContentMode.None) ?? 0);
+
+            if (quiet)
+            {
+                return new
+                {
+                    workspacePath = res.WorkspacePath,
+                    view = "outline",
+                    title = d.Title,
+                    workflowMode = d.WorkflowMode,
+                    componentCount = comps.Count,
+                    specCount = totalSpecs,
+                    filledSpecs
+                };
+            }
 
             return new
             {

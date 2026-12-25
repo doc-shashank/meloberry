@@ -18,6 +18,26 @@ public sealed class PresetCliCommand : CliCommand
         "workspace", "comp", "name", "desc", "input", "out", "source", "signal-dir", "file"
     };
 
+    private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
+        new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["list"] = new("preset list", "Lists built-in and custom workflow presets (compact metadata unless --verbose).", null, ["mby preset list --json"]),
+            ["show"] = new("preset show <presetId>", "Prints the full component/spec blueprint for a single preset.", null, ["mby preset show session-standard-study --json"]),
+            ["apply"] = new(
+                "preset apply (<presetId> | --file <file.mbypreset>) [--workspace dir] [--comp compId] [--no-signal]",
+                "Applies a library preset or .mbypreset file to a workspace draft or component.",
+                ["--workspace <dir>       Target workspace directory.", "--comp <compId>         Apply a component-scoped preset to a specific component.", "--file <file.mbypreset> Apply a .mbypreset file directly.", "--no-signal             Suppress draft_updated signal emission."],
+                ["mby preset apply session-standard-study --workspace ./my_ws --json"]),
+            ["export"] = new(
+                "preset export -o <file.mbypreset> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]",
+                "Exports a workspace/component draft or JSON input to a portable .mbypreset file.",
+                ["-o, --out <file>    Destination .mbypreset path (required).", "--workspace <dir>   Source workspace directory.", "--comp <compId>     Export a single component preset.", "--input <file|->    In-memory preset JSON file or stdin.", "--name / --desc     Override preset name or description.", "--save              Also save into the app-data preset library."],
+                ["mby preset export --workspace ./my_ws -o ./my_study.mbypreset --save --json"]),
+            ["import"] = new("preset import <file.mbypreset>", "Imports a .mbypreset file into the app-data preset library.", null, ["mby preset import ./my_study.mbypreset --json"]),
+            ["save"] = new("preset save <file|->", "Saves a WorkflowPreset JSON definition into the app-data preset library.", null, ["mby preset save ./preset.json --json"]),
+            ["rm"] = new("preset rm <presetId>", "Deletes a custom preset from the app-data library.", null, ["mby preset rm custom-my-study --json"])
+        };
+
     public PresetCliCommand()
         : base(new CommandDescriptor(
             Verb: "preset",
@@ -49,7 +69,8 @@ public sealed class PresetCliCommand : CliCommand
                 "mby preset export --workspace ./my_ws --comp a1 -o ./article_card.mbypreset --json",
                 "mby preset import ./my_study.mbypreset --json",
                 "mby preset rm custom-my-study --json"
-            ]))
+            ],
+            Subcommands: SubcommandDocs))
     {
     }
 
@@ -77,28 +98,34 @@ public sealed class PresetCliCommand : CliCommand
 
                     object payload = context.GlobalOptions.Verbose
                         ? listRes.Value
-                        : new
-                        {
-                            presets = listRes.Value.Presets.Select(p =>
+                        : context.GlobalOptions.Quiet
+                            ? new
                             {
-                                var comps = p.Components ?? [];
-                                var topics = comps
-                                    .SelectMany(c => c.OrderedItems ?? [])
-                                    .Select(i => i.Topic)
-                                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                                    .ToList();
-                                return new
+                                count = listRes.Value.Presets.Count,
+                                presetIds = listRes.Value.Presets.Select(p => p.Id).ToList()
+                            }
+                            : new
+                            {
+                                presets = listRes.Value.Presets.Select(p =>
                                 {
-                                    p.Id,
-                                    p.Name,
-                                    p.Description,
-                                    p.IsBuiltIn,
-                                    componentCount = comps.Count,
-                                    specCount = comps.Sum(c => c.OrderedItems?.Count ?? 0),
-                                    topics
-                                };
-                            }).ToList()
-                        };
+                                    var comps = p.Components ?? [];
+                                    var topics = comps
+                                        .SelectMany(c => c.OrderedItems ?? [])
+                                        .Select(i => i.Topic)
+                                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        .ToList();
+                                    return new
+                                    {
+                                        p.Id,
+                                        p.Name,
+                                        p.Description,
+                                        p.IsBuiltIn,
+                                        componentCount = comps.Count,
+                                        specCount = comps.Sum(c => c.OrderedItems?.Count ?? 0),
+                                        topics
+                                    };
+                                }).ToList()
+                            };
                     CliCommandHelpers.WriteOutput(context, payload, FormatList(listRes.Value));
                     return ExitCodes.Success;
                 }

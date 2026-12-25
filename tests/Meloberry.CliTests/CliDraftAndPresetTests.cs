@@ -14,18 +14,38 @@ public sealed class CliDraftAndPresetTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task DraftBatch_IsRemoved_And_DraftCompSpecCheckReadiness_Work()
+    public async Task DraftBatch_And_DraftCompSpecCheckReadiness_Work()
     {
         var ws = _fx.SubDir("draft_ops_ws");
+        Directory.CreateDirectory(Path.Combine(ws, "assets"));
 
-        // Removed 'draft batch' returns Cli.InvalidArgs
+        // Atomic draft batch applies multiple steps and resolves $prev.compId
+        var planPath = Path.Combine(ws, "plan.json");
+        await File.WriteAllTextAsync(planPath, """
+            {
+              "steps": [
+                { "op": "patch-meta", "title": "Batch Module" },
+                { "op": "add-comp", "kind": "quiz", "title": "Batch Quiz" },
+                {
+                  "op": "add-spec",
+                  "componentId": "$prev.compId",
+                  "topic": "mcq",
+                  "data": { "text": "Batch Q?", "options": [{ "text": "Yes", "isCorrect": true }, { "text": "No", "isCorrect": false }] }
+                }
+              ]
+            }
+            """);
         var batchC = new TestConsole();
         var batchExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "batch", "plan.json", "--workspace", ws, "--json"],
+            ["draft", "batch", planPath, "--workspace", ws, "--json"],
             batchC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, batchExit);
-        var rawBatchErr = string.IsNullOrWhiteSpace(batchC.StandardError) ? batchC.StandardOutput : batchC.StandardError;
-        Assert.Contains("Unknown draft subcommand", rawBatchErr);
+        Assert.True(batchExit == ExitCodes.Success, $"draft batch failed: {batchC.StandardOutput}\n{batchC.StandardError}");
+        using (var doc = JsonDocument.Parse(batchC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal(3, data.GetProperty("stepsApplied").GetInt32());
+            Assert.True(data.GetProperty("readiness").GetProperty("isReady").GetBoolean());
+        }
 
         // Surgical comp + spec + readiness
         var compC = new TestConsole();
@@ -34,9 +54,13 @@ public sealed class CliDraftAndPresetTests : IDisposable
             compC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, compExit);
 
+        string comp2Id;
+        using (var doc = JsonDocument.Parse(compC.StandardOutput))
+            comp2Id = doc.RootElement.GetProperty("data").GetProperty("targetComponentId").GetString()!;
+
         var specC = new TestConsole();
         var specExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", "q1", "mcq", "--data", """{"text":"Q?","options":[{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}]}""", "--workspace", ws, "--json"],
+            ["draft", "spec", "add", comp2Id, "mcq", "--data", """{"text":"Q?","options":[{"text":"A","isCorrect":true},{"text":"B","isCorrect":false}]}""", "--workspace", ws, "--json"],
             specC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, specExit);
 
@@ -58,7 +82,7 @@ public sealed class CliDraftAndPresetTests : IDisposable
         // Adding a content-lint-invalid match question (duplicate right side) causes check --lint to exit 2 and readiness to report isReady=false
         var dupMatchC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", "q1", "match", "--data", """{"pairs":[{"left":"A","right":"Dup"},{"left":"B","right":"Dup"}]}""", "--workspace", ws, "--json"],
+            ["draft", "spec", "add", comp2Id, "match", "--data", """{"pairs":[{"left":"A","right":"Dup"},{"left":"B","right":"Dup"}]}""", "--workspace", ws, "--json"],
             dupMatchC, _fx.AppDataDir));
 
         var lintFailC = new TestConsole();

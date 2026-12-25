@@ -213,6 +213,13 @@ public sealed partial class CliAgentsContractTests : IDisposable
                 jsText = jsText.Replace("${sourcePkgPath}", "C:/exports/demo.mbypkg", StringComparison.Ordinal);
                 docs.Add(("Gui:organize-shared.js", jsText));
             }
+
+            foreach (var docRel in new[] { "README.md", "docs/cli/README.md", "docs/cli/COMMANDS.md", "docs/cli/AI_AGENT_PLAYBOOK.md" })
+            {
+                var docPath = Path.Combine(repoRoot, docRel.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(docPath))
+                    docs.Add(($"Doc:{docRel}", File.ReadAllText(docPath)));
+            }
         }
 
         return docs;
@@ -272,6 +279,21 @@ public sealed partial class CliAgentsContractTests : IDisposable
             return;
 
         var verb = expanded[0];
+        if (verb.StartsWith('<') && verb.EndsWith('>'))
+            return;
+
+        if (string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase))
+        {
+            if (expanded.Count >= 2 &&
+                !expanded[1].StartsWith('-') &&
+                !(expanded[1].StartsWith('<') && expanded[1].EndsWith('>')) &&
+                !commands.ContainsKey(expanded[1]))
+            {
+                violations.Add($"[{sourceName}] Unknown CLI verb '{expanded[1]}' in help example: {commandLine}");
+            }
+            return;
+        }
+
         if (!commands.TryGetValue(verb, out var cliCommand))
         {
             violations.Add($"[{sourceName}] Unknown CLI verb '{verb}' in: {commandLine}");

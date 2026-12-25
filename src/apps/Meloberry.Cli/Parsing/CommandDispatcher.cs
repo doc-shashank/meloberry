@@ -83,7 +83,24 @@ public sealed class CommandDispatcher(
                         globals.Json);
                 }
 
-                WriteCommandHelp(helpTarget, console, globals.Json);
+                var subTarget = positional.Count >= 2 ? positional[1] : null;
+                if (subTarget is not null)
+                {
+                    var key = helpTarget.Descriptor.Subcommands is not null
+                        ? ResolveSubcommandKey(helpTarget.Descriptor.Subcommands, positional.Skip(1).ToList())
+                        : null;
+                    if (key is null || !TryWriteSubcommandHelp(helpTarget, key, console, globals.Json))
+                    {
+                        return CliResultExtensions.WriteValidationError(
+                            console,
+                            "Cli.UnknownCommand",
+                            $"Unknown subcommand '{subTarget}' for '{helpTarget.Descriptor.Verb}'. Run 'mby help {helpTarget.Descriptor.Verb}' for supported subcommands.",
+                            globals.Json);
+                    }
+                    return ExitCodes.Success;
+                }
+
+                WriteCommandHelp(helpTarget, console, globals.Json, globals.Verbose);
                 return ExitCodes.Success;
             }
 
@@ -100,13 +117,19 @@ public sealed class CommandDispatcher(
                 return CliResultExtensions.WriteValidationError(
                     console,
                     "Cli.UnknownCommand",
-                    $"Unknown command '{verb}'. Run 'mby prime' for supported commands.",
+                    $"Unknown command '{verb}'. Run 'mby help' for supported commands.",
                     globals.Json);
             }
 
             if (showHelp)
             {
-                WriteCommandHelp(cliCommand, console, globals.Json);
+                if (positional.Count >= 1 && cliCommand.Descriptor.Subcommands is not null)
+                {
+                    var key = ResolveSubcommandKey(cliCommand.Descriptor.Subcommands, positional);
+                    if (key is not null && TryWriteSubcommandHelp(cliCommand, key, console, globals.Json))
+                        return ExitCodes.Success;
+                }
+                WriteCommandHelp(cliCommand, console, globals.Json, globals.Verbose);
                 return ExitCodes.Success;
             }
 
@@ -186,17 +209,99 @@ public sealed class CommandDispatcher(
         console.Out.WriteLine(sb.ToString().TrimEnd());
     }
 
-    private static void WriteCommandHelp(CliCommand command, IConsole console, bool json)
+    private static string? ResolveSubcommandKey(IReadOnlyDictionary<string, SubcommandHelp> subcommands, IReadOnlyList<string> positional)
+    {
+        if (positional.Count >= 2)
+        {
+            var twoPart = $"{positional[0]} {positional[1]}";
+            var match2 = subcommands.Keys.FirstOrDefault(k => string.Equals(k, twoPart, StringComparison.OrdinalIgnoreCase));
+            if (match2 is not null) return match2;
+        }
+        return subcommands.Keys.FirstOrDefault(k => string.Equals(k, positional[0], StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool TryWriteSubcommandHelp(CliCommand command, string subcommand, IConsole console, bool json)
+    {
+        var subs = command.Descriptor.Subcommands;
+        if (subs is null) return false;
+        var entry = subs.FirstOrDefault(kv => string.Equals(kv.Key, subcommand, StringComparison.OrdinalIgnoreCase));
+        if (entry.Key is null) return false;
+
+        var s = entry.Value;
+        if (json)
+        {
+            var payload = new
+            {
+                verb = command.Descriptor.Verb,
+                subcommand = entry.Key,
+                usage = s.Usage,
+                description = s.Description,
+                options = s.OptionsHelp,
+                examples = s.Examples
+            };
+            console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = payload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
+            return true;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"mby {s.Usage}");
+        sb.AppendLine();
+        sb.AppendLine(s.Description);
+        if (s.OptionsHelp is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("Options:");
+            foreach (var opt in s.OptionsHelp)
+                sb.AppendLine($"  {opt}");
+        }
+        if (s.Examples is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("Examples:");
+            foreach (var ex in s.Examples)
+                sb.AppendLine($"  {ex}");
+        }
+        console.Out.WriteLine(sb.ToString().TrimEnd());
+        return true;
+    }
+
+    private static void WriteCommandHelp(CliCommand command, IConsole console, bool json, bool verbose)
     {
         var d = command.Descriptor;
         if (json)
         {
+            if (d.Subcommands is { Count: > 0 } && !verbose)
+            {
+                var compactPayload = new
+                {
+                    verb = d.Verb,
+                    usage = d.Usage,
+                    description = d.Description,
+                    prerequisites = d.Prerequisites,
+                    subcommands = d.Subcommands.Select(kv => new
+                    {
+                        name = kv.Key,
+                        usage = kv.Value.Usage,
+                        description = kv.Value.Description
+                    }).ToList(),
+                    hint = $"Run 'mby {d.Verb} <subcommand> --help --json' for subcommand options, or pass '--verbose' for all options."
+                };
+                console.Out.WriteLine(JsonSerializer.Serialize(new { success = true, data = compactPayload }, MeloberryJsonOptions.CompactCamelCaseIgnoreNull));
+                return;
+            }
+
             var payload = new
             {
                 verb = d.Verb,
                 usage = d.Usage,
                 description = d.Description,
                 prerequisites = d.Prerequisites,
+                subcommands = d.Subcommands?.Select(kv => new
+                {
+                    name = kv.Key,
+                    usage = kv.Value.Usage,
+                    description = kv.Value.Description
+                }).ToList(),
                 options = d.OptionsHelp,
                 examples = d.Examples
             };
@@ -213,6 +318,15 @@ public sealed class CommandDispatcher(
             sb.AppendLine();
             sb.AppendLine("Prerequisites:");
             sb.AppendLine($"  {d.Prerequisites}");
+        }
+        if (d.Subcommands is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("Subcommands:");
+            foreach (var (name, sub) in d.Subcommands)
+                sb.AppendLine($"  {name,-18} {sub.Description}");
+            sb.AppendLine();
+            sb.AppendLine($"Run 'mby {d.Verb} <subcommand> --help' for subcommand options and examples.");
         }
         if (d.OptionsHelp is { Count: > 0 })
         {
