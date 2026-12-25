@@ -68,7 +68,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "contextmenu"; Description: "Add 'Open folder in Meloberry' to Windows Explorer context menu"; GroupDescription: "Shell Integration:"; Flags: unchecked
 
 [InstallDelete]
-; Clean Meloberry-owned files before upgrade/repair without touching {app}\MELOMG
+; Clean Meloberry-owned files before upgrade/repair
 Type: files; Name: "{app}\*.dll"
 Type: files; Name: "{app}\*.json"
 Type: filesandordirs; Name: "{app}\runtimes"
@@ -222,15 +222,14 @@ begin
       begin
         WizardForm.WelcomeLabel1.Caption := 'Welcome to Meloberry {#AppVersion} Setup';
         WizardForm.WelcomeLabel2.Caption :=
-          'This wizard installs Meloberry (Desktop GUI Studio + mby CLI) v{#AppVersion}.' + #13#10 + #13#10 +
-          'Optional PDF figure extraction (MELOMG) can be installed separately via Meloberry-MELOMG-Setup.exe.';
+          'This wizard installs Meloberry (Desktop GUI Studio, mby CLI, and integrated PDF figure extraction engine) v{#AppVersion}.';
       end;
     imUpdate:
       begin
         WizardForm.WelcomeLabel1.Caption := 'Update Meloberry to {#AppVersion}';
         WizardForm.WelcomeLabel2.Caption :=
           'Setup will update Meloberry (GUI Studio + mby CLI) from v' + ExistingVersion + ' to v{#AppVersion}.' + #13#10 + #13#10 +
-          'Your study workspaces, AppData (%LOCALAPPDATA%\Meloberry\studio), and any installed MELOMG module will be preserved.';
+          'Your study workspaces, AppData (%LOCALAPPDATA%\Meloberry\studio), and downloaded ONNX models/runtime will be preserved.';
       end;
     imRepair:
       begin
@@ -368,8 +367,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  AppDataRoot, StudioDir, PromptMsg: string;
-  WebViewRemoved: Boolean;
+  AppDataRoot, StudioDir, OnnxDir, PromptMsg: string;
+  WebViewRemoved, KeepOnnx: Boolean;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
@@ -383,18 +382,48 @@ begin
     if not DirExists(StudioDir) then
       Exit;
 
+    OnnxDir := StudioDir + '\onnx';
     PromptMsg :=
       'Do you also want to remove Meloberry user data from:' + #13#10 +
       StudioDir + #13#10 + #13#10 +
-      'This deletes Studio/CLI settings, presets, review schedules, and browser cache. ' +
-      'Any MELOMG data in Meloberry\melomg will be preserved.' + #13#10 + #13#10 +
+      'This deletes Studio/CLI settings, presets, review schedules, PDF cache, and browser cache.' + #13#10 + #13#10 +
       'Choose No to keep your settings for future installations.';
 
     if MsgBox(PromptMsg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
+      KeepOnnx := False;
+      if DirExists(OnnxDir) then
+      begin
+        KeepOnnx :=
+          MsgBox(
+            'Do you want to keep your downloaded ONNX runtime and PDF layout models in:' + #13#10 +
+            OnnxDir + #13#10 + #13#10 +
+            'Keeping them avoids re-downloading the neural runtime and weights if you reinstall Meloberry.',
+            mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES;
+      end;
+
       WebViewRemoved := DeleteWebView2Cache(StudioDir);
-      DelTree(StudioDir, True, True, True);
-      RemoveDir(AppDataRoot);
+      if KeepOnnx then
+      begin
+        DeleteFile(StudioDir + '\app_settings.db');
+        DeleteFile(StudioDir + '\app_settings.db-wal');
+        DeleteFile(StudioDir + '\app_settings.db-shm');
+        DeleteFile(StudioDir + '\pdf_settings.db');
+        DeleteFile(StudioDir + '\pdf_settings.db-wal');
+        DeleteFile(StudioDir + '\pdf_settings.db-shm');
+        DeleteFile(StudioDir + '\review_schedule.db');
+        DeleteFile(StudioDir + '\review_schedule.db-wal');
+        DeleteFile(StudioDir + '\review_schedule.db-shm');
+        DelTree(StudioDir + '\pdf_cache', True, True, True);
+        DelTree(StudioDir + '\uploads', True, True, True);
+        DelTree(StudioDir + '\sessions', True, True, True);
+      end
+      else
+      begin
+        DelTree(StudioDir, True, True, True);
+        RemoveDir(AppDataRoot);
+      end;
+
       if not WebViewRemoved then
         MsgBox(
           'Some WebView2 cache files in "' + StudioDir + '\webview2" could not be removed because they are still in use.' + #13#10 + #13#10 +

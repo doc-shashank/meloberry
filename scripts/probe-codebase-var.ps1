@@ -31,7 +31,7 @@ if ($RemainingArgs) {
             $positionalTargetAssigned = $true
         } else {
             Write-Host "[error] Unknown argument: '$arg'" -ForegroundColor Red
-            Write-Host "Usage: probe-codebase-var [-Target <all|domain|application|infrastructure|cli|gui|melomg|path>] [-Kind <all|types|methods|props|fields|consts>] [-Visibility <all|public>] [-Filter <text>] [--json] [-OutputPath <path>]" -ForegroundColor Cyan
+            Write-Host "Usage: probe-codebase-var [-Target <all|domain|application|infrastructure|cli|gui|path>] [-Kind <all|types|methods|props|fields|consts>] [-Visibility <all|public>] [-Filter <text>] [--json] [-OutputPath <path>]" -ForegroundColor Cyan
             exit 1
         }
     }

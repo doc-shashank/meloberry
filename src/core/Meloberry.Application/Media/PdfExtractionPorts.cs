@@ -1,3 +1,4 @@
+using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -214,60 +215,6 @@ public sealed record PdfExtractedTextDto(
     string? Markdown,
     IReadOnlyList<PdfTextBlockDto>? Blocks);
 
-public sealed record MelomgControlPanelSessionDto(
-    string Url,
-    bool Running);
-
-public sealed record MelomgDefaultsDto(
-    string Format,
-    int Dpi,
-    string Quality,
-    int PaddingPx,
-    bool IncludeCaption,
-    bool IncludeMetadata,
-    bool EmitManifest,
-    bool TightBounds,
-    bool ExtractContour,
-    string MaskStyle,
-    string MaskColorHex,
-    string MaskMode,
-    bool PreferPolygonMasks,
-    string DefaultProvider,
-    bool AutoInstallRuntime,
-    bool OfflineByDefault,
-    string TextFormat,
-    bool ExcludeHeadersFooters,
-    bool DeHyphenate,
-    bool NormalizeLigatures,
-    bool TightLabelMasks = false,
-    int MaskPaddingPx = 1,
-    bool EmitCoords = false,
-    string TableFormat = "image",
-    bool SplitPanels = false,
-    bool PreserveVectors = false);
-
-public interface IMelomgControlPanelManager : IDisposable
-{
-    Task<Result<MelomgControlPanelSessionDto>> OpenAsync(CancellationToken ct = default);
-    Task<Result<bool>> CloseAsync(CancellationToken ct = default);
-}
-
-public sealed class NullMelomgControlPanelManager : IMelomgControlPanelManager
-{
-    private static readonly Error UnavailableError = new(
-        "PdfExtraction.Unavailable",
-        "MELOMG Control Panel is not available in this host.",
-        ErrorType.NotFound);
-
-    public Task<Result<MelomgControlPanelSessionDto>> OpenAsync(CancellationToken ct = default) =>
-        Task.FromResult(Result<MelomgControlPanelSessionDto>.Failure(UnavailableError));
-
-    public Task<Result<bool>> CloseAsync(CancellationToken ct = default) =>
-        Task.FromResult(Result<bool>.Success(false));
-
-    public void Dispose() { }
-}
-
 public interface IPdfFigureExtractionPort
 {
     bool IsAvailable { get; }
@@ -305,22 +252,22 @@ public interface IPdfFigureExtractionPort
             "Cached document outline lookup is not available in this host.",
             ErrorType.Failure)));
 
-    Task<Result<MelomgDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
-        Task.FromResult(Result<MelomgDefaultsDto>.Failure(new Error(
+    Task<Result<PdfDefaultsDto>> GetDefaultsAsync(CancellationToken ct = default) =>
+        Task.FromResult(Result<PdfDefaultsDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
-            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            "PDF extraction defaults are not available in this host.",
             ErrorType.Failure)));
 
     Task<Result<PdfCacheStatusDto>> GetCacheStatusAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<PdfCacheStatusDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
-            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            "PDF cache status is not available in this host.",
             ErrorType.Failure)));
 
     Task<Result<PdfCacheClearResultDto>> ClearCacheAsync(CancellationToken ct = default) =>
         Task.FromResult(Result<PdfCacheClearResultDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
-            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            "PDF cache clearing is not available in this host.",
             ErrorType.Failure)));
 
     Task<Result<PdfExtractedTextDto>> ExtractTextAsync(
@@ -334,7 +281,7 @@ public interface IPdfFigureExtractionPort
         CancellationToken ct = default) =>
         Task.FromResult(Result<PdfExtractedTextDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
-            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            "PDF text extraction is not available in this host.",
             ErrorType.Failure)));
 
     Task<Result<PdfBundleResultDto>> BundleDocumentAsync(
@@ -343,7 +290,7 @@ public interface IPdfFigureExtractionPort
         CancellationToken ct = default) =>
         Task.FromResult(Result<PdfBundleResultDto>.Failure(new Error(
             "PdfExtraction.Unavailable",
-            "PDF figure extraction integration (MELOMG) is not available in this host.",
+            "PDF document bundling is not available in this host.",
             ErrorType.Failure)));
 }
 
@@ -351,7 +298,7 @@ public sealed class NullPdfFigureExtractionPort : IPdfFigureExtractionPort
 {
     private static readonly Error UnavailableError = new(
         "PdfExtraction.Unavailable",
-        "PDF figure extraction integration (MELOMG) is not available in this host.",
+        "PDF figure extraction is not available in this host.",
         ErrorType.Failure);
 
     public bool IsAvailable => false;

@@ -1,12 +1,8 @@
-// Shared Pascal Script helpers for Meloberry and MELOMG Inno Setup 6 installers.
-// Keep scripts/common/installer-common.inc.iss and
-// modules/melomg/scripts/common/installer-common.inc.iss byte-identical
-// (enforced by scripts/test-version.ps1).
+// Shared Pascal Script helpers for Meloberry Inno Setup 6 installer.
 
 const
   DOTNET_DOWNLOAD_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0';
   MELOBERRY_GITHUB_URL = 'https://github.com/doc-shashank/meloberry';
-  MELOMG_GITHUB_URL = 'https://github.com/doc-shashank/meloberry-melomg';
   MAX_SAFE_PATH_LEN = 32000;
 
 type
@@ -296,25 +292,24 @@ begin
   begin
     case TNewStaticText(Sender).Tag of
       1: ShellExec('open', MELOBERRY_GITHUB_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
-      2: ShellExec('open', MELOMG_GITHUB_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
     end;
   end;
 end;
 
 procedure AddFinishedGitHubLinks;
 var
-  HeadingLbl, MeloberryLink, MelomgLink: TNewStaticText;
+  HeadingLbl, MeloberryLink: TNewStaticText;
   LeftPos, BaseTop: Integer;
 begin
   LeftPos := WizardForm.FinishedLabel.Left;
-  BaseTop := WizardForm.FinishedPage.Height - ScaleY(66);
+  BaseTop := WizardForm.FinishedPage.Height - ScaleY(48);
 
   HeadingLbl := TNewStaticText.Create(WizardForm);
   HeadingLbl.Parent := WizardForm.FinishedPage;
   HeadingLbl.Left := LeftPos;
   HeadingLbl.Top := BaseTop;
   HeadingLbl.AutoSize := True;
-  HeadingLbl.Caption := 'GitHub Repositories:';
+  HeadingLbl.Caption := 'GitHub Repository:';
 
   MeloberryLink := TNewStaticText.Create(WizardForm);
   MeloberryLink.Parent := WizardForm.FinishedPage;
@@ -327,16 +322,4 @@ begin
   MeloberryLink.Cursor := crHand;
   MeloberryLink.Tag := 1;
   MeloberryLink.OnClick := @GitHubLinkClick;
-
-  MelomgLink := TNewStaticText.Create(WizardForm);
-  MelomgLink.Parent := WizardForm.FinishedPage;
-  MelomgLink.Left := LeftPos;
-  MelomgLink.Top := MeloberryLink.Top + ScaleY(18);
-  MelomgLink.AutoSize := True;
-  MelomgLink.Caption := 'MELOMG - github.com/doc-shashank/meloberry-melomg';
-  MelomgLink.Font.Color := clBlue;
-  MelomgLink.Font.Style := [fsUnderline];
-  MelomgLink.Cursor := crHand;
-  MelomgLink.Tag := 2;
-  MelomgLink.OnClick := @GitHubLinkClick;
 end;

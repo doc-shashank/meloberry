@@ -5,8 +5,6 @@ param(
 
     [switch]$NoBuild,
 
-    [switch]$SkipSubmoduleCheck,
-
     [switch]$SkipVersionCheck,
 
     # Opt-in build-time esbuild minification of embedded WebApp/LayoutEditor assets (Release only; requires tools/frontend).
@@ -40,44 +38,6 @@ try {
     if (-not $SkipVersionCheck) {
         Invoke-Step -Title 'Verifying version synchronization (test-version.ps1)' -Action {
             & $psHostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test-version.ps1')
-        }
-    }
-
-    if (-not $SkipSubmoduleCheck) {
-        Invoke-Step -Title 'Checking git submodule status (modules/melomg)' -Action {
-            $subStatus = @(git submodule status modules/melomg)
-            if ($LASTEXITCODE -ne 0) {
-                return
-            }
-
-            if ($subStatus.Count -eq 0) {
-                Write-Error 'git submodule status returned no entries for modules/melomg.'
-                $global:LASTEXITCODE = 1
-                return
-            }
-
-            foreach ($line in $subStatus) {
-                Write-Host "  $line"
-                if ($line -match '^[+\-U]') {
-                    Write-Error "Submodule is not cleanly pinned: $line"
-                    $global:LASTEXITCODE = 1
-                    return
-                }
-            }
-
-            $dirty = @(git -C modules/melomg status --porcelain)
-            if ($LASTEXITCODE -ne 0) {
-                return
-            }
-
-            if ($dirty.Count -gt 0) {
-                Write-Host ($dirty -join [Environment]::NewLine) -ForegroundColor Red
-                Write-Error 'modules/melomg has uncommitted changes or untracked files.'
-                $global:LASTEXITCODE = 1
-                return
-            }
-
-            $global:LASTEXITCODE = 0
         }
     }
 

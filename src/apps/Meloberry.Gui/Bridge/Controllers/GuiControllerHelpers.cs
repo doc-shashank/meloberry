@@ -20,13 +20,11 @@ internal static class GuiControllerHelpers
         return setRes;
     }
 
-    public static async Task<(bool MelomgInstalled, bool MelomgRuntimeReady)> GetMelomgFlagsAsync(
+    public static async Task<bool> GetPdfRuntimeReadyAsync(
         GetToolchainStatusHandler toolchainStatusHandler,
         CancellationToken cancellationToken)
     {
         var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
-        return tcRes.IsSuccess
-            ? (tcRes.Value.MelomgInstalled, tcRes.Value.MelomgRuntimeReady)
-            : (false, false);
+        return tcRes.IsSuccess && tcRes.Value.PdfRuntimeReady;
     }
 }

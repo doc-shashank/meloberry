@@ -1,8 +1,6 @@
 [CmdletBinding()]
 param(
     [switch]$SkipPublish,
-    [switch]$SkipMeloberry,
-    [switch]$SkipMelomg,
     [switch]$SkipVersionCheck,
     [string]$IsccPath
 )
@@ -12,8 +10,6 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $installersDir = Join-Path $repoRoot 'app\installers'
-$buildMeloberry = -not $SkipMeloberry
-$buildMelomg = -not $SkipMelomg
 $psHostExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
 
 function Resolve-Iscc {
@@ -67,22 +63,8 @@ function Read-XmlVersion {
     throw "Could not find <$TagName> in '$PropsPath'."
 }
 
-function Assert-SharedInstallerIncludeParity {
-    $parentInc = Join-Path $repoRoot 'scripts\common\installer-common.inc.iss'
-    $melomgInc = Join-Path $repoRoot 'modules\melomg\scripts\common\installer-common.inc.iss'
-    if (-not (Test-Path $parentInc -PathType Leaf)) { throw "Missing '$parentInc'." }
-    if (-not (Test-Path $melomgInc -PathType Leaf)) { throw "Missing '$melomgInc'." }
-    $h1 = (Get-FileHash -Path $parentInc -Algorithm SHA256).Hash
-    $h2 = (Get-FileHash -Path $melomgInc -Algorithm SHA256).Hash
-    if ($h1 -ne $h2) {
-        throw "installer-common.inc.iss drift detected between scripts/common/ ($h1) and modules/melomg/scripts/common/ ($h2)."
-    }
-}
-
-Assert-SharedInstallerIncludeParity
-
 if (-not $SkipVersionCheck) {
-    Write-Host "==> Checking version sources & shared installer includes (test-version.ps1)" -ForegroundColor Cyan
+    Write-Host "==> Checking version source (test-version.ps1)" -ForegroundColor Cyan
     & $psHostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test-version.ps1')
     if ($LASTEXITCODE -ne 0) {
         throw "Version check failed (exit code $LASTEXITCODE). Fix version drift before building installers."
@@ -91,16 +73,11 @@ if (-not $SkipVersionCheck) {
 
 $iscc = Resolve-Iscc -ExplicitPath $IsccPath
 $meloberryVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
-$melomgVersion = Read-XmlVersion -PropsPath (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
 
 if (-not $SkipPublish) {
-    $publishArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'publish-all.ps1'))
-    if (-not $buildMeloberry) { $publishArgs += '-SkipMeloberry' }
-    if (-not $buildMelomg) { $publishArgs += '-SkipMelomg' }
-
     Write-Host ""
     Write-Host "==> Running publish-all.ps1" -ForegroundColor Cyan
-    & $psHostExe @publishArgs
+    & $psHostExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'publish-all.ps1')
     if ($LASTEXITCODE -ne 0) {
         throw "publish-all.ps1 failed with exit code $LASTEXITCODE."
     }
@@ -108,43 +85,26 @@ if (-not $SkipPublish) {
 
 New-Item -ItemType Directory -Path $installersDir -Force | Out-Null
 
-if ($buildMeloberry) {
-    $meloberryStageDir = Join-Path $repoRoot 'app\meloberry'
-    $meloberryGuiExe = Join-Path $meloberryStageDir 'Meloberry.exe'
-    $meloberryCliExe = Join-Path $meloberryStageDir 'mby.exe'
-    if (-not (Test-Path $meloberryGuiExe -PathType Leaf)) {
-        throw "Missing '$meloberryGuiExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
-    }
-    if (-not (Test-Path $meloberryCliExe -PathType Leaf)) {
-        throw "Missing '$meloberryCliExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
-    }
-    Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $meloberryStageDir 'Meloberry.runtimeconfig.json') -PayloadLabel 'Meloberry GUI'
-    Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $meloberryStageDir 'mby.runtimeconfig.json') -PayloadLabel 'Meloberry CLI'
-
-    $meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
-    Write-Host ""
-    Write-Host "==> Building Meloberry Installer (GUI + CLI v$meloberryVersion)" -ForegroundColor Cyan
-    & $iscc "/DAppVersion=$meloberryVersion" "/DOutputDir=$installersDir" $meloberryIss
-    if ($LASTEXITCODE -ne 0) { throw "Meloberry installer build failed with exit code $LASTEXITCODE." }
+$meloberryStageDir = Join-Path $repoRoot 'app\meloberry'
+$meloberryGuiExe = Join-Path $meloberryStageDir 'Meloberry.exe'
+$meloberryCliExe = Join-Path $meloberryStageDir 'mby.exe'
+if (-not (Test-Path $meloberryGuiExe -PathType Leaf)) {
+    throw "Missing '$meloberryGuiExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
 }
-
-if ($buildMelomg) {
-    $melomgIss = Join-Path $repoRoot 'modules\melomg\scripts\melomg.iss'
-    $melomgPublishDir = Join-Path $repoRoot 'app\melomg'
-    $melomgExe = Join-Path $melomgPublishDir 'melomg.exe'
-    if (-not (Test-Path $melomgExe -PathType Leaf)) {
-        throw "Missing '$melomgExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the MELOMG installer."
-    }
-    Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $melomgPublishDir 'melomg.runtimeconfig.json') -PayloadLabel 'Meloberry MELOMG'
-
-    Write-Host ""
-    Write-Host "==> Building Meloberry MELOMG Installer (v$melomgVersion)" -ForegroundColor Cyan
-    & $iscc "/DAppVersion=$melomgVersion" "/DMelomgPublishDir=$melomgPublishDir" "/DOutputDir=$installersDir" $melomgIss
-    if ($LASTEXITCODE -ne 0) { throw "MELOMG installer build failed with exit code $LASTEXITCODE." }
+if (-not (Test-Path $meloberryCliExe -PathType Leaf)) {
+    throw "Missing '$meloberryCliExe'. Run publish-all.ps1 -Configuration Release (or omit -SkipPublish) before building the Meloberry installer."
 }
+Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $meloberryStageDir 'Meloberry.runtimeconfig.json') -PayloadLabel 'Meloberry GUI'
+Assert-ReleaseRuntimeConfig -RuntimeConfigPath (Join-Path $meloberryStageDir 'mby.runtimeconfig.json') -PayloadLabel 'Meloberry CLI'
+
+$meloberryIss = Join-Path $PSScriptRoot 'meloberry.iss'
+Write-Host ""
+Write-Host "==> Building Meloberry Installer (GUI + CLI + PDF Engine v$meloberryVersion)" -ForegroundColor Cyan
+& $iscc "/DAppVersion=$meloberryVersion" "/DOutputDir=$installersDir" $meloberryIss
+if ($LASTEXITCODE -ne 0) { throw "Meloberry installer build failed with exit code $LASTEXITCODE." }
 
 Write-Host ""
-Write-Host "Installers generated successfully in: $installersDir" -ForegroundColor Green
+Write-Host "Installer generated successfully in: $installersDir" -ForegroundColor Green
 Get-ChildItem -Path $installersDir -Filter '*.exe' -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
     $sizeMb = [Math]::Round($_.Length / 1MB, 2)
     $sha256 = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

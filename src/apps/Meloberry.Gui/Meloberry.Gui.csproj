@@ -10,7 +10,7 @@
     <AssemblyName>Meloberry</AssemblyName>
     <RootNamespace>Meloberry.Gui</RootNamespace>
     <Product>Meloberry</Product>
-    <Description>Lightweight Win32 + WebView2 desktop host for Meloberry study workspaces and MELOMG PDF figure extraction.</Description>
+    <Description>Lightweight Win32 + WebView2 desktop host for Meloberry study workspaces and integrated PDF figure extraction.</Description>
     <ApplicationIcon>..\..\..\icons\meloberry-gui.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

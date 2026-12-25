@@ -56,7 +56,6 @@ public static class GuiApplicationHost
             webViewHost.PrewarmEnvironment();
             using var router = provider.GetRequiredService<RpcRouter>();
             var viewerSessions = provider.GetRequiredService<IViewerSessionManager>();
-            var melomgControlPanel = provider.GetService<IMelomgControlPanelManager>();
             var signalWatcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             var workingDirectoryProvider = provider.GetRequiredService<IMutableWorkingDirectoryProvider>();
 
@@ -86,7 +85,7 @@ public static class GuiApplicationHost
                 {
                     if (raw.Contains("\"workspace.list\"", StringComparison.OrdinalIgnoreCase))
                         Interlocked.Exchange(ref seenWorkspaceList, 1);
-                    if (raw.Contains("\"melomg.runtime.status\"", StringComparison.OrdinalIgnoreCase))
+                    if (raw.Contains("\"pdf.runtime.status\"", StringComparison.OrdinalIgnoreCase))
                         Interlocked.Exchange(ref seenRuntimeStatus, 1);
                 };
 
@@ -150,7 +149,6 @@ public static class GuiApplicationHost
 
             signalWatcher.Stop();
             viewerSessions.CloseAsync().GetAwaiter().GetResult();
-            melomgControlPanel?.CloseAsync().GetAwaiter().GetResult();
             webViewHost.Dispose();
             return Volatile.Read(ref exitCode);
         }

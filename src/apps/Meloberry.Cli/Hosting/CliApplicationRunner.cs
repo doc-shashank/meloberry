@@ -58,7 +58,6 @@ public static class CliApplicationRunner
             if (!string.IsNullOrWhiteSpace(appDataDirectory))
                 opts.AppDataDirectory = Path.GetFullPath(appDataDirectory);
         });
-        services.AddProcessMelomgExtraction();
         services.AddCli();
         return services.BuildServiceProvider();
     }

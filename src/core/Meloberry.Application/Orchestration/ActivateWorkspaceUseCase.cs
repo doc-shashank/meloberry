@@ -21,8 +21,7 @@ public sealed record ActivateWorkspaceCommand(
     bool EmitSignal = false,
     string? Source = null,
     bool WriteAgentsMd = true,
-    bool IncludeMelomgGuidance = true,
-    bool MelomgRuntimeReady = true,
+    bool PdfRuntimeReady = true,
     string? SourcePackagePath = null,
     string? PresetId = null);
 
@@ -147,7 +146,7 @@ public sealed class ActivateWorkspaceHandler(
         {
             var extraSections = new List<string>
             {
-                BuildLiveCliWorkflowSection(command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
+                BuildLiveCliWorkflowSection(command.PdfRuntimeReady)
             };
             if (!string.IsNullOrWhiteSpace(command.SourcePackagePath))
             {
@@ -159,8 +158,7 @@ public sealed class ActivateWorkspaceHandler(
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
                     ExtraSections: extraSections,
-                    IncludeMelomgGuidance: command.IncludeMelomgGuidance,
-                    MelomgRuntimeReady: command.MelomgRuntimeReady),
+                    PdfRuntimeReady: command.PdfRuntimeReady),
                 cancellationToken);
 
             if (!primeRes.IsSuccess)
@@ -205,10 +203,8 @@ public sealed class ActivateWorkspaceHandler(
             ExportedDocPaths: exportedDocPaths);
     }
 
-    public static string BuildLiveCliWorkflowSection(
-        bool includeMelomg = true,
-        bool melomgRuntimeReady = true) =>
-        AgentsMdRenderer.BuildLiveCliWorkflowSection(includeMelomg, melomgRuntimeReady);
+    public static string BuildLiveCliWorkflowSection(bool pdfRuntimeReady = true) =>
+        AgentsMdRenderer.BuildLiveCliWorkflowSection(pdfRuntimeReady);
 
     public static string BuildEditingExistingPackageSection(string sourcePackagePath) =>
         AgentsMdRenderer.BuildEditingExistingPackageSection(sourcePackagePath);

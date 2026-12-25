@@ -13,8 +13,7 @@ public sealed record OpenPackageForEditingCommand(
     string PackagePath,
     string? WorkingDirectory = null,
     bool ActivateAgentBridge = false,
-    bool IncludeMelomgGuidance = true,
-    bool MelomgRuntimeReady = true);
+    bool PdfRuntimeReady = true);
 
 public sealed record OpenPackageForEditingResponse(
     string WorkspacePath,
@@ -119,8 +118,7 @@ public sealed class OpenPackageForEditingHandler(
                     EnsureDefaultComponent: false,
                     EmitSignal: false,
                     WriteAgentsMd: true,
-                    IncludeMelomgGuidance: command.IncludeMelomgGuidance,
-                    MelomgRuntimeReady: command.MelomgRuntimeReady,
+                    PdfRuntimeReady: command.PdfRuntimeReady,
                     SourcePackagePath: fullPkgPath),
                 cancellationToken);
             if (!actRes.IsSuccess)

@@ -302,36 +302,6 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         Assert.Equal("Doc_Atlas_77", discovered.MelomgCacheKey);
     }
 
-    [Fact]
-    public void MelomgJsonParser_ParseFigureMasksWithDpi_RespectsConfiguredDpiInsteadOfHardcoded150()
-    {
-        const string figureJson = """
-            {
-              "pageWidthPts": 600,
-              "pageHeightPts": 800,
-              "boundingBoxPts": { "x": 100, "y": 100, "width": 200, "height": 200 },
-              "labelMasks": [
-                {
-                  "index": 0,
-                  "labelText": "Aorta",
-                  "style": "solid",
-                  "boundingBoxPts": { "x": 120, "y": 120, "width": 40, "height": 20 }
-                }
-              ]
-            }
-            """;
-
-        using var doc = JsonDocument.Parse(figureJson);
-        var at150 = ProcessMelomgAdapter.ParseFigureMasksWithDpi(doc.RootElement, paddingPx: 15, effectiveDpi: 150);
-        var at300 = ProcessMelomgAdapter.ParseFigureMasksWithDpi(doc.RootElement, paddingPx: 15, effectiveDpi: 300);
-
-        Assert.Single(at150);
-        Assert.Single(at300);
-        // At 300 DPI, 15px padding is half as many PDF points as at 150 DPI, so the expanded figure box is smaller
-        // and the normalized label width is slightly larger than at 150 DPI.
-        Assert.True(at300[0].Width > at150[0].Width, $"Expected 300 DPI width ({at300[0].Width}) > 150 DPI width ({at150[0].Width}).");
-    }
-
     private sealed class CachingFakePdfPort : IPdfFigureExtractionPort
     {
         public bool IsAvailable => true;

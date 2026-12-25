@@ -1,7 +1,6 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [switch]$RebuildPublished,
-    [switch]$KeepSubmoduleApp
+    [switch]$RebuildPublished
 )
 
 Set-StrictMode -Version Latest
@@ -21,7 +20,7 @@ function Get-DirectoryBytes {
 Push-Location $repoRoot
 try {
     if ($RebuildPublished) {
-        Write-Host "==> Rebuilding published executables and installers before closing..." -ForegroundColor Cyan
+        Write-Host "==> Rebuilding published executables and installer before closing..." -ForegroundColor Cyan
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-installers.ps1')
         if ($LASTEXITCODE -ne 0) {
             throw "build-installers.ps1 failed with exit code $LASTEXITCODE."
@@ -33,12 +32,7 @@ try {
     # Collect intermediate build/test artifact directories (never touch app/ or tracked files)
     $targetsToRemove = [System.Collections.Generic.List[string]]::new()
 
-    foreach ($rel in @(
-        'artifacts',
-        'TestResults',
-        'modules\melomg\bin',
-        'modules\melomg\TestResults'
-    )) {
+    foreach ($rel in @('artifacts', 'TestResults')) {
         $full = Join-Path $repoRoot $rel
         if (Test-Path $full) { $targetsToRemove.Add($full) }
     }
@@ -46,9 +40,7 @@ try {
     foreach ($scanRoot in @(
         (Join-Path $repoRoot 'src'),
         (Join-Path $repoRoot 'tools'),
-        (Join-Path $repoRoot 'tests'),
-        (Join-Path $repoRoot 'modules\melomg\src'),
-        (Join-Path $repoRoot 'modules\melomg\tests')
+        (Join-Path $repoRoot 'tests')
     )) {
         if (-not (Test-Path $scanRoot)) { continue }
         Get-ChildItem -Path $scanRoot -Recurse -Directory -ErrorAction SilentlyContinue |
@@ -59,14 +51,6 @@ try {
             ForEach-Object { $targetsToRemove.Add($_.FullName) }
     }
 
-    # Avoid duplicating melomg artifacts in modules/melomg/app once published into root app/melomg/
-    $submoduleAppDir = Join-Path $repoRoot 'modules\melomg\app'
-    $rootHasMelomgExe = Test-Path (Join-Path $appDir 'melomg\melomg.exe')
-    if (-not $KeepSubmoduleApp -and $rootHasMelomgExe -and (Test-Path $submoduleAppDir)) {
-        $targetsToRemove.Add($submoduleAppDir)
-    }
-
-    # Deduplicate and skip nested children whose parent is already scheduled for deletion
     $uniqueTargets = @($targetsToRemove | Select-Object -Unique | Sort-Object { $_.Length })
 
     $prunedTargets = [System.Collections.Generic.List[string]]::new()
@@ -96,7 +80,6 @@ try {
         }
     }
 
-    # Clean stray debug symbols or temp smoke outputs inside app/ without removing published binaries/installers
     if (Test-Path $appDir) {
         $strayFiles = Get-ChildItem -Path $appDir -Recurse -File -Include '*.pdb', 'gui-smoke.json' -ErrorAction SilentlyContinue
         foreach ($f in $strayFiles) {
@@ -121,11 +104,7 @@ try {
     Write-Host "==> Preserved Published Artifacts (app/)" -ForegroundColor Cyan
     if (Test-Path $appDir) {
         $keptFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
-        foreach ($relExe in @(
-            'meloberry\Meloberry.exe',
-            'meloberry\mby.exe',
-            'melomg\melomg.exe'
-        )) {
+        foreach ($relExe in @('meloberry\Meloberry.exe', 'meloberry\mby.exe')) {
             $exePath = Join-Path $appDir $relExe
             if (Test-Path $exePath) { $keptFiles.Add((Get-Item -Path $exePath)) }
         }

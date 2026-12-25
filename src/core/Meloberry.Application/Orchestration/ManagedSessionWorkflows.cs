@@ -118,8 +118,7 @@ public sealed record CheckoutAgentWorkbenchCommand(
     string TargetDirectory,
     bool CopyUploads = true,
     bool CopyDraftSnapshot = true,
-    bool IncludeMelomgGuidance = true,
-    bool MelomgRuntimeReady = true);
+    bool PdfRuntimeReady = true);
 
 public sealed record CheckoutAgentWorkbenchResponse(
     string SessionId,
@@ -179,7 +178,7 @@ public sealed class CheckoutAgentWorkbenchHandler(
         var extraSections = new List<string>
         {
             sessionHeader,
-            AgentsMdRenderer.BuildLiveCliWorkflowSection(command.IncludeMelomgGuidance, command.MelomgRuntimeReady)
+            AgentsMdRenderer.BuildLiveCliWorkflowSection(command.PdfRuntimeReady)
         };
 
         var docsRes = await exportWorkspaceDocsHandler.HandleAsync(
@@ -187,8 +186,7 @@ public sealed class CheckoutAgentWorkbenchHandler(
                 WorkspacePath: fullTarget,
                 OutputFilePath: Path.Combine(fullTarget, "AGENTS.md"),
                 ExtraSections: extraSections,
-                IncludeMelomgGuidance: command.IncludeMelomgGuidance,
-                MelomgRuntimeReady: command.MelomgRuntimeReady),
+                PdfRuntimeReady: command.PdfRuntimeReady),
             cancellationToken);
         if (!docsRes.IsSuccess)
             return docsRes.Error!;

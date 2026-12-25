@@ -91,7 +91,7 @@ public sealed class WorkspaceRpcController(
 
             case "prime.generate":
             {
-                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
+                var pdfRuntimeReady = await GuiControllerHelpers.GetPdfRuntimeReadyAsync(toolchainStatusHandler, cancellationToken);
                 var format = (RpcParams.GetString(parameters, "format") ?? "docs").Trim().ToLowerInvariant();
                 if (format is "" or "docs")
                 {
@@ -99,8 +99,7 @@ public sealed class WorkspaceRpcController(
                         new ExportWorkspaceDocsCommand(
                             WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                             OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
-                            IncludeMelomgGuidance: melomgInstalled,
-                            MelomgRuntimeReady: melomgRuntimeReady),
+                            PdfRuntimeReady: pdfRuntimeReady),
                         cancellationToken);
                     if (!res.IsSuccess) return res.Error!;
                     var r = res.Value;
@@ -126,8 +125,8 @@ public sealed class WorkspaceRpcController(
                             InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
                             Mode: RpcParams.GetString(parameters, "mode"),
                             PlainText: RpcParams.GetBool(parameters, "plainText"),
-                            IncludeMelomgGuidance: melomgInstalled,
-                            MelomgRuntimeReady: melomgRuntimeReady,
+                            IncludePdfGuidance: true,
+                            PdfRuntimeReady: pdfRuntimeReady,
                             EducatorRole: RpcParams.GetString(parameters, "educatorRole")),
                         cancellationToken);
                     if (!res.IsSuccess) return res.Error!;

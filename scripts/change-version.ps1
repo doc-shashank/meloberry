@@ -1,9 +1,6 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [string]$Subproject,
-
-    [Parameter(Position = 1)]
     [string]$NewVersion,
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -14,10 +11,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Show-Usage {
-    Write-Host "Usage: change-version <meloberry|melomg> <X.Y.Z> [--force]" -ForegroundColor Cyan
-    Write-Host "  Example: change-version meloberry 0.4.1"
-    Write-Host "  Example: change-version melomg 0.1.1"
-    Write-Host "  Example: change-version meloberry 0.4.0 --force"
+    Write-Host "Usage: change-version <X.Y.Z> [--force]" -ForegroundColor Cyan
+    Write-Host "  Example: change-version 0.5.0"
+    Write-Host "  Example: change-version 0.4.1 --force"
 }
 
 $force = $false
@@ -33,25 +29,19 @@ if ($RemainingArgs) {
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($Subproject) -or [string]::IsNullOrWhiteSpace($NewVersion)) {
+if ([string]::IsNullOrWhiteSpace($NewVersion)) {
     Show-Usage
     exit 1
 }
 
-$target = $Subproject.Trim().ToLowerInvariant()
-if ($target -notin @('meloberry', 'melomg')) {
-    Write-Host "[error] Unknown subproject '$Subproject'. Expected one of: meloberry, melomg." -ForegroundColor Red
-    Show-Usage
-    exit 1
-}
-
-$cleanVersion = $NewVersion.Trim()
+$cleanVersion = $NewVersion.Trim().TrimStart('v', 'V')
 if ($cleanVersion -notmatch '^\d+\.\d+\.\d+$') {
-    Write-Host "[error] Invalid SemVer '$NewVersion'. Provide MAJOR.MINOR.PATCH without a leading 'v' (e.g. 0.4.0)." -ForegroundColor Red
+    Write-Host "[error] Invalid SemVer '$NewVersion'. Provide MAJOR.MINOR.PATCH without a leading 'v' (e.g. 0.5.0)." -ForegroundColor Red
     exit 1
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$sourceFile = Join-Path $repoRoot 'src\Directory.Build.props'
 
 function Read-XmlTagValue {
     param([string]$Path, [string]$TagName)
@@ -79,40 +69,24 @@ function Update-MsBuildVersionTags {
     return $false
 }
 
-$sourceFile = switch ($target) {
-    'meloberry' { Join-Path $repoRoot 'src\Directory.Build.props' }
-    'melomg'    { Join-Path $repoRoot 'modules\melomg\Directory.Build.props' }
-}
-
-$sourceRelPath = switch ($target) {
-    'meloberry' { 'src/Directory.Build.props' }
-    'melomg'    { 'modules/melomg/Directory.Build.props' }
-}
-
-$sourceTag = if ($target -eq 'melomg') { 'VersionPrefix' } else { 'Version' }
-$currentVersionStr = Read-XmlTagValue -Path $sourceFile -TagName $sourceTag
-
+$currentVersionStr = Read-XmlTagValue -Path $sourceFile -TagName 'Version'
 $curVer = [System.Version]::Parse($currentVersionStr)
 $newVer = [System.Version]::Parse($cleanVersion)
 
 if ($newVer -lt $curVer -and -not $force) {
-    Write-Host "[warn] Requested version v$cleanVersion is lower than current $target version v$currentVersionStr." -ForegroundColor Yellow
+    Write-Host "[warn] Requested version v$cleanVersion is lower than current Meloberry version v$currentVersionStr." -ForegroundColor Yellow
     Write-Host "       Halting execution. Re-run with --force to downgrade." -ForegroundColor Yellow
     exit 1
 }
 
 if ($newVer -eq $curVer -and -not $force) {
-    Write-Host "[info] $target is already at v$currentVersionStr. Nothing to change (use --force to rewrite)." -ForegroundColor Cyan
+    Write-Host "[info] Meloberry is already at v$currentVersionStr. Nothing to change (use --force to rewrite)." -ForegroundColor Cyan
     exit 0
 }
 
-$tagsToUpdate = if ($target -eq 'meloberry') { @('Version', 'VersionPrefix') } else { @('VersionPrefix') }
-$changed = Update-MsBuildVersionTags -Path $sourceFile -Version $cleanVersion -TagNames $tagsToUpdate
+$changed = Update-MsBuildVersionTags -Path $sourceFile -Version $cleanVersion -TagNames @('Version', 'VersionPrefix')
 
-Write-Host "[ok] Updated $target version: v$currentVersionStr -> v$cleanVersion" -ForegroundColor Green
+Write-Host "[ok] Updated Meloberry version: v$currentVersionStr -> v$cleanVersion" -ForegroundColor Green
 if ($changed) {
-    Write-Host "  - $sourceRelPath"
-}
-if ($target -eq 'melomg') {
-    Write-Host "[note] Remember to commit changes inside modules/melomg independently before updating the parent gitlink." -ForegroundColor Yellow
+    Write-Host "  - src/Directory.Build.props"
 }

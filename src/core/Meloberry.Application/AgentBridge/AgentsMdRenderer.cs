@@ -116,20 +116,20 @@ public static class AgentsMdRenderer
         sb.AppendLine();
     }
 
-    public static string BuildLiveCliWorkflowSection(
-        bool includeMelomg = true,
-        bool melomgRuntimeReady = true)
+    public static string BuildLiveCliWorkflowSection(bool pdfRuntimeReady = true)
     {
-        var pdfLines = includeMelomg
-            ? $"""
-              - **PDF Unpack, Text & Figure Extraction (`{Cmd} pdf`)**:
-                - `{Cmd} pdf status --json`
-                -{(melomgRuntimeReady ? "" : $" `{Cmd} pdf install` *(run once before unpacking/indexing/extracting)*\n  -")} **One-Shot Unpack (recommended for unattached PDFs)**: `{Cmd} pdf unpack <pdf> --workspace . --pattern sections --json` *(extracts structured text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` and returns a compact manifest with section paths & token counts; supports `--pattern sections|pages|single`, `--pages 1-5`, `--no-figures`)*
-                - **Fast Outline / Text to File**: `{Cmd} pdf text <pdf|docId> --headings-only --json` or `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
-                - **Targeted Figure Extraction**: `{Cmd} pdf index <pdf> --workspace . --json` -> `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --obfuscate-labels --emit-boxes-json --for relabel --json`
-                - **Mask Inspection**: `{Cmd} pdf masks <figureId> --json`
-              """
-            : "- **PDF Extraction**: `melomg` is not installed in this environment; reference images directly from `./assets/` or ask the user to extract figures in Meloberry Studio.";
+        var installHint = pdfRuntimeReady
+            ? string.Empty
+            : $"\n  - `{Cmd} pdf install` *(run once to download the ONNX runtime & DocLayout-YOLO weights for neural figure detection)*";
+
+        var pdfLines = $"""
+          - **Native PDF Unpack, Text, Figure & Mask Engine (`{Cmd} pdf`)**:
+            - `{Cmd} pdf status --json`{installHint}
+            - **One-Shot Unpack (recommended for textbook PDFs)**: `{Cmd} pdf unpack <pdf> --workspace . --pattern sections --json` *(extracts structured text + figures into `.meloberry/sources/<slug>/` + `assets/<slug>/` and returns a compact manifest with section paths & token counts; supports `--pattern sections|pages|single`, `--pages 1-5`, `--no-figures`)*
+            - **Fast Outline / Text to File**: `{Cmd} pdf text <pdf|docId> --headings-only --json` or `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
+            - **Targeted Figure Extraction**: `{Cmd} pdf index <pdf> --workspace . --json` -> `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --obfuscate-labels --emit-boxes-json --for relabel --json`
+            - **Surgical Page Render, Box & Mask Editing**: `{Cmd} pdf render <pdf|docId> --pages 1-3 --json`, `{Cmd} pdf ls --json`, `{Cmd} pdf get <docId|figureId> --view full --json`, `{Cmd} pdf add <docId> --page 1 --box x,y,w,h --json`, `{Cmd} pdf patch <figureId> --box x,y,w,h --json`, `{Cmd} pdf masks <figureId> [auto|list|add|rm|clear] --json`
+          """;
 
         return $$"""
         ## 5. Live CLI & Workspace Sync Workflow

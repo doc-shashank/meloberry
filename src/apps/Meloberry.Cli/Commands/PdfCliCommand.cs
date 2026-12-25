@@ -3,68 +3,100 @@ using System.Text;
 using System.Text.Json;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
+using Meloberry.Application.Pdf.Analysis;
+using Meloberry.Application.Pdf.Configuration;
+using Meloberry.Application.Pdf.Documents;
+using Meloberry.Application.Pdf.Extraction;
+using Meloberry.Application.Pdf.Models;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Cli.Commands;
 
-public sealed class PdfCliCommand : CliCommand
+public sealed partial class PdfCliCommand : CliCommand
 {
-    private const string UsageText = "pdf <status|install|index|extract|masks|text|unpack> [args...] [--workspace dir] [--json]";
+    private const string UsageText =
+        "pdf <status|install|uninstall|index|extract|text|unpack|render|ls|get|add|patch|rm|masks|model|config|cache> [args...] [--workspace dir] [--json]";
+
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "skip-model", "include-caption", "include-captions", "obfuscate-labels",
+        "skip-model", "force", "keep-model", "include-caption", "include-captions", "obfuscate-labels",
         "emit-boxes-yaml", "emit-boxes-json", "no-signal", "no-figures", "headings-only",
-        "coords", "tight-label-masks", "split-panels", "preserve-vectors", "refresh"
+        "coords", "tight-label-masks", "split-panels", "preserve-vectors", "refresh",
+        "overlay", "include-projects", "tight-bounds", "offline"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workspace", "confidence", "out-subdir", "assets-subdir", "provider",
-        "format", "for", "pages", "pattern", "out",
-        "table-format", "mask-padding", "split-level", "folder-threshold", "asset-layout", "heading"
+        "workspace", "confidence", "iou", "out-subdir", "assets-subdir", "provider",
+        "format", "for", "pages", "page", "pattern", "out",
+        "table-format", "mask-padding", "padding", "split-level", "folder-threshold", "asset-layout", "heading",
+        "dpi", "quality", "dir", "view", "category", "min-conf",
+        "box", "rect", "poly", "number", "label", "caption", "title", "index", "move",
+        "style", "color", "match", "role", "mask-style", "mask-color", "mask-mode"
     };
 
     public PdfCliCommand()
         : base(new CommandDescriptor(
             Verb: "pdf",
             Usage: UsageText,
-            Description: "Thin WinRT-free PDF text, figure, and source-unpack facade over standalone melomg.exe.",
+            Description: "Integrated native PDF intelligence engine for text, figures, page rendering, surgical box/mask editing, and ONNX runtime/model management.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Requires standalone melomg.exe (installed via Meloberry Suite/MELOMG installer or MELOMG_EXE). Run 'mby pdf install' to download the ONNX runtime and model.",
+            Prerequisites: "Built-in PDFium engine is always available. Run 'mby pdf install' once to download the optional ONNX runtime and DocLayout-YOLO weights.",
             OptionsHelp:
             [
                 "--workspace <dir>         Target workspace directory (defaults to CWD).",
                 "--confidence <0..1>       Detection confidence threshold override.",
+                "--iou <0..1>              NMS IoU threshold override (for 'pdf model').",
                 "--pattern <mode>          Unpack arrangement for 'pdf unpack': 'sections' (default), 'pages', or 'single'.",
-                "--pages <range|all>       Page filter for 'pdf text' and 'pdf unpack' (e.g. '1-5', '2,4-6', or 'all').",
-                "--no-figures              Skip figure cropping during 'pdf unpack' (extract and arrange text only).",
-                "--out-subdir <subdir>     Output subdirectory inside workspace (default: assets for extract; .meloberry/sources/<slug> for unpack).",
-                "--assets-subdir <subdir>  Extracted figure subdirectory inside workspace for 'pdf unpack' (default: assets/<slug>).",
-                "-o, --out <file>          Write 'pdf text' output directly to a file and return compact metadata.",
-                "--headings-only           Return only heading outline (page, level, text) on 'pdf text'.",
-                "--format <fmt>            Image format for extract/unpack ('png'|'jpg') or text format for 'pdf text' ('markdown'|'json').",
-                "--provider <directml|cpu> ONNX execution provider for 'pdf install' (default: directml).",
+                "--pages <range|all>       Page filter for 'pdf text', 'pdf unpack', or 'pdf render' (e.g. '1-5', '2,4-6', or 'all').",
+                "--page <n>                Single 1-based page number (for 'pdf add' or 'pdf get').",
+                "--dpi <72..600>           Render/extraction DPI (default: 150 for render, configured default for extract).",
+                "--overlay                 Draw detected bounding-box QA overlay on rendered pages.",
+                "--box <x,y,w,h>           Figure bounding box in PDF points (for 'pdf add' / 'pdf patch').",
+                "--rect <x,y,w,h>          Mask rectangle in PDF points (for 'pdf masks <figId> add').",
+                "--poly <x1,y1;x2,y2;...>  Mask polygon vertices in PDF points (for 'pdf masks <figId> add').",
+                "--category <cat>          Figure category: figure|diagram|chart|table|formula|box|algorithm|region.",
+                "--number <num>            Figure number (e.g. '1.2').",
+                "--label <text>            Figure or mask label text.",
+                "--caption <text>          Figure caption text.",
+                "--title <text>            Document title (for 'pdf patch <docId>').",
+                "--view <outline|full|ids> Output detail level for 'pdf get'.",
+                "--style <mode>            Mask obfuscation style: solid|blur|pixelate|whiteout.",
+                "--color <#RRGGBB>         Mask solid fill hex color.",
+                "--index <n>               1-based index (for 'pdf add' or 'pdf masks <figId> rm').",
+                "--move <n>                Reorder figure to 1-based index (for 'pdf patch <figId>').",
+                "--role <role>             ONNX model slot: layout|segmentation|text-det.",
+                "--provider <directml|cpu> ONNX execution provider for 'pdf install' / 'pdf config set' (default: directml).",
                 "--skip-model              Skip pretrained YOLO model download during 'pdf install'.",
-                "--include-caption         Expand image crop to bake caption text visually into the PNG (omit to keep caption as metadata only).",
+                "--force                   Force reinstall during 'pdf install'.",
+                "--keep-model              Keep downloaded YOLO model during 'pdf uninstall'.",
+                "--no-figures              Skip figure cropping during 'pdf unpack'.",
+                "--out-subdir <subdir>     Output subdirectory inside workspace.",
+                "--assets-subdir <subdir>  Extracted figure subdirectory inside workspace for 'pdf unpack'.",
+                "-o, --out <path>          Output file ('pdf text') or output directory ('pdf render').",
+                "--headings-only           Return only heading outline on 'pdf text'.",
+                "--format <fmt>            Image format ('png'|'jpg') or text format ('markdown'|'json').",
+                "--include-caption         Expand image crop to bake caption text visually into the PNG.",
                 "--include-captions        Include figure caption text in 'pdf text' or 'pdf unpack' prose output.",
                 "--obfuscate-labels        Obfuscate detected text labels on extracted figures.",
-                "--emit-boxes-json         Emit Session-IR-ready normalized [0..1] 'boxes' JSON array (use --for relabel|diagram-explore).",
-                "--emit-boxes-yaml         Emit legacy normalized [0..1] 'boxes:' YAML (use --for relabel|diagram-explore).",
-                "--for <spec>              Target format for --emit-boxes-json / --emit-boxes-yaml: 'relabel' (default) or 'diagram-explore'.",
+                "--emit-boxes-json         Emit Session-IR-ready normalized [0..1] 'boxes' JSON array.",
+                "--emit-boxes-yaml         Emit normalized [0..1] 'boxes:' YAML.",
+                "--for <spec>              Target format for --emit-boxes-json: 'relabel' (default) or 'diagram-explore'.",
                 "--table-format <mode>     Table output format: 'image', 'markdown', or 'both'.",
                 "--coords                  Emit standalone <figure>.coords.json normalized label coordinate files.",
                 "--tight-label-masks       Snap detected label mask boxes tightly to rendered ink pixels.",
-                "--mask-padding <px>       Extra pixel margin around label mask boxes (default: 1).",
+                "--mask-padding <px>       Extra pixel margin around label mask boxes.",
                 "--split-panels            Split multi-panel figures (A, B, C...) into individual sub-panel crops.",
                 "--preserve-vectors        Export vector-heavy diagrams/chemical schemes as crisp SVG alongside raster.",
                 "--split-level <1..6>      Max heading level used to split sections during 'pdf unpack' (default: 2).",
                 "--folder-threshold <1..6> Heading level below which sections group into folders during 'pdf unpack' (default: 2).",
                 "--asset-layout <mode>     Asset organization for 'pdf unpack': 'assigned' (default) or 'bulk'.",
                 "--heading <query>         Filter 'pdf text' or 'pdf unpack' to a specific heading substring.",
-                "--refresh                 Force re-indexing on 'pdf index' instead of reusing cached MELOMG analysis.",
+                "--refresh                 Force re-indexing on 'pdf index'.",
+                "--include-projects        Also clean project-mode workspaces on 'pdf cache clear'.",
                 "--no-signal               Suppress .meloberry/events.jsonl assets_updated emission."
             ],
             Examples:
@@ -73,20 +105,49 @@ public sealed class PdfCliCommand : CliCommand
                 "mby pdf install --provider directml --json",
                 "mby pdf unpack ./chapter1.pdf --workspace . --pattern sections --json",
                 "mby pdf text ./chapter1.pdf --headings-only --json",
-                "mby pdf text ./chapter1.pdf --pages 1-5 -o ./source.md --json",
                 "mby pdf index ./chapter1.pdf --workspace . --json",
+                "mby pdf render <docId> --pages 1-3 --dpi 150 --json",
+                "mby pdf ls --json",
+                "mby pdf get <docId|figureId> --view full --json",
+                "mby pdf add <docId> --page 1 --box 40,80,420,260 --category diagram --json",
+                "mby pdf patch <figureId> --box 36,75,430,270 --caption \"Figure 1.1\" --json",
+                "mby pdf masks <figureId> add --rect 120,140,80,18 --label \"Atrium\" --json",
                 "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --obfuscate-labels --emit-boxes-json --json",
-                "mby pdf masks <figureId|docId#figNum> --json"
+                "mby pdf model info --json",
+                "mby pdf config get --json",
+                "mby pdf cache status --json"
             ]))
     {
     }
 
-    public sealed class Handler(
+    public sealed partial class Handler(
         IPdfFigureExtractionPort pdfExtraction,
         IWorkingDirectoryProvider workingDirectoryProvider,
         IngestPdfWithCacheHandler ingestPdfHandler,
         ExtractPdfFiguresHandler extractFiguresHandler,
-        UnpackPdfHandler unpackPdfHandler) : ICommandHandler
+        UnpackPdfHandler unpackPdfHandler,
+        UninstallRuntimeHandler uninstallRuntimeHandler,
+        RenderPagesHandler renderPagesHandler,
+        IngestPdfHandler coreIngestPdfHandler,
+        ListDocumentsHandler listDocumentsHandler,
+        GetTargetHandler getTargetHandler,
+        AddManualFigureHandler addManualFigureHandler,
+        PatchTargetHandler patchTargetHandler,
+        DeleteTargetHandler deleteTargetHandler,
+        ListFigureMasksHandler listFigureMasksHandler,
+        AddFigureMaskHandler addFigureMaskHandler,
+        RemoveFigureMaskHandler removeFigureMaskHandler,
+        ClearFigureMasksHandler clearFigureMasksHandler,
+        AutoMaskFigureLabelsHandler autoMaskFigureLabelsHandler,
+        GetModelInfoHandler getModelInfoHandler,
+        SetModelHandler setModelHandler,
+        SetModelThresholdHandler setModelThresholdHandler,
+        ResetModelHandler resetModelHandler,
+        GetPdfDefaultsHandler getPdfDefaultsHandler,
+        UpdatePdfDefaultsHandler updatePdfDefaultsHandler,
+        ResetPdfDefaultsHandler resetPdfDefaultsHandler,
+        GetCacheStatusHandler getCacheStatusHandler,
+        ClearCacheHandler clearCacheHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -100,29 +161,31 @@ public sealed class PdfCliCommand : CliCommand
             }
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            switch (sub)
+            return sub switch
             {
-                case "status":
-                    return await HandleStatusAsync(context);
-                case "install":
-                    return await HandleInstallAsync(context);
-                case "index":
-                    return await HandleIndexAsync(context);
-                case "extract":
-                    return await HandleExtractAsync(context);
-                case "masks":
-                    return await HandleMasksAsync(context);
-                case "text":
-                    return await HandleTextAsync(context);
-                case "unpack":
-                    return await HandleUnpackAsync(context);
-                default:
-                    return CliResultExtensions.WriteValidationError(
-                        context.Console,
-                        "Cli.InvalidArgs",
-                        $"Unknown pdf subcommand '{sub}'. Use 'status', 'install', 'index', 'extract', 'masks', 'text', or 'unpack'.",
-                        context.GlobalOptions.Json);
-            }
+                "status" => await HandleStatusAsync(context),
+                "install" => await HandleInstallAsync(context),
+                "uninstall" => await HandleUninstallAsync(context),
+                "index" => await HandleIndexAsync(context),
+                "extract" => await HandleExtractAsync(context),
+                "masks" => await HandleMasksAsync(context),
+                "text" => await HandleTextAsync(context),
+                "unpack" => await HandleUnpackAsync(context),
+                "render" => await HandleRenderAsync(context),
+                "ls" or "list" => await HandleListDocsAsync(context),
+                "get" => await HandleGetTargetAsync(context),
+                "add" => await HandleAddFigureAsync(context),
+                "patch" => await HandlePatchTargetAsync(context),
+                "rm" or "delete" => await HandleRemoveTargetAsync(context),
+                "model" => await HandleModelAsync(context),
+                "config" => await HandleConfigAsync(context),
+                "cache" => await HandleCacheAsync(context),
+                _ => CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unknown pdf subcommand '{sub}'. Use 'status', 'install', 'uninstall', 'index', 'extract', 'text', 'unpack', 'render', 'ls', 'get', 'add', 'patch', 'rm', 'masks', 'model', 'config', or 'cache'.",
+                    context.GlobalOptions.Json)
+            };
         }
 
         private async Task<int> HandleStatusAsync(CliInvocationContext context)
@@ -140,10 +203,11 @@ public sealed class PdfCliCommand : CliCommand
                 return statusRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var status = statusRes.Value;
-            var melomgInstalled = pdfExtraction.IsAvailable &&
-                !string.Equals(status.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
-            var runtimeReady = melomgInstalled && status.IsInstalled && status.PretrainedModelInstalled;
-            var warnings = BuildWarnings(melomgInstalled, status);
+            var modelRes = await getModelInfoHandler.HandleAsync(new GetModelInfoQuery(), context.CancellationToken);
+            var cacheRes = await getCacheStatusHandler.HandleAsync(new GetCacheStatusQuery(), context.CancellationToken);
+
+            var runtimeReady = status.IsInstalled && status.PretrainedModelInstalled;
+            var warnings = BuildWarnings(status);
 
             if (!context.GlobalOptions.Json)
             {
@@ -153,24 +217,27 @@ public sealed class PdfCliCommand : CliCommand
 
             var payload = new
             {
-                melomgInstalled,
-                melomgRuntimeReady = runtimeReady,
+                pdfEngineAvailable = true,
+                pdfRuntimeReady = runtimeReady,
                 status.IsInstalled,
                 status.InstalledProvider,
                 status.ActiveInferenceEngine,
                 status.InstalledVersion,
                 status.RuntimeDirectory,
                 status.ActiveModelName,
+                status.ActiveModelPath,
                 status.PretrainedModelInstalled,
                 status.TotalInstalledBytes,
                 status.DiagnosticMessage,
+                model = modelRes.IsSuccess ? modelRes.Value : null,
+                cache = cacheRes.IsSuccess ? cacheRes.Value : null,
                 warnings = warnings.Count > 0 ? warnings : null
             };
 
             CliCommandHelpers.WriteOutput(
                 context,
                 payload,
-                $"MELOMG: {(melomgInstalled ? "installed" : "missing")} | Runtime: {(runtimeReady ? $"ready ({status.InstalledProvider})" : "not downloaded")} | Engine: {status.ActiveInferenceEngine}");
+                $"PDF Engine: built-in | ONNX Runtime: {(runtimeReady ? $"ready ({status.InstalledProvider})" : "not downloaded")} | Engine: {status.ActiveInferenceEngine}");
             return ExitCodes.Success;
         }
 
@@ -182,7 +249,7 @@ public sealed class PdfCliCommand : CliCommand
                     "Cli.InvalidArgs",
                     $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'pdf install'.",
                     context.GlobalOptions.Json,
-                    hint: "Use '--provider <cpu|directml|cuda>'");
+                    hint: "Use '--provider <directml|cpu>'");
 
             var provider = context.GetOptionValue("provider") ?? "directml";
             bool includeModel = !context.HasFlag("skip-model");
@@ -201,15 +268,15 @@ public sealed class PdfCliCommand : CliCommand
                 context,
                 new
                 {
-                    melomgInstalled = true,
-                    melomgRuntimeReady = runtimeReady,
+                    pdfEngineAvailable = true,
+                    pdfRuntimeReady = runtimeReady,
                     status.IsInstalled,
                     status.InstalledProvider,
                     status.ActiveInferenceEngine,
                     status.PretrainedModelInstalled,
                     status.RuntimeDirectory
                 },
-                $"MELOMG runtime setup finished ({status.InstalledProvider}, modelInstalled={status.PretrainedModelInstalled}).");
+                $"PDF ONNX runtime setup finished ({status.InstalledProvider}, modelInstalled={status.PretrainedModelInstalled}).");
             return ExitCodes.Success;
         }
 
@@ -231,9 +298,7 @@ public sealed class PdfCliCommand : CliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
-            if (gateErr is not null)
-                return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
+            var warnings = await CollectRuntimeWarningsAsync(context);
 
             var ingestRes = await ingestPdfHandler.HandleAsync(
                 new IngestPdfWithCacheCommand(
@@ -319,14 +384,21 @@ public sealed class PdfCliCommand : CliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
-            if (gateErr is not null)
-                return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
+            var warnings = await CollectRuntimeWarningsAsync(context);
 
             bool emitBoxesYaml = context.HasFlag("emit-boxes-yaml");
             bool emitBoxesJson = context.HasFlag("emit-boxes-json");
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
             bool detectLabelsOnly = (emitBoxesYaml || emitBoxesJson) && !obfuscateLabels;
+
+            int? dpi = null;
+            var rawDpi = context.GetOptionValue("dpi");
+            if (!string.IsNullOrWhiteSpace(rawDpi))
+            {
+                if (!int.TryParse(rawDpi, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDpi) || parsedDpi is < 72 or > 600)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --dpi '{rawDpi}'. Provide an integer between 72 and 600.", context.GlobalOptions.Json);
+                dpi = parsedDpi;
+            }
 
             int? maskPaddingPx = null;
             var rawMaskPad = context.GetOptionValue("mask-padding");
@@ -355,11 +427,12 @@ public sealed class PdfCliCommand : CliCommand
                     Format: format,
                     IncludeCaption: context.HasFlag("include-caption"),
                     ObfuscateAllLabels: obfuscateLabels,
-                    IncludeMetadata: detectLabelsOnly || obfuscateLabels,
                     ConfidenceThreshold: confidence,
                     Source: "cli",
                     EmitSignal: false,
                     SuppressSignal: context.HasFlag("no-signal"),
+                    Dpi: dpi,
+                    IncludeMetadata: detectLabelsOnly || obfuscateLabels,
                     RetainDatabase: true,
                     DetectLabelsMetadataOnly: detectLabelsOnly,
                     TableFormat: tableFormat,
@@ -465,39 +538,12 @@ public sealed class PdfCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
-        private async Task<int> HandleMasksAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf masks <figureId>", context.GlobalOptions.Json);
-
-            var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
-            if (gateErr is not null)
-                return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            var res = await pdfExtraction.AutoMaskFigureAsync(context.PositionalArgs[1].Trim(), ct: context.CancellationToken);
-            if (!res.IsSuccess)
-                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            CliCommandHelpers.WriteOutput(
-                context,
-                new
-                {
-                    figureId = context.PositionalArgs[1].Trim(),
-                    masks = res.Value,
-                    warnings = warnings.Count > 0 ? warnings : null
-                },
-                $"Detected {res.Value.Count} mask box(es) for '{context.PositionalArgs[1].Trim()}'.");
-            return ExitCodes.Success;
-        }
-
         private async Task<int> HandleTextAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf text <pdfPath|docId> [--pages 1-5|all] [--format markdown|json] [--headings-only] [--include-captions] [-o file]", context.GlobalOptions.Json);
 
-            var (gateErr, warnings) = await CheckRuntimeWarningsAsync(context);
-            if (gateErr is not null)
-                return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
+            var warnings = await CollectRuntimeWarningsAsync(context);
 
             var rawTarget = context.PositionalArgs[1].Trim();
             var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
@@ -516,9 +562,9 @@ public sealed class PdfCliCommand : CliCommand
             if (requestedFormat is not ("markdown" or "json"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{requestedFormat}'. Use 'markdown' or 'json'.", context.GlobalOptions.Json);
 
-            var melomgFormat = headingsOnly ? "json" : requestedFormat;
+            var pdfFormat = headingsOnly ? "json" : requestedFormat;
             var headingQuery = context.GetOptionValue("heading");
-            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, melomgFormat, includeCaptions, headingQuery: headingQuery, ct: context.CancellationToken);
+            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, pdfFormat, includeCaptions, headingQuery: headingQuery, ct: context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -640,9 +686,7 @@ public sealed class PdfCliCommand : CliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            var (gateErr, runtimeWarnings) = await CheckRuntimeWarningsAsync(context);
-            if (gateErr is not null)
-                return gateErr.ToExitCode(context.Console, context.GlobalOptions.Json);
+            var runtimeWarnings = await CollectRuntimeWarningsAsync(context);
 
             int splitLevel = 2;
             var rawSplitLevel = context.GetOptionValue("split-level");
@@ -758,47 +802,27 @@ public sealed class PdfCliCommand : CliCommand
             return fullPath;
         }
 
-        private async Task<(Result? GateError, List<string> Warnings)> CheckRuntimeWarningsAsync(CliInvocationContext context)
+        private async Task<List<string>> CollectRuntimeWarningsAsync(CliInvocationContext context)
         {
             var statusRes = await pdfExtraction.GetRuntimeStatusAsync(context.CancellationToken);
             if (!statusRes.IsSuccess)
-                return (Result.Failure(statusRes.Error!), []);
+                return [];
 
-            var status = statusRes.Value;
-            var melomgInstalled = pdfExtraction.IsAvailable &&
-                !string.Equals(status.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
-
-            if (!melomgInstalled)
-            {
-                return (Result.Failure(new Error(
-                    "Melomg.NotInstalled",
-                    "Standalone melomg.exe was not found. Install MELOMG or set MELOMG_EXE.",
-                    ErrorType.NotFound)), []);
-            }
-
-            var warnings = BuildWarnings(melomgInstalled, status);
+            var warnings = BuildWarnings(statusRes.Value);
             if (!context.GlobalOptions.Json)
             {
                 foreach (var w in warnings)
                     context.Console.Error.WriteLine($"Warning: {w}");
             }
-            return (null, warnings);
+            return warnings;
         }
 
-        private static List<string> BuildWarnings(bool melomgInstalled, PdfRuntimeStatusDto status)
+        private static List<string> BuildWarnings(PdfRuntimeStatusDto status)
         {
             var warnings = new List<string>();
-            if (!melomgInstalled)
-            {
-                warnings.Add(string.IsNullOrWhiteSpace(status.DiagnosticMessage)
-                    ? "Standalone melomg.exe is not installed."
-                    : status.DiagnosticMessage);
-                return warnings;
-            }
-
             if (!status.IsInstalled || !status.PretrainedModelInstalled)
             {
-                warnings.Add("MELOMG ONNX runtime/model is not downloaded yet. Run 'mby pdf install' to download it for accurate figure detection.");
+                warnings.Add("PDF ONNX runtime/model is not downloaded yet. Run 'mby pdf install' to enable neural DocLayout-YOLO figure detection.");
             }
             return warnings;
         }

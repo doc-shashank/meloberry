@@ -162,7 +162,7 @@ public sealed partial class CliAgentsContractTests : IDisposable
     {
         var docs = new List<(string Source, string Content)>();
 
-        var liveSection = ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(includeMelomg: true, melomgRuntimeReady: false);
+        var liveSection = ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(pdfRuntimeReady: false);
         var pkgSection = ActivateWorkspaceHandler.BuildEditingExistingPackageSection("C:/exports/demo.mbypkg");
 
         var agentsMd = AgentsMdRenderer.Render(new AgentsMdRenderInput(
@@ -197,8 +197,8 @@ public sealed partial class CliAgentsContractTests : IDisposable
                 Draft: draftSnapshot,
                 Readiness: readiness,
                 ModeOverride: mode,
-                MelomgAvailable: true,
-                MelomgRuntimeReady: false));
+                PdfGuidanceEnabled: true,
+                PdfRuntimeReady: false));
             docs.Add(($"PromptRenderer:{mode}", rendered.Markdown));
         }
 
