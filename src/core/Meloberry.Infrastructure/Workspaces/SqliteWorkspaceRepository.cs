@@ -40,8 +40,8 @@ public sealed class SqliteWorkspaceRepository(
             await uploadVaultStore.UnlinkSessionAsync(sessionId, pruneOrphans: true, cancellationToken);
 
         var dbPath = row?.DbPath ?? Path.Combine(storageDirectory, $"{sessionId}.db");
-        ChainTransactionManager.ClearPoolForDatabase(dbPath);
-        ChainTransactionManager.ClearPoolsInDirectory(storageDirectory);
+        SqlitePoolCleaner.ClearPoolForDatabase(dbPath);
+        SqlitePoolCleaner.ClearPoolsInDirectory(storageDirectory);
 
         if (Directory.Exists(storageDirectory))
             Directory.Delete(storageDirectory, recursive: true);

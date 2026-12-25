@@ -37,7 +37,7 @@ public sealed class RuntimeAndCacheHygieneTests
                 ["https://test.local/doclayout.onnx"] = modelBytes
             });
 
-            var opts = new MeloberryStorageOptions
+            var opts = new PdfInfrastructureOptions
             {
                 AppDataDirectory = Path.Combine(tempRoot, "appdata"),
                 DefaultRuntimeProvider = "cpu",
@@ -96,7 +96,7 @@ public sealed class RuntimeAndCacheHygieneTests
         Directory.CreateDirectory(tempRoot);
         try
         {
-            var opts = new MeloberryStorageOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
+            var opts = new PdfInfrastructureOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
             var wd = new WorkingDirectoryProvider();
             var settingsDb = new PdfSettingsDatabase(opts);
             var qaStore = new FileSystemQaOverlayStore();
@@ -160,7 +160,7 @@ public sealed class RuntimeAndCacheHygieneTests
                 ["https://test.local/doclayout.onnx"] = modelBytes
             });
 
-            var opts = new MeloberryStorageOptions
+            var opts = new PdfInfrastructureOptions
             {
                 AppDataDirectory = Path.Combine(tempRoot, "appdata"),
                 DefaultRuntimeProvider = "cpu",
@@ -247,7 +247,7 @@ public sealed class RuntimeAndCacheHygieneTests
             await File.WriteAllBytesAsync(Path.Combine(agedTemp, "stale.bin"), [1, 2, 3, 4]);
             Directory.SetLastWriteTimeUtc(agedTemp, DateTime.UtcNow.AddMinutes(-20));
 
-            var opts = new MeloberryStorageOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
+            var opts = new PdfInfrastructureOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
             var wd = new WorkingDirectoryProvider();
             var settingsDb = new PdfSettingsDatabase(opts);
             var qaStore = new FileSystemQaOverlayStore();
@@ -316,11 +316,9 @@ public sealed class RuntimeAndCacheHygieneTests
 
             var services = new ServiceCollection();
             services.AddApplication();
-            services.AddInfrastructure(o =>
-            {
-                o.AppDataDirectory = appData;
-                o.AutoInstallRuntime = false;
-            });
+            services.AddInfrastructure(
+                configure: o => o.AppDataDirectory = appData,
+                configurePdf: pdf => pdf.AutoInstallRuntime = false);
             services.AddSingleton<IWorkingDirectoryProvider>(new FixedWorkingDirectoryProvider(cwdDir));
 
             await using var sp = services.BuildServiceProvider();

@@ -257,6 +257,7 @@ public sealed class ReorganizationTests : IDisposable
         Assert.Equal(2, c2.Index);
 
         // 2. SessionComponent: Tier-2 per-spec overrides accepted on Article & Quiz
+        Meloberry.Domain.Layouts.LayoutBoundsCatalog.RegisterEntityOverrideValidator();
         var artOverride = c1.SetLayoutOverride("hotspotPinSizePx", "30");
         Assert.True(artOverride.IsSuccess, artOverride.Error?.Description);
         var quizComp = session.AddComponent("Component_3", ComponentKind.Quiz, QuizType.Mixed).Value;
@@ -280,7 +281,7 @@ public sealed class ReorganizationTests : IDisposable
         var pipeCells = Meloberry.Domain.ContentSpecs.Payloads.PayloadRules.SplitPipeRow("| Item | Cost $50 | Discount <$100 |");
         Assert.Equal(3, pipeCells.Count);
 
-        Assert.False(Meloberry.Domain.Kernel.MarkdownFenceHelper.TryOpenCodeFence("```inline code```", out _));
-        Assert.True(Meloberry.Domain.Kernel.MarkdownFenceHelper.TryOpenCodeFence("```csharp", out _));
+        Assert.False(Meloberry.Domain.ContentSpecs.Specs.Link.MarkdownFenceHelper.TryOpenCodeFence("```inline code```", out _));
+        Assert.True(Meloberry.Domain.ContentSpecs.Specs.Link.MarkdownFenceHelper.TryOpenCodeFence("```csharp", out _));
     }
 }

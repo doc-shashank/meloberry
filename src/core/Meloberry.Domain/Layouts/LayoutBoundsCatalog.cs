@@ -381,6 +381,9 @@ public static class LayoutBoundsCatalog
             s.ApplicableTargets.Contains(normalizedTarget, StringComparer.OrdinalIgnoreCase));
     }
 
+    public static void RegisterEntityOverrideValidator() =>
+        EntityLayoutValidationRegistry.Register(new CatalogEntityLayoutOverrideValidator());
+
     private sealed class CatalogEntityLayoutOverrideValidator : IEntityLayoutOverrideValidator
     {
         public Result<(string CanonicalName, string Value)> ValidateAndResolveForEntityOverride(

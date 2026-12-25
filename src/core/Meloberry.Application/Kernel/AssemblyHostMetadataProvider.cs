@@ -9,13 +9,17 @@ namespace Meloberry.Application.Kernel;
 /// </summary>
 public sealed class AssemblyHostMetadataProvider(
     Assembly assembly,
-    string executableName = "mby") : IHostMetadataProvider
+    string executableName = "mby",
+    IEnumerable<IEngineCapabilityContributor>? capabilityContributors = null) : IHostMetadataProvider
 {
-    private readonly HostMetadata _cached = ReadFromAssembly(assembly, executableName);
+    private readonly HostMetadata _cached = ReadFromAssembly(assembly, executableName, capabilityContributors);
 
     public HostMetadata GetMetadata() => _cached;
 
-    private static HostMetadata ReadFromAssembly(Assembly assembly, string executableName)
+    private static HostMetadata ReadFromAssembly(
+        Assembly assembly,
+        string executableName,
+        IEnumerable<IEngineCapabilityContributor>? capabilityContributors)
     {
         var rawInfoVer = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         var cleanVer = rawInfoVer?.Split('+', 2)[0].Trim();
@@ -42,6 +46,16 @@ public sealed class AssemblyHostMetadataProvider(
         if (string.IsNullOrWhiteSpace(repoUrl))
             repoUrl = "https://github.com/doc-shashank/meloberry";
 
+        IReadOnlyList<string> capabilities = capabilityContributors is null
+            ? []
+            : capabilityContributors
+                .SelectMany(c => c.GetCapabilities())
+                .Where(cap => !string.IsNullOrWhiteSpace(cap))
+                .Select(cap => cap.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(cap => cap, StringComparer.Ordinal)
+                .ToArray();
+
         return new HostMetadata(
             ProductName: productName,
             ExecutableName: executableName,
@@ -49,7 +63,7 @@ public sealed class AssemblyHostMetadataProvider(
             Runtime: RuntimeInformation.FrameworkDescription,
             AppName: appName.Trim(),
             RepositoryUrl: repoUrl.Trim(),
-            Capabilities: EngineCapabilities.All,
+            Capabilities: capabilities,
             InformationalVersion: string.IsNullOrWhiteSpace(rawInfoVer) ? cleanVer : rawInfoVer.Trim());
     }
 }

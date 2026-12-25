@@ -1,5 +1,3 @@
-using Meloberry.Domain.ContentSpecs.Ir;
-
 namespace Meloberry.Domain.Kernel;
 
 public enum ReorderMode { Exchange, Shift }
@@ -12,8 +10,8 @@ public interface IIndexedEntity
 }
 
 /// <summary>
-/// Shared 1-based indexing and reordering invariant logic used by Session Components,
-/// Quiz Questions, and Article Blocks.
+/// Shared 1-based indexing and reordering invariant logic used by ContentSpecs
+/// (Session Components, Quiz Questions, Article Blocks) and Pdf (PdfDocument, DocumentFigure).
 /// </summary>
 internal static class IndexedListReorderer
 {

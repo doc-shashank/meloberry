@@ -1,4 +1,5 @@
 using System.Text;
+using Meloberry.Application.Kernel;
 
 namespace Meloberry.Infrastructure.Kernel;
 
@@ -7,7 +8,8 @@ internal static class AtomicFileWriter
     public static async Task WriteUtf8Async(
         string targetPath,
         string content,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IKernelDiagnostics? diagnostics = null)
     {
         var parentDir = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrWhiteSpace(parentDir))
@@ -24,19 +26,11 @@ internal static class AtomicFileWriter
                 await fs.FlushAsync(cancellationToken);
             }
 
-            File.Move(tempPath, targetPath, overwrite: true);
+            FileIoRetry.MoveFileWithRetry(tempPath, targetPath, overwrite: true);
         }
         finally
         {
-            try
-            {
-                if (File.Exists(tempPath))
-                    File.Delete(tempPath);
-            }
-            catch
-            {
-                // best effort temp cleanup
-            }
+            FileIoRetry.TryDeleteFileWithRetry(tempPath, diagnostics, nameof(AtomicFileWriter));
         }
     }
 }

@@ -760,11 +760,9 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
 
         using var sp = _fx.CreateProvider(configure: services =>
         {
-            services.AddInfrastructure(opts =>
-            {
-                opts.AppDataDirectory = _fx.AppDataDir;
-                opts.CliExecutablePath = fakeCliExe;
-            });
+            services.AddInfrastructure(
+                configure: opts => opts.AppDataDirectory = _fx.AppDataDir,
+                configureAgentBridge: ab => ab.CliExecutablePath = fakeCliExe);
         });
 
         using var scope = sp.CreateScope();

@@ -259,7 +259,7 @@ public static partial class PromptRenderer
 
         if (hasText)
         {
-            var fence = TokenEstimator.MakeCodeFence(draft.SourceText);
+            var fence = MakeCodeFence(draft.SourceText);
             sb.AppendLine("### Inline Notes");
             sb.AppendLine($"{fence}markdown");
             sb.AppendLine(draft.SourceText!.Trim());
@@ -321,5 +321,29 @@ public static partial class PromptRenderer
 
             sb.AppendLine();
         }
+    }
+
+    private static string MakeCodeFence(string? content)
+    {
+        if (string.IsNullOrEmpty(content))
+            return "```";
+
+        var maxRun = 0;
+        var run = 0;
+        foreach (var ch in content)
+        {
+            if (ch == '`')
+            {
+                run++;
+                if (run > maxRun)
+                    maxRun = run;
+            }
+            else
+            {
+                run = 0;
+            }
+        }
+
+        return new string('`', Math.Max(3, maxRun + 1));
     }
 }

@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 namespace Meloberry.Infrastructure.Pdf.Documents;
 
 public sealed class DocumentCacheStore(
-    MeloberryStorageOptions options,
+    PdfInfrastructureOptions options,
     PdfSettingsDatabase settingsDb,
     IQaOverlayStore qaOverlayStore) : IDocumentCacheStore
 {

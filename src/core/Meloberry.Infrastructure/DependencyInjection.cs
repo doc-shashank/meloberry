@@ -41,7 +41,9 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
-        Action<MeloberryStorageOptions>? configure = null) =>
+        Action<MeloberryStorageOptions>? configure = null,
+        Action<PdfInfrastructureOptions>? configurePdf = null,
+        Action<AgentBridgeOptions>? configureAgentBridge = null) =>
         services
             .AddInfrastructureKernel(configure)
             .AddInfrastructureContentSpecsDomain()
@@ -50,11 +52,11 @@ public static class DependencyInjection
             .AddInfrastructureLayoutsDomain()
             .AddInfrastructureWebAppDomain()
             .AddInfrastructurePackagingDomain()
-            .AddInfrastructurePdfDomain()
+            .AddInfrastructurePdfDomain(configurePdf)
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
             .AddInfrastructureLiveSyncDomain()
-            .AddInfrastructureAgentBridgeDomain();
+            .AddInfrastructureAgentBridgeDomain(configureAgentBridge);
 
     public static IServiceCollection AddInfrastructureKernel(
         this IServiceCollection services,
@@ -65,9 +67,14 @@ public static class DependencyInjection
 
         services.AddSingleton(options);
         services.AddSingleton<IStoragePathProvider>(options);
+        services.TryAddSingleton(TimeProvider.System);
+        services.Replace(ServiceDescriptor.Singleton<IKernelDiagnostics, KernelDiagnosticsSink>());
         services.AddSingleton<SqliteAppSettingsStore>();
-        services.TryAddSingleton<IHostMetadataProvider>(
-            new AssemblyHostMetadataProvider(typeof(DependencyInjection).Assembly, "mby"));
+        services.TryAddSingleton<IHostMetadataProvider>(sp =>
+            new AssemblyHostMetadataProvider(
+                typeof(DependencyInjection).Assembly,
+                "mby",
+                sp.GetServices<IEngineCapabilityContributor>()));
         services.AddSingleton<ChainTransactionManager>();
         services.AddSingleton<IChainTransactionManager>(sp => sp.GetRequiredService<ChainTransactionManager>());
         services.AddSingleton<IWorkingDirectoryProvider, WorkingDirectoryProvider>();
@@ -85,6 +92,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureWorkspacesDomain(this IServiceCollection services)
     {
+        services.AddSingleton<IAppSettingsSchemaContributor, WorkspacesAppSettingsSchemaContributor>();
         services.AddSingleton<WorkspaceSessionDbStore>();
         services.AddSingleton<SqliteWorkspaceCatalogStore>();
         services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
@@ -101,6 +109,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureLayoutsDomain(this IServiceCollection services)
     {
+        services.AddSingleton<IAppSettingsSchemaContributor, LayoutsAppSettingsSchemaContributor>();
         services.AddSingleton<ILayoutRepository, SqliteLayoutRepository>();
         services.AddSingleton<ILayoutEditorPageBuilder, LayoutEditorPageBuilder>();
         services.AddSingleton<ILayoutEditorHost, HttpLayoutEditorHost>();
@@ -123,8 +132,20 @@ public static class DependencyInjection
         return services;
     }
 
-    public static IServiceCollection AddInfrastructurePdfDomain(this IServiceCollection services)
+    public static IServiceCollection AddInfrastructurePdfDomain(
+        this IServiceCollection services,
+        Action<PdfInfrastructureOptions>? configurePdf = null)
     {
+        services.AddSingleton(sp =>
+        {
+            var storage = sp.GetService<MeloberryStorageOptions>();
+            var pdfOptions = new PdfInfrastructureOptions();
+            if (storage is not null && !string.IsNullOrWhiteSpace(storage.AppDataDirectory))
+                pdfOptions.AppDataDirectory = storage.AppDataDirectory;
+            configurePdf?.Invoke(pdfOptions);
+            return pdfOptions;
+        });
+
         services.AddSingleton<IPdfWorkspaceFileSystem, PdfWorkspaceFileSystem>();
         services.AddSingleton<PdfSettingsDatabase>();
 
@@ -161,6 +182,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructureMediaDomain(this IServiceCollection services)
     {
+        services.AddSingleton<IAppSettingsSchemaContributor, MediaAppSettingsSchemaContributor>();
         services.AddSingleton<FileContentInspector>();
         services.AddSingleton<IContentInspector>(sp => sp.GetRequiredService<FileContentInspector>());
         services.AddSingleton<IStoredAssetVerifier>(sp => sp.GetRequiredService<FileContentInspector>());
@@ -187,8 +209,13 @@ public static class DependencyInjection
         return services;
     }
 
-    public static IServiceCollection AddInfrastructureAgentBridgeDomain(this IServiceCollection services)
+    public static IServiceCollection AddInfrastructureAgentBridgeDomain(
+        this IServiceCollection services,
+        Action<AgentBridgeOptions>? configureAgentBridge = null)
     {
+        var agentBridgeOptions = new AgentBridgeOptions();
+        configureAgentBridge?.Invoke(agentBridgeOptions);
+        services.AddSingleton(agentBridgeOptions);
         services.AddSingleton<ICliExecutableResolver, CliExecutableResolver>();
         services.AddSingleton<IAgentBridgeFileStore, FileSystemAgentBridgeFileStore>();
         return services;

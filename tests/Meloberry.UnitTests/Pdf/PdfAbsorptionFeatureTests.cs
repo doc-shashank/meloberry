@@ -3,6 +3,7 @@ using Meloberry.Application.Media;
 using Meloberry.Domain.Pdf.Extraction;
 using Meloberry.Infrastructure;
 using Meloberry.Infrastructure.Kernel;
+using Meloberry.Infrastructure.Pdf;
 using Meloberry.Infrastructure.Pdf.Models;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,7 +16,7 @@ public sealed class PdfAbsorptionFeatureTests
     [Fact]
     public async Task NativeOnnxRuntimeSessionHost_EvictsIdleSessionAfterConfiguredTimeout()
     {
-        var opts = new MeloberryStorageOptions
+        var opts = new PdfInfrastructureOptions
         {
             OnnxSessionIdleTimeout = TimeSpan.FromMilliseconds(80)
         };
@@ -50,16 +51,15 @@ public sealed class PdfAbsorptionFeatureTests
 
         var services = new ServiceCollection();
         services.AddApplication();
-        services.AddInfrastructure(o =>
-        {
-            o.AppDataDirectory = appDataDir;
-            o.AutoInstallRuntime = false;
-        });
+        services.AddInfrastructure(
+            configure: o => o.AppDataDirectory = appDataDir,
+            configurePdf: pdf => pdf.AutoInstallRuntime = false);
 
         await using var sp = services.BuildServiceProvider();
         using var scope = sp.CreateScope();
 
         var storageOpts = scope.ServiceProvider.GetRequiredService<MeloberryStorageOptions>();
+        var pdfOpts = scope.ServiceProvider.GetRequiredService<PdfInfrastructureOptions>();
         var vault = scope.ServiceProvider.GetRequiredService<IUploadVaultStore>();
         var ingestWithCache = scope.ServiceProvider.GetRequiredService<IngestPdfWithCacheHandler>();
 
@@ -81,8 +81,8 @@ public sealed class PdfAbsorptionFeatureTests
 
         // 3. Verify StoredPdfPath points directly to the Vault PDF in-place and pdf_cache/docs has NO duplicated .pdf files
         Assert.Equal(Path.GetFullPath(vaultPdfPath), Path.GetFullPath(summary.StoredPdfPath));
-        Assert.StartsWith(storageOpts.PdfDocumentCacheDirectory, summary.WorkspaceDirectory, StringComparison.OrdinalIgnoreCase);
-        var copiedPdfs = Directory.GetFiles(storageOpts.PdfDocumentCacheDirectory, "*.pdf", SearchOption.AllDirectories);
+        Assert.StartsWith(pdfOpts.PdfDocumentCacheDirectory, summary.WorkspaceDirectory, StringComparison.OrdinalIgnoreCase);
+        var copiedPdfs = Directory.GetFiles(pdfOpts.PdfDocumentCacheDirectory, "*.pdf", SearchOption.AllDirectories);
         Assert.Empty(copiedPdfs);
 
         // 4. Second ingest of the same Vault PDF hits the vault cache key cleanly

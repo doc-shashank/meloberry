@@ -348,7 +348,7 @@ internal static class MbypkgReader
                 {
                     transactionManager?.NotifyWorkspaceMutating(item.TargetDir);
                     transactionManager?.NotifyOutputDirectoryMutating(item.TargetDir);
-                    ChainTransactionManager.ClearPoolsInDirectory(item.TargetDir);
+                    SqlitePoolCleaner.ClearPoolsInDirectory(item.TargetDir);
                     Directory.CreateDirectory(item.TargetDir);
                     MoveStagedAssetsIntoTarget(item.StageAssetsDir, Path.Combine(item.TargetDir, "assets"), cleanExisting: true);
                 }

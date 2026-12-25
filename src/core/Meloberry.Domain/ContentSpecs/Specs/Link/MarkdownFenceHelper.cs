@@ -1,4 +1,4 @@
-namespace Meloberry.Domain.Kernel;
+namespace Meloberry.Domain.ContentSpecs.Specs.Link;
 
 public static class MarkdownFenceHelper
 {

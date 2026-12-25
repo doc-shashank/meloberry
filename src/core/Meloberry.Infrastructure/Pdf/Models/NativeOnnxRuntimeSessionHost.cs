@@ -51,7 +51,7 @@ public sealed class NativeOnnxRuntimeSessionHost : IDisposable
     private int _idleEvictionCount;
     private bool _disposed;
 
-    public NativeOnnxRuntimeSessionHost(MeloberryStorageOptions? options = null)
+    public NativeOnnxRuntimeSessionHost(PdfInfrastructureOptions? options = null)
     {
         var configured = options?.OnnxSessionIdleTimeout;
         _idleTimeout = configured is { Ticks: > 0 } ? configured : null;

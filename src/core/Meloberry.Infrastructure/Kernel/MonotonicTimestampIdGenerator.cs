@@ -1,12 +1,20 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Meloberry.Application.Kernel;
 
 namespace Meloberry.Infrastructure.Kernel;
 
-public sealed class MonotonicTimestampIdGenerator(MeloberryStorageOptions? options = null) : IIdGenerator
+public sealed class MonotonicTimestampIdGenerator(
+    MeloberryStorageOptions? options = null,
+    TimeProvider? timeProvider = null,
+    IKernelDiagnostics? diagnostics = null) : IIdGenerator
 {
     private const int LeaseWindowMs = 64;
+    private static readonly TimeSpan MutexAcquireTimeout = TimeSpan.FromSeconds(5);
+
     private readonly Lock _gate = new();
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private long _lastEpochMs;
     private long _leasedUntilMs;
 
@@ -22,7 +30,7 @@ public sealed class MonotonicTimestampIdGenerator(MeloberryStorageOptions? optio
         long nextMs;
         lock (_gate)
         {
-            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
             string? appDataDir = options?.AppDataDirectory;
             if (string.IsNullOrWhiteSpace(appDataDir))
             {
@@ -38,42 +46,85 @@ public sealed class MonotonicTimestampIdGenerator(MeloberryStorageOptions? optio
             }
             _lastEpochMs = nextMs;
         }
-        return DateTimeOffset.FromUnixTimeMilliseconds(nextMs).ToString("yyyyMMdd_HHmmss_fff");
+        return DateTimeOffset.FromUnixTimeMilliseconds(nextMs).ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
     }
 
-    private static (long NextMs, long LeasedUntilMs) ReserveCrossProcessLease(string appDataDir, long nowMs, long inProcessLast)
+    private (long NextMs, long LeasedUntilMs) ReserveCrossProcessLease(string appDataDir, long nowMs, long inProcessLast)
     {
         try
         {
             Directory.CreateDirectory(appDataDir);
-            string lockPath = Path.Combine(appDataDir, ".mby_id_clock.lock");
             string clockPath = Path.Combine(appDataDir, ".mby_id_clock");
+            string mutexName = BuildMutexName(appDataDir);
 
-            using var lockStream = AcquireFileLockWithRetry(lockPath);
-            long persisted = 0;
-            if (File.Exists(clockPath))
-                long.TryParse(File.ReadAllText(clockPath).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out persisted);
+            using var mutex = new Mutex(initiallyOwned: false, mutexName);
+            bool acquired = false;
+            try
+            {
+                try
+                {
+                    acquired = mutex.WaitOne(MutexAcquireTimeout);
+                }
+                catch (AbandonedMutexException ex)
+                {
+                    acquired = true;
+                    diagnostics?.Record(
+                        KernelDiagnosticSeverity.Warning,
+                        nameof(MonotonicTimestampIdGenerator),
+                        $"Acquired abandoned ID clock mutex '{mutexName}' after a prior process exited unexpectedly.",
+                        ex);
+                }
 
-            long baseline = Math.Max(inProcessLast, persisted);
-            long startMs = nowMs <= baseline ? baseline + 1 : nowMs;
-            long leasedUntil = startMs + LeaseWindowMs - 1;
-            File.WriteAllText(clockPath, leasedUntil.ToString(CultureInfo.InvariantCulture));
-            return (startMs, leasedUntil);
+                if (!acquired)
+                {
+                    diagnostics?.Record(
+                        KernelDiagnosticSeverity.Warning,
+                        nameof(MonotonicTimestampIdGenerator),
+                        $"Timed out waiting for ID clock mutex '{mutexName}'; falling back to in-process monotonic clock.");
+                    long fallback = nowMs <= inProcessLast ? inProcessLast + 1 : nowMs;
+                    return (fallback, 0);
+                }
+
+                long persisted = 0;
+                if (File.Exists(clockPath))
+                {
+                    var raw = FileIoRetry.ExecuteWithRetry(() => File.ReadAllText(clockPath));
+                    long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out persisted);
+                }
+
+                long baseline = Math.Max(inProcessLast, persisted);
+                long startMs = nowMs <= baseline ? baseline + 1 : nowMs;
+                long leasedUntil = startMs + LeaseWindowMs - 1;
+                FileIoRetry.WriteAllTextWithRetry(clockPath, leasedUntil.ToString(CultureInfo.InvariantCulture));
+                return (startMs, leasedUntil);
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
+                }
+            }
         }
-        catch
+        catch (Exception ex)
         {
+            diagnostics?.Record(
+                KernelDiagnosticSeverity.Warning,
+                nameof(MonotonicTimestampIdGenerator),
+                $"Cross-process ID lease reservation failed in '{appDataDir}'; falling back to in-process monotonic clock.",
+                ex);
             long fallback = nowMs <= inProcessLast ? inProcessLast + 1 : nowMs;
             return (fallback, 0);
         }
     }
 
-    private static FileStream AcquireFileLockWithRetry(string lockPath)
+    internal static string BuildMutexName(string appDataDir)
     {
-        for (int attempt = 0; attempt < 200; attempt++)
-        {
-            try { return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException) when (attempt < 199) { Thread.Sleep(5); }
-        }
-        return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var normalized = Path.GetFullPath(appDataDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (OperatingSystem.IsWindows())
+            normalized = normalized.ToUpperInvariant();
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        var suffix = Convert.ToHexStringLower(hash.AsSpan(0, 8));
+        return $@"Local\Meloberry_IdClock_{suffix}";
     }
 }

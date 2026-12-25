@@ -26,19 +26,18 @@ public interface IEntityLayoutOverrideValidator
 }
 
 /// <summary>
-/// Decoupled domain hook discovering the <see cref="IEntityLayoutOverrideValidator"/> implementation
-/// within the domain assembly so <c>ContentSpecs</c> IR entities and schema builders can validate/describe
-/// layout overrides without a vertical dependency on the <c>Layouts</c> domain.
+/// Decoupled domain hook registered explicitly at startup by <c>LayoutBoundsCatalog.RegisterEntityOverrideValidator()</c>
+/// (invoked by <c>AddLayoutsDomain()</c>) so <c>ContentSpecs</c> IR entities and schema builders can validate and describe
+/// layout overrides without a vertical dependency on <c>Layouts</c>.
 /// </summary>
 public static class EntityLayoutValidationRegistry
 {
-    private static readonly Lazy<IEntityLayoutOverrideValidator> DiscoveredValidator = new(DiscoverValidator);
-    private static IEntityLayoutOverrideValidator? _overrideValidator;
+    private static IEntityLayoutOverrideValidator? _validator;
 
     public static void Register(IEntityLayoutOverrideValidator validator)
     {
         ArgumentNullException.ThrowIfNull(validator);
-        _overrideValidator = validator;
+        _validator = validator;
     }
 
     public static Result<(string CanonicalName, string Value)> ValidateAndResolveForEntityOverride(
@@ -57,17 +56,6 @@ public static class EntityLayoutValidationRegistry
         GetValidator().GetAllLayoutPropertyDescriptors();
 
     private static IEntityLayoutOverrideValidator GetValidator() =>
-        _overrideValidator ?? DiscoveredValidator.Value;
-
-    private static IEntityLayoutOverrideValidator DiscoverValidator()
-    {
-        var iface = typeof(IEntityLayoutOverrideValidator);
-        var implType = iface.Assembly.GetTypes()
-            .FirstOrDefault(t => t.IsClass && !t.IsAbstract && iface.IsAssignableFrom(t));
-        if (implType is not null && Activator.CreateInstance(implType, nonPublic: true) is IEntityLayoutOverrideValidator instance)
-            return instance;
-
-        throw new InvalidOperationException(
-            "No IEntityLayoutOverrideValidator implementation was found in Meloberry.Domain.");
-    }
+        _validator ?? throw new InvalidOperationException(
+            "No IEntityLayoutOverrideValidator has been registered in EntityLayoutValidationRegistry.");
 }

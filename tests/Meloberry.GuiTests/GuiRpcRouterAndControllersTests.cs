@@ -530,7 +530,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
         using var fixture = new WorkspaceTestFixture("mby_gui_phase4_e2e");
         var (provider, router, transport, _) = CreateGuiHost(fixture);
-        provider.GetRequiredService<Meloberry.Infrastructure.Kernel.MeloberryStorageOptions>().CliExecutablePath = cliExe;
+        provider.GetRequiredService<Meloberry.Infrastructure.AgentBridge.AgentBridgeOptions>().CliExecutablePath = cliExe;
 
         await using (provider)
         {

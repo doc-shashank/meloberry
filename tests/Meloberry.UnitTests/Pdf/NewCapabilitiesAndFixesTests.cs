@@ -222,7 +222,7 @@ public sealed class NewCapabilitiesAndFixesTests
         Directory.CreateDirectory(tempRoot);
         try
         {
-            var opts = new MeloberryStorageOptions { AppDataDirectory = tempRoot };
+            var opts = new PdfInfrastructureOptions { AppDataDirectory = tempRoot };
             var settingsDb = new PdfSettingsDatabase(opts);
             var onnx = new OnnxProtobufEngine();
             var defaultsRepo = new SqlitePdfDefaultsRepository(settingsDb);
