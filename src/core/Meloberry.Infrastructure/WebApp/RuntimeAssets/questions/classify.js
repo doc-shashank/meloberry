@@ -129,11 +129,18 @@
     }
 
     checkBtn.addEventListener('click', () => {
+      const subResults = cl.items.map(it => {
+        const placedBucketId = st.placements[it.itemId];
+        const passed = placedBucketId === it.bucketId;
+        return { subItemId: `item-${it.itemId}`, label: ctx.htmlToPlainText(it.html) || `Item ${it.itemId}`, passed, selectedValue: placedBucketId !== undefined ? (bucketNameById.get(placedBucketId) || '') : '' };
+      });
       const placedCount = cl.items.filter(it => st.placements[it.itemId] !== undefined).length;
-      const ok = placedCount === cl.items.length && cl.items.every(it => st.placements[it.itemId] === it.bucketId);
+      const ok = placedCount === cl.items.length && subResults.every(r => r.passed);
       st.checked = true;
       st.isCorrect = ok;
-      MBY.helpers.recordGradeAttempt(ctx.metricById.get(slide.id), ok);
+      const m = ctx.metricById.get(slide.id);
+      if (m) m.subItemResults = subResults;
+      MBY.helpers.recordGradeAttempt(m, ok);
       MBY.helpers.setFeedbackMessage(feedback, ok ? `Correct! All ${cl.items.length} items sorted.` : `${cl.items.filter(it => st.placements[it.itemId] === it.bucketId).length} / ${cl.items.length} correct.`, ok);
       if (explanationBox) explanationBox.classList.remove('hidden');
       renderClassifyUi();

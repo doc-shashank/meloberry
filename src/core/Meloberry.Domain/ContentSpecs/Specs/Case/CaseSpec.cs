@@ -89,6 +89,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Case
         public string Category => "question";
         public string DisplayName => "Case Vignette";
         public QuestionType? QuestionType => Ir.QuestionType.CaseGroup;
+        public bool IsCompositeQuestion => true;
+        public long EasyCeilingMs => 35_000;
+        public long HardFloorMs => 180_000;
 
         public void CollectQuestionAssets(Question question, List<string> assets)
         {

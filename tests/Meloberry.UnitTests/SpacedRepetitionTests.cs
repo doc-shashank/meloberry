@@ -2,10 +2,12 @@ using System.IO.Compression;
 using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Orchestration;
+using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics;
 using Meloberry.Domain.Analytics.SpacedRepetition;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.TestSupport;
 using Microsoft.Data.Sqlite;
@@ -16,6 +18,11 @@ namespace Meloberry.UnitTests;
 
 public sealed class SpacedRepetitionTests : IDisposable
 {
+    static SpacedRepetitionTests()
+    {
+        DomainContentSpecRegistry.RegisterQuestionKindCatalog();
+    }
+
     private readonly WorkspaceTestFixture _fx = new("mby_srs_tests");
 
     public void Dispose() => _fx.Dispose();
@@ -108,6 +115,23 @@ public sealed class SpacedRepetitionTests : IDisposable
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
             new SlideAnalysisEntry(12, "Q_fc_hard", "flashcard", 60_000, 1, null, null, null, null, null, 4, "known")));
 
+        // Explicit 4-tier flashcard ratings map directly
+        Assert.Equal(ReviewOutcome.Again, SlideOutcomeMapper.MapOutcome(
+            new SlideAnalysisEntry(10, "Q_fc_4_again", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "again")));
+        Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
+            new SlideAnalysisEntry(11, "Q_fc_4_hard", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "hard")));
+        Assert.Equal(ReviewOutcome.Good, SlideOutcomeMapper.MapOutcome(
+            new SlideAnalysisEntry(12, "Q_fc_4_good", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "good")));
+        Assert.Equal(ReviewOutcome.Easy, SlideOutcomeMapper.MapOutcome(
+            new SlideAnalysisEntry(13, "Q_fc_4_easy", "flashcard", 8_000, 1, FlipCount: 1, FlashcardRating: "easy")));
+
+        // Unified IsWeakSlide flags 3+ check attempts and composite partial subItemResults misses
+        Assert.True(SlideOutcomeMapper.IsWeakSlide(
+            new SlideAnalysisEntry(14, "Q_3attempts", "mcq", 15_000, 1, CheckAttempts: 3, FirstTryCorrect: false, IsCorrect: true)));
+        Assert.True(SlideOutcomeMapper.IsWeakSlide(
+            new SlideAnalysisEntry(15, "Q_partial", "relabel", 20_000, 1, CheckAttempts: 1, FirstTryCorrect: true, IsCorrect: true,
+                SubItemResults: [new SubItemResult("pin-1", "Aorta", true), new SubItemResult("pin-2", "Vena Cava", false)])));
+
         // All 12 canonical question kinds are recognized
         string[] all12 =
         [
@@ -117,11 +141,11 @@ public sealed class SpacedRepetitionTests : IDisposable
         foreach (var kind in all12)
             Assert.True(SlideOutcomeMapper.IsQuestionKind(kind), $"Expected '{kind}' to be schedulable.");
 
-        // Origin target resolution prefers SourceWorkspaceId/SourceQuestionId
+        // Origin target resolution prefers SourceWorkspaceId/SourceQuestionId/SourceRefKey
         var reviewSlide = new SlideAnalysisEntry(
             13, "Q_review_clone", "mcq", 10_000, 1, 1, [1], [1], true, true, null, null,
-            SourceWorkspaceId: "Session_Origin", SourceQuestionId: "Question_Origin");
-        Assert.Equal(("Session_Origin", "Question_Origin"), SlideOutcomeMapper.ResolveCardTarget("Session_Review", reviewSlide));
+            SourceWorkspaceId: "Session_Origin", SourceQuestionId: "Question_Origin", SourceRefKey: "origin_key");
+        Assert.Equal(("Session_Origin", "Question_Origin", "origin_key"), SlideOutcomeMapper.ResolveCardTarget("Session_Review", reviewSlide));
     }
 
     [Fact]
@@ -135,18 +159,18 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         var completedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
         var report = new SessionAnalysisReport(
-            SchemaVersion: "0.0",
+            SchemaVersion: "1.0",
             WorkspaceId: "Session_20261201_100000_001",
             Title: "Cardiology",
             StartedAtUtc: completedAt.AddMinutes(-5).ToString("O"),
             CompletedAtUtc: completedAt.ToString("O"),
             TotalDurationMs: 300_000,
-            Summary: new SessionAnalysisSummary(3, 2, 1, 1, 50.0, 1, 1, 0, 0),
+            Summary: new SessionAnalysisSummary(3, 2, 1, 1, 50.0, 1, new FlashcardRatingCounts(0, 0, 1, 0), 0),
             Slides:
             [
-                new SlideAnalysisEntry(1, "Q_wrong", "mcq", 14_000, 1, 1, [2], [1], false, false, null, null),
-                new SlideAnalysisEntry(2, "Q_good", "mcq", 25_000, 1, 1, [1], [1], true, true, null, null),
-                new SlideAnalysisEntry(3, "Q_fc", "flashcard", 18_000, 1, null, null, null, null, null, 2, "known")
+                new SlideAnalysisEntry(1, "Q_wrong", "mcq", 14_000, 1, 1, [2], [1], false, false, null, null, RefKey: "cardio_q1", ComponentId: "comp_1", TopicTitle: "Heart Valves", SelectedDistractors: ["Tricuspid"]),
+                new SlideAnalysisEntry(2, "Q_good", "mcq", 25_000, 1, 1, [1], [1], true, true, null, null, RefKey: "cardio_q2", ComponentId: "comp_1", TopicTitle: "Heart Valves"),
+                new SlideAnalysisEntry(3, "Q_fc", "flashcard", 18_000, 1, null, null, null, null, null, 2, "good", RefKey: "cardio_fc1", ComponentId: "comp_1", TopicTitle: "Heart Valves")
             ],
             WeakItemIds: ["Q_wrong"]);
 
@@ -155,7 +179,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         Assert.False(first.Value.AlreadyIngested);
         Assert.Equal(3, first.Value.CardsUpdated);
 
-        // Verify isolated review_schedule.db with WAL mode and user_version = 0
+        // Verify isolated review_schedule.db with WAL mode and user_version = 2
         var reviewDbPath = Path.Combine(appDataDir, "review_schedule.db");
         Assert.True(File.Exists(reviewDbPath));
         await using (var conn = new SqliteConnection($"Data Source={reviewDbPath};Pooling=False"))
@@ -163,11 +187,16 @@ public sealed class SpacedRepetitionTests : IDisposable
             await conn.OpenAsync();
             await using var verCmd = conn.CreateCommand();
             verCmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(0L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
+            Assert.Equal(2L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
 
             await using var modeCmd = conn.CreateCommand();
             modeCmd.CommandText = "PRAGMA journal_mode;";
             Assert.Equal("wal", Convert.ToString(await modeCmd.ExecuteScalarAsync())?.ToLowerInvariant());
+
+            // Verify PreviousMultiplier is persisted in ReviewLog
+            await using var logCmd = conn.CreateCommand();
+            logCmd.CommandText = "SELECT PreviousMultiplier FROM ReviewLog WHERE QuestionId = 'Q_wrong' LIMIT 1;";
+            Assert.Equal(ReviewCardState.DefaultMultiplier, Convert.ToDouble(await logCmd.ExecuteScalarAsync()));
         }
 
         // Idempotent re-ingestion of the exact same (WorkspaceId, CompletedAtUtc) does not double-advance intervals
@@ -283,15 +312,15 @@ public sealed class SpacedRepetitionTests : IDisposable
         // Ingest telemetry for both workspaces (both marked wrong / needsReview so they become due quickly)
         var t0 = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
         var reportAJson = JsonSerializer.Serialize(new SessionAnalysisReport(
-            "0.0", wsA.Session.Id, "Cardio", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 120_000,
-            new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
+            "1.0", wsA.Session.Id, "Cardio", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 120_000,
+            new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
             [new SlideAnalysisEntry(1, qA.Id, "mcq", 15_000, 1, 1, [2], [1], false, false, null, null)],
             [qA.Id]), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 
         var reportBJson = JsonSerializer.Serialize(new SessionAnalysisReport(
-            "0.0", wsB.Session.Id, "Renal", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 90_000,
-            new SessionAnalysisSummary(1, 0, 0, 0, 100, 1, 0, 1, 0),
-            [new SlideAnalysisEntry(1, qB.Id, "flashcard", 12_000, 1, null, null, null, null, null, 2, "needsReview")],
+            "1.0", wsB.Session.Id, "Renal", t0.AddMinutes(-2).ToString("O"), t0.ToString("O"), 90_000,
+            new SessionAnalysisSummary(1, 0, 0, 0, 100, 1, new FlashcardRatingCounts(1, 0, 0, 0), 0),
+            [new SlideAnalysisEntry(1, qB.Id, "flashcard", 12_000, 1, null, null, null, null, null, 2, "again")],
             [qB.Id]), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 
         Assert.True((await analyze.IngestAsync(new IngestAnalysisCommand(webA, InlineJson: reportAJson))).IsSuccess);
@@ -325,7 +354,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         Assert.Contains(wsB.Session.Id, appJs);
         Assert.Contains(qB.Id, appJs);
 
-        // Also verify Review Deck export produces a valid v0 .mbypkg archive
+        // Also verify Review Deck export produces a valid v0 .mbypkg archive with Android provenance metadata
         var reviewPkgPath = Path.Combine(_fx.TempRoot, "daily_review.mbypkg");
         var exportRes = await reviewWorkflow.ExportPackageAsync(new ExportReviewDeckCommand(
             TargetPlatform: "android",
@@ -338,21 +367,30 @@ public sealed class SpacedRepetitionTests : IDisposable
         {
             using var manifestDoc = JsonDocument.Parse(await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "manifest.json"));
             Assert.Equal("0.0", manifestDoc.RootElement.GetProperty("packageVersion").GetString());
+
+            var wsJson = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "workspace.json");
+            Assert.Contains(wsA.Session.Id, wsJson);
+            Assert.Contains(qA.Id, wsJson);
+            Assert.Contains(wsB.Session.Id, wsJson);
+            Assert.Contains(qB.Id, wsJson);
+            Assert.Contains("sourceWorkspaceId", wsJson);
+            Assert.Contains("sourceQuestionId", wsJson);
         }
 
         // Now ingest a completed Review Deck analysis report carrying SourceWorkspaceId / SourceQuestionId
         var reviewCompletedAt = tReview.AddMinutes(5);
         var reviewReportJson = JsonSerializer.Serialize(new SessionAnalysisReport(
-            "0.0", buildRes.Value.ReviewSessionId, buildRes.Value.Title,
+            "1.0", buildRes.Value.ReviewSessionId, buildRes.Value.Title,
             tReview.ToString("O"), reviewCompletedAt.ToString("O"), 300_000,
-            new SessionAnalysisSummary(2, 1, 1, 1, 100, 1, 1, 0, 0),
+            new SessionAnalysisSummary(2, 1, 1, 1, 100, 1, new FlashcardRatingCounts(0, 0, 1, 0), 0),
             [
                 new SlideAnalysisEntry(1, "Q_review_clone_1", "mcq", 18_000, 1, 1, [1], [1], true, true, null, null,
                     SourceWorkspaceId: wsA.Session.Id, SourceQuestionId: qA.Id),
-                new SlideAnalysisEntry(2, "Q_review_clone_2", "flashcard", 16_000, 1, null, null, null, null, null, 1, "known",
+                new SlideAnalysisEntry(2, "Q_review_clone_2", "flashcard", 16_000, 1, null, null, null, null, null, 1, "good",
                     SourceWorkspaceId: wsB.Session.Id, SourceQuestionId: qB.Id)
             ],
-            []), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            [],
+            SessionMode: SessionModes.Review), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 
         var ingestReview = await analyze.IngestAsync(new IngestAnalysisCommand(reviewWebOut, InlineJson: reviewReportJson));
         Assert.True(ingestReview.IsSuccess, ingestReview.Error?.Description);
@@ -388,8 +426,8 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         var t0 = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
         var report = new SessionAnalysisReport(
-            "0.0", "Session_Deleted_999", "Deleted", t0.AddMinutes(-1).ToString("O"), t0.ToString("O"), 60_000,
-            new SessionAnalysisSummary(2, 2, 0, 0, 0, 0, 0, 0, 0),
+            "1.0", "Session_Deleted_999", "Deleted", t0.AddMinutes(-1).ToString("O"), t0.ToString("O"), 60_000,
+            new SessionAnalysisSummary(2, 2, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
             [
                 new SlideAnalysisEntry(1, "Q_orphan_1", "mcq", 10_000, 1, 1, [2], [1], false, false, null, null),
                 new SlideAnalysisEntry(2, "Q_live_ref", "mcq", 10_000, 1, 1, [2], [1], false, false, null, null,
@@ -409,5 +447,219 @@ public sealed class SpacedRepetitionTests : IDisposable
 
         var statusAfter = await dueQueue.HandleAsync(new GetDueReviewQueueQuery(AsOfUtc: t0.AddDays(1)));
         Assert.Equal(1, statusAfter.Value.TotalTrackedCards);
+    }
+
+    [Fact]
+    public async Task SqliteV2_RefKeyReconciliation_LeechFlagging_NonDestructiveCram_AndDashboardAnalyticsWork()
+    {
+        var appDataDir = _fx.SubDir("appdata_srs_v2_features");
+        using var sp = _fx.CreateProvider("appdata_srs_v2_features");
+        using var scope = sp.CreateScope();
+
+        var recorder = scope.ServiceProvider.GetRequiredService<RecordAnalysisToScheduleHandler>();
+        var store = scope.ServiceProvider.GetRequiredService<IReviewScheduleStore>();
+        var dashboard = scope.ServiceProvider.GetRequiredService<GetAnalyticsDashboardHandler>();
+        var examTargets = scope.ServiceProvider.GetRequiredService<ManageExamTargetsHandler>();
+
+        var t0 = new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.Zero);
+        const string wsId = "Session_Cardio_V2";
+
+        // 4 lapses across 4 days trigger IsLeech = true and build a 4-day streak
+        for (int day = 0; day < 4; day++)
+        {
+            var stamp = t0.AddDays(day);
+            var rep = new SessionAnalysisReport(
+                "1.0", wsId, "Cardiology V2",
+                stamp.AddMinutes(-2).ToString("O"), stamp.ToString("O"), 120_000,
+                new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
+                [new SlideAnalysisEntry(
+                    1, "Q_orig_1", "mcq", 18_000, 1, 1, [2], [1], false, false, null, null,
+                    RefKey: "mitral_valve_ref", ComponentId: "comp_valves", TopicTitle: "Heart Valves",
+                    SelectedDistractors: ["Tricuspid valve"],
+                    SubItemResults: [new SubItemResult("s1", "Valve leaflet", false)])],
+                ["Q_orig_1"]);
+            var res = await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(rep));
+            Assert.True(res.IsSuccess, res.Error?.Description);
+        }
+
+        var cardBeforeReconcile = await store.GetCardAsync(wsId, "Q_orig_1");
+        Assert.NotNull(cardBeforeReconcile);
+        Assert.Equal(4, cardBeforeReconcile!.Lapses);
+        Assert.True(cardBeforeReconcile.IsLeech);
+        double intervalBeforeCram = cardBeforeReconcile.IntervalDays;
+        DateTimeOffset dueBeforeCram = cardBeforeReconcile.NextDueAtUtc;
+
+        // Reconcile when AI re-authoring changes QuestionId while preserving RefKey
+        int reconciled = await store.ReconcileWorkspaceRefKeysAsync(wsId, [
+            new RefKeyIdentityMapping("Q_renamed_99", "mitral_valve_ref", "comp_valves", "Heart Valves", "mcq")
+        ]);
+        Assert.Equal(1, reconciled);
+        Assert.Null(await store.GetCardAsync(wsId, "Q_orig_1"));
+        var cardAfterReconcile = await store.GetCardAsync(wsId, "Q_renamed_99");
+        Assert.NotNull(cardAfterReconcile);
+        Assert.Equal(4, cardAfterReconcile!.Lapses);
+
+        // Non-destructive Cram session logs history without resetting interval/due date
+        var cramStamp = t0.AddDays(4);
+        var cramReport = new SessionAnalysisReport(
+            "1.0", wsId, "Cardiology Cram",
+            cramStamp.AddMinutes(-1).ToString("O"), cramStamp.ToString("O"), 60_000,
+            new SessionAnalysisSummary(1, 1, 1, 1, 100.0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
+            [new SlideAnalysisEntry(1, "Q_renamed_99", "mcq", 10_000, 1, 1, [1], [1], true, true, null, null, RefKey: "mitral_valve_ref")],
+            [],
+            SessionMode: SessionModes.Cram);
+        var cramRes = await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(cramReport, UpdateScheduleOnCram: false));
+        Assert.True(cramRes.IsSuccess);
+        Assert.False(cramRes.Value.ScheduleModified);
+        var cardAfterCram = await store.GetCardAsync(wsId, "Q_renamed_99");
+        Assert.Equal(intervalBeforeCram, cardAfterCram!.IntervalDays);
+        Assert.Equal(dueBeforeCram, cardAfterCram.NextDueAtUtc);
+
+        // Exam target + Dashboard snapshot verification
+        var targetRes = await examTargets.SetAsync(new SetExamTargetCommand(wsId, "Cardio Midterm", t0.AddDays(20), DailyCap: 35));
+        Assert.True(targetRes.IsSuccess);
+
+        var dashRes = await dashboard.HandleAsync(new GetAnalyticsDashboardQuery(wsId, WindowDays: 30, AsOfUtc: cramStamp));
+        Assert.True(dashRes.IsSuccess, dashRes.Error?.Description);
+        var dash = dashRes.Value;
+        Assert.Equal(1, dash.Kpis.TotalTrackedCards);
+        Assert.Equal(1, dash.Kpis.ActiveLeechCount);
+        Assert.Equal(5, dash.Kpis.CurrentStreakDays);
+        Assert.Equal(5, dash.Kpis.BestStreakDays);
+        Assert.Equal(14, dash.Forecast14Days.Count);
+        Assert.Single(dash.TopicMastery);
+        Assert.Single(dash.ExamTargets);
+        Assert.Single(dash.WeakCards);
+        Assert.Contains("Tricuspid valve (4x)", dash.WeakCards[0].TopDistractors);
+        Assert.Contains("Valve leaflet (4x)", dash.WeakCards[0].TopMissedSubItems);
+
+        // Pruning card cascades to ReviewLog
+        int pruned = await store.PruneCardsAsync([(wsId, "Q_renamed_99")]);
+        Assert.Equal(1, pruned);
+        await using var conn = new SqliteConnection($"Data Source={Path.Combine(appDataDir, "review_schedule.db")};Pooling=False");
+        await conn.OpenAsync();
+        await using var cntCmd = conn.CreateCommand();
+        cntCmd.CommandText = "SELECT COUNT(*) FROM ReviewLog WHERE WorkspaceId = $ws;";
+        cntCmd.Parameters.AddWithValue("$ws", wsId);
+        Assert.Equal(0L, Convert.ToInt64(await cntCmd.ExecuteScalarAsync()));
+    }
+
+    [Fact]
+    public async Task ClosedLoopDiagnostics_SidecarFiles_HydratedInsights_AndCramDeckWorkEndToEnd()
+    {
+        using var sp = _fx.CreateProvider("appdata_srs_closed_loop");
+        using var scope = sp.CreateScope();
+
+        var apply = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
+        var recorder = scope.ServiceProvider.GetRequiredService<RecordAnalysisToScheduleHandler>();
+        var insightsWorkflow = scope.ServiceProvider.GetRequiredService<HydrateReviewInsightsWorkflow>();
+        var cramWorkflow = scope.ServiceProvider.GetRequiredService<BuildCramDeckWorkflow>();
+        var reviewWorkflow = scope.ServiceProvider.GetRequiredService<BuildReviewDeckWorkflow>();
+        var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
+
+        var wsRoot = _fx.SubDir("ws_closed_loop");
+        var appRes = await apply.HandleAsync(new ApplySpecCommand(
+            null,
+            """
+            {
+              "schemaVersion": "0.0",
+              "title": "Renal Physiology",
+              "components": [
+                {
+                  "id": "nephron_art",
+                  "kind": "article",
+                  "title": "Nephron Transport",
+                  "specs": [{ "id": "art_t1", "topic": "text", "data": { "text": "PCT reabsorbs glucose via SGLT2." } }]
+                },
+                {
+                  "id": "nephron_quiz",
+                  "kind": "quiz",
+                  "title": "Nephron Quiz",
+                  "specs": [
+                    {
+                      "id": "sglt2_q",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Which transporter mediates PCT glucose reabsorption?",
+                        "explanation": "SGLT2 reabsorbs ~90% of filtered glucose in the early PCT.",
+                        "options": [
+                          { "text": "SGLT2", "isCorrect": true },
+                          { "text": "NKCC2", "isCorrect": false }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """,
+            WorkingDirectory: wsRoot));
+        Assert.True(appRes.IsSuccess, appRes.Error?.Description);
+
+        var lookup = (await repo.FindSessionAsync(appRes.Value.TargetId))!;
+        var q = lookup.Session.Components.Single(c => c.Quiz is not null).Quiz!.Questions[0];
+
+        var stamp = DateTimeOffset.UtcNow.AddHours(-2);
+        var report = new SessionAnalysisReport(
+            "1.0", lookup.Session.Id, "Renal Physiology",
+            stamp.AddMinutes(-2).ToString("O"), stamp.ToString("O"), 90_000,
+            new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
+            [new SlideAnalysisEntry(
+                1, q.Id, "mcq", 18_000, 1, 1, [2], [1], false, false, null, null,
+                RefKey: q.RefKey, ComponentId: lookup.Session.Components[1].Id, TopicTitle: "Nephron Quiz",
+                SelectedDistractors: ["NKCC2"])],
+            [q.Id]);
+
+        var recRes = await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(report));
+        Assert.True(recRes.IsSuccess, recRes.Error?.Description);
+
+        // 1. Workspace-local sidecar and event log entry written automatically
+        var sidecarPath = Path.Combine(lookup.StorageDirectory, ".meloberry", "study-summary.json");
+        var eventsPath = Path.Combine(lookup.StorageDirectory, ".meloberry", "events.jsonl");
+        Assert.True(File.Exists(sidecarPath), "Expected .meloberry/study-summary.json sidecar.");
+        Assert.True(File.Exists(eventsPath), "Expected .meloberry/events.jsonl event stream.");
+        var sidecarText = await File.ReadAllTextAsync(sidecarPath);
+        Assert.Contains(lookup.Session.Id, sidecarText);
+        Assert.Contains("sglt2_q", sidecarText);
+        var eventsText = await File.ReadAllTextAsync(eventsPath);
+        Assert.Contains("study_session_completed", eventsText);
+
+        // 2. Hydrated insights dossier joins DB telemetry with question stem, paired article, explanation & distractors
+        var insRes = await insightsWorkflow.HandleAsync(new HydrateReviewInsightsQuery(lookup.Session.Id, Top: 10));
+        Assert.True(insRes.IsSuccess, insRes.Error?.Description);
+        var item = Assert.Single(insRes.Value.Items);
+        Assert.True(item.SourceAvailable);
+        Assert.Contains("PCT glucose reabsorption", item.PromptExcerpt);
+        Assert.Equal("Nephron Transport", item.PairedArticleTitle);
+        Assert.Contains("SGLT2", item.ExplanationExcerpt);
+        Assert.Contains("NKCC2", item.TopDistractors);
+        Assert.Contains("Meloberry Post-Study Remediation Brief", insRes.Value.RemediationPrompt);
+
+        // 3. Cram deck builds a playable WebApp marked with sessionMode = "cram"
+        var cramOut = _fx.SubDir("cram_web_out");
+        var cramRes = await cramWorkflow.BuildWebAppAsync(new BuildCramDeckCommand(
+            Limit: 10,
+            WorkspaceId: lookup.Session.Id,
+            OutputDirectory: cramOut,
+            IncludeAllThemes: true));
+        Assert.True(cramRes.IsSuccess, cramRes.Error?.Description);
+        Assert.Equal(1, cramRes.Value.IncludedCount);
+        var cramAppJs = await File.ReadAllTextAsync(Path.Combine(cramOut, "app.js"));
+        Assert.Contains("\"sessionMode\":\"cram\"", cramAppJs);
+
+        // 4. Android .mbypkg review export embeds sourceWorkspaceId, sourceQuestionId & sourceRefKey provenance
+        var pkgPath = Path.Combine(_fx.TempRoot, "android_provenance.mbypkg");
+        var expRes = await reviewWorkflow.ExportPackageAsync(new ExportReviewDeckCommand(
+            TargetPlatform: "android",
+            OutputPath: pkgPath,
+            Limit: 10,
+            WorkspaceId: lookup.Session.Id,
+            AsOfUtc: stamp.AddDays(1)));
+        Assert.True(expRes.IsSuccess, expRes.Error?.Description);
+        using var zip = ZipFile.OpenRead(pkgPath);
+        var workspaceJson = await WorkspaceTestFixture.ReadZipEntryTextAsync(zip, "workspace.json");
+        Assert.Contains($"\"sourceWorkspaceId\": \"{lookup.Session.Id}\"", workspaceJson);
+        Assert.Contains($"\"sourceQuestionId\": \"{q.Id}\"", workspaceJson);
+        Assert.Contains($"\"sourceRefKey\": \"{q.RefKey}\"", workspaceJson);
     }
 }

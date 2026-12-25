@@ -13,6 +13,7 @@ using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Application.Pdf.Models;
+using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Infrastructure.AgentBridge;
@@ -31,6 +32,7 @@ using Meloberry.Infrastructure.Pdf.Configuration;
 using Meloberry.Infrastructure.Pdf.Documents;
 using Meloberry.Infrastructure.Pdf.Extraction;
 using Meloberry.Infrastructure.Pdf.Models;
+using Meloberry.Infrastructure.Verification;
 using Meloberry.Infrastructure.WebApp;
 using Meloberry.Infrastructure.Workspaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -56,6 +58,7 @@ public static class DependencyInjection
             .AddInfrastructurePdfDomain(configurePdf)
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
+            .AddInfrastructureVerificationDomain()
             .AddInfrastructureLiveSyncDomain()
             .AddInfrastructureAgentBridgeDomain(configureAgentBridge);
 
@@ -201,6 +204,11 @@ public static class DependencyInjection
     {
         services.AddSingleton<IReviewScheduleStore, SqliteReviewScheduleStore>();
         services.AddScoped<IAnalysisReportStore, AnalysisReportStore>();
+        return services;
+    }
+
+    public static IServiceCollection AddInfrastructureVerificationDomain(this IServiceCollection services)
+    {
         services.AddScoped<IHeadlessWebAppVerifier, CdpHeadlessWebAppVerifier>();
         return services;
     }

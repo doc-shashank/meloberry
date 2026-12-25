@@ -34,6 +34,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Match
         public string Category => "question";
         public string DisplayName => "Matching";
         public QuestionType? QuestionType => Ir.QuestionType.Match;
+        public bool IsCompositeQuestion => true;
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {

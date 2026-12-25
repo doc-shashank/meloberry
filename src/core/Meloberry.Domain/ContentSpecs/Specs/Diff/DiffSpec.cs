@@ -177,6 +177,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
         public string Category => "question";
         public string DisplayName => "Differentiation Table";
         public QuestionType? QuestionType => Ir.QuestionType.Differentiation;
+        public bool IsCompositeQuestion => true;
+        public long EasyCeilingMs => 35_000;
+        public long HardFloorMs => 180_000;
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {

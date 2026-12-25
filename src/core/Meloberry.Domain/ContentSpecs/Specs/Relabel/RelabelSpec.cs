@@ -244,6 +244,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
         public string Category => "question";
         public string DisplayName => "Diagram Relabel";
         public QuestionType? QuestionType => Ir.QuestionType.RelabelImage;
+        public bool IsCompositeQuestion => true;
+        public long EasyCeilingMs => 35_000;
+        public long HardFloorMs => 180_000;
 
         public void CollectQuestionAssets(Question question, List<string> assets)
         {

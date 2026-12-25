@@ -1,9 +1,9 @@
-using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.LiveSync;
 using Meloberry.Application.Packaging;
+using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Drafting.Drafts;
@@ -60,7 +60,8 @@ public sealed class FinalizeDraftHandler(
     ExportPackageHandler? exportPackageHandler = null,
     IWorkspaceEventBus? eventBus = null,
     IStoragePathProvider? storagePathProvider = null,
-    IWorkspaceRepository? workspaceRepository = null)
+    IWorkspaceRepository? workspaceRepository = null,
+    ReconcileRefKeyWorkflow? reconcileRefKeyWorkflow = null)
 {
     public async Task<Result<FinalizeDraftResponse>> HandleAsync(
         FinalizeDraftCommand command,
@@ -250,6 +251,11 @@ public sealed class FinalizeDraftHandler(
             var applied = applyRes.Value;
             if (string.IsNullOrWhiteSpace(applied.TargetId))
                 return AttachStageHint(new Error("Draft.FinalizeFailed", "Scaffold did not produce a target workspace ID.", ErrorType.Failure), stageDir);
+
+            if (reconcileRefKeyWorkflow is not null)
+            {
+                await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(applied.TargetId, applied.InMemorySession, cancellationToken);
+            }
 
             bool deferWebBuiltEvent = buildWebApp && exportPkg;
             BuildWebAppResponse? webBuilt = null;

@@ -24,10 +24,11 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("build")]
     [InlineData("pkg")]
     [InlineData("layout")]
+    [InlineData("verify")]
     [InlineData("analyze")]
     [InlineData("review")]
     [InlineData("version")]
-    public async Task Retained13Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained14Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -66,7 +67,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(13, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(14, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -113,7 +114,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (13):", c.StandardOutput);
+                Assert.Contains("Cmds (14):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));

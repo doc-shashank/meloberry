@@ -28,4 +28,12 @@ public sealed class GuiEventSignalWriter(FileBuildSignalWriter fileSignalWriter)
             request with { Source = effectiveSource },
             cancellationToken);
     }
+
+    public Task<string> WriteStudySessionCompletedSignalAsync(StudySessionSignalRequest request, CancellationToken cancellationToken = default)
+    {
+        var effectiveSource = string.IsNullOrWhiteSpace(request.Source) ? "gui" : request.Source;
+        return fileSignalWriter.WriteStudySessionCompletedSignalAsync(
+            request with { Source = effectiveSource },
+            cancellationToken);
+    }
 }

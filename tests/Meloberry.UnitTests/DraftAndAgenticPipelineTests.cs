@@ -1856,7 +1856,7 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
 
         var rawReport = $$"""
         {
-          "schemaVersion": "0.0",
+          "schemaVersion": "1.0",
           "workspaceId": "{{wsId}}",
           "title": "Discoverable Session",
           "startedAtUtc": "2026-11-28T07:00:00Z",
@@ -1864,13 +1864,12 @@ public sealed class PrimeAgentsAndBuildExtensionsTests : IDisposable
           "totalDurationMs": 12000,
           "summary": {
             "totalSlides": 1,
-            "mcqTotal": 0,
-            "mcqCorrectFirstTry": 0,
-            "mcqCorrectFinal": 0,
-            "mcqAccuracyPercent": 0,
+            "gradedTotal": 0,
+            "gradedCorrectFirstTry": 0,
+            "gradedCorrectFinal": 0,
+            "gradedAccuracyPercent": 0,
             "flashcardTotal": 0,
-            "flashcardKnown": 0,
-            "flashcardNeedsReview": 0,
+            "flashcardRatings": { "again": 0, "hard": 0, "good": 0, "easy": 0 },
             "articleSlidesViewed": 1
           },
           "slides": [],

@@ -7,7 +7,12 @@ using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.Packaging;
 
-public sealed record ExportPackageCommand(string Address, string? OutputPath = null, string TargetPlatform = "desktop", bool IncludeLayout = false);
+public sealed record ExportPackageCommand(
+    string Address,
+    string? OutputPath = null,
+    string TargetPlatform = "desktop",
+    bool IncludeLayout = false,
+    IReadOnlyDictionary<string, QuestionOriginMetadata>? QuestionOrigins = null);
 public sealed record ExportPackageResponse(string TargetId, string PackagePath, LintReportResponse LintReport, string TargetPlatform = "desktop", bool IncludedLayout = false, IReadOnlyList<string>? Warnings = null);
 
 public sealed record InspectPackageQuery(
@@ -86,7 +91,8 @@ public sealed class ExportPackageHandler(
             warnings = ["Non-default layouts or entity overrides omitted (pass --include-layout to bundle)."];
         }
 
-        var exportRes = await packageExporter.ExportSessionAsync(ws.Session, ws.StorageDirectory, layouts, command.OutputPath, platform, command.IncludeLayout, cancellationToken);
+        var exportRes = await packageExporter.ExportSessionAsync(
+            ws.Session, ws.StorageDirectory, layouts, command.OutputPath, platform, command.IncludeLayout, cancellationToken, command.QuestionOrigins);
 
         return exportRes.IsSuccess
             ? new ExportPackageResponse(wsId, exportRes.Value, ws.Report, platform, command.IncludeLayout, warnings)

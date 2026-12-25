@@ -28,6 +28,9 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
         public string Category => "question";
         public string DisplayName => "Mechanism Sequence";
         public QuestionType? QuestionType => Ir.QuestionType.Mechanism;
+        public bool IsCompositeQuestion => true;
+        public long EasyCeilingMs => 35_000;
+        public long HardFloorMs => 180_000;
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {

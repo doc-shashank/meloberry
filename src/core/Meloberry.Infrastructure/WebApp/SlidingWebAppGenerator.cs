@@ -106,7 +106,8 @@ public sealed partial class SlidingWebAppGenerator(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? outputDirectory, bool includeAllThemes = true, string? themeOverride = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null,
-        bool singleFile = false)
+        bool singleFile = false,
+        string sessionMode = "standard")
     {
         WebRenderContext? renderContext = singleFile
             ? new WebRenderContext(AssetUrlRewriter: BuildInlineDataUriRewriter(storageDirectory))
@@ -142,8 +143,13 @@ public sealed partial class SlidingWebAppGenerator(
             {
                 var baseProfile = comp.Quiz.Type == QuizType.Flashcard ? "flashcard" : "mcq";
                 var mergedQuizLayout = MergeProfile(layouts, baseProfile, comp.LayoutOverrides, null);
+                var topicTitle = !string.IsNullOrWhiteSpace(comp.Title) ? comp.Title : (string.IsNullOrWhiteSpace(session.Name) ? session.Id : session.Name);
                 var questionSlides = comp.Quiz.Questions
-                    .Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, comp.LayoutOverrides, renderContext), slideOrigins))
+                    .Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, comp.LayoutOverrides, renderContext) with
+                    {
+                        ComponentId = comp.Id,
+                        TopicTitle = topicTitle
+                    }, slideOrigins))
                     .ToList();
                 slides.Add(new SlideRenderModel(comp.Id, "quiz", mergedQuizLayout, null, null, null, questionSlides, comp.Title, RefKey: comp.RefKey, ComponentIndex: comp.Index));
             }
@@ -167,6 +173,9 @@ public sealed partial class SlidingWebAppGenerator(
             }
         }
 
+        var normalizedSessionMode = (sessionMode ?? "standard").Trim().ToLowerInvariant() is "review" or "cram"
+            ? sessionMode!.Trim().ToLowerInvariant()
+            : "standard";
         var title = string.IsNullOrWhiteSpace(session.Name) ? "Meloberry Session" : session.Name;
         return await WriteWebAppBundleAsync(
             session.Id, title, session.Description, storageDirectory, slides, layouts,
@@ -177,6 +186,7 @@ public sealed partial class SlidingWebAppGenerator(
             includeAllThemes: true,
             themeOverride,
             singleFile,
+            normalizedSessionMode,
             cancellationToken);
     }
 
@@ -243,7 +253,8 @@ public sealed partial class SlidingWebAppGenerator(
             return slide with
             {
                 SourceWorkspaceId = origin.SourceWorkspaceId,
-                SourceQuestionId = origin.SourceQuestionId
+                SourceQuestionId = origin.SourceQuestionId,
+                SourceRefKey = origin.SourceRefKey ?? slide.RefKey
             };
         }
         return slide;
@@ -475,6 +486,7 @@ public sealed partial class SlidingWebAppGenerator(
         bool includeAllThemes,
         string? themeOverride,
         bool singleFile,
+        string sessionMode,
         CancellationToken cancellationToken)
     {
         var normalizedOverride = themeOverride?.Trim().ToLowerInvariant() is "berry" or "light" or "dark" or "paper"
@@ -485,7 +497,7 @@ public sealed partial class SlidingWebAppGenerator(
         var profiles = BuildProfilesMap(layouts);
         var toolMeta = metadataProvider.GetMetadata();
         var generatorInfo = new WebGeneratorInfoModel(toolMeta.ProductName, toolMeta.ExecutableName, toolMeta.Version, toolMeta.Runtime, DateTimeOffset.UtcNow.ToString("O"), toolMeta.AppName, toolMeta.RepositoryUrl);
-        var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews), JsonOptions);
+        var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews, sessionMode), JsonOptions);
 
         var features = WebAppFeatureSet.Analyze(slides, linkCards, externalPreviews);
         var neededModules = WebComponentCatalog.ResolveNeeded(features);
@@ -931,11 +943,19 @@ public sealed partial class SlidingWebAppGenerator(
                 <button class="mby-width-btn" type="button" data-reader-width="wide">Wide</button>
               </div>
             </div>
+            <div class="mby-reader-section">
+              <span class="mby-reader-label">Flashcard Rating</span>
+              <div class="mby-width-group">
+                <button class="mby-width-btn" type="button" data-reader-fc-mode="4-tier">4-Tier</button>
+                <button class="mby-width-btn" type="button" data-reader-fc-mode="2-state">2-State</button>
+              </div>
+            </div>
             <div class="mby-reader-footer">
               <button id="resetProgressBtn" class="mby-reader-reset-btn" type="button">Reset Progress</button>
             </div>
           </div>
         </div>
+        <span id="idlePauseCue" class="mby-idle-cue hidden" aria-live="polite">Timer paused</span>
         <span id="topbarModeHint" class="mby-mode-hint"></span>
       </div>
     </header>
@@ -1054,7 +1074,8 @@ public sealed partial class SlidingWebAppGenerator(
         WebGeneratorInfoModel Generator,
         List<SlideRenderModel> Slides,
         Dictionary<string, LinkCardRenderModel>? LinkCards = null,
-        Dictionary<string, SessionPreviewSidecarModel>? ExternalPreviews = null);
+        Dictionary<string, SessionPreviewSidecarModel>? ExternalPreviews = null,
+        string SessionMode = "standard");
     private sealed record WebGeneratorInfoModel(string ToolName, string Executable, string Version, string Runtime, string GeneratedAtUtc, string AppName = "Meloberry", string RepositoryUrl = "https://github.com/doc-shashank/meloberry");
     internal sealed record LinkCardRenderModel(string Id, string? Title, string? TextHtml, string? ImagePath);
     internal sealed record ArticlePreviewSidecarModel(string Id, string? RefKey, int Index, string Title, string Excerpt);
@@ -1082,7 +1103,10 @@ public sealed partial class SlidingWebAppGenerator(
         CaseGroupRenderModel? CaseGroup = null,
         string? SourceWorkspaceId = null,
         string? SourceQuestionId = null,
-        SourceCitationRenderModel? SourceCitation = null);
+        SourceCitationRenderModel? SourceCitation = null,
+        string? ComponentId = null,
+        string? TopicTitle = null,
+        string? SourceRefKey = null);
     internal sealed record SourceCitationRenderModel(
         int PageNumber,
         string Label,

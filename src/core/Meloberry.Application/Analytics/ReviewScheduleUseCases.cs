@@ -1,4 +1,5 @@
 using System.Globalization;
+using Meloberry.Domain.Analytics;
 using Meloberry.Domain.Analytics.SpacedRepetition;
 using Meloberry.Domain.Kernel;
 
@@ -6,7 +7,8 @@ namespace Meloberry.Application.Analytics;
 
 public sealed class RecordAnalysisToScheduleHandler(
     IReviewScheduleStore store,
-    IReviewScheduler scheduler)
+    IReviewScheduler scheduler,
+    IStudySidecarObserver? sidecarObserver = null)
 {
     public async Task<Result<RecordAnalysisToScheduleResponse>> HandleAsync(
         RecordAnalysisToScheduleCommand command,
@@ -21,6 +23,9 @@ public sealed class RecordAnalysisToScheduleHandler(
         var completedKey = !string.IsNullOrWhiteSpace(report.CompletedAtUtc)
             ? report.CompletedAtUtc.Trim()
             : (command.ReviewedAtUtcOverride ?? DateTimeOffset.UtcNow).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var sessionMode = SessionModes.Normalize(report.SessionMode);
+        bool modifySchedule = !string.Equals(sessionMode, SessionModes.Cram, StringComparison.Ordinal) || command.UpdateScheduleOnCram;
+        int leechThreshold = Math.Max(1, command.LeechThreshold);
 
         if (await store.HasIngestedReportAsync(reportWorkspaceId, completedKey, cancellationToken))
         {
@@ -29,7 +34,9 @@ public sealed class RecordAnalysisToScheduleHandler(
                 completedKey,
                 AlreadyIngested: true,
                 CardsUpdated: 0,
-                SlidesSkipped: report.Slides?.Count ?? 0);
+                SlidesSkipped: report.Slides?.Count ?? 0,
+                ReconciledRefKeys: 0,
+                ScheduleModified: false);
         }
 
         DateTimeOffset reviewedAtUtc;
@@ -43,7 +50,10 @@ public sealed class RecordAnalysisToScheduleHandler(
         }
 
         var inBatchStates = new Dictionary<(string WorkspaceId, string QuestionId), ReviewCardState>();
-        var updates = new List<ReviewScheduleResult>();
+        var cardUpserts = new List<ReviewCardState>();
+        var logEntries = new List<ReviewLogEntry>();
+        var rekeyedCards = new List<RekeyedCardReference>();
+        var rekeyedOldIds = new HashSet<(string WorkspaceId, string OldQuestionId)>();
         int skipped = 0;
 
         foreach (var slide in report.Slides ?? [])
@@ -61,7 +71,7 @@ public sealed class RecordAnalysisToScheduleHandler(
                 continue;
             }
 
-            var (targetWsId, targetQId) = SlideOutcomeMapper.ResolveCardTarget(reportWorkspaceId, slide);
+            var (targetWsId, targetQId, targetRefKey) = SlideOutcomeMapper.ResolveCardTarget(reportWorkspaceId, slide);
             if (string.IsNullOrWhiteSpace(targetWsId) || string.IsNullOrWhiteSpace(targetQId))
             {
                 skipped++;
@@ -72,6 +82,50 @@ public sealed class RecordAnalysisToScheduleHandler(
             if (!inBatchStates.TryGetValue(key, out var existing))
             {
                 existing = await store.GetCardAsync(targetWsId, targetQId, cancellationToken);
+                if (existing is null && !string.IsNullOrWhiteSpace(targetRefKey))
+                {
+                    var byRef = await store.GetCardByRefKeyAsync(targetWsId, targetRefKey, cancellationToken);
+                    if (byRef is not null)
+                    {
+                        existing = byRef;
+                        if (modifySchedule &&
+                            !string.Equals(byRef.QuestionId, targetQId, StringComparison.Ordinal) &&
+                            rekeyedOldIds.Add((targetWsId, byRef.QuestionId)))
+                        {
+                            rekeyedCards.Add(new RekeyedCardReference(targetWsId, byRef.QuestionId, targetQId));
+                        }
+                    }
+                }
+            }
+
+            var missedSubItems = slide.SubItemResults is { Count: > 0 }
+                ? slide.SubItemResults.Where(s => s is not null && !s.Passed).ToList()
+                : null;
+            var distractors = slide.SelectedDistractors is { Count: > 0 }
+                ? slide.SelectedDistractors.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d.Trim()).ToList()
+                : null;
+
+            if (!modifySchedule)
+            {
+                double prevInterval = existing?.IntervalDays ?? 0.0;
+                double prevMultiplier = existing?.Multiplier ?? ReviewCardState.DefaultMultiplier;
+                logEntries.Add(new ReviewLogEntry(
+                    targetWsId,
+                    targetQId,
+                    SlideOutcomeMapper.NormalizeQuestionKind(slide.Kind),
+                    outcome.Value,
+                    reviewedAtUtc,
+                    prevInterval,
+                    prevInterval,
+                    prevMultiplier,
+                    prevMultiplier,
+                    Math.Max(0, slide.ActiveTimeSpentMs),
+                    SourceSessionWorkspaceId: reportWorkspaceId,
+                    RefKey: targetRefKey ?? existing?.RefKey,
+                    SessionMode: sessionMode,
+                    SelectedDistractors: distractors is { Count: > 0 } ? distractors : null,
+                    MissedSubItems: missedSubItems is { Count: > 0 } ? missedSubItems : null));
+                continue;
             }
 
             var scheduled = scheduler.Schedule(
@@ -81,26 +135,72 @@ public sealed class RecordAnalysisToScheduleHandler(
                 slide.Kind,
                 outcome.Value,
                 reviewedAtUtc,
-                slide.TimeSpentMs,
-                sourceSessionWorkspaceId: reportWorkspaceId);
+                slide.ActiveTimeSpentMs,
+                sourceSessionWorkspaceId: reportWorkspaceId,
+                refKey: targetRefKey,
+                componentId: slide.ComponentId,
+                topicTitle: slide.TopicTitle,
+                sessionMode: sessionMode,
+                selectedDistractors: distractors,
+                missedSubItems: missedSubItems,
+                leechThreshold: leechThreshold);
 
             inBatchStates[key] = scheduled.UpdatedState;
-            updates.Add(scheduled);
+            cardUpserts.Add(scheduled.UpdatedState);
+            logEntries.Add(scheduled.LogEntry);
         }
 
+        var canonicalWeakCount = report.WeakItemIds is { Count: > 0 }
+            ? report.WeakItemIds.Count
+            : report.ComputeCanonicalWeakItemIds().Count;
+
+        var reportRecord = new IngestedReportRecord(
+            WorkspaceId: reportWorkspaceId,
+            CompletedAtUtc: completedKey,
+            SessionMode: sessionMode,
+            IngestedAtUtc: DateTimeOffset.UtcNow,
+            GradedAccuracyPercent: report.Summary?.GradedAccuracyPercent ?? 0.0,
+            TotalDurationMs: Math.Max(0, report.TotalDurationMs),
+            Title: report.Title,
+            GradedTotal: report.Summary?.GradedTotal ?? 0,
+            GradedCorrectFirstTry: report.Summary?.GradedCorrectFirstTry ?? 0,
+            GradedCorrectFinal: report.Summary?.GradedCorrectFinal ?? 0,
+            FlashcardTotal: report.Summary?.FlashcardTotal ?? 0,
+            WeakItemCount: canonicalWeakCount);
+
         bool committed = await store.RecordReportIngestionAtomicAsync(
-            reportWorkspaceId,
-            completedKey,
-            DateTimeOffset.UtcNow,
-            updates,
+            reportRecord,
+            cardUpserts,
+            logEntries,
+            rekeyedCards.Count > 0 ? rekeyedCards : null,
             cancellationToken);
+
+        if (committed && sidecarObserver is not null)
+        {
+            var affectedWs = new HashSet<string>(StringComparer.Ordinal) { reportWorkspaceId };
+            foreach (var l in logEntries)
+            {
+                if (!string.IsNullOrWhiteSpace(l.WorkspaceId))
+                    affectedWs.Add(l.WorkspaceId);
+            }
+            try
+            {
+                await sidecarObserver.OnAnalysisRecordedAsync(report, affectedWs, cancellationToken);
+            }
+            catch
+            {
+                // Sidecar telemetry projection is best-effort and must not fail schedule ingestion.
+            }
+        }
 
         return new RecordAnalysisToScheduleResponse(
             reportWorkspaceId,
             completedKey,
             AlreadyIngested: !committed,
-            CardsUpdated: committed ? updates.Count : 0,
-            SlidesSkipped: committed ? skipped : (report.Slides?.Count ?? 0));
+            CardsUpdated: committed ? cardUpserts.Count : 0,
+            SlidesSkipped: committed ? skipped : (report.Slides?.Count ?? 0),
+            ReconciledRefKeys: committed ? rekeyedCards.Count : 0,
+            ScheduleModified: committed && modifySchedule);
     }
 }
 
@@ -125,22 +225,15 @@ public sealed class GetDueReviewQueueHandler(IReviewScheduleStore store)
         var asOf = (query.AsOfUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         var workspaceFilter = string.IsNullOrWhiteSpace(query.WorkspaceId) ? null : query.WorkspaceId.Trim();
 
-        var allCards = await store.GetAllCardsAsync(workspaceFilter, normalizedKind, cancellationToken);
+        var page = await store.QueryDueCardsAsync(
+            asOf,
+            query.Limit,
+            workspaceFilter,
+            normalizedKind,
+            query.LeechesOnly,
+            cancellationToken);
 
-        var dueAll = allCards
-            .Where(c => c.IsDue(asOf))
-            .OrderBy(c => c.NextDueAtUtc)
-            .ThenByDescending(c => c.Lapses)
-            .ThenBy(c => c.WorkspaceId, StringComparer.Ordinal)
-            .ThenBy(c => c.QuestionId, StringComparer.Ordinal)
-            .ToList();
-
-        DateTimeOffset? nextDue = allCards.Count > 0
-            ? allCards.Min(c => c.NextDueAtUtc)
-            : null;
-
-        var duePage = dueAll
-            .Take(query.Limit)
+        var duePage = page.DueCards
             .Select(c => new DueReviewCardDto(
                 c.WorkspaceId,
                 c.QuestionId,
@@ -152,13 +245,18 @@ public sealed class GetDueReviewQueueHandler(IReviewScheduleStore store)
                 c.LastReviewedAtUtc,
                 c.NextDueAtUtc,
                 c.LastOutcome?.ToString(),
-                IsDue: true))
+                IsDue: true,
+                RefKey: c.RefKey,
+                ComponentId: c.ComponentId,
+                TopicTitle: c.TopicTitle,
+                IsLeech: c.IsLeech))
             .ToList();
 
         return new ReviewQueueStatusResponse(
-            TotalTrackedCards: allCards.Count,
-            DueCount: dueAll.Count,
-            NextDueAtUtc: nextDue,
-            DueCards: duePage);
+            TotalTrackedCards: page.TotalTrackedCards,
+            DueCount: page.DueCount,
+            NextDueAtUtc: page.NextDueAtUtc,
+            DueCards: duePage,
+            LeechCount: page.LeechCount);
     }
 }

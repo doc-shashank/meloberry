@@ -148,14 +148,19 @@
     }
 
     checkBtn.addEventListener('click', () => {
-      const okCount = mt.pairs.filter(p => {
+      const subResults = mt.pairs.map(p => {
         const oid = st.assignments[p.pairId];
-        return oid !== undefined && optById.get(oid)?.correctPairId === p.pairId;
-      }).length;
+        const assigned = oid !== undefined ? optById.get(oid) : null;
+        const passed = !!(assigned && assigned.correctPairId === p.pairId);
+        return { subItemId: `pair-${p.pairId}`, label: ctx.htmlToPlainText(p.leftHtml) || `Pair ${p.pairId}`, passed, selectedValue: assigned ? ctx.htmlToPlainText(assigned.html) : '' };
+      });
+      const okCount = subResults.filter(r => r.passed).length;
       const ok = okCount === mt.pairs.length;
       st.checked = true;
       st.isCorrect = ok;
-      MBY.helpers.recordGradeAttempt(ctx.metricById.get(slide.id), ok);
+      const m = ctx.metricById.get(slide.id);
+      if (m) m.subItemResults = subResults;
+      MBY.helpers.recordGradeAttempt(m, ok);
       MBY.helpers.setFeedbackMessage(feedback, ok ? 'Correct!' : `${okCount} / ${mt.pairs.length} pairs correct.`, ok);
       if (explanationBox) explanationBox.classList.remove('hidden');
       renderMatchUi();

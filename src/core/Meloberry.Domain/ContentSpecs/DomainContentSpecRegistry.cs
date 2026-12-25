@@ -19,6 +19,7 @@ using Meloberry.Domain.ContentSpecs.Specs.Reveal;
 using Meloberry.Domain.ContentSpecs.Specs.SpotError;
 using Meloberry.Domain.ContentSpecs.Specs.Table;
 using Meloberry.Domain.ContentSpecs.Specs.Text;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs;
 
@@ -74,4 +75,45 @@ public static class DomainContentSpecRegistry
 
     public static bool TryGetByQuestionType(QuestionType type, out IContentSpecDescriptor descriptor) =>
         ByQuestionType.TryGetValue(type, out descriptor!);
+
+    public static IQuestionKindCatalog QuestionKindCatalog { get; } = new ContentSpecQuestionKindCatalog(All);
+
+    public static void RegisterQuestionKindCatalog() =>
+        QuestionKindRegistry.Register(QuestionKindCatalog);
+
+    private sealed class ContentSpecQuestionKindCatalog : IQuestionKindCatalog
+    {
+        private readonly IReadOnlyList<QuestionKindDescriptor> _all;
+        private readonly Dictionary<string, QuestionKindDescriptor> _byKind;
+
+        public ContentSpecQuestionKindCatalog(IReadOnlyList<IContentSpecDescriptor> descriptors)
+        {
+            _all = descriptors
+                .Where(d => d.QuestionType.HasValue)
+                .Select(d => new QuestionKindDescriptor(
+                    d.Topic.Trim().ToLowerInvariant(),
+                    d.GradingKind,
+                    d.IsCompositeQuestion,
+                    d.EasyCeilingMs,
+                    d.HardFloorMs))
+                .ToList();
+            _byKind = _all.ToDictionary(d => d.Kind, StringComparer.OrdinalIgnoreCase);
+        }
+
+        public bool TryGet(string? kind, out QuestionKindDescriptor descriptor)
+        {
+            if (string.IsNullOrWhiteSpace(kind))
+            {
+                descriptor = null!;
+                return false;
+            }
+
+            return _byKind.TryGetValue(kind.Trim(), out descriptor!);
+        }
+
+        public bool IsQuestionKind(string? kind) => TryGet(kind, out var d) && d.GradingKind != QuestionGradingKind.NonQuestion;
+        public bool IsGradedKind(string? kind) => TryGet(kind, out var d) && d.GradingKind == QuestionGradingKind.Graded;
+        public bool IsFlashcardKind(string? kind) => TryGet(kind, out var d) && d.GradingKind == QuestionGradingKind.Flashcard;
+        public IReadOnlyList<QuestionKindDescriptor> GetAll() => _all;
+    }
 }

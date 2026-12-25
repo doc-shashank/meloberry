@@ -240,20 +240,27 @@
       const placedSteps = st.placedIds.map(id => stepById.get(id)).filter(Boolean);
       const slotEls = Array.from(seqEl.querySelectorAll('.mby-mech-slot'));
       let allOk = placedSteps.length === expectedGroups.length;
+      const subResults = [];
 
       placedSteps.forEach((s, idx) => {
         const slot = slotEls[idx];
         slot?.classList.remove('correct', 'wrong', 'distractor-wrong');
+        let stepOk = false;
         if (s.isDistractor) {
           slot?.classList.add('distractor-wrong');
           allOk = false;
         } else if (idx < expectedGroups.length && s.orderGroup === expectedGroups[idx]) {
           slot?.classList.add('correct');
+          stepOk = true;
         } else {
           slot?.classList.add('wrong');
           allOk = false;
         }
+        subResults.push({ subItemId: `step-${idx + 1}`, label: `Step ${idx + 1}`, passed: stepOk, selectedValue: ctx.htmlToPlainText(s.html) });
       });
+      for (let idx = placedSteps.length; idx < expectedGroups.length; idx++) {
+        subResults.push({ subItemId: `step-${idx + 1}`, label: `Step ${idx + 1}`, passed: false, selectedValue: '(missing)' });
+      }
 
       if (!allOk) {
         canonicalBox.innerHTML = '<strong>Canonical Order:</strong>';
@@ -266,6 +273,7 @@
       }
 
       st.checked = true; st.isCorrect = allOk;
+      if (m) m.subItemResults = subResults;
       MBY.helpers.recordGradeAttempt(m, allOk);
       MBY.helpers.setFeedbackMessage(feedback, allOk ? 'Sequence correct!' : 'Review highlighted steps.', allOk);
       retryBtn.classList.remove('hidden');

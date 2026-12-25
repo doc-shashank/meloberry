@@ -13,9 +13,12 @@ using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Application.Pdf.Models;
+using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics.SpacedRepetition;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -36,6 +39,7 @@ public static class DependencyInjection
             .AddPdfDomain()
             .AddMediaDomain()
             .AddAnalyticsDomain()
+            .AddVerificationDomain()
             .AddLiveSyncDomain()
             .AddAgentBridgeDomain()
             .AddOrchestration();
@@ -58,6 +62,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddContentSpecsDomain(this IServiceCollection services)
     {
+        DomainContentSpecRegistry.RegisterQuestionKindCatalog();
+        services.TryAddSingleton<IQuestionKindCatalog>(_ => DomainContentSpecRegistry.QuestionKindCatalog);
         services.AddSingleton<IEngineCapabilityContributor>(_ =>
             new StaticEngineCapabilityContributor(
                 "spec.icons",
@@ -227,8 +233,17 @@ public static class DependencyInjection
         services.TryAddSingleton<IReviewScheduler, DynamicMultiplierReviewScheduler>();
         services.AddScoped<RecordAnalysisToScheduleHandler>();
         services.AddScoped<GetDueReviewQueueHandler>();
+        services.AddScoped<GetAnalyticsDashboardHandler>();
+        services.AddScoped<ManageExamTargetsHandler>();
         services.AddScoped<AnalyzeWebAppHandler>();
         services.AddScoped<DiscoverWebAppsHandler>();
+        return services;
+    }
+
+    public static IServiceCollection AddVerificationDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<IEngineCapabilityContributor>(_ =>
+            new StaticEngineCapabilityContributor("verify.headless", "verify.static"));
         services.AddScoped<VerifyWebAppHandler>();
         return services;
     }
@@ -253,9 +268,11 @@ public static class DependencyInjection
         services.AddSingleton<IEngineCapabilityContributor>(_ =>
             new StaticEngineCapabilityContributor("batch.atomic", "draft.sync"));
         services.AddSingleton<ISchemaTopicContributor, AnalyzeSchemaTopicContributor>();
+        services.AddSingleton<ISchemaTopicContributor, VerifySchemaTopicContributor>();
         services.AddScoped<IExternalSessionPreviewProvider, WorkspaceExternalSessionPreviewProvider>();
         services.AddScoped<IPackageWorkspaceStore, WorkspacePackageStoreAdapter>();
         services.AddScoped<IWebAppAnalysisIngestor, WebAppAnalysisIngestor>();
+        services.AddScoped<IStudySidecarObserver, WorkspaceStudySidecarObserver>();
         services.AddScoped<ApplySpecHandler>();
         services.AddScoped<BuildWebAppHandler>();
         services.AddScoped<GetDraftCanvasHtmlHandler>();
@@ -266,6 +283,9 @@ public static class DependencyInjection
         services.AddScoped<OpenPackageForEditingHandler>();
         services.AddScoped<ExportCoursePackHandler>();
         services.AddScoped<BuildReviewDeckWorkflow>();
+        services.AddScoped<BuildCramDeckWorkflow>();
+        services.AddScoped<HydrateReviewInsightsWorkflow>();
+        services.AddScoped<ReconcileRefKeyWorkflow>();
         services.AddScoped<CreateManagedSessionHandler>();
         services.AddScoped<CheckoutAgentWorkbenchHandler>();
         services.AddScoped<PullSessionMetadataHandler>();

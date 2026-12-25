@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Text.Json;
 using Meloberry.Application.Analytics;
+using Meloberry.Application.Kernel;
+using Meloberry.Domain.Analytics;
 using Meloberry.Domain.Analytics.SpacedRepetition;
 using Meloberry.Infrastructure.Kernel;
 using Microsoft.Data.Sqlite;
@@ -8,6 +11,9 @@ namespace Meloberry.Infrastructure.Analytics;
 
 public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) : IReviewScheduleStore
 {
+    public const int CurrentSchemaVersion = 2;
+
+    private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _initialized;
 
@@ -41,7 +47,8 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses, LastReviewedAtUtc, NextDueAtUtc, LastOutcome
+            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
             FROM ReviewCards
             WHERE WorkspaceId = $wsId AND QuestionId = $qId
             LIMIT 1;
@@ -52,9 +59,122 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         return await reader.ReadAsync(cancellationToken) ? ReadCard(reader) : null;
     }
 
+    public async Task<ReviewCardState?> GetCardByRefKeyAsync(
+        string workspaceId,
+        string refKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(refKey))
+            return null;
+
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+            FROM ReviewCards
+            WHERE WorkspaceId = $wsId AND RefKey = $refKey
+            ORDER BY LastReviewedAtUtc DESC, NextDueAtUtc ASC
+            LIMIT 1;
+            """;
+        cmd.Parameters.AddWithValue("$wsId", workspaceId.Trim());
+        cmd.Parameters.AddWithValue("$refKey", refKey.Trim().ToLowerInvariant());
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadCard(reader) : null;
+    }
+
+    public async Task<DueCardsPageResult> QueryDueCardsAsync(
+        DateTimeOffset asOfUtc,
+        int limit,
+        string? workspaceIdFilter = null,
+        string? questionKindFilter = null,
+        bool leechesOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+
+        var baseClauses = new List<string>();
+        var baseParams = new List<(string Name, object Value)>();
+
+        if (!string.IsNullOrWhiteSpace(workspaceIdFilter))
+        {
+            baseClauses.Add("WorkspaceId = $wsId");
+            baseParams.Add(("$wsId", workspaceIdFilter.Trim()));
+        }
+        if (!string.IsNullOrWhiteSpace(questionKindFilter))
+        {
+            baseClauses.Add("QuestionKind = $qKind");
+            baseParams.Add(("$qKind", questionKindFilter.Trim().ToLowerInvariant()));
+        }
+        if (leechesOnly)
+        {
+            baseClauses.Add("IsLeech = 1");
+        }
+
+        var baseWhere = baseClauses.Count > 0 ? $"WHERE {string.Join(" AND ", baseClauses)}" : string.Empty;
+        var asOfIso = asOfUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+        int totalTracked = 0;
+        int dueCount = 0;
+        int leechCount = 0;
+        DateTimeOffset? nextDueAtUtc = null;
+
+        await using (var summaryCmd = conn.CreateCommand())
+        {
+            summaryCmd.CommandText = $"""
+                SELECT COUNT(*),
+                       COALESCE(SUM(CASE WHEN NextDueAtUtc <= $asOfUtc THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN IsLeech = 1 THEN 1 ELSE 0 END), 0),
+                       MIN(NextDueAtUtc)
+                FROM ReviewCards
+                {baseWhere};
+                """;
+            summaryCmd.Parameters.AddWithValue("$asOfUtc", asOfIso);
+            foreach (var (n, v) in baseParams) summaryCmd.Parameters.AddWithValue(n, v);
+
+            await using var reader = await summaryCmd.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                totalTracked = reader.GetInt32(0);
+                dueCount = reader.GetInt32(1);
+                leechCount = reader.GetInt32(2);
+                if (!reader.IsDBNull(3))
+                    nextDueAtUtc = ParseUtc(reader.GetString(3));
+            }
+        }
+
+        var dueClauses = new List<string>(baseClauses) { "NextDueAtUtc <= $asOfUtc" };
+        var dueWhere = $"WHERE {string.Join(" AND ", dueClauses)}";
+
+        var dueCards = new List<ReviewCardState>();
+        await using (var pageCmd = conn.CreateCommand())
+        {
+            pageCmd.CommandText = $"""
+                SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                       LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+                FROM ReviewCards
+                {dueWhere}
+                ORDER BY NextDueAtUtc ASC, Lapses DESC, WorkspaceId ASC, QuestionId ASC
+                LIMIT $limit;
+                """;
+            pageCmd.Parameters.AddWithValue("$asOfUtc", asOfIso);
+            pageCmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+            foreach (var (n, v) in baseParams) pageCmd.Parameters.AddWithValue(n, v);
+
+            await using var reader = await pageCmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                dueCards.Add(ReadCard(reader));
+        }
+
+        return new DueCardsPageResult(totalTracked, dueCount, leechCount, nextDueAtUtc, dueCards);
+    }
+
     public async Task<IReadOnlyList<ReviewCardState>> GetAllCardsAsync(
         string? workspaceIdFilter = null,
         string? questionKindFilter = null,
+        bool leechesOnly = false,
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
@@ -72,10 +192,15 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             clauses.Add("QuestionKind = $qKind");
             cmd.Parameters.AddWithValue("$qKind", questionKindFilter.Trim().ToLowerInvariant());
         }
+        if (leechesOnly)
+        {
+            clauses.Add("IsLeech = 1");
+        }
 
         var where = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
         cmd.CommandText = $"""
-            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses, LastReviewedAtUtc, NextDueAtUtc, LastOutcome
+            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
             FROM ReviewCards
             {where}
             ORDER BY NextDueAtUtc ASC, Lapses DESC, WorkspaceId ASC, QuestionId ASC;
@@ -89,10 +214,10 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
     }
 
     public async Task<bool> RecordReportIngestionAtomicAsync(
-        string reportWorkspaceId,
-        string completedAtUtc,
-        DateTimeOffset ingestedAtUtc,
-        IReadOnlyList<ReviewScheduleResult> updates,
+        IngestedReportRecord reportRecord,
+        IReadOnlyList<ReviewCardState> cardUpserts,
+        IReadOnlyList<ReviewLogEntry> logEntries,
+        IReadOnlyList<RekeyedCardReference>? rekeyedCards = null,
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(cancellationToken);
@@ -103,12 +228,29 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         {
             dedupCmd.Transaction = tx;
             dedupCmd.CommandText = """
-                INSERT OR IGNORE INTO IngestedReports (WorkspaceId, CompletedAtUtc, IngestedAtUtc)
-                VALUES ($wsId, $completedAtUtc, $ingestedAtUtc);
+                INSERT OR IGNORE INTO IngestedReports (
+                    WorkspaceId, CompletedAtUtc, SessionMode, IngestedAtUtc,
+                    GradedAccuracyPercent, TotalDurationMs, Title,
+                    GradedTotal, GradedCorrectFirstTry, GradedCorrectFinal, FlashcardTotal, WeakItemCount
+                )
+                VALUES (
+                    $wsId, $completedAtUtc, $sessionMode, $ingestedAtUtc,
+                    $gradedAcc, $totalDurationMs, $title,
+                    $gradedTotal, $gradedFirst, $gradedFinal, $flashcardTotal, $weakCount
+                );
                 """;
-            dedupCmd.Parameters.AddWithValue("$wsId", reportWorkspaceId);
-            dedupCmd.Parameters.AddWithValue("$completedAtUtc", completedAtUtc);
-            dedupCmd.Parameters.AddWithValue("$ingestedAtUtc", ingestedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            dedupCmd.Parameters.AddWithValue("$wsId", reportRecord.WorkspaceId);
+            dedupCmd.Parameters.AddWithValue("$completedAtUtc", reportRecord.CompletedAtUtc);
+            dedupCmd.Parameters.AddWithValue("$sessionMode", SessionModes.Normalize(reportRecord.SessionMode));
+            dedupCmd.Parameters.AddWithValue("$ingestedAtUtc", reportRecord.IngestedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            dedupCmd.Parameters.AddWithValue("$gradedAcc", reportRecord.GradedAccuracyPercent);
+            dedupCmd.Parameters.AddWithValue("$totalDurationMs", reportRecord.TotalDurationMs);
+            dedupCmd.Parameters.AddWithValue("$title", string.IsNullOrWhiteSpace(reportRecord.Title) ? DBNull.Value : reportRecord.Title);
+            dedupCmd.Parameters.AddWithValue("$gradedTotal", reportRecord.GradedTotal);
+            dedupCmd.Parameters.AddWithValue("$gradedFirst", reportRecord.GradedCorrectFirstTry);
+            dedupCmd.Parameters.AddWithValue("$gradedFinal", reportRecord.GradedCorrectFinal);
+            dedupCmd.Parameters.AddWithValue("$flashcardTotal", reportRecord.FlashcardTotal);
+            dedupCmd.Parameters.AddWithValue("$weakCount", reportRecord.WeakItemCount);
             int inserted = await dedupCmd.ExecuteNonQueryAsync(cancellationToken);
             if (inserted == 0)
             {
@@ -117,72 +259,117 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             }
         }
 
-        foreach (var item in updates)
+        if (rekeyedCards is { Count: > 0 })
         {
-            var card = item.UpdatedState;
-            await using (var upsertCmd = conn.CreateCommand())
+            foreach (var rk in rekeyedCards)
             {
-                upsertCmd.Transaction = tx;
-                upsertCmd.CommandText = """
-                    INSERT INTO ReviewCards (
-                        WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses, LastReviewedAtUtc, NextDueAtUtc, LastOutcome
-                    )
-                    VALUES (
-                        $wsId, $qId, $qKind, $intervalDays, $multiplier, $reps, $lapses, $lastReviewed, $nextDue, $lastOutcome
-                    )
-                    ON CONFLICT(WorkspaceId, QuestionId) DO UPDATE SET
-                        QuestionKind = excluded.QuestionKind,
-                        IntervalDays = excluded.IntervalDays,
-                        Multiplier = excluded.Multiplier,
-                        Reps = excluded.Reps,
-                        Lapses = excluded.Lapses,
-                        LastReviewedAtUtc = excluded.LastReviewedAtUtc,
-                        NextDueAtUtc = excluded.NextDueAtUtc,
-                        LastOutcome = excluded.LastOutcome;
-                    """;
-                upsertCmd.Parameters.AddWithValue("$wsId", card.WorkspaceId);
-                upsertCmd.Parameters.AddWithValue("$qId", card.QuestionId);
-                upsertCmd.Parameters.AddWithValue("$qKind", card.QuestionKind);
-                upsertCmd.Parameters.AddWithValue("$intervalDays", card.IntervalDays);
-                upsertCmd.Parameters.AddWithValue("$multiplier", card.Multiplier);
-                upsertCmd.Parameters.AddWithValue("$reps", card.Reps);
-                upsertCmd.Parameters.AddWithValue("$lapses", card.Lapses);
-                upsertCmd.Parameters.AddWithValue("$lastReviewed",
-                    card.LastReviewedAtUtc.HasValue
-                        ? card.LastReviewedAtUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
-                        : DBNull.Value);
-                upsertCmd.Parameters.AddWithValue("$nextDue", card.NextDueAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-                upsertCmd.Parameters.AddWithValue("$lastOutcome", card.LastOutcome.HasValue ? card.LastOutcome.Value.ToString() : DBNull.Value);
-                await upsertCmd.ExecuteNonQueryAsync(cancellationToken);
-            }
+                await using (var delOld = conn.CreateCommand())
+                {
+                    delOld.Transaction = tx;
+                    delOld.CommandText = "DELETE FROM ReviewCards WHERE WorkspaceId = $wsId AND QuestionId = $oldQId;";
+                    delOld.Parameters.AddWithValue("$wsId", rk.WorkspaceId);
+                    delOld.Parameters.AddWithValue("$oldQId", rk.OldQuestionId);
+                    await delOld.ExecuteNonQueryAsync(cancellationToken);
+                }
 
-            var log = item.LogEntry;
-            await using (var logCmd = conn.CreateCommand())
-            {
-                logCmd.Transaction = tx;
-                logCmd.CommandText = """
-                    INSERT INTO ReviewLog (
-                        WorkspaceId, QuestionId, QuestionKind, Outcome, ReviewedAtUtc,
-                        PreviousIntervalDays, NewIntervalDays, NewMultiplier, TimeSpentMs, SourceSessionWorkspaceId
-                    )
-                    VALUES (
-                        $wsId, $qId, $qKind, $outcome, $reviewedAt,
-                        $prevInterval, $newInterval, $newMultiplier, $timeSpentMs, $sourceSessionWsId
-                    );
-                    """;
-                logCmd.Parameters.AddWithValue("$wsId", log.WorkspaceId);
-                logCmd.Parameters.AddWithValue("$qId", log.QuestionId);
-                logCmd.Parameters.AddWithValue("$qKind", log.QuestionKind);
-                logCmd.Parameters.AddWithValue("$outcome", log.Outcome.ToString());
-                logCmd.Parameters.AddWithValue("$reviewedAt", log.ReviewedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-                logCmd.Parameters.AddWithValue("$prevInterval", log.PreviousIntervalDays);
-                logCmd.Parameters.AddWithValue("$newInterval", log.NewIntervalDays);
-                logCmd.Parameters.AddWithValue("$newMultiplier", log.NewMultiplier);
-                logCmd.Parameters.AddWithValue("$timeSpentMs", log.TimeSpentMs);
-                logCmd.Parameters.AddWithValue("$sourceSessionWsId",
-                    string.IsNullOrWhiteSpace(log.SourceSessionWorkspaceId) ? DBNull.Value : log.SourceSessionWorkspaceId);
-                await logCmd.ExecuteNonQueryAsync(cancellationToken);
+                await using (var updLog = conn.CreateCommand())
+                {
+                    updLog.Transaction = tx;
+                    updLog.CommandText = "UPDATE ReviewLog SET QuestionId = $newQId WHERE WorkspaceId = $wsId AND QuestionId = $oldQId;";
+                    updLog.Parameters.AddWithValue("$wsId", rk.WorkspaceId);
+                    updLog.Parameters.AddWithValue("$oldQId", rk.OldQuestionId);
+                    updLog.Parameters.AddWithValue("$newQId", rk.NewQuestionId);
+                    await updLog.ExecuteNonQueryAsync(cancellationToken);
+                }
             }
+        }
+
+        foreach (var card in cardUpserts)
+        {
+            await using var upsertCmd = conn.CreateCommand();
+            upsertCmd.Transaction = tx;
+            upsertCmd.CommandText = """
+                INSERT INTO ReviewCards (
+                    WorkspaceId, QuestionId, RefKey, ComponentId, TopicTitle, QuestionKind,
+                    IntervalDays, Multiplier, Reps, Lapses, IsLeech, LastReviewedAtUtc, NextDueAtUtc, LastOutcome
+                )
+                VALUES (
+                    $wsId, $qId, $refKey, $compId, $topicTitle, $qKind,
+                    $intervalDays, $multiplier, $reps, $lapses, $isLeech, $lastReviewed, $nextDue, $lastOutcome
+                )
+                ON CONFLICT(WorkspaceId, QuestionId) DO UPDATE SET
+                    RefKey = COALESCE(excluded.RefKey, ReviewCards.RefKey),
+                    ComponentId = COALESCE(excluded.ComponentId, ReviewCards.ComponentId),
+                    TopicTitle = COALESCE(excluded.TopicTitle, ReviewCards.TopicTitle),
+                    QuestionKind = excluded.QuestionKind,
+                    IntervalDays = excluded.IntervalDays,
+                    Multiplier = excluded.Multiplier,
+                    Reps = excluded.Reps,
+                    Lapses = excluded.Lapses,
+                    IsLeech = excluded.IsLeech,
+                    LastReviewedAtUtc = excluded.LastReviewedAtUtc,
+                    NextDueAtUtc = excluded.NextDueAtUtc,
+                    LastOutcome = excluded.LastOutcome;
+                """;
+            upsertCmd.Parameters.AddWithValue("$wsId", card.WorkspaceId);
+            upsertCmd.Parameters.AddWithValue("$qId", card.QuestionId);
+            upsertCmd.Parameters.AddWithValue("$refKey", (object?)card.RefKey ?? DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$compId", (object?)card.ComponentId ?? DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$topicTitle", (object?)card.TopicTitle ?? DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$qKind", card.QuestionKind);
+            upsertCmd.Parameters.AddWithValue("$intervalDays", card.IntervalDays);
+            upsertCmd.Parameters.AddWithValue("$multiplier", card.Multiplier);
+            upsertCmd.Parameters.AddWithValue("$reps", card.Reps);
+            upsertCmd.Parameters.AddWithValue("$lapses", card.Lapses);
+            upsertCmd.Parameters.AddWithValue("$isLeech", card.IsLeech ? 1 : 0);
+            upsertCmd.Parameters.AddWithValue("$lastReviewed",
+                card.LastReviewedAtUtc.HasValue
+                    ? card.LastReviewedAtUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+                    : DBNull.Value);
+            upsertCmd.Parameters.AddWithValue("$nextDue", card.NextDueAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            upsertCmd.Parameters.AddWithValue("$lastOutcome", card.LastOutcome.HasValue ? card.LastOutcome.Value.ToString() : DBNull.Value);
+            await upsertCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var log in logEntries)
+        {
+            await using var logCmd = conn.CreateCommand();
+            logCmd.Transaction = tx;
+            logCmd.CommandText = """
+                INSERT INTO ReviewLog (
+                    WorkspaceId, QuestionId, RefKey, QuestionKind, Outcome, SessionMode, ReviewedAtUtc,
+                    PreviousIntervalDays, NewIntervalDays, PreviousMultiplier, NewMultiplier,
+                    TimeSpentMs, SelectedDistractorsJson, MissedSubItemsJson, SourceSessionWorkspaceId
+                )
+                VALUES (
+                    $wsId, $qId, $refKey, $qKind, $outcome, $sessionMode, $reviewedAt,
+                    $prevInterval, $newInterval, $prevMultiplier, $newMultiplier,
+                    $timeSpentMs, $distractorsJson, $missedSubJson, $sourceSessionWsId
+                );
+                """;
+            logCmd.Parameters.AddWithValue("$wsId", log.WorkspaceId);
+            logCmd.Parameters.AddWithValue("$qId", log.QuestionId);
+            logCmd.Parameters.AddWithValue("$refKey", (object?)log.RefKey ?? DBNull.Value);
+            logCmd.Parameters.AddWithValue("$qKind", log.QuestionKind);
+            logCmd.Parameters.AddWithValue("$outcome", log.Outcome.ToString());
+            logCmd.Parameters.AddWithValue("$sessionMode", SessionModes.Normalize(log.SessionMode));
+            logCmd.Parameters.AddWithValue("$reviewedAt", log.ReviewedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            logCmd.Parameters.AddWithValue("$prevInterval", log.PreviousIntervalDays);
+            logCmd.Parameters.AddWithValue("$newInterval", log.NewIntervalDays);
+            logCmd.Parameters.AddWithValue("$prevMultiplier", log.PreviousMultiplier);
+            logCmd.Parameters.AddWithValue("$newMultiplier", log.NewMultiplier);
+            logCmd.Parameters.AddWithValue("$timeSpentMs", log.TimeSpentMs);
+            logCmd.Parameters.AddWithValue("$distractorsJson",
+                log.SelectedDistractors is { Count: > 0 }
+                    ? JsonSerializer.Serialize(log.SelectedDistractors, JsonOptions)
+                    : DBNull.Value);
+            logCmd.Parameters.AddWithValue("$missedSubJson",
+                log.MissedSubItems is { Count: > 0 }
+                    ? JsonSerializer.Serialize(log.MissedSubItems, JsonOptions)
+                    : DBNull.Value);
+            logCmd.Parameters.AddWithValue("$sourceSessionWsId",
+                string.IsNullOrWhiteSpace(log.SourceSessionWorkspaceId) ? DBNull.Value : log.SourceSessionWorkspaceId);
+            await logCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await tx.CommitAsync(cancellationToken);
@@ -203,16 +390,646 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         int removed = 0;
         foreach (var (wsId, qId) in cardsToRemove)
         {
-            await using var cmd = conn.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = "DELETE FROM ReviewCards WHERE WorkspaceId = $wsId AND QuestionId = $qId;";
-            cmd.Parameters.AddWithValue("$wsId", wsId);
-            cmd.Parameters.AddWithValue("$qId", qId);
-            removed += await cmd.ExecuteNonQueryAsync(cancellationToken);
+            await using (var logDel = conn.CreateCommand())
+            {
+                logDel.Transaction = tx;
+                logDel.CommandText = "DELETE FROM ReviewLog WHERE WorkspaceId = $wsId AND QuestionId = $qId;";
+                logDel.Parameters.AddWithValue("$wsId", wsId);
+                logDel.Parameters.AddWithValue("$qId", qId);
+                await logDel.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using var cardDel = conn.CreateCommand();
+            cardDel.Transaction = tx;
+            cardDel.CommandText = "DELETE FROM ReviewCards WHERE WorkspaceId = $wsId AND QuestionId = $qId;";
+            cardDel.Parameters.AddWithValue("$wsId", wsId);
+            cardDel.Parameters.AddWithValue("$qId", qId);
+            removed += await cardDel.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await tx.CommitAsync(cancellationToken);
         return removed;
+    }
+
+    public async Task<int> ReconcileWorkspaceRefKeysAsync(
+        string workspaceId,
+        IReadOnlyList<RefKeyIdentityMapping> currentQuestions,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceId) || currentQuestions is not { Count: > 0 })
+            return 0;
+
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
+
+        var wsId = workspaceId.Trim();
+        var existingCards = new List<ReviewCardState>();
+        await using (var selectCmd = conn.CreateCommand())
+        {
+            selectCmd.Transaction = tx;
+            selectCmd.CommandText = """
+                SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                       LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+                FROM ReviewCards
+                WHERE WorkspaceId = $wsId;
+                """;
+            selectCmd.Parameters.AddWithValue("$wsId", wsId);
+            await using var reader = await selectCmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                existingCards.Add(ReadCard(reader));
+        }
+
+        if (existingCards.Count == 0)
+        {
+            await tx.CommitAsync(cancellationToken);
+            return 0;
+        }
+
+        var existingByQId = existingCards.ToDictionary(c => c.QuestionId, StringComparer.Ordinal);
+        var existingByRefKey = existingCards
+            .Where(c => !string.IsNullOrWhiteSpace(c.RefKey))
+            .GroupBy(c => c.RefKey!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.LastReviewedAtUtc).First(), StringComparer.OrdinalIgnoreCase);
+
+        int reconciled = 0;
+        foreach (var mapping in currentQuestions)
+        {
+            if (string.IsNullOrWhiteSpace(mapping.QuestionId))
+                continue;
+
+            var newQId = mapping.QuestionId.Trim();
+            var normRefKey = string.IsNullOrWhiteSpace(mapping.RefKey) ? null : mapping.RefKey.Trim().ToLowerInvariant();
+            var normKind = SlideOutcomeMapper.NormalizeQuestionKind(mapping.QuestionKind);
+
+            if (existingByQId.TryGetValue(newQId, out var sameIdCard))
+            {
+                if (!string.Equals(sameIdCard.RefKey, normRefKey, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(sameIdCard.ComponentId, mapping.ComponentId, StringComparison.Ordinal) ||
+                    !string.Equals(sameIdCard.TopicTitle, mapping.TopicTitle, StringComparison.Ordinal))
+                {
+                    await using var metaCmd = conn.CreateCommand();
+                    metaCmd.Transaction = tx;
+                    metaCmd.CommandText = """
+                        UPDATE ReviewCards
+                        SET RefKey = COALESCE($refKey, RefKey),
+                            ComponentId = COALESCE($compId, ComponentId),
+                            TopicTitle = COALESCE($topicTitle, TopicTitle),
+                            QuestionKind = $qKind
+                        WHERE WorkspaceId = $wsId AND QuestionId = $qId;
+                        """;
+                    metaCmd.Parameters.AddWithValue("$refKey", (object?)normRefKey ?? DBNull.Value);
+                    metaCmd.Parameters.AddWithValue("$compId", (object?)mapping.ComponentId ?? DBNull.Value);
+                    metaCmd.Parameters.AddWithValue("$topicTitle", (object?)mapping.TopicTitle ?? DBNull.Value);
+                    metaCmd.Parameters.AddWithValue("$qKind", normKind);
+                    metaCmd.Parameters.AddWithValue("$wsId", wsId);
+                    metaCmd.Parameters.AddWithValue("$qId", newQId);
+                    await metaCmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+                continue;
+            }
+
+            if (normRefKey is null || !existingByRefKey.TryGetValue(normRefKey, out var matchedByRef))
+                continue;
+
+            if (string.Equals(matchedByRef.QuestionId, newQId, StringComparison.Ordinal))
+                continue;
+
+            await using (var updCard = conn.CreateCommand())
+            {
+                updCard.Transaction = tx;
+                updCard.CommandText = """
+                    UPDATE ReviewCards
+                    SET QuestionId = $newQId,
+                        ComponentId = COALESCE($compId, ComponentId),
+                        TopicTitle = COALESCE($topicTitle, TopicTitle),
+                        QuestionKind = $qKind
+                    WHERE WorkspaceId = $wsId AND QuestionId = $oldQId;
+                    """;
+                updCard.Parameters.AddWithValue("$newQId", newQId);
+                updCard.Parameters.AddWithValue("$compId", (object?)mapping.ComponentId ?? DBNull.Value);
+                updCard.Parameters.AddWithValue("$topicTitle", (object?)mapping.TopicTitle ?? DBNull.Value);
+                updCard.Parameters.AddWithValue("$qKind", normKind);
+                updCard.Parameters.AddWithValue("$wsId", wsId);
+                updCard.Parameters.AddWithValue("$oldQId", matchedByRef.QuestionId);
+                await updCard.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var updLog = conn.CreateCommand())
+            {
+                updLog.Transaction = tx;
+                updLog.CommandText = """
+                    UPDATE ReviewLog
+                    SET QuestionId = $newQId, RefKey = COALESCE($refKey, RefKey)
+                    WHERE WorkspaceId = $wsId AND QuestionId = $oldQId;
+                    """;
+                updLog.Parameters.AddWithValue("$newQId", newQId);
+                updLog.Parameters.AddWithValue("$refKey", (object?)normRefKey ?? DBNull.Value);
+                updLog.Parameters.AddWithValue("$wsId", wsId);
+                updLog.Parameters.AddWithValue("$oldQId", matchedByRef.QuestionId);
+                await updLog.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            existingByQId.Remove(matchedByRef.QuestionId);
+            existingByQId[newQId] = matchedByRef;
+            reconciled++;
+        }
+
+        await tx.CommitAsync(cancellationToken);
+        return reconciled;
+    }
+
+    public async Task UpsertExamTargetAsync(ExamTargetDto target, CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO ExamTargets (WorkspaceId, ExamName, TargetDateUtc, DailyCap, UpdatedAtUtc)
+            VALUES ($wsId, $examName, $targetDateUtc, $dailyCap, $updatedAtUtc)
+            ON CONFLICT(WorkspaceId) DO UPDATE SET
+                ExamName = excluded.ExamName,
+                TargetDateUtc = excluded.TargetDateUtc,
+                DailyCap = excluded.DailyCap,
+                UpdatedAtUtc = excluded.UpdatedAtUtc;
+            """;
+        cmd.Parameters.AddWithValue("$wsId", target.WorkspaceId);
+        cmd.Parameters.AddWithValue("$examName", target.ExamName);
+        cmd.Parameters.AddWithValue("$targetDateUtc", target.TargetDateUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$dailyCap", target.DailyCap);
+        cmd.Parameters.AddWithValue("$updatedAtUtc", target.UpdatedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<bool> DeleteExamTargetAsync(string workspaceId, CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM ExamTargets WHERE WorkspaceId = $wsId;";
+        cmd.Parameters.AddWithValue("$wsId", workspaceId);
+        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+    }
+
+    public async Task<IReadOnlyList<ExamTargetDto>> GetExamTargetsAsync(
+        string? workspaceIdFilter = null,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        var where = !string.IsNullOrWhiteSpace(workspaceIdFilter) ? "WHERE WorkspaceId = $wsId" : string.Empty;
+        cmd.CommandText = $"""
+            SELECT WorkspaceId, ExamName, TargetDateUtc, DailyCap, UpdatedAtUtc
+            FROM ExamTargets
+            {where}
+            ORDER BY TargetDateUtc ASC, WorkspaceId ASC;
+            """;
+        if (!string.IsNullOrWhiteSpace(workspaceIdFilter))
+            cmd.Parameters.AddWithValue("$wsId", workspaceIdFilter.Trim());
+
+        var list = new List<ExamTargetDto>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            list.Add(new ExamTargetDto(
+                reader.GetString(0),
+                reader.GetString(1),
+                ParseUtc(reader.GetString(2)),
+                reader.GetInt32(3),
+                ParseUtc(reader.GetString(4))));
+        }
+        return list;
+    }
+
+    public async Task<IReadOnlyList<WeakCardDiagnosticDto>> GetWeakCardDiagnosticsAsync(
+        string? workspaceIdFilter = null,
+        int limit = 25,
+        bool leechesOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        return await QueryWeakCardDiagnosticsInternalAsync(conn, workspaceIdFilter, Math.Clamp(limit, 1, 200), leechesOnly, cancellationToken);
+    }
+
+    public async Task<int> RecalculateLeechesAsync(int leechThreshold, CancellationToken cancellationToken = default)
+    {
+        int threshold = Math.Clamp(leechThreshold, 1, 50);
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE ReviewCards
+            SET IsLeech = CASE WHEN Lapses >= $threshold THEN 1 ELSE 0 END;
+            SELECT COUNT(*) FROM ReviewCards WHERE IsLeech = 1;
+            """;
+        cmd.Parameters.AddWithValue("$threshold", threshold);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+    }
+
+    public async Task<AnalyticsDashboardResponse> GetDashboardSnapshotAsync(
+        string? workspaceIdFilter = null,
+        int? windowDays = 30,
+        DateTimeOffset? asOfUtc = null,
+        int leechThreshold = ReviewCardState.DefaultLeechThreshold,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        await using var conn = await OpenConfiguredConnectionAsync(cancellationToken);
+
+        var now = (asOfUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var todayStart = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
+        var todayEnd = todayStart.AddDays(1);
+        var windowStart = windowDays.HasValue ? now.AddDays(-windowDays.Value) : (DateTimeOffset?)null;
+        var wsFilter = string.IsNullOrWhiteSpace(workspaceIdFilter) ? null : workspaceIdFilter.Trim();
+
+        // 1. Tracked workspace list (unfiltered, so the UI dropdown always offers all workspaces)
+        var trackedWorkspaces = new List<string>();
+        await using (var wsCmd = conn.CreateCommand())
+        {
+            wsCmd.CommandText = """
+                SELECT DISTINCT WorkspaceId FROM (
+                    SELECT WorkspaceId FROM ReviewCards
+                    UNION
+                    SELECT WorkspaceId FROM IngestedReports
+                    UNION
+                    SELECT WorkspaceId FROM ExamTargets
+                )
+                ORDER BY WorkspaceId ASC;
+                """;
+            await using var r = await wsCmd.ExecuteReaderAsync(cancellationToken);
+            while (await r.ReadAsync(cancellationToken))
+                trackedWorkspaces.Add(r.GetString(0));
+        }
+
+        // 2. Load filtered cards for KPI, 14-day forecast, and Topic Mastery
+        var cards = await LoadCardsInternalAsync(conn, wsFilter, cancellationToken);
+        int totalTrackedCards = cards.Count;
+        int dueTodayCount = cards.Count(c => c.NextDueAtUtc <= todayEnd);
+        int overdueCount = cards.Count(c => c.NextDueAtUtc < todayStart);
+        int activeLeechCount = cards.Count(c => c.Lapses >= leechThreshold || c.IsLeech);
+
+        // 14-day forecast (day 0 = today incl. overdue; days 1..13 = future daily buckets)
+        var forecast = new List<ForecastDayPointDto>(14);
+        for (int d = 0; d < 14; d++)
+        {
+            var bucketStart = todayStart.AddDays(d);
+            var bucketEnd = bucketStart.AddDays(1);
+            int count = d == 0
+                ? cards.Count(c => c.NextDueAtUtc < bucketEnd)
+                : cards.Count(c => c.NextDueAtUtc >= bucketStart && c.NextDueAtUtc < bucketEnd);
+            forecast.Add(new ForecastDayPointDto(bucketStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), count));
+        }
+
+        // Topic Mastery rollup
+        var topicMastery = cards
+            .GroupBy(c => (c.WorkspaceId, ComponentId: c.ComponentId ?? string.Empty, TopicTitle: c.TopicTitle ?? c.WorkspaceId))
+            .Select(g =>
+            {
+                int count = g.Count();
+                int mastered = g.Count(c => c.Reps >= 2 && c.IntervalDays >= 3.0 && c.Lapses < leechThreshold);
+                int due = g.Count(c => c.NextDueAtUtc <= todayEnd);
+                int leeches = g.Count(c => c.Lapses >= leechThreshold || c.IsLeech);
+                double masteryPct = count > 0 ? Math.Round((mastered * 100.0) / count, 1) : 0.0;
+                double avgMult = count > 0 ? Math.Round(g.Average(c => c.Multiplier), 2) : ReviewCardState.DefaultMultiplier;
+                return new TopicMasteryDto(
+                    g.Key.WorkspaceId,
+                    string.IsNullOrEmpty(g.Key.ComponentId) ? null : g.Key.ComponentId,
+                    g.Key.TopicTitle,
+                    count,
+                    mastered,
+                    due,
+                    leeches,
+                    masteryPct,
+                    avgMult);
+            })
+            .OrderBy(t => t.MasteryPercent)
+            .ThenByDescending(t => t.DueCount)
+            .ThenBy(t => t.TopicTitle, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // 3. ReviewLog streaks (all-time active days) + daily accuracy trend (within window)
+        var allReviewDates = new SortedSet<DateOnly>();
+        var trendByDay = new Dictionary<string, (int Total, int Passed)>(StringComparer.Ordinal);
+        int totalReviewsInWindow = 0;
+
+        await using (var logCmd = conn.CreateCommand())
+        {
+            var where = wsFilter is not null ? "WHERE WorkspaceId = $wsId" : string.Empty;
+            logCmd.CommandText = $"""
+                SELECT ReviewedAtUtc, Outcome
+                FROM ReviewLog
+                {where}
+                ORDER BY ReviewedAtUtc ASC;
+                """;
+            if (wsFilter is not null) logCmd.Parameters.AddWithValue("$wsId", wsFilter);
+
+            await using var reader = await logCmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var reviewedAt = ParseUtc(reader.GetString(0));
+                var outcomeStr = reader.GetString(1);
+                allReviewDates.Add(DateOnly.FromDateTime(reviewedAt.UtcDateTime));
+
+                if (!windowStart.HasValue || reviewedAt >= windowStart.Value)
+                {
+                    totalReviewsInWindow++;
+                    var dayKey = reviewedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    bool passed = !string.Equals(outcomeStr, nameof(ReviewOutcome.Again), StringComparison.OrdinalIgnoreCase);
+                    trendByDay.TryGetValue(dayKey, out var cur);
+                    trendByDay[dayKey] = (cur.Total + 1, cur.Passed + (passed ? 1 : 0));
+                }
+            }
+        }
+
+        var (currentStreak, bestStreak) = ComputeStreaks(allReviewDates, DateOnly.FromDateTime(now.UtcDateTime));
+        var accuracyTrend = trendByDay
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => new AccuracyTrendPointDto(
+                kv.Key,
+                kv.Value.Total,
+                kv.Value.Passed,
+                kv.Value.Total > 0 ? Math.Round((kv.Value.Passed * 100.0) / kv.Value.Total, 1) : 0.0))
+            .ToList();
+
+        // 4. Recent IngestedReports for first-try/final accuracy & Session History table
+        var recentSessions = new List<IngestedSessionSummaryDto>();
+        long windowGradedTotal = 0;
+        long windowGradedFirst = 0;
+        long windowGradedFinal = 0;
+        int sessionsInWindow = 0;
+
+        await using (var repCmd = conn.CreateCommand())
+        {
+            var where = wsFilter is not null ? "WHERE WorkspaceId = $wsId" : string.Empty;
+            repCmd.CommandText = $"""
+                SELECT WorkspaceId, Title, CompletedAtUtc, SessionMode, GradedAccuracyPercent, TotalDurationMs,
+                       GradedTotal, GradedCorrectFirstTry, GradedCorrectFinal, FlashcardTotal, WeakItemCount
+                FROM IngestedReports
+                {where}
+                ORDER BY CompletedAtUtc DESC
+                LIMIT 100;
+                """;
+            if (wsFilter is not null) repCmd.Parameters.AddWithValue("$wsId", wsFilter);
+
+            await using var reader = await repCmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var summary = new IngestedSessionSummaryDto(
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetString(3),
+                    reader.GetDouble(4),
+                    reader.GetInt64(5),
+                    reader.GetInt32(6),
+                    reader.GetInt32(7),
+                    reader.GetInt32(8),
+                    reader.GetInt32(9),
+                    reader.GetInt32(10));
+
+                if (DateTimeOffset.TryParse(summary.CompletedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var compDt))
+                {
+                    if (!windowStart.HasValue || compDt >= windowStart.Value)
+                    {
+                        sessionsInWindow++;
+                        windowGradedTotal += summary.GradedTotal;
+                        windowGradedFirst += summary.GradedCorrectFirstTry;
+                        windowGradedFinal += summary.GradedCorrectFinal;
+                    }
+                }
+                else if (!windowStart.HasValue)
+                {
+                    sessionsInWindow++;
+                    windowGradedTotal += summary.GradedTotal;
+                    windowGradedFirst += summary.GradedCorrectFirstTry;
+                    windowGradedFinal += summary.GradedCorrectFinal;
+                }
+
+                if (recentSessions.Count < 40)
+                    recentSessions.Add(summary);
+            }
+        }
+
+        double recentFirstAcc = windowGradedTotal > 0 ? Math.Round((windowGradedFirst * 100.0) / windowGradedTotal, 1) : 0.0;
+        double recentFinalAcc = windowGradedTotal > 0 ? Math.Round((windowGradedFinal * 100.0) / windowGradedTotal, 1) : 0.0;
+
+        // 5. Weak & Leech Diagnostics + Exam Targets
+        var weakCards = await QueryWeakCardDiagnosticsInternalAsync(conn, wsFilter, limit: 40, leechesOnly: false, cancellationToken);
+        var examTargets = await GetExamTargetsAsync(wsFilter, cancellationToken);
+
+        var kpis = new AnalyticsKpiSummaryDto(
+            TotalTrackedCards: totalTrackedCards,
+            DueTodayCount: dueTodayCount,
+            OverdueCount: overdueCount,
+            CurrentStreakDays: currentStreak,
+            BestStreakDays: bestStreak,
+            RecentFirstTryAccuracyPercent: recentFirstAcc,
+            RecentFinalAccuracyPercent: recentFinalAcc,
+            ActiveLeechCount: activeLeechCount,
+            TotalReviewsInWindow: totalReviewsInWindow,
+            SessionsInWindow: sessionsInWindow);
+
+        return new AnalyticsDashboardResponse(
+            WorkspaceFilter: wsFilter,
+            WindowDays: windowDays,
+            LeechThreshold: leechThreshold,
+            Kpis: kpis,
+            Forecast14Days: forecast,
+            AccuracyTrend: accuracyTrend,
+            TopicMastery: topicMastery,
+            WeakCards: weakCards,
+            ExamTargets: examTargets,
+            RecentSessions: recentSessions,
+            TrackedWorkspaceIds: trackedWorkspaces);
+    }
+
+    private static async Task<List<ReviewCardState>> LoadCardsInternalAsync(
+        SqliteConnection conn,
+        string? wsFilter,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        var where = wsFilter is not null ? "WHERE WorkspaceId = $wsId" : string.Empty;
+        cmd.CommandText = $"""
+            SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                   LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+            FROM ReviewCards
+            {where}
+            ORDER BY NextDueAtUtc ASC, Lapses DESC;
+            """;
+        if (wsFilter is not null) cmd.Parameters.AddWithValue("$wsId", wsFilter);
+
+        var list = new List<ReviewCardState>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            list.Add(ReadCard(reader));
+        return list;
+    }
+
+    private static async Task<IReadOnlyList<WeakCardDiagnosticDto>> QueryWeakCardDiagnosticsInternalAsync(
+        SqliteConnection conn,
+        string? workspaceIdFilter,
+        int limit,
+        bool leechesOnly,
+        CancellationToken ct)
+    {
+        var clauses = new List<string>();
+        if (!string.IsNullOrWhiteSpace(workspaceIdFilter))
+            clauses.Add("WorkspaceId = $wsId");
+        if (leechesOnly)
+            clauses.Add("IsLeech = 1");
+
+        var where = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
+        var candidateCards = new List<ReviewCardState>();
+        await using (var cardCmd = conn.CreateCommand())
+        {
+            cardCmd.CommandText = $"""
+                SELECT WorkspaceId, QuestionId, QuestionKind, IntervalDays, Multiplier, Reps, Lapses,
+                       LastReviewedAtUtc, NextDueAtUtc, LastOutcome, RefKey, ComponentId, TopicTitle, IsLeech
+                FROM ReviewCards
+                {where}
+                ORDER BY IsLeech DESC, Lapses DESC, Multiplier ASC, NextDueAtUtc ASC
+                LIMIT $limit;
+                """;
+            if (!string.IsNullOrWhiteSpace(workspaceIdFilter))
+                cardCmd.Parameters.AddWithValue("$wsId", workspaceIdFilter.Trim());
+            cardCmd.Parameters.AddWithValue("$limit", limit);
+
+            await using var reader = await cardCmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                candidateCards.Add(ReadCard(reader));
+        }
+
+        if (candidateCards.Count == 0)
+            return [];
+
+        var results = new List<WeakCardDiagnosticDto>(candidateCards.Count);
+        foreach (var card in candidateCards)
+        {
+            long totalTimeMs = 0;
+            int reviewCount = 0;
+            var distractorCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var missedSubCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            await using (var logCmd = conn.CreateCommand())
+            {
+                logCmd.CommandText = """
+                    SELECT TimeSpentMs, SelectedDistractorsJson, MissedSubItemsJson
+                    FROM ReviewLog
+                    WHERE WorkspaceId = $wsId AND QuestionId = $qId
+                    ORDER BY Id DESC
+                    LIMIT 50;
+                    """;
+                logCmd.Parameters.AddWithValue("$wsId", card.WorkspaceId);
+                logCmd.Parameters.AddWithValue("$qId", card.QuestionId);
+
+                await using var lr = await logCmd.ExecuteReaderAsync(ct);
+                while (await lr.ReadAsync(ct))
+                {
+                    reviewCount++;
+                    totalTimeMs += lr.GetInt64(0);
+                    if (!lr.IsDBNull(1))
+                    {
+                        try
+                        {
+                            var distractors = JsonSerializer.Deserialize<List<string>>(lr.GetString(1), JsonOptions);
+                            if (distractors is not null)
+                            {
+                                foreach (var d in distractors)
+                                {
+                                    if (!string.IsNullOrWhiteSpace(d))
+                                        distractorCounts[d] = distractorCounts.GetValueOrDefault(d) + 1;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!lr.IsDBNull(2))
+                    {
+                        try
+                        {
+                            var subs = JsonSerializer.Deserialize<List<SubItemResult>>(lr.GetString(2), JsonOptions);
+                            if (subs is not null)
+                            {
+                                foreach (var s in subs)
+                                {
+                                    if (s is null || s.Passed) continue;
+                                    var label = !string.IsNullOrWhiteSpace(s.Label) ? s.Label! : s.SubItemId;
+                                    if (!string.IsNullOrWhiteSpace(label))
+                                        missedSubCounts[label] = missedSubCounts.GetValueOrDefault(label) + 1;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            long avgTime = reviewCount > 0 ? totalTimeMs / reviewCount : 0;
+            var topDistractors = distractorCounts
+                .OrderByDescending(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Take(3)
+                .Select(kv => kv.Value > 1 ? $"{kv.Key} ({kv.Value}x)" : kv.Key)
+                .ToList();
+            var topMissedSubs = missedSubCounts
+                .OrderByDescending(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Take(5)
+                .Select(kv => kv.Value > 1 ? $"{kv.Key} ({kv.Value}x)" : kv.Key)
+                .ToList();
+
+            results.Add(new WeakCardDiagnosticDto(
+                card.WorkspaceId,
+                card.QuestionId,
+                card.RefKey,
+                card.ComponentId,
+                card.TopicTitle,
+                card.QuestionKind,
+                card.Lapses,
+                card.Reps,
+                card.IntervalDays,
+                card.Multiplier,
+                card.IsLeech,
+                card.NextDueAtUtc,
+                avgTime,
+                reviewCount,
+                topDistractors,
+                topMissedSubs));
+        }
+
+        return results;
+    }
+
+    private static (int CurrentStreak, int BestStreak) ComputeStreaks(SortedSet<DateOnly> dates, DateOnly today)
+    {
+        if (dates.Count == 0)
+            return (0, 0);
+
+        int best = 0;
+        int run = 0;
+        DateOnly? prev = null;
+        foreach (var d in dates)
+        {
+            if (prev is { } p && d == p.AddDays(1))
+                run++;
+            else
+                run = 1;
+            if (run > best) best = run;
+            prev = d;
+        }
+
+        int current = 0;
+        var cursor = dates.Contains(today) ? today : today.AddDays(-1);
+        while (dates.Contains(cursor))
+        {
+            current++;
+            cursor = cursor.AddDays(-1);
+        }
+
+        return (current, best);
     }
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
@@ -231,45 +1048,95 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             await conn.OpenAsync(cancellationToken);
             await ConfigurePragmasAsync(conn, cancellationToken);
 
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS IngestedReports (
-                    WorkspaceId TEXT NOT NULL,
-                    CompletedAtUtc TEXT NOT NULL,
-                    IngestedAtUtc TEXT NOT NULL,
-                    PRIMARY KEY (WorkspaceId, CompletedAtUtc)
-                );
-                CREATE TABLE IF NOT EXISTS ReviewCards (
-                    WorkspaceId TEXT NOT NULL,
-                    QuestionId TEXT NOT NULL,
-                    QuestionKind TEXT NOT NULL,
-                    IntervalDays REAL NOT NULL,
-                    Multiplier REAL NOT NULL,
-                    Reps INTEGER NOT NULL,
-                    Lapses INTEGER NOT NULL,
-                    LastReviewedAtUtc TEXT NULL,
-                    NextDueAtUtc TEXT NOT NULL,
-                    LastOutcome TEXT NULL,
-                    PRIMARY KEY (WorkspaceId, QuestionId)
-                );
-                CREATE INDEX IF NOT EXISTS IX_ReviewCards_NextDueAtUtc ON ReviewCards(NextDueAtUtc);
-                CREATE INDEX IF NOT EXISTS IX_ReviewCards_WorkspaceId ON ReviewCards(WorkspaceId);
-                CREATE TABLE IF NOT EXISTS ReviewLog (
-                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    WorkspaceId TEXT NOT NULL,
-                    QuestionId TEXT NOT NULL,
-                    QuestionKind TEXT NOT NULL,
-                    Outcome TEXT NOT NULL,
-                    ReviewedAtUtc TEXT NOT NULL,
-                    PreviousIntervalDays REAL NOT NULL,
-                    NewIntervalDays REAL NOT NULL,
-                    NewMultiplier REAL NOT NULL,
-                    TimeSpentMs INTEGER NOT NULL,
-                    SourceSessionWorkspaceId TEXT NULL
-                );
-                CREATE INDEX IF NOT EXISTS IX_ReviewLog_Card ON ReviewLog(WorkspaceId, QuestionId);
-                """;
-            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            long existingVersion = 0;
+            await using (var verCmd = conn.CreateCommand())
+            {
+                verCmd.CommandText = "PRAGMA user_version;";
+                existingVersion = Convert.ToInt64(await verCmd.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+            }
+
+            if (existingVersion != CurrentSchemaVersion)
+            {
+                await using var recreateCmd = conn.CreateCommand();
+                recreateCmd.CommandText = $"""
+                    DROP TABLE IF EXISTS IngestedReports;
+                    DROP TABLE IF EXISTS ReviewCards;
+                    DROP TABLE IF EXISTS ReviewLog;
+                    DROP TABLE IF EXISTS ExamTargets;
+
+                    CREATE TABLE IngestedReports (
+                        WorkspaceId TEXT NOT NULL,
+                        CompletedAtUtc TEXT NOT NULL,
+                        SessionMode TEXT NOT NULL DEFAULT 'standard',
+                        IngestedAtUtc TEXT NOT NULL,
+                        GradedAccuracyPercent REAL NOT NULL DEFAULT 0,
+                        TotalDurationMs INTEGER NOT NULL DEFAULT 0,
+                        Title TEXT NULL,
+                        GradedTotal INTEGER NOT NULL DEFAULT 0,
+                        GradedCorrectFirstTry INTEGER NOT NULL DEFAULT 0,
+                        GradedCorrectFinal INTEGER NOT NULL DEFAULT 0,
+                        FlashcardTotal INTEGER NOT NULL DEFAULT 0,
+                        WeakItemCount INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY (WorkspaceId, CompletedAtUtc)
+                    );
+
+                    CREATE TABLE ReviewCards (
+                        WorkspaceId TEXT NOT NULL,
+                        QuestionId TEXT NOT NULL,
+                        RefKey TEXT NULL,
+                        ComponentId TEXT NULL,
+                        TopicTitle TEXT NULL,
+                        QuestionKind TEXT NOT NULL,
+                        IntervalDays REAL NOT NULL,
+                        Multiplier REAL NOT NULL,
+                        Reps INTEGER NOT NULL,
+                        Lapses INTEGER NOT NULL,
+                        IsLeech INTEGER NOT NULL DEFAULT 0,
+                        LastReviewedAtUtc TEXT NULL,
+                        NextDueAtUtc TEXT NOT NULL,
+                        LastOutcome TEXT NULL,
+                        PRIMARY KEY (WorkspaceId, QuestionId)
+                    );
+                    CREATE INDEX IX_ReviewCards_NextDueAtUtc ON ReviewCards(NextDueAtUtc);
+                    CREATE INDEX IX_ReviewCards_WorkspaceId ON ReviewCards(WorkspaceId);
+                    CREATE INDEX IX_ReviewCards_WorkspaceRefKey ON ReviewCards(WorkspaceId, RefKey);
+                    CREATE INDEX IX_ReviewCards_WorkspaceComponent ON ReviewCards(WorkspaceId, ComponentId);
+                    CREATE INDEX IX_ReviewCards_IsLeech ON ReviewCards(IsLeech);
+
+                    CREATE TABLE ReviewLog (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        WorkspaceId TEXT NOT NULL,
+                        QuestionId TEXT NOT NULL,
+                        RefKey TEXT NULL,
+                        QuestionKind TEXT NOT NULL,
+                        Outcome TEXT NOT NULL,
+                        SessionMode TEXT NOT NULL DEFAULT 'standard',
+                        ReviewedAtUtc TEXT NOT NULL,
+                        PreviousIntervalDays REAL NOT NULL,
+                        NewIntervalDays REAL NOT NULL,
+                        PreviousMultiplier REAL NOT NULL,
+                        NewMultiplier REAL NOT NULL,
+                        TimeSpentMs INTEGER NOT NULL,
+                        SelectedDistractorsJson TEXT NULL,
+                        MissedSubItemsJson TEXT NULL,
+                        SourceSessionWorkspaceId TEXT NULL
+                    );
+                    CREATE INDEX IX_ReviewLog_Card ON ReviewLog(WorkspaceId, QuestionId);
+                    CREATE INDEX IX_ReviewLog_ReviewedAtUtc ON ReviewLog(ReviewedAtUtc);
+
+                    CREATE TABLE ExamTargets (
+                        WorkspaceId TEXT PRIMARY KEY,
+                        ExamName TEXT NOT NULL,
+                        TargetDateUtc TEXT NOT NULL,
+                        DailyCap INTEGER NOT NULL DEFAULT 40,
+                        UpdatedAtUtc TEXT NOT NULL
+                    );
+
+                    PRAGMA user_version = {CurrentSchemaVersion};
+                    """;
+                await recreateCmd.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             _initialized = true;
         }
         finally
@@ -296,6 +1163,9 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await pragma.ExecuteNonQueryAsync(ct);
     }
 
+    private static DateTimeOffset ParseUtc(string raw) =>
+        DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+
     private static ReviewCardState ReadCard(SqliteDataReader reader)
     {
         var wsId = reader.GetString(0);
@@ -305,14 +1175,18 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         var multiplier = reader.GetDouble(4);
         var reps = reader.GetInt32(5);
         var lapses = reader.GetInt32(6);
-        DateTimeOffset? lastReviewed = reader.IsDBNull(7)
-            ? null
-            : DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
-        var nextDue = DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+        DateTimeOffset? lastReviewed = reader.IsDBNull(7) ? null : ParseUtc(reader.GetString(7));
+        var nextDue = ParseUtc(reader.GetString(8));
         ReviewOutcome? lastOutcome = !reader.IsDBNull(9) && Enum.TryParse<ReviewOutcome>(reader.GetString(9), ignoreCase: true, out var parsed)
             ? parsed
             : null;
+        var refKey = reader.IsDBNull(10) ? null : reader.GetString(10);
+        var componentId = reader.IsDBNull(11) ? null : reader.GetString(11);
+        var topicTitle = reader.IsDBNull(12) ? null : reader.GetString(12);
+        bool isLeech = !reader.IsDBNull(13) && reader.GetInt32(13) != 0;
 
-        return ReviewCardState.Rehydrate(wsId, qId, qKind, intervalDays, multiplier, reps, lapses, lastReviewed, nextDue, lastOutcome);
+        return ReviewCardState.Rehydrate(
+            wsId, qId, qKind, intervalDays, multiplier, reps, lapses,
+            lastReviewed, nextDue, lastOutcome, refKey, componentId, topicTitle, isLeech);
     }
 }

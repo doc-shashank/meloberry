@@ -22,7 +22,8 @@ public sealed class MbypkgExporter(
         string? outputPath,
         string targetPlatform = "desktop",
         bool includeLayouts = false,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, QuestionOriginMetadata>? questionOrigins = null) =>
         MbypkgWriter.WriteSingleSessionPackageAsync(
             session,
             storageDirectory,
@@ -32,7 +33,8 @@ public sealed class MbypkgExporter(
             includeLayouts,
             transactionManager,
             workingDirectoryProvider,
-            cancellationToken);
+            cancellationToken,
+            questionOrigins);
 
     public Task<Result<string>> ExportCourseAsync(
         string courseId,

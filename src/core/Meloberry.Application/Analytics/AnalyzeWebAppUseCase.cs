@@ -12,7 +12,18 @@ public sealed record AnalyzeWebAppQuery(string WebAppOrReportPath, bool IncludeA
 public sealed record IngestAnalysisCommand(
     string WebAppDirectory,
     string? SourceFilePath = null,
-    string? InlineJson = null);
+    string? InlineJson = null,
+    bool UpdateScheduleOnCram = false);
+
+public sealed record IngestStandaloneReportCommand(
+    string? SourceFilePath = null,
+    string? InlineJson = null,
+    string? SourceOrigin = null,
+    bool UpdateScheduleOnCram = false);
+
+public sealed record IngestStandaloneReportResponse(
+    SessionAnalysisReport Report,
+    RecordAnalysisToScheduleResponse? ScheduleResult);
 
 public sealed record AnalyzeWebAppResponse(
     string TargetPath,
@@ -51,50 +62,51 @@ public sealed class AnalyzeWebAppHandler(
             return AnalysisErrors.WebAppOrReportNotFound(command.WebAppDirectory);
         }
 
-        string rawInput;
-        if (command.InlineJson is not null)
-        {
-            rawInput = command.InlineJson.TrimStart('\uFEFF').Trim();
-        }
-        else if (!string.IsNullOrWhiteSpace(command.SourceFilePath))
-        {
-            var loadedRes = await JsonInputLoader.ReadInlineOrFileAsync(
-                command.SourceFilePath,
-                cancellationToken,
-                "Analysis.SourceNotFound",
-                workingDirectoryProvider);
-            if (!loadedRes.IsSuccess) return loadedRes.Error!;
-            rawInput = loadedRes.Value;
-        }
-        else
-        {
-            return new Error("Analysis.MissingPayload", "Pass an analysis JSON file path or '-' for stdin with --ingest.", ErrorType.Validation);
-        }
+        var payloadRes = await LoadRawJsonAsync(command.SourceFilePath, command.InlineJson, cancellationToken);
+        if (!payloadRes.IsSuccess) return payloadRes.Error!;
 
-        string rawReportJson;
-        try
-        {
-            using var doc = JsonDocument.Parse(rawInput);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", "Analysis ingest payload must be a JSON object.");
-            }
-            rawReportJson = rawInput;
-        }
-        catch (JsonException ex)
-        {
-            return AnalysisErrors.InvalidReportFormat(command.SourceFilePath ?? "-", $"Invalid analysis JSON: {ex.Message}");
-        }
-
-        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, rawReportJson, null, cancellationToken);
+        var savedRes = await reportStore.SaveReportToWebAppDirectoryAsync(fullWebDir, payloadRes.Value, null, cancellationToken);
         if (!savedRes.IsSuccess) return savedRes.Error!;
 
         if (reviewRecorder is not null)
         {
-            await reviewRecorder.HandleAsync(new RecordAnalysisToScheduleCommand(savedRes.Value.Report), cancellationToken);
+            await reviewRecorder.HandleAsync(
+                new RecordAnalysisToScheduleCommand(savedRes.Value.Report, UpdateScheduleOnCram: command.UpdateScheduleOnCram),
+                cancellationToken);
         }
 
         return savedRes;
+    }
+
+    public async Task<Result<IngestStandaloneReportResponse>> IngestStandaloneAsync(
+        IngestStandaloneReportCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var payloadRes = await LoadRawJsonAsync(command.SourceFilePath, command.InlineJson, cancellationToken);
+        if (!payloadRes.IsSuccess) return payloadRes.Error!;
+
+        var parseRes = reportStore.ParseAndValidateReport(payloadRes.Value, command.SourceFilePath ?? "standalone");
+        if (!parseRes.IsSuccess) return parseRes.Error!;
+
+        var report = parseRes.Value;
+        if (!string.IsNullOrWhiteSpace(command.SourceOrigin) && string.IsNullOrWhiteSpace(report.SourceOrigin))
+        {
+            report = report with { SourceOrigin = command.SourceOrigin.Trim() };
+        }
+
+        RecordAnalysisToScheduleResponse? scheduleRes = null;
+        if (reviewRecorder is not null)
+        {
+            var rec = await reviewRecorder.HandleAsync(
+                new RecordAnalysisToScheduleCommand(report, UpdateScheduleOnCram: command.UpdateScheduleOnCram),
+                cancellationToken);
+            if (!rec.IsSuccess) return rec.Error!;
+            scheduleRes = rec.Value;
+        }
+
+        return new IngestStandaloneReportResponse(report, scheduleRes);
     }
 
     public async Task<Result<AnalyzeWebAppResponse>> HandleAsync(
@@ -128,15 +140,55 @@ public sealed class AnalyzeWebAppHandler(
             summaryMd);
     }
 
+    private async Task<Result<string>> LoadRawJsonAsync(
+        string? sourceFilePath,
+        string? inlineJson,
+        CancellationToken cancellationToken)
+    {
+        string rawInput;
+        if (inlineJson is not null)
+        {
+            rawInput = inlineJson.TrimStart('\uFEFF').Trim();
+        }
+        else if (!string.IsNullOrWhiteSpace(sourceFilePath))
+        {
+            var loadedRes = await JsonInputLoader.ReadInlineOrFileAsync(
+                sourceFilePath,
+                cancellationToken,
+                "Analysis.SourceNotFound",
+                workingDirectoryProvider);
+            if (!loadedRes.IsSuccess) return loadedRes.Error!;
+            rawInput = loadedRes.Value;
+        }
+        else
+        {
+            return new Error("Analysis.MissingPayload", "Pass an analysis JSON file path or '-' for stdin with --ingest.", ErrorType.Validation);
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawInput);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return AnalysisErrors.InvalidReportFormat(sourceFilePath ?? "-", "Analysis ingest payload must be a JSON object.");
+            }
+            return rawInput;
+        }
+        catch (JsonException ex)
+        {
+            return AnalysisErrors.InvalidReportFormat(sourceFilePath ?? "-", $"Invalid analysis JSON: {ex.Message}");
+        }
+    }
+
     private static string BuildMarkdownOutput(IReadOnlyList<SessionAnalysisReport> included, int totalRunsFound)
     {
         if (included.Count == 1)
             return included[0].ToMarkdownReport();
 
         var sb = new StringBuilder();
-        var gradedRuns = included.Where(r => r.Summary.McqTotal > 0).ToList();
+        var gradedRuns = included.Where(r => r.Summary.GradedTotal > 0).ToList();
         string avgAccuracyText = gradedRuns.Count > 0
-            ? $"{gradedRuns.Average(r => r.Summary.McqAccuracyPercent).ToString("F1", CultureInfo.InvariantCulture)}%"
+            ? $"{gradedRuns.Average(r => r.Summary.GradedAccuracyPercent).ToString("F1", CultureInfo.InvariantCulture)}%"
             : "N/A";
         double avgDurationSec = included.Average(r => r.TotalDurationMs / 1000.0);
 
@@ -144,11 +196,11 @@ public sealed class AnalyzeWebAppHandler(
         sb.AppendLine();
         sb.AppendLine($"- **Workspace:** `{included[0].WorkspaceId}`");
         sb.AppendLine($"- **Average Graded Accuracy:** {avgAccuracyText}");
-        sb.AppendLine($"- **Average Duration:** {avgDurationSec.ToString("F1", CultureInfo.InvariantCulture)}s");
+        sb.AppendLine($"- **Average Active Duration:** {avgDurationSec.ToString("F1", CultureInfo.InvariantCulture)}s");
         sb.AppendLine();
 
         var frequentWeak = included
-            .SelectMany(r => r.WeakItemIds)
+            .SelectMany(r => r.WeakItemIds is { Count: > 0 } ? r.WeakItemIds : r.ComputeCanonicalWeakItemIds())
             .GroupBy(id => id, StringComparer.Ordinal)
             .OrderByDescending(g => g.Count())
             .ToList();

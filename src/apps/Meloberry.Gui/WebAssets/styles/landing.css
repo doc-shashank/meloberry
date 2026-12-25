@@ -135,9 +135,12 @@
   min-width: 0;
 }
 
+.landing-analytics-card,
 .landing-layout-editor-card,
 .landing-media-library-card {
   flex: 1 1 0;
+  padding: 15px 18px 14px;
+  gap: 8px;
 }
 
 .landing-card:hover {

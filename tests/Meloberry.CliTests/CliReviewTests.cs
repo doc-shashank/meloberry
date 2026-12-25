@@ -87,9 +87,9 @@ public sealed class CliReviewTests : IDisposable
         var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
         var reportPath = Path.Combine(_fx.TempRoot, "run1.analysis.json");
         var report = new SessionAnalysisReport(
-            "0.0", workspaceId, "Neuro Quiz",
+            "1.0", workspaceId, "Neuro Quiz",
             completedAt.AddMinutes(-3).ToString("O"), completedAt.ToString("O"), 180_000,
-            new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
+            new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
             [new SlideAnalysisEntry(1, questionId, "mcq", 12_000, 1, 1, [2], [1], false, false, null, null)],
             [questionId]);
         await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
@@ -132,7 +132,40 @@ public sealed class CliReviewTests : IDisposable
         Assert.True(revExportExit == ExitCodes.Success, $"review export failed: {revExportC.StandardOutput}\n{revExportC.StandardError}");
         Assert.True(File.Exists(reviewPkgPath));
 
-        // 7. Invalid subcommand & out-of-range --limit return ValidationError
+        // 7. mby verify <webDir> --static-only --json
+        var verifyC = new TestConsole();
+        var verifyExit = await CliApplicationRunner.ExecuteAsync(
+            ["verify", reviewWebDir, "--static-only", "--json"], verifyC, _fx.AppDataDir);
+        Assert.True(verifyExit == ExitCodes.Success, $"verify failed: {verifyC.StandardOutput}\n{verifyC.StandardError}");
+        using (var doc = JsonDocument.Parse(verifyC.StandardOutput))
+        {
+            Assert.True(doc.RootElement.GetProperty("data").GetProperty("passed").GetBoolean());
+        }
+
+        // 8. mby review insights --workspace <id> --top 10 --json
+        var insightsC = new TestConsole();
+        var insightsExit = await CliApplicationRunner.ExecuteAsync(
+            ["review", "insights", "--workspace", workspaceId, "--top", "10", "--json"], insightsC, _fx.AppDataDir);
+        Assert.True(insightsExit == ExitCodes.Success, $"review insights failed: {insightsC.StandardOutput}\n{insightsC.StandardError}");
+        using (var doc = JsonDocument.Parse(insightsC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal(1, data.GetProperty("totalReturned").GetInt32());
+            Assert.Contains("corneal reflex", data.GetProperty("items")[0].GetProperty("promptExcerpt").GetString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Meloberry Post-Study Remediation Brief", data.GetProperty("remediationPrompt").GetString());
+        }
+
+        // 9. mby review cram --workspace <id> -o <cramDir> --json
+        var cramWebDir = _fx.SubDir("cli_cram_web");
+        var cramC = new TestConsole();
+        var cramExit = await CliApplicationRunner.ExecuteAsync(
+            ["review", "cram", "--workspace", workspaceId, "-o", cramWebDir, "--json"], cramC, _fx.AppDataDir);
+        Assert.True(cramExit == ExitCodes.Success, $"review cram failed: {cramC.StandardOutput}\n{cramC.StandardError}");
+        Assert.True(File.Exists(Path.Combine(cramWebDir, "index.html")));
+        var cramAppJs = await File.ReadAllTextAsync(Path.Combine(cramWebDir, "app.js"));
+        Assert.Contains("\"sessionMode\":\"cram\"", cramAppJs);
+
+        // 10. Invalid subcommand & out-of-range --limit return ValidationError
         var badSubC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(["review", "unknown", "--json"], badSubC, _fx.AppDataDir));
         var badLimitC = new TestConsole();

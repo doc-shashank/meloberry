@@ -112,7 +112,8 @@ public sealed class BuildReviewDeckWorkflow(
                     SuppressSignal: true,
                     ThemeOverride: command.ThemeOverride,
                     PublishEventBus: false,
-                    SlideOrigins: deck.SlideOrigins),
+                    SlideOrigins: deck.SlideOrigins,
+                    SessionMode: "review"),
                 includeLintReport: false,
                 cancellationToken: cancellationToken);
 
@@ -158,6 +159,10 @@ public sealed class BuildReviewDeckWorkflow(
         try
         {
             var resolvedOutPath = ResolveExportOutputPath(command.OutputPath, asOf);
+            var questionOrigins = deck.SlideOrigins.ToDictionary(
+                kv => kv.Key,
+                kv => new QuestionOriginMetadata(kv.Value.SourceWorkspaceId, kv.Value.SourceQuestionId, kv.Value.SourceRefKey),
+                StringComparer.Ordinal);
             var exportRes = await exportPackageHandler.ExportResolvedWorkspaceAsync(
                 deck.Session,
                 storageDirectory: deck.StagingDirectory,
@@ -165,7 +170,8 @@ public sealed class BuildReviewDeckWorkflow(
                     Address: deck.Session.Id,
                     OutputPath: resolvedOutPath,
                     TargetPlatform: platform,
-                    IncludeLayout: command.IncludeLayout),
+                    IncludeLayout: command.IncludeLayout,
+                    QuestionOrigins: questionOrigins),
                 precomputedLintReport: null,
                 cancellationToken: cancellationToken);
 
@@ -227,19 +233,118 @@ public sealed class BuildReviewDeckWorkflow(
         if (queueRes.Value.DueCards.Count == 0)
             return new Error("Review.NoDueCards", "No spaced-repetition cards are currently due for review.", ErrorType.NotFound);
 
+        var candidatePairs = queueRes.Value.DueCards.Select(c => (c.WorkspaceId, c.QuestionId)).ToList();
+
+        return await SynthesizeDeckFromCandidatesAsync(
+            candidatePairs,
+            limit,
+            pruneOrphans,
+            title: $"Daily Review — {asOfUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
+            componentTitle: "Due Review Queue",
+            descriptionPrefix: "Spaced-repetition review deck",
+            emptyErrorCode: "Review.NoDueCards",
+            emptyErrorMessage: "No spaced-repetition cards are currently due for review.",
+            cancellationToken);
+    }
+
+    internal async Task<Result<BuildReviewDeckResponse>> BuildCustomDeckWebAppAsync(
+        IReadOnlyList<(string WorkspaceId, string QuestionId)> candidatePairs,
+        int limit,
+        string title,
+        string componentTitle,
+        string descriptionPrefix,
+        string sessionMode,
+        string? outputDirectory,
+        string defaultFolderName,
+        bool includeAllThemes,
+        string? themeOverride,
+        bool pruneOrphans,
+        string emptyErrorCode,
+        string emptyErrorMessage,
+        CancellationToken cancellationToken)
+    {
+        var synthesizedRes = await SynthesizeDeckFromCandidatesAsync(
+            candidatePairs,
+            limit,
+            pruneOrphans,
+            title,
+            componentTitle,
+            descriptionPrefix,
+            emptyErrorCode,
+            emptyErrorMessage,
+            cancellationToken);
+        if (!synthesizedRes.IsSuccess) return synthesizedRes.Error!;
+
+        var deck = synthesizedRes.Value;
+        try
+        {
+            var resolvedOutDir = string.IsNullOrWhiteSpace(outputDirectory)
+                ? Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), defaultFolderName)
+                : workingDirectoryProvider.NormalizeDirectoryPath(outputDirectory);
+
+            var compileRes = await compileWebAppHandler.CompileResolvedWorkspaceAsync(
+                deck.Session,
+                storageDirectory: deck.StagingDirectory,
+                command: new CompileWebAppCommand(
+                    Address: deck.Session.Id,
+                    OutputDirectory: resolvedOutDir,
+                    IncludeAllThemes: includeAllThemes,
+                    SuppressSignal: true,
+                    ThemeOverride: themeOverride,
+                    PublishEventBus: false,
+                    SlideOrigins: deck.SlideOrigins,
+                    SessionMode: sessionMode),
+                includeLintReport: false,
+                cancellationToken: cancellationToken);
+
+            if (!compileRes.IsSuccess) return compileRes.Error!;
+
+            return new BuildReviewDeckResponse(
+                deck.Session.Id,
+                deck.Session.Name,
+                compileRes.Value.OutputDirectory,
+                compileRes.Value.IndexHtmlPath,
+                deck.IncludedCount,
+                deck.SourceWorkspaceCount,
+                deck.OrphanedCount,
+                deck.PrunedOrphanCount);
+        }
+        finally
+        {
+            TemporaryWorkspaceCleanup.TryDeleteDirectory(deck.StagingDirectory);
+        }
+    }
+
+    private async Task<Result<SynthesizedReviewDeck>> SynthesizeDeckFromCandidatesAsync(
+        IReadOnlyList<(string WorkspaceId, string QuestionId)> candidatePairs,
+        int limit,
+        bool pruneOrphans,
+        string title,
+        string componentTitle,
+        string descriptionPrefix,
+        string emptyErrorCode,
+        string emptyErrorMessage,
+        CancellationToken cancellationToken)
+    {
+        if (limit < 1 || limit > 500)
+            return new Error("Review.InvalidLimit", $"Deck limit must be between 1 and 500 (received {limit}).", ErrorType.Validation);
+
+        if (candidatePairs.Count == 0)
+            return new Error(emptyErrorCode, emptyErrorMessage, ErrorType.NotFound);
+
         var sessionCache = new Dictionary<string, SessionLookupContext?>(StringComparer.Ordinal);
-        var resolvedItems = new List<ResolvedReviewQuestion>(Math.Min(limit, queueRes.Value.DueCards.Count));
+        var resolvedItems = new List<ResolvedReviewQuestion>(Math.Min(limit, candidatePairs.Count));
         var orphans = new List<(string WorkspaceId, string QuestionId)>();
 
-        foreach (var card in queueRes.Value.DueCards)
+        foreach (var (wsId, qId) in candidatePairs)
         {
             if (resolvedItems.Count >= limit)
                 break;
 
-            var lookup = await ResolveSourceQuestionAsync(card.WorkspaceId, card.QuestionId, sessionCache, cancellationToken);
+            var lookup = await ResolveSourceQuestionAsync(wsId, qId, sessionCache, cancellationToken);
             if (lookup is null)
             {
-                orphans.Add((card.WorkspaceId, card.QuestionId));
+                orphans.Add((wsId, qId));
                 continue;
             }
 
@@ -255,10 +360,10 @@ public sealed class BuildReviewDeckWorkflow(
         if (resolvedItems.Count == 0)
         {
             return new Error(
-                "Review.NoDueCards",
+                emptyErrorCode,
                 orphans.Count > 0
-                    ? $"All {orphans.Count} due card(s) referenced deleted workspaces or questions."
-                    : "No spaced-repetition cards are currently due for review.",
+                    ? $"All {orphans.Count} candidate card(s) referenced deleted workspaces or questions."
+                    : emptyErrorMessage,
                 ErrorType.NotFound);
         }
 
@@ -276,14 +381,13 @@ public sealed class BuildReviewDeckWorkflow(
             }
 
             var session = sessionRes.Value;
-            var title = $"Daily Review — {asOfUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
             session.SetName(title);
 
             var distinctWorkspaces = resolvedItems
                 .Select(i => i.SourceWorkspaceId)
                 .Distinct(StringComparer.Ordinal)
                 .Count();
-            session.SetDescription($"Spaced-repetition review deck ({resolvedItems.Count} due item(s) across {distinctWorkspaces} workspace(s)).");
+            session.SetDescription($"{descriptionPrefix} ({resolvedItems.Count} item(s) across {distinctWorkspaces} workspace(s)).");
 
             var compId = idGenerator.NewComponentId();
             var compRes = session.AddComponent(compId, ComponentKind.Quiz, QuizType.Mixed);
@@ -294,7 +398,7 @@ public sealed class BuildReviewDeckWorkflow(
             }
 
             var quizComponent = compRes.Value;
-            quizComponent.SetTitle("Due Review Queue");
+            quizComponent.SetTitle(componentTitle);
             var reviewQuiz = quizComponent.Quiz!;
 
             var slideOrigins = new Dictionary<string, SlideOriginMetadata>(StringComparer.Ordinal);
@@ -346,7 +450,7 @@ public sealed class BuildReviewDeckWorkflow(
                     return insRes.Error!;
                 }
 
-                slideOrigins[newQuestionId] = new SlideOriginMetadata(item.SourceWorkspaceId, item.SourceQuestionId);
+                slideOrigins[newQuestionId] = new SlideOriginMetadata(item.SourceWorkspaceId, item.SourceQuestionId, item.Question.RefKey);
             }
 
             return new SynthesizedReviewDeck(

@@ -5,7 +5,7 @@ using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Application.WebApp;
 
-public sealed record SlideOriginMetadata(string SourceWorkspaceId, string SourceQuestionId);
+public sealed record SlideOriginMetadata(string SourceWorkspaceId, string SourceQuestionId, string? SourceRefKey = null);
 
 public interface IWebAppGenerator
 {
@@ -13,7 +13,8 @@ public interface IWebAppGenerator
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
         string? outputDirectory, bool includeAllThemes = true, string? themeOverride = null, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null,
-        bool singleFile = false);
+        bool singleFile = false,
+        string sessionMode = "standard");
 }
 
 public interface IExternalSessionPreviewProvider

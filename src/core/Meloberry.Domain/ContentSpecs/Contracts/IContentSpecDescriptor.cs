@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Contracts;
 
@@ -17,6 +18,10 @@ public interface IContentSpecDescriptor
     string DisplayName { get; }
     ArticleBlockKind? BlockKind => null;
     QuestionType? QuestionType => null;
+    QuestionGradingKind GradingKind => QuestionType.HasValue ? QuestionGradingKind.Graded : QuestionGradingKind.NonQuestion;
+    bool IsCompositeQuestion => false;
+    long EasyCeilingMs => 15_000;
+    long HardFloorMs => 90_000;
 
     void CollectBlockAssets(ArticleBlock block, List<string> assets) { }
     void CollectQuestionAssets(Question question, List<string> assets) { }
