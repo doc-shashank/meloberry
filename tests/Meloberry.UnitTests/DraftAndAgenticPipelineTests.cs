@@ -1913,7 +1913,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task PrimePrompt_RendersWorkflowModes_MelomgHint_EducatorRole_And_5McqFallback()
+    public async Task PrimePrompt_RendersWorkflowModes_PdfHint_EducatorRole_And_5McqFallback()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -1933,7 +1933,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
             Description: "GFR and tubular transport",
             WorkflowMode: DraftWorkflowMode.LiveAgent,
             WorkingDirectory: ws,
-            UseMelomgForPdfs: true,
+            UsePdfExtraction: true,
             Components:
             [
                 new BlueprintComponent("a1", BlueprintComponentKind.Article, "Filtration",

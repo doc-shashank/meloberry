@@ -87,7 +87,7 @@ public sealed class SqliteUploadVaultStore(
             await using var insAsset = conn.CreateCommand();
             insAsset.Transaction = tx;
             insAsset.CommandText = """
-                INSERT OR IGNORE INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey)
+                INSERT OR IGNORE INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey)
                 VALUES ($sha, $ext, $kind, $len, $ts, NULL);
                 """;
             insAsset.Parameters.AddWithValue("$sha", sha256);
@@ -163,7 +163,7 @@ public sealed class SqliteUploadVaultStore(
         await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey
+            SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey
             FROM VaultAssets
             WHERE Sha256 = $sha
             LIMIT 1;
@@ -222,7 +222,7 @@ public sealed class SqliteUploadVaultStore(
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT l.SessionId, l.AssetAlias, l.Sha256, l.DisplayName, l.Role,
-                   COALESCE(v.MediaKind, 'unknown'), COALESCE(v.ByteLength, 0), l.LinkedAtUtc, v.MelomgCacheKey
+                   COALESCE(v.MediaKind, 'unknown'), COALESCE(v.ByteLength, 0), l.LinkedAtUtc, v.PdfCacheKey
             FROM SessionAssetLinks l
             LEFT JOIN VaultAssets v ON v.Sha256 = l.Sha256
             WHERE l.SessionId = $sid
@@ -243,7 +243,7 @@ public sealed class SqliteUploadVaultStore(
                 MediaKind: r.GetString(5),
                 ByteLength: r.GetInt64(6),
                 LinkedAtUtc: ParseTimestamp(r.GetString(7)),
-                MelomgCacheKey: r.IsDBNull(8) ? null : r.GetString(8)));
+                PdfCacheKey: r.IsDBNull(8) ? null : r.GetString(8)));
         }
 
         return results;
@@ -264,7 +264,7 @@ public sealed class SqliteUploadVaultStore(
         await using (var assetCmd = conn.CreateCommand())
         {
             assetCmd.CommandText = """
-                SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey
+                SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey
                 FROM VaultAssets
                 ORDER BY CreatedAtUtc DESC, Sha256 ASC;
                 """;
@@ -341,7 +341,7 @@ public sealed class SqliteUploadVaultStore(
                 MediaKind: a.MediaKind,
                 ByteLength: a.ByteLength,
                 CreatedAtUtc: a.CreatedAtUtc,
-                MelomgCacheKey: a.MelomgCacheKey,
+                PdfCacheKey: a.PdfCacheKey,
                 VaultFilePath: fullPath,
                 PixelWidth: pixelW,
                 PixelHeight: pixelH,
@@ -602,25 +602,25 @@ public sealed class SqliteUploadVaultStore(
         return copied;
     }
 
-    public async Task<string?> GetMelomgCacheKeyAsync(string sha256, CancellationToken cancellationToken = default)
+    public async Task<string?> GetPdfCacheKeyAsync(string sha256, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sha256)) return null;
         await appSettingsStore.EnsureInitializedAsync(cancellationToken);
         await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT MelomgCacheKey FROM VaultAssets WHERE Sha256 = $sha LIMIT 1;";
+        cmd.CommandText = "SELECT PdfCacheKey FROM VaultAssets WHERE Sha256 = $sha LIMIT 1;";
         cmd.Parameters.AddWithValue("$sha", sha256.Trim().ToLowerInvariant());
         var val = await cmd.ExecuteScalarAsync(cancellationToken);
         return val is DBNull or null ? null : val.ToString();
     }
 
-    public async Task SetMelomgCacheKeyAsync(string sha256, string cacheKey, CancellationToken cancellationToken = default)
+    public async Task SetPdfCacheKeyAsync(string sha256, string cacheKey, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sha256)) return;
         await appSettingsStore.EnsureInitializedAsync(cancellationToken);
         await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE VaultAssets SET MelomgCacheKey = $key WHERE Sha256 = $sha;";
+        cmd.CommandText = "UPDATE VaultAssets SET PdfCacheKey = $key WHERE Sha256 = $sha;";
         cmd.Parameters.AddWithValue("$sha", sha256.Trim().ToLowerInvariant());
         cmd.Parameters.AddWithValue("$key", string.IsNullOrWhiteSpace(cacheKey) ? DBNull.Value : cacheKey.Trim());
         await cmd.ExecuteNonQueryAsync(cancellationToken);
@@ -670,19 +670,19 @@ public sealed class SqliteUploadVaultStore(
             {
                 insCmd.Transaction = tx;
                 insCmd.CommandText = """
-                    INSERT INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, MelomgCacheKey)
+                    INSERT INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey)
                     VALUES ($sha, $ext, $kind, $len, $ts, $cache)
                     ON CONFLICT(Sha256) DO UPDATE SET
                         Extension = excluded.Extension,
                         ByteLength = excluded.ByteLength,
-                        MelomgCacheKey = COALESCE(VaultAssets.MelomgCacheKey, excluded.MelomgCacheKey);
+                        PdfCacheKey = COALESCE(VaultAssets.PdfCacheKey, excluded.PdfCacheKey);
                     """;
                 insCmd.Parameters.AddWithValue("$sha", newSha);
                 insCmd.Parameters.AddWithValue("$ext", normExt);
                 insCmd.Parameters.AddWithValue("$kind", existing.MediaKind);
                 insCmd.Parameters.AddWithValue("$len", info.Length);
                 insCmd.Parameters.AddWithValue("$ts", nowIso);
-                insCmd.Parameters.AddWithValue("$cache", (object?)existing.MelomgCacheKey ?? DBNull.Value);
+                insCmd.Parameters.AddWithValue("$cache", (object?)existing.PdfCacheKey ?? DBNull.Value);
                 await insCmd.ExecuteNonQueryAsync(cancellationToken);
             }
 
@@ -715,7 +715,7 @@ public sealed class SqliteUploadVaultStore(
             DeleteThumbnailsForSha(normOld);
         }
 
-        return new VaultAssetRecord(newSha, normExt, existing.MediaKind, info.Length, DateTimeOffset.UtcNow, existing.MelomgCacheKey);
+        return new VaultAssetRecord(newSha, normExt, existing.MediaKind, info.Length, DateTimeOffset.UtcNow, existing.PdfCacheKey);
     }
 
     private static async Task<Result<(string Sha256, string Extension, string MediaKind, long ByteLength)>> InspectAndHashAsync(
@@ -780,7 +780,7 @@ public sealed class SqliteUploadVaultStore(
         MediaKind: r.GetString(2),
         ByteLength: r.GetInt64(3),
         CreatedAtUtc: ParseTimestamp(r.GetString(4)),
-        MelomgCacheKey: r.IsDBNull(5) ? null : r.GetString(5));
+        PdfCacheKey: r.IsDBNull(5) ? null : r.GetString(5));
 
     private static DateTimeOffset ParseTimestamp(string raw) =>
         DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto)

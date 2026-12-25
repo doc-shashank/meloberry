@@ -56,7 +56,7 @@ public sealed class CreateManagedSessionHandler(
                 description: command.Description,
                 hasDescription: hasDescription,
                 workflowMode: null,
-                useMelomgForPdfs: null,
+                usePdfExtraction: null,
                 allowPlaceholdersOnFinalize: null,
                 sourceText: null,
                 hasSourceText: false);

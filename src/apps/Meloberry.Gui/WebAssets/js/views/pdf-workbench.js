@@ -394,7 +394,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
             <option value="">Choose a session / Vault PDF...</option>
             ${discoveredPdfs.map((p) => `
               <option value="${esc(p.fullPath)}" ${p.fullPath === selectedPdfPath ? "selected" : ""}>
-                ${esc(p.fileName)}${p.melomgCacheKey ? " [Indexed]" : ""}
+                ${esc(p.fileName)}${p.pdfCacheKey ? " [Indexed]" : ""}
               </option>
             `).join("")}
           </select>
@@ -428,22 +428,30 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
                   <strong style="font-size:12px;">Pages (${pageCount})</strong>
                   <div class="row gap-4">
                     <button type="button" class="btn btn-xs btn-ghost" id="wbPrevPage" ${currentPage <= 1 ? "disabled" : ""}>&larr;</button>
-                    <span class="muted" style="font-size:11.5px;">p.${currentPage}/${pageCount}</span>
+                    <input type="number" id="wbPageJump" class="input input-sm" style="width:54px;height:24px;padding:0 4px;text-align:center;" min="1" max="${Math.max(1, pageCount)}" value="${currentPage}" aria-label="Jump to page number" />
+                    <span class="muted" style="font-size:11.5px;">/${pageCount}</span>
                     <button type="button" class="btn btn-xs btn-ghost" id="wbNextPage" ${currentPage >= pageCount ? "disabled" : ""}>&rarr;</button>
                   </div>
                 </div>
                 <div class="pdf-wb-page-chips">
-                  ${Array.from({ length: Math.min(pageCount, 80) }, (_, idx) => {
-                    const p = idx + 1;
-                    const c = pageFigCountMap.get(p) || 0;
-                    const cls = [
-                      "pdf-wb-page-chip",
-                      p === currentPage ? "active" : "",
-                      c > 0 ? "has-figs" : "",
-                      suspectSet.has(p) ? "suspect" : ""
-                    ].filter(Boolean).join(" ");
-                    return `<button type="button" class="${cls}" data-wb-page="${p}" title="Page ${p}${c ? ` (${c} figure(s))` : ""}">${p}</button>`;
-                  }).join("")}
+                  ${(() => {
+                    const maxChips = 80;
+                    const half = Math.floor(maxChips / 2);
+                    const start = pageCount <= maxChips ? 1 : Math.max(1, Math.min(pageCount - maxChips + 1, currentPage - half));
+                    const end = Math.min(pageCount, start + maxChips - 1);
+                    const chips = [];
+                    for (let p = start; p <= end; p++) {
+                      const c = pageFigCountMap.get(p) || 0;
+                      const cls = [
+                        "pdf-wb-page-chip",
+                        p === currentPage ? "active" : "",
+                        c > 0 ? "has-figs" : "",
+                        suspectSet.has(p) ? "suspect" : ""
+                      ].filter(Boolean).join(" ");
+                      chips.push(`<button type="button" class="${cls}" data-wb-page="${p}" title="Page ${p}${c ? ` (${c} figure(s))` : ""}">${p}</button>`);
+                    }
+                    return chips.join("");
+                  })()}
                 </div>
               </div>
 
@@ -548,8 +556,9 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
           <button type="button" id="wbAutoMaskBtn" class="btn btn-xs btn-primary">Auto-Detect Labels</button>
           <button type="button" id="wbMaskRectBtn" class="btn btn-xs ${maskDrawMode === "rect" ? "btn-primary" : "btn-ghost"}">+ Draw Rect Mask</button>
           <button type="button" id="wbMaskPolyBtn" class="btn btn-xs ${maskDrawMode === "poly" ? "btn-primary" : "btn-ghost"}">
-            ${maskDrawMode === "poly" ? `Polygon (${polyDraftPts.length} pts · DblClick to close)` : "+ Draw Polygon Mask"}
+            ${maskDrawMode === "poly" ? `Polygon (${polyDraftPts.length} pts · DblClick or Finish)` : "+ Draw Polygon Mask"}
           </button>
+          ${maskDrawMode === "poly" ? `<button type="button" id="wbFinishPolyBtn" class="btn btn-xs btn-primary" ${polyDraftPts.length < 3 ? "disabled" : ""}>Finish Polygon</button>` : ""}
           <button type="button" id="wbClearMasksBtn" class="btn btn-xs btn-danger-ghost" ${masks.length === 0 ? "disabled" : ""}>Clear Masks</button>
         </div>
         <div class="row gap-6">
@@ -581,23 +590,34 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
                 const ty = ((mb.y - figBox.y) / Math.max(1, figBox.height)) * 100;
                 const rw = (mb.width / Math.max(1, figBox.width)) * 100;
                 const rh = (mb.height / Math.max(1, figBox.height)) * 100;
+                const liveStyle = extractOpts.obfuscateLabels
+                  ? (extractOpts.maskStyle === "whiteout"
+                    ? "background:rgba(255,255,255,0.92);"
+                    : extractOpts.maskStyle === "blur"
+                      ? "background:rgba(148,163,184,0.35);backdrop-filter:blur(5px);"
+                      : extractOpts.maskStyle === "pixelate"
+                        ? "background:repeating-conic-gradient(rgba(100,116,139,0.55) 0% 25%, rgba(226,232,240,0.55) 0% 50%) 50% / 8px 8px;"
+                        : `background:${esc(extractOpts.maskColorHex || "#18181b")};opacity:0.86;`)
+                  : "";
                 return `
                   <div class="pdf-wb-mask-rect ${m.index === activeMaskIndex ? "active" : ""}" data-mask-idx="${m.index}"
-                       style="left:${lx.toFixed(3)}%;top:${ty.toFixed(3)}%;width:${rw.toFixed(3)}%;height:${rh.toFixed(3)}%;"
+                       style="left:${lx.toFixed(3)}%;top:${ty.toFixed(3)}%;width:${rw.toFixed(3)}%;height:${rh.toFixed(3)}%;${liveStyle}"
                        title="${esc(labelOverrides[m.index] ?? m.labelText ?? `Mask #${m.index}`)}"></div>
                 `;
               }).join("")}
-              <svg class="pdf-wb-mask-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <svg class="pdf-wb-mask-svg" id="wbMaskSvg" viewBox="0 0 100 100" preserveAspectRatio="none">
                 ${masks.filter((m) => Array.isArray(m.polygon) && m.polygon.length >= 3).map((m) => {
                   const pts = m.polygon
                     .map((p) => `${(((p.x - figBox.x) / Math.max(1, figBox.width)) * 100).toFixed(2)},${(((p.y - figBox.y) / Math.max(1, figBox.height)) * 100).toFixed(2)}`)
                     .join(" ");
-                  return `<polygon points="${pts}" fill="rgba(245,158,11,0.34)" stroke="#f59e0b" stroke-width="0.6" />`;
+                  const polyFill = extractOpts.obfuscateLabels
+                    ? (extractOpts.maskStyle === "whiteout" ? "rgba(255,255,255,0.92)" : esc(extractOpts.maskColorHex || "#18181b"))
+                    : "rgba(245,158,11,0.34)";
+                  return `<polygon points="${pts}" fill="${polyFill}" fill-opacity="${extractOpts.obfuscateLabels ? "0.86" : "0.34"}" stroke="#f59e0b" stroke-width="0.6" />`;
                 }).join("")}
-                ${polyDraftPts.length > 0 ? `
-                  <polyline points="${polyDraftPts.map((p) => `${p.nx.toFixed(2)},${p.ny.toFixed(2)}`).join(" ")}"
-                            fill="rgba(184,41,91,0.18)" stroke="var(--accent)" stroke-width="0.7" stroke-dasharray="1.5 1" />
-                ` : ""}
+                <polyline id="wbPolyDraftLine"
+                          points="${polyDraftPts.map((p) => `${p.nx.toFixed(2)},${p.ny.toFixed(2)}`).join(" ")}"
+                          fill="rgba(184,41,91,0.18)" stroke="var(--accent)" stroke-width="0.7" stroke-dasharray="1.5 1" />
               </svg>
             </div>
           </div>
@@ -766,6 +786,16 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         void renderCurrentPage();
       }
     });
+    containerEl.querySelector("#wbPageJump")?.addEventListener("change", (e) => {
+      if (!docState) return;
+      const target = Math.max(1, Math.min(docState.pageCount, parseInt(e.target.value, 10) || 1));
+      e.target.value = String(target);
+      if (target !== currentPage) {
+        currentPage = target;
+        stage = "page";
+        void renderCurrentPage();
+      }
+    });
     for (const chip of containerEl.querySelectorAll("[data-wb-page]")) {
       chip.addEventListener("click", () => {
         const p = Number(chip.dataset.wbPage);
@@ -794,6 +824,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
     });
     containerEl.querySelector("#wbOptMask")?.addEventListener("change", (e) => {
       extractOpts.obfuscateLabels = e.target.checked;
+      if (stage === "masks") render();
     });
     containerEl.querySelector("#wbOptCoords")?.addEventListener("change", (e) => {
       extractOpts.emitCoords = e.target.checked;
@@ -812,9 +843,11 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
     });
     containerEl.querySelector("#wbMaskStyle")?.addEventListener("change", (e) => {
       extractOpts.maskStyle = e.target.value || "solid";
+      if (stage === "masks") render();
     });
     containerEl.querySelector("#wbMaskColor")?.addEventListener("change", (e) => {
       extractOpts.maskColorHex = e.target.value || "#18181b";
+      if (stage === "masks") render();
     });
 
     // Page Stage Metadata & Drawing
@@ -1149,15 +1182,25 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         window.addEventListener("mouseup", onUp);
       });
     } else if (maskDrawMode === "poly") {
-      overlay.addEventListener("click", (e) => {
-        const rect = frame.getBoundingClientRect();
-        const nx = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-        const ny = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
-        polyDraftPts.push({ nx, ny });
-        render();
-      });
-      overlay.addEventListener("dblclick", async (e) => {
-        e.preventDefault();
+      const updatePolyDraftInPlace = () => {
+        const polyLine = containerEl.querySelector("#wbPolyDraftLine");
+        if (polyLine) {
+          polyLine.setAttribute(
+            "points",
+            polyDraftPts.map((p) => `${p.nx.toFixed(2)},${p.ny.toFixed(2)}`).join(" ")
+          );
+        }
+        const polyBtn = containerEl.querySelector("#wbMaskPolyBtn");
+        if (polyBtn) {
+          polyBtn.textContent = `Polygon (${polyDraftPts.length} pts · DblClick or Finish)`;
+        }
+        const finishBtn = containerEl.querySelector("#wbFinishPolyBtn");
+        if (finishBtn) {
+          finishBtn.disabled = polyDraftPts.length < 3;
+        }
+      };
+
+      const commitPolygonMask = async () => {
         if (polyDraftPts.length < 3) return;
         const pts = polyDraftPts.map((p) => [
           Number((figBox.x + (p.nx / 100) * figBox.width).toFixed(2)),
@@ -1176,7 +1219,26 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
           await refreshFigureMaskStage();
         } catch (err) {
           toast(err.message, "error");
+          render();
         }
+      };
+
+      containerEl.querySelector("#wbFinishPolyBtn")?.addEventListener("click", () => {
+        void commitPolygonMask();
+      });
+
+      overlay.addEventListener("click", (e) => {
+        // Ignore the second click of a double-click so it doesn't append a duplicate closing vertex
+        if (e.detail >= 2) return;
+        const rect = frame.getBoundingClientRect();
+        const nx = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+        const ny = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+        polyDraftPts.push({ nx, ny });
+        updatePolyDraftInPlace();
+      });
+      overlay.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        void commitPolygonMask();
       });
     }
   };

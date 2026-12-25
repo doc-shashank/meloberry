@@ -167,7 +167,7 @@ public sealed class UnpackPdfHandler(
         transactionManager?.NotifyDirectoryMutating(fullSourcesDir);
         transactionManager?.NotifyWorkspaceMutating(fullWorkspace);
 
-        // Preferred path: single-pass MELOMG `bundle` when label obfuscation and confidence override are not requested
+        // Preferred path: single-pass PDF `bundle` when label obfuscation and confidence override are not requested
         // and no custom separate assets directory override is demanded.
         bool canTrySinglePassBundle = !command.ObfuscateLabels &&
                                       !command.ConfidenceThreshold.HasValue &&
@@ -175,8 +175,8 @@ public sealed class UnpackPdfHandler(
 
         if (canTrySinglePassBundle)
         {
-            var bundleTarget = !string.IsNullOrWhiteSpace(vaultAsset?.MelomgCacheKey)
-                ? vaultAsset.MelomgCacheKey!
+            var bundleTarget = !string.IsNullOrWhiteSpace(vaultAsset?.PdfCacheKey)
+                ? vaultAsset.PdfCacheKey!
                 : fullPdf;
 
             var splitMode = pattern switch
@@ -255,7 +255,7 @@ public sealed class UnpackPdfHandler(
         CancellationToken cancellationToken)
     {
         if (uploadVaultStore is not null && vaultAsset is not null && !string.IsNullOrWhiteSpace(bundle.DocumentId))
-            await uploadVaultStore.SetMelomgCacheKeyAsync(vaultAsset.Sha256, bundle.DocumentId, cancellationToken);
+            await uploadVaultStore.SetPdfCacheKeyAsync(vaultAsset.Sha256, bundle.DocumentId, cancellationToken);
 
         var warnings = new List<string>();
         var changedAssets = new List<string>();
@@ -406,13 +406,13 @@ public sealed class UnpackPdfHandler(
         var warnings = new List<string>();
         _ = fullAssetsDir;
 
-        // 1. Index PDF via melomg (reusing Vault cache key when available)
+        // 1. Index PDF via native PDF engine (reusing Vault cache key when available)
         PdfDocumentSummaryDto? doc = null;
         if (!command.ConfidenceThreshold.HasValue &&
             vaultAsset is not null &&
-            !string.IsNullOrWhiteSpace(vaultAsset.MelomgCacheKey))
+            !string.IsNullOrWhiteSpace(vaultAsset.PdfCacheKey))
         {
-            var cachedRes = await pdfPort.GetDocumentSummaryAsync(vaultAsset.MelomgCacheKey, fullPdf, cancellationToken);
+            var cachedRes = await pdfPort.GetDocumentSummaryAsync(vaultAsset.PdfCacheKey, fullPdf, cancellationToken);
             if (cachedRes.IsSuccess && !string.IsNullOrWhiteSpace(cachedRes.Value.DocumentId))
                 doc = cachedRes.Value;
         }
@@ -429,7 +429,7 @@ public sealed class UnpackPdfHandler(
             doc = ingestRes.Value;
 
             if (uploadVaultStore is not null && vaultAsset is not null && !string.IsNullOrWhiteSpace(doc.DocumentId))
-                await uploadVaultStore.SetMelomgCacheKeyAsync(vaultAsset.Sha256, doc.DocumentId, cancellationToken);
+                await uploadVaultStore.SetPdfCacheKeyAsync(vaultAsset.Sha256, doc.DocumentId, cancellationToken);
         }
 
         var effectiveTarget = !string.IsNullOrWhiteSpace(doc.DocumentId) ? doc.DocumentId : fullPdf;

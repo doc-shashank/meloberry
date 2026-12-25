@@ -19,6 +19,27 @@ public sealed class SqliteAppSettingsStore(MeloberryStorageOptions options)
             await ConfigureBusyTimeoutAsync(conn, cancellationToken);
             await using (var cmd = conn.CreateCommand())
             {
+                cmd.CommandText = "PRAGMA table_info(VaultAssets);";
+                bool hasRows = false;
+                bool hasPdfCacheKey = false;
+                await using (var r = await cmd.ExecuteReaderAsync(cancellationToken))
+                {
+                    while (await r.ReadAsync(cancellationToken))
+                    {
+                        hasRows = true;
+                        if (!r.IsDBNull(1) && string.Equals(r.GetString(1), "PdfCacheKey", StringComparison.OrdinalIgnoreCase))
+                            hasPdfCacheKey = true;
+                    }
+                }
+                if (hasRows && !hasPdfCacheKey)
+                {
+                    await using var drop = conn.CreateCommand();
+                    drop.CommandText = "DROP TABLE IF EXISTS VaultAssets;";
+                    await drop.ExecuteNonQueryAsync(cancellationToken);
+                }
+            }
+            await using (var cmd = conn.CreateCommand())
+            {
                 cmd.CommandText = """
                     CREATE TABLE IF NOT EXISTS LayoutProfiles (TargetType TEXT PRIMARY KEY, PropertiesJson TEXT NOT NULL, UpdatedAtUtc TEXT NOT NULL);
                     CREATE TABLE IF NOT EXISTS WorkspaceRegistry (
@@ -43,7 +64,7 @@ public sealed class SqliteAppSettingsStore(MeloberryStorageOptions options)
                         MediaKind TEXT NOT NULL,
                         ByteLength INTEGER NOT NULL,
                         CreatedAtUtc TEXT NOT NULL,
-                        MelomgCacheKey TEXT NULL
+                        PdfCacheKey TEXT NULL
                     );
                     CREATE TABLE IF NOT EXISTS SessionAssetLinks (
                         SessionId TEXT NOT NULL,

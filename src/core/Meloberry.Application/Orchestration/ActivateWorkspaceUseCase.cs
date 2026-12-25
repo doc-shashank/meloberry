@@ -77,7 +77,7 @@ public sealed class ActivateWorkspaceHandler(
                 description: command.Description,
                 hasDescription: updateDescription,
                 workflowMode: null,
-                useMelomgForPdfs: null,
+                usePdfExtraction: null,
                 allowPlaceholdersOnFinalize: null,
                 sourceText: null,
                 hasSourceText: false);

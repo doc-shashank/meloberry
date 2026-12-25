@@ -117,4 +117,27 @@ public sealed class PdfAbsorptionFeatureTests
         var mcq = SpecExtractionPreset.ForSpecTopic("mcq");
         Assert.False(mcq.ObfuscateLabels);
     }
+
+    [Fact]
+    public void ExtractionOptions_UseSavedMasksOnly_DisablesAutoDetectionWhileRespectingMaskMode()
+    {
+        var relabelOpts = ExtractionOptions.Create(
+            obfuscateAllLabels: true,
+            emitCoords: true,
+            useSavedMasksOnly: true);
+        Assert.True(relabelOpts.IsSuccess);
+        Assert.False(relabelOpts.Value.ObfuscateAllLabels);
+        Assert.Equal(MaskOutputMode.Apply, relabelOpts.Value.MaskMode);
+        Assert.True(relabelOpts.Value.EmitCoords);
+
+        var exploreOpts = ExtractionOptions.Create(
+            obfuscateAllLabels: false,
+            detectLabelsOnly: true,
+            emitCoords: true,
+            useSavedMasksOnly: true);
+        Assert.True(exploreOpts.IsSuccess);
+        Assert.False(exploreOpts.Value.ObfuscateAllLabels);
+        Assert.Equal(MaskOutputMode.MetadataOnly, exploreOpts.Value.MaskMode);
+        Assert.True(exploreOpts.Value.EmitCoords);
+    }
 }

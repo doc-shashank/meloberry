@@ -33,15 +33,7 @@ internal static class RelationshipProber
             return 1;
         }
 
-        var targetFull = Path.GetFullPath(targetPath);
-        var melomgRoot = Path.GetFullPath(Path.Combine(repoRoot, "modules", "melomg")).TrimEnd('\\', '/');
-        var isMelomgTarget = target.Trim().Equals("melomg", StringComparison.OrdinalIgnoreCase)
-            || targetFull.Equals(melomgRoot, StringComparison.OrdinalIgnoreCase)
-            || targetFull.StartsWith(melomgRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-
-        var scanRoot = isMelomgTarget
-            ? Path.Combine(repoRoot, "modules", "melomg", "src")
-            : Path.Combine(repoRoot, "src");
+        var scanRoot = Path.Combine(repoRoot, "src");
 
         var targetFiles = ProbePathHelper.EnumerateCsFiles(targetPath);
         var allKnownFiles = new List<string>();
@@ -340,10 +332,6 @@ internal static class RelationshipProber
         if (relPath.Contains("Meloberry.Infrastructure", StringComparison.OrdinalIgnoreCase)) return "Infrastructure";
         if (relPath.Contains("Meloberry.Cli", StringComparison.OrdinalIgnoreCase)) return "CLI";
         if (relPath.Contains("Meloberry.Gui", StringComparison.OrdinalIgnoreCase)) return "GUI";
-        if (relPath.Contains("Melomg.Domain", StringComparison.OrdinalIgnoreCase)) return "MelomgDomain";
-        if (relPath.Contains("Melomg.Application", StringComparison.OrdinalIgnoreCase)) return "MelomgApplication";
-        if (relPath.Contains("Melomg.Infrastructure", StringComparison.OrdinalIgnoreCase)) return "MelomgInfrastructure";
-        if (relPath.Contains("Melomg.Cli", StringComparison.OrdinalIgnoreCase)) return "MelomgCLI";
         return "Other";
     }
 

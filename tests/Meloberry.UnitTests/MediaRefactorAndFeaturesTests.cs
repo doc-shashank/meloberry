@@ -21,7 +21,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task IngestPdfWithCache_PersistsAndReusesVaultMelomgCacheKey_AndRecoversOnCacheEviction()
+    public async Task IngestPdfWithCache_PersistsAndReusesVaultPdfCacheKey_AndRecoversOnCacheEviction()
     {
         var fakePort = new CachingFakePdfPort();
         using var sp = _fx.CreateProvider("appdata_pdf_cache", services =>
@@ -45,13 +45,13 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         var up2 = (await upload.HandleAsync(new UploadSessionAssetCommand(s2.SessionId, srcPdf))).Value;
         Assert.True(up2.Deduplicated);
 
-        // 1. First ingest runs melomg and persists MelomgCacheKey on the Vault asset
+        // 1. First ingest runs native PDF engine and persists PdfCacheKey on the Vault asset
         var r1 = await ingest.HandleAsync(new IngestPdfWithCacheCommand(up1.VaultFilePath, s1.StorageDirectory));
         Assert.True(r1.IsSuccess, r1.Error?.Description);
         Assert.False(r1.Value.ReusedFromVaultCache);
         Assert.Equal("Doc_Cached_001", r1.Value.Summary.DocumentId);
         Assert.Equal(1, fakePort.IngestCalls);
-        Assert.Equal("Doc_Cached_001", await vault.GetMelomgCacheKeyAsync(up1.Sha256));
+        Assert.Equal("Doc_Cached_001", await vault.GetPdfCacheKeyAsync(up1.Sha256));
 
         // 2. Second ingest for the identical PDF in another session hits Vault cache instantly without re-running ingest
         var r2 = await ingest.HandleAsync(new IngestPdfWithCacheCommand(up2.VaultFilePath, s2.StorageDirectory));
@@ -61,7 +61,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         Assert.Equal(1, fakePort.IngestCalls);
         Assert.Equal(1, fakePort.GetSummaryCalls);
 
-        // 3. If MELOMG cache is cleared (GetDocumentSummary returns NotFound), handler transparently re-ingests
+        // 3. If PDF cache is cleared (GetDocumentSummary returns NotFound), handler transparently re-ingests
         fakePort.SimulateCacheEvicted = true;
         var r3 = await ingest.HandleAsync(new IngestPdfWithCacheCommand(up2.VaultFilePath, s2.StorageDirectory));
         Assert.True(r3.IsSuccess, r3.Error?.Description);
@@ -283,7 +283,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
 
         var up1 = (await upload.HandleAsync(new UploadSessionAssetCommand(s1.SessionId, pdfPath))).Value;
         await upload.HandleAsync(new UploadSessionAssetCommand(s2.SessionId, pdfPath));
-        await vault.SetMelomgCacheKeyAsync(up1.Sha256, "Doc_Atlas_77");
+        await vault.SetPdfCacheKeyAsync(up1.Sha256, "Doc_Atlas_77");
 
         var overview = await libHandler.HandleAsync(new GetMediaLibraryQuery());
         Assert.Equal(1, overview.UniqueAssetCount);
@@ -291,7 +291,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         Assert.Equal(up1.ByteLength, overview.UniqueBytes);
         Assert.Equal(up1.ByteLength * 2, overview.LogicalReferencedBytes);
         Assert.Equal(up1.ByteLength, overview.SavedBytes);
-        Assert.Equal("Doc_Atlas_77", overview.Assets[0].MelomgCacheKey);
+        Assert.Equal("Doc_Atlas_77", overview.Assets[0].PdfCacheKey);
 
         // WorkspacePdfDiscoveryService should surface Vault-linked PDFs for a managed session directory
         var foundPdfs = await discovery.HandleAsync(new DiscoverWorkspacePdfsQuery(s1.StorageDirectory));
@@ -299,7 +299,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         var discovered = Assert.Single(foundPdfs.Value);
         Assert.Equal("vault", discovered.Source);
         Assert.Equal("atlas.pdf", discovered.FileName);
-        Assert.Equal("Doc_Atlas_77", discovered.MelomgCacheKey);
+        Assert.Equal("Doc_Atlas_77", discovered.PdfCacheKey);
     }
 
     private sealed class CachingFakePdfPort : IPdfFigureExtractionPort

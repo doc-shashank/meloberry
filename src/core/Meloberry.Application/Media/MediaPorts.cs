@@ -110,7 +110,7 @@ public sealed record DiscoveredWorkspacePdfDto(
     DateTimeOffset LastWriteTimeUtc,
     string Source = "workspace",
     string? Sha256 = null,
-    string? MelomgCacheKey = null);
+    string? PdfCacheKey = null);
 
 public interface IWorkspacePdfDiscoveryService
 {

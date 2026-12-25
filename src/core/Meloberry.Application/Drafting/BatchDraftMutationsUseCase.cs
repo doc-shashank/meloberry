@@ -14,7 +14,7 @@ public sealed record DraftBatchStep(
     string? Description = null,
     bool HasDescription = false,
     DraftWorkflowMode? WorkflowMode = null,
-    bool? UseMelomgForPdfs = null,
+    bool? UsePdfExtraction = null,
     bool? AllowPlaceholdersOnFinalize = null,
     string? SourceText = null,
     bool HasSourceText = false,
@@ -234,7 +234,7 @@ public sealed class BatchDraftMutationsHandler(
                     Description: step.Description,
                     HasDescription: step.HasDescription || step.Description is not null,
                     WorkflowMode: step.WorkflowMode,
-                    UseMelomgForPdfs: step.UseMelomgForPdfs,
+                    UsePdfExtraction: step.UsePdfExtraction,
                     AllowPlaceholdersOnFinalize: step.AllowPlaceholdersOnFinalize,
                     SourceText: step.SourceText,
                     HasSourceText: step.HasSourceText || step.SourceText is not null);

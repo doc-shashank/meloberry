@@ -16,7 +16,7 @@ public sealed record IngestPdfWithCacheResponse(
 
 /// <summary>
 /// Indexes a PDF through <see cref="IPdfFigureExtractionPort"/> while transparently reusing
-/// and persisting <c>MelomgCacheKey</c> entries inside <see cref="IUploadVaultStore"/> so
+/// and persisting <c>PdfCacheKey</c> entries inside <see cref="IUploadVaultStore"/> so
 /// previously analyzed PDFs load instantaneously across study sessions.
 /// </summary>
 public sealed class IngestPdfWithCacheHandler(
@@ -41,14 +41,14 @@ public sealed class IngestPdfWithCacheHandler(
             if (!command.Refresh &&
                 !command.ConfidenceOverride.HasValue &&
                 vaultAsset is not null &&
-                !string.IsNullOrWhiteSpace(vaultAsset.MelomgCacheKey))
+                !string.IsNullOrWhiteSpace(vaultAsset.PdfCacheKey))
             {
-                var cachedRes = await pdfPort.GetDocumentSummaryAsync(vaultAsset.MelomgCacheKey, target, cancellationToken);
+                var cachedRes = await pdfPort.GetDocumentSummaryAsync(vaultAsset.PdfCacheKey, target, cancellationToken);
                 if (cachedRes.IsSuccess)
                 {
                     command.OnProgress?.Invoke(new PdfProgressDto(
                         Stage: "cache.hit",
-                        Message: $"Reused cached MELOMG analysis ({vaultAsset.MelomgCacheKey}).",
+                        Message: $"Reused cached PDF analysis ({vaultAsset.PdfCacheKey}).",
                         Percent: 100));
                     return new IngestPdfWithCacheResponse(
                         Summary: cachedRes.Value,
@@ -73,7 +73,7 @@ public sealed class IngestPdfWithCacheHandler(
             vaultAsset is not null &&
             !string.IsNullOrWhiteSpace(ingestRes.Value.DocumentId))
         {
-            await uploadVaultStore.SetMelomgCacheKeyAsync(
+            await uploadVaultStore.SetPdfCacheKeyAsync(
                 vaultAsset.Sha256,
                 ingestRes.Value.DocumentId,
                 cancellationToken);

@@ -89,9 +89,11 @@ public sealed class PdfRpcController(
             {
                 var provider = RpcParams.GetString(parameters, "provider") ?? "directml";
                 var includeModel = RpcParams.GetBool(parameters, "includeModel", defaultValue: true);
+                var force = RpcParams.GetBool(parameters, "force", defaultValue: false);
                 var res = await pdfPort.EnsureRuntimeAsync(
                     provider,
                     includeModel,
+                    force,
                     msg => transport.PostEvent("pdf.progress", new { stage = "runtime.install", message = msg }),
                     cancellationToken);
                 return RpcParams.Box(res);
@@ -586,6 +588,15 @@ public sealed class PdfRpcController(
         string tableFormat = RpcParams.GetString(parameters, "tableFormat")
             ?? ExtractionOptions.FormatTableFormat(preset.TableFormat);
 
+        bool? explicitSavedMasksOnly = RpcParams.GetNullableBool(parameters, "useSavedMasksOnly");
+        bool useSavedMasksOnly = explicitSavedMasksOnly ?? false;
+        if (!explicitSavedMasksOnly.HasValue)
+        {
+            var detailRes = await getTargetHandler.HandleAsync(new GetTargetQuery(target.Trim(), ViewMode.Full), ct);
+            if (detailRes.IsSuccess && detailRes.Value.Figure?.LabelMasks is { Count: > 0 })
+                useSavedMasksOnly = true;
+        }
+
         string? explicitOutDir = RpcParams.GetString(parameters, "outputDirectory");
         string? outputSubdir = string.IsNullOrWhiteSpace(explicitOutDir) ? (RpcParams.GetString(parameters, "outputSubdirectory") ?? "assets") : null;
 
@@ -615,7 +626,8 @@ public sealed class PdfRpcController(
                 TightLabelMasks: RpcParams.GetBool(parameters, "tightLabelMasks"),
                 MaskPaddingPx: RpcParams.GetNullableInt(parameters, "maskPaddingPx"),
                 SplitPanels: RpcParams.GetBool(parameters, "splitPanels"),
-                PreserveVectors: RpcParams.GetBool(parameters, "preserveVectors")),
+                PreserveVectors: RpcParams.GetBool(parameters, "preserveVectors"),
+                UseSavedMasksOnly: useSavedMasksOnly),
             ct);
         if (!extractRes.IsSuccess) return extractRes.Error!;
 
@@ -657,7 +669,8 @@ public sealed class PdfRpcController(
         var (cleanCaption, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(artifact.Caption);
         var (cleanLabel, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(artifact.Label);
 
-        ApplyPresetDataMapping(specTopic, dataObj, relImagePath, cleanCaption, cleanLabel, artifact.Masks, rawArtifact.OutputMarkdownPath, customLabels);
+        var mappingRes = ApplyPresetDataMapping(specTopic, dataObj, relImagePath, cleanCaption, cleanLabel, artifact.Masks, rawArtifact.OutputMarkdownPath, customLabels);
+        if (!mappingRes.IsSuccess) return mappingRes.Error!;
 
         using var docJson = JsonDocument.Parse(dataObj.ToJsonString());
         JsonElement shapedData = docJson.RootElement.Clone();
@@ -699,7 +712,7 @@ public sealed class PdfRpcController(
         });
     }
 
-    internal static void ApplyPresetDataMapping(
+    internal static Result ApplyPresetDataMapping(
         string specTopic,
         JsonObject dataObj,
         string relImagePath,
@@ -732,13 +745,15 @@ public sealed class PdfRpcController(
                         rowArr.Add(cells);
                     }
                     dataObj["rows"] = rowArr;
-                    return;
+                    return Result.Success();
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(relImagePath))
-                dataObj["imagePath"] = relImagePath;
-            return;
+            return new Error(
+                "Pdf.TableParseFailed",
+                "No structured GFM Markdown table could be parsed from the selected PDF region.",
+                ErrorType.Validation,
+                Hint: "Select a figure with category 'table' containing selectable PDF text, or attach this crop as an 'image' spec instead.");
         }
 
         if (!string.IsNullOrWhiteSpace(relImagePath))
@@ -753,7 +768,7 @@ public sealed class PdfRpcController(
             {
                 dataObj["alt"] = cleanCaption ?? cleanLabel;
             }
-            return;
+            return Result.Success();
         }
 
         if (normalizedTopic is "relabel" or "question-relabel")
@@ -780,7 +795,7 @@ public sealed class PdfRpcController(
                 dataObj["prompt"] = !string.IsNullOrWhiteSpace(cleanCaption)
                     ? $"Label the structures shown in {cleanCaption}."
                     : "Label the highlighted structures in the diagram.";
-            return;
+            return Result.Success();
         }
 
         if (normalizedTopic is "diagram-explore" or "diagram_explore")
@@ -810,6 +825,8 @@ public sealed class PdfRpcController(
                 dataObj["title"] = cleanCaption ?? cleanLabel;
             }
         }
+
+        return Result.Success();
     }
 
     internal static bool TryParseGfmTable(string markdown, out List<string> headers, out List<List<string>> rows)

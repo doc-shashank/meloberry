@@ -36,14 +36,22 @@ public sealed class InProcessPdfExtractionAdapter(
         return res.IsSuccess ? MapRuntimeStatus(res.Value) : res.Error!;
     }
 
+    public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(
+        string provider,
+        bool includeModel,
+        Action<string>? onProgress,
+        CancellationToken ct = default) =>
+        EnsureRuntimeAsync(provider, includeModel, force: false, onProgress, ct);
+
     public async Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(
         string provider,
         bool includeModel,
+        bool force,
         Action<string>? onProgress,
         CancellationToken ct = default)
     {
         var res = await installRuntimeHandler.HandleAsync(
-            new InstallRuntimeCommand(Provider: provider, IncludeModel: includeModel, Force: false),
+            new InstallRuntimeCommand(Provider: provider, IncludeModel: includeModel, Force: force),
             onProgress,
             ct);
         return res.IsSuccess ? MapRuntimeStatus(res.Value) : res.Error!;
@@ -157,7 +165,8 @@ public sealed class InProcessPdfExtractionAdapter(
             TightLabelMasks: request.TightLabelMasks || (defaults?.TightLabelMasks ?? false),
             MaskPaddingPx: request.MaskPaddingPx ?? defaults?.MaskPaddingPx,
             SplitPanels: request.SplitPanels,
-            PreserveVectors: request.PreserveVectors);
+            PreserveVectors: request.PreserveVectors,
+            UseSavedMasksOnly: request.UseSavedMasksOnly);
 
         var res = await extractFiguresHandler.HandleAsync(cmd, ct);
         if (!res.IsSuccess) return res.Error!;

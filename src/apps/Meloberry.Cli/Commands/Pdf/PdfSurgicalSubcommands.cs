@@ -39,12 +39,18 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf render <pdfPath|docId> [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [-o dir]", context.GlobalOptions.Json);
 
             var rawTarget = context.PositionalArgs[1].Trim();
-            string docId = rawTarget;
+            var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
+            var resolvedPdf = File.Exists(rawTarget)
+                ? Path.GetFullPath(rawTarget)
+                : (Directory.Exists(workspace) && File.Exists(Path.Combine(workspace, rawTarget))
+                    ? Path.GetFullPath(Path.Combine(workspace, rawTarget))
+                    : rawTarget);
+            string docId = resolvedPdf;
 
-            if (File.Exists(rawTarget) || (!AddressResolver.LooksLikeEntityIdAddress(rawTarget) && rawTarget.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
+            if (File.Exists(resolvedPdf) || (!AddressResolver.LooksLikeEntityIdAddress(rawTarget) && rawTarget.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
             {
                 var ingestRes = await coreIngestPdfHandler.HandleAsync(
-                    new IngestPdfCommand(TargetPath: Path.GetFullPath(rawTarget), RetainDatabase: true),
+                    new IngestPdfCommand(TargetPath: Path.GetFullPath(resolvedPdf), RetainDatabase: true),
                     context.CancellationToken);
                 if (!ingestRes.IsSuccess)
                     return ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -233,6 +239,24 @@ public sealed partial class PdfCliCommand
 
             CliCommandHelpers.WriteOutput(context, res.Value, $"Removed {res.Value.EntityKind} '{res.Value.DeletedId}'.");
             return ExitCodes.Success;
+        }
+
+        private async Task<int> HandleCheckDocumentAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf check <docId> [--json]", context.GlobalOptions.Json);
+
+            var docId = context.PositionalArgs[1].Trim();
+            var res = await lintDocumentHandler.HandleAsync(new LintDocumentQuery(docId), context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var v = res.Value;
+            CliCommandHelpers.WriteOutput(
+                context,
+                v,
+                $"Checked '{v.TargetId}': clean={v.IsClean}, errors={v.ErrorCount}, warnings={v.WarningCount}.");
+            return v.ErrorCount == 0 ? ExitCodes.Success : ExitCodes.ValidationError;
         }
 
         private async Task<int> HandleMasksAsync(CliInvocationContext context)
@@ -435,24 +459,38 @@ public sealed partial class PdfCliCommand
                     if (TryParseOptionalInt(context, "padding", 0, 100, out int? pad, out var padErr)) return padErr!.Value;
                     if (TryParseOptionalInt(context, "mask-padding", 0, 20, out int? mpad, out var mpadErr)) return mpadErr!.Value;
 
+                    if (TryResolveBoolToggle(context, "include-caption", "no-include-caption", out bool? includeCaption, out var bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "include-metadata", "no-include-metadata", out bool? includeMetadata, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "tight-bounds", "no-tight-bounds", out bool? tightBounds, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "extract-contour", "no-extract-contour", out bool? extractContour, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "auto-install", "no-auto-install", out bool? autoInstall, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "offline", "no-offline", out bool? offlineByDefault, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "tight-label-masks", "no-tight-label-masks", out bool? tightLabelMasks, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "coords", "no-coords", out bool? emitCoords, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "split-panels", "no-split-panels", out bool? splitPanels, out bErr)) return bErr!.Value;
+                    if (TryResolveBoolToggle(context, "preserve-vectors", "no-preserve-vectors", out bool? preserveVectors, out bErr)) return bErr!.Value;
+
                     var cmd = new UpdatePdfDefaultsCommand(
                         Format: context.GetOptionValue("format"),
                         Dpi: dpi,
                         Quality: context.GetOptionValue("quality"),
                         PaddingPx: pad,
-                        IncludeCaption: context.HasFlag("include-caption") ? true : null,
-                        TightBounds: context.HasFlag("tight-bounds") ? true : null,
+                        IncludeCaption: includeCaption,
+                        IncludeMetadata: includeMetadata,
+                        TightBounds: tightBounds,
+                        ExtractContour: extractContour,
                         MaskStyle: context.GetOptionValue("mask-style") ?? context.GetOptionValue("style"),
                         MaskColorHex: context.GetOptionValue("mask-color") ?? context.GetOptionValue("color"),
                         MaskMode: context.GetOptionValue("mask-mode"),
                         DefaultProvider: context.GetOptionValue("provider"),
-                        OfflineByDefault: context.HasFlag("offline") ? true : null,
-                        TightLabelMasks: context.HasFlag("tight-label-masks") ? true : null,
+                        AutoInstallRuntime: autoInstall,
+                        OfflineByDefault: offlineByDefault,
+                        TightLabelMasks: tightLabelMasks,
                         MaskPaddingPx: mpad,
-                        EmitCoords: context.HasFlag("coords") ? true : null,
+                        EmitCoords: emitCoords,
                         TableFormat: context.GetOptionValue("table-format"),
-                        SplitPanels: context.HasFlag("split-panels") ? true : null,
-                        PreserveVectors: context.HasFlag("preserve-vectors") ? true : null);
+                        SplitPanels: splitPanels,
+                        PreserveVectors: preserveVectors);
 
                     var res = await updatePdfDefaultsHandler.HandleAsync(cmd, context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -495,6 +533,31 @@ public sealed partial class PdfCliCommand
                 default:
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown cache subcommand '{action}'. Use 'status' or 'clear'.", context.GlobalOptions.Json);
             }
+        }
+
+        private static bool TryResolveBoolToggle(
+            CliInvocationContext context,
+            string positiveFlag,
+            string negativeFlag,
+            out bool? value,
+            out int? errorExit)
+        {
+            value = null;
+            errorExit = null;
+            bool pos = context.HasFlag(positiveFlag);
+            bool neg = context.HasFlag(negativeFlag);
+            if (pos && neg)
+            {
+                errorExit = CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Cannot specify both '--{positiveFlag}' and '--{negativeFlag}' together.",
+                    context.GlobalOptions.Json);
+                return true;
+            }
+            if (pos) value = true;
+            else if (neg) value = false;
+            return false;
         }
 
         private static bool TryParseOptionalInt(CliInvocationContext context, string optionName, int min, int max, out int? value, out int? errorExit)

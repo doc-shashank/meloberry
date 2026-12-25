@@ -52,7 +52,7 @@ public sealed record WorkspaceDraftSnapshot(
     IReadOnlyList<DraftSourceAttachment>? Attachments = null,
     IReadOnlyList<string>? CopiedFolders = null,
     IReadOnlyList<BlueprintComponent>? Components = null,
-    bool UseMelomgForPdfs = false,
+    bool UsePdfExtraction = false,
     bool AllowPlaceholdersOnFinalize = false,
     bool AgentsMdExists = false);
 

@@ -78,7 +78,7 @@ public sealed class WorkspacePdfDiscoveryService(
                         LastWriteTimeUtc: link.LinkedAtUtc,
                         Source: "vault",
                         Sha256: link.Sha256,
-                        MelomgCacheKey: link.MelomgCacheKey));
+                        PdfCacheKey: link.PdfCacheKey));
                 }
             }
         }

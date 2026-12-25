@@ -61,7 +61,8 @@ public sealed record ExtractionOptions(
         bool tightLabelMasks = false,
         int? maskPaddingPx = null,
         bool splitPanels = false,
-        bool preserveVectors = false)
+        bool preserveVectors = false,
+        bool useSavedMasksOnly = false)
     {
         var baseRes = ValidateFormatQualityAndDpi(format, dpi, quality);
         if (!baseRes.IsSuccess) return baseRes.Error!;
@@ -87,12 +88,16 @@ public sealed record ExtractionOptions(
             return FigureErrors.InvalidColorHex(obfuscateColorHex);
 
         bool explicitApplyMasking = obfuscateAllLabels || !string.IsNullOrWhiteSpace(obfuscateLabelPatterns);
-        var maskMode = (detectLabelsOnly || (emitCoords && !explicitApplyMasking))
-            ? MaskOutputMode.MetadataOnly
-            : MaskOutputMode.Apply;
+        var maskMode = useSavedMasksOnly
+            ? (obfuscateAllLabels ? MaskOutputMode.Apply : MaskOutputMode.MetadataOnly)
+            : ((detectLabelsOnly || (emitCoords && !explicitApplyMasking))
+                ? MaskOutputMode.MetadataOnly
+                : MaskOutputMode.Apply);
+
+        bool runAutoLabelDetection = !useSavedMasksOnly && (obfuscateAllLabels || detectLabelsOnly || emitCoords);
 
         return new ExtractionOptions(
-            normalizedFormat, effectiveDpi, paddingPx, includeCaption, obfuscateAllLabels || detectLabelsOnly || emitCoords,
+            normalizedFormat, effectiveDpi, paddingPx, includeCaption, runAutoLabelDetection,
             ParsePatterns(obfuscateLabelPatterns), ignoreSavedMasks, parsedStyle, resolvedColor, resolvedQuality,
             includeMetadata, emitManifest, maskMode, tightBounds, extractContour,
             resolvedTableFormat, emitCoords, tightLabelMasks, resolvedMaskPadding, splitPanels, preserveVectors);

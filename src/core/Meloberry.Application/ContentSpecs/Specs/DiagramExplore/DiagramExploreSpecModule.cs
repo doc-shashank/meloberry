@@ -28,7 +28,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
         new(
             Topic: "diagram-explore",
             CompactSignature: """
-                // Article spec: diagram-explore (interactive hotspot explorer over one unmasked image + melomg .meta.json or inline rect)
+                // Article spec: diagram-explore (interactive hotspot explorer over one unmasked image + mby pdf .meta.json or inline rect)
                 { id?:string, topic:"diagram-explore", data:{ imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h]}] } }
                 """,
             Command: "Inside article.specs[]",

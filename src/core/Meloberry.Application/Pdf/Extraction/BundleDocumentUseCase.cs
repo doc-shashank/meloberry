@@ -247,7 +247,7 @@ public sealed class BundleDocumentHandler(
                     string docId = idGenerator.NewDocumentId();
                     tempWorkspace = command.RetainDatabase
                         ? Path.Combine(cacheStore.GetDocumentCacheRootDirectory(), docId)
-                        : Path.Combine(Path.GetTempPath(), $"melomg_bundle_{docId}");
+                        : Path.Combine(Path.GetTempPath(), $"mby_pdf_bundle_{docId}");
                     createdTempWorkspace = !command.RetainDatabase;
 
                     var docRes = PdfDocument.Create(

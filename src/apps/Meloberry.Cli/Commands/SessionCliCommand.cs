@@ -261,7 +261,7 @@ public sealed class SessionCliCommand : CliCommand
                         description: hasDesc ? desc : null,
                         hasDescription: hasDesc,
                         workflowMode: null,
-                        useMelomgForPdfs: null,
+                        usePdfExtraction: null,
                         allowPlaceholdersOnFinalize: null,
                         sourceText: null,
                         hasSourceText: false);
@@ -395,7 +395,7 @@ public sealed class SessionCliCommand : CliCommand
             sb.AppendLine($"  Stored: {overview.UniqueBytes} B | Logical: {overview.LogicalReferencedBytes} B | Dedup saved: {overview.SavedBytes} B");
             foreach (var a in overview.Assets)
             {
-                var cacheTag = !string.IsNullOrWhiteSpace(a.MelomgCacheKey) ? $" [melomg:{a.MelomgCacheKey}]" : string.Empty;
+                var cacheTag = !string.IsNullOrWhiteSpace(a.PdfCacheKey) ? $" [pdf:{a.PdfCacheKey}]" : string.Empty;
                 sb.AppendLine($"  - {a.Sha256[..12]}  [{a.MediaKind}] {a.Extension}  {a.ByteLength} B  refs={a.ReferenceCount}{cacheTag}");
             }
 

@@ -85,7 +85,6 @@ internal static class ProbePathHelper
             "infrastructure" => Path.Combine(repoRoot, "src", "core", "Meloberry.Infrastructure"),
             "cli" => Path.Combine(repoRoot, "src", "apps", "Meloberry.Cli"),
             "gui" => Path.Combine(repoRoot, "src", "apps", "Meloberry.Gui"),
-            "melomg" => Path.Combine(repoRoot, "modules", "melomg", "src"),
             _ => Path.IsPathRooted(target) ? target : Path.Combine(repoRoot, target)
         };
     }

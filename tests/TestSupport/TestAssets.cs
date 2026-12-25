@@ -16,7 +16,7 @@ public static class TestAssets
     }
 
 
-    public static async Task WriteMelomgMetaAsync(string path, string jsonContent)
+    public static async Task WritePdfMetaAsync(string path, string jsonContent)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, jsonContent);

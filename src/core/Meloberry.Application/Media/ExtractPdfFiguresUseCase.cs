@@ -34,7 +34,8 @@ public sealed record ExtractPdfFiguresCommand(
     bool TightLabelMasks = false,
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
-    bool PreserveVectors = false);
+    bool PreserveVectors = false,
+    bool UseSavedMasksOnly = false);
 
 public sealed record ExtractedPdfFigureArtifact(
     string FigureId,
@@ -128,9 +129,9 @@ public sealed class ExtractPdfFiguresHandler(
             File.Exists(command.PdfPath))
         {
             var vaultAsset = await uploadVaultStore.FindAssetByFileHashAsync(command.PdfPath, cancellationToken);
-            if (vaultAsset is not null && !string.IsNullOrWhiteSpace(vaultAsset.MelomgCacheKey))
+            if (vaultAsset is not null && !string.IsNullOrWhiteSpace(vaultAsset.PdfCacheKey))
             {
-                effectiveTarget = vaultAsset.MelomgCacheKey;
+                effectiveTarget = vaultAsset.PdfCacheKey;
                 usedVaultCacheKey = true;
             }
         }
@@ -158,12 +159,13 @@ public sealed class ExtractPdfFiguresHandler(
             TightLabelMasks: command.TightLabelMasks,
             MaskPaddingPx: command.MaskPaddingPx,
             SplitPanels: command.SplitPanels,
-            PreserveVectors: command.PreserveVectors);
+            PreserveVectors: command.PreserveVectors,
+            UseSavedMasksOnly: command.UseSavedMasksOnly);
 
         var extractRes = await pdfPort.ExtractFiguresAsync(BuildRequest(effectiveTarget), command.OnProgress, cancellationToken);
         if (!extractRes.IsSuccess && usedVaultCacheKey && extractRes.Error?.Type == ErrorType.NotFound)
         {
-            // Cached MELOMG Doc_* was pruned; transparently re-run against the PDF path
+            // Cached PDF Doc_* was pruned; transparently re-run against the PDF path
             extractRes = await pdfPort.ExtractFiguresAsync(BuildRequest(command.PdfPath), command.OnProgress, cancellationToken);
         }
 

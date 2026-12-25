@@ -92,7 +92,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
             description: "Updated in place",
             hasDescription: true,
             workflowMode: null,
-            useMelomgForPdfs: null,
+            usePdfExtraction: null,
             allowPlaceholdersOnFinalize: null,
             sourceText: null,
             hasSourceText: false).IsSuccess);

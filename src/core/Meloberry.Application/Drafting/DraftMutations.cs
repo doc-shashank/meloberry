@@ -18,7 +18,7 @@ public abstract record DraftMutation
         string? Description = null,
         bool HasDescription = false,
         DraftWorkflowMode? WorkflowMode = null,
-        bool? UseMelomgForPdfs = null,
+        bool? UsePdfExtraction = null,
         bool? AllowPlaceholdersOnFinalize = null,
         string? SourceText = null,
         bool HasSourceText = false) : DraftMutation
@@ -140,7 +140,7 @@ internal static class DraftMutationExecutor
                     m.Title, m.HasTitle,
                     m.Description, m.HasDescription,
                     m.WorkflowMode,
-                    m.UseMelomgForPdfs, m.AllowPlaceholdersOnFinalize,
+                    m.UsePdfExtraction, m.AllowPlaceholdersOnFinalize,
                     m.SourceText, m.HasSourceText);
 
             case DraftMutation.AddComponent m:

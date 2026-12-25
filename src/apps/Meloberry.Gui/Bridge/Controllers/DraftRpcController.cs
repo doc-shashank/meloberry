@@ -188,7 +188,7 @@ public sealed class DraftRpcController(
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
                     WorkflowMode: workflowModeRes.Value,
-                    UseMelomgForPdfs: RpcParams.GetNullableBool(parameters, "useMelomgForPdfs"),
+                    UsePdfExtraction: RpcParams.GetNullableBool(parameters, "usePdfExtraction"),
                     AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),
                     SourceText: RpcParams.GetString(parameters, "sourceText"),
                     HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _));

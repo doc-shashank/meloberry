@@ -20,7 +20,7 @@ public sealed class WorkspaceAndLintTests
     [Fact]
     public async Task SqliteWorkspace_RoundTrip_AutoDiscovery_Refresh_And_LintFailureDetection()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "melomg_ws_" + Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(Path.GetTempPath(), "mby_pdf_ws_" + Guid.NewGuid().ToString("N"));
         var appDataA = Path.Combine(tempRoot, "appdata_a");
         var appDataB = Path.Combine(tempRoot, "appdata_b");
         var workDir = Path.Combine(tempRoot, "work");
@@ -136,7 +136,7 @@ public sealed class WorkspaceAndLintTests
     [Fact]
     public async Task EphemeralIngest_DiscardsDbAfterExtract_WhileProjectIngest_MovesPdfAndRetainsDb()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "melomg_proj_" + Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(Path.GetTempPath(), "mby_pdf_proj_" + Guid.NewGuid().ToString("N"));
         var appData = Path.Combine(tempRoot, "appdata");
         var cwdDir = Path.Combine(tempRoot, "cwd");
         var workDir = Path.Combine(tempRoot, "work");
@@ -242,7 +242,7 @@ public sealed class WorkspaceAndLintTests
     [Fact]
     public async Task DatabaseWithUnsupportedCategoryRow_ThrowsInvalidDataExceptionOnLoad()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "melomg_invalid_cat_db_" + Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(Path.GetTempPath(), "mby_pdf_invalid_cat_db_" + Guid.NewGuid().ToString("N"));
         var appData = Path.Combine(tempRoot, "appdata");
         var workDir = Path.Combine(tempRoot, "work");
         Directory.CreateDirectory(workDir);
@@ -284,13 +284,13 @@ public sealed class WorkspaceAndLintTests
     [Fact]
     public async Task SettingsDatabase_StaleModelSlotsSchema_RecreatesTableWithoutCrashingRuntimeStatus()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "melomg_stale_schema_" + Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(Path.GetTempPath(), "mby_pdf_stale_schema_" + Guid.NewGuid().ToString("N"));
         var appData = Path.Combine(tempRoot, "appdata");
         Directory.CreateDirectory(appData);
 
         try
         {
-            var settingsDbPath = Path.Combine(appData, "melomg_settings.db");
+            var settingsDbPath = Path.Combine(appData, "pdf_settings.db");
             await using (var conn = new SqliteConnection($"Data Source={settingsDbPath};Pooling=False"))
             {
                 await conn.OpenAsync();
