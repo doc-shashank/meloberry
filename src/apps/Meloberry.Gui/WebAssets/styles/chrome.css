@@ -520,14 +520,10 @@ body.in-workflow #btnBrandHome:focus-visible .brand-title-shift {
   transform: translateX(0);
   background: var(--bg);
 }
-#view-extractor {
-  padding-top: calc(var(--chrome-offset, 42px) + 12px);
-}
 #view-create,
 #view-edit,
 #view-viewer,
-#view-layout-editor,
-#view-melomg-settings {
+#view-layout-editor {
   padding: 0;
   overflow: hidden;
 }

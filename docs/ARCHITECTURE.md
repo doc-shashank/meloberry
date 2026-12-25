@@ -1,6 +1,6 @@
 # Meloberry Architecture (`v0.4.0+`)
 
-Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Architecture layers** (`.csproj` compile-time boundaries) with **11 Vertical Domains + `Application/Orchestration/`** (IL-level isolation). All rules are enforced automatically with **0 temporary exceptions** by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`.
+Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Architecture layers** (`.csproj` compile-time boundaries across 5 source projects) with **12 Vertical Domains + `Application/Orchestration/`** (IL-level isolation). All rules are enforced automatically with **0 temporary exceptions** by `tests/Meloberry.ArchitectureTests/CleanCliDependencyRuleTests.cs`.
 
 ---
 
@@ -8,12 +8,11 @@ Meloberry is a **2D Matrix Modular Monolith** combining **Horizontal Clean Archi
 
 | Layer / Project | TFM | Allowed Dependencies | Forbidden Dependencies |
 | :--- | :--- | :--- | :--- |
-| `Meloberry.Domain` | `net10.0` | None (pure .NET BCL) | Any project/NuGet package, `System.Console`, public entity ctors/setters |
-| `Meloberry.Application` | `net10.0` | `Meloberry.Domain`, `Microsoft.Extensions.DependencyInjection.Abstractions` | Infrastructure, CLI, GUI, Melomg, SQLite, Markdig, `System.Console`, `Environment.GetEnvironmentVariable`, `Directory.GetCurrentDirectory` |
-| `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, DI Abstractions | CLI, GUI, `Melomg.*` |
-| `Meloberry.Cli` | `net10.0` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), DI | `Melomg.*`, WinRT, ONNX Runtime |
-| `Meloberry.Gui` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), `Microsoft.Web.WebView2`, DI | WinForms, WPF, `Melomg.*`, WinRT, ONNX Runtime |
-| `modules/melomg/src/*` | `net10.0` / `net10.0-windows10.0.19041.0` | Internal to `modules/melomg` | Any `Meloberry.*` project (strict submodule boundary) |
+| `Meloberry.Domain` | `net10.0` | None (pure .NET BCL) | Any project/NuGet package (`PDFiumCore`, `Microsoft.ML.OnnxRuntime`, `Markdig`, `Microsoft.Data.Sqlite`), `System.Console`, public entity ctors/setters |
+| `Meloberry.Application` | `net10.0` | `Meloberry.Domain`, `Microsoft.Extensions.DependencyInjection.Abstractions` | Infrastructure, CLI, GUI, SQLite, Markdig, `PDFiumCore`, `Microsoft.ML.OnnxRuntime`, `System.Console`, `Environment.GetEnvironmentVariable`, `Directory.GetCurrentDirectory` |
+| `Meloberry.Infrastructure` | `net10.0` | `Meloberry.Application`, `Markdig`, `Microsoft.Data.Sqlite`, `PDFiumCore`, `Microsoft.ML.OnnxRuntime.Managed`, DI Abstractions | CLI, GUI |
+| `Meloberry.Cli` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), DI | Infrastructure / `PDFiumCore` / `Microsoft.ML.OnnxRuntime` outside `Hosting/`, WinRT |
+| `Meloberry.Gui` | `net10.0-windows` | `Meloberry.Application`, `Meloberry.Infrastructure` (`Hosting/` only), `Microsoft.Web.WebView2`, DI | WinForms, WPF, WinRT, Infrastructure / SQLite / `PDFiumCore` / `Microsoft.ML.OnnxRuntime` outside `Hosting/` |
 
 ---
 
@@ -23,17 +22,18 @@ Every type in `Meloberry.{Domain,Application,Infrastructure}.<Domain>.*` may ref
 
 | Source Domain | Allowed Target Domains | Role |
 | :--- | :--- | :--- |
-| `Kernel` | `Kernel` | Shared primitives (`Result`, `PathConfinement`, `ChainTransactionManager`, `SqliteAppSettingsStore`, `ExecutableResolver`) |
+| `Kernel` | `Kernel` | Shared primitives (`Result`, `Error`, `IndexedListReorderer`, `MonotonicTimestampIdGenerator`, `PathConfinement`, `ChainTransactionManager`, `SqliteAppSettingsStore`, `ExecutableResolver`) |
 | `ContentSpecs` | `Kernel`, `ContentSpecs` | 19-spec IR, payloads, registries, schema (`ISchemaTopicContributor` extension point + full Draft 2020-12 JSON Schema), linting, content census (`StudySessionCensusCalculator` / `GetSessionCensusHandler`), spec/Markdown projection, parsers, `ISidecarFileReader` |
 | `Workspaces` | `Kernel`, `ContentSpecs`, `Workspaces`, `Media` | Workspace listing, declarative apply, entity addressing, SQLite workspace persistence |
 | `Drafting` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `LiveSync` | Workspace drafts, presets, scaffolding, readiness validation |
 | `Layouts` | `Kernel`, `ContentSpecs`, `Layouts` | 20 layout profiles (Tier-1 + Tier-2), bounds catalog, `LayoutEditorPageBuilder`, SQLite layout store |
 | `WebApp` | `Kernel`, `ContentSpecs`, `Layouts`, `WebApp`, `LiveSync` | `SlidingWebAppGenerator`, `DraftCanvasPageBuilder`, `HttpLocalWebHost`, `ViewerSessionManager` |
 | `Packaging` | `Kernel`, `ContentSpecs`, `Layouts`, `Media`, `Packaging` | `.mbypkg` v0 (`packageVersion: "0.0"`) reader, writer, export/import handlers |
-| `Media` | `Kernel`, `Media`, `LiveSync` | Unified `MediaFileProbe`, `FileContentInspector`, `SqliteUploadVaultStore` (with `MelomgCacheKey` cache reuse & library analytics), `NativeImageProcessor` (cached thumbnails & optimization), Vault + workspace PDF discovery, `IngestPdfWithCacheHandler`, single-pass `bundle`-backed `UnpackPdfHandler`, and decomposed subprocess `ProcessMelomgAdapter` (`MelomgExecutableLocator` + `MelomgJsonParser`) |
+| `Pdf` | `Kernel`, `Pdf` | Native PDF intelligence engine: `PdfDocument`, `DocumentFigure`, `DocumentTable`, `FigureLabelMask` (rect + polygon), `SpecExtractionPreset`, `OnnxModelProfile`, `PdfExtractionDefaultsProfile`, `PdfiumPageRenderer`, `HybridOnnxPdfIngestionEngine`, `NativeOnnxRuntimeSessionHost` (with 2-minute idle DirectML GPU VRAM eviction in GUI), `OnnxRuntimeManager`, `SqliteDocumentWorkspaceRepository` (in-place Vault PDF indexing), `DocumentCacheStore`, and full document/figure/mask/render/text/table/model/config handlers |
+| `Media` | `Kernel`, `Media`, `Pdf`, `LiveSync` | Unified `MediaFileProbe`, `FileContentInspector`, `SqliteUploadVaultStore` (content-addressed deduplication & cached PDF index reuse), `NativeImageProcessor` (cached thumbnails & optimization), Vault + workspace PDF discovery, `IngestPdfWithCacheHandler`, `ExtractPdfFiguresHandler`, single-pass `bundle`-backed `UnpackPdfHandler`, and zero-overhead in-process `InProcessPdfExtractionAdapter` |
 | `Analytics` | `Kernel`, `Analytics` | Session analysis reports (`AnalysisReportStore`), headless `CdpHeadlessWebAppVerifier`, Spaced-Repetition scheduler (`DynamicMultiplierReviewScheduler`, `SlideOutcomeMapper`, `SqliteReviewScheduleStore`, `RecordAnalysisToScheduleHandler`, `GetDueReviewQueueHandler`) |
 | `LiveSync` | `Kernel`, `LiveSync` | Cross-process workspace signals (`IBuildSignalWriter`, `ISignalPolicy`, `IWorkspaceEventBus`, `IWorkspaceSignalWatcher`), `FileBuildSignalWriter`, and decomposed `FileSystemWorkspaceSignalWatcher` (`WorkspaceEventLogTailer`, `DraftFileChangeDetector`, `AssetDirectoryChangeTracker`) |
-| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `AgentBridge` | `ExportWorkspaceDocsHandler`, `BuildAgentPromptHandler`, `ContentSpecs`-driven `AgentsMdRenderer` / `WorkspaceDocsRenderer`, embedded `mby_builder.py`, `ICliExecutableResolver`, `IAgentBridgeFileStore` |
+| `AgentBridge` | `Kernel`, `ContentSpecs`, `Drafting`, `Media`, `Pdf`, `AgentBridge` | `ExportWorkspaceDocsHandler`, `BuildAgentPromptHandler`, `ContentSpecs`-driven `AgentsMdRenderer` / `WorkspaceDocsRenderer`, embedded `mby_builder.py`, `ICliExecutableResolver`, `IAgentBridgeFileStore` |
 | `Orchestration` *(App only)* | Any domain | Multi-domain workflows (`ApplySpecHandler`, `BuildWebAppHandler`, `FinalizeDraftHandler`, `SyncDraftFromSourceHandler`, `ActivateWorkspaceHandler`, `OpenPackageForEditingHandler`, `OpenViewerTargetHandler`, `GetDraftCanvasHtmlHandler`, `BuildReviewDeckWorkflow`, `WebAppAnalysisIngestor`, `ScanUnusedSessionAssetsHandler`, `PruneUnusedSessionAssetsHandler`) |
 
 ---
@@ -58,19 +58,20 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 
 ## 4. Per-Domain DI Composition
 
-* **Application (`AddApplication()`):** Composes `AddKernel()` → `AddContentSpecsDomain()` → `AddWorkspacesDomain()` → `AddDraftingDomain()` → `AddLayoutsDomain()` → `AddWebAppDomain()` → `AddPackagingDomain()` → `AddMediaDomain()` → `AddAnalyticsDomain()` → `AddLiveSyncDomain()` → `AddAgentBridgeDomain()` → `AddOrchestration()`.
-* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureLiveSyncDomain()` → `AddInfrastructureAgentBridgeDomain()`.
-* **Host Opt-Ins:** `AddProcessMelomgExtraction()` binds `IPdfFigureExtractionPort` and `IMelomgControlPanelManager` to standalone `melomg --json`; `AddMutableWorkingDirectory()` enables GUI workspace switching.
+* **Application (`AddApplication()`):** Composes `AddKernel()` → `AddContentSpecsDomain()` → `AddWorkspacesDomain()` → `AddDraftingDomain()` → `AddLayoutsDomain()` → `AddWebAppDomain()` → `AddPackagingDomain()` → `AddPdfDomain()` → `AddMediaDomain()` → `AddAnalyticsDomain()` → `AddLiveSyncDomain()` → `AddAgentBridgeDomain()` → `AddOrchestration()`.
+* **Infrastructure (`AddInfrastructure()`):** Composes `AddInfrastructureKernel()` → `AddInfrastructureContentSpecsDomain()` → `AddInfrastructureWorkspacesDomain()` → `AddInfrastructureDraftingDomain()` → `AddInfrastructureLayoutsDomain()` → `AddInfrastructureWebAppDomain()` → `AddInfrastructurePackagingDomain()` → `AddInfrastructurePdfDomain()` → `AddInfrastructureMediaDomain()` → `AddInfrastructureAnalyticsDomain()` → `AddInfrastructureLiveSyncDomain()` → `AddInfrastructureAgentBridgeDomain()`.
+* **Host Configuration:** `Meloberry.Gui` configures `MeloberryStorageOptions.OnnxSessionIdleTimeout = TimeSpan.FromMinutes(2)` for automatic DirectML GPU VRAM release and registers `AddMutableWorkingDirectory()` for GUI workspace switching; `Meloberry.Cli` leaves `OnnxSessionIdleTimeout = null` for short-lived command invocations.
 
 ---
 
-## 5. Persistence, Transactions & Compilation Pipeline
+## 5. Persistence, Unified AppData, Transactions & Compilation Pipeline
 
-### SQLite Schemas & WAL Mode
-* **Managed Sessions (`<app-data>/sessions/<sessionId>/`):** Each study session owns a stable `Session_*` directory containing its draft (`.meloberry/draft.json`), assets, and WAL-mode SQLite DB (`<id>.db`, `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 5000;`, `Pooling=False`; tables `WorkspaceMeta`, `Components`, `ArticleBlocks`, `Questions`). Rebuilding a session updates the same session ID in place.
-* **Shared Uploads Vault (`<app-data>/uploads/`):** Content-addressed deduplicated storage keyed by full 64-char SHA-256 hashes (`<sha256><ext>`) with magic-byte/UTF-8 validation and reference-counted session links so identical uploads are stored once and pruned only when the last referencing session is deleted.
-* **App Settings DB (`<app-data>/app_settings.db`):** Runs with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `LayoutProfiles` (20 targets), `WorkspaceRegistry` (authoritative session catalog with `Status` / `LastError` diagnostics — no disk scanning), `VaultAssets`, `SessionAssetLinks` (indexed on `Sha256`), and `GuiPresenceHint` (advisory Studio open-session indicator).
-* **Review Schedule DB (`<app-data>/review_schedule.db`, `PRAGMA user_version = 0`):** Dedicated WAL-mode SQLite database (`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`, `Pooling=False`) isolated from `app_settings.db` so study telemetry never bloats `ChainTransactionManager` snapshots. Tables: `IngestedReports` (idempotent `(WorkspaceId, CompletedAtUtc)` deduplication), `ReviewCards`, and `ReviewLog`. Fed automatically by `AnalyzeWebAppHandler` (`--ingest`) and `WebAppAnalysisIngestor` (`/api/analysis`), with `sourceWorkspaceId`/`sourceQuestionId` origin writeback for cross-workspace review decks built via `BuildReviewDeckWorkflow`.
+### Unified AppData Layout (`%LOCALAPPDATA%\Meloberry\studio\`)
+* **Managed Sessions (`sessions/<sessionId>/`):** Each study session owns a stable `Session_*` directory containing its draft (`.meloberry/draft.json`), assets, and WAL-mode SQLite DB (`<id>.db`, `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 5000;`, `Pooling=False`; tables `WorkspaceMeta`, `Components`, `ArticleBlocks`, `Questions`). Rebuilding a session updates the same session ID in place.
+* **Shared Uploads Vault (`uploads/`):** Content-addressed deduplicated storage keyed by full 64-char SHA-256 hashes (`<sha256><ext>`) with magic-byte/UTF-8 validation and reference-counted session links. Vault PDFs are indexed and rendered **in-place** by `Pdf` without duplicating `.pdf` blobs into `pdf_cache/docs/`.
+* **App Settings DB (`app_settings.db`):** Runs with `PRAGMA busy_timeout = 5000;` and `Pooling=False`. Tables: `LayoutProfiles` (20 targets), `WorkspaceRegistry` (authoritative session catalog with `Status` / `LastError` diagnostics), `VaultAssets`, `SessionAssetLinks` (indexed on `Sha256`), and `GuiPresenceHint`.
+* **PDF Settings DB & Cache (`pdf_settings.db`, `pdf_cache/`, `onnx/`):** Persists `DocumentRegistry`, `FigureEntityIndex`, ONNX model slots (`ModelSlots`), and extraction defaults (`ExtractionDefaults`) with targeted `SqliteConnection.ClearPool`. On-demand ONNX Runtime binaries live under `onnx/runtime/` and DocLayout-YOLO weights under `onnx/models/`.
+* **Review Schedule DB (`review_schedule.db`, `PRAGMA user_version = 0`):** Dedicated WAL-mode SQLite database isolated from `app_settings.db` so study telemetry never bloats `ChainTransactionManager` snapshots. Tables: `IngestedReports`, `ReviewCards`, and `ReviewLog`.
 
 ### Atomic Transactions & Rollback (`ChainTransactionManager`)
 * Multi-step operations (`batch`, `finalize`, `apply`, `sync`) run inside `IChainTransactionManager.Begin()`.
@@ -92,7 +93,6 @@ Content specs (7 article/auxiliary: `text`, `image`, `callout`, `table`, `diagra
 
 ---
 
-## 7. Solutions & Test Suites
+## 7. Solution & Test Suites
 
-* **`Meloberry.sln` (Windows full monorepo):** Builds Core, CLI, GUI, `Melomg` src, and 4 test suites: `Meloberry.UnitTests`, `Meloberry.CliTests`, `Meloberry.GuiTests` (`net10.0-windows`), and `Meloberry.ArchitectureTests` (`net10.0-windows10.0.19041.0`).
-* **`modules/melomg/Melomg.sln`:** Independent submodule build + 3 standalone test suites.
+* **`Meloberry.sln` (Windows unified monorepo):** Builds all 5 source projects (`Meloberry.Domain`, `Meloberry.Application`, `Meloberry.Infrastructure`, `Meloberry.Cli`, `Meloberry.Gui`) and all 4 test suites: `Meloberry.UnitTests` (including `Pdf/`), `Meloberry.CliTests` (including `Pdf/`), `Meloberry.GuiTests` (`net10.0-windows`), and `Meloberry.ArchitectureTests` (`net10.0-windows10.0.19041.0`).

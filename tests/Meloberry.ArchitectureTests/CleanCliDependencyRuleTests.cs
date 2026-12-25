@@ -4,6 +4,9 @@ using Meloberry.Application;
 using Meloberry.Cli.Commands;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Pdf.Configuration;
+using Meloberry.Domain.Pdf.Documents;
+using Meloberry.Domain.Pdf.Models;
 using Meloberry.Infrastructure;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Media;
@@ -39,7 +42,9 @@ public sealed class CleanCliDependencyRuleTests
             n.StartsWith("mby", StringComparison.Ordinal) ||
             n.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) ||
             n.StartsWith("Microsoft.Extensions", StringComparison.Ordinal) ||
-            n.StartsWith("Markdig", StringComparison.Ordinal));
+            n.StartsWith("Markdig", StringComparison.Ordinal) ||
+            n.StartsWith("PDFiumCore", StringComparison.Ordinal) ||
+            n.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal));
 
         AssertNoConsoleUsage(domainAssembly);
     }
@@ -54,7 +59,9 @@ public sealed class CleanCliDependencyRuleTests
             n.StartsWith("Meloberry.Infrastructure", StringComparison.Ordinal) ||
             n.StartsWith("mby", StringComparison.Ordinal) ||
             n.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) ||
-            n.StartsWith("Markdig", StringComparison.Ordinal));
+            n.StartsWith("Markdig", StringComparison.Ordinal) ||
+            n.StartsWith("PDFiumCore", StringComparison.Ordinal) ||
+            n.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal));
 
         AssertNoConsoleUsage(appAssembly);
     }
@@ -148,15 +155,20 @@ public sealed class CleanCliDependencyRuleTests
             if (string.Equals(type.Name, "Program", StringComparison.Ordinal))
                 continue;
 
+            bool IsForbiddenCliNonHosting(Type t) =>
+                ReferencesAssembly(t, infraAssembly) ||
+                t.FullName?.StartsWith("PDFiumCore", StringComparison.Ordinal) == true ||
+                t.FullName?.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) == true;
+
             foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
-                if (ReferencesAssembly(field.FieldType, infraAssembly))
+                if (IsForbiddenCliNonHosting(field.FieldType))
                     violations.Add($"{type.FullName}.{field.Name} field references {field.FieldType.FullName}");
             }
 
             foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
-                if (ReferencesAssembly(prop.PropertyType, infraAssembly))
+                if (IsForbiddenCliNonHosting(prop.PropertyType))
                     violations.Add($"{type.FullName}.{prop.Name} property references {prop.PropertyType.FullName}");
             }
 
@@ -164,22 +176,22 @@ public sealed class CleanCliDependencyRuleTests
             {
                 foreach (var param in member.GetParameters())
                 {
-                    if (ReferencesAssembly(param.ParameterType, infraAssembly))
+                    if (IsForbiddenCliNonHosting(param.ParameterType))
                         violations.Add($"{type.FullName}.{member.Name} param '{param.Name}' references {param.ParameterType.FullName}");
                 }
 
-                if (member is MethodInfo mi && ReferencesAssembly(mi.ReturnType, infraAssembly))
+                if (member is MethodInfo mi && IsForbiddenCliNonHosting(mi.ReturnType))
                     violations.Add($"{type.FullName}.{member.Name} return type references {mi.ReturnType.FullName}");
 
                 foreach (var referenced in EnumerateIlReferencedMembers(member))
                 {
-                    if (referenced.DeclaringType is not null && ReferencesAssembly(referenced.DeclaringType, infraAssembly))
+                    if (referenced.DeclaringType is not null && IsForbiddenCliNonHosting(referenced.DeclaringType))
                         violations.Add($"{type.FullName}.{member.Name} IL references {referenced.DeclaringType.FullName}.{referenced.Name}");
                 }
 
                 foreach (var referencedType in EnumerateIlReferencedTypes(member))
                 {
-                    if (ReferencesAssembly(referencedType, infraAssembly))
+                    if (IsForbiddenCliNonHosting(referencedType))
                         violations.Add($"{type.FullName}.{member.Name} IL references type {referencedType.FullName}");
                 }
             }
@@ -190,18 +202,19 @@ public sealed class CleanCliDependencyRuleTests
     }
 
     [Fact]
-    public void MeloberryCoreAndCli_DoNotReferenceAnyMelomgAssembly()
+    public void MeloberryAssemblies_DoNotReferenceAnyRetiredMelomgAssembly()
     {
-        Assembly[] coreAndCliAssemblies =
+        Assembly[] allAssemblies =
         [
             typeof(Result).Assembly,
             typeof(Meloberry.Application.DependencyInjection).Assembly,
             typeof(MeloberryStorageOptions).Assembly,
-            typeof(DraftCliCommand).Assembly
+            typeof(DraftCliCommand).Assembly,
+            typeof(Meloberry.Gui.Bridge.RpcRouter).Assembly
         ];
 
         var violations = new List<string>();
-        foreach (var assembly in coreAndCliAssemblies)
+        foreach (var assembly in allAssemblies)
         {
             foreach (var referenced in assembly.GetReferencedAssemblies())
             {
@@ -216,49 +229,17 @@ public sealed class CleanCliDependencyRuleTests
         }
 
         Assert.True(violations.Count == 0,
-            "Meloberry.Domain, Application, Infrastructure, and Cli must not reference any Melomg.* assembly:\n" +
+            "No Meloberry assembly may reference any retired Melomg.* assembly:\n" +
             string.Join('\n', violations));
     }
 
     [Fact]
-    public void MelomgSubmoduleAssemblies_DoNotReferenceAnyMeloberryAssembly()
-    {
-        Assembly[] melomgAssemblies =
-        [
-            typeof(Melomg.Domain.Kernel.Result).Assembly,
-            typeof(Melomg.Application.DependencyInjection).Assembly,
-            typeof(Melomg.Infrastructure.DependencyInjection).Assembly,
-            typeof(Melomg.Cli.Hosting.CliApplicationRunner).Assembly
-        ];
-
-        var violations = new List<string>();
-        foreach (var assembly in melomgAssemblies)
-        {
-            foreach (var referenced in assembly.GetReferencedAssemblies())
-            {
-                var name = referenced.Name ?? string.Empty;
-                if (name.StartsWith("Meloberry.", StringComparison.Ordinal) ||
-                    string.Equals(name, "mby", StringComparison.OrdinalIgnoreCase))
-                {
-                    violations.Add($"{assembly.GetName().Name} references {name}");
-                }
-            }
-        }
-
-        Assert.True(violations.Count == 0,
-            "No Melomg.* assembly may reference any Meloberry.* assembly:\n" + string.Join('\n', violations));
-    }
-
-    [Fact]
-    public void GuiOutsideHosting_DoesNotReferenceInfrastructureMelomgOrSqlite()
+    public void GuiOutsideHosting_DoesNotReferenceInfrastructureOrSqliteOrPdfNative()
     {
         var guiAssembly = typeof(Meloberry.Gui.Bridge.RpcRouter).Assembly;
         var forbiddenAssemblies = new[]
         {
-            typeof(MeloberryStorageOptions).Assembly,
-            typeof(Melomg.Infrastructure.DependencyInjection).Assembly,
-            typeof(Melomg.Application.DependencyInjection).Assembly,
-            typeof(Melomg.Domain.Kernel.Result).Assembly
+            typeof(MeloberryStorageOptions).Assembly
         };
 
         var violations = new List<string>();
@@ -276,7 +257,9 @@ public sealed class CleanCliDependencyRuleTests
 
             bool IsForbidden(Type t) =>
                 forbiddenAssemblies.Any(a => ReferencesAssembly(t, a)) ||
-                t.FullName?.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) == true;
+                t.FullName?.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) == true ||
+                t.FullName?.StartsWith("PDFiumCore", StringComparison.Ordinal) == true ||
+                t.FullName?.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) == true;
 
             foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
@@ -316,12 +299,12 @@ public sealed class CleanCliDependencyRuleTests
         }
 
         Assert.True(violations.Count == 0,
-            "Only Meloberry.Gui.Hosting may reference Infrastructure, Melomg, or Microsoft.Data.Sqlite:\n" +
+            "Only Meloberry.Gui.Hosting may reference Infrastructure, SQLite, PDFiumCore, or Microsoft.ML.OnnxRuntime:\n" +
             string.Join('\n', violations));
     }
 
     [Fact]
-    public void GuiAssembly_DoesNotReferenceWinRtOrInProcessMelomgAssemblies()
+    public void GuiAssembly_DoesNotReferenceWinRtAssemblies()
     {
         var guiAssembly = typeof(Meloberry.Gui.Bridge.RpcRouter).Assembly;
         var forbiddenPrefixes = new[]
@@ -329,8 +312,7 @@ public sealed class CleanCliDependencyRuleTests
             "Meloberry.Integrations.Melomg",
             "Melomg.",
             "Microsoft.Windows.SDK.NET",
-            "WinRT.Runtime",
-            "Microsoft.ML.OnnxRuntime"
+            "WinRT.Runtime"
         };
 
         var violations = guiAssembly.GetReferencedAssemblies()
@@ -339,7 +321,7 @@ public sealed class CleanCliDependencyRuleTests
             .ToList();
 
         Assert.True(violations.Count == 0,
-            "Meloberry.Gui must remain decoupled from WinRT and in-process Melomg assemblies (use ProcessMelomgAdapter):\n" +
+            "Meloberry.Gui must remain decoupled from WinRT and retired Melomg assemblies:\n" +
             string.Join('\n', violations));
     }
 
@@ -352,10 +334,14 @@ public sealed class CleanCliDependencyRuleTests
                         t.Namespace?.StartsWith("Meloberry.Domain.ContentSpecs.Ir", StringComparison.Ordinal) == true)
             .Where(t => !t.IsNested && !typeof(Delegate).IsAssignableFrom(t))
             .Append(typeof(WorkspaceDraft))
+            .Append(typeof(PdfDocument))
+            .Append(typeof(DocumentFigure))
+            .Append(typeof(OnnxModelProfile))
+            .Append(typeof(PdfExtractionDefaultsProfile))
             .Distinct()
             .ToList();
 
-        Assert.True(entityTypes.Count >= 9, $"Expected at least 9 domain entities (IR + WorkspaceDraft), found {entityTypes.Count}.");
+        Assert.True(entityTypes.Count >= 13, $"Expected at least 13 domain entities (IR + WorkspaceDraft + Pdf entities), found {entityTypes.Count}.");
 
         foreach (var entity in entityTypes)
         {
@@ -382,6 +368,7 @@ public sealed class CleanCliDependencyRuleTests
         "Layouts",
         "WebApp",
         "Packaging",
+        "Pdf",
         "Media",
         "Analytics",
         "LiveSync",
@@ -397,10 +384,11 @@ public sealed class CleanCliDependencyRuleTests
         ["Layouts"] = ["Kernel", "ContentSpecs", "Layouts"],
         ["WebApp"] = ["Kernel", "ContentSpecs", "Layouts", "WebApp", "LiveSync"],
         ["Packaging"] = ["Kernel", "ContentSpecs", "Layouts", "Media", "Packaging"],
-        ["Media"] = ["Kernel", "Media", "LiveSync"],
+        ["Pdf"] = ["Kernel", "Pdf"],
+        ["Media"] = ["Kernel", "Media", "Pdf", "LiveSync"],
         ["Analytics"] = ["Kernel", "Analytics"],
         ["LiveSync"] = ["Kernel", "LiveSync"],
-        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "AgentBridge"]
+        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "Pdf", "AgentBridge"]
     };
 
     [Fact]

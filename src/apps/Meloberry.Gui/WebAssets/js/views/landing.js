@@ -15,10 +15,6 @@ const GLOSSARY = {
   webapp: {
     title: "What is a Meloberry WebApp?",
     body: "A self-contained, offline-ready interactive study deck (HTML/CSS/JS) combining rich teaching articles, diagrams, KaTeX math, and interactive practice quizzes that you can open directly in Meloberry or any browser."
-  },
-  melomg: {
-    title: "What is Melomg?",
-    body: "Meloberry's local PDF figure-extraction engine. It detects textbook diagrams, crops high-DPI figures, and optionally masks labels so you can turn them into interactive study questions."
   }
 };
 
@@ -26,7 +22,7 @@ const WORKFLOWS = [
   {
     id: "create",
     title: "Create New",
-    descHtml: `Create new study <span class="glossary-term" role="button" tabindex="0" data-glossary="webapp">WebApps</span>.`,
+    descHtml: `Create new study <span class="glossary-term" role="button" tabindex="0" data-glossary="webapp">WebApps</span> with integrated PDF figure extraction and AI-ready authoring.`,
     icon: "ui/nav-setup",
     cta: "Start Project",
     accentBlue: false
@@ -34,7 +30,7 @@ const WORKFLOWS = [
   {
     id: "edit",
     title: "Edit Existing",
-    descHtml: `Open any Meloberry package and edit its content.`,
+    descHtml: `Open any Meloberry package (<code>.mbypkg</code>) and edit its content.`,
     icon: "ui/pencil",
     cta: "Open .mbypkg",
     accentBlue: false
@@ -42,17 +38,9 @@ const WORKFLOWS = [
   {
     id: "viewer",
     title: "Viewer",
-    descHtml: `View any <span class="glossary-term" role="button" tabindex="0" data-glossary="webapp">WebApp</span> directly inside here`,
+    descHtml: `View any <span class="glossary-term" role="button" tabindex="0" data-glossary="webapp">WebApp</span> directly inside here.`,
     icon: "ui/nav-viewer",
     cta: "Open Reader",
-    accentBlue: true
-  },
-  {
-    id: "extractor",
-    title: "Image Extractor",
-    descHtml: `Extract any image from PDFs using <span class="glossary-term" role="button" tabindex="0" data-glossary="melomg">Melomg</span>.`,
-    icon: "ui/wand",
-    cta: "Extract Figures",
     accentBlue: true
   }
 ];
@@ -68,17 +56,9 @@ const LAYOUT_EDITOR_CARD = {
 const MEDIA_LIBRARY_CARD = {
   id: "media-library",
   title: "Media Library",
-  desc: "Browse deduplicated Vault uploads, optimize images, and prune unused session assets.",
+  desc: "Browse deduplicated Vault PDFs & images, launch PDF Workbench, optimize images, and prune unused assets.",
   icon: "ui/folder-open",
   cta: "Open Library"
-};
-
-const MELOMG_SETTINGS_CARD = {
-  id: "melomg-settings",
-  title: "Melomg Settings",
-  desc: "Configure ONNX models, extraction DPI, pixel boundaries, masking, and cache.",
-  icon: "ui/wand",
-  cta: "Open Settings"
 };
 
 function getTimeGreeting(date = new Date()) {
@@ -143,7 +123,7 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
   });
 
   subscribe((_state, reason) => {
-    if ((reason === "toolchain" || reason === "melomg-installed" || reason === "boot" || reason === "review-status") && appState.activeView === "landing") {
+    if ((reason === "toolchain" || reason === "boot" || reason === "review-status") && appState.activeView === "landing") {
       render();
     }
   });
@@ -151,7 +131,6 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
   const render = () => {
     closeGlossary();
     const greeting = getTimeGreeting();
-    const showMelomgSettings = Boolean(appState.melomgAvailable);
     const reviewStatus = appState.reviewStatus || { loaded: false, dueCount: 0, totalTrackedCards: 0 };
     const dueCount = Number(reviewStatus.dueCount || 0);
     const trackedCount = Number(reviewStatus.totalTrackedCards || 0);
@@ -175,7 +154,7 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
       <div class="landing-shell">
         <header class="landing-hero">
           <h1 class="landing-title">${esc(greeting)} ${esc(SESSION_FOLLOWUP)}</h1>
-          <p class="landing-sub">Choose what you want to do from the 4 workflows here.</p>
+          <p class="landing-sub">Choose what you want to do from the workflows below.</p>
           ${reviewBadgeHtml}
         </header>
 
@@ -217,7 +196,7 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
               </div>
             </div>
 
-            <div class="landing-card landing-media-library-card" role="button" tabindex="0" data-wf-card="${MEDIA_LIBRARY_CARD.id}">
+            <div class="landing-card landing-media-library-card accent-blue" role="button" tabindex="0" data-wf-card="${MEDIA_LIBRARY_CARD.id}">
               <div class="landing-card-top">
                 <span class="landing-icon" data-icon="${MEDIA_LIBRARY_CARD.icon}"></span>
               </div>
@@ -232,24 +211,6 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
                 </span>
               </div>
             </div>
-
-            ${showMelomgSettings ? `
-              <div class="landing-card landing-melomg-settings-card accent-blue" role="button" tabindex="0" data-wf-card="${MELOMG_SETTINGS_CARD.id}">
-                <div class="landing-card-top">
-                  <span class="landing-icon" data-icon="${MELOMG_SETTINGS_CARD.icon}"></span>
-                </div>
-                <div class="landing-card-body">
-                  <div class="landing-card-title">${esc(MELOMG_SETTINGS_CARD.title)}</div>
-                  <div class="landing-card-desc">${esc(MELOMG_SETTINGS_CARD.desc)}</div>
-                </div>
-                <div class="landing-card-foot">
-                  <span class="landing-card-cta">
-                    <span>${esc(MELOMG_SETTINGS_CARD.cta)}</span>
-                    <span class="icon-slot" data-icon="ui/chevron-right"></span>
-                  </span>
-                </div>
-              </div>
-            ` : ""}
           </div>
         </div>
       </div>

@@ -186,6 +186,7 @@ export function createOrganizeCanvasController(hostEl, {
     const isLinkedMd = mode === "bodyfile";
     const isImageTopic = topicLower === "image";
     const supportsImg = isImageTopic || Boolean(def?.supportsImage);
+    const supportsPdfWorkbench = supportsImg || topicLower === "table";
     let dataObj = (spec.content?.data && typeof spec.content.data === "object") ? structuredClone(spec.content.data) : null;
     let jsonText = dataObj ? JSON.stringify(dataObj, null, 2) : "";
     let imagePath = String(dataObj?.imagePath || "");
@@ -239,10 +240,17 @@ export function createOrganizeCanvasController(hostEl, {
               <div style="margin-top:6px;">Use Full Editor to change the linked file or switch to structured data.</div>
             </div>
           ` : `
+            ${supportsPdfWorkbench ? `
+              <div class="row gap-6 wrap">
+                <button type="button" class="btn btn-xs btn-primary" id="cvPopPdfWorkbench" style="flex:1 1 auto;">
+                  ${imagePath ? "Re-edit in PDF Workbench" : "Extract from PDF (Recommended)"}
+                </button>
+                ${supportsImg ? `<button type="button" class="btn btn-xs btn-ghost" id="cvPopBrowseImg">Browse Local...</button>` : ""}
+              </div>
+            ` : ""}
             ${supportsImg && !isImageTopic ? `
               <div class="row gap-6">
                 <input id="cvPopImagePath" type="text" class="input input-sm" style="flex:1 1 auto;" value="${esc(imagePath)}" placeholder="Optional image path (assets/diagram.png)..." />
-                <button type="button" class="btn btn-xs btn-ghost" id="cvPopBrowseImg">Browse</button>
               </div>
             ` : ""}
             ${quickView === "form" && parsedForm.ok
@@ -308,6 +316,24 @@ export function createOrganizeCanvasController(hostEl, {
         }
         renderPopBody();
         positionPopoverNearCursor(pop, frame, clientX, clientY, iframeRect);
+      });
+
+      pop.querySelector("#cvPopPdfWorkbench")?.addEventListener("click", () => {
+        if (typeof appState.openPdfWorkbench !== "function") return;
+        const ta = pop.querySelector("#cvPopTextarea");
+        let stashed = dataObj;
+        if (ta && ta.value.trim()) {
+          try { stashed = JSON.parse(ta.value); } catch { /* ignore */ }
+        }
+        closePopover();
+        appState.openPdfWorkbench({
+          returnView: appState.activeView || "create",
+          componentId: compId,
+          specId,
+          specTopic: spec.topic,
+          specLabel: `${def?.displayName || spec.topic} #${spec.instanceNumber ?? 1}`,
+          existingData: stashed
+        });
       });
 
       pop.querySelector("#cvPopBrowseImg")?.addEventListener("click", async () => {

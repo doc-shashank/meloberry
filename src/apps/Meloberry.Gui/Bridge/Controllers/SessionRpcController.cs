@@ -207,15 +207,14 @@ public sealed class SessionRpcController(
                 var targetDirectory = RpcParams.GetString(parameters, "targetDirectory");
                 if (string.IsNullOrWhiteSpace(targetDirectory)) return RpcParams.MissingParam("targetDirectory");
 
-                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
+                var pdfRuntimeReady = await GuiControllerHelpers.GetPdfRuntimeReadyAsync(toolchainStatusHandler, cancellationToken);
                 var res = await checkoutAgentWorkbenchHandler.HandleAsync(
                     new CheckoutAgentWorkbenchCommand(
                         SessionId: RpcParams.GetString(parameters, "sessionId"),
                         TargetDirectory: targetDirectory,
                         CopyUploads: RpcParams.GetBool(parameters, "copyUploads", defaultValue: true),
                         CopyDraftSnapshot: RpcParams.GetBool(parameters, "copyDraftSnapshot", defaultValue: true),
-                        IncludeMelomgGuidance: melomgInstalled,
-                        MelomgRuntimeReady: melomgRuntimeReady),
+                        PdfRuntimeReady: pdfRuntimeReady),
                     cancellationToken);
                 return RpcParams.Box(res);
             }

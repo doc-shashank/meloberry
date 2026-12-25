@@ -94,11 +94,11 @@ public sealed class ShellRpcController(
         {
             cliInstalled = tc.CliInstalled,
             cliPath = tc.CliPath,
-            melomgInstalled = tc.MelomgInstalled,
-            melomgRuntimeReady = tc.MelomgRuntimeReady,
-            melomgEngine = tc.MelomgEngine,
-            melomgDiagnostic = tc.MelomgDiagnostic,
-            melomgStatus = tc.MelomgStatus
+            pdfEngineAvailable = true,
+            pdfRuntimeReady = tc.PdfRuntimeReady,
+            pdfEngine = tc.PdfEngine,
+            pdfDiagnostic = tc.PdfDiagnostic,
+            pdfStatus = tc.PdfStatus
         });
     }
 

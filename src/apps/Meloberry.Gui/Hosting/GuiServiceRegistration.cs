@@ -15,7 +15,6 @@ public sealed class GuiHostOptions
     public string? InitialWorkspaceDirectory { get; set; }
     public bool BorderlessChrome { get; set; }
     public string? WebAssetsDirectory { get; set; }
-    public string? MelomgExecutablePath { get; set; }
     public int? CdpPort { get; set; }
 }
 
@@ -34,14 +33,10 @@ public static class GuiServiceRegistration
         {
             if (!string.IsNullOrWhiteSpace(options.AppDataDirectory))
                 infra.AppDataDirectory = Path.GetFullPath(options.AppDataDirectory);
-            if (!string.IsNullOrWhiteSpace(options.MelomgExecutablePath))
-                infra.MelomgExecutablePath = Path.GetFullPath(options.MelomgExecutablePath);
+            infra.OnnxSessionIdleTimeout = TimeSpan.FromMinutes(2);
         });
 
         services.AddMutableWorkingDirectory(options.InitialWorkspaceDirectory);
-
-        // Decoupled WinRT-free subprocess bridge to standalone melomg.exe (--json)
-        services.AddProcessMelomgExtraction();
 
         services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(
             new AssemblyHostMetadataProvider(typeof(GuiServiceRegistration).Assembly, "Meloberry.Gui")));
@@ -57,7 +52,7 @@ public static class GuiServiceRegistration
         RegisterController<WorkspaceRpcController>(services, WorkspaceRpcController.SupportedMethods);
         RegisterController<DraftRpcController>(services, DraftRpcController.SupportedMethods);
         RegisterController<LayoutRpcController>(services, LayoutRpcController.SupportedMethods);
-        RegisterController<MelomgRpcController>(services, MelomgRpcController.SupportedMethods);
+        RegisterController<PdfRpcController>(services, PdfRpcController.SupportedMethods);
         RegisterController<MediaRpcController>(services, MediaRpcController.SupportedMethods);
         RegisterController<ReviewRpcController>(services, ReviewRpcController.SupportedMethods);
         RegisterController<ShellRpcController>(services, ShellRpcController.SupportedMethods);

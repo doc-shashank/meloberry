@@ -22,6 +22,8 @@ public interface IIdGenerator
     string NewComponentId();
     string NewArticleBlockId();
     string NewQuestionId();
+    string NewDocumentId();
+    string NewFigureId();
 }
 
 public static class EngineCapabilities
@@ -80,6 +82,7 @@ public interface IStoragePathProvider
     string AppDataDirectory { get; }
     string SessionsDirectory => Path.Combine(AppDataDirectory, "sessions");
     string UploadsDirectory => Path.Combine(AppDataDirectory, "uploads");
+    string PdfCacheDirectory => Path.Combine(AppDataDirectory, "pdf_cache");
 }
 
 public interface IChainTransactionScope : IDisposable

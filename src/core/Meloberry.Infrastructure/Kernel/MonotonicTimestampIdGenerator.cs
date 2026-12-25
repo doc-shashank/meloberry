@@ -14,6 +14,8 @@ public sealed class MonotonicTimestampIdGenerator(MeloberryStorageOptions? optio
     public string NewComponentId() => $"Component_{NextTimestampStamp()}";
     public string NewArticleBlockId() => $"ArtComp_{NextTimestampStamp()}";
     public string NewQuestionId() => $"Q_{NextTimestampStamp()}";
+    public string NewDocumentId() => $"Doc_{NextTimestampStamp()}";
+    public string NewFigureId() => $"Fig_{NextTimestampStamp()}";
 
     private string NextTimestampStamp()
     {

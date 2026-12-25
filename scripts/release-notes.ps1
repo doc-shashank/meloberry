@@ -1,8 +1,5 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [ValidateSet('meloberry', 'melomg')]
-    [string]$Target = 'meloberry',
-
     [string]$ReleaseVersion,
 
     [string]$NotesFile,
@@ -19,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 if ($RemainingArgs) {
     foreach ($arg in $RemainingArgs) {
         Write-Host "[error] Unknown argument: '$arg'" -ForegroundColor Red
-        Write-Host "Usage: release-notes [-Target <meloberry|melomg>] [-ReleaseVersion <X.Y.Z>] [-NotesFile <path>] [-OutputPath <path>]" -ForegroundColor Cyan
+        Write-Host "Usage: release-notes [-ReleaseVersion <X.Y.Z>] [-NotesFile <path>] [-OutputPath <path>]" -ForegroundColor Cyan
         exit 1
     }
 }
@@ -37,30 +34,20 @@ function Read-XmlTagValue {
 }
 
 $meloberryVer = Read-XmlTagValue -Path (Join-Path $repoRoot 'src\Directory.Build.props') -TagName 'Version'
-$melomgVer    = Read-XmlTagValue -Path (Join-Path $repoRoot 'modules\melomg\Directory.Build.props') -TagName 'VersionPrefix'
-
-$targetNorm = $Target.Trim().ToLowerInvariant()
 
 if ([string]::IsNullOrWhiteSpace($ReleaseVersion)) {
-    $ReleaseVersion = switch ($targetNorm) {
-        'meloberry' { $meloberryVer }
-        'melomg'    { $melomgVer }
-    }
+    $ReleaseVersion = $meloberryVer
 } else {
     $ReleaseVersion = $ReleaseVersion.Trim().TrimStart('v', 'V')
 }
 
 if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+$') {
-    Write-Host "[error] Invalid ReleaseVersion '$ReleaseVersion'. Expected MAJOR.MINOR.PATCH (e.g. 0.4.0)." -ForegroundColor Red
+    Write-Host "[error] Invalid ReleaseVersion '$ReleaseVersion'. Expected MAJOR.MINOR.PATCH (e.g. 0.5.0)." -ForegroundColor Red
     exit 1
 }
 
 $tag = "v$ReleaseVersion"
-
-$heading = switch ($targetNorm) {
-    'meloberry' { "# v$ReleaseVersion Release" }
-    'melomg'    { "# v$ReleaseVersion Release (MELOMG)" }
-}
+$heading = "# v$ReleaseVersion Release"
 
 if ([string]::IsNullOrWhiteSpace($NotesFile)) {
     $NotesFile = Join-Path $repoRoot 'release-notes\templates\UNRELEASED.md'
@@ -81,38 +68,15 @@ if ([string]::IsNullOrWhiteSpace($notesBody)) {
 }
 
 $installersDir = Join-Path $repoRoot 'app\installers'
-$releaseNotesDir = Join-Path $repoRoot ("release-notes\{0}\v{1}" -f $targetNorm, $ReleaseVersion)
-$fileSlug = if ($targetNorm -eq 'melomg') { "melomg-v$ReleaseVersion" } else { $tag }
+$releaseNotesDir = Join-Path $repoRoot ("release-notes\meloberry\v{0}" -f $ReleaseVersion)
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $OutputPath = Join-Path $releaseNotesDir "RELEASE_NOTES_$fileSlug.md"
+    $OutputPath = Join-Path $releaseNotesDir "RELEASE_NOTES_$tag.md"
 } elseif (-not [System.IO.Path]::IsPathRooted($OutputPath)) {
     $OutputPath = Join-Path $repoRoot $OutputPath
 }
 
 $dateUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
-
-$componentRows = switch ($targetNorm) {
-    'meloberry' {
-        @(
-            "| **Meloberry** | ``v$meloberryVer`` | Unified Windows Desktop Studio (``Meloberry.exe``), CLI (``mby.exe``), and Core libraries |"
-        )
-    }
-    'melomg' {
-        @(
-            "| **Meloberry MELOMG** | ``v$melomgVer`` | Neural PDF Figure Extractor (``melomg.exe``) |"
-        )
-    }
-}
-
-$requirements = switch ($targetNorm) {
-    'meloberry' { @('- Windows 10/11 (x64)', '- .NET 10 Runtime (x64)', '- Microsoft Edge WebView2 Runtime') }
-    'melomg'    { @('- Windows 10/11 (x64)', '- .NET 10 Runtime (x64)') }
-}
-
-$expectedInstallerName = switch ($targetNorm) {
-    'meloberry' { "Meloberry-$ReleaseVersion-Setup.exe" }
-    'melomg'    { "Meloberry-MELOMG-$ReleaseVersion-Setup.exe" }
-}
+$expectedInstallerName = "Meloberry-$ReleaseVersion-Setup.exe"
 $installerFiles = @()
 if (Test-Path $installersDir) {
     $expectedInstallerPath = Join-Path $installersDir $expectedInstallerName
@@ -132,17 +96,15 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("| Component | Version | Description |")
 [void]$sb.AppendLine("| :--- | :--- | :--- |")
-foreach ($row in $componentRows) {
-    [void]$sb.AppendLine($row)
-}
+[void]$sb.AppendLine("| **Meloberry** | ``v$meloberryVer`` | Unified Windows Desktop Studio (``Meloberry.exe``), CLI (``mby.exe``), and Core + Native PDF Engine |")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("## System Requirements")
 [void]$sb.AppendLine("")
-foreach ($req in $requirements) {
-    [void]$sb.AppendLine($req)
-}
+[void]$sb.AppendLine("- Windows 10/11 (x64)")
+[void]$sb.AppendLine("- .NET 10 Runtime (x64)")
+[void]$sb.AppendLine("- Microsoft Edge WebView2 Runtime")
 [void]$sb.AppendLine("")
-[void]$sb.AppendLine("## Installers & SHA-256 Checksums")
+[void]$sb.AppendLine("## Installer & SHA-256 Checksum")
 [void]$sb.AppendLine("")
 if ($installerFiles.Count -gt 0) {
     [void]$sb.AppendLine("| File | Size | SHA-256 |")

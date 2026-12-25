@@ -4,7 +4,7 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
 
-    [ValidateSet('all', 'meloberry', 'melomg', 'unit', 'cli', 'gui', 'arch')]
+    [ValidateSet('all', 'unit', 'cli', 'gui', 'arch')]
     [string]$Target = 'all',
 
     [switch]$NoBuild,
@@ -40,12 +40,8 @@ function Invoke-TestStep {
 
 Push-Location $repoRoot
 try {
-    $runMeloberry = $targetNorm -in @('all', 'meloberry', 'unit', 'cli', 'gui', 'arch')
-    $runMelomg = $targetNorm -in @('all', 'melomg')
-
     if (-not $NoBuild) {
-        $buildTarget = if ($runMeloberry -and $runMelomg) { 'all' } elseif ($runMeloberry) { 'meloberry' } else { 'melomg' }
-        $buildScriptArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'), $config, '-Target', $buildTarget)
+        $buildScriptArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'build.ps1'), $config)
         if ($MinifyWebAssets) {
             $buildScriptArgs += '-MinifyWebAssets'
         }
@@ -61,44 +57,26 @@ try {
         $baseTestArgs += @('--filter', $Filter)
     }
 
-    if ($runMeloberry) {
-        $meloberryProjects = switch ($targetNorm) {
-            'unit' { @('tests\Meloberry.UnitTests\Meloberry.UnitTests.csproj') }
-            'cli'  { @('tests\Meloberry.CliTests\Meloberry.CliTests.csproj') }
-            'gui'  { @('tests\Meloberry.GuiTests\Meloberry.GuiTests.csproj') }
-            'arch' { @('tests\Meloberry.ArchitectureTests\Meloberry.ArchitectureTests.csproj') }
-            default {
-                @(
-                    'tests\Meloberry.UnitTests\Meloberry.UnitTests.csproj',
-                    'tests\Meloberry.CliTests\Meloberry.CliTests.csproj',
-                    'tests\Meloberry.GuiTests\Meloberry.GuiTests.csproj',
-                    'tests\Meloberry.ArchitectureTests\Meloberry.ArchitectureTests.csproj'
-                )
-            }
-        }
-
-        foreach ($projRel in $meloberryProjects) {
-            $projName = [System.IO.Path]::GetFileNameWithoutExtension($projRel)
-            $projFull = Join-Path $repoRoot $projRel
-            Invoke-TestStep -Title "Testing $projName ($config)" -Action {
-                & dotnet test $projFull @baseTestArgs
-            }
+    $testProjects = switch ($targetNorm) {
+        'unit' { @('tests\Meloberry.UnitTests\Meloberry.UnitTests.csproj') }
+        'cli'  { @('tests\Meloberry.CliTests\Meloberry.CliTests.csproj') }
+        'gui'  { @('tests\Meloberry.GuiTests\Meloberry.GuiTests.csproj') }
+        'arch' { @('tests\Meloberry.ArchitectureTests\Meloberry.ArchitectureTests.csproj') }
+        default {
+            @(
+                'tests\Meloberry.UnitTests\Meloberry.UnitTests.csproj',
+                'tests\Meloberry.CliTests\Meloberry.CliTests.csproj',
+                'tests\Meloberry.GuiTests\Meloberry.GuiTests.csproj',
+                'tests\Meloberry.ArchitectureTests\Meloberry.ArchitectureTests.csproj'
+            )
         }
     }
 
-    if ($runMelomg) {
-        $melomgProjects = @(
-            'modules\melomg\tests\Melomg.UnitTests\Melomg.UnitTests.csproj',
-            'modules\melomg\tests\Melomg.CliTests\Melomg.CliTests.csproj',
-            'modules\melomg\tests\Melomg.ArchitectureTests\Melomg.ArchitectureTests.csproj'
-        )
-
-        foreach ($projRel in $melomgProjects) {
-            $projName = [System.IO.Path]::GetFileNameWithoutExtension($projRel)
-            $projFull = Join-Path $repoRoot $projRel
-            Invoke-TestStep -Title "Testing $projName ($config)" -Action {
-                & dotnet test $projFull @baseTestArgs
-            }
+    foreach ($projRel in $testProjects) {
+        $projName = [System.IO.Path]::GetFileNameWithoutExtension($projRel)
+        $projFull = Join-Path $repoRoot $projRel
+        Invoke-TestStep -Title "Testing $projName ($config)" -Action {
+            & dotnet test $projFull @baseTestArgs
         }
     }
 

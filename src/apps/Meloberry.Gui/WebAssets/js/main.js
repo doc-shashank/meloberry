@@ -20,15 +20,14 @@ import { createLandingController } from "./views/landing.js";
 import { createCreateFlowController } from "./views/create-flow.js";
 import { createEditFlowController } from "./views/edit-flow.js";
 import { createViewerController } from "./views/viewer.js";
-import { createExtractorController } from "./views/extractor.js";
 import { createMediaLibraryController } from "./views/media-library.js";
 import { createLayoutEditorController } from "./views/layout-editor.js";
-import { createMelomgSettingsController } from "./views/melomg-settings.js";
+import { createPdfWorkbenchController } from "./views/pdf-workbench.js";
 
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const VIEW_ORDER = ["landing", "create", "edit", "viewer", "extractor", "media-library", "layout-editor", "melomg-settings"];
+const VIEW_ORDER = ["landing", "create", "edit", "viewer", "media-library", "layout-editor", "pdf-workbench"];
 
 function updateTitlebarCenter(stepperCfg) {
   const centerEl = $("titlebarCenter");
@@ -41,10 +40,9 @@ function updateTitlebarCenter(stepperCfg) {
 
   if (
     appState.activeView === "viewer" ||
-    appState.activeView === "extractor" ||
     appState.activeView === "media-library" ||
     appState.activeView === "layout-editor" ||
-    appState.activeView === "melomg-settings"
+    appState.activeView === "pdf-workbench"
   ) {
     const label =
       appState.activeView === "viewer"
@@ -53,10 +51,8 @@ function updateTitlebarCenter(stepperCfg) {
           ? "Media Library"
           : appState.activeView === "layout-editor"
             ? "Layout Editor"
-            : appState.activeView === "melomg-settings"
-              ? "Melomg Settings"
-              : "Image Extractor";
-    centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${label}</span>`;
+            : (controllers["pdf-workbench"]?.getTitleLabel?.() || "PDF Workbench");
+    centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${esc(label)}</span>`;
     return;
   }
 
@@ -173,8 +169,7 @@ function notifyWorkspaceSwitched(originView = null) {
 function syncChromeOffset() {
   const showStrip =
     appState.activeView === "create" ||
-    appState.activeView === "edit" ||
-    appState.activeView === "extractor";
+    appState.activeView === "edit";
   const overlay = $("topChromeOverlay");
   const viewport = $("viewsViewport");
   if (!overlay || !viewport) return;
@@ -273,12 +268,22 @@ function switchViewImmediate(viewName) {
   if (
     viewName === "landing" ||
     viewName === "viewer" ||
-    viewName === "extractor" ||
+    viewName === "media-library" ||
     viewName === "layout-editor" ||
-    viewName === "melomg-settings"
+    viewName === "pdf-workbench"
   ) {
     updateTitlebarCenter(null);
   }
+}
+
+function openPdfWorkbench(ctx = {}) {
+  const origin = ctx.returnView || appState.activeView || "landing";
+  const nextCtx = { ...ctx, returnView: origin };
+  setState({ pdfWorkbenchContext: nextCtx }, "pdf-workbench-open");
+  switchView("pdf-workbench", () => {
+    void controllers["pdf-workbench"]?.openWithContext?.(nextCtx);
+    updateTitlebarCenter(null);
+  });
 }
 
 function switchView(viewName, onSwitched = null) {
@@ -562,17 +567,30 @@ function openSettingsModal() {
 
         <div class="settings-status-row">
           <div class="settings-status-row-head">
-            <span class="settings-status-label">MELOMG PDF Extractor</span>
+            <span class="settings-status-label">PDF Extraction &amp; ONNX Engine</span>
             <div class="row gap-6 wrap">
-              <span class="pill ${tc.melomgInstalled && tc.melomgRuntimeReady ? "pill-ok" : "pill-warn"}">
-                ${tc.melomgInstalled ? (tc.melomgRuntimeReady ? "Ready" : "Runtime Missing") : "Not Detected"}
+              <span class="pill ${tc.pdfRuntimeReady ? "pill-ok" : "pill-warn"}">
+                ${tc.pdfRuntimeReady ? "ONNX Ready" : "Runtime Not Downloaded"}
               </span>
-              ${tc.melomgInstalled && tc.melomgRuntimeReady ? `<span class="pill">${esc(tc.melomgEngine || "ONNX")}</span>` : ""}
-              ${tc.melomgInstalled && !tc.melomgRuntimeReady ? `<button id="btnSettingsDownloadRuntime" class="btn btn-xs btn-primary" type="button">Download Runtime</button>` : ""}
-              ${tc.melomgInstalled ? `<button id="btnSettingsClearMelomgCache" class="btn btn-xs btn-ghost" type="button">Clear Cache</button>` : ""}
+              <span class="pill">${esc(tc.pdfEngine || "pdfium")}</span>
+              ${!tc.pdfRuntimeReady ? `
+                <button id="btnSettingsDownloadDirectMl" class="btn btn-xs btn-primary" type="button">Download DirectML</button>
+                <button id="btnSettingsDownloadCpu" class="btn btn-xs btn-ghost" type="button">CPU Only</button>
+              ` : `
+                <button id="btnSettingsSwitchProvider" class="btn btn-xs btn-ghost" type="button">
+                  Switch to ${String(appState.pdfStatus?.installedProvider || "").toLowerCase() === "directml" ? "CPU" : "DirectML"}
+                </button>
+                <button id="btnSettingsRemoveRuntime" class="btn btn-xs btn-danger-ghost" type="button">Remove Runtime</button>
+              `}
+              <button id="btnSettingsClearPdfCache" class="btn btn-xs btn-ghost" type="button">Clear Cache</button>
             </div>
           </div>
-          ${tc.melomgInstalled ? `<div id="settingsMelomgCacheInfo" class="muted" style="font-size:11.5px;">Checking document cache...</div>` : ""}
+          <div id="settingsPdfCacheInfo" class="muted" style="font-size:11.5px;">Checking PDF document cache...</div>
+
+          <details class="settings-pdf-details" id="settingsPdfAdvancedDetails">
+            <summary>Extraction Defaults &amp; Model Thresholds</summary>
+            <div id="settingsPdfAdvancedHost" class="muted" style="font-size:12px;margin-top:8px;">Loading PDF defaults and ONNX model settings...</div>
+          </details>
         </div>
 
         <div class="settings-status-row">
@@ -589,7 +607,7 @@ function openSettingsModal() {
 
         <div class="settings-status-row">
           <div class="settings-status-row-head">
-            <span class="settings-status-label">Image Extractor Download Folder</span>
+            <span class="settings-status-label">Export Download Folder</span>
             <div class="row gap-6 wrap">
               <button id="btnSettingsPickDownloadDir" class="btn btn-xs btn-ghost" type="button">Change...</button>
               ${appState.downloadDirectory ? `<button id="btnSettingsResetDownloadDir" class="btn btn-xs btn-ghost" type="button">Reset Default</button>` : ""}
@@ -677,57 +695,79 @@ function openSettingsModal() {
     }
   });
 
-  body.querySelector("#btnSettingsDownloadRuntime")?.addEventListener("click", async () => {
-    const dlBtn = body.querySelector("#btnSettingsDownloadRuntime");
-    if (dlBtn) {
-      dlBtn.disabled = true;
-      dlBtn.textContent = "Downloading...";
+  const installRuntime = async (provider, btnEl) => {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "Downloading...";
     }
     try {
-      await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
+      await rpc.call("pdf.runtime.install", { provider, includeModel: true });
       await refreshToolchainStatus();
       if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
       openSettingsModal();
-      toast("MELOMG ONNX runtime downloaded.", "ok");
+      toast(`PDF ONNX runtime (${provider}) ready.`, "ok");
     } catch (err) {
       toast(err.message, "error");
-      if (dlBtn && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
-        dlBtn.disabled = false;
-        dlBtn.textContent = "Download Runtime";
+      if (btnEl && myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        btnEl.disabled = false;
+        btnEl.textContent = provider === "cpu" ? "CPU Only" : "Download DirectML";
+      }
+    }
+  };
+
+  body.querySelector("#btnSettingsDownloadDirectMl")?.addEventListener("click", (e) => void installRuntime("directml", e.currentTarget));
+  body.querySelector("#btnSettingsDownloadCpu")?.addEventListener("click", (e) => void installRuntime("cpu", e.currentTarget));
+  body.querySelector("#btnSettingsSwitchProvider")?.addEventListener("click", (e) => {
+    const nextProv = String(appState.pdfStatus?.installedProvider || "").toLowerCase() === "directml" ? "cpu" : "directml";
+    void installRuntime(nextProv, e.currentTarget);
+  });
+  body.querySelector("#btnSettingsRemoveRuntime")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Removing...";
+    try {
+      await rpc.call("pdf.runtime.uninstall", { keepModel: false });
+      await refreshToolchainStatus();
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      openSettingsModal();
+      toast("Removed PDF ONNX runtime.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+      if (myReqId === settingsReqId && !modal.classList.contains("hidden")) {
+        btn.disabled = false;
+        btn.textContent = "Remove Runtime";
       }
     }
   });
 
-  if (tc.melomgInstalled) {
-    rpc.call("melomg.cache.status")
-      .then((cs) => {
-        if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
-        const infoEl = body.querySelector("#settingsMelomgCacheInfo");
-        if (!infoEl) return;
-        const docs = Number(cs?.cachedDocumentCount || 0);
-        const temps = Number(cs?.orphanTempCount || 0);
-        const sizeLabel = formatBytes(cs?.totalBytes);
-        infoEl.textContent = `Document cache: ${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} (${sizeLabel})`;
-      })
-      .catch(() => {
-        if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
-        const infoEl = body.querySelector("#settingsMelomgCacheInfo");
-        if (infoEl) infoEl.textContent = "";
-      });
-  }
+  rpc.call("pdf.cache.status")
+    .then((cs) => {
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const infoEl = body.querySelector("#settingsPdfCacheInfo");
+      if (!infoEl) return;
+      const docs = Number(cs?.cachedDocumentCount || 0);
+      const temps = Number(cs?.orphanTempCount || 0);
+      const sizeLabel = formatBytes(cs?.totalBytes);
+      infoEl.textContent = `Document cache: ${docs} doc${docs === 1 ? "" : "s"}${temps > 0 ? `, ${temps} temp` : ""} (${sizeLabel})`;
+    })
+    .catch(() => {
+      if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+      const infoEl = body.querySelector("#settingsPdfCacheInfo");
+      if (infoEl) infoEl.textContent = "";
+    });
 
-  body.querySelector("#btnSettingsClearMelomgCache")?.addEventListener("click", async () => {
-    const clrBtn = body.querySelector("#btnSettingsClearMelomgCache");
+  body.querySelector("#btnSettingsClearPdfCache")?.addEventListener("click", async () => {
+    const clrBtn = body.querySelector("#btnSettingsClearPdfCache");
     if (clrBtn) {
       clrBtn.disabled = true;
       clrBtn.textContent = "Clearing...";
     }
     try {
-      const res = await rpc.call("melomg.cache.clear");
-      controllers.extractor?.clearIngestState?.();
+      const res = await rpc.call("pdf.cache.clear");
+      controllers["pdf-workbench"]?.clearCacheState?.();
       if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
       const sizeLabel = formatBytes(res?.freedBytes);
-      toast(`Cleared ${res?.removedDocuments || 0} cached doc(s) (${sizeLabel} freed).`, "ok");
+      toast(`Cleared ${res?.removedDocuments || 0} cached PDF doc(s) (${sizeLabel} freed).`, "ok");
       openSettingsModal();
     } catch (err) {
       toast(err.message, "error");
@@ -736,6 +776,115 @@ function openSettingsModal() {
         clrBtn.textContent = "Clear Cache";
       }
     }
+  });
+
+  Promise.allSettled([rpc.call("pdf.config.get"), rpc.call("pdf.model.info")]).then(([cfgRes, modRes]) => {
+    if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+    const host = body.querySelector("#settingsPdfAdvancedHost");
+    if (!host) return;
+    const cfg = cfgRes.status === "fulfilled" ? cfgRes.value : null;
+    const mod = modRes.status === "fulfilled" ? modRes.value : null;
+    if (!cfg && !mod) {
+      host.textContent = "PDF configuration unavailable.";
+      return;
+    }
+
+    host.innerHTML = `
+      <div class="settings-pdf-grid">
+        <label class="field"><span>Default DPI</span><input id="spdfDpi" type="number" class="input input-sm" min="72" max="600" value="${Number(cfg?.dpi || 220)}" /></label>
+        <label class="field"><span>Image Format</span>
+          <select id="spdfFormat" class="select select-h30">
+            <option value="png" ${cfg?.format === "png" ? "selected" : ""}>PNG</option>
+            <option value="jpg" ${cfg?.format === "jpg" ? "selected" : ""}>JPG</option>
+          </select>
+        </label>
+        <label class="field"><span>Mask Style</span>
+          <select id="spdfMaskStyle" class="select select-h30">
+            ${["solid", "blur", "pixelate", "whiteout"].map((s) => `<option value="${s}" ${cfg?.maskStyle === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>Mask Color</span><input id="spdfMaskColor" type="color" class="input input-sm" style="height:30px;padding:2px;" value="${esc(cfg?.maskColorHex || "#18181b")}" /></label>
+        <label class="field"><span>Confidence (<span id="spdfConfVal">${Number(mod?.confidenceThreshold ?? 0.35).toFixed(2)}</span>)</span>
+          <input id="spdfConf" type="range" min="0.05" max="0.95" step="0.01" value="${Number(mod?.confidenceThreshold ?? 0.35)}" />
+        </label>
+        <label class="field"><span>IoU (<span id="spdfIouVal">${Number(mod?.iouThreshold ?? 0.45).toFixed(2)}</span>)</span>
+          <input id="spdfIou" type="range" min="0.10" max="0.95" step="0.01" value="${Number(mod?.iouThreshold ?? 0.45)}" />
+        </label>
+      </div>
+      <div class="row gap-12 wrap mt-8">
+        <label class="check-label"><input type="checkbox" id="spdfTightMasks" ${cfg?.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
+        <label class="check-label"><input type="checkbox" id="spdfPreserveVectors" ${cfg?.preserveVectors ? "checked" : ""} /> Preserve vector SVG</label>
+      </div>
+      <div class="row gap-6 mt-8">
+        <input id="spdfModelPath" type="text" class="input input-sm" style="flex:1 1 auto;" value="${esc(mod?.modelPath || "")}" placeholder="Built-in / DocLayout-YOLO ONNX path..." readonly />
+        <button id="btnSpdfBrowseModel" class="btn btn-xs btn-ghost" type="button">Custom .onnx...</button>
+        <button id="btnSpdfResetModel" class="btn btn-xs btn-ghost" type="button">Reset Model</button>
+      </div>
+      <div class="row-between gap-8 mt-8">
+        <button id="btnSpdfResetDefaults" class="btn btn-xs btn-ghost" type="button">Reset Defaults</button>
+        <button id="btnSpdfSaveDefaults" class="btn btn-xs btn-primary" type="button">Save PDF Defaults</button>
+      </div>
+    `;
+
+    host.querySelector("#spdfConf")?.addEventListener("input", (e) => {
+      const lbl = host.querySelector("#spdfConfVal");
+      if (lbl) lbl.textContent = Number(e.target.value).toFixed(2);
+    });
+    host.querySelector("#spdfIou")?.addEventListener("input", (e) => {
+      const lbl = host.querySelector("#spdfIouVal");
+      if (lbl) lbl.textContent = Number(e.target.value).toFixed(2);
+    });
+    host.querySelector("#btnSpdfSaveDefaults")?.addEventListener("click", async () => {
+      try {
+        await rpc.call("pdf.config.update", {
+          dpi: parseInt(host.querySelector("#spdfDpi")?.value, 10) || 220,
+          format: host.querySelector("#spdfFormat")?.value || "png",
+          maskStyle: host.querySelector("#spdfMaskStyle")?.value || "solid",
+          maskColorHex: host.querySelector("#spdfMaskColor")?.value || "#18181b",
+          tightLabelMasks: Boolean(host.querySelector("#spdfTightMasks")?.checked),
+          preserveVectors: Boolean(host.querySelector("#spdfPreserveVectors")?.checked)
+        });
+        await rpc.call("pdf.model.threshold", {
+          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
+          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
+        });
+        toast("Saved PDF extraction defaults & model thresholds.", "ok");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    host.querySelector("#btnSpdfResetDefaults")?.addEventListener("click", async () => {
+      try {
+        await rpc.call("pdf.config.reset");
+        toast("Reset PDF extraction defaults.", "ok");
+        openSettingsModal();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    host.querySelector("#btnSpdfBrowseModel")?.addEventListener("click", async () => {
+      try {
+        const res = await rpc.call("shell.dialog.openFile", {
+          title: "Select Custom Layout ONNX Model",
+          filter: "ONNX Models (*.onnx)|*.onnx"
+        });
+        if (!res?.path) return;
+        await rpc.call("pdf.model.set", { modelPath: res.path });
+        toast("Updated layout ONNX model.", "ok");
+        openSettingsModal();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    host.querySelector("#btnSpdfResetModel")?.addEventListener("click", async () => {
+      try {
+        await rpc.call("pdf.model.reset");
+        toast("Reset ONNX model to default.", "ok");
+        openSettingsModal();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
   });
 
   modal.classList.remove("hidden");
@@ -1187,16 +1336,18 @@ async function refreshToolchainStatus() {
       checked: true,
       cliInstalled: Boolean(tc?.cliInstalled),
       cliPath: tc?.cliPath || null,
-      melomgInstalled: Boolean(tc?.melomgInstalled),
-      melomgRuntimeReady: Boolean(tc?.melomgRuntimeReady),
-      melomgEngine: tc?.melomgEngine || "",
-      melomgDiagnostic: tc?.melomgDiagnostic || ""
+      pdfEngineAvailable: true,
+      pdfRuntimeReady: Boolean(tc?.pdfRuntimeReady),
+      pdfEngine: tc?.pdfEngine || "",
+      pdfDiagnostic: tc?.pdfDiagnostic || ""
     };
-    const patch = { toolchain: nextToolchain };
-    if (tc?.melomgStatus) {
-      patch.melomgStatus = tc.melomgStatus;
-      patch.melomgAvailable = Boolean(tc.melomgInstalled);
-      patch.melomgChecked = true;
+    const patch = {
+      toolchain: nextToolchain,
+      pdfEngineAvailable: true,
+      pdfRuntimeReady: Boolean(tc?.pdfRuntimeReady)
+    };
+    if (tc?.pdfStatus) {
+      patch.pdfStatus = tc.pdfStatus;
     }
     setState(patch, "toolchain");
     return nextToolchain;
@@ -1300,12 +1451,8 @@ function bindLiveEvents() {
     toast(`Switched workspace: ${nextDir}`, "ok");
   });
 
-  rpc.on("melomg.progress", (payload) => {
-    if (typeof appState.inlineMelomgProgressHandler === "function") {
-      appState.inlineMelomgProgressHandler(payload);
-    } else {
-      controllers.extractor?.setProgress?.(payload);
-    }
+  rpc.on("pdf.progress", (payload) => {
+    controllers["pdf-workbench"]?.setProgress?.(payload);
   });
 
   rpc.on("shell.window.stateChanged", (payload) => {
@@ -1317,6 +1464,8 @@ function bindLiveEvents() {
 
 async function boot() {
   document.documentElement.dataset.theme = appState.theme;
+
+  appState.openPdfWorkbench = openPdfWorkbench;
 
   controllers.landing = createLandingController($("view-landing"), {
     onSelectWorkflow: (wfId) => switchView(wfId),
@@ -1336,16 +1485,13 @@ async function boot() {
     onRefreshToolchain: refreshToolchainStatus
   });
   controllers.viewer = createViewerController($("view-viewer"));
-  controllers.extractor = createExtractorController($("view-extractor"), {
-    onRefreshToolchain: refreshToolchainStatus,
-    onOpenMelomgSettings: () => switchView("melomg-settings")
+  controllers["media-library"] = createMediaLibraryController($("view-media-library"), {
+    onOpenPdfWorkbench: openPdfWorkbench
   });
-  controllers["media-library"] = createMediaLibraryController($("view-media-library"));
   controllers["layout-editor"] = createLayoutEditorController($("view-layout-editor"));
-  controllers["melomg-settings"] = createMelomgSettingsController($("view-melomg-settings"), {
-    onSettingsClosed: () => {
-      void refreshToolchainStatus();
-      controllers.extractor?.refreshDefaults?.();
+  controllers["pdf-workbench"] = createPdfWorkbenchController($("view-pdf-workbench"), {
+    onReturn: (targetView, afterReturn) => {
+      switchView(targetView || "landing", afterReturn);
     }
   });
 
@@ -1366,10 +1512,10 @@ async function boot() {
 
   rpc.call("shell.window.setTheme", { theme: appState.theme }).catch(() => {});
 
-  // Kick off all boot RPCs in parallel; fast host info hydrates immediately while slower toolchain/melomg checks resolve in background.
+  // Kick off all boot RPCs in parallel; fast host info hydrates immediately while toolchain/PDF runtime checks resolve in background.
   const hostInfoPromise = rpc.call("shell.host.info");
   const workspaceListPromise = rpc.call("workspace.list", { includeAll: true });
-  const runtimePromise = rpc.call("melomg.runtime.status");
+  const runtimePromise = rpc.call("pdf.runtime.status");
   const toolchainPromise = rpc.call("shell.toolchain.status");
   void refreshReviewStatus();
   void ensureSchemaCatalog().catch(() => {});
@@ -1441,28 +1587,29 @@ async function boot() {
     addNotification({ title: "Boot Warning", message: msg, kind: "warn" });
   });
 
-  // 2. Background path: single-flight MELOMG runtime & toolchain status.
+  // 2. Background path: single-flight PDF runtime & toolchain status.
   Promise.allSettled([runtimePromise, toolchainPromise]).then(([runtimeRes, toolchainRes]) => {
     const runtime = runtimeRes.status === "fulfilled" ? runtimeRes.value : null;
     const tc = toolchainRes.status === "fulfilled" ? toolchainRes.value : null;
 
     if (runtimeRes.status === "rejected") {
-      const msg = runtimeRes.reason?.message || "MELOMG runtime unavailable.";
-      addNotification({ title: "MELOMG Unavailable", message: msg, kind: "warn" });
+      const msg = runtimeRes.reason?.message || "PDF engine status unavailable.";
+      addNotification({ title: "PDF Engine Notice", message: msg, kind: "warn" });
     }
 
+    const pdfReady = Boolean(tc?.pdfRuntimeReady ?? (runtime?.status?.isInstalled && runtime?.status?.pretrainedModelInstalled));
     setState({
-      melomgAvailable: Boolean(runtime?.available ?? tc?.melomgInstalled),
-      melomgChecked: true,
-      melomgStatus: runtime?.status || tc?.melomgStatus || null,
+      pdfEngineAvailable: true,
+      pdfRuntimeReady: pdfReady,
+      pdfStatus: runtime?.status || tc?.pdfStatus || null,
       toolchain: {
         checked: toolchainRes.status === "fulfilled",
         cliInstalled: Boolean(tc?.cliInstalled),
         cliPath: tc?.cliPath || null,
-        melomgInstalled: Boolean(tc?.melomgInstalled),
-        melomgRuntimeReady: Boolean(tc?.melomgRuntimeReady),
-        melomgEngine: tc?.melomgEngine || "",
-        melomgDiagnostic: tc?.melomgDiagnostic || ""
+        pdfEngineAvailable: true,
+        pdfRuntimeReady: pdfReady,
+        pdfEngine: tc?.pdfEngine || runtime?.status?.activeInferenceEngine || "",
+        pdfDiagnostic: tc?.pdfDiagnostic || runtime?.status?.diagnosticMessage || ""
       }
     }, "toolchain");
   });

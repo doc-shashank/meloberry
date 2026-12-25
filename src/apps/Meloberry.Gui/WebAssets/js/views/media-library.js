@@ -3,7 +3,7 @@ import { appState, subscribe } from "../state.js";
 import { hydrateIcons } from "../icons.js";
 import { formatBytes } from "../utils.js";
 
-export function createMediaLibraryController(containerEl) {
+export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench } = {}) {
   let active = false;
   let loadingLibrary = false;
   let loadingHygiene = false;
@@ -162,7 +162,7 @@ export function createMediaLibraryController(containerEl) {
                         ? `<img src="${esc(a.thumbnailUrl)}" alt="${esc(primaryName)}" loading="lazy" />`
                         : `<div class="media-asset-placeholder">${isPdf ? "PDF" : esc(String(a.extension || a.mediaKind || "FILE").toUpperCase())}</div>`}
                       <span class="media-kind-badge">${esc(a.mediaKind || "file")}</span>
-                      ${a.melomgCacheKey ? `<span class="media-cache-badge" title="Cached MELOMG index: ${esc(a.melomgCacheKey)}">Indexed</span>` : ""}
+                      ${a.melomgCacheKey ? `<span class="media-cache-badge" title="Cached PDF index: ${esc(a.melomgCacheKey)}">Indexed</span>` : ""}
                     </div>
                     <div class="media-asset-meta">
                       <strong class="media-asset-title" title="${esc(primaryName)}">${esc(primaryName)}</strong>
@@ -177,6 +177,11 @@ export function createMediaLibraryController(containerEl) {
                       ` : `<div class="muted" style="font-size:11px;">Orphaned (0 sessions)</div>`}
                     </div>
                     <div class="media-asset-actions">
+                      ${isPdf && a.fileExistsOnDisk ? `
+                        <button type="button" class="btn btn-xs btn-primary" data-ml-pdf-wb="${esc(a.vaultFilePath)}" title="Open this PDF in the full-page PDF Workbench">
+                          Open in PDF Workbench
+                        </button>
+                      ` : ""}
                       ${isImage && a.fileExistsOnDisk ? `
                         <button type="button" class="btn btn-xs btn-ghost" data-ml-opt="${esc(a.sha256)}" ${isBusy ? "disabled" : ""} title="Downscale large images (&gt;1920px) and compress">
                           ${isBusy ? "Working..." : "Optimize"}
@@ -283,6 +288,18 @@ export function createMediaLibraryController(containerEl) {
         input.setSelectionRange(searchQuery.length, searchQuery.length);
       }
     });
+
+    for (const btn of containerEl.querySelectorAll("[data-ml-pdf-wb]")) {
+      btn.addEventListener("click", () => {
+        const pdfPath = btn.dataset.mlPdfWb;
+        if (!pdfPath) return;
+        const opener = onOpenPdfWorkbench || appState.openPdfWorkbench;
+        opener?.({
+          returnView: "media-library",
+          pdfPath
+        });
+      });
+    }
 
     for (const btn of containerEl.querySelectorAll("[data-ml-opt]")) {
       btn.addEventListener("click", async () => {

@@ -1,6 +1,6 @@
 # Meloberry GUI Studio (`Meloberry.Gui`)
 
-`Meloberry.Gui` (`Meloberry.exe`) is a Windows desktop authoring studio built on a **pure Win32 HWND + Microsoft Edge WebView2** shell (`net10.0-windows`, zero WinForms/WPF, zero in-process WinRT/ONNX dependencies).
+`Meloberry.Gui` (`Meloberry.exe`) is a Windows desktop authoring studio built on a **pure Win32 HWND + Microsoft Edge WebView2** shell (`net10.0-windows`, zero WinForms/WPF, zero WinRT projections).
 
 ---
 
@@ -9,10 +9,10 @@
 | Flag | Description |
 | :--- | :--- |
 | `--workspace <dir>` | Activate `<dir>` on launch (or hand off to the already-running instance via `WM_COPYDATA`). |
-| `--app-data <dir>` | Override the `app_settings.db` and `webview2/` user-data directory. |
+| `--app-data <dir>` | Override the `%LOCALAPPDATA%\Meloberry\studio` user-data directory (`app_settings.db`, `pdf_settings.db`, `review_schedule.db`, `uploads/`, `pdf_cache/`, `onnx/`, `webview2/`). |
 | `--borderless` | Use the default 50px extended titlebar chrome (enabled by default). |
 | `--native-frame` | Opt out of custom borderless chrome and render the standard OS window frame. |
-| `--smoke-report <path>` | Boot Win32 + WebView2, verify `workspace.list` and `melomg.runtime.status` RPC round-trips, write a JSON report to `<path>`, and exit. |
+| `--smoke-report <path>` | Boot Win32 + WebView2, verify `workspace.list` and `pdf.runtime.status` RPC round-trips, write a JSON report to `<path>`, and exit. |
 
 ### Single-Instance Mutex & `WM_COPYDATA`
 Each `--app-data` scope acquires a named mutex (`Local\Meloberry.Gui.SingleInstance.<hash>` or `Default`). Launching a second instance with the same `--app-data` focuses the existing window and forwards `--workspace <dir>` over `WM_COPYDATA`, triggering the `shell.workspace.switched` push event.
@@ -23,24 +23,28 @@ Each `--app-data` scope acquires a named mutex (`Local\Meloberry.Gui.SingleInsta
 
 WebView2 maps two local virtual origins (never exposing arbitrary host filesystem paths):
 - **`https://app.meloberry.local/`** — Serves `WebAssets/` (`index.html`, `styles/`, `js/`, `icons/ui/`).
-- **`https://assets.meloberry.local/__mby_file__/<token>/<filename>`** — Serves registered workspace image previews (`IAssetPreviewHost`) with file-version cache busting (`?v=<ticks>-<bytes>`).
+- **`https://assets.meloberry.local/__mby_file__/<token>/<filename>`** — Serves registered workspace image & rendered PDF page previews (`IAssetPreviewHost`) with file-version cache busting (`?v=<ticks>-<bytes>`).
 
 ---
 
 ## Workflows & UI Features
 
-1. **Landing Page:** 4 workflow cards (*Create New*, *Edit Existing*, *Viewer*, *Image Extractor*) plus a right-aligned rail with *Layout Editor* and a conditional *Melomg Settings* card (shown only when `melomg` is installed), a **Due Today (N)** spaced-repetition pill that opens a cross-workspace review deck directly in *Viewer*, recent workspaces switcher, and live sync status pill.
+1. **Streamlined 5-Card Landing Page:** Left grid features *Create New* across the top row with *Edit Existing* and *Viewer* side-by-side below; right rail stacks *Layout Editor* and *Media Library* 50/50. Includes a **Due Today (N)** spaced-repetition pill opening a cross-workspace review deck directly in *Viewer*, recent workspaces switcher, and live sync status pill.
 2. **Create New (`create-flow.js`):**
-   - **Agentic Pipeline** (requires `mby` CLI; optionally writes `AGENTS.md` and generates AI handoff prompts).
-   - **Manual Studio** (skips `AGENTS.md`; full visual component/spec organizer with Board & 1:1 19-spec WYSIWYG Canvas modes, drag-and-drop FLIP reordering, subtype/mode picker with 31 subtype `SpecIcons`, authoring notes, inline Markdown/image/starter editor, and integrated `melomg` quick-extractor).
+   - **Agentic Pipeline** (requires `mby` CLI; exports `AGENTS.md`, `mby_builder.py`, and `./docs/`, and generates AI handoff prompts).
+   - **Manual Studio** (skips `AGENTS.md`; full visual component/spec organizer with Board & 1:1 19-spec WYSIWYG Canvas modes, drag-and-drop FLIP reordering, subtype/mode picker with 31 subtype `SpecIcons`, authoring notes, inline form/JSON/Markdown editor, and a prominent **`Extract from PDF (Recommended)`** CTA in both Spec Content Modals and 1:1 Canvas Popovers).
 3. **Edit Existing (`edit-flow.js`):** Opens an existing `.mbypkg` archive or workspace folder into a mutable draft, preserving assets and layout overrides.
 4. **Viewer (`viewer.js`):** Opens compiled WebApp directories or `.mbypkg` archives in an embedded local HTTP preview (`IViewerSessionManager`) with live theme switching (`postMessage`).
-5. **Image Extractor (`extractor.js`):** Standalone PDF figure ingestion (with explicit Scan / Re-scan & `--refresh`), interactive zoom/pan preview with mask-box overlays, auto-masking + Apply Masks, and label obfuscation via `ProcessMelomgAdapter` (`melomg.exe --json`).
-6. **Direct-Core 19-Spec Layout Editor (`layout-editor.js`):**
+5. **Media Library (`media-library.js`):** Browse deduplicated Vault PDFs & images, launch **`Open in PDF Workbench`** directly on any Vault PDF (indexed in-place with zero duplicate PDF copies), optimize images, and prune unused assets.
+6. **Contextual Sliding PDF Figure & Mask Workbench (`pdf-workbench.js`):**
+   - Full-bleed sliding view (`#view-pdf-workbench`) pre-configured for the exact target spec (`relabel`, `diagram-explore`, `table`, `image`, or question specs) — never cluttering the Landing Page.
+   - **Page & Bounding-Box Stage:** Full PDF page viewer with thumbnail/page jumper, anomaly lint badges, draggable/resizable figure boxes (`pdf.figure.patch`), `+ Draw Box` (`pdf.figure.add`), category selector, and sub-panel split controls.
+   - **Figure & Mask Stage:** Zoom/pan cropped figure canvas with `Auto-Detect Labels` (`pdf.mask.auto`), `+ Draw Rect Mask` & `+ Draw Polygon Mask` (`pdf.mask.add`), inline label-text proofreading list, live mask style/color/tight-ink controls, and GFM table preview.
+   - Clicking **`Apply to Spec`** (`Ctrl+Enter`) runs `pdf.workbench.applyToSpec`, writes the asset to `assets/`, populates spec data (`imagePath` + `boxes` / `hotspots` / `headers+rows` / `caption`), and slides straight back to the draft.
+7. **Direct-Core 19-Spec Layout Editor (`layout-editor.js`):**
    - Requests HTML directly from `GetLayoutEditorHtmlHandler` (`LayoutEditorTransportMode.HostBridge`) via the `layout.editor.html` RPC and renders it in `<iframe srcdoc>` without starting `HttpLocalWebHost`.
    - Communicates via `window.parent.postMessage` (`mby-layout-rpc` / `mby-layout-rpc-res`) bridged to `layout.get` (`includeAllSpecs: true`), `layout.save`, and `layout.reset`.
-7. **Melomg Settings (`melomg-settings.js`):** Shown conditionally below *Layout Editor* on the Landing Page when `melomg` is installed. Launches `melomg.exe config ui --json` via `ProcessMelomgControlPanelManager` (`IMelomgControlPanelManager`) and embeds the local Control Panel in a full-bleed iframe, cleanly terminating the subprocess on view exit or app close.
-8. **4 Themes:** `Berry` (default), `Light`, `Dark`, and `Paper`, persisted in `localStorage` (`meloberry.gui.theme`) and forwarded to embedded previews.
+8. **Native Settings Modal (`#settingsModal`):** Houses the 4 themes (`Berry`, `Light`, `Dark`, `Paper`), host/CLI paths, export folder selector, and the full **PDF Extraction & ONNX Engine** panel (DirectML/CPU provider download/switch/remove, document cache status & clear, plus collapsible Extraction Defaults & ONNX Model Threshold controls). Idle ONNX DirectML GPU sessions automatically evict after 2 minutes of inactivity.
 
 ---
 
@@ -51,7 +55,7 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 ### `WorkflowRpcController`
 | Method | Key Parameters | Purpose |
 | :--- | :--- | :--- |
-| `workflow.activate` | `workspacePath?`, `container?`, `title?`, `description?`, `agenticMode?` | Activate workspace, initialize draft, optionally write `AGENTS.md`, and start file watcher. |
+| `workflow.activate` | `workspacePath?`, `container?`, `title?`, `description?`, `agenticMode?`, `presetId?` | Activate workspace, initialize draft (optionally applying starter preset), optionally export `AGENTS.md` + `docs/` + `mby_builder.py`, and start file watcher. |
 | `workflow.openPackageForEdit` | `packagePath`, `workingDirectory?`, `activateAgentBridge?` | Unpack `.mbypkg` into an editable workspace draft and start watching. |
 | `viewer.open` | `targetPath` | Serve a WebApp directory or `.mbypkg` via `IViewerSessionManager`. |
 | `viewer.close` | — | Close the active viewer session. |
@@ -61,10 +65,10 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | :--- | :--- | :--- |
 | `workspace.list` | `directory?`, `includeAll?` | List discovered workspaces in `directory` or `.meloberry/workspaces/`. |
 | `workspace.discoverWebApps` | `directory?` | Discover compiled WebApp folders (`index.html`). |
-| `workspace.discoverPdfs` | `directory?` | Discover `.pdf` files in workspace. |
+| `workspace.discoverPdfs` | `directory?` | Discover Vault-linked & local `.pdf` files for the workspace. |
 | `workspace.assets.add` | `sourceFilePath`, `address?`, `targetDirectory?`, `kind?` | Copy/hash an image or Markdown file into workspace `assets/` or `notes/`. |
 | `spec.get` | `topics?` / `topic?`, `includeIcons?`, `includeNested?`, `includeTemplates?` | Load spec schemas, mode groups, templates, and embedded `SpecIcons` SVGs. |
-| `prime.generate` | `topics?`, `container?`, `format?`, `mode?`, `plainText?`, `blueprint?` | Generate `card`, `AGENTS.md`, or workflow prompt. |
+| `prime.generate` | `topics?`, `container?`, `format?`, `mode?`, `plainText?`, `blueprint?` | Generate `docs`, `AGENTS.md`, or workflow prompt. |
 | `workspace.agents.read` | `workspacePath?`, `container?`, `cliPrefix?` | Read `AGENTS.md` from workspace. |
 | `workspace.directory.set` | `directory`, `watch?` | Retarget active workspace directory and `IWorkspaceSignalWatcher`. |
 
@@ -76,10 +80,7 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | `draft.mutate` | `op`, `workspacePath?`, `componentId?`, `specId?`, ... | Apply a single draft mutation (component/spec add, update, move, clone, set-content, etc.). |
 | `draft.readiness` | `workspacePath?` | Evaluate draft readiness and content validation issues. |
 | `draft.finalize` | `workspacePath?`, `outputDirectory?`, `outputParentDirectory?`, `includeAllThemes?`, `verifyWeb?`, `staticVerifyOnly?`, `allowPlaceholders?`, `exportTarget?`, `packageOutputPath?`, `targetPlatform?`, `includeLayout?` | Compile `.meloberry/draft.json` into a workspace DB + WebApp or `.mbypkg`. |
-| `preset.list` | — | List built-in and custom `.mbypreset` blueprints. |
-| `preset.save` | `inputFilePath?`, `preset` / `inlineJson` | Save a custom workflow preset. |
-| `preset.delete` | `presetId` | Delete a custom preset. |
-| `preset.apply` | `presetIdOrFilePath` (or `presetId`), `workspacePath?`, `targetComponentId?`, `emitSignal?` | Apply a preset to the active draft. |
+| `preset.list` / `save` / `delete` / `apply` | `presetId`, `workspacePath?`, ... | Manage and apply built-in and custom `.mbypreset` blueprints. |
 
 ### `LayoutRpcController`
 | Method | Key Parameters | Purpose |
@@ -90,19 +91,18 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | `layout.reset` | `targetType`, `keys?` | Reset one profile (or specific keys) to defaults. |
 | `layout.editor.html` | `targetComponent?` | Return self-contained Layout Editor HTML configured for `HostBridge` `postMessage`. |
 
-### `MelomgRpcController`
+### `PdfRpcController`
 | Method | Key Parameters | Purpose |
 | :--- | :--- | :--- |
-| `melomg.runtime.status` | — | Check `melomg.exe` availability and ONNX runtime/model status. |
-| `melomg.runtime.install` | `provider?`, `includeModel?` | Download ONNX runtime (`directml`/`cpu`) and YOLO model. |
-| `melomg.pdf.ingest` | `pdfPath`, `workspaceDirectory?`, `confidenceOverride?`, `refresh?` | Index figures in a PDF (optionally forcing `--refresh`). |
-| `melomg.pdf.extract` | `target`, `sourcePdfPath?`, `selectors?`, `outputDirectory?`, `format?`, `dpi?`, `obfuscateAllLabels?`, `ignoreSavedMasks?`, ... | Extract figures via `ExtractPdfFiguresHandler` and emit `assets_updated` signals. |
-| `melomg.figure.automask` | `figureId` | Run automatic label box detection on an indexed figure. |
-| `melomg.cache.status` | — | Report MELOMG document cache count and byte size. |
-| `melomg.cache.clear` | — | Clear cached MELOMG documents. |
-| `melomg.config.get` | — | Read persisted `melomg` defaults (`melomg config get --json`). |
-| `melomg.settings.open` | — | Start (or reuse) the local `melomg config ui` loopback server and return `{ url, running }`. |
-| `melomg.settings.close` | — | Stop the managed `melomg config ui` subprocess and invalidate cached runtime status. |
+| `pdf.runtime.status` / `install` / `uninstall` | `provider?`, `includeModel?`, `keepModel?` | Manage in-process ONNX Runtime (`directml`/`cpu`) and DocLayout-YOLO weights. |
+| `pdf.model.info` / `set` / `threshold` / `reset` | `modelPath?`, `confidenceThreshold?`, `iouThreshold?`, `role?` | Inspect and configure ONNX model slots and detection thresholds. |
+| `pdf.config.get` / `update` / `reset` | `dpi?`, `format?`, `maskStyle?`, `maskColorHex?`, `tightBounds?`, `preserveVectors?`, ... | Read, update, and reset native PDF extraction defaults (`pdf_settings.db`). |
+| `pdf.cache.status` / `clear` | — | Report and clear cached PDF document indexes (`pdf_cache/`). |
+| `pdf.doc.ingest` / `get` / `check` | `pdfPath`, `documentId`, `workspaceDirectory?`, `confidenceOverride?`, `refresh?` | Ingest/re-index PDFs in-place, fetch full figure/page metadata, and run sequence anomaly lint checks. |
+| `pdf.page.render` | `documentId`, `pageNumber?`, `dpi?`, `overlay?` | Render a PDF page via PDFium and register its preview URL under `https://assets.meloberry.local/`. |
+| `pdf.figure.add` / `patch` / `delete` / `extract` | `documentId`, `figureId`, `pageNumber`, `x`, `y`, `width`, `height`, `category?`, ... | Surgically add, resize/move, delete, or extract PDF figures. |
+| `pdf.mask.list` / `auto` / `add` / `remove` / `clear` | `figureId`, `x`/`y`/`width`/`height` or `polygon`, `labelText?`, `style?`, `colorHex?`, `maskIndex?` | Manage rectangle and polygon label obfuscation masks on figures. |
+| `pdf.workbench.applyToSpec` | `figureId`, `specTopic`, `workspacePath?`, `componentId?`, `specId?`, `labelOverrides?`, ... | Extract final figure/SVG/table into `assets/`, apply `SpecExtractionPreset` mapping (`relabel`, `diagram-explore`, `table`, `image`, etc.), mutate the draft spec, and return updated draft + preview URL. |
 
 ### `ReviewRpcController`
 | Method | Key Parameters | Purpose |
@@ -118,7 +118,7 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | `shell.openPath` | `path` | Open a file or folder in Windows Explorer / default handler. |
 | `shell.assets.map` | `filePaths` | Register local image files under `https://assets.meloberry.local/`. |
 | `shell.host.info` | — | Return host version, borderless state, and paths. |
-| `shell.toolchain.status` | — | Return `mby` CLI and `melomg` runtime availability. |
+| `shell.toolchain.status` | — | Return `mby` CLI availability and native PDF/ONNX runtime readiness. |
 
 ### Host -> WebView Push Events (`WorkspaceEventBridge`)
 | Event Name | Source | Payload Summary |
@@ -126,7 +126,7 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | `workspace.draftUpdated` | `FileSystemWorkspaceSignalWatcher` / `IWorkspaceEventBus` | `{ workspacePath, op, summary, targetComponentId?, targetSpecId?, source, signalPath?, draft? }` |
 | `workspace.assetsUpdated` | `FileSystemWorkspaceSignalWatcher` / `IWorkspaceEventBus` | `{ workspacePath, changedPaths, source }` |
 | `workspace.webappBuilt` | `FileSystemWorkspaceSignalWatcher` / `IWorkspaceEventBus` | `{ workspaceId, webOutputPath, title, source }` |
-| `melomg.progress` | `MelomgRpcController` | `{ stage, message, documentId?, figureCount? }` |
+| `pdf.progress` | `PdfRpcController` | `{ stage, message, documentId?, figureCount?, current?, total?, percent? }` |
 | `shell.window.stateChanged` | `Win32Window` | `{ maximized }` |
 | `shell.workspace.switched` | `WM_COPYDATA` handoff | `{ workspacePath }` |
 
@@ -134,4 +134,4 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 
 ## Live Cross-Process Sync
 
-When an external agent runs `mby draft`, `mby pdf extract`, or `mby build`, the CLI appends a JSON line to `<workspace>/.meloberry/events.jsonl` (unless `--no-signal` or `MBY_SIGNAL=0` is set). `FileSystemWorkspaceSignalWatcher` tails `.meloberry/events.jsonl` from EOF and watches `assets/`, forwarding events through `WorkspaceEventBridge` to the WebView UI so cards pulse and refresh in real time.
+When an external agent runs `mby draft`, `mby pdf extract`/`unpack`, or `mby build`, the CLI appends a JSON line to `<workspace>/.meloberry/events.jsonl` (unless `--no-signal` or `MBY_SIGNAL=0` is set). `FileSystemWorkspaceSignalWatcher` tails `.meloberry/events.jsonl` from EOF and watches `assets/`, forwarding events through `WorkspaceEventBridge` to the WebView UI so cards pulse and refresh in real time.

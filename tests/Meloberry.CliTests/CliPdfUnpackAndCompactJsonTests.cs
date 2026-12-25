@@ -348,7 +348,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
     [Fact]
     public void AgentsMd_IncludesUnpackLintGateAndSecondaryToolsWithoutDuplicatingWorkflow()
     {
-        var live = AgentsMdRenderer.BuildLiveCliWorkflowSection(includeMelomg: true, melomgRuntimeReady: true);
+        var live = AgentsMdRenderer.BuildLiveCliWorkflowSection(pdfRuntimeReady: true);
         var md = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", [live]), ContentSpecRegistry.Default);
 
         Assert.Contains("mby check --lint", md);

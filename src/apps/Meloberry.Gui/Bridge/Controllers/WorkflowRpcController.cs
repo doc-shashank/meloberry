@@ -43,7 +43,7 @@ public sealed class WorkflowRpcController(
                         ErrorType.Validation);
                 }
 
-                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
+                var pdfRuntimeReady = await GuiControllerHelpers.GetPdfRuntimeReadyAsync(toolchainStatusHandler, cancellationToken);
 
                 var command = new ActivateWorkspaceCommand(
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
@@ -55,8 +55,7 @@ public sealed class WorkflowRpcController(
                     EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     Source: "gui",
                     WriteAgentsMd: agenticMode,
-                    IncludeMelomgGuidance: melomgInstalled,
-                    MelomgRuntimeReady: melomgRuntimeReady,
+                    PdfRuntimeReady: pdfRuntimeReady,
                     PresetId: RpcParams.GetString(parameters, "presetId"));
 
                 var res = await activateWorkspaceHandler.HandleAsync(command, cancellationToken);
@@ -91,14 +90,13 @@ public sealed class WorkflowRpcController(
                         ErrorType.Validation);
                 }
 
-                var (melomgInstalled, melomgRuntimeReady) = await GuiControllerHelpers.GetMelomgFlagsAsync(toolchainStatusHandler, cancellationToken);
+                var pdfRuntimeReady = await GuiControllerHelpers.GetPdfRuntimeReadyAsync(toolchainStatusHandler, cancellationToken);
 
                 var command = new OpenPackageForEditingCommand(
                     PackagePath: packagePath,
                     WorkingDirectory: RpcParams.GetString(parameters, "workingDirectory"),
                     ActivateAgentBridge: activateBridge,
-                    IncludeMelomgGuidance: melomgInstalled,
-                    MelomgRuntimeReady: melomgRuntimeReady);
+                    PdfRuntimeReady: pdfRuntimeReady);
 
                 var res = await openPackageForEditingHandler.HandleAsync(command, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;

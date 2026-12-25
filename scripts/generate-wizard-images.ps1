@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Generates clean, generic 24-bit BMP gradient wizard graphics (164x314 sidebar banner
-    and 55x58 header tile) for both Inno Setup 6 installers (Meloberry and MELOMG).
+    and 55x58 header tile) for the Meloberry Inno Setup 6 installer.
 #>
 [CmdletBinding()]
 param()
@@ -79,14 +79,6 @@ $specs = @(
         TopHex    = '#2C1F5E'
         MidHex    = '#1B1A3A'
         BottomHex = '#0E1322'
-    },
-    @{
-        Name      = 'melomg'
-        BannerOut = Join-Path $repoRoot 'modules\melomg\scripts\icons\wizard-banner-melomg.bmp'
-        SmallOut  = Join-Path $repoRoot 'modules\melomg\scripts\icons\wizard-small-melomg.bmp'
-        TopHex    = '#562148'
-        MidHex    = '#301936'
-        BottomHex = '#151020'
     }
 )
 

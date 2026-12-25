@@ -13,8 +13,8 @@ public sealed record BuildAgentPromptQuery(
     string? InlineBlueprintJson = null,
     string? Mode = null,
     bool PlainText = false,
-    bool IncludeMelomgGuidance = true,
-    bool MelomgRuntimeReady = true,
+    bool IncludePdfGuidance = true,
+    bool PdfRuntimeReady = true,
     string? EducatorRole = null);
 
 public sealed record BuildAgentPromptResponse(
@@ -111,8 +111,8 @@ public sealed class BuildAgentPromptHandler(
             Draft: finalSnapshot,
             Readiness: readiness,
             ModeOverride: modeOverride,
-            MelomgAvailable: query.IncludeMelomgGuidance,
-            MelomgRuntimeReady: query.MelomgRuntimeReady,
+            PdfGuidanceEnabled: query.IncludePdfGuidance,
+            PdfRuntimeReady: query.PdfRuntimeReady,
             EducatorRole: query.EducatorRole));
 
         string? writtenPath = null;

@@ -83,7 +83,7 @@ Each line is a self-contained JSON object appended atomically:
 | :--- | :--- | :--- |
 | `draft_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `op`, `summary`, `targetComponentId?`, `targetSpecId?`, `changedIds?` | `mby draft *`, `mby preset apply`, `mby build --sync-draft` |
 | `webapp_built` | `version`, `id`, `timestamp`, `source`, `producer`, `workspaceId`, `webOutputPath`, `title` | `mby build`, `mby draft finalize` |
-| `assets_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `changedAssets` | `mby pdf extract`, GUI `melomg.pdf.extract` |
+| `assets_updated` | `version`, `id`, `timestamp`, `source`, `producer`, `workspacePath`, `changedAssets` | `mby pdf extract`, GUI `pdf.figure.extract` / `pdf.workbench.applyToSpec` |
 
 ---
 
@@ -112,5 +112,5 @@ Any `packageVersion` other than `"0.0"` is rejected (`Package.UnsupportedVersion
 | `Address.NotFound` / `Address.DuplicateRef` | `3` / `4` | Unresolved `#path`/`#ref` or duplicate `ref` slug |
 | `Layout.InvalidTargetType` / `Layout.UnknownProperty` / `Layout.OutOfBounds` / `Layout.GlobalPropertyOnEntity` | `2` | Unknown layout target, invalid/global property, or out-of-bounds value |
 | `Package.TargetExists` | `4` | Export/import target already exists |
-| `PdfExtraction.Unavailable` / `Melomg.NotInstalled` | `3` / `1` | `melomg.exe` missing or extraction failed |
+| `PdfExtraction.Unavailable` / `Pdf.InvalidFormat` | `1` / `2` | PDF extraction failed or input PDF is invalid |
 | `Verify.Failed` / `Analysis.TargetNotFound` | `2` / `3` | Headless/static verification failed or WebApp dir missing |

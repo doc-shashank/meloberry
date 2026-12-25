@@ -743,80 +743,6 @@ public sealed class DraftAndPresetTests : IDisposable
         Assert.Equal(Path.GetFullPath(next), provider.ActiveDirectory);
         Assert.Equal(Path.Combine(Path.GetFullPath(next), "assets", "fig.png"), provider.NormalizeDirectoryPath("assets/fig.png"));
     }
-
-    [Fact]
-    public void ProcessMelomgAdapter_ResolvesSiblingInnoSetupInstallPath()
-    {
-        var installRoot = _fx.SubDir("MeloberryInstall");
-        var guiDir = Directory.CreateDirectory(Path.Combine(installRoot, "GUI")).FullName;
-        var melomgDir = Directory.CreateDirectory(Path.Combine(installRoot, "MELOMG")).FullName;
-        var siblingExe = Path.Combine(melomgDir, "melomg.exe");
-        File.WriteAllText(siblingExe, string.Empty);
-
-        var resolved = ProcessMelomgAdapter.ResolveExecutablePath(
-            configuredPath: null,
-            baseDirectory: guiDir,
-            envExecutable: null,
-            pathVariable: null);
-
-        Assert.Equal(Path.GetFullPath(siblingExe), resolved);
-
-        var customExe = Path.Combine(_fx.SubDir("custom_melomg"), "melomg.exe");
-        File.WriteAllText(customExe, string.Empty);
-        var configuredResolved = ProcessMelomgAdapter.ResolveExecutablePath(
-            configuredPath: customExe,
-            baseDirectory: guiDir,
-            envExecutable: null,
-            pathVariable: null);
-
-        Assert.Equal(Path.GetFullPath(customExe), configuredResolved);
-    }
-
-    [Fact]
-    public void ProcessMelomgAdapter_ResolvesNestedAndRegistryInstallDirsWithCorrectPrecedence()
-    {
-        var installRoot = _fx.SubDir("UnifiedMeloberry");
-        var nestedMelomgDir = Directory.CreateDirectory(Path.Combine(installRoot, "MELOMG")).FullName;
-        var nestedExe = Path.Combine(nestedMelomgDir, "melomg.exe");
-        File.WriteAllText(nestedExe, string.Empty);
-
-        // Nested {BaseDir}\MELOMG\melomg.exe resolves first
-        var resolvedNested = ProcessMelomgAdapter.ResolveExecutablePath(
-            configuredPath: null,
-            baseDirectory: installRoot,
-            envExecutable: null,
-            pathVariable: null,
-            registryInstallDirectories: []);
-        Assert.Equal(Path.GetFullPath(nestedExe), resolvedNested);
-
-        // When no local/sibling MELOMG exists, registry install dir beats PATH
-        var isolatedBase = _fx.SubDir("IsolatedMeloberry");
-        var regDir = _fx.SubDir("RegistryMelomg");
-        var regExe = Path.Combine(regDir, "melomg.exe");
-        File.WriteAllText(regExe, string.Empty);
-
-        var pathDir = _fx.SubDir("PathMelomg");
-        var pathExe = Path.Combine(pathDir, "melomg.exe");
-        File.WriteAllText(pathExe, string.Empty);
-
-        var resolvedFromRegistry = ProcessMelomgAdapter.ResolveExecutablePath(
-            configuredPath: null,
-            baseDirectory: isolatedBase,
-            envExecutable: null,
-            pathVariable: pathDir,
-            registryInstallDirectories: [regDir]);
-        Assert.Equal(Path.GetFullPath(regExe), resolvedFromRegistry);
-
-        // When registry install dir has no melomg.exe, falls back to PATH
-        var emptyRegDir = _fx.SubDir("EmptyRegistryMelomg");
-        var resolvedFromPath = ProcessMelomgAdapter.ResolveExecutablePath(
-            configuredPath: null,
-            baseDirectory: isolatedBase,
-            envExecutable: null,
-            pathVariable: pathDir,
-            registryInstallDirectories: [emptyRegDir]);
-        Assert.Equal(Path.GetFullPath(pathExe), resolvedFromPath);
-    }
 }
 
 public sealed class Phase2WorkflowEnginesTests : IDisposable
@@ -2039,8 +1965,8 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         var live = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
-            IncludeMelomgGuidance: true,
-            MelomgRuntimeReady: false));
+            IncludePdfGuidance: true,
+            PdfRuntimeReady: false));
         Assert.True(live.IsSuccess, live.Error?.Description);
         Assert.Contains("Meloberry Live Agent Task", live.Value.Markdown);
         Assert.Contains("You are an expert educator and study-module author.", live.Value.Markdown);
@@ -2065,13 +1991,13 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.True(customRole.IsSuccess);
         Assert.Contains("Role: Constitutional law professor.", customRole.Value.Markdown);
 
-        // When MELOMG is unavailable, prompt omits mby pdf instructions
-        var liveNoMelomg = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
+        // When PDF guidance is disabled, prompt omits mby pdf instructions
+        var liveNoPdf = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
             InlineBlueprintJson: rawJson,
             Mode: "liveAgent",
-            IncludeMelomgGuidance: false));
-        Assert.True(liveNoMelomg.IsSuccess);
-        Assert.DoesNotContain("mby pdf", liveNoMelomg.Value.Markdown);
+            IncludePdfGuidance: false));
+        Assert.True(liveNoPdf.IsSuccess);
+        Assert.DoesNotContain("mby pdf", liveNoPdf.Value.Markdown);
     }
 
     [Fact]

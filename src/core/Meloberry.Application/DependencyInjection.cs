@@ -8,6 +8,11 @@ using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
+using Meloberry.Application.Pdf.Analysis;
+using Meloberry.Application.Pdf.Configuration;
+using Meloberry.Application.Pdf.Documents;
+using Meloberry.Application.Pdf.Extraction;
+using Meloberry.Application.Pdf.Models;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics.SpacedRepetition;
@@ -27,6 +32,7 @@ public static class DependencyInjection
             .AddLayoutsDomain()
             .AddWebAppDomain()
             .AddPackagingDomain()
+            .AddPdfDomain()
             .AddMediaDomain()
             .AddAnalyticsDomain()
             .AddLiveSyncDomain()
@@ -111,10 +117,46 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddPdfDomain(this IServiceCollection services)
+    {
+        services.AddScoped<AddressResolver>();
+        services.AddScoped<ListDocumentsHandler>();
+        services.AddScoped<GetTargetHandler>();
+        services.AddScoped<DeleteTargetHandler>();
+        services.AddScoped<AddManualFigureHandler>();
+        services.AddScoped<PatchTargetHandler>();
+        services.AddScoped<ListFigureMasksHandler>();
+        services.AddScoped<AddFigureMaskHandler>();
+        services.AddScoped<RemoveFigureMaskHandler>();
+        services.AddScoped<ClearFigureMasksHandler>();
+        services.AddScoped<AutoMaskFigureLabelsHandler>();
+        services.AddScoped<LintDocumentHandler>();
+        services.AddScoped<GetCacheStatusHandler>();
+        services.AddScoped<ClearCacheHandler>();
+
+        services.AddScoped<GetModelInfoHandler>();
+        services.AddScoped<SetModelHandler>();
+        services.AddScoped<SetModelThresholdHandler>();
+        services.AddScoped<ResetModelHandler>();
+        services.AddScoped<GetRuntimeStatusHandler>();
+        services.AddScoped<InstallRuntimeHandler>();
+        services.AddScoped<UninstallRuntimeHandler>();
+
+        services.AddScoped<IngestPdfHandler>();
+        services.AddScoped<RenderPagesHandler>();
+        services.AddScoped<ExtractFiguresHandler>();
+        services.AddScoped<ExtractTextHandler>();
+        services.AddScoped<BundleDocumentHandler>();
+
+        services.AddScoped<GetPdfDefaultsHandler>();
+        services.AddScoped<UpdatePdfDefaultsHandler>();
+        services.AddScoped<ResetPdfDefaultsHandler>();
+        return services;
+    }
+
     public static IServiceCollection AddMediaDomain(this IServiceCollection services)
     {
         services.TryAddSingleton<IPdfFigureExtractionPort, NullPdfFigureExtractionPort>();
-        services.TryAddSingleton<IMelomgControlPanelManager, NullMelomgControlPanelManager>();
         services.TryAddSingleton<IImageProcessor, NullImageProcessor>();
         services.AddScoped<AddAssetHandler>();
         services.AddScoped<DiscoverWorkspacePdfsHandler>();

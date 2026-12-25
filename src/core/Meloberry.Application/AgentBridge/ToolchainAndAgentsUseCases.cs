@@ -7,11 +7,10 @@ namespace Meloberry.Application.AgentBridge;
 public sealed record ToolchainStatusDto(
     bool CliInstalled,
     string? CliPath,
-    bool MelomgInstalled,
-    bool MelomgRuntimeReady,
-    string MelomgEngine,
-    string? MelomgDiagnostic,
-    PdfRuntimeStatusDto? MelomgStatus = null);
+    bool PdfRuntimeReady,
+    string PdfEngine,
+    string? PdfDiagnostic,
+    PdfRuntimeStatusDto? PdfStatus = null);
 
 public sealed class GetToolchainStatusHandler(
     ICliExecutableResolver? cliExecutableResolver = null,
@@ -22,41 +21,35 @@ public sealed class GetToolchainStatusHandler(
         var cliPath = cliExecutableResolver?.ResolveCliExecutablePath();
         bool cliInstalled = !string.IsNullOrWhiteSpace(cliPath);
 
-        bool melomgInstalled = false;
-        bool melomgRuntimeReady = false;
-        string melomgEngine = "unavailable";
-        string? melomgDiagnostic = null;
-        PdfRuntimeStatusDto? melomgStatus = null;
+        bool pdfRuntimeReady = false;
+        string pdfEngine = "managed-fallback";
+        string? pdfDiagnostic = null;
+        PdfRuntimeStatusDto? pdfStatus = null;
 
         if (pdfExtraction is not null)
         {
-            bool exeFound = pdfExtraction.IsAvailable;
             var statusRes = await pdfExtraction.GetRuntimeStatusAsync(cancellationToken);
             if (statusRes.IsSuccess)
             {
-                melomgStatus = statusRes.Value;
-                melomgInstalled = exeFound &&
-                    !string.Equals(melomgStatus.ActiveInferenceEngine, "melomg-cli-missing", StringComparison.OrdinalIgnoreCase);
-                melomgRuntimeReady = melomgInstalled && melomgStatus.IsInstalled && melomgStatus.PretrainedModelInstalled;
-                melomgEngine = melomgStatus.ActiveInferenceEngine;
-                melomgDiagnostic = melomgStatus.DiagnosticMessage;
+                pdfStatus = statusRes.Value;
+                pdfRuntimeReady = pdfStatus.IsInstalled && pdfStatus.PretrainedModelInstalled;
+                pdfEngine = pdfStatus.ActiveInferenceEngine;
+                pdfDiagnostic = pdfStatus.DiagnosticMessage;
             }
             else
             {
-                melomgInstalled = exeFound;
-                melomgEngine = exeFound ? "melomg-error" : "unavailable";
-                melomgDiagnostic = statusRes.Error?.Description;
+                pdfEngine = "unavailable";
+                pdfDiagnostic = statusRes.Error?.Description;
             }
         }
 
         return Result<ToolchainStatusDto>.Success(new ToolchainStatusDto(
             CliInstalled: cliInstalled,
             CliPath: cliPath,
-            MelomgInstalled: melomgInstalled,
-            MelomgRuntimeReady: melomgRuntimeReady,
-            MelomgEngine: melomgEngine,
-            MelomgDiagnostic: melomgDiagnostic,
-            MelomgStatus: melomgStatus));
+            PdfRuntimeReady: pdfRuntimeReady,
+            PdfEngine: pdfEngine,
+            PdfDiagnostic: pdfDiagnostic,
+            PdfStatus: pdfStatus));
     }
 }
 
@@ -102,12 +95,11 @@ public sealed class ReadWorkspaceAgentsContractHandler(
         }
 
         var tcRes = await toolchainStatusHandler.HandleAsync(cancellationToken);
-        bool melomgInstalled = tcRes.IsSuccess && tcRes.Value.MelomgInstalled;
-        bool melomgRuntimeReady = tcRes.IsSuccess && tcRes.Value.MelomgRuntimeReady;
+        bool pdfRuntimeReady = tcRes.IsSuccess && tcRes.Value.PdfRuntimeReady;
 
         var contentPreview = exportDocsHandler.RenderAgentsContractPreview(
             wsDir,
-            [AgentsMdRenderer.BuildLiveCliWorkflowSection(melomgInstalled, melomgRuntimeReady)]);
+            [AgentsMdRenderer.BuildLiveCliWorkflowSection(pdfRuntimeReady)]);
 
         return Result<ReadWorkspaceAgentsContractResponse>.Success(
             new ReadWorkspaceAgentsContractResponse(

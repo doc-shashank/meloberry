@@ -213,7 +213,7 @@
 .toast.error { border-left-color: var(--bad); }
 @keyframes toastFadeUp { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
-/* Spec Content Authoring Modal & Inline melomg Figure Extractor */
+/* Spec Content Authoring Modal */
 .spec-content-modal-card {
   width: min(680px, calc(100vw - 32px));
   max-height: min(86vh, 760px);
@@ -292,42 +292,7 @@
   background: color-mix(in srgb, var(--ok) 10%, var(--surface));
   color: var(--ok);
 }
-.melomg-extractor-box {
-  display: block;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  padding: 9px 12px;
-}
-.melomg-details-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  font-weight: 700;
-  font-size: 12.5px;
-  user-select: none;
-  list-style: none;
-}
-.melomg-details-summary::-webkit-details-marker { display: none; }
-.melomg-details-summary::before {
-  content: "\25b8";
-  font-size: 11px;
-  color: var(--muted);
-  margin-right: 6px;
-  transition: transform 140ms ease;
-}
-.melomg-extractor-box[open] > .melomg-details-summary::before {
-  content: "\25be";
-}
-.melomg-extractor-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr auto;
-  gap: 8px;
-  align-items: end;
-}
-.melomg-preview-wrap {
+.spec-image-preview-wrap {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -336,7 +301,7 @@
   border: 1px solid var(--border);
   background: var(--surface);
 }
-.melomg-preview-thumb {
+.spec-image-preview-thumb {
   max-width: 140px;
   max-height: 110px;
   object-fit: contain;

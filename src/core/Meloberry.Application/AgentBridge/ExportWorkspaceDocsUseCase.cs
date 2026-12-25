@@ -8,8 +8,7 @@ public sealed record ExportWorkspaceDocsCommand(
     string? WorkspacePath = null,
     string? OutputFilePath = null,
     IReadOnlyList<string>? ExtraSections = null,
-    bool IncludeMelomgGuidance = true,
-    bool MelomgRuntimeReady = true);
+    bool PdfRuntimeReady = true);
 
 public sealed record ExportWorkspaceDocsResponse(
     string Version,
@@ -53,7 +52,7 @@ public sealed class ExportWorkspaceDocsHandler(
 
         IReadOnlyList<string> extraSections = command.ExtraSections is { Count: > 0 }
             ? command.ExtraSections
-            : [AgentsMdRenderer.BuildLiveCliWorkflowSection(command.IncludeMelomgGuidance, command.MelomgRuntimeReady)];
+            : [AgentsMdRenderer.BuildLiveCliWorkflowSection(command.PdfRuntimeReady)];
 
         var commands = cliCommandCatalog?.Verbs;
         var agentsMd = AgentsMdRenderer.Render(

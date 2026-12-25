@@ -7,6 +7,12 @@ using Meloberry.Application.Layouts;
 using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Packaging;
+using Meloberry.Application.Pdf;
+using Meloberry.Application.Pdf.Analysis;
+using Meloberry.Application.Pdf.Configuration;
+using Meloberry.Application.Pdf.Documents;
+using Meloberry.Application.Pdf.Extraction;
+using Meloberry.Application.Pdf.Models;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Infrastructure.AgentBridge;
@@ -18,6 +24,12 @@ using Meloberry.Infrastructure.Layouts;
 using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.Packaging;
+using Meloberry.Infrastructure.Pdf;
+using Meloberry.Infrastructure.Pdf.Analysis;
+using Meloberry.Infrastructure.Pdf.Configuration;
+using Meloberry.Infrastructure.Pdf.Documents;
+using Meloberry.Infrastructure.Pdf.Extraction;
+using Meloberry.Infrastructure.Pdf.Models;
 using Meloberry.Infrastructure.WebApp;
 using Meloberry.Infrastructure.Workspaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,6 +50,7 @@ public static class DependencyInjection
             .AddInfrastructureLayoutsDomain()
             .AddInfrastructureWebAppDomain()
             .AddInfrastructurePackagingDomain()
+            .AddInfrastructurePdfDomain()
             .AddInfrastructureMediaDomain()
             .AddInfrastructureAnalyticsDomain()
             .AddInfrastructureLiveSyncDomain()
@@ -110,6 +123,42 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddInfrastructurePdfDomain(this IServiceCollection services)
+    {
+        services.AddSingleton<IPdfWorkspaceFileSystem, PdfWorkspaceFileSystem>();
+        services.AddSingleton<PdfSettingsDatabase>();
+
+        services.AddSingleton<IQaOverlayStore, FileSystemQaOverlayStore>();
+        services.AddSingleton<IDocumentCacheStore, DocumentCacheStore>();
+        services.AddScoped<IDocumentWorkspaceRepository, SqliteDocumentWorkspaceRepository>();
+
+        services.AddSingleton<OnnxProtobufEngine>();
+        services.AddSingleton<IOnnxModelInspector>(sp => sp.GetRequiredService<OnnxProtobufEngine>());
+        services.AddSingleton<NativeOnnxRuntimeSessionHost>();
+        services.AddSingleton<OnnxRuntimeManager>();
+        services.AddSingleton<IOnnxRuntimeManager>(sp => sp.GetRequiredService<OnnxRuntimeManager>());
+        services.AddSingleton<SqliteModelSettingsRepository>();
+        services.AddSingleton<IModelSettingsRepository>(sp => sp.GetRequiredService<SqliteModelSettingsRepository>());
+
+        services.AddSingleton<IPdfPageRenderer, PdfiumPageRenderer>();
+        services.AddSingleton<HybridOnnxPdfIngestionEngine>();
+        services.AddSingleton<IPdfIngestionEngine>(sp => sp.GetRequiredService<HybridOnnxPdfIngestionEngine>());
+        services.AddSingleton<IFigureLabelDetector>(sp => sp.GetRequiredService<HybridOnnxPdfIngestionEngine>());
+        services.AddSingleton<IPdfTextExtractor, PdfTextStructureExtractor>();
+        services.AddSingleton<IPdfTableExtractor, PdfTableStructureExtractor>();
+        services.AddSingleton<IPdfVectorExporter, PdfVectorSvgExporter>();
+        services.AddSingleton<ISubPanelDetector, SubPanelDetector>();
+
+        services.AddSingleton<IFigureContourSegmenter, OnnxSegmentationRunner>();
+        services.AddSingleton<IBitmapTextBoxDetector, OnnxTextBoxDetector>();
+        services.AddSingleton<PngJpegFigureExtractor>();
+        services.AddSingleton<IFigureImageExtractor>(sp => sp.GetRequiredService<PngJpegFigureExtractor>());
+        services.AddSingleton<IPageSnapshotExporter>(sp => sp.GetRequiredService<PngJpegFigureExtractor>());
+
+        services.AddSingleton<IPdfDefaultsRepository, SqlitePdfDefaultsRepository>();
+        return services;
+    }
+
     public static IServiceCollection AddInfrastructureMediaDomain(this IServiceCollection services)
     {
         services.AddSingleton<FileContentInspector>();
@@ -117,6 +166,7 @@ public static class DependencyInjection
         services.AddSingleton<IStoredAssetVerifier>(sp => sp.GetRequiredService<FileContentInspector>());
         services.AddSingleton<IUploadVaultStore, SqliteUploadVaultStore>();
         services.Replace(ServiceDescriptor.Singleton<IImageProcessor, NativeImageProcessor>());
+        services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, InProcessPdfExtractionAdapter>());
         services.AddScoped<IWorkspacePdfDiscoveryService, WorkspacePdfDiscoveryService>();
         return services;
     }
@@ -141,13 +191,6 @@ public static class DependencyInjection
     {
         services.AddSingleton<ICliExecutableResolver, CliExecutableResolver>();
         services.AddSingleton<IAgentBridgeFileStore, FileSystemAgentBridgeFileStore>();
-        return services;
-    }
-
-    public static IServiceCollection AddProcessMelomgExtraction(this IServiceCollection services)
-    {
-        services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, ProcessMelomgAdapter>());
-        services.Replace(ServiceDescriptor.Singleton<IMelomgControlPanelManager, ProcessMelomgControlPanelManager>());
         return services;
     }
 

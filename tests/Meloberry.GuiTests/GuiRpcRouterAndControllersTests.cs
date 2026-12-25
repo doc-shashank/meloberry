@@ -345,36 +345,31 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task MelomgController_RuntimeStatusAndStreamingProgressEventsWorkHeadlessly()
+    public async Task PdfController_RuntimeStatusAndStreamingProgressEventsWorkHeadlessly()
     {
-        using var fixture = new WorkspaceTestFixture("mby_gui_melomg");
+        using var fixture = new WorkspaceTestFixture("mby_gui_pdf");
         var (provider, router, _, _) = CreateGuiHost(fixture);
         await using (provider)
         {
-            var realStatus = await CallRpcAsync(router, "melomg.runtime.status");
+            var realStatus = await CallRpcAsync(router, "pdf.runtime.status");
             Assert.True(realStatus.GetProperty("ok").GetBoolean(), realStatus.GetRawText());
             var data = realStatus.GetProperty("data");
-            bool available = data.GetProperty("available").GetBoolean();
+            Assert.True(data.GetProperty("available").GetBoolean());
             var status = data.GetProperty("status");
             Assert.False(string.IsNullOrWhiteSpace(status.GetProperty("activeInferenceEngine").GetString()));
-            if (!available)
-            {
-                Assert.Equal("melomg-cli-missing", status.GetProperty("activeInferenceEngine").GetString());
-                Assert.False(status.GetProperty("isInstalled").GetBoolean());
-            }
         }
 
-        using var fixture2 = new WorkspaceTestFixture("mby_gui_melomg_stream");
+        using var fixture2 = new WorkspaceTestFixture("mby_gui_pdf_stream");
         var (provider2, router2, transport2, _) = CreateGuiHost(fixture2, services =>
         {
             services.Replace(ServiceDescriptor.Scoped<IPdfFigureExtractionPort, StubStreamingPdfPort>());
         });
         await using (provider2)
         {
-            var install = await CallRpcAsync(router2, "melomg.runtime.install", new { provider = "cpu", includeModel = true });
+            var install = await CallRpcAsync(router2, "pdf.runtime.install", new { provider = "cpu", includeModel = true });
             Assert.True(install.GetProperty("ok").GetBoolean(), install.GetRawText());
             Assert.True(install.GetProperty("data").GetProperty("isInstalled").GetBoolean());
-            Assert.Equal(2, transport2.PostedEvents.Count(e => e.EventName == "melomg.progress"));
+            Assert.Equal(2, transport2.PostedEvents.Count(e => e.EventName == "pdf.progress"));
         }
     }
 
@@ -877,13 +872,13 @@ public sealed class GuiRpcRouterAndControllersTests
             var pdfFile = Path.Combine(fixture.WorkDir, "cardiology.pdf");
             await File.WriteAllTextAsync(pdfFile, "%PDF-1.4 stub");
 
-            var ingest = await CallRpcAsync(router, "melomg.pdf.ingest", new { pdfPath = pdfFile, confidenceOverride = 0.4 });
+            var ingest = await CallRpcAsync(router, "pdf.doc.ingest", new { pdfPath = pdfFile, confidenceOverride = 0.4 });
             Assert.True(ingest.GetProperty("ok").GetBoolean(), ingest.GetRawText());
             Assert.Equal(2, ingest.GetProperty("data").GetProperty("figures").GetArrayLength());
             Assert.Equal("fig_unnumbered", ingest.GetProperty("data").GetProperty("figures")[1].GetProperty("figureId").GetString());
-            Assert.Contains(transport.PostedEvents, e => e.EventName == "melomg.progress");
+            Assert.Contains(transport.PostedEvents, e => e.EventName == "pdf.progress");
 
-            var extract = await CallRpcAsync(router, "melomg.pdf.extract", new
+            var extract = await CallRpcAsync(router, "pdf.figure.extract", new
             {
                 target = "Doc_detailed",
                 selectors = new[] { "Figure 12.4" },
@@ -900,7 +895,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(stubPort.LastExtractRequest.ObfuscateAllLabels);
             Assert.Equal("blur", stubPort.LastExtractRequest.ObfuscateStyle);
 
-            var imagePath = extract.GetProperty("data")[0].GetProperty("imagePath").GetString()!;
+            var imagePath = extract.GetProperty("data").GetProperty("rawFigures")[0].GetProperty("imagePath").GetString()!;
             Assert.True(File.Exists(imagePath));
 
             var mapResp = await CallRpcAsync(router, "shell.assets.map", new
@@ -923,13 +918,9 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.StartsWith("assets/figure_12_4", relAssetPath, StringComparison.Ordinal);
             Assert.EndsWith(".png", relAssetPath, StringComparison.OrdinalIgnoreCase);
             Assert.True(File.Exists(Path.Combine(wsDir, relAssetPath.Replace('/', Path.DirectorySeparatorChar))));
-
-            var autoMask = await CallRpcAsync(router, "melomg.figure.automask", new { figureId = "fig_1" });
-            Assert.True(autoMask.GetProperty("ok").GetBoolean(), autoMask.GetRawText());
-            Assert.Equal(1, autoMask.GetProperty("data").GetArrayLength());
         }
 
-        // Verify graceful PdfExtraction.Unavailable when MELOMG is missing
+        // Verify graceful PdfExtraction.Unavailable when IPdfFigureExtractionPort is replaced with NullPdfFigureExtractionPort
         using var fixtureNull = new WorkspaceTestFixture("mby_gui_phase7_unavailable");
         var (providerNull, routerNull, _, _) = CreateGuiHost(fixtureNull, services =>
         {
@@ -937,17 +928,13 @@ public sealed class GuiRpcRouterAndControllersTests
         });
         await using (providerNull)
         {
-            var ingestErr = await CallRpcAsync(routerNull, "melomg.pdf.ingest", new { pdfPath = "sample.pdf" });
+            var ingestErr = await CallRpcAsync(routerNull, "pdf.doc.ingest", new { pdfPath = "sample.pdf" });
             Assert.False(ingestErr.GetProperty("ok").GetBoolean());
             Assert.Equal("PdfExtraction.Unavailable", ingestErr.GetProperty("error").GetProperty("code").GetString());
 
-            var extractErr = await CallRpcAsync(routerNull, "melomg.pdf.extract", new { target = "Doc_1" });
+            var extractErr = await CallRpcAsync(routerNull, "pdf.figure.extract", new { target = "Doc_1" });
             Assert.False(extractErr.GetProperty("ok").GetBoolean());
             Assert.Equal("PdfExtraction.Unavailable", extractErr.GetProperty("error").GetProperty("code").GetString());
-
-            var maskErr = await CallRpcAsync(routerNull, "melomg.figure.automask", new { figureId = "fig_1" });
-            Assert.False(maskErr.GetProperty("ok").GetBoolean());
-            Assert.Equal("PdfExtraction.Unavailable", maskErr.GetProperty("error").GetProperty("code").GetString());
         }
     }
 
@@ -1249,12 +1236,12 @@ public sealed class GuiRpcRouterAndControllersTests
 
         await using (provider)
         {
-            // 1. shell.toolchain.status reports cliInstalled=false and melomgInstalled=false
+            // 1. shell.toolchain.status reports cliInstalled=false and native pdfEngineAvailable=true
             var tcRes = await CallRpcAsync(router, "shell.toolchain.status");
             Assert.True(tcRes.GetProperty("ok").GetBoolean(), tcRes.GetRawText());
             Assert.False(tcRes.GetProperty("data").GetProperty("cliInstalled").GetBoolean());
-            Assert.False(tcRes.GetProperty("data").GetProperty("melomgInstalled").GetBoolean());
-            Assert.False(tcRes.GetProperty("data").TryGetProperty("melomgStatus", out _));
+            Assert.True(tcRes.GetProperty("data").GetProperty("pdfEngineAvailable").GetBoolean());
+            Assert.False(tcRes.GetProperty("data").GetProperty("pdfRuntimeReady").GetBoolean());
 
             // 2. Agentic activation and package-edit bridge fail with Toolchain.CliRequired when CLI is missing
             var wsDir = fixture.SubDir("ws_manual");
@@ -1277,20 +1264,20 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Contains(transport.PostedEvents, e => e.EventName == "workspace.assetsUpdated");
         }
 
-        // 5. When CLI is installed but MELOMG is missing, AGENTS.md omits mby pdf guidance
-        var (providerNoMelomg, routerNoMelomg, _, _) = CreateGuiHost(fixture, services =>
+        // 5. When CLI is installed and ONNX runtime is not yet downloaded, AGENTS.md still includes native mby pdf guidance + install hint
+        var (providerNoRuntime, routerNoRuntime, _, _) = CreateGuiHost(fixture, services =>
         {
             services.Replace(ServiceDescriptor.Singleton<ICliExecutableResolver>(new FakeCliExecutableResolver("mby.exe")));
             services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new NullPdfFigureExtractionPort()));
         });
-        await using (providerNoMelomg)
+        await using (providerNoRuntime)
         {
-            var wsNoMelomg = fixture.SubDir("ws_no_melomg");
-            var actRes = await CallRpcAsync(routerNoMelomg, "workflow.activate", new { workspacePath = wsNoMelomg, container = "session", agenticMode = true });
+            var wsNoRuntime = fixture.SubDir("ws_no_runtime");
+            var actRes = await CallRpcAsync(routerNoRuntime, "workflow.activate", new { workspacePath = wsNoRuntime, container = "session", agenticMode = true });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
-            var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoMelomg, "AGENTS.md"));
-            Assert.DoesNotContain("PDF Figure Extraction (`mby pdf`)", agentsText);
-            Assert.Contains("`melomg` is not installed in this environment", agentsText);
+            var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoRuntime, "AGENTS.md"));
+            Assert.Contains("Native PDF Unpack, Text, Figure & Mask Engine (`mby pdf`)", agentsText);
+            Assert.Contains("mby pdf install", agentsText);
         }
     }
 
@@ -1331,9 +1318,9 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task MelomgRpcController_CacheStatusClear_And_ExtractDefaultsAndSignal()
+    public async Task PdfRpcController_CacheStatusClear_And_ExtractDefaultsAndSignal()
     {
-        using var fixture = new WorkspaceTestFixture("mby_gui_melomg_hygiene");
+        using var fixture = new WorkspaceTestFixture("mby_gui_pdf_hygiene");
         var wsDir = fixture.SubDir("ws_hygiene");
         var fakePort = new FakePdfExtractionPort(wsDir);
         var fakeSignalWriter = new RecordingBuildSignalWriter();
@@ -1348,18 +1335,20 @@ public sealed class GuiRpcRouterAndControllersTests
             var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = false });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
 
-            var statusRes = await CallRpcAsync(router, "melomg.cache.status");
+            var statusRes = await CallRpcAsync(router, "pdf.cache.status");
             Assert.True(statusRes.GetProperty("ok").GetBoolean(), statusRes.GetRawText());
             Assert.Equal(2, statusRes.GetProperty("data").GetProperty("cachedDocumentCount").GetInt32());
 
-            var clearRes = await CallRpcAsync(router, "melomg.cache.clear");
+            var clearRes = await CallRpcAsync(router, "pdf.cache.clear");
             Assert.True(clearRes.GetProperty("ok").GetBoolean(), clearRes.GetRawText());
             Assert.Equal(2, clearRes.GetProperty("data").GetProperty("removedDocuments").GetInt32());
 
-            var extractRes = await CallRpcAsync(router, "melomg.pdf.extract", new
+            var extractRes = await CallRpcAsync(router, "pdf.figure.extract", new
             {
                 target = Path.Combine(wsDir, "book.pdf"),
-                selectors = new[] { "2.1" }
+                selectors = new[] { "2.1" },
+                includeMetadata = false,
+                emitSignal = true
             });
             Assert.True(extractRes.GetProperty("ok").GetBoolean(), extractRes.GetRawText());
             Assert.NotNull(fakePort.LastExtractRequest);
@@ -1368,48 +1357,6 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Single(fakeSignalWriter.AssetSignals);
             Assert.Contains("assets/fig_2.1.png", fakeSignalWriter.AssetSignals[0].ChangedRelativePaths);
         }
-    }
-
-    [Fact]
-    public void ProcessMelomgAdapter_BuildIngestArguments_OmitsWorkspaceOutputFlag()
-    {
-        var argsDefault = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf");
-        Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db"], argsDefault);
-        Assert.DoesNotContain("-o", argsDefault);
-        Assert.DoesNotContain("--output", argsDefault);
-
-        var argsConf = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.42);
-        Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db", "--confidence", "0.42"], argsConf);
-        Assert.DoesNotContain("-o", argsConf);
-    }
-
-    [Fact]
-    public void ProcessMelomgAdapter_ParseMelomgEnvelope_RecoversErrorAfterProgressNdjsonOnStderr()
-    {
-        string stderr =
-            "{\"type\":\"progress\",\"stage\":\"parse\",\"current\":null,\"total\":null,\"percent\":5,\"message\":\"Analyzing...\"}\n" +
-            "{\"success\":false,\"error\":{\"code\":\"File.NotFound\",\"description\":\"Input PDF was not found.\",\"type\":\"NotFound\"}}";
-
-        var res = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
-        Assert.False(res.IsSuccess);
-        Assert.Equal("File.NotFound", res.Error!.Code);
-        Assert.Equal(ErrorType.NotFound, res.Error.Type);
-    }
-
-    [Fact]
-    public void ProcessMelomgAdapter_ParseMelomgEnvelope_RecoversErrorAfterProgressNdjsonLines()
-    {
-        string stderr = """
-            {"type":"progress","stage":"parse","current":null,"total":null,"percent":5,"message":"Analyzing..."}
-            {"type":"progress","stage":"infer","current":1,"total":3,"percent":42,"message":"Processed page 1/3..."}
-            {"success":false,"error":{"code":"Figure.NotFound","description":"No figure matched number '9.9'.","type":"NotFound","hint":"Available: 1.1"}}
-            """;
-
-        var parsed = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.ParseMelomgEnvelope(string.Empty, stderr, exitCode: 3);
-        Assert.False(parsed.IsSuccess);
-        Assert.Equal("Figure.NotFound", parsed.Error!.Code);
-        Assert.Equal(ErrorType.NotFound, parsed.Error.Type);
-        Assert.Contains("9.9", parsed.Error.Description);
     }
 
     private sealed class FakeCliExecutableResolver(string? cliPath) : ICliExecutableResolver
@@ -1431,12 +1378,26 @@ public sealed class GuiRpcRouterAndControllersTests
         public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, bool refresh = false, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default) =>
             Task.FromResult(Result<PdfDocumentSummaryDto>.Success(new PdfDocumentSummaryDto("Doc_1", "Book", workspaceRoot, pdfPath, 1, 1, "heuristic-fallback", 0.35, "managed-fallback", [])));
 
+        public string? NextCaption { get; set; }
+        public IReadOnlyList<NormalizedMaskBoxDto>? NextMasks { get; set; }
+        public string? NextMarkdownPath { get; set; }
+
         public Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(PdfExtractRequest request, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default)
         {
             LastExtractRequest = request;
             IReadOnlyList<PdfExtractedFigureDto> list =
             [
-                new PdfExtractedFigureDto("Fig_1", 2, Path.Combine(workspaceRoot, "assets", "fig_2.1.png"), 400, 300, null, "Fig. 2.1", "2.1", [])
+                new PdfExtractedFigureDto(
+                    "Fig_1",
+                    2,
+                    Path.Combine(workspaceRoot, "assets", "fig_2.1.png"),
+                    400,
+                    300,
+                    NextCaption,
+                    "Fig. 2.1",
+                    "2.1",
+                    NextMasks ?? [],
+                    OutputMarkdownPath: NextMarkdownPath)
             ];
             return Task.FromResult(Result<IReadOnlyList<PdfExtractedFigureDto>>.Success(list));
         }
@@ -1515,69 +1476,107 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
-    private sealed class FakeMelomgControlPanelManager : IMelomgControlPanelManager
-    {
-        public bool IsOpen { get; private set; }
-        public int OpenCount { get; private set; }
-        public int CloseCount { get; private set; }
-
-        public Task<Result<MelomgControlPanelSessionDto>> OpenAsync(CancellationToken ct = default)
-        {
-            OpenCount++;
-            IsOpen = true;
-            var stubUrl = new UriBuilder("http", "localhost", 54321, "/").Uri.AbsoluteUri;
-            return Task.FromResult(Result<MelomgControlPanelSessionDto>.Success(
-                new MelomgControlPanelSessionDto(stubUrl, true)));
-        }
-
-        public Task<Result<bool>> CloseAsync(CancellationToken ct = default)
-        {
-            CloseCount++;
-            bool wasOpen = IsOpen;
-            IsOpen = false;
-            return Task.FromResult(Result<bool>.Success(wasOpen));
-        }
-
-        public void Dispose() => IsOpen = false;
-    }
-
     [Fact]
-    public async Task MelomgSettings_OpenCloseAndConfigGet_RoundTrip()
+    public async Task PdfSettings_ConfigModelAndWorkbenchApplyToSpec_RoundTripAcrossPresets()
     {
-        using var fixture = new WorkspaceTestFixture("mby_gui_melomg_settings");
-        var wsDir = fixture.SubDir("ws_settings");
-        var fakePanel = new FakeMelomgControlPanelManager();
+        using var fixture = new WorkspaceTestFixture("mby_gui_pdf_workbench");
+        var wsDir = fixture.SubDir("ws_workbench");
+        var fakePort = new FakePdfExtractionPort(wsDir);
         var (provider, router, _, _) = CreateGuiHost(fixture, services =>
         {
-            services.Replace(ServiceDescriptor.Singleton<IMelomgControlPanelManager>(fakePanel));
-            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(new FakePdfExtractionPort(wsDir)));
+            services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(fakePort));
         });
 
         await using (provider)
         {
-            var openRes = await CallRpcAsync(router, "melomg.settings.open");
-            Assert.True(openRes.GetProperty("ok").GetBoolean(), openRes.GetRawText());
-            Assert.Contains(":54321/", openRes.GetProperty("data").GetProperty("url").GetString());
-            Assert.True(openRes.GetProperty("data").GetProperty("running").GetBoolean());
-            Assert.Equal(1, fakePanel.OpenCount);
+            // 1. Native Settings Modal RPCs: pdf.config.get/update/reset & pdf.model.info
+            var cfgGet = await CallRpcAsync(router, "pdf.config.get");
+            Assert.True(cfgGet.GetProperty("ok").GetBoolean(), cfgGet.GetRawText());
+            var cfgUpd = await CallRpcAsync(router, "pdf.config.update", new { dpi = 240, maskStyle = "blur", preserveVectors = true });
+            Assert.True(cfgUpd.GetProperty("ok").GetBoolean(), cfgUpd.GetRawText());
+            Assert.Equal(240, cfgUpd.GetProperty("data").GetProperty("dpi").GetInt32());
+            Assert.Equal("blur", cfgUpd.GetProperty("data").GetProperty("maskStyle").GetString());
+            Assert.True(cfgUpd.GetProperty("data").GetProperty("preserveVectors").GetBoolean());
 
-            var closeRes = await CallRpcAsync(router, "melomg.settings.close");
-            Assert.True(closeRes.GetProperty("ok").GetBoolean(), closeRes.GetRawText());
-            Assert.True(closeRes.GetProperty("data").GetProperty("closed").GetBoolean());
-            Assert.Equal(1, fakePanel.CloseCount);
+            var cfgReset = await CallRpcAsync(router, "pdf.config.reset");
+            Assert.True(cfgReset.GetProperty("ok").GetBoolean(), cfgReset.GetRawText());
+
+            var modelInfo = await CallRpcAsync(router, "pdf.model.info");
+            Assert.True(modelInfo.GetProperty("ok").GetBoolean(), modelInfo.GetRawText());
+
+            // 2. pdf.workbench.applyToSpec across relabel, diagram-explore, image, and table presets
+            var figAssetPath = Path.Combine(wsDir, "assets", "fig_2.1.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(figAssetPath)!);
+            await File.WriteAllBytesAsync(figAssetPath, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+            fakePort.NextCaption = "Figure 2.1: Cardiac Chambers";
+            fakePort.NextMasks = [new NormalizedMaskBoxDto(0, 0.12, 0.25, 0.18, 0.08, "Aorta", "solid")];
+
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", title = "Anatomy", agenticMode = false });
+            Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+
+            var addQuiz = await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-comp", componentKind = "quiz", title = "Q1" });
+            var quizId = addQuiz.GetProperty("data").GetProperty("targetComponentId").GetString()!;
+            var addRelabel = await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-spec", componentId = quizId, topic = "relabel" });
+            var relabelSpecId = addRelabel.GetProperty("data").GetProperty("targetSpecId").GetString()!;
+
+            var applyRelabel = await CallRpcAsync(router, "pdf.workbench.applyToSpec", new
+            {
+                workspacePath = wsDir,
+                figureId = "Doc_1#f1",
+                specTopic = "relabel",
+                componentId = quizId,
+                specId = relabelSpecId,
+                labelOverrides = new Dictionary<string, string> { ["0"] = "Left Ventricle" }
+            });
+            Assert.True(applyRelabel.GetProperty("ok").GetBoolean(), applyRelabel.GetRawText());
+            Assert.True(fakePort.LastExtractRequest!.ObfuscateAllLabels);
+            var relabelData = applyRelabel.GetProperty("data").GetProperty("specData");
+            Assert.StartsWith("assets/", relabelData.GetProperty("imagePath").GetString()!, StringComparison.Ordinal);
+            Assert.Equal("Left Ventricle", relabelData.GetProperty("boxes")[0].GetProperty("label").GetString());
+
+            var applyExplore = await CallRpcAsync(router, "pdf.workbench.applyToSpec", new
+            {
+                workspacePath = wsDir,
+                figureId = "Doc_1#f1",
+                specTopic = "diagram-explore"
+            });
+            Assert.True(applyExplore.GetProperty("ok").GetBoolean(), applyExplore.GetRawText());
+            Assert.False(fakePort.LastExtractRequest!.ObfuscateAllLabels);
+            Assert.True(fakePort.LastExtractRequest.DetectLabelsMetadataOnly);
+            Assert.Equal(1, applyExplore.GetProperty("data").GetProperty("specData").GetProperty("hotspots").GetArrayLength());
+
+            var applyImage = await CallRpcAsync(router, "pdf.workbench.applyToSpec", new
+            {
+                workspacePath = wsDir,
+                figureId = "Doc_1#f1",
+                specTopic = "image"
+            });
+            Assert.True(applyImage.GetProperty("ok").GetBoolean(), applyImage.GetRawText());
+            Assert.False(fakePort.LastExtractRequest!.IncludeCaption);
+            Assert.Equal("Figure 2.1: Cardiac Chambers", applyImage.GetProperty("data").GetProperty("specData").GetProperty("caption").GetString());
+
+            // Table preset parses GFM markdown directly into title/headers/rows
+            var mdFile = Path.Combine(wsDir, "table.md");
+            await File.WriteAllTextAsync(mdFile, "| Vessel | Pressure |\n| --- | --- |\n| Aorta | 120 mmHg |\n| Vena Cava | 5 mmHg |\n");
+            fakePort.NextCaption = "Table 1: Pressures";
+            fakePort.NextMarkdownPath = mdFile;
+
+            var applyTable = await CallRpcAsync(router, "pdf.workbench.applyToSpec", new
+            {
+                workspacePath = wsDir,
+                figureId = "Doc_1#f1",
+                specTopic = "table"
+            });
+            Assert.True(applyTable.GetProperty("ok").GetBoolean(), applyTable.GetRawText());
+            var tableData = applyTable.GetProperty("data").GetProperty("specData");
+            Assert.Equal("Table 1: Pressures", tableData.GetProperty("title").GetString());
+            Assert.Equal(2, tableData.GetProperty("headers").GetArrayLength());
+            Assert.Equal(2, tableData.GetProperty("rows").GetArrayLength());
         }
     }
 
     [Fact]
-    public void ProcessMelomgAdapter_BuildIngestArguments_SupportsRefreshFlag()
-    {
-        var argsRefresh = Meloberry.Infrastructure.Media.ProcessMelomgAdapter.BuildIngestArguments(@"C:\docs\book.pdf", 0.4, refresh: true);
-        Assert.Equal(["ingest", @"C:\docs\book.pdf", "--retain-db", "--refresh", "--confidence", "0.4"], argsRefresh);
-        Assert.DoesNotContain("-o", argsRefresh);
-    }
-
-    [Fact]
-    public async Task MelomgPdfExtract_ForwardsIgnoreSavedMasks_AndResolvesSourcePdfDirWhenNoWorkspace()
+    public async Task PdfExtract_ForwardsIgnoreSavedMasks_AndResolvesSourcePdfDirWhenNoWorkspace()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_extract_standalone");
         var pdfDir = fixture.SubDir("standalone_pdfs");

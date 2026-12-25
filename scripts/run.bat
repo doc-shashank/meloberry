@@ -111,7 +111,6 @@ if /i "!CMD!"=="probe-var" set "CMD=probe-codebase-var"
 if /i "!CMD!"=="pvar" set "CMD=probe-codebase-var"
 if /i "!CMD!"=="probe-rel" set "CMD=probe-codebase-relationship"
 if /i "!CMD!"=="prel" set "CMD=probe-codebase-relationship"
-if /i "!CMD!"=="subsync" set "CMD=sync-submodule"
 
 set "TARGET_PATH="
 set "TARGET_EXT="
@@ -222,17 +221,16 @@ for %%E in (ps1 bat cmd) do (
             set "SIMPLE=!BASE!"
             if /i "!BASE:~-4!"=="-all" set "SIMPLE=!BASE:~0,-4!"
             set "EXTRA="
-            if /i "!BASE!"=="build" set "EXTRA= (<debug|release> [-Target all^|meloberry^|melomg] [-MinifyWebAssets])"
-            if /i "!BASE!"=="test-builds" set "EXTRA= (<debug|release> [-Target all^|meloberry^|melomg^|unit^|cli^|gui^|arch] [-NoBuild] [-Filter ...] [-SmokeTest], aliases: test, tb)"
-            if /i "!BASE!"=="verify-all" set "EXTRA= ([-Configuration Debug|Release] [-NoBuild] [-SkipSubmoduleCheck] [-MinifyWebAssets] [-SmokeTest])"
-            if /i "!BASE!"=="publish-all" set "EXTRA= ([-SkipMeloberry] [-SkipMelomg])"
-            if /i "!BASE!"=="build-installers" set "EXTRA= ([-SkipPublish] [-SkipMeloberry] [-SkipMelomg], alias: installers)"
-            if /i "!BASE!"=="change-version" set "EXTRA= (<meloberry|melomg> <X.Y.Z> [--force], alias: chgver)"
+            if /i "!BASE!"=="build" set "EXTRA= (<debug|release> [-MinifyWebAssets])"
+            if /i "!BASE!"=="test-builds" set "EXTRA= (<debug|release> [-Target all^|unit^|cli^|gui^|arch] [-NoBuild] [-Filter ...] [-SmokeTest], aliases: test, tb)"
+            if /i "!BASE!"=="verify-all" set "EXTRA= ([-Configuration Debug|Release] [-NoBuild] [-MinifyWebAssets] [-SmokeTest])"
+            if /i "!BASE!"=="publish-all" set "EXTRA= ([-Configuration Debug|Release])"
+            if /i "!BASE!"=="build-installers" set "EXTRA= ([-SkipPublish], alias: installers)"
+            if /i "!BASE!"=="change-version" set "EXTRA= (<X.Y.Z> [--force], alias: chgver)"
             if /i "!BASE!"=="test-version" set "EXTRA= ([--json], alias: chkver)"
-            if /i "!BASE!"=="release-notes" set "EXTRA= ([-Target meloberry^|melomg], alias: relnotes)"
-            if /i "!BASE!"=="probe-codebase-var" set "EXTRA= ([-Target all^|domain^|application^|infrastructure^|cli^|gui^|melomg] [--json], alias: pvar)"
+            if /i "!BASE!"=="release-notes" set "EXTRA= ([-ReleaseVersion X.Y.Z], alias: relnotes)"
+            if /i "!BASE!"=="probe-codebase-var" set "EXTRA= ([-Target all^|domain^|application^|infrastructure^|cli^|gui] [--json], alias: pvar)"
             if /i "!BASE!"=="probe-codebase-relationship" set "EXTRA= ([-Target ...] [-Focus Type] [-Format flowchart^|classDiagram], alias: prel)"
-            if /i "!BASE!"=="sync-submodule" set "EXTRA= ([--skip-tests] [--json], alias: subsync)"
             if /i "!BASE!"=="closing" set "EXTRA= (alias: close)"
             echo   !SIMPLE! -^> %%~nxF!EXTRA!
         )
@@ -253,7 +251,7 @@ echo Examples:
 echo   build debug
 echo   build release
 echo   test debug
-echo   test release -Target melomg
+echo   test release -Target unit
 echo   verify
 echo   verify -Configuration Release -NoBuild
 echo   publish

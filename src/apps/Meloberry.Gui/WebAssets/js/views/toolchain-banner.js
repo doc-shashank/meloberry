@@ -1,7 +1,7 @@
 import { rpc, toast } from "../rpc.js";
 
 /**
- * Shared toolchain status banner & runtime download binding for Create New and Edit Existing flows.
+ * Shared toolchain status banner & ONNX runtime download binding for Create New and Edit Existing flows.
  */
 export function renderToolchainBannerHtml(tc, { effectiveManual = false, idPrefix = "tc", cliMissingMessage = "" } = {}) {
   const status = tc || {};
@@ -14,16 +14,10 @@ export function renderToolchainBannerHtml(tc, { effectiveManual = false, idPrefi
         <button class="btn btn-xs btn-ghost" type="button" id="${idPrefix}-recheck-tc">Re-check</button>
       </div>`;
   }
-  if (status.checked && status.cliInstalled && !status.melomgInstalled && !effectiveManual) {
-    return `
-      <div class="outdated-bar mt-8" style="border-radius:8px;">
-        <span><strong>MELOMG is not installed.</strong> AI agents will consume significantly more tokens manually extracting images from PDF/textbook resources.</span>
-      </div>`;
-  }
-  if (status.checked && status.cliInstalled && status.melomgInstalled && !status.melomgRuntimeReady && !effectiveManual) {
+  if (status.checked && !status.pdfRuntimeReady && !effectiveManual) {
     return `
       <div class="outdated-bar mt-8 row-between gap-8 wrap" style="border-radius:8px;">
-        <span><strong>MELOMG ONNX runtime/model is not downloaded yet.</strong> Download it for accurate PDF figure &amp; mask detection.</span>
+        <span><strong>PDF ONNX runtime/model is not downloaded yet.</strong> Download it once for neural figure &amp; label mask detection.</span>
         <button class="btn btn-xs btn-primary" type="button" id="${idPrefix}-download-runtime">Download Runtime</button>
       </div>`;
   }
@@ -42,9 +36,9 @@ export function bindToolchainBannerEvents(host, { idPrefix = "tc", onRefreshTool
     btn.disabled = true;
     btn.textContent = "Downloading...";
     try {
-      await rpc.call("melomg.runtime.install", { provider: "directml", includeModel: true });
+      await rpc.call("pdf.runtime.install", { provider: "directml", includeModel: true });
       await onRefreshToolchain?.();
-      toast("MELOMG ONNX runtime downloaded.", "ok");
+      toast("PDF ONNX runtime and model downloaded.", "ok");
     } catch (err) {
       toast(err.message, "error");
     } finally {

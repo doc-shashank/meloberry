@@ -119,6 +119,7 @@
 }
 
 .landing-card-featured {
+  grid-column: 1 / -1;
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--accent-soft) 36%, var(--surface)) 0%,
@@ -135,7 +136,7 @@
 }
 
 .landing-layout-editor-card,
-.landing-melomg-settings-card {
+.landing-media-library-card {
   flex: 1 1 0;
 }
 

@@ -45,7 +45,7 @@ mby draft finalize --workspace . -o ./dist_web --all-themes --verify --json
 ## 3. Low-Token PDF Unpack, Text & Figure Extraction (`mby pdf`)
 
 ```bash
-# 1. Check melomg availability & ONNX runtime
+# 1. Check native PDF engine & ONNX runtime status
 mby pdf status --json
 
 # 2. One-shot unpack: extract text + figures arranged by heading into .meloberry/sources/<slug>/ & assets/<slug>/
@@ -55,8 +55,11 @@ mby pdf unpack ./chapter4.pdf --workspace . --pattern sections --json
 mby pdf text ./chapter4.pdf --headings-only --json
 mby pdf text ./chapter4.pdf --pages 1-5 -o ./chapter4_p1_5.md --json
 
-# 4. Targeted figure extraction (obfuscated + Session-IR-ready normalized [0..1] boxes JSON)
+# 4. Targeted figure extraction & surgical box/mask refinement
 mby pdf index ./chapter4.pdf --workspace . --json
+mby pdf render <docId> --pages 1-3 --json
+mby pdf add <docId> --page 1 --box 40,80,420,260 --category diagram --json
+mby pdf masks <figureId> add --rect 120,140,80,18 --label "Atrium" --json
 mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-boxes-json --for relabel --json
 ```
 
