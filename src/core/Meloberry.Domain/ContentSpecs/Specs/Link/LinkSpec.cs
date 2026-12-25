@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Domain.ContentSpecs.Contracts;
+using Meloberry.Domain.ContentSpecs.Specs.Link;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Payloads

@@ -18,13 +18,13 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
     private const string PendingCleanupFileName = ".pending_cleanup";
     private static readonly ConcurrentDictionary<(string Path, long Length, long MtimeTicks), string> Sha256Cache = new();
 
-    private readonly MeloberryStorageOptions _options;
+    private readonly PdfInfrastructureOptions _options;
     private readonly OnnxProtobufEngine _onnxEngine;
     private readonly NativeOnnxRuntimeSessionHost _sessionHost;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _autoInstallFailedInProcess;
 
-    public OnnxRuntimeManager(MeloberryStorageOptions options, OnnxProtobufEngine onnxEngine, NativeOnnxRuntimeSessionHost sessionHost)
+    public OnnxRuntimeManager(PdfInfrastructureOptions options, OnnxProtobufEngine onnxEngine, NativeOnnxRuntimeSessionHost sessionHost)
     {
         _options = options;
         _onnxEngine = onnxEngine;
@@ -98,7 +98,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
             }
 
             Directory.CreateDirectory(_options.OnnxRuntimeRootDirectory);
-            string version = MeloberryStorageOptions.PinnedOnnxRuntimeVersion;
+            string version = PdfInfrastructureOptions.PinnedOnnxRuntimeVersion;
             string stagingDir = Path.Combine(_options.OnnxRuntimeRootDirectory, $".staging-{Guid.NewGuid():N}");
             string targetVersionDir = Path.Combine(_options.OnnxRuntimeRootDirectory, version);
             string downloadsDir = Path.Combine(stagingDir, ".downloads");
@@ -139,7 +139,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
 
                 string ortNupkgPath = Path.Combine(downloadsDir, "ort.nupkg");
                 await RuntimePackageDownloader.DownloadToFileAsync(_options, pkgUrl, ortNupkgPath, _options.AutoInstallConnectTimeout, expectedRuntimeSha, onProgress, "ONNX Runtime", cancellationToken, sharedHttp);
-                string rid = MeloberryStorageOptions.CurrentRuntimeIdentifier;
+                string rid = PdfInfrastructureOptions.CurrentRuntimeIdentifier;
                 const string nativeExt = ".dll";
                 const string ortPrimaryName = "onnxruntime.dll";
                 string nativePrefix = $"runtimes/{rid}/native/";
@@ -151,7 +151,7 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
 
                 if (provider == "directml")
                 {
-                    onProgress?.Invoke($"Downloading Microsoft DirectML v{MeloberryStorageOptions.PinnedDirectMlVersion} redistributable...");
+                    onProgress?.Invoke($"Downloading Microsoft DirectML v{PdfInfrastructureOptions.PinnedDirectMlVersion} redistributable...");
                     string dmlNupkgPath = Path.Combine(downloadsDir, "dml.nupkg");
                     await RuntimePackageDownloader.DownloadToFileAsync(_options, _options.DirectMlRedistPackageUrl, dmlNupkgPath, _options.AutoInstallConnectTimeout, _options.ExpectedDirectMlRedistSha256, onProgress, "DirectML", cancellationToken, sharedHttp);
                     RuntimePackageDownloader.ExtractMatchingFilesFromZip(

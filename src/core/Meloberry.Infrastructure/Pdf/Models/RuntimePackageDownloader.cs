@@ -10,7 +10,7 @@ internal static class RuntimePackageDownloader
 {
     private const long MaxArchiveEntryBytes = 250L * 1024 * 1024;
 
-    internal static HttpClient CreateHttpClient(MeloberryStorageOptions options, TimeSpan connectTimeout)
+    internal static HttpClient CreateHttpClient(PdfInfrastructureOptions options, TimeSpan connectTimeout)
     {
         var client = options.HttpMessageHandlerOverride is not null
             ? new HttpClient(options.HttpMessageHandlerOverride, disposeHandler: false)
@@ -22,7 +22,7 @@ internal static class RuntimePackageDownloader
     }
 
     internal static async Task DownloadToFileAsync(
-        MeloberryStorageOptions options,
+        PdfInfrastructureOptions options,
         string url,
         string destinationPath,
         TimeSpan connectTimeout,

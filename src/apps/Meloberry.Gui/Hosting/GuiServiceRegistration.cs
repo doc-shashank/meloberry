@@ -29,17 +29,24 @@ public static class GuiServiceRegistration
 
         services.AddSingleton(options);
         services.AddApplication();
-        services.AddInfrastructure(infra =>
-        {
-            if (!string.IsNullOrWhiteSpace(options.AppDataDirectory))
-                infra.AppDataDirectory = Path.GetFullPath(options.AppDataDirectory);
-            infra.OnnxSessionIdleTimeout = TimeSpan.FromMinutes(2);
-        });
+        services.AddInfrastructure(
+            configure: infra =>
+            {
+                if (!string.IsNullOrWhiteSpace(options.AppDataDirectory))
+                    infra.AppDataDirectory = Path.GetFullPath(options.AppDataDirectory);
+            },
+            configurePdf: pdf =>
+            {
+                pdf.OnnxSessionIdleTimeout = TimeSpan.FromMinutes(2);
+            });
 
         services.AddMutableWorkingDirectory(options.InitialWorkspaceDirectory);
 
-        services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(
-            new AssemblyHostMetadataProvider(typeof(GuiServiceRegistration).Assembly, "Meloberry.Gui")));
+        services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(sp =>
+            new AssemblyHostMetadataProvider(
+                typeof(GuiServiceRegistration).Assembly,
+                "Meloberry.Gui",
+                sp.GetServices<IEngineCapabilityContributor>())));
         services.Replace(ServiceDescriptor.Singleton<ISignalPolicy>(new DefaultSignalPolicy(isAutoSignalEnabled: true)));
         services.Replace(ServiceDescriptor.Scoped<IBuildSignalWriter, GuiEventSignalWriter>());
 

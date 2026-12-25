@@ -79,32 +79,4 @@ public static class TokenEstimator
 
         return Math.Max(1, tokens);
     }
-
-    public static string MakeCodeFence(string? content)
-    {
-        if (string.IsNullOrEmpty(content))
-        {
-            return "```";
-        }
-
-        var maxRun = 0;
-        var run = 0;
-        foreach (var ch in content)
-        {
-            if (ch == '`')
-            {
-                run++;
-                if (run > maxRun)
-                {
-                    maxRun = run;
-                }
-            }
-            else
-            {
-                run = 0;
-            }
-        }
-
-        return new string('`', Math.Max(3, maxRun + 1));
-    }
 }

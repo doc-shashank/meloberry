@@ -40,7 +40,7 @@ public sealed class OnnxRuntimeAndYoloTests
                 ["https://test.local/doclayout.onnx"] = modelBytes
             });
 
-            var opts = new MeloberryStorageOptions
+            var opts = new PdfInfrastructureOptions
             {
                 AppDataDirectory = Path.Combine(tempRoot, "appdata"),
                 VerifyNativeLoadOnInstall = false,
@@ -127,7 +127,7 @@ public sealed class OnnxRuntimeAndYoloTests
         try
         {
             using var failingHandler = new MockDownloadHandler(_ => throw new HttpRequestException("Simulated offline network."));
-            var opts = new MeloberryStorageOptions
+            var opts = new PdfInfrastructureOptions
             {
                 AppDataDirectory = Path.Combine(tempRoot, "appdata"),
                 VerifyNativeLoadOnInstall = false,
@@ -264,7 +264,8 @@ public sealed class OnnxRuntimeAndYoloTests
         {
             // TLG-001: Cross-instance persisted .melomg_id_clock prevents ID collisions
             var appData = Path.Combine(tempRoot, "appdata");
-            var opts = new MeloberryStorageOptions
+            var storageOpts = new MeloberryStorageOptions { AppDataDirectory = appData };
+            var opts = new PdfInfrastructureOptions
             {
                 AppDataDirectory = appData,
                 VerifyNativeLoadOnInstall = false,
@@ -273,8 +274,8 @@ public sealed class OnnxRuntimeAndYoloTests
                 CpuRuntimePackageUrl = "https://test.local/ort-cpu.nupkg",
                 PretrainedModelDownloadUrl = "https://test.local/broken.onnx"
             };
-            var g1 = new MonotonicTimestampIdGenerator(opts);
-            var g2 = new MonotonicTimestampIdGenerator(opts);
+            var g1 = new MonotonicTimestampIdGenerator(storageOpts);
+            var g2 = new MonotonicTimestampIdGenerator(storageOpts);
             var generated = Enumerable.Range(0, 8)
                 .Select(i => (i % 2 == 0 ? g1 : g2).NewFigureId())
                 .ToList();
@@ -419,7 +420,7 @@ public sealed class OnnxRuntimeAndYoloTests
             var victimFile = Path.Combine(tempRoot, "outside_victim.txt");
             await File.WriteAllTextAsync(victimFile, "do not delete");
 
-            var opts = new MeloberryStorageOptions { AppDataDirectory = appData, VerifyNativeLoadOnInstall = false };
+            var opts = new PdfInfrastructureOptions { AppDataDirectory = appData, VerifyNativeLoadOnInstall = false };
             Directory.CreateDirectory(appData);
             await File.WriteAllTextAsync(Path.Combine(appData, ".pending_cleanup"), victimFile + Environment.NewLine);
 
@@ -481,7 +482,7 @@ public sealed class OnnxRuntimeAndYoloTests
 
             // Bug 2: Default storage options pin SHA-256 digests and RequirePinnedSha256 = true;
             // refusing unconfigured digests and mismatched downloads.
-            var defaultOpts = new MeloberryStorageOptions();
+            var defaultOpts = new PdfInfrastructureOptions();
             Assert.True(defaultOpts.RequirePinnedSha256);
             Assert.Equal(64, defaultOpts.ExpectedDirectMlRuntimeSha256?.Length);
             Assert.Equal(64, defaultOpts.ExpectedDirectMlRedistSha256?.Length);
@@ -490,7 +491,7 @@ public sealed class OnnxRuntimeAndYoloTests
             Assert.DoesNotContain("/resolve/main/", defaultOpts.PretrainedModelDownloadUrl, StringComparison.OrdinalIgnoreCase);
 
             byte[] ortPkg = BuildZipArchive(("runtimes/win-x64/native/onnxruntime.dll", BuildFakePeBytes("ORT_MAIN")));
-            var unpinnedOpts = new MeloberryStorageOptions
+            var unpinnedOpts = new PdfInfrastructureOptions
             {
                 AppDataDirectory = Path.Combine(tempRoot, "appdata_unpinned"),
                 VerifyNativeLoadOnInstall = false,

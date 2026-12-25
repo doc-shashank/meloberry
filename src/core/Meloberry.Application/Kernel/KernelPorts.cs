@@ -6,6 +6,7 @@ public interface IWorkingDirectoryProvider
 {
     string GetCurrentDirectory();
     string NormalizeDirectoryPath(string? explicitPath);
+    string ResolvePath(string path) => NormalizeDirectoryPath(path);
     bool DirectoryExists(string path);
     bool FileExists(string path);
 }
@@ -26,43 +27,14 @@ public interface IIdGenerator
     string NewFigureId();
 }
 
-public static class EngineCapabilities
+public interface IEngineCapabilityContributor
 {
-    public static readonly IReadOnlyList<string> All =
-    [
-        "get.view.spec",
-        "get.path.dir",
-        "patch.component.links",
-        "patch.case.declarative",
-        "spec.icons",
-        "spec.nested",
-        "pkg.import.metadata",
-        "batch.atomic",
-        "spec.linkTopic",
-        "spec.modeGroups",
-        "spec.markdownTemplates",
-        "reorg.crossComponentMove",
-        "reorg.positionalInsert",
-        "reorg.clone",
-        "reorg.batchReorder",
-        "asset.cli",
-        "scaffold.cli",
-        "preset.mbypreset",
-        "markdown.roundTrip",
-        "prime.agentsMd",
-        "build.allThemes",
-        "build.signal",
-        "ls.web",
-        "analyze.ingest",
-        "draft",
-        "preset",
-        "prime.prompt",
-        "check.readiness",
-        "asset.markdown",
-        "signal.draftUpdated",
-        "draft.batch",
-        "draft.sync"
-    ];
+    IEnumerable<string> GetCapabilities();
+}
+
+public sealed class StaticEngineCapabilityContributor(params string[] capabilities) : IEngineCapabilityContributor
+{
+    public IEnumerable<string> GetCapabilities() => capabilities;
 }
 
 public sealed record HostMetadata(

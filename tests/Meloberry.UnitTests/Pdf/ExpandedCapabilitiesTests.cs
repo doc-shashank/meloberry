@@ -130,7 +130,7 @@ public sealed class ExpandedCapabilitiesTests
             string pdfPath = Path.Combine(tempRoot, "rich_content.pdf");
             await File.WriteAllBytesAsync(pdfPath, BuildRichTestPdfBytes());
 
-            var opts = new MeloberryStorageOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
+            var opts = new PdfInfrastructureOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
             var onnx = new OnnxProtobufEngine();
             var renderer = new PdfiumPageRenderer();
             using var host = new NativeOnnxRuntimeSessionHost();

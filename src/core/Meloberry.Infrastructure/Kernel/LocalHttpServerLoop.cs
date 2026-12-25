@@ -61,7 +61,8 @@ internal static class LocalHttpServerLoop
         CancellationToken cancellationToken,
         Func<HttpListenerContext, Task<bool>> handleRequestAsync,
         Func<HttpListenerContext, bool>? canRunConcurrently = null,
-        int maxConcurrentStaticRequests = 16)
+        int maxConcurrentStaticRequests = 16,
+        IKernelDiagnostics? diagnostics = null)
     {
         using var concurrencyGate = canRunConcurrently is not null
             ? new SemaphoreSlim(Math.Max(1, maxConcurrentStaticRequests), Math.Max(1, maxConcurrentStaticRequests))
@@ -105,7 +106,7 @@ internal static class LocalHttpServerLoop
                     {
                         try
                         {
-                            await ExecuteRequestSafelyAsync(ctx, handleRequestAsync, cancellationToken);
+                            await ExecuteRequestSafelyAsync(ctx, handleRequestAsync, cancellationToken, diagnostics);
                         }
                         finally
                         {
@@ -121,7 +122,7 @@ internal static class LocalHttpServerLoop
                     continue;
                 }
 
-                if (await ExecuteRequestSafelyAsync(ctx, handleRequestAsync, cancellationToken))
+                if (await ExecuteRequestSafelyAsync(ctx, handleRequestAsync, cancellationToken, diagnostics))
                     break;
             }
         }
@@ -241,7 +242,8 @@ internal static class LocalHttpServerLoop
     private static async Task<bool> ExecuteRequestSafelyAsync(
         HttpListenerContext ctx,
         Func<HttpListenerContext, Task<bool>> handleRequestAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IKernelDiagnostics? diagnostics)
     {
         try
         {
@@ -254,6 +256,11 @@ internal static class LocalHttpServerLoop
         }
         catch (Exception ex)
         {
+            diagnostics?.Record(
+                KernelDiagnosticSeverity.Error,
+                nameof(LocalHttpServerLoop),
+                $"Unhandled exception while serving '{ctx.Request.HttpMethod} {ctx.Request.RawUrl}'.",
+                ex);
             await TryWriteJsonAsync(ctx.Response, 500, new { error = ex.Message }, cancellationToken);
             return false;
         }

@@ -23,7 +23,8 @@ public sealed record AnalyzeWebAppResponse(
 
 public sealed class AnalyzeWebAppHandler(
     IAnalysisReportStore reportStore,
-    RecordAnalysisToScheduleHandler? reviewRecorder = null)
+    RecordAnalysisToScheduleHandler? reviewRecorder = null,
+    IWorkingDirectoryProvider? workingDirectoryProvider = null)
 {
     public async Task<Result<SavedAnalysisFiles>> IngestAsync(
         IngestAnalysisCommand command,
@@ -36,7 +37,15 @@ public sealed class AnalyzeWebAppHandler(
             return new Error("Analysis.MissingPath", "Target WebApp directory is required.", ErrorType.Validation);
         }
 
-        var fullWebDir = Path.GetFullPath(command.WebAppDirectory.Trim());
+        var trimmedWebDir = command.WebAppDirectory.Trim();
+        if (workingDirectoryProvider is not null && !workingDirectoryProvider.DirectoryExists(trimmedWebDir))
+        {
+            return AnalysisErrors.WebAppOrReportNotFound(command.WebAppDirectory);
+        }
+
+        var fullWebDir = workingDirectoryProvider is not null
+            ? workingDirectoryProvider.ResolvePath(trimmedWebDir)
+            : Path.GetFullPath(trimmedWebDir);
         if (!Directory.Exists(fullWebDir))
         {
             return AnalysisErrors.WebAppOrReportNotFound(command.WebAppDirectory);
@@ -49,7 +58,11 @@ public sealed class AnalyzeWebAppHandler(
         }
         else if (!string.IsNullOrWhiteSpace(command.SourceFilePath))
         {
-            var loadedRes = await JsonInputLoader.ReadInlineOrFileAsync(command.SourceFilePath, cancellationToken, "Analysis.SourceNotFound");
+            var loadedRes = await JsonInputLoader.ReadInlineOrFileAsync(
+                command.SourceFilePath,
+                cancellationToken,
+                "Analysis.SourceNotFound",
+                workingDirectoryProvider);
             if (!loadedRes.IsSuccess) return loadedRes.Error!;
             rawInput = loadedRes.Value;
         }
@@ -91,7 +104,11 @@ public sealed class AnalyzeWebAppHandler(
         if (string.IsNullOrWhiteSpace(query.WebAppOrReportPath))
             return new Error("Analysis.MissingPath", "Path to WebApp directory or analysis JSON file is required.", ErrorType.Validation);
 
-        var loadResult = await reportStore.LoadReportsAsync(query.WebAppOrReportPath, cancellationToken);
+        var resolvedTarget = workingDirectoryProvider is not null
+            ? workingDirectoryProvider.ResolvePath(query.WebAppOrReportPath.Trim())
+            : Path.GetFullPath(query.WebAppOrReportPath.Trim());
+
+        var loadResult = await reportStore.LoadReportsAsync(resolvedTarget, cancellationToken);
         if (!loadResult.IsSuccess)
             return loadResult.Error!;
 
@@ -104,7 +121,7 @@ public sealed class AnalyzeWebAppHandler(
 
         var summaryMd = BuildMarkdownOutput(included, ordered.Count);
         return new AnalyzeWebAppResponse(
-            Path.GetFullPath(query.WebAppOrReportPath),
+            resolvedTarget,
             ordered.Count,
             latest,
             included,

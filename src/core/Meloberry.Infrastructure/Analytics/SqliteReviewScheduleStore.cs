@@ -9,7 +9,9 @@ namespace Meloberry.Infrastructure.Analytics;
 public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) : IReviewScheduleStore
 {
     private readonly SemaphoreSlim _initLock = new(1, 1);
-    private bool _initialized;
+    private volatile bool _initialized;
+
+    private string ReviewScheduleDbPath => Path.Combine(options.AppDataDirectory, "review_schedule.db");
 
     public async Task<bool> HasIngestedReportAsync(
         string reportWorkspaceId,
@@ -215,12 +217,15 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
 
     private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
     {
-        if (_initialized && File.Exists(options.ReviewScheduleDbPath))
+        if (_initialized && File.Exists(ReviewScheduleDbPath))
             return;
 
         await _initLock.WaitAsync(cancellationToken);
         try
         {
+            if (_initialized && File.Exists(ReviewScheduleDbPath))
+                return;
+
             Directory.CreateDirectory(options.AppDataDirectory);
             await using var conn = OpenConnection();
             await conn.OpenAsync(cancellationToken);
@@ -282,7 +287,7 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
     }
 
     private SqliteConnection OpenConnection() =>
-        new($"Data Source={options.ReviewScheduleDbPath};Pooling=False");
+        new($"Data Source={ReviewScheduleDbPath};Pooling=False");
 
     private static async Task ConfigurePragmasAsync(SqliteConnection conn, CancellationToken ct)
     {

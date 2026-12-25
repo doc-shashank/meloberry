@@ -163,9 +163,9 @@ public sealed class FigureQueryParserAndDedupTests
             var fi = new FileInfo(pdfPath);
             var mtime = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero);
 
-            var storageOpts = new MeloberryStorageOptions { AppDataDirectory = appData };
+            var pdfOpts = new PdfInfrastructureOptions { AppDataDirectory = appData };
             var workingDir = new WorkingDirectoryProvider();
-            var settingsDb = new PdfSettingsDatabase(storageOpts);
+            var settingsDb = new PdfSettingsDatabase(pdfOpts);
             var wsRepo = new SqliteDocumentWorkspaceRepository(settingsDb, workingDir);
 
             string originalSha = "1111111111111111111111111111111111111111111111111111111111111111";

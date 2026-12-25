@@ -8,7 +8,8 @@ internal static class JsonInputLoader
     public static async Task<Result<string>> ReadInlineOrFileAsync(
         string jsonOrPath,
         CancellationToken cancellationToken = default,
-        string missingFileErrorCode = "Json.FileNotFound")
+        string missingFileErrorCode = "Json.FileNotFound",
+        IWorkingDirectoryProvider? workingDirectoryProvider = null)
     {
         var trimmed = (jsonOrPath ?? string.Empty).TrimStart('\uFEFF').Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
@@ -17,10 +18,22 @@ internal static class JsonInputLoader
         if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
             return trimmed;
 
-        if (!File.Exists(trimmed))
+        string resolvedPath;
+        if (workingDirectoryProvider is not null)
+        {
+            if (!workingDirectoryProvider.FileExists(trimmed))
+                return new Error(missingFileErrorCode, $"File '{trimmed}' was not found.", ErrorType.NotFound);
+            resolvedPath = workingDirectoryProvider.ResolvePath(trimmed);
+        }
+        else
+        {
+            resolvedPath = trimmed;
+        }
+
+        if (!File.Exists(resolvedPath))
             return new Error(missingFileErrorCode, $"File '{trimmed}' was not found.", ErrorType.NotFound);
 
-        var text = await File.ReadAllTextAsync(trimmed, cancellationToken);
+        var text = await File.ReadAllTextAsync(resolvedPath, cancellationToken);
         return text.TrimStart('\uFEFF').Trim();
     }
 
@@ -42,7 +55,8 @@ internal static class JsonInputLoader
             if (!workingDirectoryProvider.FileExists(path))
                 return new Error("Json.FileNotFound", $"{entityLabel} file '{path}' was not found.", ErrorType.NotFound);
 
-            return (await File.ReadAllTextAsync(path, cancellationToken)).TrimStart('\uFEFF');
+            var resolvedPath = workingDirectoryProvider.ResolvePath(path);
+            return (await File.ReadAllTextAsync(resolvedPath, cancellationToken)).TrimStart('\uFEFF');
         }
 
         return new Error(missingInputErrorCode, missingInputMessage, ErrorType.Validation);

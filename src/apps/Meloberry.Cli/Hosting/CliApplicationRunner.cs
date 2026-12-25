@@ -7,6 +7,7 @@ using Meloberry.Cli.GuiEditor;
 using Meloberry.Cli.Parsing;
 using Meloberry.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Meloberry.Cli.Hosting;
 
@@ -31,8 +32,11 @@ public static class CliServiceRegistration
 
     public static IServiceCollection AddCli(this IServiceCollection services)
     {
-        services.AddSingleton<IHostMetadataProvider>(
-            new AssemblyHostMetadataProvider(typeof(CliApplicationRunner).Assembly, "mby"));
+        services.Replace(ServiceDescriptor.Singleton<IHostMetadataProvider>(sp =>
+            new AssemblyHostMetadataProvider(
+                typeof(CliApplicationRunner).Assembly,
+                "mby",
+                sp.GetServices<IEngineCapabilityContributor>())));
         services.AddSingleton<ISignalPolicy, EnvironmentSignalPolicy>();
         services.AddSingleton<ILocalPreviewHost, LocalPreviewHost>();
         services.AddSingleton<CommandDispatcher>();

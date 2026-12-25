@@ -1,4 +1,3 @@
-using Meloberry.Infrastructure.Kernel;
 using Microsoft.Data.Sqlite;
 
 namespace Meloberry.Infrastructure.Pdf;
@@ -6,7 +5,7 @@ namespace Meloberry.Infrastructure.Pdf;
 /// <summary>
 /// Shared SQLite connection and schema bootstrap helper for <c>pdf_settings.db</c>.
 /// </summary>
-public sealed class PdfSettingsDatabase(MeloberryStorageOptions options)
+public sealed class PdfSettingsDatabase(PdfInfrastructureOptions options)
 {
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _initialized;

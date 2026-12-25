@@ -920,7 +920,7 @@ public sealed class OnnxAndPdfIngestionTests
         var tempRoot = CreateTempDirectory();
         try
         {
-            var opts = new MeloberryStorageOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
+            var opts = new PdfInfrastructureOptions { AppDataDirectory = Path.Combine(tempRoot, "appdata") };
             var onnx = new OnnxProtobufEngine();
             var renderer = new PdfiumPageRenderer();
             using var sessionHost = new NativeOnnxRuntimeSessionHost();
