@@ -226,10 +226,10 @@ public sealed class PdfCliContractTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", figId, "list", "--json"], cMaskList, _fx.AppDataDir));
         Assert.Equal(2, JsonDocument.Parse(cMaskList.StandardOutput).RootElement.GetProperty("data").GetProperty("savedMasks").GetArrayLength());
 
-        // 8. mby pdf extract <docId> <figId> --workspace <ws> --obfuscate-labels --style blur --color #223344 --padding 4 --emit-boxes-json --for relabel --no-signal
+        // 8. mby pdf extract <docId> <figId> --workspace <ws> --obfuscate-labels --style blur --color #223344 --padding 4 --emit-boxes-json --for relabel
         var cExtract = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "extract", docId, figId, "--workspace", ws, "--obfuscate-labels", "--style", "blur", "--color", "#223344", "--padding", "4", "--emit-boxes-json", "--for", "relabel", "--no-signal", "--json"],
+            ["pdf", "extract", docId, figId, "--workspace", ws, "--obfuscate-labels", "--style", "blur", "--color", "#223344", "--padding", "4", "--emit-boxes-json", "--for", "relabel", "--json"],
             cExtract, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(cExtract.StandardOutput))
         {
@@ -283,7 +283,7 @@ public sealed class PdfCliContractTests : IDisposable
 
         var cUnpack = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "unpack", pdfPath, "--workspace", ws, "--pattern", "single", "--no-signal", "--json"], cUnpack, _fx.AppDataDir));
+            ["pdf", "unpack", pdfPath, "--workspace", ws, "--pattern", "single", "--json"], cUnpack, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(cUnpack.StandardOutput))
         {
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean(), cUnpack.StandardOutput);

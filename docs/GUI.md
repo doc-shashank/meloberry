@@ -8,8 +8,8 @@
 
 Both the C# JSON-RPC controllers (`Bridge/Controllers/<Domain>/`) and frontend ES modules (`WebAssets/js/core/` + `WebAssets/js/domains/<domain>/`) are organized into 8 clean internal domains inside the single `Meloberry.Gui` host:
 
-1. **`shell/`** — Extended 50px titlebar chrome, 4 themes, Settings modal, Notifications, Active Session / AI Workbench menu, and live `WorkspaceEventBridge` listeners.
-2. **`home-library/`** — Two-way split Home & Managed Study Library (`session.*`), Library-first Create New (no folder picking), `.mbypkg` SHA-256 inspector & conflict resolution import modal, and multi-session Course Pack bundler.
+1. **`shell/`** — Extended 50px titlebar chrome, 4 themes, Settings modal, Notifications, Active Session / AI Workbench menu, and in-process `WorkspaceEventBridge` listeners (`pdf.progress`, `shell.window.stateChanged`, `meloberry.openCitation`, `shell.workspace.switched`).
+2. **`home-library/`** — Centered time-aware Home screen (`home-view.js`), dedicated **Sessions** view (`sessions-view.js`, backed by `session.*` with Refresh & window-focus reload), Library-first Create New (no folder picking), `.mbypkg` SHA-256 inspector & conflict resolution import modal, and multi-session Course Pack bundler.
 3. **`authoring/`** — Drag-and-drop Board & 1:1 19-spec Canvas modes, guided point-and-click forms for **all 19 ContentSpecs** (including image flashcards/MCQs and recursive `case` sub-questions), live `draft.readiness` linting, `.mbypreset` library + import/export, and Finalize & Export.
 4. **`pdf-workbench/`** — Full-bleed sliding PDF Figure & Mask Workbench (`spec-presets`, `page-stage`, `mask-stage`, `outline-panel`, `batch-queue`, `workbench-controller`).
 5. **`media/`** — Deduplicated SHA-256 Media Library Vault browser with direct **Upload to Vault**, image optimization, orphan cleanup, and active-session asset hygiene.
@@ -44,11 +44,11 @@ WebView2 maps two local virtual origins (never exposing arbitrary host filesyste
 
 ## Workflows & UI Features
 
-1. **Two-Way Split Home & Managed Study Library (`domains/home-library/home-view.js`):**
-   - **Left Panel (Study Library):** Lists all Managed Sessions from `%LOCALAPPDATA%\Meloberry\studio\sessions\` (`session.list`) with live search, status filter (`All` / `Published` / `Drafts`), inline **Study**, **Edit**, **AI Workbench**, **Rename**, and **Delete** actions, plus top-bar **Import `.mbypkg`** (with SHA-256 verification & copy/overwrite conflict resolution) and **Bundle Course Pack** multi-select export.
-   - **Right Panel (Compact Action Stack):** *Create New Session*, *Analytics & Review* (with due badge), *Media Library*, *Layout Editor*, and *Open External File in Reader*.
+1. **Centered Home & Dedicated Sessions View (`domains/home-library/home-view.js` & `sessions-view.js`):**
+   - **Home (`#view-landing`):** Displays a time-based greeting (`Good morning!`, `Good afternoon!`, `Good evening!`, `A night's work?`) and rotating prompt above a centered single-column stack of 6 uniform-height action buttons: *Create new sessions*, *All sessions*, *Analytics & Review* (with inline due badge), *Media vault*, *Layout Editor*, and *Reader*.
+   - **Sessions (`#view-sessions`):** Lists all Managed Sessions from `%LOCALAPPDATA%\Meloberry\studio\sessions\` (`session.list`) with live search, status filter (`All` / `Published` / `Drafts`), explicit **Refresh** button + window-focus reload, inline **Study**, **Edit**, **AI Workbench**, **Rename**, and **Delete** actions, plus top-bar **Import `.mbypkg`** (with SHA-256 verification & copy/overwrite conflict resolution) and **Bundle Course Pack** multi-select export.
 2. **Library-First Authoring Studio (`domains/home-library/create-flow.js` & `domains/authoring/`):**
-   - **Create New** requires no raw folder picking: enter a title, description, optional starter preset, and optional source PDFs/images (ingested into the Vault). **Create & Open Studio** launches directly into Manual Studio, while **Checkout AI Workbench...** exports a disposable `AGENTS.md` + `docs/` + `uploads/` folder and opens the AI Handoff Prompt with Live Sync.
+   - **Create New** requires no raw folder picking: enter a title, description, optional starter preset, and optional source PDFs/images (ingested into the Vault). **Create & Open Studio** launches directly into Manual Studio, while **Checkout AI Workbench...** exports a disposable `AGENTS.md` + `docs/` + `uploads/` folder and opens the AI Handoff Prompt.
    - **Organize** offers Board & 1:1 19-spec Canvas modes, a direct **Import from PDF** toolbar CTA, **Presets** menu (save/import/export `.mbypreset`), a live **Readiness** status pill (`draft.readiness`), and guided point-and-click forms for all 19 ContentSpecs (plus a raw JSON tab).
    - **Finalize** runs pre-export `draft.readiness` checks with one-click **Fix** jumps, respects Settings' **Default Export Folder** (`Downloads\Meloberry`), and offers **Study in Reader** immediately on completion.
 3. **Contextual Sliding PDF Figure & Mask Workbench (`domains/pdf-workbench/`):**
@@ -69,12 +69,12 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | Method | Key Parameters | Purpose |
 | :--- | :--- | :--- |
 | `session.list` | `includeAll?`, `limit?` | List managed study sessions in the built-in Study Library. |
-| `session.create` | `title?`, `description?`, `presetId?`, `ensureDefaultComponent?`, `initialUploads?` | Create a managed study session (optionally uploading initial files to the Vault) and start watching. |
+| `session.create` | `title?`, `description?`, `presetId?`, `ensureDefaultComponent?`, `initialUploads?` | Create a managed study session (optionally uploading initial files to the Vault). |
 | `session.open` | `sessionId` | Open a managed session into the Authoring Studio, returning draft, uploads, and `agentsContract`. |
 | `session.study` | `sessionId`, `themeOverride?` | Compile a Published managed session into `session_preview_web` and serve it in the Study Reader. |
 | `session.rename` / `delete` | `sessionId`, `title?`, `description?` | Rename or delete a managed study session. |
 | `session.upload` / `uploads.list` | `sessionId?`, `sourceFilePath`, `role?` | Upload files into the deduplicated SHA-256 Vault or list a session's linked uploads. |
-| `session.workbench.checkout` | `sessionId?`, `targetDirectory`, `copyUploads?`, `copyDraftSnapshot?` | Export a disposable AI Workbench (`AGENTS.md`, `docs/`, `uploads/`) and activate Live Sync. |
+| `session.workbench.checkout` | `sessionId?`, `targetDirectory`, `copyUploads?`, `copyDraftSnapshot?` | Export a disposable AI Workbench (`AGENTS.md`, `docs/`, `uploads/`). |
 | `session.pull` | `sessionId?`, `outputDirectory`, `includeUploads?` | Pull raw session metadata & draft JSON into a folder. |
 | `session.vault.cleanup` | — | Remove unreferenced orphaned Vault files. |
 

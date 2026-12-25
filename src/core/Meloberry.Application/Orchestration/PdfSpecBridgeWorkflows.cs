@@ -226,10 +226,6 @@ public sealed class ApplyPdfToSpecHandler(
                 Format: command.Format,
                 IncludeCaption: includeCaption,
                 ObfuscateAllLabels: obfuscateLabels,
-                Source: command.Source,
-                EmitSignal: true,
-                SuppressSignal: false,
-                SignalDirectory: workspaceDir,
                 ExplicitOutputDirectory: explicitOutDir,
                 Dpi: command.Dpi,
                 PaddingPx: command.PaddingPx,
@@ -323,9 +319,7 @@ public sealed class ApplyPdfToSpecHandler(
                         ContentMode: BlueprintContentMode.Data,
                         Data: shapedData,
                         BodyFile: null),
-                    WorkspacePath: workspaceDir,
-                    EmitSignal: true,
-                    Source: command.Source),
+                    WorkspacePath: workspaceDir),
                 cancellationToken);
             if (!mutRes.IsSuccess) return mutRes.Error!;
             mutatedDraft = mutRes.Value.Draft;
@@ -655,9 +649,7 @@ public sealed class BatchApplyPdfItemsHandler(
                         Mutation: new DraftMutation.AddComponent(
                             Kind: isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
                             Title: isQuiz ? "PDF Review Questions" : "PDF Study Notes"),
-                        WorkspacePath: workspaceDir,
-                        EmitSignal: false,
-                        Source: command.Source),
+                        WorkspacePath: workspaceDir),
                     cancellationToken);
                 if (!addCompRes.IsSuccess) return addCompRes.Error!;
                 targetCompId = addCompRes.Value.TargetComponentId;
@@ -669,9 +661,7 @@ public sealed class BatchApplyPdfItemsHandler(
                     Mutation: new DraftMutation.AddSpec(
                         ComponentId: targetCompId!,
                         Topic: canonicalTopic),
-                    WorkspacePath: workspaceDir,
-                    EmitSignal: false,
-                    Source: command.Source),
+                    WorkspacePath: workspaceDir),
                 cancellationToken);
             if (!addSpecRes.IsSuccess) return addSpecRes.Error!;
             string specId = addSpecRes.Value.TargetSpecId!;

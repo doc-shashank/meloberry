@@ -67,9 +67,7 @@ public sealed class DraftRpcController(
 
                 var command = new MutateDraftCommand(
                     Mutation: mutationRes.Value,
-                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
-                    Source: "gui");
+                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"));
                 return RpcParams.Box(await mutateDraftHandler.HandleAsync(command, cancellationToken));
             }
 
@@ -155,12 +153,10 @@ public sealed class DraftRpcController(
                     IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes", defaultValue: true),
                     VerifyWeb: RpcParams.GetBool(parameters, "verifyWeb"),
                     StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
                     ExportTarget: target,
                     PackageOutputPath: explicitPkgPath,
                     TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
                     IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),
-                    Source: "gui",
                     ThemeOverride: RpcParams.GetString(parameters, "themeOverride"),
                     SingleFile: RpcParams.GetBool(parameters, "singleFile"));
                 return RpcParams.Box(await finalizeDraftHandler.HandleAsync(command, cancellationToken));
@@ -194,9 +190,7 @@ public sealed class DraftRpcController(
                     PresetId: presetId,
                     FilePath: filePath,
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"),
-                    EmitSignal: RpcParams.GetBool(parameters, "emitSignal", defaultValue: true),
-                    Source: "gui");
+                    TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"));
                 return RpcParams.Box(await applyPresetHandler.HandleAsync(command, cancellationToken));
             }
 

@@ -4,7 +4,6 @@ using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
@@ -17,7 +16,6 @@ using Meloberry.Gui.Hosting;
 using Meloberry.Gui.Windowing;
 using Meloberry.Infrastructure.AgentBridge;
 using Meloberry.Infrastructure.Kernel;
-using Meloberry.Infrastructure.LiveSync;
 using Meloberry.Infrastructure.Media;
 using Meloberry.Infrastructure.WebApp;
 using Meloberry.TestSupport;
@@ -263,7 +261,7 @@ public sealed class GuiRpcRouterAndControllersTests
                 title = "Neuroanatomy Rapid Review"
             });
             Assert.True(mutate.GetProperty("ok").GetBoolean(), mutate.GetRawText());
-            Assert.Contains(transport.PostedEvents, e => e.EventName == "workspace.draftUpdated");
+            Assert.Equal("Neuroanatomy Rapid Review", mutate.GetProperty("data").GetProperty("draft").GetProperty("title").GetString());
 
             var readiness = await CallRpcAsync(router, "draft.readiness");
             Assert.True(readiness.GetProperty("ok").GetBoolean(), readiness.GetRawText());
@@ -423,54 +421,23 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task WorkspaceEventBridge_ForwardsBusEventsToTransportWithSnapshotAndWithoutGuiDuplicates()
+    public async Task ShellOpenPath_And_AssetsMap_WorkHeadlessly()
     {
-        using var fixture = new WorkspaceTestFixture("mby_gui_phase3_events");
+        using var fixture = new WorkspaceTestFixture("mby_gui_phase3_shell");
         var assetPreview = new MockAssetPreviewHost();
-        var (provider, router, transport, window) = CreateGuiHost(fixture, services =>
+        var (provider, router, _, window) = CreateGuiHost(fixture, services =>
         {
             services.AddSingleton<IAssetPreviewHost>(assetPreview);
         });
 
         await using (provider)
         {
-            Assert.True(router.IsEventBridgeAttached);
-
-            // GUI draft mutation should emit exactly ONE workspace.draftUpdated event
-            while (transport.PostedEvents.TryDequeue(out _)) { }
             var mutate = await CallRpcAsync(router, "draft.mutate", new
             {
                 op = "patch-meta",
                 title = "Single Event Check"
             });
             Assert.True(mutate.GetProperty("ok").GetBoolean(), mutate.GetRawText());
-            Assert.Equal(1, transport.PostedEvents.Count(e => e.EventName == "workspace.draftUpdated"));
-
-            // External bus event (as produced by FileSystemWorkspaceSignalWatcher) should forward refreshed draft snapshot
-            while (transport.PostedEvents.TryDequeue(out _)) { }
-            var eventBus = provider.GetRequiredService<IWorkspaceEventBus>();
-            var eventBridge = provider.GetRequiredService<WorkspaceEventBridge>();
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(
-                WorkspacePath: fixture.WorkDir,
-                Op: "add-comp",
-                Summary: "External CLI added Article 2.",
-                TargetComponentId: "c2",
-                TargetSpecId: null,
-                Source: "cli",
-                SignalPath: Path.Combine(fixture.WorkDir, ".meloberry", "events.jsonl")));
-
-            await eventBridge.WaitForIdleAsync();
-
-            var forwarded = transport.PostedEvents.Where(e => e.EventName == "workspace.draftUpdated").ToList();
-            Assert.Single(forwarded);
-            var payloadJson = JsonSerializer.Serialize(forwarded[0].Payload, RpcJson.Options);
-            using var doc = JsonDocument.Parse(payloadJson);
-            Assert.Equal("cli", doc.RootElement.GetProperty("source").GetString());
-            Assert.Equal("Single Event Check", doc.RootElement.GetProperty("draft").GetProperty("title").GetString());
-
-            // External WebAppBuilt event should forward cleanly
-            eventBus.PublishWebAppBuilt(new WebAppBuiltEvent("Ses_1", fixture.WorkDir, fixture.WorkDir, "External Build", Source: "cli"));
-            Assert.Contains(transport.PostedEvents, e => e.EventName == "workspace.webappBuilt");
 
             // shell.openPath & shell.assets.map
             var sampleImg = Path.Combine(fixture.WorkDir, "figure1.png");
@@ -494,30 +461,11 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Equal(
                 "https://assets.meloberry.local/figure1.png",
                 mapResp.GetProperty("data").GetProperty("files").GetProperty(sampleImg).GetString());
-
-            // Verify FIFO ordering of sequential external events and cleanup on Dispose()
-            while (transport.PostedEvents.TryDequeue(out _)) { }
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-1", "First", null, null, "cli"));
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-2", "Second", null, null, "cli"));
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-3", "Third", null, null, "cli"));
-            await eventBridge.WaitForIdleAsync();
-
-            var summaries = transport.PostedEvents
-                .Where(e => e.EventName == "workspace.draftUpdated")
-                .Select(e => JsonDocument.Parse(JsonSerializer.Serialize(e.Payload, RpcJson.Options)).RootElement.GetProperty("summary").GetString())
-                .ToList();
-            Assert.Equal(["First", "Second", "Third"], summaries);
-
-            eventBridge.Dispose();
-            while (transport.PostedEvents.TryDequeue(out _)) { }
-            eventBus.PublishDraftUpdated(new DraftUpdatedEvent(fixture.WorkDir, "op-4", "AfterDispose", null, null, "cli"));
-            await eventBridge.WaitForIdleAsync();
-            Assert.Empty(transport.PostedEvents);
         }
     }
 
     [Fact]
-    public async Task Phase4_ActivateWorkspace_ExternalCliMutation_LiveSync_ReorderAndFinalize()
+    public async Task Phase4_ActivateWorkspace_ExternalCliMutation_ReorderAndFinalize()
     {
         var cliExe = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "Meloberry.Cli", "debug_win-x64", "mby.exe"));
@@ -529,7 +477,7 @@ public sealed class GuiRpcRouterAndControllersTests
         Assert.True(File.Exists(cliExe), $"Expected CLI executable at '{cliExe}'.");
 
         using var fixture = new WorkspaceTestFixture("mby_gui_phase4_e2e");
-        var (provider, router, transport, _) = CreateGuiHost(fixture);
+        var (provider, router, _, _) = CreateGuiHost(fixture);
         provider.GetRequiredService<Meloberry.Infrastructure.AgentBridge.AgentBridgeOptions>().CliExecutablePath = cliExe;
 
         await using (provider)
@@ -540,28 +488,14 @@ public sealed class GuiRpcRouterAndControllersTests
                 workspacePath = projectDir,
                 container = "session",
                 title = "Phase 4 E2E",
-                description = "End-to-end live sync test"
+                description = "End-to-end CLI & GUI workflow test"
             });
             Assert.True(activateResp.GetProperty("ok").GetBoolean(), activateResp.GetRawText());
-            var actDataP4 = activateResp.GetProperty("data");
             Assert.True(File.Exists(Path.Combine(projectDir, "AGENTS.md")));
 
-            // Clear any boot/activate events
-            while (transport.PostedEvents.TryDequeue(out _)) { }
-
-            // Invoke standalone CLI externally to add an Article component with --signal
+            // Invoke standalone CLI externally to add an Article component
             var addCompExit = await RunExeAsync(projectDir, cliExe, $"draft comp add article --title \"Agent Article\" --workspace \"{projectDir}\" --json");
             Assert.True(addCompExit.ExitCode == 0, $"CLI failed ({addCompExit.ExitCode}): {addCompExit.StdOut}\n{addCompExit.StdErr}");
-
-            // Wait for FileSystemWorkspaceSignalWatcher -> IWorkspaceEventBus -> transport
-            var deadline = DateTime.UtcNow.AddSeconds(6);
-            while (DateTime.UtcNow < deadline && !transport.PostedEvents.Any(e => e.EventName == "workspace.draftUpdated"))
-            {
-                await Task.Delay(50);
-            }
-
-            var updatedEvents = transport.PostedEvents.Where(e => e.EventName == "workspace.draftUpdated").ToList();
-            Assert.NotEmpty(updatedEvents);
 
             // Get latest draft and find the newly added Article component
             var draftResp = await CallRpcAsync(router, "draft.get", new { workspacePath = projectDir });
@@ -601,8 +535,6 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(finalizeResp.GetProperty("ok").GetBoolean(), finalizeResp.GetRawText());
             Assert.True(File.Exists(Path.Combine(webOut, "index.html")));
             Assert.True(File.Exists(pkgOut));
-
-            provider.GetRequiredService<IWorkspaceSignalWatcher>().Stop();
         }
     }
 
@@ -790,8 +722,6 @@ public sealed class GuiRpcRouterAndControllersTests
             var verifyImgRel = verifyImgSpec.GetProperty("content").GetProperty("data").GetProperty("imagePath").GetString()!;
             Assert.StartsWith("assets/diagram", verifyImgRel, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(verifyDir, verifyImgRel.Replace('/', Path.DirectorySeparatorChar))));
-
-            provider.GetRequiredService<IWorkspaceSignalWatcher>().Stop();
         }
     }
 
@@ -848,8 +778,6 @@ public sealed class GuiRpcRouterAndControllersTests
             var close = await CallRpcAsync(router, "viewer.close");
             Assert.True(close.GetProperty("ok").GetBoolean());
             Assert.False(Directory.Exists(root2));
-
-            provider.GetRequiredService<IWorkspaceSignalWatcher>().Stop();
         }
     }
 
@@ -939,7 +867,7 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task WorkspaceDirectorySet_RetargetsSignalWatcherAndReportsLiveSync()
+    public async Task WorkspaceDirectorySet_RetargetsActiveDirectory()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_dir_retarget");
         var altDir = fixture.SubDir("alt_workspace");
@@ -947,15 +875,11 @@ public sealed class GuiRpcRouterAndControllersTests
 
         await using (provider)
         {
-            var watcher = provider.GetRequiredService<IWorkspaceSignalWatcher>();
             var resp = await CallRpcAsync(router, "workspace.directory.set", new { directory = altDir });
             Assert.True(resp.GetProperty("ok").GetBoolean(), resp.GetRawText());
 
             var data = resp.GetProperty("data");
             Assert.Equal(Path.GetFullPath(altDir), data.GetProperty("directory").GetString());
-            Assert.Equal(Path.GetFullPath(altDir), data.GetProperty("watchedDirectory").GetString());
-            Assert.True(data.GetProperty("liveSyncActive").GetBoolean());
-            Assert.Equal(Path.GetFullPath(altDir), watcher.WatchedDirectory);
         }
     }
 
@@ -1060,11 +984,11 @@ public sealed class GuiRpcRouterAndControllersTests
         {
             var wsDir = fixture.SubDir("ws_agents");
 
-            // Before activation, fallback still includes Section 5 Live CLI & Workspace Sync Workflow.
+            // Before activation, fallback still includes Section 5 CLI & PDF Extraction Workflow.
             var preRead = await CallRpcAsync(router, "workspace.agents.read", new { workspacePath = wsDir, container = "session" });
             Assert.True(preRead.GetProperty("ok").GetBoolean(), preRead.GetRawText());
             Assert.False(preRead.GetProperty("data").GetProperty("exists").GetBoolean());
-            Assert.Contains("Live CLI & Workspace Sync Workflow", preRead.GetProperty("data").GetProperty("content").GetString()!);
+            Assert.Contains("CLI & PDF Extraction Workflow", preRead.GetProperty("data").GetProperty("content").GetString()!);
 
             // After activation, reads the actual AGENTS.md from disk (including Section 5).
             var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session" });
@@ -1074,41 +998,8 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(diskRead.GetProperty("ok").GetBoolean(), diskRead.GetRawText());
             Assert.True(diskRead.GetProperty("data").GetProperty("exists").GetBoolean());
             var diskContent = diskRead.GetProperty("data").GetProperty("content").GetString()!;
-            Assert.Contains("## 5. Live CLI & Workspace Sync Workflow", diskContent);
+            Assert.Contains("## 5. CLI & PDF Extraction Workflow", diskContent);
             Assert.Equal(await File.ReadAllTextAsync(Path.Combine(wsDir, "AGENTS.md")), diskContent);
-        }
-    }
-
-    [Fact]
-    public async Task WorkflowActivate_And_Finalize_RespectSignalWatcherState_AndTagGuiBuildEvents()
-    {
-        using var fixture = new WorkspaceTestFixture("mby_gui_sync_and_build_source");
-        var (provider, router, transport, _) = CreateGuiHost(fixture, services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IWorkspaceSignalWatcher, InactiveSignalWatcher>());
-        });
-
-        await using (provider)
-        {
-            var wsDir = fixture.SubDir("ws_inactive_watch");
-            var activate = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", ensureDefaultComponent = true });
-            Assert.True(activate.GetProperty("ok").GetBoolean(), activate.GetRawText());
-            Assert.False(activate.GetProperty("data").GetProperty("liveSyncActive").GetBoolean());
-            var defCompId = activate.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
-            await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-spec", componentId = defCompId, topic = "text" });
-
-            var finalize = await CallRpcAsync(router, "draft.finalize", new
-            {
-                workspacePath = wsDir,
-                allowPlaceholders = true,
-                exportTarget = "webApp"
-            });
-            Assert.True(finalize.GetProperty("ok").GetBoolean(), finalize.GetRawText());
-
-            var builtEvt = transport.PostedEvents.LastOrDefault(e => e.EventName == "workspace.webappBuilt");
-            Assert.Equal("workspace.webappBuilt", builtEvt.EventName);
-            var payload = Assert.IsType<WebAppBuiltEvent>(builtEvt.Payload);
-            Assert.Equal("gui", payload.Source);
         }
     }
 
@@ -1139,14 +1030,6 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
             Assert.Equal("Rpc.SerializationError", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
         }
-    }
-
-    private sealed class InactiveSignalWatcher : IWorkspaceSignalWatcher
-    {
-        public string? WatchedDirectory => null;
-        public void Watch(string workspaceDirectory) { }
-        public void Stop() { }
-        public void Dispose() { }
     }
 
     private sealed class DeadSynchronizationContext : SynchronizationContext
@@ -1257,11 +1140,6 @@ public sealed class GuiRpcRouterAndControllersTests
             var okRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = false });
             Assert.True(okRes.GetProperty("ok").GetBoolean(), okRes.GetRawText());
             Assert.False(File.Exists(Path.Combine(wsDir, "AGENTS.md")));
-
-            // 4. WorkspaceEventBridge forwards workspace.assetsUpdated
-            var eventBus = provider.GetRequiredService<IWorkspaceEventBus>();
-            eventBus.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(wsDir, ["assets/fig1.png"], "cli"));
-            Assert.Contains(transport.PostedEvents, e => e.EventName == "workspace.assetsUpdated");
         }
 
         // 5. When CLI is installed and ONNX runtime is not yet downloaded, AGENTS.md still includes native mby pdf guidance + install hint
@@ -1318,16 +1196,14 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task PdfRpcController_CacheStatusClear_And_ExtractDefaultsAndSignal()
+    public async Task PdfRpcController_CacheStatusClear_And_ExtractDefaults()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_pdf_hygiene");
         var wsDir = fixture.SubDir("ws_hygiene");
         var fakePort = new FakePdfExtractionPort(wsDir);
-        var fakeSignalWriter = new RecordingBuildSignalWriter();
         var (provider, router, _, _) = CreateGuiHost(fixture, services =>
         {
             services.Replace(ServiceDescriptor.Singleton<IPdfFigureExtractionPort>(fakePort));
-            services.Replace(ServiceDescriptor.Singleton<IBuildSignalWriter>(fakeSignalWriter));
         });
 
         await using (provider)
@@ -1347,15 +1223,12 @@ public sealed class GuiRpcRouterAndControllersTests
             {
                 target = Path.Combine(wsDir, "book.pdf"),
                 selectors = new[] { "2.1" },
-                includeMetadata = false,
-                emitSignal = true
+                includeMetadata = false
             });
             Assert.True(extractRes.GetProperty("ok").GetBoolean(), extractRes.GetRawText());
             Assert.NotNull(fakePort.LastExtractRequest);
             Assert.False(fakePort.LastExtractRequest!.IncludeMetadata);
             Assert.True(fakePort.LastExtractRequest.RetainDatabase);
-            Assert.Single(fakeSignalWriter.AssetSignals);
-            Assert.Contains("assets/fig_2.1.png", fakeSignalWriter.AssetSignals[0].ChangedRelativePaths);
         }
     }
 
@@ -1416,18 +1289,6 @@ public sealed class GuiRpcRouterAndControllersTests
 
         public Task<Result<PdfCacheClearResultDto>> ClearCacheAsync(CancellationToken ct = default) =>
             Task.FromResult(Result<PdfCacheClearResultDto>.Success(new PdfCacheClearResultDto(2, 1, 0, 4096, Path.Combine(workspaceRoot, "cache"))));
-    }
-
-    private sealed class RecordingBuildSignalWriter : IBuildSignalWriter
-    {
-        public List<AssetsSignalRequest> AssetSignals { get; } = [];
-        public Task<string> WriteWebAppBuiltSignalAsync(BuildSignalRequest request, CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
-        public Task<string> WriteDraftUpdatedSignalAsync(DraftSignalRequest request, CancellationToken cancellationToken = default) => Task.FromResult(string.Empty);
-        public Task<string> WriteAssetsUpdatedSignalAsync(AssetsSignalRequest request, CancellationToken cancellationToken = default)
-        {
-            AssetSignals.Add(request);
-            return Task.FromResult(Path.Combine(request.WorkspacePath, ".meloberry", "events.jsonl"));
-        }
     }
 
     [Fact]

@@ -16,12 +16,7 @@ public sealed record BuildWebAppCommand(
     int VerifyTimeoutSeconds = 30,
     string? WorkspaceParentDirectory = null,
     bool IncludeAllThemes = true,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
-    string? Source = null,
-    bool SuppressSignal = false,
     string? ThemeOverride = null,
-    bool PublishEventBus = true,
     bool SingleFile = false);
 
 public sealed record BuildWebAppResponse(
@@ -31,7 +26,6 @@ public sealed record BuildWebAppResponse(
     ApplyLintSummary Lint,
     LintReportResponse? LintReport = null,
     WebAppVerificationReport? Verify = null,
-    string? SignalPath = null,
     bool SingleFile = false,
     IReadOnlyList<string>? Warnings = null);
 
@@ -101,7 +95,6 @@ public sealed class BuildWebAppHandler(
             compiled.Lint,
             compiled.LintReport,
             verifyReport,
-            compiled.SignalPath,
             compiled.SingleFile,
             compiled.Warnings);
     }
@@ -113,11 +106,6 @@ public sealed class BuildWebAppHandler(
             Verbose: command.Verbose,
             Quiet: command.Quiet,
             IncludeAllThemes: command.IncludeAllThemes,
-            EmitSignal: command.EmitSignal,
-            SignalDirectory: command.SignalDirectory,
-            Source: command.Source,
-            SuppressSignal: command.SuppressSignal,
             ThemeOverride: command.ThemeOverride,
-            PublishEventBus: command.PublishEventBus,
             SingleFile: command.SingleFile);
 }

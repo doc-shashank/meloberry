@@ -1,6 +1,5 @@
 using Meloberry.Application;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Commands;
 using Meloberry.Cli.GuiEditor;
@@ -39,7 +38,6 @@ public static class CliServiceRegistration
                 typeof(CliApplicationRunner).Assembly,
                 "mby",
                 sp.GetServices<IEngineCapabilityContributor>())));
-        services.AddSingleton<ISignalPolicy, EnvironmentSignalPolicy>();
         services.AddSingleton<ILocalPreviewHost, LocalPreviewHost>();
         services.AddSingleton<CommandDispatcher>();
 

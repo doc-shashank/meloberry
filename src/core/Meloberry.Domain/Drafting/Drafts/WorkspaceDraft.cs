@@ -28,7 +28,8 @@ public sealed class WorkspaceDraft
         IEnumerable<BlueprintComponent> components,
         bool usePdfExtraction,
         bool allowPlaceholdersOnFinalize,
-        bool agentsMdExists)
+        bool agentsMdExists,
+        string? publishedSessionId = null)
     {
         Title = title;
         Description = description;
@@ -41,6 +42,7 @@ public sealed class WorkspaceDraft
         UsePdfExtraction = usePdfExtraction;
         AllowPlaceholdersOnFinalize = allowPlaceholdersOnFinalize;
         AgentsMdExists = agentsMdExists;
+        PublishedSessionId = string.IsNullOrWhiteSpace(publishedSessionId) ? null : publishedSessionId.Trim();
     }
 
     public string Title { get; private set; }
@@ -54,6 +56,12 @@ public sealed class WorkspaceDraft
     public bool UsePdfExtraction { get; private set; }
     public bool AllowPlaceholdersOnFinalize { get; private set; }
     public bool AgentsMdExists { get; private set; }
+    public string? PublishedSessionId { get; private set; }
+
+    public void BindPublishedSession(string? sessionId)
+    {
+        PublishedSessionId = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId.Trim();
+    }
 
     public static WorkspaceDraft CreateDefault(string? workingDirectory = null) =>
         new(
@@ -96,7 +104,8 @@ public sealed class WorkspaceDraft
             components: normalizedComponents,
             usePdfExtraction: snapshot.UsePdfExtraction,
             allowPlaceholdersOnFinalize: snapshot.AllowPlaceholdersOnFinalize,
-            agentsMdExists: snapshot.AgentsMdExists);
+            agentsMdExists: snapshot.AgentsMdExists,
+            publishedSessionId: snapshot.PublishedSessionId);
     }
 
     public WorkspaceDraftSnapshot ToSnapshot(bool? agentsMdExistsOverride = null) =>
@@ -111,7 +120,8 @@ public sealed class WorkspaceDraft
             Components: _components.ToList(),
             UsePdfExtraction: UsePdfExtraction,
             AllowPlaceholdersOnFinalize: AllowPlaceholdersOnFinalize,
-            AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists);
+            AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists,
+            PublishedSessionId: PublishedSessionId);
 
     public NormalizedBlueprint ToBlueprint(bool? allowPlaceholdersOverride = null) =>
         new(
@@ -579,11 +589,27 @@ public sealed class WorkspaceDraft
             return PresetErrors.ComponentKindMismatch(existing.Id, existing.Kind, template.Kind);
 
         var normalizedTemplate = NormalizeComponent(template, compIdx + 1);
-        var updated = normalizedTemplate with
+        var usedElsewhere = CollectUsedIdsExcludingComponent(compIdx);
+        var remappedItems = new List<BlueprintSpecInstance>((normalizedTemplate.OrderedItems ?? []).Count);
+        foreach (var item in normalizedTemplate.OrderedItems ?? [])
         {
-            Id = existing.Id,
-            Title = string.IsNullOrWhiteSpace(template.Title) ? existing.Title : normalizedTemplate.Title
-        };
+            var nextId = item.Id;
+            if (!usedElsewhere.Add(nextId))
+            {
+                int n = 1;
+                while (!usedElsewhere.Add($"{item.Topic}_{n}"))
+                    n++;
+                nextId = $"{item.Topic}_{n}";
+            }
+            remappedItems.Add(nextId == item.Id ? item : item with { Id = nextId });
+        }
+        var updated = RebuildComponent(
+            normalizedTemplate with
+            {
+                Id = existing.Id,
+                Title = string.IsNullOrWhiteSpace(template.Title) ? existing.Title : normalizedTemplate.Title
+            },
+            remappedItems);
         _components[compIdx] = updated;
 
         return new DraftMutationOutcome(
@@ -609,9 +635,25 @@ public sealed class WorkspaceDraft
         return $"{prefix}{n}";
     }
 
-    private static string GenerateUniqueSpecId(IEnumerable<BlueprintSpecInstance> existing, string topic)
+    private HashSet<string> CollectUsedIdsExcludingComponent(int excludedIndex = -1)
     {
-        var used = existing.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _components.Count; i++)
+        {
+            if (i == excludedIndex) continue;
+            var c = _components[i];
+            if (!string.IsNullOrWhiteSpace(c.Id)) used.Add(c.Id);
+            foreach (var item in c.OrderedItems ?? [])
+                if (!string.IsNullOrWhiteSpace(item.Id)) used.Add(item.Id);
+        }
+        return used;
+    }
+
+    private string GenerateUniqueSpecId(IEnumerable<BlueprintSpecInstance> existing, string topic)
+    {
+        var used = CollectUsedIdsExcludingComponent();
+        foreach (var item in existing)
+            if (!string.IsNullOrWhiteSpace(item.Id)) used.Add(item.Id);
         int n = 1;
         while (used.Contains($"{topic}_{n}"))
             n++;

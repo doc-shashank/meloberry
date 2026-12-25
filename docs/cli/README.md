@@ -6,7 +6,7 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 
 - [COMMANDS.md](COMMANDS.md) — Complete reference for all 15 core `mby` commands (`prime`, `spec`, `session`, `media`, `preset`, `pdf`, `draft`, `check`, `build`, `pkg`, `layout`, `verify`, `analyze`, `review`, `version`)
 - [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `draft sync --dry-run`, `mby pdf`)
-- [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Strict JSON/Markdown schemas, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v0 & error codes
+- [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Strict JSON/Markdown schemas, `.mbypreset`, `.mbypkg` v0 & error codes
 - [LAYOUTS_LINT_AND_WEBAPP.md](LAYOUTS_LINT_AND_WEBAPP.md) — Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output & CDP verifier
 
 ## Entity IDs, Storage & Addressing
@@ -22,7 +22,6 @@ Unless `-o` is specified, new workspace DB folders default under `.meloberry/wor
 
 ### `.meloberry/` Workspace Directory Layout
 - `.meloberry/draft.json` — Active study draft (`mby draft ...`)
-- `.meloberry/events.jsonl` — Append-only v0 live sync event stream (`draft_updated`, `webapp_built`, `assets_updated`)
 - `.meloberry/workspaces/<id>/` — Persisted SQLite workspace databases (`<id>.db` + `assets/`)
 
 ### Addressing
@@ -44,8 +43,6 @@ Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg ex
 | `--` | End of options (required before positional arguments starting with `-`; bare `-` reads `stdin`) |
 | `MBY_AGENT=1` | Implicitly enables `--json` (also accepts `true`) |
 | `MBY_APP_DATA=<dir>` | Default `--app-data` directory |
-| `MBY_SIGNAL=0` | Suppresses default `.meloberry/events.jsonl` event emission (`draft`, `pdf extract`, `build`) |
-| `MBY_SIGNAL_DIR=<dir>` | Default directory for `.meloberry/events.jsonl` when `--signal-dir` is omitted |
 | `MBY_BROWSER_PATH=<path>` | Explicit Edge/Chrome executable path for `--headless` / `--verify` |
 | `MBY_OFFLINE=1` | Disables automatic ONNX runtime/model downloads during `mby pdf` commands |
 

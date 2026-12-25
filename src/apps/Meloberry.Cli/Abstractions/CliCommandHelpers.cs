@@ -200,12 +200,4 @@ internal static class CliCommandHelpers
         confidence = parsed;
         return true;
     }
-
-    public static (bool EmitSignal, bool SuppressSignal, string? SignalDirectory) ResolveSignalOptions(CliInvocationContext context)
-    {
-        var signalDir = context.GetOptionValue("signal-dir");
-        bool suppressSignal = context.HasFlag("no-signal");
-        bool emitSignal = !suppressSignal;
-        return (emitSignal, suppressSignal, signalDir);
-    }
 }

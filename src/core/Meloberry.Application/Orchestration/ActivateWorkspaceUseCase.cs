@@ -2,7 +2,6 @@ using System.Text;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
@@ -18,8 +17,6 @@ public sealed record ActivateWorkspaceCommand(
     string? Description = null,
     bool HasDescription = false,
     bool EnsureDefaultComponent = false,
-    bool EmitSignal = false,
-    string? Source = null,
     bool WriteAgentsMd = true,
     bool PdfRuntimeReady = true,
     string? SourcePackagePath = null,
@@ -38,8 +35,6 @@ public sealed class ActivateWorkspaceHandler(
     IDraftRepository draftRepository,
     ExportWorkspaceDocsHandler exportWorkspaceDocsHandler,
     ICliExecutableResolver? cliExecutableResolver = null,
-    IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null,
     IPresetRepository? presetRepository = null,
     IWorkspaceRepository? workspaceRepository = null,
     IStoragePathProvider? storagePathProvider = null)
@@ -176,22 +171,6 @@ public sealed class ActivateWorkspaceHandler(
         }
 
         var resolvedCli = cliExecutableResolver?.ResolveCliExecutablePath();
-
-        if (command.EmitSignal)
-        {
-            await DraftSignalPublisher.PublishAsync(
-                signalWriter,
-                signalPolicy: null,
-                eventBus,
-                fullWs,
-                op: "activate",
-                summary: "Activated workspace (session).",
-                source: command.Source,
-                emitSignal: true,
-                suppressSignal: false,
-                signalDirectory: fullWs,
-                cancellationToken: cancellationToken);
-        }
 
         var snapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs };
         return new ActivateWorkspaceResponse(

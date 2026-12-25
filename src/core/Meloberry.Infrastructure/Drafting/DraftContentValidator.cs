@@ -30,11 +30,21 @@ public sealed class DraftContentValidator(
         var lintComponents = new List<SessionComponent>();
         var targetLookup = new Dictionary<string, (string CompId, string SpecId)>(StringComparer.OrdinalIgnoreCase);
         var compFallbackSpec = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var usedSessionRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         int compIdx = 0;
         foreach (var comp in draft.Components)
         {
             compIdx++;
+            if (!string.IsNullOrWhiteSpace(comp.Id) && !usedSessionRefs.Add(comp.Id))
+            {
+                issues.Add(new DraftSpecValidationIssue(
+                    comp.Id, comp.Id,
+                    "Address.DuplicateRef",
+                    $"Duplicate ref '{comp.Id}' across session.",
+                    "Ensure every component and spec uses a unique ID across the session."));
+            }
+
             var items = comp.OrderedItems ?? [];
 
             var articleBlocks = new List<ArticleBlock>();
@@ -45,6 +55,17 @@ public sealed class DraftContentValidator(
             foreach (var spec in items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (!string.IsNullOrWhiteSpace(spec.Id) &&
+                    !string.Equals(spec.Topic, "link", StringComparison.OrdinalIgnoreCase) &&
+                    !usedSessionRefs.Add(spec.Id))
+                {
+                    issues.Add(new DraftSpecValidationIssue(
+                        comp.Id, spec.Id,
+                        "Address.DuplicateRef",
+                        $"Duplicate ref '{spec.Id}' across session (component '{comp.Id}'). Spec IDs must be unique across all components.",
+                        "Assign a unique 'id' to each block/question or use component-prefixed IDs."));
+                }
+
                 if (!DraftReadinessEvaluator.IsSpecFilled(spec))
                     continue;
 
@@ -121,19 +142,19 @@ public sealed class DraftContentValidator(
                 "Session_DraftPreview", fullWs, activeComponentId: null, components: lintComponents,
                 name: draft.Title, description: draft.Description);
             var lintReport = await lintHandler.LintSessionInMemoryAsync(
-                session, fullWs, cancellationToken, allowPlaceholderImages: draft.AllowPlaceholdersOnFinalize);
+                session, fullWs, cancellationToken, checkAssetDirectory: false, allowPlaceholderImages: draft.AllowPlaceholdersOnFinalize);
 
             var existingKeys = new HashSet<(string, string, string)>(
                 issues.Select(x => (x.ComponentId, x.SpecId, x.ErrorCode)));
 
             foreach (var lintIssue in lintReport.Issues)
             {
-                if (!string.Equals(lintIssue.Severity, "Error", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
+                var severity = string.Equals(lintIssue.Severity, "Warning", StringComparison.OrdinalIgnoreCase)
+                    ? "Warning"
+                    : "Error";
                 var (cId, sId) = MapLintTarget(lintIssue.TargetId, targetLookup, compFallbackSpec);
                 if (existingKeys.Add((cId, sId, lintIssue.Code)))
-                    issues.Add(new DraftSpecValidationIssue(cId, sId, lintIssue.Code, lintIssue.Message));
+                    issues.Add(new DraftSpecValidationIssue(cId, sId, lintIssue.Code, lintIssue.Message, Severity: severity));
             }
         }
 

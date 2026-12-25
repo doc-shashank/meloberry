@@ -1,8 +1,6 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { copyToClipboard } from "../../core/utils.js";
 import { appState, setState } from "../../core/state.js";
-import { renderActivityList } from "./notifications.js";
-import { updateChrome } from "./chrome.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -181,22 +179,26 @@ export function bindWorkspaceMenuControls({
     }
   });
 
-  $("btnMenuLiveSync")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if ($("btnMenuLiveSync")?.disabled) return;
+  $("btnMenuReloadDraft")?.addEventListener("click", async () => {
+    if ($("btnMenuReloadDraft")?.disabled) return;
     $("wsUnifiedMenu")?.classList.add("hidden");
     $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
-    $("agentActivityPopover")?.classList.remove("hidden");
-  });
-
-  $("btnAgentActivityClose")?.addEventListener("click", () => {
-    $("agentActivityPopover")?.classList.add("hidden");
-  });
-
-  $("btnAgentActivityClear")?.addEventListener("click", () => {
-    appState.activityLog = [];
-    renderActivityList();
-    updateChrome();
+    if (appState.activeSessionId && onOpenSessionForEdit) {
+      onOpenSessionForEdit(appState.activeSessionId);
+      toast("Reloaded session draft from disk.", "ok");
+      return;
+    }
+    const dir = appState.activeWorkspaceDir;
+    if (!dir) return;
+    try {
+      const res = await rpc.call("draft.get", { workspacePath: dir });
+      if (res?.draft) {
+        setState({ draft: res.draft }, "draft-reloaded");
+        toast("Reloaded draft from disk.", "ok");
+      }
+    } catch (err) {
+      toast(err?.message || "Failed to reload draft.", "error");
+    }
   });
 
   $("btnCloseInspectModal")?.addEventListener("click", () => $("inspectAgentsModal")?.classList.add("hidden"));

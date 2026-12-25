@@ -613,16 +613,12 @@ public sealed class SpacedRepetitionTests : IDisposable
         var recRes = await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(report));
         Assert.True(recRes.IsSuccess, recRes.Error?.Description);
 
-        // 1. Workspace-local sidecar and event log entry written automatically
+        // 1. Workspace-local sidecar written automatically
         var sidecarPath = Path.Combine(lookup.StorageDirectory, ".meloberry", "study-summary.json");
-        var eventsPath = Path.Combine(lookup.StorageDirectory, ".meloberry", "events.jsonl");
         Assert.True(File.Exists(sidecarPath), "Expected .meloberry/study-summary.json sidecar.");
-        Assert.True(File.Exists(eventsPath), "Expected .meloberry/events.jsonl event stream.");
         var sidecarText = await File.ReadAllTextAsync(sidecarPath);
         Assert.Contains(lookup.Session.Id, sidecarText);
         Assert.Contains("sglt2_q", sidecarText);
-        var eventsText = await File.ReadAllTextAsync(eventsPath);
-        Assert.Contains("study_session_completed", eventsText);
 
         // 2. Hydrated insights dossier joins DB telemetry with question stem, paired article, explanation & distractors
         var insRes = await insightsWorkflow.HandleAsync(new HydrateReviewInsightsQuery(lookup.Session.Id, Top: 10));

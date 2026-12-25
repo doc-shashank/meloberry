@@ -116,7 +116,6 @@ public sealed class OpenPackageForEditingHandler(
                 new ActivateWorkspaceCommand(
                     WorkspacePath: workDir,
                     EnsureDefaultComponent: false,
-                    EmitSignal: false,
                     WriteAgentsMd: true,
                     PdfRuntimeReady: command.PdfRuntimeReady,
                     SourcePackagePath: fullPkgPath),

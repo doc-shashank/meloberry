@@ -138,8 +138,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
             TightLabelMasks: true,
             MaskPaddingPx: 3,
             SplitPanels: true,
-            PreserveVectors: true,
-            SuppressSignal: true));
+            PreserveVectors: true));
 
         Assert.True(res.IsSuccess, res.Error?.Description);
         Assert.NotNull(fakePort.LastExtractRequest);

@@ -39,7 +39,7 @@ python build_study.py   # emits ./session.json (canonical JSON Session IR)
 # 3. Pre-flight dry-run (collects ALL structural + content errors in one pass)
 mby draft sync ./session.json --dry-run --workspace . --json
 
-# 4. Apply & sync live to Meloberry Studio (.meloberry/draft.json + events.jsonl)
+# 4. Apply & save to workspace draft (.meloberry/draft.json)
 mby draft sync ./session.json --workspace . --json
 
 # 5. Verify full lint & compile WebApp + all 4 themes + headless CDP verification
@@ -86,7 +86,7 @@ Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabe
 ## 4. One-Shot Ephemeral Compile & Vault Media (`mby build` & `mby media`)
 
 ```bash
-mby build ./session.json -o ./dist_web --ephemeral --all-themes --verify --json
+mby build ./session.json -o ./dist_web --all-themes --verify --json
 mby media library --kind image --limit 10 --json
 mby media assets --session Session_2026... --unused --json
 ```

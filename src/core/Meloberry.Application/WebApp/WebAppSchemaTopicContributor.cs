@@ -15,9 +15,9 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
             Topic: Topic,
             CompactSignature: """
                 // Compile Study WebApp from Workspace ID or Canonical session.json (or '-' stdin)
-                // mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--timeout 30] [--preview] [--no-wait]
+                // mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--timeout 30] [--preview] [--no-wait]
                 """,
-            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--ephemeral] [--all-themes] [--no-signal] [--signal-dir dir] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--all-themes] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
             Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (folder bundle or --single-file portable HTML) with 4-theme reader controls, offline progress resume, and printable worksheet/answer-key modes.",
             DisallowUnmappedProperties: false,
             Fields:
@@ -27,10 +27,8 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
                 new("--single-file", "boolean", false, "Emit a single portable self-contained .html file with inlined CSS, JS, KaTeX, and base64 images."),
                 new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
                 new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
-                new("--ephemeral", "boolean", false, "For one-shot builds, compile inside a temporary workspace and delete it afterwards."),
+                new("--save-session", "boolean", false, "For one-shot builds, persist the compiled session into LocalAppData instead of using an ephemeral workspace."),
                 new("--all-themes", "boolean", false, "Emit all 4 CSS themes (berry, light, dark, paper) and postMessage theme bridge."),
-                new("--no-signal", "boolean", false, "Suppress .meloberry/events.jsonl event emission."),
-                new("--signal-dir", "string", false, "Override directory for .meloberry/events.jsonl."),
                 new("--sync-draft", "boolean", false, "Sync .meloberry/draft.json from the built source/workspace."),
                 new("--timeout", "integer", false, "Headless browser verification timeout in seconds (default 30).", null, null, null, 5, 180),
                 new("--preview", "boolean", false, "Open interactive local preview server."),

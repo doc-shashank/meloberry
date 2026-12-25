@@ -2,7 +2,6 @@ using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
@@ -25,8 +24,7 @@ public sealed class SessionRpcController(
     ReadWorkspaceAgentsContractHandler readAgentsContractHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
     IStoragePathProvider storagePathProvider,
-    IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
-    IWorkspaceSignalWatcher signalWatcher) : IRpcController
+    IMutableWorkingDirectoryProvider activeWorkspaceDirectory) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -87,7 +85,7 @@ public sealed class SessionRpcController(
                     }
                 }
 
-                GuiControllerHelpers.ActivateWorkspaceWatch(activeWorkspaceDirectory, signalWatcher, res.Value.StorageDirectory);
+                activeWorkspaceDirectory.SetActiveDirectory(res.Value.StorageDirectory);
                 return Result<object?>.Success(new
                 {
                     sessionId = res.Value.SessionId,
@@ -95,9 +93,7 @@ public sealed class SessionRpcController(
                     draft = res.Value.Draft,
                     session = res.Value.CatalogEntry,
                     uploads = uploadedAssets,
-                    uploadWarnings,
-                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
-                    watchedDirectory = signalWatcher.WatchedDirectory
+                    uploadWarnings
                 });
             }
 
@@ -141,7 +137,7 @@ public sealed class SessionRpcController(
                 }
 
                 await workspaceRepository.SetGuiActiveSessionHintAsync(entry.Id, Environment.ProcessId, cancellationToken);
-                GuiControllerHelpers.ActivateWorkspaceWatch(activeWorkspaceDirectory, signalWatcher, entry.StorageDirectory);
+                activeWorkspaceDirectory.SetActiveDirectory(entry.StorageDirectory);
 
                 var uploads = await uploadVaultStore.ListSessionUploadsAsync(entry.Id, cancellationToken);
                 var refreshedEntry = await workspaceRepository.GetCatalogEntryAsync(entry.Id, cancellationToken) ?? entry;
@@ -159,9 +155,7 @@ public sealed class SessionRpcController(
                     {
                         exists = agentsRes.IsSuccess && agentsRes.Value.Exists,
                         path = agentsRes.IsSuccess ? agentsRes.Value.Path : string.Empty
-                    },
-                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
-                    watchedDirectory = signalWatcher.WatchedDirectory
+                    }
                 });
             }
 
@@ -199,7 +193,6 @@ public sealed class SessionRpcController(
                         Address: entry.Id,
                         OutputDirectory: previewWebDir,
                         IncludeAllThemes: true,
-                        SuppressSignal: true,
                         ThemeOverride: RpcParams.GetString(parameters, "themeOverride")),
                     cancellationToken);
                 if (!buildRes.IsSuccess)
@@ -315,7 +308,7 @@ public sealed class SessionRpcController(
                 var catalogEntry = await workspaceRepository.GetCatalogEntryAsync(res.Value.SessionId, cancellationToken);
                 if (catalogEntry is not null && Directory.Exists(catalogEntry.StorageDirectory))
                 {
-                    GuiControllerHelpers.ActivateWorkspaceWatch(activeWorkspaceDirectory, signalWatcher, catalogEntry.StorageDirectory);
+                    activeWorkspaceDirectory.SetActiveDirectory(catalogEntry.StorageDirectory);
                 }
 
                 return Result<object?>.Success(new
@@ -327,9 +320,7 @@ public sealed class SessionRpcController(
                     exportedFiles = res.Value.ExportedFiles,
                     copiedUploadCount = res.Value.CopiedUploadCount,
                     draftSnapshotPath = res.Value.DraftSnapshotPath,
-                    storageDirectory = catalogEntry?.StorageDirectory ?? string.Empty,
-                    liveSyncActive = !string.IsNullOrWhiteSpace(signalWatcher.WatchedDirectory),
-                    watchedDirectory = signalWatcher.WatchedDirectory
+                    storageDirectory = catalogEntry?.StorageDirectory ?? string.Empty
                 });
             }
 

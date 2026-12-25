@@ -352,6 +352,8 @@ public sealed class BundleDocumentHandler(
                 cancellationToken.ThrowIfCancellationRequested();
                 var sec = sections[sIdx];
                 var secFigures = assignedMap.TryGetValue(sec.Index, out var flist) ? flist : [];
+                int secPercent = 50 + (int)Math.Round(((sIdx + 1) / (double)Math.Max(1, sections.Count)) * 45.0);
+                command.OnProgress?.Invoke("extract", $"Bundling section {sIdx + 1}/{sections.Count}: {sec.Title}", sIdx + 1, sections.Count, secPercent);
 
                 string contentPath;
                 string? folderPath = null;

@@ -137,11 +137,11 @@ public static class WorkspaceDocsRenderer
             if (ContentTopicCatalog.SupportsBodyFile(def.Topic))
                 sb.AppendLine("- **`bodyFile`**: Supported (mutually exclusive with inline body content).");
             if (module.SupportsImage)
-                sb.AppendLine("- **Assets**: Supports workspace-relative image paths (`assets/...`, magic-byte verified).");
+                sb.AppendLine("- **Assets**: Supports any workspace-relative image path (`assets/...` or `.meloberry/sources/<slug>/...` straight from `mby pdf unpack`, magic-byte verified; `draft finalize` stages only referenced images).");
 
             var dataFields = def.Fields
                 .Where(f => !string.Equals(f.Name, "topic", StringComparison.OrdinalIgnoreCase) &&
-                            !string.Equals(f.Name, "id", StringComparison.OrdinalIgnoreCase) &&
+                            (!string.Equals(f.Name, "id", StringComparison.OrdinalIgnoreCase) || string.Equals(def.Topic, "link", StringComparison.OrdinalIgnoreCase)) &&
                             !string.Equals(f.Name, "layoutOverrides", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
@@ -210,7 +210,7 @@ public static class WorkspaceDocsRenderer
         with s.article("Primary Hemostasis", id="art_hemo") as a:
             a.text(file="content/01_intro.md", id="intro")
             a.image("assets/fig1.png", caption="Platelet adhesion", id="fig_plug")
-            a.callout("clinical", "vWF deficiency impairs GpIb adhesion.", title="vWD Pearl")
+            a.callout("clinical", "[vWF](mby://card/vwf) deficiency impairs GpIb adhesion.", title="vWD Pearl")
             a.table(file="content/01_table.md", hideable_cols=[2, 3], sticky_first_col=True)
             a.reveal([("Step 1", "Endothelial injury"), ("Step 2", "vWF binding")], show_first=True)
             a.link("vwf", "Von Willebrand factor bridges subendothelial collagen and GpIb.", title="vWF")
@@ -260,6 +260,9 @@ public static class WorkspaceDocsRenderer
         - Do not pass both inline `text`/`markdown` and `file=` to specs that support `bodyFile`.
         - `case()` requires at least 2 sub-questions.
         - Always proofread PDF-extracted captions and mask labels (check `needsReview: true`) before embedding.
+        - **Hover Link Cards (`a.link`)**: Defining `a.link("vwf", ...)` creates a hover card definition that only renders when referenced inline via `[vWF](mby://card/vwf)` in prose, callouts, tables, or quizzes. Unreferenced cards emit a non-blocking `Lint.UnusedLinkCard` warning; referencing a missing `mby://card/<id>` fails validation with `Lint.MissingLinkCard` (Exit 2).
+        - **Direct PDF Figure Referencing**: You do NOT need to copy figures from `.meloberry/sources/<slug>/...` into `assets/`. Pass the `.meloberry/sources/...` path from `manifest.json` directly to `a.image(...)` / `q.relabel(...)`; `draft finalize` automatically copies & Vault-deduplicates only the referenced images.
+        - **Session Persistence**: `mby draft finalize` automatically binds the workspace to one persistent session and updates it in place (pass `--new-session` to create a separate copy, or `--attach-source <pdf>` to store the source PDF in the Media Vault). One-shot `mby build ./session.json` is ephemeral by default (pass `--save-session` to persist).
         """;
     }
 }

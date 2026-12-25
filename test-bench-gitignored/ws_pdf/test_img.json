@@ -1,0 +1,16 @@
+﻿{
+  "schemaVersion": "0.0",
+  "title": "Test Source Image Path",
+  "components": [
+    {
+      "id": "art_01",
+      "kind": "article",
+      "title": "Art 1",
+      "specs": [
+        { "id": "t1", "topic": "text", "data": { "text": "See [ATP](mby://card/atp) and [Missing](mby://card/missing_one)." } },
+        { "id": "img1", "topic": "image", "data": { "imagePath": ".meloberry/sources/ch_02_full/03_overview_of_cellular_responses_to_stress_and_nox/fig_2.2.png", "caption": "Fig 2.2" } },
+        { "id": "lnk1", "topic": "link", "data": { "id": "atp", "title": "ATP", "text": "Energy currency." } }
+      ]
+    }
+  ]
+}

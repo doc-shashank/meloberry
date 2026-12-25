@@ -157,7 +157,7 @@ public static partial class PromptRenderer
             sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
-        sb.AppendLine($"- **Primary Tool**: `{cmd}` (workspace-scoped CLI; appends `.meloberry/events.jsonl` for live Meloberry Studio sync automatically)");
+        sb.AppendLine($"- **Primary Tool**: `{cmd}` (workspace-scoped CLI)");
         sb.AppendLine($"- **Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing, {readiness.InvalidSpecs} invalid)");
         sb.AppendLine();
 
@@ -165,7 +165,7 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
-        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then sync atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
+        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then validate and sync atomically into the workspace draft.");
         sb.AppendLine();
         sb.AppendLine($"1. **Inspect workspace & docs**: Run `{cmd} draft get --workspace . --json` and read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
         if (pdfGuidanceEnabled && draft.UsePdfExtraction)

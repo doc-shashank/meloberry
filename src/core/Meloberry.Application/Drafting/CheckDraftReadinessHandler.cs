@@ -74,10 +74,21 @@ public sealed class CheckDraftReadinessHandler(
             return report;
 
         var issueMap = new Dictionary<(string CompId, string SpecId), DraftSpecValidationIssue>();
+        var warnings = new List<DraftValidationWarning>();
         foreach (var issue in issues)
         {
-            issueMap.TryAdd((issue.ComponentId, issue.SpecId), issue);
+            if (string.Equals(issue.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add(new DraftValidationWarning(issue.ComponentId, issue.SpecId, issue.ErrorCode, issue.Message));
+            }
+            else
+            {
+                issueMap.TryAdd((issue.ComponentId, issue.SpecId), issue);
+            }
         }
+
+        if (issueMap.Count == 0)
+            return warnings.Count > 0 ? report with { Warnings = warnings } : report;
 
         int invalidCount = 0;
         var updatedComponents = new List<DraftComponentReadiness>(report.Components.Count);
@@ -121,8 +132,9 @@ public sealed class CheckDraftReadinessHandler(
         return report with
         {
             IsReady = allReady,
+            Components = updatedComponents,
             InvalidSpecs = invalidCount,
-            Components = updatedComponents
+            Warnings = warnings.Count > 0 ? warnings : null
         };
     }
 }

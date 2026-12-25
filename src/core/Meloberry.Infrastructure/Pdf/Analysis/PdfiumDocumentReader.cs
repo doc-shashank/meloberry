@@ -738,12 +738,13 @@ internal static class PdfiumDocumentReader
 
                 if (uc == 0x0002 || uc == 0x00AD || fpdf_text.FPDFTextIsHyphen(textPage, i) != 0)
                     uc = '-';
-                string chStr = uc <= 0xFFFF ? ((char)uc).ToString() : char.ConvertFromUtf32((int)uc);
+                string chStr = NormalizeSymbolFontChar(uc, fontName);
+                bool isSymbolFont = IsSymbolOrMathFont(fontName);
 
                 if (hasSpan)
                 {
                     bool sameAngle = NormalizeAngleDiff(angle, curAngle) < 0.12;
-                    bool sameStyle = isBold == curBold && isItalic == curItalic &&
+                    bool sameStyle = ((isBold == curBold && isItalic == curItalic) || isSymbolFont) &&
                         Math.Abs(fs - curFontSize) <= Math.Max(0.8, curFontSize * 0.12);
 
                     bool contiguous;
@@ -817,5 +818,134 @@ internal static class PdfiumDocumentReader
             Marshal.FreeHGlobal(fontNameBuf);
             fpdf_text.FPDFTextClosePage(textPage);
         }
+    }
+
+    private static bool IsSymbolOrMathFont(string? fontName)
+    {
+        if (string.IsNullOrWhiteSpace(fontName))
+            return false;
+
+        return fontName.Contains("Symbol", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("Greek", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("MathPi", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("MathematicalPi", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("ChemistryPi", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("MTSY", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("AdvMath", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("AdvEls", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("Universal", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("AdvP4C4E", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsMathOperatorPiFont(string? fontName)
+    {
+        if (string.IsNullOrWhiteSpace(fontName))
+            return false;
+
+        return fontName.Contains("MathPi", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("MathematicalPi", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("MTSY", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("AdvMath", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("AdvEls", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("Universal", StringComparison.OrdinalIgnoreCase) ||
+               fontName.Contains("AdvP4C4E", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string NormalizeSymbolFontChar(uint uc, string? fontName)
+    {
+        if (fontName is not null && fontName.Contains("ChemistryPi", StringComparison.OrdinalIgnoreCase))
+        {
+            return uc switch
+            {
+                'n' => "→",
+                'm' => "←",
+                'o' => "⇌",
+                _ => uc <= 0xFFFF ? ((char)uc).ToString() : char.ConvertFromUtf32((int)uc)
+            };
+        }
+
+        if (uc is >= 0xF020 and <= 0xF0FF)
+        {
+            uint low = uc & 0xFF;
+            string? puaMapped = MapSymbolByte(low, includeMathPiOperators: false);
+            if (puaMapped is not null)
+                return puaMapped;
+        }
+
+        if (IsSymbolOrMathFont(fontName) && uc <= 0xFF)
+        {
+            string? mapped = MapSymbolByte(uc, includeMathPiOperators: IsMathOperatorPiFont(fontName));
+            if (mapped is not null)
+                return mapped;
+        }
+
+        return uc <= 0xFFFF ? ((char)uc).ToString() : char.ConvertFromUtf32((int)uc);
+    }
+
+    private static string? MapSymbolByte(uint code, bool includeMathPiOperators)
+    {
+        if (includeMathPiOperators)
+        {
+            switch (code)
+            {
+                case '1': return "+";
+                case '2': return "−";
+                case '3': return "=";
+                case '4': return "×";
+                case '6': return "±";
+            }
+        }
+
+        return code switch
+        {
+            'a' => "α",
+            'b' => "β",
+            'g' => "γ",
+            'd' => "δ",
+            'e' => "ε",
+            'z' => "ζ",
+            'h' => "η",
+            'q' => "θ",
+            'i' => "ι",
+            'k' => "κ",
+            'l' => "λ",
+            'm' => "μ",
+            'n' => "ν",
+            'x' => "ξ",
+            'p' => "π",
+            'r' => "ρ",
+            's' => "σ",
+            't' => "τ",
+            'u' => "υ",
+            'f' => "φ",
+            'c' => "χ",
+            'y' => "ψ",
+            'w' => "ω",
+            'A' => "Α",
+            'B' => "Β",
+            'G' => "Γ",
+            'D' => "Δ",
+            'E' => "Ε",
+            'Q' => "Θ",
+            'L' => "Λ",
+            'P' => "Π",
+            'S' => "Σ",
+            'F' => "Φ",
+            'Y' => "Ψ",
+            'W' => "Ω",
+            0x2B => "+",
+            0x2D => "−",
+            0xA3 => "≤",
+            0xAB => "↔",
+            0xAC => "←",
+            0xAE => "→",
+            0xB0 => "°",
+            0xB1 => "±",
+            0xB3 => "≥",
+            0xB4 => "×",
+            0xB7 => "•",
+            0xB9 => "≠",
+            _ => null
+        };
     }
 }

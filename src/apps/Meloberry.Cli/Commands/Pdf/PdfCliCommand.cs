@@ -19,7 +19,7 @@ public sealed partial class PdfCliCommand : CliCommand
     {
         "skip-model", "force", "keep-model", "include-caption", "no-include-caption", "include-captions",
         "obfuscate-labels", "ignore-saved-masks",
-        "emit-boxes-yaml", "emit-boxes-json", "no-signal", "no-figures", "headings-only",
+        "emit-boxes-yaml", "emit-boxes-json", "no-figures", "headings-only",
         "coords", "no-coords", "tight-label-masks", "no-tight-label-masks",
         "split-panels", "no-split-panels", "preserve-vectors", "no-preserve-vectors", "refresh",
         "overlay", "include-projects", "tight-bounds", "no-tight-bounds", "offline", "no-offline",
@@ -63,7 +63,7 @@ public sealed partial class PdfCliCommand : CliCommand
                     "--include-caption", "--obfuscate-labels", "--ignore-saved-masks", "--style <solid|blur|pixelate|whiteout>",
                     "--color <#RRGGBB>", "--emit-boxes-json", "--emit-boxes-yaml", "--for <relabel|diagram-explore>",
                     "--table-format <image|markdown|both>", "--coords", "--tight-label-masks", "--mask-padding <0..64>",
-                    "--split-panels", "--preserve-vectors", "--offline", "--no-signal"
+                    "--split-panels", "--preserve-vectors", "--offline"
                 ],
                 Examples: ["mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --obfuscate-labels --emit-boxes-json --json"]),
             ["text"] = new(
@@ -79,7 +79,7 @@ public sealed partial class PdfCliCommand : CliCommand
                     "--split-level <1..6>", "--folder-threshold <1..6>", "--asset-layout <assigned|bulk>",
                     "--out-subdir <dir>", "--assets-subdir <dir>", "--no-figures", "--include-captions", "--obfuscate-labels",
                     "--table-format <image|markdown|both>", "--coords", "--tight-label-masks", "--mask-padding <0..64>",
-                    "--split-panels", "--preserve-vectors", "--no-signal"
+                    "--split-panels", "--preserve-vectors"
                 ]),
             ["render"] = new(
                 "pdf render <pdfPath|docId> [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [-o dir]",
@@ -176,7 +176,7 @@ public sealed partial class PdfCliCommand : CliCommand
                 "--coords / --tight-label-masks / --mask-padding <px> / --split-panels / --preserve-vectors",
                 "--offline / --auto-install / --extract-contour / --include-metadata / --emit-manifest / --prefer-polygon-masks / --exclude-headers-footers / --de-hyphenate / --normalize-ligatures (each supports --no-* in 'config set')",
                 "--split-level <1..6> / --folder-threshold <1..6> / --asset-layout <assigned|bulk>",
-                "--refresh / --include-projects / --no-signal"
+                "--refresh / --include-projects"
             ],
             Examples:
             [

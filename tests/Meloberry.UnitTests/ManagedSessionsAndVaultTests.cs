@@ -79,8 +79,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         var fin1 = await finalize.HandleAsync(new FinalizeDraftCommand(
             SessionId: created.SessionId,
             AllowPlaceholders: true,
-            OutputDirectory: webOut1,
-            SuppressSignal: true));
+            OutputDirectory: webOut1));
         Assert.True(fin1.IsSuccess, fin1.Error?.Description);
         Assert.Equal(created.SessionId, fin1.Value.TargetId);
 
@@ -102,8 +101,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         var fin2 = await finalize.HandleAsync(new FinalizeDraftCommand(
             SessionId: created.SessionId,
             AllowPlaceholders: true,
-            OutputDirectory: webOut2,
-            SuppressSignal: true));
+            OutputDirectory: webOut2));
         Assert.True(fin2.IsSuccess, fin2.Error?.Description);
         Assert.Equal(created.SessionId, fin2.Value.TargetId);
 
@@ -135,8 +133,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         var fin = await finalize.HandleAsync(new FinalizeDraftCommand(
             SessionId: created.SessionId,
             AllowPlaceholders: true,
-            OutputDirectory: _fx.SubDir("tamper_web"),
-            SuppressSignal: true));
+            OutputDirectory: _fx.SubDir("tamper_web")));
         Assert.True(fin.IsSuccess, fin.Error?.Description);
 
         // Voluntarily corrupt the managed session SQLite file

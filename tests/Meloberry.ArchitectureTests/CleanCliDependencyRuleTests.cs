@@ -372,7 +372,6 @@ public sealed class CleanCliDependencyRuleTests
         "Media",
         "Analytics",
         "Verification",
-        "LiveSync",
         "AgentBridge"
     };
 
@@ -381,15 +380,14 @@ public sealed class CleanCliDependencyRuleTests
         ["Kernel"] = ["Kernel"],
         ["ContentSpecs"] = ["Kernel", "ContentSpecs"],
         ["Workspaces"] = ["Kernel", "ContentSpecs", "Workspaces", "Media"],
-        ["Drafting"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "LiveSync"],
+        ["Drafting"] = ["Kernel", "ContentSpecs", "Drafting", "Media"],
         ["Layouts"] = ["Kernel", "ContentSpecs", "Layouts"],
-        ["WebApp"] = ["Kernel", "ContentSpecs", "Layouts", "WebApp", "LiveSync"],
+        ["WebApp"] = ["Kernel", "ContentSpecs", "Layouts", "WebApp"],
         ["Packaging"] = ["Kernel", "ContentSpecs", "Layouts", "Media", "Packaging"],
         ["Pdf"] = ["Kernel", "Pdf"],
-        ["Media"] = ["Kernel", "Media", "LiveSync"],
+        ["Media"] = ["Kernel", "Media"],
         ["Analytics"] = ["Kernel", "Analytics"],
         ["Verification"] = ["Kernel", "Verification"],
-        ["LiveSync"] = ["Kernel", "LiveSync"],
         ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "AgentBridge"]
     };
 

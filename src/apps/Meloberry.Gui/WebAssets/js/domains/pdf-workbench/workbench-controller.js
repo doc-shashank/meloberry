@@ -517,8 +517,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
           tightLabelMasks: extractOpts.tightLabelMasks,
           splitPanels: extractOpts.splitPanels,
           preserveVectors: extractOpts.preserveVectors,
-          tableFormat: extractOpts.tableFormat,
-          emitSignal: Boolean(appState.activeWorkspaceDir)
+          tableFormat: extractOpts.tableFormat
         });
         const count = res?.figures?.length || 0;
         toast(`Saved ${count} figure asset(s) to ${res?.outputDirectory || "workspace assets"}.`, "ok");

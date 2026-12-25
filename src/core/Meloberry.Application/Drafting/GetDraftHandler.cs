@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
@@ -5,7 +6,11 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Application.Drafting;
 
 public sealed record GetDraftQuery(string? WorkspacePath = null);
-public sealed record GetDraftResponse(string WorkspacePath, WorkspaceDraftSnapshot Draft);
+public sealed record GetDraftResponse(
+    string WorkspacePath,
+    WorkspaceDraftSnapshot Draft,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<DraftValidationWarning>? Warnings = null);
 
 public sealed class GetDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,

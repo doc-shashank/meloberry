@@ -1,6 +1,5 @@
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Layouts;
-using Meloberry.Application.LiveSync;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
@@ -12,12 +11,7 @@ public sealed record CompileWebAppCommand(
     bool Verbose = false,
     bool Quiet = false,
     bool IncludeAllThemes = true,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
-    string? Source = null,
-    bool SuppressSignal = false,
     string? ThemeOverride = null,
-    bool PublishEventBus = true,
     IReadOnlyDictionary<string, SlideOriginMetadata>? SlideOrigins = null,
     bool SingleFile = false,
     string SessionMode = "standard");
@@ -28,17 +22,13 @@ public sealed record CompileWebAppResponse(
     string IndexHtmlPath,
     ApplyLintSummary Lint,
     LintReportResponse? LintReport = null,
-    string? SignalPath = null,
     bool SingleFile = false,
     IReadOnlyList<string>? Warnings = null);
 
 public sealed class CompileWebAppHandler(
     ILayoutRepository layoutRepository,
     LintHandler lintHandler,
-    IWebAppGenerator webAppGenerator,
-    IBuildSignalWriter? signalWriter = null,
-    ISignalPolicy? signalPolicy = null,
-    IWorkspaceEventBus? eventBus = null)
+    IWebAppGenerator webAppGenerator)
 {
     public async Task<Result<CompileWebAppResponse>> HandleAsync(
         CompileWebAppCommand command,
@@ -104,20 +94,6 @@ public sealed class CompileWebAppHandler(
             }
         }
 
-        var title = string.IsNullOrWhiteSpace(ws.Session.Name) ? ws.Session.Id : ws.Session.Name;
-
-        string? signalPath = null;
-        bool shouldEmitSignal = !command.SuppressSignal && (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || signalPolicy?.IsAutoSignalEnabled == true);
-        if (shouldEmitSignal && signalWriter is not null)
-        {
-            signalPath = await signalWriter.WriteWebAppBuiltSignalAsync(
-                new BuildSignalRequest(wsId, ws.StorageDirectory, webDir, title, command.SignalDirectory ?? signalPolicy?.DefaultSignalDirectory, command.Source),
-                cancellationToken);
-        }
-
-        if (command.PublishEventBus)
-            eventBus?.PublishWebAppBuilt(new WebAppBuiltEvent(wsId, ws.StorageDirectory, webDir, title, signalPath, command.Source));
-
-        return new CompileWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, signalPath, command.SingleFile, warnings);
+        return new CompileWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, command.SingleFile, warnings);
     }
 }

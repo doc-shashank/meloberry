@@ -1,5 +1,4 @@
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Kernel;
@@ -10,26 +9,18 @@ public sealed record ApplyPresetCommand(
     string? PresetId = null,
     string? FilePath = null,
     string? WorkspacePath = null,
-    string? TargetComponentId = null,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
-    string? Source = null,
-    bool SuppressSignal = false);
+    string? TargetComponentId = null);
 
 public sealed record ApplyPresetResponse(
     string WorkspacePath,
     string PresetName,
     PresetFileScope Scope,
-    WorkspaceDraftSnapshot Draft,
-    string? SignalPath = null);
+    WorkspaceDraftSnapshot Draft);
 
 public sealed class ApplyPresetHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftRepository draftRepository,
-    IPresetRepository presetRepository,
-    IBuildSignalWriter? signalWriter = null,
-    IWorkspaceEventBus? eventBus = null,
-    ISignalPolicy? signalPolicy = null)
+    IPresetRepository presetRepository)
 {
     public async Task<Result<ApplyPresetResponse>> HandleAsync(ApplyPresetCommand command, CancellationToken cancellationToken = default)
     {
@@ -65,9 +56,6 @@ public sealed class ApplyPresetHandler(
         var draft = draftRes.Value;
         var currentSnap = draft.ToSnapshot();
 
-        string summary;
-        string? targetCompId = null;
-
         if (resolvedFile.Scope == PresetFileScope.Component)
         {
             if (resolvedFile.ComponentPreset is null)
@@ -77,8 +65,6 @@ public sealed class ApplyPresetHandler(
 
             var applyCompRes = draft.ApplyComponentBlueprint(command.TargetComponentId, resolvedFile.ComponentPreset);
             if (!applyCompRes.IsSuccess) return applyCompRes.Error!;
-            summary = applyCompRes.Value.Summary;
-            targetCompId = applyCompRes.Value.TargetComponentId;
         }
         else
         {
@@ -98,28 +84,13 @@ public sealed class ApplyPresetHandler(
                 Components = wf.Components
             };
             draft = WorkspaceDraft.Rehydrate(replacedSnapshot, workingDirectoryOverride: fullWs);
-            summary = $"Applied workflow preset '{wf.Name}'.";
         }
 
         await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
 
-        var signalPath = await DraftSignalPublisher.PublishAsync(
-            signalWriter,
-            signalPolicy,
-            eventBus,
-            fullWs,
-            op: "apply-preset",
-            summary: summary,
-            targetComponentId: targetCompId,
-            source: command.Source,
-            emitSignal: command.EmitSignal,
-            suppressSignal: command.SuppressSignal,
-            signalDirectory: command.SignalDirectory,
-            cancellationToken: cancellationToken);
-
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         var finalSnap = draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs };
 
-        return new ApplyPresetResponse(fullWs, resolvedFile.Name, resolvedFile.Scope, finalSnap, signalPath);
+        return new ApplyPresetResponse(fullWs, resolvedFile.Name, resolvedFile.Scope, finalSnap);
     }
 }

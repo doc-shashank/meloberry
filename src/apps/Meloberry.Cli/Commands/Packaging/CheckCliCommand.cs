@@ -172,7 +172,8 @@ public sealed class CheckCliCommand : CliCommand
                     report.TotalSpecs,
                     report.FilledSpecs,
                     report.MissingSpecs,
-                    report.InvalidSpecs
+                    report.InvalidSpecs,
+                    warningCount = report.Warnings?.Count ?? 0
                 };
             }
 
@@ -197,6 +198,8 @@ public sealed class CheckCliCommand : CliCommand
                 report.FilledSpecs,
                 report.MissingSpecs,
                 report.InvalidSpecs,
+                warningCount = report.Warnings?.Count ?? 0,
+                warnings = report.Warnings,
                 components = incompleteComponents
             };
         }
@@ -204,7 +207,8 @@ public sealed class CheckCliCommand : CliCommand
         private static string FormatReadiness(DraftReadinessReport report)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"Readiness: {(report.IsReady ? "READY" : "INCOMPLETE")} ({report.FilledSpecs}/{report.TotalSpecs} filled, {report.MissingSpecs} missing, {report.InvalidSpecs} invalid)");
+            int warnCount = report.Warnings?.Count ?? 0;
+            sb.AppendLine($"Readiness: {(report.IsReady ? "READY" : "INCOMPLETE")} ({report.FilledSpecs}/{report.TotalSpecs} filled, {report.MissingSpecs} missing, {report.InvalidSpecs} invalid, {warnCount} warning(s))");
             foreach (var comp in report.Components)
             {
                 sb.AppendLine($"  {comp.Title} [{comp.ComponentId}]: {comp.FilledSpecs}/{comp.TotalSpecs} {(comp.IsReady ? "ready" : "incomplete")}");
@@ -212,6 +216,11 @@ public sealed class CheckCliCommand : CliCommand
                     sb.AppendLine($"    - missing {spec.SpecId} ({spec.Topic}): {spec.Reason}");
                 foreach (var spec in comp.Specs.Where(s => s.IsFilled && !s.IsValid))
                     sb.AppendLine($"    - [INVALID] {spec.SpecId} ({spec.Topic}) [{spec.ValidationErrorCode}]: {spec.Reason}");
+            }
+            if (report.Warnings is { Count: > 0 })
+            {
+                foreach (var w in report.Warnings)
+                    sb.AppendLine($"  [Warning] {w.Code} ({w.ComponentId}.{w.SpecId}): {w.Message}");
             }
             return sb.ToString().TrimEnd();
         }

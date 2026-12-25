@@ -324,15 +324,32 @@ internal static class PageFigureDetector
                         var expanded = VisualBoxRefiner.ExpandRect(neuralCapBox, 4.0);
                         var overlappingSpans = mergedTextSpans
                             .Where(s => !string.IsNullOrWhiteSpace(s.Text) &&
-                                        s.Right >= expanded.X && s.X <= expanded.Right &&
-                                        s.Bottom >= expanded.Y && s.Y <= expanded.Bottom)
+                                        (s.X + s.Width * 0.5) >= expanded.X && (s.X + s.Width * 0.5) <= expanded.Right &&
+                                        (s.Y + s.EffectiveHeight * 0.5) >= expanded.Y && (s.Y + s.EffectiveHeight * 0.5) <= expanded.Bottom)
                             .OrderBy(s => Math.Round(s.Y / 4.0))
                             .ThenBy(s => s.X)
                             .Select(s => s.Text.Trim())
                             .ToList();
                         if (overlappingSpans.Count > 0)
                         {
-                            string joinedCaption = string.Join(' ', overlappingSpans).Trim();
+                            var capSb = new System.Text.StringBuilder();
+                            foreach (var part in overlappingSpans)
+                            {
+                                if (capSb.Length == 0)
+                                {
+                                    capSb.Append(part);
+                                }
+                                else if (capSb.Length >= 2 && capSb[^1] == '-' && char.IsLetter(capSb[^2]) && part.Length > 0 && char.IsLower(part[0]))
+                                {
+                                    capSb.Length--;
+                                    capSb.Append(part);
+                                }
+                                else
+                                {
+                                    capSb.Append(' ').Append(part);
+                                }
+                            }
+                            string joinedCaption = capSb.ToString().Trim();
                             if (FigureNumberNormalizer.TryParseFigureCaption(joinedCaption, out var neuralParsed) &&
                                 (captionMatch is null || joinedCaption.Length > captionMatch.Length))
                             {

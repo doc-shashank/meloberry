@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "0.0",
+  "title": "Repro DuplicateRef & Link Lint",
+  "description": "Repro test",
+  "components": [
+    {
+      "id": "art_01",
+      "kind": "article",
+      "title": "Article One",
+      "specs": [
+        {
+          "id": "a1_text",
+          "topic": "text",
+          "data": {
+            "text": "See [ATP](mby://card/atp) for details."
+          }
+        },
+        {
+          "id": "reveal_1",
+          "topic": "reveal",
+          "data": {
+            "steps": [
+              {
+                "heading": "Cue 1",
+                "body": "Body 1"
+              },
+              {
+                "heading": "Cue 2",
+                "body": "Body 2"
+              }
+            ],
+            "title": "Steps 1"
+          }
+        },
+        {
+          "id": "link_1",
+          "topic": "link",
+          "data": {
+            "id": "atp",
+            "title": "ATP",
+            "text": "Adenosine triphosphate."
+          }
+        },
+        {
+          "id": "link_2",
+          "topic": "link",
+          "data": {
+            "id": "unused_card",
+            "title": "Unused",
+            "text": "Never referenced."
+          }
+        }
+      ]
+    },
+    {
+      "id": "art_02",
+      "kind": "article",
+      "title": "Article Two",
+      "specs": [
+        {
+          "id": "a2_text",
+          "topic": "text",
+          "data": {
+            "text": "Second article text."
+          }
+        },
+        {
+          "id": "reveal_1",
+          "topic": "reveal",
+          "data": {
+            "steps": [
+              {
+                "heading": "Cue A",
+                "body": "Body A"
+              },
+              {
+                "heading": "Cue B",
+                "body": "Body B"
+              }
+            ],
+            "title": "Steps 2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiz_01",
+      "kind": "quiz",
+      "title": "Quiz One",
+      "specs": [
+        {
+          "id": "mcq_1",
+          "topic": "mcq",
+          "subtype": "single",
+          "data": {
+            "text": "Pick A",
+            "isMultiCorrect": false,
+            "options": [
+              {
+                "text": "A",
+                "isCorrect": true
+              },
+              {
+                "text": "B",
+                "isCorrect": false
+              }
+            ],
+            "explanation": "A is right."
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiz_02",
+      "kind": "quiz",
+      "title": "Quiz Two",
+      "specs": [
+        {
+          "id": "mcq_1",
+          "topic": "mcq",
+          "subtype": "single",
+          "data": {
+            "text": "Pick B",
+            "isMultiCorrect": false,
+            "options": [
+              {
+                "text": "A",
+                "isCorrect": false
+              },
+              {
+                "text": "B",
+                "isCorrect": true
+              }
+            ],
+            "explanation": "B is right."
+          }
+        }
+      ]
+    }
+  ]
+}

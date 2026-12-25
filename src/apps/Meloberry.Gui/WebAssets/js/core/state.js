@@ -42,8 +42,6 @@ export const appState = {
   activeSession: null,
   sessionsCatalog: [],
   activeWorkspaceDir: "",
-  watchedDirectory: "",
-  liveSyncActive: false,
   agentsContract: { exists: false, path: "" },
   workspaceCatalog: [],
   exportDirectory: loadSavedExportDirectory(),
@@ -67,7 +65,6 @@ export const appState = {
   lastEditPackagePath: "",
   recentWorkspaces: loadRecentWorkspaces(),
   notifications: [],
-  activityLog: [],
   workflowStepper: {
     visible: false,
     steps: [],
@@ -213,18 +210,6 @@ export function addNotification({ title, message, kind = "info", code = "" }) {
   };
   appState.notifications = [entry, ...appState.notifications].slice(0, 40);
   notify("notifications");
-}
-
-export function addActivityEntry({ summary, source = "agent", kind = "info" }) {
-  const entry = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    summary: summary || "Workspace updated",
-    source,
-    kind,
-    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-  };
-  appState.activityLog = [entry, ...appState.activityLog].slice(0, 40);
-  notify("activity");
 }
 
 export async function ensureSchemaCatalog() {

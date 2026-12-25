@@ -8,7 +8,8 @@ namespace Meloberry.Application.Media;
 public static class PdfTextNormalizer
 {
     private static readonly Regex SuspiciousLigatureRegex =
-        new(@"\b[a-z]*f(?:[bcdfghjkmnpqrstvwxz]{2,}|br|c(?:i|e)|w\b)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        new(@"\b(?:fbrin|fow\b|infam|fuid|difus|efux|fagell|fbro|facid|fash|fex|fip|foor|fux|fank|fap|faw|fick|figh|fint|foat|fock|fod|fop|fub|fue|fuf|fush|fute|futter)\w*|\b(?:Ca|Mg|Na|K|Fe|Cl|Cu|Zn|Mn|Al)\d+[12]\b|\bO•\b|\b[a-z]{3,}-\s+[a-z]{2,}\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static (string? Text, bool NeedsReview) NormalizeLigaturesAndCheckReview(string? raw)
     {

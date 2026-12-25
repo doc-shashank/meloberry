@@ -64,6 +64,8 @@ public sealed record DocumentSection(
                     break;
                 case TextBlockKind.ListItem:
                     string item = block.Text.Trim();
+                    if (item.Length >= 2 && item[0] is '•' or '◦' or '▪' or '▫' or '‣' or '●' or '○' or '■' or '□')
+                        item = item[1..].TrimStart();
                     if (!item.StartsWith("- ", StringComparison.Ordinal) &&
                         !item.StartsWith("* ", StringComparison.Ordinal) &&
                         !(item.Length >= 3 && char.IsDigit(item[0]) && (item[1] == '.' || item[1] == ')')))

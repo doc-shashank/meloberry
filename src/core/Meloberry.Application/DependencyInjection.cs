@@ -4,7 +4,6 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
@@ -40,7 +39,6 @@ public static class DependencyInjection
             .AddMediaDomain()
             .AddAnalyticsDomain()
             .AddVerificationDomain()
-            .AddLiveSyncDomain()
             .AddAgentBridgeDomain()
             .AddOrchestration();
 
@@ -48,15 +46,6 @@ public static class DependencyInjection
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IKernelDiagnostics>(NullKernelDiagnostics.Instance);
-        return services;
-    }
-
-    public static IServiceCollection AddLiveSyncDomain(this IServiceCollection services)
-    {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor("build.signal", "signal.draftUpdated"));
-        services.TryAddSingleton<IWorkspaceEventBus, InMemoryWorkspaceEventBus>();
-        services.TryAddSingleton<ISignalPolicy>(_ => new DefaultSignalPolicy());
         return services;
     }
 

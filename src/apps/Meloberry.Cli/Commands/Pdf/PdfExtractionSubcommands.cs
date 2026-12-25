@@ -91,7 +91,7 @@ public sealed partial class PdfCliCommand
         private async Task<int> HandleExtractAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json|--emit-boxes-yaml] [--for relabel|diagram-explore] [--no-signal]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json|--emit-boxes-yaml] [--for relabel|diagram-explore]", context.GlobalOptions.Json);
 
             if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
                 return wsErr!.Value;
@@ -153,9 +153,6 @@ public sealed partial class PdfCliCommand
                     IncludeCaption: context.HasFlag("include-caption"),
                     ObfuscateAllLabels: obfuscateLabels,
                     ConfidenceThreshold: confidence,
-                    Source: "cli",
-                    EmitSignal: false,
-                    SuppressSignal: context.HasFlag("no-signal"),
                     Dpi: dpi,
                     PaddingPx: paddingPx,
                     IgnoreSavedMasks: context.HasFlag("ignore-saved-masks"),
@@ -291,7 +288,6 @@ public sealed partial class PdfCliCommand
                     extractedCount = artifacts.Count,
                     changedAssets = verbose ? extracted.ChangedRelativePaths : null,
                     artifacts = jsonArtifacts,
-                    signalPath = extracted.SignalFilePath,
                     warnings = warnings.Count > 0 ? warnings : null
                 };
 
@@ -438,7 +434,7 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Usage: mby pdf unpack <pdfPath> [--workspace dir] [--pattern sections|pages|single] [--pages 1-5|all] [--no-figures] [--obfuscate-labels] [--include-captions] [--out-subdir dir] [--assets-subdir dir] [--format png|jpg] [--confidence 0..1] [--no-signal]",
+                    "Usage: mby pdf unpack <pdfPath> [--workspace dir] [--pattern sections|pages|single] [--pages 1-5|all] [--no-figures] [--obfuscate-labels] [--include-captions] [--out-subdir dir] [--assets-subdir dir] [--format png|jpg] [--confidence 0..1]",
                     context.GlobalOptions.Json);
 
             if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
@@ -456,6 +452,29 @@ public sealed partial class PdfCliCommand
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 64, out int? maskPaddingPx, out var mpErr))
                 return mpErr!.Value;
 
+            Action<PdfProgressDto>? onProgress = null;
+            if (!context.GlobalOptions.Quiet)
+            {
+                string lastLine = string.Empty;
+                int lastPercent = -1;
+                long lastTickMs = 0;
+                onProgress = p =>
+                {
+                    var nowMs = Environment.TickCount64;
+                    int pct = p.Percent ?? lastPercent;
+                    bool significant = pct == 100 || pct != lastPercent || nowMs - lastTickMs >= 400;
+                    if (!significant) return;
+                    var line = pct >= 0
+                        ? $"[pdf unpack] {pct,3}% {p.Message}"
+                        : $"[pdf unpack] {p.Message}";
+                    if (string.Equals(line, lastLine, StringComparison.Ordinal)) return;
+                    lastLine = line;
+                    lastPercent = pct;
+                    lastTickMs = nowMs;
+                    context.Console.Error.WriteLine(line);
+                };
+            }
+
             var command = new UnpackPdfCommand(
                 PdfPath: context.PositionalArgs[1].Trim(),
                 WorkspaceDirectory: workspace,
@@ -468,8 +487,6 @@ public sealed partial class PdfCliCommand
                 ObfuscateLabels: context.HasFlag("obfuscate-labels"),
                 Format: context.GetOptionValue("format") ?? "png",
                 ConfidenceThreshold: confidence,
-                SuppressSignal: context.HasFlag("no-signal"),
-                Source: "cli",
                 SplitLevel: splitLevel,
                 FolderThreshold: folderThreshold,
                 HeadingQuery: context.GetOptionValue("heading"),
@@ -479,7 +496,8 @@ public sealed partial class PdfCliCommand
                 TightLabelMasks: context.HasFlag("tight-label-masks"),
                 MaskPaddingPx: maskPaddingPx,
                 SplitPanels: context.HasFlag("split-panels"),
-                PreserveVectors: context.HasFlag("preserve-vectors"));
+                PreserveVectors: context.HasFlag("preserve-vectors"),
+                OnProgress: onProgress);
 
             var unpackRes = await unpackPdfHandler.HandleAsync(command, context.CancellationToken);
             if (!unpackRes.IsSuccess)
@@ -513,7 +531,6 @@ public sealed partial class PdfCliCommand
                     v.FigureCount,
                     v.TotalWords,
                     v.ApproximateTokens,
-                    v.SignalPath,
                     warnings = allWarnings.Count > 0 ? allWarnings : null
                 }
                 : v with { Warnings = allWarnings.Count > 0 ? allWarnings : null };

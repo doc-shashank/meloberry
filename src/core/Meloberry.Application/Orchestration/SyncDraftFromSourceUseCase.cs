@@ -1,7 +1,6 @@
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Application.LiveSync;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
@@ -12,10 +11,6 @@ namespace Meloberry.Application.Orchestration;
 public sealed record SyncDraftFromSourceCommand(
     string Target,
     string? WorkspacePath = null,
-    bool EmitSignal = false,
-    string? SignalDirectory = null,
-    string? Source = null,
-    bool SuppressSignal = false,
     bool DryRun = false);
 
 public sealed class SyncDraftFromSourceHandler(
@@ -23,9 +18,6 @@ public sealed class SyncDraftFromSourceHandler(
     IDraftRepository draftRepository,
     IWorkspaceRepository workspaceRepository,
     ISessionIrLoader sessionIrLoader,
-    IBuildSignalWriter signalWriter,
-    IWorkspaceEventBus eventBus,
-    ISignalPolicy signalPolicy,
     IDraftContentValidator contentValidator)
 {
     public async Task<Result<GetDraftResponse>> HandleAsync(
@@ -61,6 +53,7 @@ public sealed class SyncDraftFromSourceHandler(
         }
 
         // 2. Otherwise load canonical JSON Session IR (session.json)
+        var validationWarnings = new List<DraftValidationWarning>();
         if (projected is null)
         {
             var resolvedTarget = Path.IsPathRooted(target)
@@ -84,7 +77,13 @@ public sealed class SyncDraftFromSourceHandler(
             if (loadedDraft is not null && allIssues.Count == 0)
             {
                 var contentIssues = await contentValidator.ValidateDraftAsync(loadedDraft, fullWs, cancellationToken);
-                allIssues.AddRange(contentIssues);
+                foreach (var ci in contentIssues)
+                {
+                    if (string.Equals(ci.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                        validationWarnings.Add(new DraftValidationWarning(ci.ComponentId, ci.SpecId, ci.ErrorCode, ci.Message));
+                    else
+                        allIssues.Add(ci);
+                }
             }
 
             if (allIssues.Count > 0)
@@ -104,15 +103,23 @@ public sealed class SyncDraftFromSourceHandler(
         else if (command.DryRun)
         {
             var contentIssues = await contentValidator.ValidateDraftAsync(projected, fullWs, cancellationToken);
-            if (contentIssues.Count > 0)
+            var blocking = new List<DraftSpecValidationIssue>();
+            foreach (var ci in contentIssues)
             {
-                var first = contentIssues[0];
-                var capped = contentIssues.Take(50).ToList();
-                var msg = contentIssues.Count == 1
+                if (string.Equals(ci.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                    validationWarnings.Add(new DraftValidationWarning(ci.ComponentId, ci.SpecId, ci.ErrorCode, ci.Message));
+                else
+                    blocking.Add(ci);
+            }
+            if (blocking.Count > 0)
+            {
+                var first = blocking[0];
+                var capped = blocking.Take(50).ToList();
+                var msg = blocking.Count == 1
                     ? $"Draft validation failed on {first.ComponentId}.{first.SpecId}: {first.Message}"
-                    : $"Draft validation failed ({contentIssues.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
+                    : $"Draft validation failed ({blocking.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
                 return new Error(first.ErrorCode, msg, ErrorType.Validation, Hint: first.Hint,
-                    Data: new DraftValidationErrorData(contentIssues.Count, capped));
+                    Data: new DraftValidationErrorData(blocking.Count, capped));
             }
         }
 
@@ -126,33 +133,22 @@ public sealed class SyncDraftFromSourceHandler(
             Attachments = existingSnap.Attachments,
             CopiedFolders = existingSnap.CopiedFolders,
             SourceText = existingSnap.SourceText,
-            WorkingDirectory = fullWs
+            WorkingDirectory = fullWs,
+            PublishedSessionId = existingSnap.PublishedSessionId
         };
 
+        var warningsOut = validationWarnings.Count > 0 ? validationWarnings : null;
         var mergedDraft = WorkspaceDraft.Rehydrate(mergedSnap, workingDirectoryOverride: fullWs);
         if (command.DryRun)
         {
             bool dryAgentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
-            return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: dryAgentsExists) with { WorkingDirectory = fullWs });
+            return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: dryAgentsExists) with { WorkingDirectory = fullWs }, warningsOut);
         }
 
         await draftRepository.SaveAsync(fullWs, mergedDraft, cancellationToken);
 
-        await DraftSignalPublisher.PublishAsync(
-            signalWriter,
-            signalPolicy,
-            eventBus,
-            fullWs,
-            op: "sync",
-            summary: $"Synced draft from '{target}'.",
-            source: command.Source ?? "sync",
-            emitSignal: command.EmitSignal,
-            suppressSignal: command.SuppressSignal,
-            signalDirectory: command.SignalDirectory,
-            cancellationToken: cancellationToken);
-
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
-        return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs });
+        return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs }, warningsOut);
     }
 
     private static WorkspaceDraft ProjectDocumentToDraft(SessionIrDocument doc, string workspaceDir)

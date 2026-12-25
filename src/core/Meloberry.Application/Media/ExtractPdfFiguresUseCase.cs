@@ -1,4 +1,3 @@
-using Meloberry.Application.LiveSync;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -12,10 +11,6 @@ public sealed record ExtractPdfFiguresCommand(
     bool IncludeCaption = false,
     bool ObfuscateAllLabels = false,
     double? ConfidenceThreshold = null,
-    string Source = "cli",
-    bool EmitSignal = true,
-    bool SuppressSignal = false,
-    string? SignalDirectory = null,
     string? ExplicitOutputDirectory = null,
     int? Dpi = null,
     int? PaddingPx = 6,
@@ -60,14 +55,10 @@ public sealed record ExtractPdfFiguresResult(
     string OutputDirectory,
     IReadOnlyList<ExtractedPdfFigureArtifact> Figures,
     IReadOnlyList<string> ChangedRelativePaths,
-    string? SignalFilePath,
     IReadOnlyList<PdfExtractedFigureDto>? RawFigures = null);
 
 public sealed class ExtractPdfFiguresHandler(
     IPdfFigureExtractionPort pdfPort,
-    IBuildSignalWriter? signalWriter = null,
-    ISignalPolicy? signalPolicy = null,
-    IWorkspaceEventBus? eventBus = null,
     IUploadVaultStore? uploadVaultStore = null)
 {
     public async Task<Result<ExtractPdfFiguresResult>> HandleAsync(
@@ -225,34 +216,12 @@ public sealed class ExtractPdfFiguresHandler(
         }
 
         var distinctChanged = changedAssets.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        string? signalPath = null;
-        bool shouldSignal = hasWorkspace && !command.SuppressSignal &&
-            (command.EmitSignal || !string.IsNullOrWhiteSpace(command.SignalDirectory) || signalPolicy?.IsAutoSignalEnabled == true);
-        if (shouldSignal && distinctChanged.Count > 0)
-        {
-            var source = string.IsNullOrWhiteSpace(command.Source) ? "cli" : command.Source.Trim();
-            if (signalWriter is not null)
-            {
-                signalPath = await signalWriter.WriteAssetsUpdatedSignalAsync(
-                    new AssetsSignalRequest(
-                        WorkspacePath: fullWorkspace,
-                        ChangedRelativePaths: distinctChanged,
-                        Source: source,
-                        SignalDirectory: string.IsNullOrWhiteSpace(command.SignalDirectory)
-                            ? (signalPolicy?.DefaultSignalDirectory ?? fullWorkspace)
-                            : command.SignalDirectory),
-                    cancellationToken);
-            }
-
-            eventBus?.PublishAssetsUpdated(new WorkspaceAssetsUpdatedEvent(fullWorkspace, distinctChanged, source));
-        }
 
         return new ExtractPdfFiguresResult(
             fullWorkspace,
             fullOutDir ?? string.Empty,
             artifacts,
             distinctChanged,
-            signalPath,
             extractRes.Value);
     }
 
