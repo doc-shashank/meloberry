@@ -61,7 +61,7 @@ public sealed class HydrateReviewInsightsWorkflow(
     {
         ArgumentNullException.ThrowIfNull(query);
         if (query.Top < 1 || query.Top > 200)
-            return new Error("Review.InvalidTop", $"Option --top must be between 1 and 200 (received {query.Top}).", ErrorType.Validation);
+            return new Error("Review.InvalidLimit", $"Option --limit must be between 1 and 200 (received {query.Top}).", ErrorType.Validation);
 
         string? resolvedWsId = await ResolveWorkspaceFilterAsync(query.WorkspaceFilter, cancellationToken);
         var weakCards = await scheduleStore.GetWeakCardDiagnosticsAsync(
@@ -211,6 +211,30 @@ public sealed class HydrateReviewInsightsWorkflow(
 
         if (Directory.Exists(resolvedDir))
         {
+            var pointerPath = Path.Combine(resolvedDir, ".meloberry-session");
+            if (File.Exists(pointerPath))
+            {
+                try
+                {
+                    var ptrId = (await File.ReadAllTextAsync(pointerPath, ct)).Trim();
+                    if (!string.IsNullOrWhiteSpace(ptrId))
+                        return ptrId;
+                }
+                catch { }
+            }
+
+            if (draftRepository is not null &&
+                File.Exists(Path.Combine(resolvedDir, ".meloberry", "draft.json")))
+            {
+                try
+                {
+                    var draftRes = await draftRepository.LoadOrCreateDefaultAsync(resolvedDir, ct);
+                    if (draftRes.IsSuccess && !string.IsNullOrWhiteSpace(draftRes.Value.PublishedSessionId))
+                        return draftRes.Value.PublishedSessionId.Trim();
+                }
+                catch { }
+            }
+
             var all = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, ct);
             var match = all.FirstOrDefault(w =>
                 !string.IsNullOrWhiteSpace(w.StorageDirectory) &&
@@ -276,7 +300,21 @@ public sealed class HydrateReviewInsightsWorkflow(
         string questionId,
         string? refKey)
     {
+        var articles = new List<(int Index, SessionComponent Comp)>();
+        var quizzes = new List<(int Index, SessionComponent Comp)>();
+        for (int i = 0; i < session.Components.Count; i++)
+        {
+            var c = session.Components[i];
+            if (c.Kind == ComponentKind.Article)
+                articles.Add((i, c));
+            else if (c.Kind == ComponentKind.Quiz && c.Quiz is not null)
+                quizzes.Add((i, c));
+        }
+
+        bool isGroupedLayout = articles.Count > 1 && quizzes.Count > 1 && articles[^1].Index < quizzes[0].Index;
+
         string? lastArticleTitle = null;
+        int quizOrdinal = 0;
         foreach (var comp in session.Components)
         {
             if (comp.Kind == ComponentKind.Article)
@@ -287,21 +325,64 @@ public sealed class HydrateReviewInsightsWorkflow(
 
             if (comp.Kind == ComponentKind.Quiz && comp.Quiz is not null)
             {
-                var byId = comp.Quiz.FindQuestion(questionId);
-                if (byId is not null)
-                    return (comp, byId, lastArticleTitle);
-
-                if (!string.IsNullOrWhiteSpace(refKey))
+                Question? matched = comp.Quiz.FindQuestion(questionId);
+                if (matched is null && !string.IsNullOrWhiteSpace(refKey))
                 {
-                    var byRef = comp.Quiz.Questions.FirstOrDefault(q =>
+                    matched = comp.Quiz.Questions.FirstOrDefault(q =>
                         string.Equals(q.RefKey, refKey, StringComparison.OrdinalIgnoreCase));
-                    if (byRef is not null)
-                        return (comp, byRef, lastArticleTitle);
+                }
+
+                if (matched is not null)
+                {
+                    string? paired = isGroupedLayout
+                        ? ResolveGroupedPairedArticleTitle(comp, quizOrdinal, articles)
+                        : lastArticleTitle;
+                    return (comp, matched, paired);
+                }
+
+                quizOrdinal++;
+            }
+        }
+
+        return (null, null, null);
+    }
+
+    private static string? ResolveGroupedPairedArticleTitle(
+        SessionComponent quizComp,
+        int quizOrdinal,
+        IReadOnlyList<(int Index, SessionComponent Comp)> articles)
+    {
+        static string StripPrefix(string id, string[] prefixes)
+        {
+            foreach (var p in prefixes)
+            {
+                if (id.StartsWith(p, StringComparison.OrdinalIgnoreCase) && id.Length > p.Length)
+                    return id[p.Length..];
+            }
+            return string.Empty;
+        }
+
+        var quizSuffix = StripPrefix(quizComp.Id, ["quiz_", "quiz-", "q_", "q-"]);
+        if (!string.IsNullOrEmpty(quizSuffix))
+        {
+            foreach (var (_, art) in articles)
+            {
+                var artSuffix = StripPrefix(art.Id, ["article_", "article-", "art_", "art-", "a_", "a-"]);
+                if (!string.IsNullOrEmpty(artSuffix) &&
+                    string.Equals(artSuffix, quizSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return !string.IsNullOrWhiteSpace(art.Title) ? art.Title : art.Id;
                 }
             }
         }
 
-        return (null, null, lastArticleTitle);
+        if (quizOrdinal >= 0 && quizOrdinal < articles.Count)
+        {
+            var art = articles[quizOrdinal].Comp;
+            return !string.IsNullOrWhiteSpace(art.Title) ? art.Title : art.Id;
+        }
+
+        return null;
     }
 
     private static (string Prompt, string? Explanation) ExtractPromptAndExplanation(Question question)

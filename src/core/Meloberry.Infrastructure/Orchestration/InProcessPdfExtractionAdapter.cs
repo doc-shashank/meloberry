@@ -66,6 +66,16 @@ public sealed class InProcessPdfExtractionAdapter(
         CancellationToken ct = default) =>
         IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh, onProgress, password: null, ct);
 
+    public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride,
+        bool refresh,
+        Action<PdfProgressDto>? onProgress,
+        string? password,
+        CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh, onProgress, password, offline: false, ct);
+
     public async Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
         string pdfPath,
         string workspaceDirectory,
@@ -73,10 +83,11 @@ public sealed class InProcessPdfExtractionAdapter(
         bool refresh,
         Action<PdfProgressDto>? onProgress,
         string? password,
+        bool offline,
         CancellationToken ct = default)
     {
         var defaultsRes = await getDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), ct);
-        bool offline = defaultsRes.IsSuccess && (defaultsRes.Value.OfflineByDefault || !defaultsRes.Value.AutoInstallRuntime);
+        bool effectiveOffline = offline || (defaultsRes.IsSuccess && (defaultsRes.Value.OfflineByDefault || !defaultsRes.Value.AutoInstallRuntime));
 
         var res = await ingestPdfHandler.HandleAsync(
             new IngestPdfCommand(
@@ -85,7 +96,7 @@ public sealed class InProcessPdfExtractionAdapter(
                 ProjectMode: false,
                 Refresh: refresh,
                 ConfidenceThreshold: confidenceOverride,
-                Offline: offline,
+                Offline: effectiveOffline,
                 RetainDatabase: true,
                 OnProgress: onProgress is null
                     ? null

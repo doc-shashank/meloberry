@@ -291,7 +291,7 @@ public sealed class DraftAndPresetTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(ws, ".meloberry", "draft.json"), missingImgDraft);
         var failRes = await finalize.HandleAsync(new FinalizeDraftCommand(WorkspacePath: ws));
         Assert.False(failRes.IsSuccess);
-        Assert.Equal("Draft.FileNotFound", failRes.Error!.Code);
+        Assert.Equal("File.NotFound", failRes.Error!.Code);
     }
 
     [Fact]
@@ -1303,7 +1303,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             }
             """);
 
-        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand("./session.json", ws));
+        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand(Path.Combine(ws, "session.json"), ws));
         Assert.True(syncRes.IsSuccess, syncRes.Error?.Description);
         Assert.Equal("Synced Title", syncRes.Value.Draft.Title);
         Assert.Single(syncRes.Value.Draft.Components!);
@@ -1358,7 +1358,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var issues = await validator.ValidateDraftAsync(draft, ws);
         Assert.DoesNotContain(issues, i => i.ErrorCode == "Lint.RelabelMissingImage");
         Assert.Contains(issues, i => i.ErrorCode is "Lint.InsufficientSpotErrorSpans" or "Json.InvalidSpec");
-        Assert.Contains(issues, i => i.ErrorCode == "Draft.ImageNotFound");
+        Assert.Contains(issues, i => i.ErrorCode == "Asset.NotFound");
 
         var draftAllowPlaceholders = WorkspaceDraft.Rehydrate(draft.ToSnapshot() with
         {
@@ -1419,7 +1419,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
             }
             """);
 
-        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand("./session.json", ws));
+        var syncRes = await sync.HandleAsync(new SyncDraftFromSourceCommand(irPath, ws));
         Assert.True(syncRes.IsSuccess, syncRes.Error?.Description);
 
         var comps = syncRes.Value.Draft.Components!;
@@ -1760,8 +1760,8 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         Assert.Contains("You are an expert educator and study-module author.", live.Value.Markdown);
         Assert.DoesNotContain("medical/STEM", live.Value.Markdown);
         Assert.Contains("mby draft sync ./session.json --dry-run", live.Value.Markdown);
-        Assert.Contains("mby check --readiness", live.Value.Markdown);
-        Assert.Contains("mby pdf install", live.Value.Markdown);
+        Assert.Contains("mby check draft --readiness", live.Value.Markdown);
+        Assert.Contains("mby pdf runtime install", live.Value.Markdown);
         Assert.Contains("mby", live.Value.Markdown);
         Assert.DoesNotContain("meloberry_apply_plan", live.Value.Markdown);
         Assert.Contains("Exact Sequence", live.Value.Markdown);
@@ -1799,7 +1799,7 @@ public sealed class PrimePromptAndReadinessTests : IDisposable
         var missingPath = Path.Combine(_fx.WorkDir, "does_not_exist.json");
         var pMissing = await promptHandler.HandleAsync(new BuildAgentPromptQuery(BlueprintFilePath: missingPath));
         Assert.False(pMissing.IsSuccess);
-        Assert.Equal("Json.FileNotFound", pMissing.Error!.Code);
+        Assert.Equal("File.NotFound", pMissing.Error!.Code);
         Assert.Equal(ErrorType.NotFound, pMissing.Error.Type);
 
         var pBad = await promptHandler.HandleAsync(new BuildAgentPromptQuery(InlineBlueprintJson: "{bad json"));

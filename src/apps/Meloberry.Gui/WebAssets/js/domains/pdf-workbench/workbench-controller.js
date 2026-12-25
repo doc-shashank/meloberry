@@ -256,8 +256,8 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         items.push({
           figureId: entry.figureId,
           specTopic: entry.specTopic,
-          equationLatex: entry.specTopic === "equation" && eq?.latex ? eq.latex : undefined,
-          preferEquationImage: entry.specTopic === "equation" && Boolean(eq?.preferImage)
+          equationLatex: entry.specTopic === "text" && eq?.latex ? eq.latex : undefined,
+          preferEquationImage: entry.specTopic === "text" && Boolean(eq?.preferImage)
         });
       }
       const res = await rpc.call("pdf.workbench.batchApplyToSpec", {

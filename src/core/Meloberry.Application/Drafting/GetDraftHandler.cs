@@ -10,7 +10,7 @@ public sealed record GetDraftResponse(
     string WorkspacePath,
     WorkspaceDraftSnapshot Draft,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<DraftValidationWarning>? Warnings = null);
+    IReadOnlyList<DiagnosticWarning>? Warnings = null);
 
 public sealed class GetDraftHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,

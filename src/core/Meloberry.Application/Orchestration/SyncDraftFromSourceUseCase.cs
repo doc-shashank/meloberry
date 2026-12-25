@@ -53,12 +53,10 @@ public sealed class SyncDraftFromSourceHandler(
         }
 
         // 2. Otherwise load canonical JSON Session IR (session.json)
-        var validationWarnings = new List<DraftValidationWarning>();
+        var validationWarnings = new List<DiagnosticWarning>();
         if (projected is null)
         {
-            var resolvedTarget = Path.IsPathRooted(target)
-                ? Path.GetFullPath(target)
-                : Path.GetFullPath(Path.Combine(fullWs, target));
+            var resolvedTarget = workingDirectoryProvider.ResolvePath(target);
 
             var loadRes = await sessionIrLoader.LoadFileAsync(resolvedTarget, fullWs, cancellationToken);
             var allIssues = loadRes.Issues
@@ -71,7 +69,7 @@ public sealed class SyncDraftFromSourceHandler(
                 .ToList();
 
             WorkspaceDraft? loadedDraft = loadRes.Document is not null
-                ? ProjectDocumentToDraft(loadRes.Document, fullWs)
+                ? DraftValidationHelpers.ProjectDocumentToDraft(loadRes.Document, fullWs)
                 : null;
 
             if (loadedDraft is not null && allIssues.Count == 0)
@@ -80,7 +78,7 @@ public sealed class SyncDraftFromSourceHandler(
                 foreach (var ci in contentIssues)
                 {
                     if (string.Equals(ci.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
-                        validationWarnings.Add(new DraftValidationWarning(ci.ComponentId, ci.SpecId, ci.ErrorCode, ci.Message));
+                        validationWarnings.Add(new DiagnosticWarning(ci.ErrorCode, ci.Message, "Warning", ComponentId: ci.ComponentId, SpecId: ci.SpecId));
                     else
                         allIssues.Add(ci);
                 }
@@ -94,7 +92,10 @@ public sealed class SyncDraftFromSourceHandler(
                     ? $"Session IR validation failed on {first.ComponentId}.{first.SpecId}: {first.Message}"
                     : $"Session IR validation failed ({allIssues.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
                 var firstIrPath = loadRes.Issues.Count > 0 ? loadRes.Issues[0].Path : null;
-                return new Error(first.ErrorCode, msg, ErrorType.Validation, Path: firstIrPath, Hint: first.Hint,
+                var errorType = first.ErrorCode.EndsWith(".NotFound", StringComparison.Ordinal)
+                    ? ErrorType.NotFound
+                    : ErrorType.Validation;
+                return new Error(first.ErrorCode, msg, errorType, Path: firstIrPath, Hint: first.Hint,
                     Data: new DraftValidationErrorData(allIssues.Count, capped));
             }
 
@@ -107,7 +108,7 @@ public sealed class SyncDraftFromSourceHandler(
             foreach (var ci in contentIssues)
             {
                 if (string.Equals(ci.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
-                    validationWarnings.Add(new DraftValidationWarning(ci.ComponentId, ci.SpecId, ci.ErrorCode, ci.Message));
+                    validationWarnings.Add(new DiagnosticWarning(ci.ErrorCode, ci.Message, "Warning", ComponentId: ci.ComponentId, SpecId: ci.SpecId));
                 else
                     blocking.Add(ci);
             }
@@ -118,7 +119,10 @@ public sealed class SyncDraftFromSourceHandler(
                 var msg = blocking.Count == 1
                     ? $"Draft validation failed on {first.ComponentId}.{first.SpecId}: {first.Message}"
                     : $"Draft validation failed ({blocking.Count} issue(s)). First on {first.ComponentId}.{first.SpecId}: {first.Message}";
-                return new Error(first.ErrorCode, msg, ErrorType.Validation, Hint: first.Hint,
+                var errorType = first.ErrorCode.EndsWith(".NotFound", StringComparison.Ordinal)
+                    ? ErrorType.NotFound
+                    : ErrorType.Validation;
+                return new Error(first.ErrorCode, msg, errorType, Hint: first.Hint,
                     Data: new DraftValidationErrorData(blocking.Count, capped));
             }
         }
@@ -149,39 +153,5 @@ public sealed class SyncDraftFromSourceHandler(
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs }, warningsOut);
-    }
-
-    private static WorkspaceDraft ProjectDocumentToDraft(SessionIrDocument doc, string workspaceDir)
-    {
-        var components = doc.Components.Select(c => new BlueprintComponent(
-            Id: c.Id,
-            Kind: string.Equals(c.Kind, "quiz", StringComparison.OrdinalIgnoreCase)
-                ? BlueprintComponentKind.Quiz
-                : BlueprintComponentKind.Article,
-            Title: c.Title,
-            OrderedItems: c.Specs.Select(s =>
-            {
-                BlueprintContentSource content;
-                if (!string.IsNullOrWhiteSpace(s.BodyFile))
-                    content = new BlueprintContentSource(BlueprintContentMode.BodyFile, Data: s.Data, BodyFile: s.BodyFile);
-                else if (s.Data is not null)
-                    content = new BlueprintContentSource(BlueprintContentMode.Data, Data: s.Data);
-                else
-                    content = new BlueprintContentSource(BlueprintContentMode.None);
-
-                return new BlueprintSpecInstance(
-                    Id: s.Id,
-                    Topic: s.Topic,
-                    InstanceNumber: s.InstanceNumber,
-                    Subtype: s.Subtype,
-                    Content: content,
-                    Notes: s.Notes);
-            }).ToList())).ToList();
-
-        return WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
-            Title: doc.Title,
-            Description: doc.Description,
-            WorkingDirectory: workspaceDir,
-            Components: components), workingDirectoryOverride: workspaceDir);
     }
 }

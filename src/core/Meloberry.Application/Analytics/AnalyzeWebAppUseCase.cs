@@ -45,7 +45,7 @@ public sealed class AnalyzeWebAppHandler(
 
         if (string.IsNullOrWhiteSpace(command.WebAppDirectory))
         {
-            return new Error("Analysis.MissingPath", "Target WebApp directory is required.", ErrorType.Validation);
+            return new Error("Analytics.MissingPath", "Target WebApp directory is required.", ErrorType.Validation);
         }
 
         var trimmedWebDir = command.WebAppDirectory.Trim();
@@ -70,9 +70,10 @@ public sealed class AnalyzeWebAppHandler(
 
         if (reviewRecorder is not null)
         {
-            await reviewRecorder.HandleAsync(
+            var rec = await reviewRecorder.HandleAsync(
                 new RecordAnalysisToScheduleCommand(savedRes.Value.Report, UpdateScheduleOnCram: command.UpdateScheduleOnCram),
                 cancellationToken);
+            if (!rec.IsSuccess) return rec.Error!;
         }
 
         return savedRes;
@@ -114,7 +115,7 @@ public sealed class AnalyzeWebAppHandler(
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(query.WebAppOrReportPath))
-            return new Error("Analysis.MissingPath", "Path to WebApp directory or analysis JSON file is required.", ErrorType.Validation);
+            return new Error("Analytics.MissingPath", "Path to WebApp directory or analysis JSON file is required.", ErrorType.Validation);
 
         var resolvedTarget = workingDirectoryProvider is not null
             ? workingDirectoryProvider.ResolvePath(query.WebAppOrReportPath.Trim())
@@ -155,14 +156,14 @@ public sealed class AnalyzeWebAppHandler(
             var loadedRes = await JsonInputLoader.ReadInlineOrFileAsync(
                 sourceFilePath,
                 cancellationToken,
-                "Analysis.SourceNotFound",
+                "File.NotFound",
                 workingDirectoryProvider);
             if (!loadedRes.IsSuccess) return loadedRes.Error!;
             rawInput = loadedRes.Value;
         }
         else
         {
-            return new Error("Analysis.MissingPayload", "Pass an analysis JSON file path or '-' for stdin with --ingest.", ErrorType.Validation);
+            return new Error("Analytics.MissingPayload", "Pass an analysis JSON file path or '-' for stdin.", ErrorType.Validation);
         }
 
         try

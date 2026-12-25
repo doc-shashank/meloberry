@@ -28,6 +28,7 @@ public sealed record UnpackPdfCommand(
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
     bool PreserveVectors = false,
+    bool Offline = false,
     [property: JsonIgnore] Action<PdfProgressDto>? OnProgress = null);
 
 public sealed record UnpackedFigureRef(
@@ -135,7 +136,7 @@ public sealed class UnpackPdfHandler(
                 : Path.GetFullPath(Path.Combine(fullWorkspace, rawPdf)));
 
         if (!workingDirectoryProvider.FileExists(fullPdf))
-            return new Error("Pdf.NotFound", $"PDF file '{command.PdfPath}' was not found.", ErrorType.NotFound);
+            return new Error("File.NotFound", $"PDF file '{command.PdfPath}' was not found.", ErrorType.NotFound);
 
         var pdfSlug = RefKeyValidator.Slugify(Path.GetFileNameWithoutExtension(fullPdf), "pdf_source");
         var sourcesRel = string.IsNullOrWhiteSpace(command.SourcesSubdirectory)
@@ -196,7 +197,8 @@ public sealed class UnpackPdfHandler(
                 MaskPaddingPx: command.MaskPaddingPx,
                 SplitPanels: command.SplitPanels,
                 PreserveVectors: command.PreserveVectors,
-                RetainDatabase: true);
+                RetainDatabase: true,
+                Offline: command.Offline);
 
             var bundleRes = await pdfPort.BundleDocumentAsync(BuildBundleReq(bundleTarget), command.OnProgress, cancellationToken);
             if (!bundleRes.IsSuccess && !string.Equals(bundleTarget, fullPdf, StringComparison.Ordinal) &&
@@ -302,7 +304,9 @@ public sealed class UnpackPdfHandler(
                     ImagePath: relImg,
                     MasksPath: null,
                     Caption: cleanCap,
-                    Label: !string.IsNullOrWhiteSpace(asset.FigureNumber) ? $"Figure {asset.FigureNumber}" : null,
+                    Label: !string.IsNullOrWhiteSpace(asset.FigureNumber)
+                        ? $"{UnpackPdfFormatting.FormatCategoryPrefix(asset.Category)} {asset.FigureNumber}"
+                        : null,
                     MaskCount: 0,
                     NeedsReview: capReview,
                     Category: asset.Category,
@@ -406,7 +410,10 @@ public sealed class UnpackPdfHandler(
                 fullPdf,
                 fullWorkspace,
                 command.ConfidenceThreshold,
+                refresh: false,
                 onProgress: command.OnProgress,
+                password: null,
+                offline: command.Offline,
                 ct: cancellationToken);
             if (!ingestRes.IsSuccess)
                 return ingestRes.Error!;
@@ -461,6 +468,7 @@ public sealed class UnpackPdfHandler(
                         IncludeMetadata: true,
                         ConfidenceThreshold: command.ConfidenceThreshold,
                         RetainDatabase: true,
+                        Offline: command.Offline,
                         OnProgress: command.OnProgress,
                         DetectLabelsMetadataOnly: !command.ObfuscateLabels,
                         SourcePdfPath: fullPdf,

@@ -96,7 +96,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
 
         var pdfC = new TestConsole();
-        var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "--help"], pdfC, _fx.AppDataDir);
+        var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "extract", "--help"], pdfC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, pdfExit);
         Assert.Contains("--emit-boxes-yaml", pdfC.StandardOutput);
         Assert.Contains("--for", pdfC.StandardOutput);
@@ -112,12 +112,12 @@ public sealed class CliContractAndHelpTests : IDisposable
         }
 
         var masksHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "--help", "--json"], masksHelpC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "add", "--help", "--json"], masksHelpC, _fx.AppDataDir));
         using (var maskDoc = JsonDocument.Parse(masksHelpC.StandardOutput))
         {
             var data = maskDoc.RootElement.GetProperty("data");
             Assert.Equal("pdf", data.GetProperty("verb").GetString());
-            Assert.Equal("masks", data.GetProperty("subcommand").GetString());
+            Assert.Equal("masks add", data.GetProperty("subcommand").GetString());
             Assert.True(data.GetProperty("options").GetArrayLength() >= 4);
         }
     }
@@ -178,7 +178,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         var workbenchDir = _fx.SubDir("cli_workbench");
         var coC = new TestConsole();
         var coExit = await CliApplicationRunner.ExecuteAsync(
-            ["session", "checkout", sessionId, "--dir", workbenchDir, "--json"], coC, _fx.AppDataDir);
+            ["session", "checkout", sessionId, "-o", workbenchDir, "--json"], coC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, coExit);
         Assert.True(File.Exists(Path.Combine(workbenchDir, ".meloberry-session")));
         Assert.True(File.Exists(Path.Combine(workbenchDir, "AGENTS.md")));

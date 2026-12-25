@@ -39,6 +39,8 @@ public sealed class PdfTableStructureExtractor(
         string? caption = null,
         string? tableNumber = null)
     {
+        regionPts = ClampTableRegionToSingleColumnIfRuled(scene, regionPts);
+
         // Keep column-separated cells unmerged by using a tight word gap (5.0 pts)
         var rawInside = scene.TextSpans
             .Where(s => !string.IsNullOrWhiteSpace(s.Text))
@@ -118,6 +120,86 @@ public sealed class PdfTableStructureExtractor(
 
         bool hasHeader = rows.Count >= 2 && (firstRowBold || hRules.Count >= 2 || rows.Count >= 2);
         return new ExtractedTable(figureId, scene.PageInfo.PageNumber, regionPts, caption, tableNumber, rows, hasHeader);
+    }
+
+    /// <summary>
+    /// On two-column pages, a single-column table's detected bounding box can occasionally expand
+    /// across the center gutter into the adjacent column. When horizontal table rules/bars sit
+    /// overwhelmingly (&gt;80%) inside one column with no spanning full-width rules, clamp the
+    /// table extraction region to that column's horizontal extent so adjacent prose/callouts
+    /// are never pulled into table cells.
+    /// </summary>
+    private static BoundingBox ClampTableRegionToSingleColumnIfRuled(ParsedPageScene scene, BoundingBox region)
+    {
+        double pageW = scene.PageInfo.WidthPts;
+        if (pageW < 200 || region.Width <= pageW * 0.55)
+            return region;
+
+        var horizontalBars = new List<(double Left, double Right)>();
+        int fullWidthRules = 0;
+
+        void ConsiderBar(double left, double right)
+        {
+            double w = right - left;
+            if (w < 36.0) return;
+            if (w >= pageW * 0.55)
+            {
+                fullWidthRules++;
+                return;
+            }
+            if (w < pageW * 0.52)
+                horizontalBars.Add((left, right));
+        }
+
+        foreach (var s in scene.VectorShapes)
+        {
+            if (s.Bounds.Right < region.X - 4 || s.Bounds.X > region.Right + 4 ||
+                s.Bounds.Bottom < region.Y - 4 || s.Bounds.Y > region.Bottom + 4)
+            {
+                continue;
+            }
+
+            if (s.IsRectangle && s.Bounds.Width >= 36 && s.Bounds.Height >= 6)
+            {
+                ConsiderBar(s.Bounds.X, s.Bounds.Right);
+            }
+            else if (s.Bounds.Height <= 3.5 && s.Bounds.Width >= 36)
+            {
+                ConsiderBar(s.Bounds.X, s.Bounds.Right);
+            }
+            else if (s.Segments is { Count: > 0 })
+            {
+                foreach (var seg in s.Segments)
+                {
+                    if (Math.Abs(seg.Y2 - seg.Y1) <= 1.5)
+                        ConsiderBar(Math.Min(seg.X1, seg.X2), Math.Max(seg.X1, seg.X2));
+                }
+            }
+        }
+
+        if (fullWidthRules >= 2 || horizontalBars.Count < 2)
+            return region;
+
+        double leftLimit = pageW * 0.53;
+        double rightLimit = pageW * 0.47;
+        var leftColBars = horizontalBars.Where(b => b.Right <= leftLimit).ToList();
+        var rightColBars = horizontalBars.Where(b => b.Left >= rightLimit).ToList();
+
+        List<(double Left, double Right)>? dominant = null;
+        if (leftColBars.Count * 10 >= horizontalBars.Count * 8)
+            dominant = leftColBars;
+        else if (rightColBars.Count * 10 >= horizontalBars.Count * 8)
+            dominant = rightColBars;
+
+        if (dominant is null)
+            return region;
+
+        double clampedLeft = Math.Max(region.X, dominant.Min(b => b.Left) - 6.0);
+        double clampedRight = Math.Min(region.Right, dominant.Max(b => b.Right) + 6.0);
+        if (clampedRight - clampedLeft < 40.0)
+            return region;
+
+        return new BoundingBox(clampedLeft, region.Y, clampedRight - clampedLeft, region.Height);
     }
 
     private static List<double> ExtractVerticalRulePositions(IReadOnlyList<ParsedVectorShape> shapes, BoundingBox region)

@@ -66,20 +66,20 @@ public sealed class CliDraftAndPresetTests : IDisposable
 
         var checkC = new TestConsole();
         var checkExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "--readiness", "--workspace", ws, "--json"],
+            ["check", "draft", "--readiness", "--workspace", ws, "--json"],
             checkC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, checkExit);
         using (var doc = JsonDocument.Parse(checkC.StandardOutput))
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("isReady").GetBoolean());
 
-        // Standalone check --lint passes when draft is clean
+        // Standalone check draft passes when draft is clean
         var lintOkC = new TestConsole();
         var lintOkExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "--lint", "--workspace", ws, "--json"],
+            ["check", "draft", "--workspace", ws, "--json"],
             lintOkC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, lintOkExit);
 
-        // Adding a content-lint-invalid match question (duplicate right side) causes check --lint to exit 2 and readiness to report isReady=false
+        // Adding a content-lint-invalid match question (duplicate right side) causes check draft to exit 2 and readiness to report isReady=false
         var dupMatchC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["draft", "spec", "add", comp2Id, "match", "--data", """{"pairs":[{"left":"A","right":"Dup"},{"left":"B","right":"Dup"}]}""", "--workspace", ws, "--json"],
@@ -87,7 +87,7 @@ public sealed class CliDraftAndPresetTests : IDisposable
 
         var lintFailC = new TestConsole();
         var lintFailExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "--lint", "--workspace", ws, "--json"],
+            ["check", "draft", "--workspace", ws, "--json"],
             lintFailC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.ValidationError, lintFailExit);
         var lintFailRaw = string.IsNullOrWhiteSpace(lintFailC.StandardError) ? lintFailC.StandardOutput : lintFailC.StandardError;

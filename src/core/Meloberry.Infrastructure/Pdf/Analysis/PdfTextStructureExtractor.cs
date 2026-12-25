@@ -73,7 +73,8 @@ public sealed partial class PdfTextStructureExtractor(
                 }
             }
 
-            var merged = PageFigureDetector.MergeTextSpansOnSameLine(scene.TextSpans, maxGapPts: 14.0);
+            var prefolded = FoldScriptAndLigatureSpansBeforeMerge(scene.TextSpans, scene.PageInfo.WidthPts);
+            var merged = PageFigureDetector.MergeTextSpansOnSameLine(prefolded, maxGapPts: 14.0);
             var lines = new List<ParsedTextSpan>(merged.Count);
             figuresByPage.TryGetValue(scene.PageInfo.PageNumber, out var pageFigs);
 
@@ -585,6 +586,55 @@ public sealed partial class PdfTextStructureExtractor(
             }
         }
 
+        // 1.5. Reattach large drop-cap initial letters onto the topmost lowercase-starting line to their right
+        for (int i = 0; i < working.Count; i++)
+        {
+            if (consumed[i]) continue;
+            var d = working[i];
+            string dt = d.Text.Trim();
+            if (dt.Length != 1 || !char.IsUpper(dt[0])) continue;
+            if (d.FontSize < bodyMedianFont * 1.35) continue;
+
+            int bestLine = -1;
+            double bestY = double.MaxValue;
+            double maxHorizGap = Math.Max(22.0, d.FontSize * 1.25);
+
+            for (int j = 0; j < working.Count; j++)
+            {
+                if (i == j || consumed[j]) continue;
+                var h = working[j];
+                string ht = h.Text.TrimStart();
+                if (ht.Length < 2 || !char.IsLower(ht[0])) continue;
+                if ((d.Right < midX && h.X > midX + 4) || (h.Right < midX && d.X > midX + 4)) continue;
+
+                double dx = h.X - d.Right;
+                if (dx < -5.0 || dx > maxHorizGap) continue;
+
+                // Topmost body line aligned near the top/body of the drop-cap
+                if (h.Y < d.Y - 8.0 || h.Y > d.Bottom + 4.0) continue;
+
+                if (h.Y < bestY)
+                {
+                    bestY = h.Y;
+                    bestLine = j;
+                }
+            }
+
+            if (bestLine >= 0)
+            {
+                var host = working[bestLine];
+                double minX = Math.Min(d.X, host.X);
+                double maxX = Math.Max(d.Right, host.Right);
+                working[bestLine] = host with
+                {
+                    X = minX,
+                    Width = Math.Max(1, maxX - minX),
+                    Text = dt + host.Text.TrimStart()
+                };
+                consumed[i] = true;
+            }
+        }
+
         // 2. Fold orphaned small subscript/superscript spans inline into their host line
         for (int i = 0; i < working.Count; i++)
         {
@@ -657,6 +707,148 @@ public sealed partial class PdfTextStructureExtractor(
                 result.Add(working[i]);
         }
         return result;
+    }
+
+    internal static List<ParsedTextSpan> FoldScriptAndLigatureSpansBeforeMerge(
+        IReadOnlyList<ParsedTextSpan> rawSpans,
+        double pageW)
+    {
+        if (rawSpans.Count <= 1)
+            return [.. rawSpans];
+
+        var fontSamples = rawSpans
+            .Where(s => !string.IsNullOrWhiteSpace(s.Text) && s.Text.Trim().Length >= 4)
+            .Select(s => Math.Round(s.FontSize, 1))
+            .ToList();
+        double pageBodyFont = ComputeMedian(fontSamples, fallback: 10.0);
+        double midX = pageW * 0.50;
+
+        var working = rawSpans
+            .Where(s => !string.IsNullOrWhiteSpace(s.Text))
+            .OrderBy(s => Math.Round(s.Y / 2.0))
+            .ThenBy(s => s.X)
+            .ToList();
+        var consumed = new bool[working.Count];
+
+        static bool IsLigatureGlyphFragment(string trimmed) =>
+            trimmed is "f" or "fi" or "fl" or "ff" or "ffi" or "ffl";
+
+        // Identify candidate small subscripts/superscripts and lone shifted ligature glyphs
+        var candidateIndices = new List<int>();
+        for (int i = 0; i < working.Count; i++)
+        {
+            var s = working[i];
+            string st = s.Text.Trim();
+            if (st.Length == 0 || st.Length > 6) continue;
+            if (ListItemPrefixRegex().IsMatch(st)) continue;
+
+            bool isSmallScript = s.FontSize <= pageBodyFont * 0.85;
+            bool isLigature = IsLigatureGlyphFragment(st) && s.Width <= Math.Max(14.0, pageBodyFont * 1.4);
+            if (isSmallScript || isLigature)
+                candidateIndices.Add(i);
+        }
+
+        // Process in left-to-right order so multi-subscript expressions (e.g., H2O2) fold sequentially
+        candidateIndices.Sort((a, b) => working[a].X.CompareTo(working[b].X));
+
+        foreach (int i in candidateIndices)
+        {
+            if (consumed[i]) continue;
+            var s = working[i];
+            string st = s.Text.Trim();
+            bool isLigature = IsLigatureGlyphFragment(st);
+            double sMidY = s.Y + s.EffectiveHeight * 0.5;
+
+            int bestHost = -1;
+            double bestScore = double.MaxValue;
+
+            for (int j = 0; j < working.Count; j++)
+            {
+                if (i == j || consumed[j]) continue;
+                var h = working[j];
+                string ht = h.Text.Trim();
+                if (ht.Length == 0) continue;
+                if (h.FontSize <= pageBodyFont * 0.85 && ht.Length <= 6) continue;
+                if ((s.Right < midX && h.X > midX + 4) || (h.Right < midX && s.X > midX + 4)) continue;
+
+                double vPad = Math.Max(5.5, h.EffectiveHeight * 0.65);
+                if (sMidY < h.Y - vPad || sMidY > h.Bottom + vPad) continue;
+
+                // For lone ligature glyphs, only fold when vertically offset from host OR horizontally overlapping
+                double hMidY = h.Y + h.EffectiveHeight * 0.5;
+                double dy = Math.Abs(sMidY - hMidY);
+                bool overlapsX = s.X < h.Right + 2.0 && s.Right > h.X - 2.0;
+                double horizGap = overlapsX ? 0.0 : Math.Min(Math.Abs(s.X - h.Right), Math.Abs(h.X - s.Right));
+
+                double maxHorizGap = isLigature ? 4.0 : Math.Max(10.0, h.FontSize * 1.05);
+                if (horizGap > maxHorizGap) continue;
+                if (isLigature && !overlapsX && dy <= 1.0) continue;
+
+                double score = horizGap * 3.0 + dy;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestHost = j;
+                }
+            }
+
+            if (bestHost < 0)
+                continue;
+
+            var host = working[bestHost];
+            string mergedText;
+            if (s.X >= host.Right - 1.5 || (s.Right >= host.Right - 1.5 && s.X > host.X + host.Width * 0.5))
+            {
+                mergedText = host.Text.TrimEnd() + st;
+            }
+            else if (s.Right <= host.X + 1.5)
+            {
+                mergedText = st + host.Text.TrimStart();
+            }
+            else
+            {
+                // Span sits strictly inside the host word's horizontal extent (e.g., "H O" + "2" or "af inity" + "f")
+                double frac = Math.Clamp((s.X - host.X) / Math.Max(1.0, host.Width), 0.0, 1.0);
+                int estPos = Math.Clamp((int)Math.Round(frac * host.Text.Length), 0, host.Text.Length);
+
+                int spaceIdx = -1;
+                for (int d = 0; d <= 2; d++)
+                {
+                    if (estPos - d >= 0 && estPos - d < host.Text.Length && host.Text[estPos - d] == ' ')
+                    {
+                        spaceIdx = estPos - d;
+                        break;
+                    }
+                    if (estPos + d >= 0 && estPos + d < host.Text.Length && host.Text[estPos + d] == ' ')
+                    {
+                        spaceIdx = estPos + d;
+                        break;
+                    }
+                }
+
+                mergedText = spaceIdx >= 0
+                    ? string.Concat(host.Text.AsSpan(0, spaceIdx), st, host.Text.AsSpan(spaceIdx + 1))
+                    : host.Text.Insert(estPos, st);
+            }
+
+            double minX = Math.Min(host.X, s.X);
+            double maxX = Math.Max(host.Right, s.Right);
+            working[bestHost] = host with
+            {
+                X = minX,
+                Width = Math.Max(1.0, maxX - minX),
+                Text = mergedText
+            };
+            consumed[i] = true;
+        }
+
+        var output = new List<ParsedTextSpan>(working.Count);
+        for (int i = 0; i < working.Count; i++)
+        {
+            if (!consumed[i])
+                output.Add(working[i]);
+        }
+        return output;
     }
 
     private static double ComputeModalLineGap(List<ParsedTextSpan> orderedLines, double pageW)
@@ -837,7 +1029,8 @@ public sealed partial class PdfTextStructureExtractor(
             if (ratio >= 1.04 && isBold && shortBlock && trimmed.Length <= 120 && !trimmed.EndsWith('.'))
                 return (TextBlockKind.Heading, 3);
 
-            if (isBold && shortBlock && trimmed.Length <= 110 && !trimmed.EndsWith('.'))
+            if (isBold && shortBlock && trimmed.Length <= 110 && !trimmed.EndsWith('.') &&
+                !char.IsLower(trimmed[0]) && !trimmed.Contains(". ", StringComparison.Ordinal))
             {
                 if (NumberedHeadingRegex().IsMatch(trimmed))
                 {

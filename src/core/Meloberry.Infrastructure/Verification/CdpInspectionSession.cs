@@ -40,6 +40,7 @@ internal sealed class CdpInspectionSession
         string wsUrl,
         string targetUrl,
         string webDir,
+        bool captureOverlayScreenshots,
         CancellationToken ct)
     {
         using var ws = new ClientWebSocket();
@@ -154,7 +155,9 @@ internal sealed class CdpInspectionSession
             returnByValue = true
         });
 
-        var overlayScreenshots = await CaptureOverlayScreenshotsAsync(evalResp, webDir, SendCdpAsync, ct);
+        var overlayScreenshots = captureOverlayScreenshots
+            ? await CaptureOverlayScreenshotsAsync(evalResp, webDir, SendCdpAsync, ct)
+            : [];
 
         recvCts.Cancel();
         try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None); } catch { }

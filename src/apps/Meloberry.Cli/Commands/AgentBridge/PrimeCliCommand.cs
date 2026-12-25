@@ -5,43 +5,60 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PrimeCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "plain-text"
-    };
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "format", "workspace", "out", "mode", "blueprint", "role"
-    };
+    private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
+        new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["docs"] = new(
+                Usage: "prime [docs] [--workspace dir] [-o file]",
+                Description: "Exports full specification docs + mby_builder.py + AGENTS.md to the active workspace (default when subcommand is omitted).",
+                OptionsHelp:
+                [
+                    "--workspace <dir>  Optional workspace path recorded in AGENTS.md.",
+                    "-o, --out <file>   Optional output file path for generated AGENTS.md."
+                ],
+                Examples: ["mby prime", "mby prime docs --workspace ./my_ws --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" }),
+            ["prompt"] = new(
+                Usage: "prime prompt [--workspace dir] [--blueprint file|-] [--mode direct|liveAgent] [--role text] [--plain-text] [-o file]",
+                Description: "Renders a compact agent instruction prompt from --blueprint or the active workspace draft.",
+                OptionsHelp:
+                [
+                    "--workspace <dir>       Workspace path loaded for prompt generation.",
+                    "--blueprint <file|->    Draft blueprint JSON file or '-' (stdin).",
+                    "--mode <direct|liveAgent> Workflow mode override.",
+                    "--role <persona>        Optional educator persona.",
+                    "--plain-text            Output stripped plain text.",
+                    "-o, --out <file>        Optional output file path."
+                ],
+                Examples:
+                [
+                    "mby prime prompt --workspace ./my_ws --mode liveAgent --json",
+                    "mby prime prompt --blueprint - --plain-text"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "plain-text" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "blueprint", "mode", "role", "out" })
+        };
 
     public PrimeCliCommand()
         : base(new CommandDescriptor(
             Verb: "prime",
-            Usage: "prime [--workspace dir] [--format docs|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--role text] [--plain-text] [-o file]",
-            Description: "Exports full specification docs + mby_builder.py + AGENTS.md to the active workspace (or prints a compact prompt).",
+            Usage: "prime [docs|prompt] [options]",
+            Description: "Exports full specification docs + mby_builder.py + AGENTS.md ('prime docs', default) or renders a compact agent prompt ('prime prompt').",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
-            Prerequisites: "Exports docs/SDK + AGENTS.md in 'docs' mode; 'prompt' reads from --blueprint <file|-> or --workspace draft.",
-            OptionsHelp:
-            [
-                "--format <mode>           Output format: 'docs' (default) or 'prompt'.",
-                "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct' or 'liveAgent'.",
-                "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
-                "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
-                "--role <persona>          Optional educator persona for --format prompt (defaults to subject-neutral educator).",
-                "--plain-text              Output plain text (stripped Markdown) in text mode, -o output, and compact JSON for --format prompt.",
-                "-o, --out <file>          Optional output file path for generated AGENTS.md or prompt."
-            ],
+            AllowedFlagOptions: EmptySet,
+            AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" },
+            Prerequisites: "Defaults to 'prime docs' when invoked bare. Use 'prime prompt' for compact draft-aware prompts.",
             Examples:
             [
                 "mby prime",
-                "mby prime --json",
-                "mby prime --workspace ./my_ws --json",
-                "mby prime --format prompt --workspace ./my_ws --mode liveAgent --json",
-                "mby prime --format prompt --blueprint - --plain-text"
-            ]))
+                "mby prime docs --workspace ./my_ws --json",
+                "mby prime prompt --workspace ./my_ws --mode liveAgent --json",
+                "mby prime prompt --blueprint - --plain-text"
+            ],
+            Subcommands: SubcommandDocs))
     {
     }
 
@@ -52,14 +69,17 @@ public sealed class PrimeCliCommand : CliCommand
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count > 0)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|prompt'");
+            if (context.PositionalArgs.Count > 1)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby prime [docs|prompt] [options]", context.GlobalOptions.Json);
+
+            var sub = context.PositionalArgs.Count == 0
+                ? "docs"
+                : context.PositionalArgs[0].Trim().ToLowerInvariant();
 
             var commandVerbs = registeredCommands.Select(c => c.Descriptor.Verb).ToArray();
-            var format = (context.GetOptionValue("format") ?? "docs").Trim().ToLowerInvariant();
             bool plainText = context.HasFlag("plain-text");
 
-            if (format is "" or "docs")
+            if (sub == "docs")
             {
                 var res = await exportDocsHandler.HandleAsync(
                     new ExportWorkspaceDocsCommand(
@@ -93,7 +113,7 @@ public sealed class PrimeCliCommand : CliCommand
                 return ExitCodes.Success;
             }
 
-            if (format is "prompt")
+            if (sub == "prompt")
             {
                 var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
                 if (errExit is not null) return errExit.Value;
@@ -168,10 +188,9 @@ public sealed class PrimeCliCommand : CliCommand
 
             return CliResultExtensions.WriteValidationError(
                 context.Console,
-                "Prime.InvalidFormat",
-                $"Invalid --format '{context.GetOptionValue("format")}'. Use 'docs' or 'prompt'.",
-                context.GlobalOptions.Json,
-                hint: "Use '--format docs|prompt'");
+                "Cli.InvalidArgs",
+                $"Unknown prime subcommand '{sub}'. Use 'docs' or 'prompt'.",
+                context.GlobalOptions.Json);
         }
     }
 }

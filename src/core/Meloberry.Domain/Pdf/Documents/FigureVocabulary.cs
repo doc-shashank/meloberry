@@ -183,6 +183,33 @@ public static partial class FigureNumberNormalizer
         return true;
     }
 
+    public static string? InferCategoryGroupFromPrefix(string? prefix)
+    {
+        if (string.IsNullOrWhiteSpace(prefix))
+            return null;
+
+        string p = prefix.Trim().TrimEnd('.').ToLowerInvariant();
+        if (p is "table" or "tables" or "tab" or "tabs" or "tbl" or "tbls")
+            return "table";
+        if (p is "equation" or "equations" or "eqn" or "eqns" or "eq" or "eqs" or "formula" or "formulas")
+            return "formula";
+        if (p is "box" or "boxes" or "text box" or "text boxes" or "sidebar" or "sidebars" or "callout" or "callouts")
+            return "box";
+        if (p is "algorithm" or "algorithms" or "algo" or "listing" or "listings")
+            return "algorithm";
+        return "figure";
+    }
+
+    public static string CategorySeriesBucket(FigureCategory category) =>
+        category switch
+        {
+            FigureCategory.Table => "table",
+            FigureCategory.Formula => "formula",
+            FigureCategory.Box => "box",
+            FigureCategory.Algorithm => "algorithm",
+            _ => "figure"
+        };
+
     public static (string? Prefix, string StrippedNumber) ExtractLeadingPrefix(string? rawInput)
     {
         if (string.IsNullOrWhiteSpace(rawInput))

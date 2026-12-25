@@ -260,7 +260,7 @@ public sealed partial class AddressResolver(IDocumentWorkspaceRepository reposit
                         return FigureErrors.NumberNotFound(rawNum, doc.Vocabulary, doc.Figures.Select(f => f.FigureNumber ?? string.Empty));
 
                     if (matches.Count > 1 && !isSubPanel)
-                        return FigureErrors.AmbiguousNumber(rawNum, matches.Select(m => $"{doc.Id}#f{m.Index} (p{m.PageNumber})"));
+                        return FigureErrors.AmbiguousNumber(rawNum, matches.Select(m => $"#f{m.Index} (p{m.PageNumber})"));
 
                     foreach (var m in matches) AddUnique(m);
                     break;

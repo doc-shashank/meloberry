@@ -31,17 +31,18 @@ public sealed partial class PdfCliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            var warnings = await CollectRuntimeWarningsAsync(context);
-
             var ingestRes = await ingestPdfHandler.HandleAsync(
                 new IngestPdfWithCacheCommand(
                     PdfPath: fullPdf,
                     WorkspaceDirectory: workspace,
                     ConfidenceOverride: confidence,
-                    Refresh: context.HasFlag("refresh")),
+                    Refresh: context.HasFlag("refresh"),
+                    Offline: context.HasFlag("offline")),
                 context.CancellationToken);
             if (!ingestRes.IsSuccess)
                 return ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var warnings = await CollectRuntimeWarningsAsync(context);
 
             var doc = ingestRes.Value.Summary;
             bool reusedFromVaultCache = ingestRes.Value.ReusedFromVaultCache;
@@ -110,18 +111,24 @@ public sealed partial class PdfCliCommand
             if (format is not ("png" or "jpg"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{format}'. Use 'png' or 'jpg'.", context.GlobalOptions.Json);
 
-            var targetSpec = (context.GetOptionValue("for") ?? "relabel").Trim().ToLowerInvariant();
+            var explicitFor = context.GetOptionValue("for");
+            var targetSpec = (explicitFor ?? "relabel").Trim().ToLowerInvariant();
             if (targetSpec is not ("relabel" or "diagram-explore"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --for '{targetSpec}'. Use 'relabel' or 'diagram-explore'.", context.GlobalOptions.Json);
 
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            var warnings = await CollectRuntimeWarningsAsync(context);
-
             bool emitBoxesYaml = context.HasFlag("emit-boxes-yaml");
             bool emitBoxesJson = context.HasFlag("emit-boxes-json");
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
+            if (obfuscateLabels && !string.IsNullOrWhiteSpace(explicitFor))
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Option '--obfuscate-labels' cannot be combined with '--for {targetSpec}'. Interactive '{targetSpec}' slides require an unmasked image with client-side occlusion boxes (use '--emit-boxes-json' without '--obfuscate-labels').",
+                    context.GlobalOptions.Json);
+
             bool detectLabelsOnly = (emitBoxesYaml || emitBoxesJson) && !obfuscateLabels;
 
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "dpi", 72, 600, out int? dpi, out var dpiErr))
@@ -172,6 +179,8 @@ public sealed partial class PdfCliCommand
 
             if (!extractRes.IsSuccess)
                 return extractRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var warnings = await CollectRuntimeWarningsAsync(context);
 
             bool includeNotes = targetSpec == "diagram-explore";
             bool verbose = context.GlobalOptions.Verbose;
@@ -300,8 +309,6 @@ public sealed partial class PdfCliCommand
             if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf text <pdfPath|docId> [--pages 1-5|all] [--format markdown|json] [--headings-only] [--include-captions] [-o file]", context.GlobalOptions.Json);
 
-            var warnings = await CollectRuntimeWarningsAsync(context);
-
             var rawTarget = context.PositionalArgs[1].Trim();
             var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
             var resolvedTarget = File.Exists(rawTarget)
@@ -324,6 +331,8 @@ public sealed partial class PdfCliCommand
             var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, pdfFormat, includeCaptions, headingQuery: headingQuery, ct: context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var warnings = await CollectRuntimeWarningsAsync(context);
 
             var v = res.Value;
             if (headingsOnly)
@@ -443,8 +452,6 @@ public sealed partial class PdfCliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            var runtimeWarnings = await CollectRuntimeWarningsAsync(context);
-
             if (!CliCommandHelpers.TryParseBoundedIntOption(context, "split-level", 1, 6, 2, out int splitLevel, out var slErr))
                 return slErr!.Value;
             if (!CliCommandHelpers.TryParseBoundedIntOption(context, "folder-threshold", 1, 6, 2, out int folderThreshold, out var ftErr))
@@ -497,11 +504,14 @@ public sealed partial class PdfCliCommand
                 MaskPaddingPx: maskPaddingPx,
                 SplitPanels: context.HasFlag("split-panels"),
                 PreserveVectors: context.HasFlag("preserve-vectors"),
+                Offline: context.HasFlag("offline"),
                 OnProgress: onProgress);
 
             var unpackRes = await unpackPdfHandler.HandleAsync(command, context.CancellationToken);
             if (!unpackRes.IsSuccess)
                 return unpackRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var runtimeWarnings = await CollectRuntimeWarningsAsync(context);
 
             var v = unpackRes.Value;
             var allWarnings = new List<string>(runtimeWarnings);

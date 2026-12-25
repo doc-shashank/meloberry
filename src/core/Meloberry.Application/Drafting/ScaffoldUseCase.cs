@@ -52,7 +52,7 @@ public sealed class GenerateScaffoldHandler(
                 command.InlineJson,
                 command.InputFilePath,
                 entityLabel: "Blueprint",
-                missingInputErrorCode: "Json.FileNotFound",
+                missingInputErrorCode: "File.NotFound",
                 missingInputMessage: $"Blueprint file '{command.InputFilePath}' was not found.",
                 cancellationToken: cancellationToken);
             if (!rawRes.IsSuccess) return rawRes.Error!;

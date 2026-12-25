@@ -5,19 +5,38 @@ namespace Meloberry.Infrastructure.Kernel;
 
 public sealed class MeloberryStorageOptions : IStoragePathProvider
 {
-    public string AppDataDirectory { get; set; } = ResolveDefaultAppDataDirectory();
+    public string AppDataDirectory { get; set; }
+    public string? OnnxBaseDirectory { get; set; }
+
+    public MeloberryStorageOptions()
+    {
+        var (appData, onnxBase) = ResolveDefaultDirectories();
+        AppDataDirectory = appData;
+        OnnxBaseDirectory = onnxBase;
+    }
+
     public string SessionsDirectory => Path.Combine(AppDataDirectory, "sessions");
     public string UploadsDirectory => Path.Combine(AppDataDirectory, "uploads");
     public string AppSettingsDbPath => Path.Combine(AppDataDirectory, "app_settings.db");
     public string PdfCacheDirectory => Path.Combine(AppDataDirectory, "pdf_cache");
     public string LogsDirectory => Path.Combine(AppDataDirectory, "logs");
 
-    internal static string ResolveDefaultAppDataDirectory()
+    public static string CanonicalDefaultAppDataDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meloberry", "studio");
+
+    internal static string ResolveDefaultAppDataDirectory() => ResolveDefaultDirectories().AppDataDirectory;
+
+    internal static (string AppDataDirectory, string? OnnxBaseDirectory) ResolveDefaultDirectories()
     {
         var overrideDir = Environment.GetEnvironmentVariable("MBY_APP_DATA");
-        return !string.IsNullOrWhiteSpace(overrideDir)
-            ? Path.GetFullPath(overrideDir)
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meloberry", "studio");
+        if (!string.IsNullOrWhiteSpace(overrideDir))
+            return (Path.GetFullPath(overrideDir), null);
+
+        var tempOverrideDir = Environment.GetEnvironmentVariable("MBY_APP_DATA_TEMP");
+        if (!string.IsNullOrWhiteSpace(tempOverrideDir))
+            return (Path.GetFullPath(tempOverrideDir), Path.Combine(CanonicalDefaultAppDataDirectory, "onnx"));
+
+        return (CanonicalDefaultAppDataDirectory, null);
     }
 }
 

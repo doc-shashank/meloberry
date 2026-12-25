@@ -10,35 +10,56 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class CheckCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "readiness", "lint" };
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "blueprint" };
+    private const string UsageText = "check <session|draft> [args...]";
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
+        new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["session"] = new(
+                Usage: "check session [addr] [--session id]",
+                Description: "Runs mandatory lint validation on a persisted workspace session or sub-entity (exits 2 on errors).",
+                OptionsHelp: ["--session <id>  Target managed session ID (auto-detected from .meloberry-session if present)."],
+                Examples: ["mby check session Session_2026... --quiet --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" }),
+            ["draft"] = new(
+                Usage: "check draft [--readiness] [--workspace dir] [--session id] [--blueprint file|-]",
+                Description: "Runs full completeness + content lint gate on a workspace draft or canonical session.json (exits 2 on errors unless --readiness is passed).",
+                OptionsHelp:
+                [
+                    "--readiness           Always exit 0 with the structured readiness report instead of failing with exit 2.",
+                    "--workspace <dir>     Target workspace directory (defaults to CWD or .meloberry-session pointer).",
+                    "--session <id>        Target managed session ID.",
+                    "--blueprint <file|->  Draft blueprint or canonical session.json file path, or '-' (stdin)."
+                ],
+                Examples:
+                [
+                    "mby check draft --workspace ./my_ws --json",
+                    "mby check draft --readiness --workspace ./my_ws --json",
+                    "mby check draft --blueprint ./session.json --json"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "readiness" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "blueprint" })
+        };
 
     public CheckCliCommand()
         : base(new CommandDescriptor(
             Verb: "check",
-            Usage: "check <addr> [--quiet] [--verbose] | check --readiness|--lint [--workspace dir] [--blueprint file|-]",
-            Description: "Runs mandatory lint validation on a persisted workspace/sub-entity, or evaluates & lints the active workspace draft (--readiness / --lint).",
+            Usage: UsageText,
+            Description: "Runs lint validation on a persisted session ('check session') or evaluates & lints a workspace draft / session.json ('check draft').",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
-            Prerequisites: "Target workspace or sub-entity must exist for '<addr>' lint (exits 2 on errors). '--readiness' inspects & lints the workspace draft (exits 0 with isReady/invalidSpecs). '--lint' runs the same full draft lint gate and exits 2 if any spec is missing or invalid.",
-            OptionsHelp:
-            [
-                "--quiet               Omit empty issues/components arrays when clean.",
-                "--verbose             Include full issue/component details.",
-                "--readiness           Evaluate draft completeness and full content lint (always exits 0 for valid drafts).",
-                "--lint                Run full content lint + completeness gate on the active workspace draft (exits 2 on any missing or invalid spec).",
-                "--session <id>        Target managed session ID (auto-detected from .meloberry-session if present).",
-                "--workspace <dir>     Workspace directory for --readiness / --lint (defaults to CWD or .meloberry-session pointer).",
-                "--blueprint <file|->  Draft blueprint JSON file or '-' (stdin) for --readiness / --lint."
-            ],
+            AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "readiness" },
+            AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "blueprint" },
+            Prerequisites: "Use 'check session <addr>' to lint a persisted session, or 'check draft [--readiness]' to lint a workspace draft or session.json.",
             Examples:
             [
-                "mby check Session_2026... --quiet --json",
-                "mby check --readiness --workspace ./my_ws --json",
-                "mby check --lint --workspace ./my_ws --json",
-                "mby check --readiness --blueprint - --json"
-            ]))
+                "mby check session Session_2026... --quiet --json",
+                "mby check draft --workspace ./my_ws --json",
+                "mby check draft --readiness --workspace ./my_ws --json",
+                "mby check draft --blueprint ./session.json --json"
+            ],
+            Subcommands: SubcommandDocs))
     {
     }
 
@@ -49,15 +70,16 @@ public sealed class CheckCliCommand : CliCommand
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
-            bool isReadiness = context.HasFlag("readiness");
-            bool isDraftLint = context.HasFlag("lint");
+            if (context.PositionalArgs.Count < 1)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
-            if (isReadiness || isDraftLint)
+            var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
+            if (sub == "draft")
             {
-                var modeFlag = isDraftLint ? "--lint" : "--readiness";
-                if (context.PositionalArgs.Count > 0)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Do not pass a positional <addr> when using {modeFlag}.", context.GlobalOptions.Json);
+                if (context.PositionalArgs.Count > 1)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby check draft [--readiness] [--workspace dir] [--session id] [--blueprint file|-]", context.GlobalOptions.Json);
 
+                bool readinessOnly = context.HasFlag("readiness");
                 var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
                 if (errExit is not null) return errExit.Value;
 
@@ -70,7 +92,7 @@ public sealed class CheckCliCommand : CliCommand
                         return resolved.ToExitCode(context.Console, context.GlobalOptions.Json);
                     targetWorkspace = resolved.Value.StorageDirectory;
                 }
-                else if (string.IsNullOrWhiteSpace(targetWorkspace))
+                else if (string.IsNullOrWhiteSpace(targetWorkspace) && string.IsNullOrWhiteSpace(blueprintFile) && inlineBlueprint is null)
                 {
                     var pointerId = sessionResolver.TryReadPointerSessionId();
                     if (!string.IsNullOrWhiteSpace(pointerId))
@@ -89,7 +111,7 @@ public sealed class CheckCliCommand : CliCommand
 
                 var reportVal = readinessRes.Value;
                 var jsonReport = BuildReadinessJsonPayload(reportVal, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet);
-                if (isDraftLint && !reportVal.IsReady)
+                if (!readinessOnly && !reportVal.IsReady)
                 {
                     if (context.GlobalOptions.Json)
                     {
@@ -107,15 +129,21 @@ public sealed class CheckCliCommand : CliCommand
                 return ExitCodes.Success;
             }
 
-            if (context.NamedOptions.ContainsKey("workspace") || context.NamedOptions.ContainsKey("blueprint"))
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Options '--workspace' and '--blueprint' on 'check' require '--readiness' or '--lint'.", context.GlobalOptions.Json);
+            if (sub != "session")
+            {
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unknown check subcommand '{sub}'. Use 'session' or 'draft'.",
+                    context.GlobalOptions.Json);
+            }
 
             string targetAddr;
-            if (context.PositionalArgs.Count == 1)
+            if (context.PositionalArgs.Count == 2)
             {
-                targetAddr = context.PositionalArgs[0];
+                targetAddr = context.PositionalArgs[1];
             }
-            else if (context.PositionalArgs.Count == 0 &&
+            else if (context.PositionalArgs.Count == 1 &&
                      (!string.IsNullOrWhiteSpace(context.GetOptionValue("session")) ||
                       !string.IsNullOrWhiteSpace(sessionResolver.TryReadPointerSessionId())))
             {
@@ -126,7 +154,7 @@ public sealed class CheckCliCommand : CliCommand
             }
             else
             {
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: check <addr> | check --readiness|--lint [--session id] [--workspace dir] [--blueprint file|-]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby check session [addr] [--session id]", context.GlobalOptions.Json);
             }
 
             var result = await useCase.HandleAsync(

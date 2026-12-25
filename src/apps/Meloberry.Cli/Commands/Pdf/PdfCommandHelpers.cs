@@ -65,7 +65,7 @@ public sealed partial class PdfCliCommand
         {
             var warnings = new List<string>();
             if (!status.IsInstalled || !status.PretrainedModelInstalled)
-                warnings.Add("PDF ONNX runtime/model not installed ('mby pdf install').");
+                warnings.Add("PDF ONNX runtime/model not installed ('mby pdf runtime install').");
             return warnings;
         }
 
@@ -126,6 +126,12 @@ public sealed partial class PdfCliCommand
                 !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
             {
                 error = $"Invalid bounding box '{raw}'. Expected four comma-separated numbers: x,y,w,h.";
+                return false;
+            }
+
+            if (x <= 1.0 && y <= 1.0 && w <= 1.0 && h <= 1.0)
+            {
+                error = $"Bounding box '{raw}' looks like normalized 0..1 fractions. '--box'/'--rect' require PDF points (e.g. on a 612x792 page: 72,100,400,250).";
                 return false;
             }
 

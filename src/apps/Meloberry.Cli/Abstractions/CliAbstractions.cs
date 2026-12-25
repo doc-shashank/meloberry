@@ -32,7 +32,12 @@ public sealed class TestConsole(string? inputText = null) : IConsole
     public string StandardError => _error.ToString();
 }
 
-public sealed record GlobalCliOptions(bool Json, string? AppDataDirectory = null, bool Quiet = false, bool Verbose = false);
+public sealed record GlobalCliOptions(
+    bool Json,
+    string? AppDataDirectory = null,
+    bool Quiet = false,
+    bool Verbose = false,
+    bool IsTempAppData = false);
 
 public sealed class CliInvocationContext(
     IConsole console,
@@ -65,7 +70,9 @@ public sealed record SubcommandHelp(
     string Usage,
     string Description,
     IReadOnlyList<string>? OptionsHelp = null,
-    IReadOnlyList<string>? Examples = null);
+    IReadOnlyList<string>? Examples = null,
+    IReadOnlySet<string>? AllowedFlagOptions = null,
+    IReadOnlySet<string>? AllowedValueOptions = null);
 
 public sealed record CommandDescriptor(
     string Verb,

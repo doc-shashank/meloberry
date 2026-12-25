@@ -8,7 +8,7 @@ internal static class JsonInputLoader
     public static async Task<Result<string>> ReadInlineOrFileAsync(
         string jsonOrPath,
         CancellationToken cancellationToken = default,
-        string missingFileErrorCode = "Json.FileNotFound",
+        string missingFileErrorCode = "File.NotFound",
         IWorkingDirectoryProvider? workingDirectoryProvider = null)
     {
         var trimmed = (jsonOrPath ?? string.Empty).TrimStart('\uFEFF').Trim();
@@ -53,7 +53,7 @@ internal static class JsonInputLoader
         {
             var path = inputFilePath.Trim();
             if (!workingDirectoryProvider.FileExists(path))
-                return new Error("Json.FileNotFound", $"{entityLabel} file '{path}' was not found.", ErrorType.NotFound);
+                return new Error("File.NotFound", $"{entityLabel} file '{path}' was not found.", ErrorType.NotFound);
 
             var resolvedPath = workingDirectoryProvider.ResolvePath(path);
             return (await File.ReadAllTextAsync(resolvedPath, cancellationToken)).TrimStart('\uFEFF');

@@ -10,16 +10,18 @@ namespace Meloberry.Cli.Commands;
 public sealed class ReviewCliCommand : CliCommand
 {
     private const string UsageText =
-        "review <status|insights|dashboard|exam|reconcile|build|cram|export> [args...]";
+        "review <status|insights|dashboard|config|exam|reconcile|build|export> [args...]";
+
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "preview", "no-wait", "all-themes", "include-layout", "prune-orphans", "leeches-only", "prompt"
+        "preview", "no-wait", "all-themes", "include-layout", "prune-orphans", "leeches-only", "prompt", "cram"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "limit", "top", "workspace", "kind", "out", "theme", "days", "leech-threshold", "name", "date", "daily-cap"
+        "limit", "workspace", "kind", "out", "theme", "days", "leech-threshold", "name", "date", "daily-cap", "platform"
     };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
@@ -35,18 +37,22 @@ public sealed class ReviewCliCommand : CliCommand
                     "--limit <n>       Max due cards returned (default 30, range 1..500).",
                     "--leeches-only    Show only flagged leech cards."
                 ],
-                Examples: ["mby review status --json", "mby review status --quiet --json"]),
+                Examples: ["mby review status --json", "mby review status --quiet --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "leeches-only" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "kind", "limit" }),
             ["insights"] = new(
-                "review insights [--workspace id|path] [--top 15] [--leeches-only] [--prompt]",
+                "review insights [--workspace id|path] [--limit 15] [--leeches-only] [--prompt]",
                 "Hydrates weak/leech question diagnostics (compact structured items by default; pass --prompt to include Markdown brief in JSON).",
                 OptionsHelp:
                 [
                     "--workspace <id|path>  Filter to a workspace ID or workspace path.",
-                    "--top <n>              Max weak/leech items to hydrate (default 15, range 1..200).",
+                    "--limit <n>            Max weak/leech items to hydrate (default 15, range 1..200).",
                     "--leeches-only         Restrict to flagged leech cards.",
                     "--prompt               Include pre-rendered remediationPrompt Markdown inside --json output."
                 ],
-                Examples: ["mby review insights --workspace . --top 15 --json", "mby review insights --workspace . --prompt --json"]),
+                Examples: ["mby review insights --workspace . --limit 15 --json", "mby review insights --workspace . --prompt --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "leeches-only", "prompt" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "limit" }),
             ["dashboard"] = new(
                 "review dashboard [--workspace id] [--days 30] [--leech-threshold 4]",
                 "Returns SRS analytics KPIs, 14-day forecast, accuracy trend, topic mastery, weak cards, and exam targets.",
@@ -56,82 +62,124 @@ public sealed class ReviewCliCommand : CliCommand
                     "--days <n>             Rolling window in days (default 30, range 1..3650).",
                     "--leech-threshold <n>  Lapse threshold for leech classification (default 4, range 1..50)."
                 ],
-                Examples: ["mby review dashboard --json", "mby review dashboard --workspace Session_2026... --days 14 --json"]),
+                Examples: ["mby review dashboard --json", "mby review dashboard --workspace Session_2026... --days 14 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "days", "leech-threshold" }),
+            ["config"] = new(
+                "review config --leech-threshold <1..50>",
+                "Updates global spaced-repetition review configuration (such as the leech lapse threshold).",
+                OptionsHelp: ["--leech-threshold <1..50>  Global lapse threshold for classifying leeches."],
+                Examples: ["mby review config --leech-threshold 5 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "leech-threshold" }),
             ["exam"] = new(
-                "review exam <list [--workspace id] | set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40] | rm <wsId> | leech-threshold <n>>",
-                "Manages exam countdown targets and recalculates global leech threshold.",
-                OptionsHelp:
-                [
-                    "--workspace <id>  Filter 'exam list' to one workspace.",
-                    "--name <text>     Exam display name for 'exam set'.",
-                    "--date <iso>      Target exam date (YYYY-MM-DD or ISO-8601) for 'exam set'.",
-                    "--daily-cap <n>   Daily review cap for 'exam set' (default 40, range 1..500)."
-                ],
+                "review exam <list|set|rm> [args...]",
+                "Manages exam countdown targets ('list', 'set', 'rm').",
                 Examples:
                 [
                     "mby review exam list --json",
                     "mby review exam set Session_2026... --name \"Pathology Midterm\" --date 2026-05-15 --daily-cap 50 --json",
-                    "mby review exam rm Session_2026... --json",
-                    "mby review exam leech-threshold 5 --json"
+                    "mby review exam rm Session_2026... --json"
                 ]),
+            ["exam list"] = new(
+                "review exam list [--workspace id]",
+                "Lists configured exam countdown targets.",
+                OptionsHelp: ["--workspace <id>  Filter to one workspace."],
+                Examples: ["mby review exam list --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
+            ["exam set"] = new(
+                "review exam set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40]",
+                "Sets or updates an exam countdown target for a workspace.",
+                OptionsHelp:
+                [
+                    "--name <text>     Exam display name (required).",
+                    "--date <iso>      Target exam date YYYY-MM-DD or ISO-8601 (required).",
+                    "--daily-cap <n>   Daily review cap (default 40, range 1..500)."
+                ],
+                Examples: ["mby review exam set Session_2026... --name \"Pathology Midterm\" --date 2026-05-15 --daily-cap 50 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "name", "date", "daily-cap" }),
+            ["exam rm"] = new(
+                "review exam rm <wsId>",
+                "Removes an exam countdown target.",
+                Examples: ["mby review exam rm Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
             ["reconcile"] = new(
                 "review reconcile <wsId>",
                 "Reconciles SRS card IDs against stable refKey values for a persisted study session.",
-                Examples: ["mby review reconcile Session_2026... --json"]),
+                Examples: ["mby review reconcile Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["build"] = new(
-                "review build [--limit 30] [--workspace id] [--kind type] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]",
-                "Compiles a cross-workspace spaced-repetition review WebApp.",
-                Examples: ["mby review build --limit 30 -o ./review_web --all-themes --json"]),
-            ["cram"] = new(
-                "review cram [--limit 30] [--workspace id] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]",
-                "Compiles a non-destructive exam cram WebApp.",
-                Examples: ["mby review cram --workspace Session_2026... --leeches-only -o ./cram_web --json"]),
+                "review build [--cram] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]",
+                "Compiles a cross-workspace spaced-repetition review WebApp (or non-destructive exam cram WebApp with --cram).",
+                OptionsHelp:
+                [
+                    "--cram             Build a non-destructive exam cram deck from weakest/leech items instead of due SRS items.",
+                    "--limit <n>        Max items included (default 30, range 1..500).",
+                    "--workspace <id>   Restrict to one workspace ID.",
+                    "--kind <type>      Restrict standard review deck to one question kind.",
+                    "--leeches-only     Restrict --cram deck to flagged leeches.",
+                    "--prune-orphans    Remove schedule rows whose source workspace or question no longer exists.",
+                    "-o, --out <dir>    Output WebApp directory.",
+                    "--all-themes       Emit all 4 CSS themes.",
+                    "--theme <name>     Override default theme (berry|light|dark|paper).",
+                    "--preview          Serve built WebApp locally.",
+                    "--no-wait          Exit immediately after printing preview URL (with --preview)."
+                ],
+                Examples:
+                [
+                    "mby review build --limit 30 -o ./review_web --all-themes --json",
+                    "mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cram", "leeches-only", "prune-orphans", "all-themes", "preview", "no-wait" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit", "workspace", "kind", "out", "theme" }),
             ["export"] = new(
-                "review export <desktop|android> [out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--prune-orphans] [--include-layout]",
-                "Exports a due review deck as a portable .mbypkg v0 archive.",
-                Examples: ["mby review export android ./daily_review.mbypkg --limit 30 --json"])
+                "review export [--platform desktop|android] [--cram] [-o out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [--include-layout]",
+                "Exports a due review deck (or non-destructive cram deck with --cram) as a portable .mbypkg v0 archive.",
+                OptionsHelp:
+                [
+                    "--platform <p>     Target platform: 'desktop' (default) or 'android'.",
+                    "--cram             Export a cram deck from weakest/leech items instead of due SRS items.",
+                    "-o, --out <path>   Output .mbypkg file path or directory.",
+                    "--limit <n>        Max items included (default 30, range 1..500).",
+                    "--workspace <id>   Restrict to one workspace ID.",
+                    "--kind <type>      Restrict standard review deck to one question kind.",
+                    "--leeches-only     Restrict --cram deck to flagged leeches.",
+                    "--prune-orphans    Remove orphaned schedule rows.",
+                    "--include-layout   Bundle non-default layout profiles."
+                ],
+                Examples:
+                [
+                    "mby review export --platform android -o ./daily_review.mbypkg --limit 30 --json",
+                    "mby review export --platform android --cram --leeches-only -o ./cram_pack.mbypkg --json"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cram", "leeches-only", "prune-orphans", "include-layout" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "limit", "workspace", "kind" })
         };
 
     public ReviewCliCommand()
         : base(new CommandDescriptor(
             Verb: "review",
             Usage: UsageText,
-            Description: "Inspects due spaced-repetition cards, analytics dashboards, exam targets, hydrated weak/leech dossiers, refKey reconciliation, and review/cram decks.",
+            Description: "Inspects due spaced-repetition cards, analytics dashboards, SRS config, exam targets, hydrated weak/leech dossiers, refKey reconciliation, and review/cram decks.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Populated automatically when study telemetry is ingested via 'mby analyze --ingest' or live '/api/analysis' sessions (stored in <app-data>/review_schedule.db).",
-            OptionsHelp:
-            [
-                "--limit <n>            Maximum items on status/build/cram/export (default 30, range 1..500).",
-                "--top <n>              Maximum weak/leech items to hydrate on 'review insights' (default 15, range 1..200).",
-                "--workspace <id>       Restrict queue/deck/dashboard/exam/insights to a workspace ID (or path for insights).",
-                "--kind <type>          Restrict queue/deck to a single question kind (e.g. mcq, flashcard, case).",
-                "--leeches-only         Restrict status/insights/cram to flagged leech cards.",
-                "--prompt               Include pre-rendered remediationPrompt Markdown in 'review insights --json'.",
-                "--days <n>             Rolling window in days for 'review dashboard' (default 30).",
-                "--leech-threshold <n>  Leech lapse threshold for 'review dashboard' (default 4, range 1..50).",
-                "--name <text>          Exam name for 'review exam set'.",
-                "--date <iso>           Target exam date (YYYY-MM-DD or ISO-8601) for 'review exam set'.",
-                "--daily-cap <n>        Daily review cap for 'review exam set' (default 40, range 1..500).",
-                "-o, --out <dir>        Output WebApp directory for 'review build' or 'review cram'.",
-                "--all-themes           Emit all 4 CSS themes (berry, light, dark, paper) on 'review build' or 'review cram'.",
-                "--theme <name>         Override default theme on 'review build' or 'review cram' (berry|light|dark|paper).",
-                "--include-layout       Bundle non-default layout profiles on 'review export'.",
-                "--prune-orphans        Remove schedule rows whose source workspace or question no longer exists.",
-                "--preview              Serve built WebApp locally after 'review build' or 'review cram'.",
-                "--no-wait              Exit immediately after printing preview URL (with --preview)."
-            ],
+            Prerequisites: "Populated automatically when study telemetry is ingested via 'mby analyze ingest' or live '/api/analysis' sessions (stored in <app-data>/review_schedule.db).",
             Examples:
             [
                 "mby review status --json",
                 "mby review dashboard --json",
-                "mby review insights --workspace . --top 15 --json",
+                "mby review insights --workspace . --limit 15 --json",
+                "mby review config --leech-threshold 5 --json",
                 "mby review exam set Session_2026... --name \"Midterm\" --date 2026-05-15 --json",
                 "mby review reconcile Session_2026... --json",
                 "mby review build --limit 30 -o ./review_web --all-themes --json",
-                "mby review cram --workspace Session_2026... --leeches-only -o ./cram_web --json",
-                "mby review export android ./daily_review.mbypkg --limit 30 --json"
+                "mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json",
+                "mby review export --platform android -o ./daily_review.mbypkg --limit 30 --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -153,9 +201,6 @@ public sealed class ReviewCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
-                return limitErr!.Value;
-
             var workspaceFilter = context.GetOptionValue("workspace");
             var kindFilter = context.GetOptionValue("kind");
             bool pruneOrphans = context.HasFlag("prune-orphans");
@@ -167,6 +212,9 @@ public sealed class ReviewCliCommand : CliCommand
                 {
                     if (context.PositionalArgs.Count != 1)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review status [--workspace id] [--kind type] [--limit 30] [--leeches-only]", context.GlobalOptions.Json);
+
+                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
+                        return limitErr!.Value;
 
                     var res = await dueQueueHandler.HandleAsync(
                         new GetDueReviewQueueQuery(limit, workspaceFilter, kindFilter, LeechesOnly: leechesOnly),
@@ -180,9 +228,9 @@ public sealed class ReviewCliCommand : CliCommand
                 case "insights":
                 {
                     if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review insights [--workspace id|path] [--top 15] [--leeches-only] [--prompt]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review insights [--workspace id|path] [--limit 15] [--leeches-only] [--prompt]", context.GlobalOptions.Json);
 
-                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "top", 1, 200, 15, out int top, out int? topErr))
+                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 200, 15, out int top, out int? topErr))
                         return topErr!.Value;
 
                     var res = await hydrateInsightsWorkflow.HandleAsync(
@@ -266,6 +314,24 @@ public sealed class ReviewCliCommand : CliCommand
                     return ExitCodes.Success;
                 }
 
+                case "config":
+                {
+                    if (context.PositionalArgs.Count != 1)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review config --leech-threshold <1..50>", context.GlobalOptions.Json);
+
+                    if (!CliCommandHelpers.TryParseOptionalIntOption(context, "leech-threshold", 1, 50, out int? optThresh, out int? optErr))
+                        return optErr!.Value;
+                    if (!optThresh.HasValue)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby review config --leech-threshold <1..50>", context.GlobalOptions.Json);
+
+                    var res = await examTargetsHandler.UpdateLeechThresholdAsync(new UpdateLeechThresholdCommand(optThresh.Value), context.CancellationToken);
+                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var payload = new { leechThreshold = optThresh.Value, activeLeechCount = res.Value };
+                    CliCommandHelpers.WriteOutput(context, payload, $"Updated leech threshold to {optThresh.Value} (activeLeeches={res.Value}).");
+                    return ExitCodes.Success;
+                }
+
                 case "exam":
                     return await HandleExamAsync(context, workspaceFilter);
 
@@ -281,77 +347,45 @@ public sealed class ReviewCliCommand : CliCommand
                     return ExitCodes.Success;
                 }
 
-                case "cram":
-                {
-                    if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review cram [--limit 30] [--workspace id] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]", context.GlobalOptions.Json);
-
-                    var outDir = context.GetOptionValue("out");
-                    if (outDir is not null && string.IsNullOrWhiteSpace(outDir))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
-
-                    bool preview = context.HasFlag("preview");
-                    bool noWait = context.HasFlag("no-wait");
-                    bool allThemes = context.HasFlag("all-themes");
-                    var themeOverride = context.GetOptionValue("theme");
-
-                    var cramRes = await buildCramDeckWorkflow.BuildWebAppAsync(
-                        new BuildCramDeckCommand(
-                            Limit: limit,
-                            WorkspaceId: workspaceFilter,
-                            LeechesOnly: leechesOnly,
-                            OutputDirectory: outDir,
-                            IncludeAllThemes: allThemes,
-                            ThemeOverride: themeOverride,
-                            PruneOrphans: pruneOrphans),
-                        context.CancellationToken);
-
-                    if (!cramRes.IsSuccess)
-                        return cramRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    if (!preview)
-                    {
-                        var v = cramRes.Value;
-                        CliCommandHelpers.WriteOutput(
-                            context,
-                            v,
-                            $"Built non-destructive cram deck '{v.Title}' ({v.IncludedCount} item(s) across {v.SourceWorkspaceCount} workspace(s)) at '{v.IndexHtmlPath}'.");
-                        return ExitCodes.Success;
-                    }
-
-                    return await previewHost.ServeDirectoryAsync(
-                        cramRes.Value.OutputDirectory,
-                        context.Console,
-                        noWait,
-                        context.GlobalOptions.Json,
-                        context.GlobalOptions.Quiet,
-                        context.CancellationToken);
-                }
-
                 case "build":
                 {
                     if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review build [--limit 30] [--workspace id] [--kind type] [--prune-orphans] [-o webDir] [--all-themes] [--preview] [--no-wait]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review build [--cram] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]", context.GlobalOptions.Json);
+
+                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
+                        return limitErr!.Value;
 
                     var outDir = context.GetOptionValue("out");
                     if (outDir is not null && string.IsNullOrWhiteSpace(outDir))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
 
+                    bool cramMode = context.HasFlag("cram");
                     bool preview = context.HasFlag("preview");
                     bool noWait = context.HasFlag("no-wait");
                     bool allThemes = context.HasFlag("all-themes");
                     var themeOverride = context.GetOptionValue("theme");
 
-                    var buildRes = await buildReviewDeckWorkflow.BuildWebAppAsync(
-                        new BuildReviewDeckCommand(
-                            Limit: limit,
-                            WorkspaceId: workspaceFilter,
-                            QuestionKind: kindFilter,
-                            OutputDirectory: outDir,
-                            IncludeAllThemes: allThemes,
-                            ThemeOverride: themeOverride,
-                            PruneOrphans: pruneOrphans),
-                        context.CancellationToken);
+                    var buildRes = cramMode
+                        ? await buildCramDeckWorkflow.BuildWebAppAsync(
+                            new BuildCramDeckCommand(
+                                Limit: limit,
+                                WorkspaceId: workspaceFilter,
+                                LeechesOnly: leechesOnly,
+                                OutputDirectory: outDir,
+                                IncludeAllThemes: allThemes,
+                                ThemeOverride: themeOverride,
+                                PruneOrphans: pruneOrphans),
+                            context.CancellationToken)
+                        : await buildReviewDeckWorkflow.BuildWebAppAsync(
+                            new BuildReviewDeckCommand(
+                                Limit: limit,
+                                WorkspaceId: workspaceFilter,
+                                QuestionKind: kindFilter,
+                                OutputDirectory: outDir,
+                                IncludeAllThemes: allThemes,
+                                ThemeOverride: themeOverride,
+                                PruneOrphans: pruneOrphans),
+                            context.CancellationToken);
 
                     if (!buildRes.IsSuccess)
                         return buildRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -359,10 +393,11 @@ public sealed class ReviewCliCommand : CliCommand
                     if (!preview)
                     {
                         var v = buildRes.Value;
+                        var label = cramMode ? "non-destructive cram deck" : "review deck";
                         CliCommandHelpers.WriteOutput(
                             context,
                             v,
-                            $"Built review deck '{v.Title}' ({v.IncludedCount} item(s) across {v.SourceWorkspaceCount} workspace(s)) at '{v.IndexHtmlPath}'.");
+                            $"Built {label} '{v.Title}' ({v.IncludedCount} item(s) across {v.SourceWorkspaceCount} workspace(s)) at '{v.IndexHtmlPath}'.");
                         return ExitCodes.Success;
                     }
 
@@ -377,18 +412,29 @@ public sealed class ReviewCliCommand : CliCommand
 
                 case "export":
                 {
-                    if (context.PositionalArgs.Count is < 2 or > 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review export <desktop|android> [out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--prune-orphans] [--include-layout]", context.GlobalOptions.Json);
+                    if (context.PositionalArgs.Count != 1)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review export [--platform desktop|android] [--cram] [-o out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [--include-layout]", context.GlobalOptions.Json);
 
-                    var platform = context.PositionalArgs[1];
-                    var outPath = context.PositionalArgs.Count == 3
-                        ? context.PositionalArgs[2]
-                        : context.GetOptionValue("out");
+                    if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
+                        return limitErr!.Value;
+
+                    var platform = context.GetOptionValue("platform") ?? "desktop";
+                    var outPath = context.GetOptionValue("out");
+                    bool cramMode = context.HasFlag("cram");
                     bool includeLayout = context.HasFlag("include-layout");
 
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        buildReviewDeckWorkflow.ExportPackageAsync(
+                    var exportTask = cramMode
+                        ? buildCramDeckWorkflow.ExportPackageAsync(
+                            new ExportCramDeckCommand(
+                                TargetPlatform: platform,
+                                OutputPath: outPath,
+                                Limit: limit,
+                                WorkspaceId: workspaceFilter,
+                                LeechesOnly: leechesOnly,
+                                IncludeLayout: includeLayout,
+                                PruneOrphans: pruneOrphans),
+                            context.CancellationToken)
+                        : buildReviewDeckWorkflow.ExportPackageAsync(
                             new ExportReviewDeckCommand(
                                 TargetPlatform: platform,
                                 OutputPath: outPath,
@@ -397,15 +443,19 @@ public sealed class ReviewCliCommand : CliCommand
                                 QuestionKind: kindFilter,
                                 IncludeLayout: includeLayout,
                                 PruneOrphans: pruneOrphans),
-                            context.CancellationToken),
-                        v => $"Exported {v.TargetPlatform} review package '{v.Title}' ({v.IncludedCount} item(s)) to '{v.PackagePath}'.");
+                            context.CancellationToken);
+
+                    return await CliCommandHelpers.FinishAsync(
+                        context,
+                        exportTask,
+                        v => $"Exported {v.TargetPlatform} {(cramMode ? "cram" : "review")} package '{v.Title}' ({v.IncludedCount} item(s)) to '{v.PackagePath}'.");
                 }
 
                 default:
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown review subcommand '{sub}'. Use 'status', 'insights', 'dashboard', 'exam', 'reconcile', 'build', 'cram', or 'export'.",
+                        $"Unknown review subcommand '{sub}'. Use 'status', 'insights', 'dashboard', 'config', 'exam', 'reconcile', 'build', or 'export'.",
                         context.GlobalOptions.Json);
             }
         }
@@ -465,33 +515,8 @@ public sealed class ReviewCliCommand : CliCommand
                     return ExitCodes.Success;
                 }
 
-                case "leech-threshold":
-                {
-                    int threshold;
-                    if (context.PositionalArgs.Count >= 3)
-                    {
-                        if (!int.TryParse(context.PositionalArgs[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out threshold) || threshold < 1 || threshold > 50)
-                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid leech threshold '{context.PositionalArgs[2]}'. Provide an integer between 1 and 50.", context.GlobalOptions.Json);
-                    }
-                    else
-                    {
-                        if (!CliCommandHelpers.TryParseOptionalIntOption(context, "leech-threshold", 1, 50, out int? optThresh, out int? optErr))
-                            return optErr!.Value;
-                        if (!optThresh.HasValue)
-                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam leech-threshold <1..50>", context.GlobalOptions.Json);
-                        threshold = optThresh.Value;
-                    }
-
-                    var res = await examTargetsHandler.UpdateLeechThresholdAsync(new UpdateLeechThresholdCommand(threshold), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    var payload = new { leechThreshold = threshold, activeLeechCount = res.Value };
-                    CliCommandHelpers.WriteOutput(context, payload, $"Updated leech threshold to {threshold} (activeLeeches={res.Value}).");
-                    return ExitCodes.Success;
-                }
-
                 default:
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown exam action '{action}'. Use 'list', 'set', 'rm', or 'leech-threshold'.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown exam action '{action}'. Use 'list', 'set', or 'rm' (leech threshold moved to 'mby review config --leech-threshold <n>').", context.GlobalOptions.Json);
             }
         }
 

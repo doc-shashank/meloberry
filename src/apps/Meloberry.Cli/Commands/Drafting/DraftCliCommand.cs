@@ -15,15 +15,18 @@ namespace Meloberry.Cli.Commands;
 public sealed class DraftCliCommand : CliCommand
 {
     private const string UsageText = "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir]";
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "placeholders", "all-themes", "single-file", "verify", "static-only", "clear", "dry-run", "include-layout", "no-validate", "new-session"
+        "placeholders", "all-themes", "single-file", "verify", "static-only", "clear", "dry-run", "include-layout", "no-validate", "new-session",
+        "use-pdf", "no-use-pdf", "allow-placeholders", "no-allow-placeholders"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "workspace", "session", "view", "title", "desc", "mode",
-        "use-pdf", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
+        "source-text", "subtype", "qty", "notes", "modes",
         "data", "body-file", "out", "out-parent", "timeout",
         "export-target", "package-out", "target-platform", "theme", "attach-source"
     };
@@ -40,30 +43,38 @@ public sealed class DraftCliCommand : CliCommand
                     "--workspace <dir>      Target workspace directory.",
                     "--session <id>         Target managed session ID."
                 ],
-                Examples: ["mby draft get --workspace ./my_ws --json", "mby draft get --view full --json"]),
+                Examples: ["mby draft get --workspace ./my_ws --json", "mby draft get --view full --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "view", "workspace", "session" }),
             ["replace"] = new(
                 "draft replace <file|-> [--workspace dir] [--session id]",
                 "Replaces the workspace draft from a draft JSON file or stdin ('-').",
-                Examples: ["mby draft replace ./draft.json --workspace ./my_ws --json"]),
+                Examples: ["mby draft replace ./draft.json --workspace ./my_ws --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
             ["patch"] = new(
-                "draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--use-pdf bool] [--allow-placeholders bool] [--source-text s] [--workspace dir]",
+                "draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--use-pdf|--no-use-pdf] [--allow-placeholders|--no-allow-placeholders] [--source-text s] [--workspace dir] [--session id]",
                 "Patches top-level draft metadata fields.",
                 OptionsHelp:
                 [
-                    "--title / --desc <text>      Draft title or description (pass \"\" to clear).",
-                    "--mode <direct|liveAgent>    Workflow mode.",
-                    "--use-pdf <true|false>       Toggle PDF extraction guidance.",
-                    "--allow-placeholders <bool>  Persist allowPlaceholdersOnFinalize.",
-                    "--source-text <text>         Update or clear (\"\") inline draft source notes."
+                    "--title / --desc <text>                      Draft title or description (pass \"\" to clear).",
+                    "--mode <direct|liveAgent>                    Workflow mode.",
+                    "--use-pdf / --no-use-pdf                     Toggle PDF extraction guidance.",
+                    "--allow-placeholders / --no-allow-placeholders Toggle allowPlaceholdersOnFinalize.",
+                    "--source-text <text>                         Update or clear (\"\") inline draft source notes."
                 ],
-                Examples: ["mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --json"]),
+                Examples: ["mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --use-pdf --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "use-pdf", "no-use-pdf", "allow-placeholders", "no-allow-placeholders" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "mode", "source-text", "workspace", "session" }),
             ["comp"] = new(
-                "draft comp <add|rename|rm|move> [args...] [--workspace dir]",
+                "draft comp <add|rename|rm|move> [args...] [--workspace dir] [--session id]",
                 "Adds, renames, removes, or reorders (0-based index) article/quiz components.",
                 OptionsHelp: ["--title <text>  Component title for 'add' or 'rename'."],
-                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp move q1 0 --json"]),
+                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp move quiz_1 0 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "workspace", "session" }),
             ["spec"] = new(
-                "draft spec <add|update|rm|move|clone|move-to|set-content> [args...] [--workspace dir]",
+                "draft spec <add|update|rm|move|clone|move-to|set-content> [args...] [--workspace dir] [--session id]",
                 "Adds, updates, removes, clones, reorders (0-based), or sets content on specs.",
                 OptionsHelp:
                 [
@@ -79,24 +90,30 @@ public sealed class DraftCliCommand : CliCommand
                 [
                     "mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json",
                     "mby draft spec set-content a1 text_1 --body-file content/01_intro.md --json"
-                ]),
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "clear" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "qty", "subtype", "modes", "notes", "data", "body-file", "workspace", "session" }),
             ["batch"] = new(
                 "draft batch <plan.json|-> [--workspace dir] [--session id] [--no-validate]",
-                "Atomically applies a sequence of draft mutations from a JSON array or {\"steps\":[...]} plan.",
+                "Atomically applies a sequence of draft mutations from a JSON array or {\"steps\":[...]} plan. Step schema: {op, componentId?, specId?, kind?, title?, description?, topic?, quantity?, subtype?, modes?, notes?, data?, bodyFile?, contentMode?, targetIndex?, targetComponentId?}. Supported ops: patch-meta, add-comp, rename-comp, rm-comp, move-comp, add-spec, update-spec, rm-spec, move-spec, clone-spec, move-spec-to, set-content. Reference prior step IDs via '$prev.compId' / '$prev.specId'.",
                 OptionsHelp:
                 [
                     "--no-validate    Skip post-batch content validation (readiness still reports issues).",
                     "--workspace <d>  Target workspace directory.",
                     "--session <id>   Target managed session ID."
                 ],
-                Examples: ["mby draft batch ./plan.json --workspace ./my_ws --json", "mby draft batch - --workspace ./my_ws --json"]),
+                Examples: ["mby draft batch ./plan.json --workspace ./my_ws --json", "mby draft batch - --workspace ./my_ws --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-validate" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
             ["sync"] = new(
                 "draft sync <session.json|wsId> [--dry-run] [--workspace dir] [--session id]",
                 "Validates and syncs canonical session.json (or persisted workspace ID) into the active draft.",
                 OptionsHelp: ["--dry-run  Validate in memory without saving."],
-                Examples: ["mby draft sync ./session.json --dry-run --workspace ./my_ws --json"]),
+                Examples: ["mby draft sync ./session.json --dry-run --workspace ./my_ws --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dry-run" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
             ["finalize"] = new(
-                "draft finalize [--workspace dir] [--session id] [--placeholders] [-o webDir] [--out-parent dir] [--export-target webApp|mbypkg|both] [--package-out path] [--target-platform desktop|android] [--include-layout] [--theme name] [--all-themes] [--single-file] [--verify] [--static-only] [--timeout 30]",
+                "draft finalize [--workspace dir] [--session id] [--placeholders] [-o webDir] [--out-parent dir] [--export-target webApp|mbypkg|both] [--package-out path] [--target-platform desktop|android] [--include-layout] [--theme name] [--all-themes] [--single-file] [--new-session] [--attach-source file] [--verify] [--static-only] [--timeout 30]",
                 "Compiles and validates the workspace draft into a WebApp, portable .mbypkg v0 archive, or both.",
                 OptionsHelp:
                 [
@@ -114,7 +131,9 @@ public sealed class DraftCliCommand : CliCommand
                     "--attach-source <file>        Upload a source file (e.g. textbook PDF) into the Media Vault linked to the finalized session (repeatable).",
                     "--verify / --static-only      Verify built WebApp (--timeout 5..180)."
                 ],
-                Examples: ["mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"])
+                Examples: ["mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "placeholders", "include-layout", "all-themes", "single-file", "new-session", "verify", "static-only" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "out", "out-parent", "export-target", "package-out", "target-platform", "theme", "attach-source", "timeout" })
         };
 
     public DraftCliCommand()
@@ -402,7 +421,7 @@ public sealed class DraftCliCommand : CliCommand
             {
                 var fullPath = Path.GetFullPath(filePath!);
                 if (!File.Exists(fullPath))
-                    return CliResultExtensions.WriteNotFoundError(context.Console, "Json.FileNotFound", $"Batch plan file '{filePath}' was not found.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteNotFoundError(context.Console, "File.NotFound", $"Batch plan file '{filePath}' was not found.", context.GlobalOptions.Json);
                 rawJson = (await File.ReadAllTextAsync(fullPath, context.CancellationToken)).TrimStart('\uFEFF');
             }
 
@@ -513,22 +532,20 @@ public sealed class DraftCliCommand : CliCommand
             }
 
             bool? usePdf = null;
-            if (context.NamedOptions.ContainsKey("use-pdf"))
-            {
-                var rawBool = context.GetOptionValue("use-pdf") ?? string.Empty;
-                if (!bool.TryParse(rawBool, out var parsedBool))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --use-pdf '{rawBool}'. Pass 'true' or 'false'.", context.GlobalOptions.Json);
-                usePdf = parsedBool;
-            }
+            bool posUsePdf = context.HasFlag("use-pdf");
+            bool negUsePdf = context.HasFlag("no-use-pdf");
+            if (posUsePdf && negUsePdf)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot specify both '--use-pdf' and '--no-use-pdf' together.", context.GlobalOptions.Json);
+            if (posUsePdf) usePdf = true;
+            else if (negUsePdf) usePdf = false;
 
             bool? allowPlaceholders = null;
-            if (context.NamedOptions.ContainsKey("allow-placeholders"))
-            {
-                var rawBool = context.GetOptionValue("allow-placeholders") ?? string.Empty;
-                if (!bool.TryParse(rawBool, out var parsedBool))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --allow-placeholders '{rawBool}'. Pass 'true' or 'false'.", context.GlobalOptions.Json);
-                allowPlaceholders = parsedBool;
-            }
+            bool posAllowPh = context.HasFlag("allow-placeholders");
+            bool negAllowPh = context.HasFlag("no-allow-placeholders");
+            if (posAllowPh && negAllowPh)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot specify both '--allow-placeholders' and '--no-allow-placeholders' together.", context.GlobalOptions.Json);
+            if (posAllowPh) allowPlaceholders = true;
+            else if (negAllowPh) allowPlaceholders = false;
 
             var cmd = new MutateDraftCommand(
                 Mutation: new DraftMutation.PatchMeta(

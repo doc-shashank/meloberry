@@ -30,7 +30,7 @@ public sealed class HttpLocalWebHost(
         if (!Directory.Exists(fullDir) || !File.Exists(Path.Combine(fullDir, "index.html")))
         {
             return Task.FromResult(Result<ILocalWebServerHandle>.Failure(new Error(
-                "Analysis.TargetNotFound",
+                "Analytics.TargetNotFound",
                 $"WebApp directory '{directoryPath}' does not exist or is missing index.html.",
                 ErrorType.NotFound)));
         }

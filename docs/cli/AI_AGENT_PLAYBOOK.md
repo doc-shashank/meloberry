@@ -43,7 +43,7 @@ mby draft sync ./session.json --dry-run --workspace . --json
 mby draft sync ./session.json --workspace . --json
 
 # 5. Verify full lint & compile WebApp + all 4 themes + headless CDP verification
-mby check --lint --workspace . --json
+mby check draft --workspace . --json
 mby draft finalize --workspace . -o ./dist_web --all-themes --verify --json
 ```
 
@@ -55,9 +55,9 @@ For surgical multi-step draft edits without regenerating `session.json`, pass an
 
 ```bash
 # 1. Check native PDF engine & ONNX runtime status
-mby pdf status --json
+mby pdf runtime status --json
 
-# 2. One-shot unpack: extract text + figures arranged by heading into .meloberry/sources/<slug>/ & assets/<slug>/
+# 2. One-shot unpack: extract text + figures arranged by heading into .meloberry/sources/<slug>/
 mby pdf unpack ./chapter4.pdf --workspace . --pattern sections --json
 
 # 3. Fast heading outline, document bookmark tree, or page-range text saved to file (zero stdout bloat)
@@ -71,8 +71,8 @@ mby pdf render <docId> --pages 1-3 --json
 mby pdf ocr <figureId> --save-masks --json
 mby pdf latex <figureId> --json
 mby pdf add <docId> --page 1 --box 40,80,420,260 --category diagram --json
-mby pdf masks <figureId> add --rect 120,140,80,18 --label "Atrium" --json
-mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --obfuscate-labels --emit-boxes-json --for relabel --json
+mby pdf masks add <figureId> --rect 120,140,80,18 --label "Atrium" --json
+mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --emit-boxes-json --for relabel --json
 
 # 5. Direct PDF-to-draft bridges (with page-level sourceCitation metadata)
 mby pdf apply-spec <figureId> --topic relabel --workspace . --json
@@ -88,25 +88,25 @@ Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabe
 ```bash
 mby build ./session.json -o ./dist_web --all-themes --verify --json
 mby media library --kind image --limit 10 --json
-mby media assets --session Session_2026... --unused --json
+mby media assets list --session Session_2026... --unused --json
 ```
 
 ---
 
 ## 5. Spaced-Repetition Analytics, Telemetry & Review Decks (`mby analyze` & `mby review`)
 
-Study runs saved via `mby analyze <webDir> --ingest <report.json>`, `mby analyze --ingest <folder>`, or live `/api/analysis` automatically update `<app-data>/review_schedule.db`.
+Study runs saved via `mby analyze ingest <report.json> <webDir>`, `mby analyze ingest <folder>`, or live `/api/analysis` automatically update `<app-data>/review_schedule.db`.
 
 ```bash
 # Check due cards, dashboard KPIs, or hydrated weak/leech insights
 mby review status --json
 mby review dashboard --days 30 --json
-mby review insights --workspace . --top 15 --json
+mby review insights --workspace . --limit 15 --json
 
 # Build a cross-workspace review or non-destructive cram WebApp
 mby review build --limit 30 -o ./review_web --all-themes --json
-mby review cram --workspace Session_2026... --leeches-only -o ./cram_web --json
+mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json
 
 # Export a portable v0 review package for Android or Desktop
-mby review export android ./daily_review.mbypkg --limit 30 --json
+mby review export --platform android -o ./daily_review.mbypkg --limit 30 --json
 ```

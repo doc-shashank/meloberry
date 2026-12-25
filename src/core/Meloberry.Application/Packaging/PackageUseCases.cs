@@ -117,6 +117,7 @@ public sealed class ExportPackageHandler(
 
 public sealed class InspectPackageHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
+    IStoragePathProvider storagePathProvider,
     IPackageExporter packageExporter)
 {
     public Task<Result<PackageInspectionResult>> HandleAsync(
@@ -131,7 +132,9 @@ public sealed class InspectPackageHandler(
                 : Path.GetFullPath(Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), query.PackagePath.Trim()));
 
         string? destDir = query.CheckConflicts
-            ? workingDirectoryProvider.NormalizeDirectoryPath(query.DestinationDirectory)
+            ? (string.IsNullOrWhiteSpace(query.DestinationDirectory)
+                ? storagePathProvider.SessionsDirectory
+                : workingDirectoryProvider.NormalizeDirectoryPath(query.DestinationDirectory))
             : null;
 
         return packageExporter.InspectPackageAsync(
@@ -143,11 +146,16 @@ public sealed class InspectPackageHandler(
     }
 }
 
-public sealed class ImportPackageHandler(IWorkingDirectoryProvider workingDirectoryProvider, IPackageExporter packageExporter)
+public sealed class ImportPackageHandler(
+    IWorkingDirectoryProvider workingDirectoryProvider,
+    IStoragePathProvider storagePathProvider,
+    IPackageExporter packageExporter)
 {
     public async Task<Result<ImportPackageResponse>> HandleAsync(ImportPackageCommand command, CancellationToken cancellationToken = default)
     {
-        var destDir = workingDirectoryProvider.NormalizeDirectoryPath(command.DestinationDirectory);
+        var destDir = string.IsNullOrWhiteSpace(command.DestinationDirectory)
+            ? storagePathProvider.SessionsDirectory
+            : workingDirectoryProvider.NormalizeDirectoryPath(command.DestinationDirectory);
         var importRes = await packageExporter.ImportPackageAsync(
             command.PackagePath,
             destDir,

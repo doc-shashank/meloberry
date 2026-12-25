@@ -238,6 +238,16 @@ public interface IPdfFigureExtractionPort
         string? password,
         CancellationToken ct = default) =>
         IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh, onProgress, ct);
+    Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
+        string pdfPath,
+        string workspaceDirectory,
+        double? confidenceOverride,
+        bool refresh,
+        Action<PdfProgressDto>? onProgress,
+        string? password,
+        bool offline,
+        CancellationToken ct = default) =>
+        IngestPdfAsync(pdfPath, workspaceDirectory, confidenceOverride, refresh, onProgress, password, ct);
     Task<Result<IReadOnlyList<PdfExtractedFigureDto>>> ExtractFiguresAsync(
         PdfExtractRequest request,
         Action<PdfProgressDto>? onProgress = null,

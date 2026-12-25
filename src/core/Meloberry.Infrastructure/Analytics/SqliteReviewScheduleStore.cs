@@ -880,6 +880,8 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
             clauses.Add("WorkspaceId = $wsId");
         if (leechesOnly)
             clauses.Add("IsLeech = 1");
+        else
+            clauses.Add("(IsLeech = 1 OR Lapses > 0 OR Multiplier < 2.0 OR LastOutcome IN ('Again', 'Hard'))");
 
         var where = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
         var candidateCards = new List<ReviewCardState>();

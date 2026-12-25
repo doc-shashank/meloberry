@@ -100,7 +100,8 @@ internal sealed class DiffWebSpecRenderer : IWebSpecRenderer
                 rowsRaw,
                 specialModels,
                 expHtml,
-                dp.Placeholder));
+                dp.Placeholder),
+            RefKey: question.RefKey);
     }
 
     private static string RenderDiffFillCellHtml(string cellText, int slotIdx, WebSpecRenderContext ctx)
@@ -157,7 +158,8 @@ internal sealed class MechanismWebSpecRenderer : IWebSpecRenderer
                 mp.Title,
                 ctx.RenderOptionalTitleHtml(mp.Title),
                 steps,
-                expHtml));
+                expHtml),
+            RefKey: question.RefKey);
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
@@ -201,7 +203,8 @@ internal sealed class RelabelWebSpecRenderer : IWebSpecRenderer
                 rel.CaseSensitive,
                 boxes,
                 (rel.Distractors ?? []).ToList(),
-                expHtml));
+                expHtml),
+            RefKey: question.RefKey);
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)

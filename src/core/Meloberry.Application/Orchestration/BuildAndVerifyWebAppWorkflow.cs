@@ -68,7 +68,7 @@ public sealed class BuildWebAppHandler(
         if (command.Verify || command.StaticVerifyOnly)
         {
             if (verifyHandler is null)
-                return new Error("Verify.Unavailable", "Headless WebApp verifier is not configured.", ErrorType.Validation);
+                return new Error("Verify.Unavailable", "Headless WebApp verifier is not configured.", ErrorType.Failure);
 
             var verifyTarget = compiled.SingleFile ? compiled.IndexHtmlPath : compiled.OutputDirectory;
             var verRes = await verifyHandler.HandleAsync(

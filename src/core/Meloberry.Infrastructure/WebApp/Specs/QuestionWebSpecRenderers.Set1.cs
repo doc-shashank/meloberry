@@ -24,7 +24,8 @@ internal sealed class McqWebSpecRenderer : IWebSpecRenderer
         var explanationHtml = !string.IsNullOrWhiteSpace(mcq.Explanation) ? ctx.RenderSafeMarkdownHtml(mcq.Explanation) : null;
         return new SlideRenderModel(mcq.Id, "mcq", mergedLayout,
             new McqRenderModel(ctx.RenderSafeMarkdownHtml(mcq.Text), mcq.IsMultiCorrect, options, ctx.EncodeAssetPath(mcq.ImagePath), explanationHtml),
-            null, null, null);
+            null, null, null,
+            RefKey: question.RefKey);
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
@@ -56,7 +57,8 @@ internal sealed class FlashcardWebSpecRenderer : IWebSpecRenderer
 
         return new SlideRenderModel(card.Id, "flashcard", mergedLayout, null,
             new FlashcardRenderModel(BuildSideRenderModel(card.Front, fullLayout, ctx), BuildSideRenderModel(card.Back, fullLayout, ctx)),
-            null, null);
+            null, null,
+            RefKey: question.RefKey);
     }
 
     private static FlashcardSideRenderModel BuildSideRenderModel(
@@ -105,7 +107,8 @@ internal sealed class FillBlankWebSpecRenderer : IWebSpecRenderer
         }).ToList();
         var expHtml = !string.IsNullOrWhiteSpace(fb.Explanation) ? ctx.RenderSafeMarkdownHtml(fb.Explanation) : null;
         return new SlideRenderModel(question.Id, "fill-blank", mergedLayout, null, null, null, null,
-            FillBlank: new FillBlankRenderModel(promptHtml, blanks, fb.Fuzzy, fb.CaseSensitive, expHtml, fb.Placeholder));
+            FillBlank: new FillBlankRenderModel(promptHtml, blanks, fb.Fuzzy, fb.CaseSensitive, expHtml, fb.Placeholder),
+            RefKey: question.RefKey);
     }
 
     private static string RenderFillBlankPromptHtml(string template, WebSpecRenderContext ctx)
@@ -161,7 +164,8 @@ internal sealed class AssertionReasonWebSpecRenderer : IWebSpecRenderer
                 ctx.RenderSafeMarkdownHtml(ar.Reason),
                 ar.Answer,
                 ar.Scheme,
-                expHtml));
+                expHtml),
+            RefKey: question.RefKey);
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
@@ -200,7 +204,8 @@ internal sealed class SpotErrorWebSpecRenderer : IWebSpecRenderer
         }).ToList();
         var expHtml = !string.IsNullOrWhiteSpace(se.Explanation) ? ctx.RenderSafeMarkdownHtml(se.Explanation) : null;
         return new SlideRenderModel(question.Id, "spot-error", mergedLayout, null, null, null, null,
-            SpotError: new SpotErrorRenderModel(segs, se.RequireFix, se.AllowNoError, se.NoError, expHtml, ctx.EncodeAssetPath(se.ImagePath)));
+            SpotError: new SpotErrorRenderModel(segs, se.RequireFix, se.AllowNoError, se.NoError, expHtml, ctx.EncodeAssetPath(se.ImagePath)),
+            RefKey: question.RefKey);
     }
 
     public void ContributeQuestionFeatures(SlideRenderModel s, WebAppFeatureAccumulator features)
