@@ -141,8 +141,13 @@ public static class DependencyInjection
         {
             var storage = sp.GetService<MeloberryStorageOptions>();
             var pdfOptions = new PdfInfrastructureOptions();
-            if (storage is not null && !string.IsNullOrWhiteSpace(storage.AppDataDirectory))
-                pdfOptions.AppDataDirectory = storage.AppDataDirectory;
+            if (storage is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(storage.AppDataDirectory))
+                    pdfOptions.AppDataDirectory = storage.AppDataDirectory;
+                if (!string.IsNullOrWhiteSpace(storage.OnnxBaseDirectory))
+                    pdfOptions.OnnxBaseDirectory = storage.OnnxBaseDirectory;
+            }
             configurePdf?.Invoke(pdfOptions);
             return pdfOptions;
         });

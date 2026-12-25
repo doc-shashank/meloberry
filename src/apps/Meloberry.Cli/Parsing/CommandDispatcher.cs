@@ -11,21 +11,23 @@ public sealed class CommandDispatcher(
     IEnumerable<CliCommand> commands,
     IServiceScopeFactory scopeFactory)
 {
-    private static readonly string[] GlobalValueOptions = ["app-data", "out"];
+    private static readonly string[] GlobalValueOptions = ["app-data", "app-data-temp", "out"];
     private static readonly string[] GlobalFlagOptions = ["json", "quiet", "verbose", "help", "version"];
+    private static readonly HashSet<string> EmptyOptionSet = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Dictionary<string, CliCommand> _commands =
         commands.ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
-    private readonly HashSet<string> _knownValueOptions = BuildKnownOptions(commands, c => c.Descriptor.AllowedValueOptions, GlobalValueOptions);
-    private readonly HashSet<string> _knownFlagOptions = BuildKnownOptions(commands, c => c.Descriptor.AllowedFlagOptions, GlobalFlagOptions);
+    private readonly HashSet<string> _knownValueOptions = BuildKnownOptions(commands, c => c.Descriptor.AllowedValueOptions, s => s.AllowedValueOptions, GlobalValueOptions);
+    private readonly HashSet<string> _knownFlagOptions = BuildKnownOptions(commands, c => c.Descriptor.AllowedFlagOptions, s => s.AllowedFlagOptions, GlobalFlagOptions);
 
     internal static HashSet<string> BuildKnownValueOptions(IEnumerable<CliCommand> commands) =>
-        BuildKnownOptions(commands, c => c.Descriptor.AllowedValueOptions, GlobalValueOptions);
+        BuildKnownOptions(commands, c => c.Descriptor.AllowedValueOptions, s => s.AllowedValueOptions, GlobalValueOptions);
 
     private static HashSet<string> BuildKnownOptions(
         IEnumerable<CliCommand> commands,
         Func<CliCommand, IReadOnlySet<string>?> selector,
+        Func<SubcommandHelp, IReadOnlySet<string>?> subSelector,
         string[] globals)
     {
         var set = new HashSet<string>(globals, StringComparer.OrdinalIgnoreCase);
@@ -34,6 +36,15 @@ public sealed class CommandDispatcher(
             var opts = selector(cmd);
             if (opts is not null)
                 set.UnionWith(opts);
+            if (cmd.Descriptor.Subcommands is not null)
+            {
+                foreach (var sub in cmd.Descriptor.Subcommands.Values)
+                {
+                    var subOpts = subSelector(sub);
+                    if (subOpts is not null)
+                        set.UnionWith(subOpts);
+                }
+            }
         }
         return set;
     }
@@ -50,9 +61,9 @@ public sealed class CommandDispatcher(
 
         try
         {
-            if (!TryParseArgs(args, envAgent, out var verb, out var positional, out var named, out var globals, out var showHelp, out var showVersion, out var parseErr))
+            if (!TryParseArgs(args, envAgent, out var verb, out var positional, out var named, out var globals, out var showHelp, out var showVersion, out var parseErrCode, out var parseErr))
             {
-                return CliResultExtensions.WriteValidationError(console, "Cli.ParseError", parseErr!, jsonMode);
+                return CliResultExtensions.WriteValidationError(console, parseErrCode ?? "Cli.ParseError", parseErr!, jsonMode);
             }
 
             jsonMode = globals.Json;
@@ -133,7 +144,7 @@ public sealed class CommandDispatcher(
                 return ExitCodes.Success;
             }
 
-            if (TryValidateCommandOptions(cliCommand, named, console, globals.Json, out var cmdOptExit))
+            if (TryValidateCommandOptions(cliCommand, positional, named, console, globals.Json, out var cmdOptExit))
                 return cmdOptExit;
 
             return await InvokeCommandAsync(cliCommand, console, globals, positional, named, cancellationToken);
@@ -148,26 +159,53 @@ public sealed class CommandDispatcher(
         }
     }
 
+    private static (IReadOnlySet<string> Flags, IReadOnlySet<string> Values, string ScopeLabel) ResolveEffectiveOptionSets(
+        CliCommand cliCommand,
+        IReadOnlyList<string> positional)
+    {
+        if (positional.Count >= 1 && cliCommand.Descriptor.Subcommands is not null)
+        {
+            var subKey = ResolveSubcommandKey(cliCommand.Descriptor.Subcommands, positional);
+            if (subKey is not null &&
+                cliCommand.Descriptor.Subcommands.TryGetValue(subKey, out var subHelp) &&
+                (subHelp.AllowedFlagOptions is not null || subHelp.AllowedValueOptions is not null))
+            {
+                return (
+                    subHelp.AllowedFlagOptions ?? EmptyOptionSet,
+                    subHelp.AllowedValueOptions ?? EmptyOptionSet,
+                    $"{cliCommand.Descriptor.Verb} {subKey}");
+            }
+        }
+
+        return (
+            cliCommand.Descriptor.AllowedFlagOptions ?? EmptyOptionSet,
+            cliCommand.Descriptor.AllowedValueOptions ?? EmptyOptionSet,
+            cliCommand.Descriptor.Verb);
+    }
+
     private static bool TryValidateCommandOptions(
         CliCommand cliCommand,
+        IReadOnlyList<string> positional,
         IReadOnlyDictionary<string, List<string>> named,
         IConsole console,
         bool json,
         out int exitCode)
     {
+        var (allowedFlags, allowedValues, scopeLabel) = ResolveEffectiveOptionSets(cliCommand, positional);
+
         foreach (var (optName, values) in named)
         {
             bool isFlag = values.Count == 0;
             bool supported = isFlag
-                ? cliCommand.Descriptor.AllowedFlagOptions?.Contains(optName) == true
-                : cliCommand.Descriptor.AllowedValueOptions?.Contains(optName) == true;
+                ? allowedFlags.Contains(optName)
+                : allowedValues.Contains(optName);
 
             if (!supported)
             {
                 exitCode = CliResultExtensions.WriteValidationError(
                     console,
                     "Cli.UnsupportedOption",
-                    $"Option '--{optName}' is not supported by command '{cliCommand.Descriptor.Verb}'.",
+                    $"Option '--{optName}' is not supported by command '{scopeLabel}'.",
                     json);
                 return true;
             }
@@ -199,7 +237,7 @@ public sealed class CommandDispatcher(
         var sb = new StringBuilder();
         sb.AppendLine("mby <command> [args] [options]");
         sb.AppendLine();
-        sb.AppendLine("Global flags: --json | --app-data <dir> | --quiet | --verbose | -h, --help | -v, --version");
+        sb.AppendLine("Global flags: --json | --app-data <dir> | --app-data-temp <dir> | --quiet | --verbose | -h, --help | -v, --version");
         sb.AppendLine();
         sb.AppendLine($"Cmds ({list.Count}):");
         foreach (var cmd in list)
@@ -370,7 +408,7 @@ public sealed class CommandDispatcher(
 
                 if (!string.Equals(requestedFull, activeFull, StringComparison.OrdinalIgnoreCase))
                 {
-                    overrideProvider = CliApplicationRunner.BuildServiceProvider(requestedFull);
+                    overrideProvider = CliApplicationRunner.BuildServiceProvider(requestedFull, isTempAppData: globals.IsTempAppData);
                     activeFactory = overrideProvider.GetRequiredService<IServiceScopeFactory>();
                 }
             }
@@ -385,6 +423,75 @@ public sealed class CommandDispatcher(
         }
     }
 
+    private (IReadOnlySet<string> Flags, IReadOnlySet<string> Values, string? ScopeLabel) PreScanCommandOptionSets(string[] args)
+    {
+        string? verb = null;
+        var leadingSubTokens = new List<string>(2);
+        CliCommand? matchedCmd = null;
+        IReadOnlySet<string> scanValues = _knownValueOptions;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            var token = args[i];
+            if (token == "--") break;
+
+            if (token is "-v" or "-h") continue;
+            if (token == "-o")
+            {
+                if (i + 1 < args.Length) i++;
+                continue;
+            }
+
+            if (token.StartsWith("--", StringComparison.Ordinal))
+            {
+                int eqIdx = token.IndexOf('=', 2);
+                if (eqIdx > 2) continue;
+                var opt = token[2..].ToLowerInvariant();
+                if (opt is "json" or "quiet" or "verbose" or "help" or "version") continue;
+                if (opt is "app-data" or "app-data-temp" || scanValues.Contains(opt))
+                {
+                    if (i + 1 < args.Length) i++;
+                }
+                continue;
+            }
+
+            if (token.Length > 1 && token[0] == '-')
+                continue;
+
+            if (verb is null)
+            {
+                verb = token;
+                if (_commands.TryGetValue(verb, out matchedCmd))
+                {
+                    var cmdVals = new HashSet<string>(["app-data", "app-data-temp", "out"], StringComparer.OrdinalIgnoreCase);
+                    if (matchedCmd.Descriptor.AllowedValueOptions is not null)
+                        cmdVals.UnionWith(matchedCmd.Descriptor.AllowedValueOptions);
+                    if (matchedCmd.Descriptor.Subcommands is not null)
+                    {
+                        foreach (var sub in matchedCmd.Descriptor.Subcommands.Values)
+                        {
+                            if (sub.AllowedValueOptions is not null)
+                                cmdVals.UnionWith(sub.AllowedValueOptions);
+                        }
+                    }
+                    scanValues = cmdVals;
+                }
+            }
+            else if (leadingSubTokens.Count < 2)
+            {
+                leadingSubTokens.Add(token);
+            }
+        }
+
+        if (matchedCmd is not null)
+        {
+            var (flags, values, scope) = ResolveEffectiveOptionSets(matchedCmd, leadingSubTokens);
+            return (flags, values, scope);
+        }
+
+        return (_knownFlagOptions, _knownValueOptions, null);
+    }
+
     private bool TryParseArgs(
         string[] args,
         bool envAgent,
@@ -394,6 +501,7 @@ public sealed class CommandDispatcher(
         out GlobalCliOptions globals,
         out bool showPrime,
         out bool showVersion,
+        out string? errorCode,
         out string? errorMessage)
     {
         verb = string.Empty;
@@ -401,10 +509,14 @@ public sealed class CommandDispatcher(
         named = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         showPrime = false;
         showVersion = false;
+        errorCode = null;
         errorMessage = null;
+
+        var (scopedFlags, scopedValues, scopeLabel) = PreScanCommandOptionSets(args);
 
         bool json = envAgent;
         string? appDataDir = null;
+        string? appDataTempDir = null;
         bool quiet = false;
         bool verbose = false;
         bool endOfOptions = false;
@@ -435,7 +547,8 @@ public sealed class CommandDispatcher(
             {
                 if (i + 1 >= args.Length)
                 {
-                    globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                    globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                    errorCode = "Cli.ParseError";
                     errorMessage = "Option '-o' requires a path.";
                     return false;
                 }
@@ -454,19 +567,34 @@ public sealed class CommandDispatcher(
                     {
                         appDataDir = inlineVal;
                     }
-                    else if (_knownValueOptions.Contains(eqOpt))
+                    else if (eqOpt == "app-data-temp")
+                    {
+                        appDataTempDir = inlineVal;
+                    }
+                    else if (scopedValues.Contains(eqOpt))
                     {
                         AddNamedValue(named, eqOpt, inlineVal);
                     }
-                    else if (_knownFlagOptions.Contains(eqOpt))
+                    else if (scopedFlags.Contains(eqOpt))
                     {
-                        globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                        globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                        errorCode = "Cli.ParseError";
                         errorMessage = $"Flag '--{eqOpt}' does not accept a value.";
+                        return false;
+                    }
+                    else if (_knownValueOptions.Contains(eqOpt) || _knownFlagOptions.Contains(eqOpt))
+                    {
+                        globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                        errorCode = "Cli.UnsupportedOption";
+                        errorMessage = scopeLabel is not null
+                            ? $"Option '--{eqOpt}' is not supported by command '{scopeLabel}'."
+                            : $"Option '--{eqOpt}' is not supported.";
                         return false;
                     }
                     else
                     {
-                        globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                        globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                        errorCode = "Cli.ParseError";
                         errorMessage = $"Unknown option '--{eqOpt}'.";
                         return false;
                     }
@@ -494,30 +622,52 @@ public sealed class CommandDispatcher(
                     case "app-data":
                         if (i + 1 >= args.Length)
                         {
-                            globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                            globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                            errorCode = "Cli.ParseError";
                             errorMessage = "Option '--app-data' requires a directory path.";
                             return false;
                         }
                         appDataDir = args[++i];
                         break;
+                    case "app-data-temp":
+                        if (i + 1 >= args.Length)
+                        {
+                            globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                            errorCode = "Cli.ParseError";
+                            errorMessage = "Option '--app-data-temp' requires a directory path.";
+                            return false;
+                        }
+                        appDataTempDir = args[++i];
+                        break;
                     default:
-                        if (_knownFlagOptions.Contains(opt))
+                        if (scopedFlags.Contains(opt))
                         {
                             if (!named.ContainsKey(opt)) named[opt] = [];
                         }
-                        else if (_knownValueOptions.Contains(opt))
+                        else if (scopedValues.Contains(opt))
                         {
                             if (i + 1 >= args.Length)
                             {
-                                globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                                globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                                errorCode = "Cli.ParseError";
                                 errorMessage = $"Option '--{opt}' requires a value.";
                                 return false;
                             }
                             AddNamedValue(named, opt, args[++i]);
                         }
+                        else if (_knownFlagOptions.Contains(opt) || _knownValueOptions.Contains(opt))
+                        {
+                            globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                            errorCode = "Cli.UnsupportedOption";
+                            errorMessage = scopeLabel is not null
+                                ? $"Option '--{opt}' is not supported by command '{scopeLabel}'."
+                                : $"Option '--{opt}' is not supported.";
+                            return false;
+                        }
                         else
                         {
-                            globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                            globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                            errorCode = "Cli.ParseError";
                             errorMessage = $"Unknown option '--{opt}'.";
                             return false;
                         }
@@ -526,7 +676,8 @@ public sealed class CommandDispatcher(
             }
             else if (!endOfOptions && token.Length > 1 && token[0] == '-')
             {
-                globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+                globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                errorCode = "Cli.ParseError";
                 errorMessage = $"Unknown option '{token}'.";
                 return false;
             }
@@ -536,7 +687,20 @@ public sealed class CommandDispatcher(
             }
         }
 
-        globals = new GlobalCliOptions(json, appDataDir, quiet, verbose);
+        if (!string.IsNullOrWhiteSpace(appDataDir) && !string.IsNullOrWhiteSpace(appDataTempDir))
+        {
+            globals = new GlobalCliOptions(json, appDataDir, quiet, verbose, IsTempAppData: false);
+            errorCode = "Cli.InvalidArgs";
+            errorMessage = "Options '--app-data' and '--app-data-temp' are mutually exclusive.";
+            return false;
+        }
+
+        globals = new GlobalCliOptions(
+            json,
+            appDataDir ?? appDataTempDir,
+            quiet,
+            verbose,
+            IsTempAppData: appDataDir is null && !string.IsNullOrWhiteSpace(appDataTempDir));
         if (rawPositionals.Count == 0)
             return true;
 

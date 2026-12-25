@@ -47,6 +47,9 @@ internal static class WorkspaceAssetStaging
         if (!ConfinedFileResolver.TryResolveConfinedInputFile(rawPath, componentBaseDirectory, specRootDirectory, out var resolvedPath))
             return new Error("Asset.InvalidPath", $"JSON imagePath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
 
+        if (!File.Exists(resolvedPath))
+            return new Error("Asset.NotFound", $"Referenced asset '{rawPath}' was not found.", ErrorType.NotFound);
+
         if (uploadVaultStore is not null && !string.IsNullOrWhiteSpace(sessionId))
         {
             var vaultRes = await uploadVaultStore.IngestFileAsync(resolvedPath, sessionId, role: "asset", cancellationToken);

@@ -30,7 +30,7 @@ internal static class SessionIrJsonReader
         }
         if (!File.Exists(fullPath))
         {
-            issues.Add(new(path, "Draft.FileNotFound", $"Referenced bodyFile '{rawBodyFile}' was not found.", null, compId, specId));
+            issues.Add(new(path, "File.NotFound", $"Referenced bodyFile '{rawBodyFile}' was not found.", null, compId, specId));
             return null;
         }
         return (await File.ReadAllTextAsync(fullPath, ct)).TrimStart('\uFEFF');

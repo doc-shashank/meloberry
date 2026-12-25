@@ -1155,7 +1155,7 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
             var agentsText = await File.ReadAllTextAsync(Path.Combine(wsNoRuntime, "AGENTS.md"));
             Assert.Contains("Native PDF Unpack, Text, Figure & Mask Engine (`mby pdf`)", agentsText);
-            Assert.Contains("mby pdf install", agentsText);
+            Assert.Contains("mby pdf runtime install", agentsText);
         }
     }
 
@@ -1396,7 +1396,8 @@ public sealed class GuiRpcRouterAndControllersTests
                 labelOverrides = new Dictionary<string, string> { ["0"] = "Left Ventricle" }
             });
             Assert.True(applyRelabel.GetProperty("ok").GetBoolean(), applyRelabel.GetRawText());
-            Assert.True(fakePort.LastExtractRequest!.ObfuscateAllLabels);
+            Assert.False(fakePort.LastExtractRequest!.ObfuscateAllLabels);
+            Assert.True(fakePort.LastExtractRequest.DetectLabelsMetadataOnly);
             var relabelData = applyRelabel.GetProperty("data").GetProperty("specData");
             Assert.StartsWith("assets/", relabelData.GetProperty("imagePath").GetString()!, StringComparison.Ordinal);
             Assert.Equal("Left Ventricle", relabelData.GetProperty("boxes")[0].GetProperty("label").GetString());
@@ -1809,7 +1810,7 @@ public sealed class GuiRpcRouterAndControllersTests
                 items = new object[]
                 {
                     new { figureId = "Fig_1", specTopic = "image" },
-                    new { figureId = "Fig_2", specTopic = "equation", equationLatex = "\\frac{a}{b}" }
+                    new { figureId = "Fig_2", specTopic = "text", equationLatex = "\\frac{a}{b}" }
                 }
             });
             Assert.True(batchRes.GetProperty("ok").GetBoolean(), batchRes.GetRawText());

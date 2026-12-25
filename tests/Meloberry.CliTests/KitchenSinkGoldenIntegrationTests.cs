@@ -48,9 +48,9 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
 
         var readyC = new TestConsole();
         var readyExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "--readiness", "--workspace", ws, "--json"],
+            ["check", "draft", "--readiness", "--workspace", ws, "--json"],
             readyC, _fx.AppDataDir);
-        Assert.True(readyExit == ExitCodes.Success, $"check --readiness failed: {readyC.StandardOutput}\n{readyC.StandardError}");
+        Assert.True(readyExit == ExitCodes.Success, $"check draft --readiness failed: {readyC.StandardOutput}\n{readyC.StandardError}");
         using (var readyDoc = JsonDocument.Parse(readyC.StandardOutput))
         {
             var data = readyDoc.RootElement.GetProperty("data");
@@ -62,9 +62,9 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
 
         var lintC = new TestConsole();
         var lintExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "--lint", "--workspace", ws, "--json"],
+            ["check", "draft", "--workspace", ws, "--json"],
             lintC, _fx.AppDataDir);
-        Assert.True(lintExit == ExitCodes.Success, $"check --lint failed: {lintC.StandardOutput}\n{lintC.StandardError}");
+        Assert.True(lintExit == ExitCodes.Success, $"check draft failed: {lintC.StandardOutput}\n{lintC.StandardError}");
 
         // 2. Finalize into workspace + build WebApp with --all-themes --verify --static-only
         var webOut1 = Path.Combine(_fx.TempRoot, "dist_web_1");
@@ -137,7 +137,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         {
             var expC = new TestConsole();
             var expExit = await CliApplicationRunner.ExecuteAsync(
-                ["pkg", "export", sessionId, "desktop", pkgPath, "--include-layout", "--json"],
+                ["pkg", "export", sessionId, "--platform", "desktop", "-o", pkgPath, "--include-layout", "--json"],
                 expC, _fx.AppDataDir);
             Assert.True(expExit == ExitCodes.Success, $"pkg export failed ({expExit}): {expC.StandardOutput}\n{expC.StandardError}");
             Assert.True(File.Exists(pkgPath));

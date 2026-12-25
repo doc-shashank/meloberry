@@ -30,11 +30,9 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             return AnalysisErrors.InvalidReportFormat(sourceLabel, ex.Message);
         }
 
-        if (!IsValidReport(parsed))
+        if (!IsValidReport(parsed, out var invalidReason))
         {
-            return AnalysisErrors.InvalidReportFormat(
-                sourceLabel,
-                $"Missing or invalid schemaVersion ('{SessionAnalysisReport.CurrentSchemaVersion}'), workspaceId, summary (with flashcardRatings), slides, or sessionMode fields.");
+            return AnalysisErrors.InvalidReportFormat(sourceLabel, invalidReason);
         }
 
         var normalizedMode = SessionModes.Normalize(parsed!.SessionMode);
@@ -187,12 +185,44 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         }
     }
 
-    private static bool IsValidReport(SessionAnalysisReport? r) =>
-        r is not null &&
-        string.Equals(r.SchemaVersion?.Trim(), SessionAnalysisReport.CurrentSchemaVersion, StringComparison.Ordinal) &&
-        !string.IsNullOrWhiteSpace(r.WorkspaceId) &&
-        r.Summary is not null &&
-        r.Summary.FlashcardRatings is not null &&
-        r.Slides is not null &&
-        SessionModes.IsValid(r.SessionMode);
+    private static bool IsValidReport(SessionAnalysisReport? r, out string reason)
+    {
+        if (r is null ||
+            !string.Equals(r.SchemaVersion?.Trim(), SessionAnalysisReport.CurrentSchemaVersion, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(r.WorkspaceId) ||
+            r.Summary is null ||
+            r.Summary.FlashcardRatings is null ||
+            r.Slides is null ||
+            !SessionModes.IsValid(r.SessionMode))
+        {
+            reason = $"Missing or invalid schemaVersion ('{SessionAnalysisReport.CurrentSchemaVersion}'), workspaceId, summary (with flashcardRatings), slides, or sessionMode fields.";
+            return false;
+        }
+
+        for (int i = 0; i < r.Slides.Count; i++)
+        {
+            var slide = r.Slides[i];
+            if (slide is null)
+            {
+                reason = $"slides[{i}] cannot be null.";
+                return false;
+            }
+
+            if (slide.SubItemResults is not null)
+            {
+                for (int j = 0; j < slide.SubItemResults.Count; j++)
+                {
+                    var sub = slide.SubItemResults[j];
+                    if (sub is null || string.IsNullOrWhiteSpace(sub.SubItemId))
+                    {
+                        reason = $"slides[{i}].subItemResults[{j}] is missing required non-empty 'subItemId' (use '{{subItemId, label?, passed, selectedValue?}}').";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        reason = string.Empty;
+        return true;
+    }
 }

@@ -344,7 +344,7 @@ internal static class UnpackPdfFormatting
             {
                 var label = !string.IsNullOrWhiteSpace(fig.Label)
                     ? fig.Label
-                    : (!string.IsNullOrWhiteSpace(fig.FigureNumber) ? $"Figure {fig.FigureNumber}" : fig.FigureId);
+                    : (!string.IsNullOrWhiteSpace(fig.FigureNumber) ? $"{FormatCategoryPrefix(fig.Category)} {fig.FigureNumber}" : fig.FigureId);
                 var reviewTag = fig.NeedsReview ? " *(needsReview: proofread OCR/ligatures)*" : string.Empty;
                 sb.AppendLine($"- **{label}** (p.{fig.PageNumber}, id: `{fig.FigureId}`){reviewTag}");
                 if (!string.IsNullOrWhiteSpace(fig.ImagePath))
@@ -503,6 +503,15 @@ internal static class UnpackPdfFormatting
 
         return bestScore > 0 ? best : null;
     }
+
+    public static string FormatCategoryPrefix(string? category) =>
+        (category ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "table" => "Table",
+            "formula" or "equation" => "Equation",
+            "callout" or "box" => "Box",
+            _ => "Figure"
+        };
 
     private static bool IsHeadingBlock(PdfTextBlockDto block) =>
         string.Equals(block.Kind, "heading", StringComparison.OrdinalIgnoreCase) ||

@@ -50,21 +50,19 @@ public sealed class GetDocumentOutlineHandler(
         if (bmRes.IsSuccess && bmRes.Value.Count > 0)
             bookmarks = bmRes.Value;
 
-        bool hasNativeBookmarks = bookmarks.Count > 0;
-        List<DocumentOutlineNodeDto> nodes;
+        bool hasNativeBookmarks = false;
+        List<DocumentOutlineNodeDto> nodes = [];
 
-        if (hasNativeBookmarks)
+        if (bookmarks.Count > 0)
         {
             int seq = 0;
             nodes = BuildBookmarkNodes(bookmarks, doc, doc.PageCount, ref seq);
+            hasNativeBookmarks = nodes.Count > 0;
         }
-        else if (query.IncludeHeadingsFallback)
+
+        if (nodes.Count == 0 && query.IncludeHeadingsFallback)
         {
             nodes = await BuildHeadingOutlineAsync(doc, cancellationToken);
-        }
-        else
-        {
-            nodes = [];
         }
 
         if (nodes.Count == 0 && doc.PageCount > 0)
@@ -101,12 +99,26 @@ public sealed class GetDocumentOutlineHandler(
         for (int i = 0; i < siblings.Count; i++)
         {
             var cur = siblings[i];
-            int startPage = Math.Clamp(cur.PageNumber > 0 ? cur.PageNumber : 1, 1, Math.Max(1, doc.PageCount));
-            int endPage = parentEndPage;
-            if (i + 1 < siblings.Count && siblings[i + 1].PageNumber > 0)
+            bool isOutOfRange = cur.PageNumber <= 0 || cur.PageNumber > doc.PageCount;
+            if (isOutOfRange)
             {
-                int nextStart = Math.Clamp(siblings[i + 1].PageNumber, 1, Math.Max(1, doc.PageCount));
-                endPage = nextStart > startPage ? nextStart - 1 : startPage;
+                // Prune book-wide bookmarks pointing outside this extracted PDF's page range,
+                // while promoting any nested children that do point to valid in-range pages.
+                if (cur.Children.Count > 0)
+                    result.AddRange(BuildBookmarkNodes(cur.Children, doc, parentEndPage, ref seq));
+                continue;
+            }
+
+            int startPage = cur.PageNumber;
+            int endPage = parentEndPage;
+            for (int j = i + 1; j < siblings.Count; j++)
+            {
+                if (siblings[j].PageNumber >= 1 && siblings[j].PageNumber <= doc.PageCount)
+                {
+                    int nextStart = siblings[j].PageNumber;
+                    endPage = nextStart > startPage ? nextStart - 1 : startPage;
+                    break;
+                }
             }
             if (endPage < startPage) endPage = startPage;
 

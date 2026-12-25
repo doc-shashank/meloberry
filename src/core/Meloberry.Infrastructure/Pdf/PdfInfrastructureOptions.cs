@@ -13,12 +13,17 @@ public sealed class PdfInfrastructureOptions
     public const string PretrainedModelName = "doclayout_yolo_docstructbench_imgsz1024.onnx";
 
     public string AppDataDirectory { get; set; } = MeloberryStorageOptions.ResolveDefaultAppDataDirectory();
+    public string? OnnxBaseDirectory { get; set; }
+    public string EffectiveOnnxBaseDirectory =>
+        !string.IsNullOrWhiteSpace(OnnxBaseDirectory)
+            ? OnnxBaseDirectory
+            : Path.Combine(AppDataDirectory, "onnx");
     public string PdfCacheDirectory => Path.Combine(AppDataDirectory, "pdf_cache");
     public string PdfCacheIndexDbPath => Path.Combine(PdfCacheDirectory, "index.db");
     public string PdfDocumentCacheDirectory => Path.Combine(PdfCacheDirectory, "docs");
-    public string OnnxModelsDirectory => Path.Combine(AppDataDirectory, "onnx", "models");
+    public string OnnxModelsDirectory => Path.Combine(EffectiveOnnxBaseDirectory, "models");
     public string PretrainedModelPath => Path.Combine(OnnxModelsDirectory, PretrainedModelName);
-    public string OnnxRuntimeBaseDirectory => Path.Combine(AppDataDirectory, "onnx", "runtime");
+    public string OnnxRuntimeBaseDirectory => Path.Combine(EffectiveOnnxBaseDirectory, "runtime");
     public static string CurrentRuntimeIdentifier => "win-x64";
     public string OnnxRuntimeRootDirectory => Path.Combine(OnnxRuntimeBaseDirectory, "onnxruntime", CurrentRuntimeIdentifier);
     public string OnnxRuntimeManifestPath => Path.Combine(OnnxRuntimeRootDirectory, "manifest.json");

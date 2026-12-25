@@ -39,7 +39,7 @@ public static class SpecMaterializer
             return new Error("Asset.InvalidPath", $"{specLabel} masksPath '{rawPath}' must be relative and stay inside the input directory.", ErrorType.Validation);
 
         if (!fileReader.FileExists(resolvedPath))
-            return new Error("Json.FileNotFound", $"{specLabel} masks sidecar file '{rawPath}' was not found.", ErrorType.NotFound);
+            return new Error("File.NotFound", $"{specLabel} masks sidecar file '{rawPath}' was not found.", ErrorType.NotFound);
 
         var fileLength = fileReader.GetFileLength(resolvedPath);
         if (fileLength > MaxSidecarBytes)

@@ -94,7 +94,7 @@ public sealed class CdpHeadlessWebAppVerifier(IKernelDiagnostics? diagnostics = 
         }
         catch (Exception ex)
         {
-            return new Error("Verify.ServerStartFailed", $"Failed to start ephemeral verification server: {ex.Message}", ErrorType.Validation);
+            return new Error("Verify.ServerStartFailed", $"Failed to start ephemeral verification server: {ex.Message}", ErrorType.Failure);
         }
 
         var httpFailures = new ConcurrentQueue<string>();
@@ -113,7 +113,7 @@ public sealed class CdpHeadlessWebAppVerifier(IKernelDiagnostics? diagnostics = 
         {
             browserHost = HeadlessBrowserProcessHost.TryLaunch(browserPath, cdpPort);
             if (browserHost is null)
-                return new Error("Verify.BrowserLaunchFailed", $"Failed to start browser process '{browserPath}'.", ErrorType.Validation);
+                return new Error("Verify.BrowserLaunchFailed", $"Failed to start browser process '{browserPath}'.", ErrorType.Failure);
 
             var wsUrl = await browserHost.WaitForCdpWebSocketUrlAsync(cdpPort, ct);
             if (string.IsNullOrWhiteSpace(wsUrl))
@@ -122,7 +122,7 @@ public sealed class CdpHeadlessWebAppVerifier(IKernelDiagnostics? diagnostics = 
                 return new Error(
                     "Verify.CdpConnectFailed",
                     $"Timed out waiting for headless browser CDP endpoint on port {cdpPort}. {stderrSnippet}".Trim(),
-                    ErrorType.Validation,
+                    ErrorType.Failure,
                     Hint: "If running in a restricted sandbox, retry with --static-only or allow browser launch.");
             }
 
@@ -130,6 +130,7 @@ public sealed class CdpHeadlessWebAppVerifier(IKernelDiagnostics? diagnostics = 
                 wsUrl,
                 $"http://127.0.0.1:{staticPort}/{Uri.EscapeDataString(entryFileName)}",
                 fullDir,
+                captureOverlayScreenshots: !isSingleFile,
                 ct);
 
             await StopServerQuietlyAsync(serverCts, listener, serverTask);
@@ -160,7 +161,7 @@ public sealed class CdpHeadlessWebAppVerifier(IKernelDiagnostics? diagnostics = 
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            return new Error("Verify.Timeout", $"Headless browser verification timed out after {timeoutSeconds}s.", ErrorType.Validation);
+            return new Error("Verify.Timeout", $"Headless browser verification timed out after {timeoutSeconds}s.", ErrorType.Failure);
         }
         finally
         {

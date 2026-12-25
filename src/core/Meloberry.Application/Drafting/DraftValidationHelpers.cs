@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Scaffolding;
@@ -188,5 +189,39 @@ internal static class DraftValidationHelpers
         }
 
         return Result.Success();
+    }
+
+    public static WorkspaceDraft ProjectDocumentToDraft(SessionIrDocument doc, string workspaceDir)
+    {
+        var components = doc.Components.Select(c => new BlueprintComponent(
+            Id: c.Id,
+            Kind: string.Equals(c.Kind, "quiz", StringComparison.OrdinalIgnoreCase)
+                ? BlueprintComponentKind.Quiz
+                : BlueprintComponentKind.Article,
+            Title: c.Title,
+            OrderedItems: c.Specs.Select(s =>
+            {
+                BlueprintContentSource content;
+                if (!string.IsNullOrWhiteSpace(s.BodyFile))
+                    content = new BlueprintContentSource(BlueprintContentMode.BodyFile, Data: s.Data, BodyFile: s.BodyFile);
+                else if (s.Data is not null)
+                    content = new BlueprintContentSource(BlueprintContentMode.Data, Data: s.Data);
+                else
+                    content = new BlueprintContentSource(BlueprintContentMode.None);
+
+                return new BlueprintSpecInstance(
+                    Id: s.Id,
+                    Topic: s.Topic,
+                    InstanceNumber: s.InstanceNumber,
+                    Subtype: s.Subtype,
+                    Content: content,
+                    Notes: s.Notes);
+            }).ToList())).ToList();
+
+        return WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
+            Title: doc.Title,
+            Description: doc.Description,
+            WorkingDirectory: workspaceDir,
+            Components: components), workingDirectoryOverride: workspaceDir);
     }
 }

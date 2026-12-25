@@ -53,6 +53,13 @@ public sealed class SpecCliCommand : CliCommand
                              !includeSchema &&
                              !context.GlobalOptions.Verbose;
 
+            bool iconsOnlyIndex = context.PositionalArgs.Count == 0 &&
+                                  includeIcons &&
+                                  !includeNested &&
+                                  !includeTemplates &&
+                                  !includeSchema &&
+                                  !context.GlobalOptions.Verbose;
+
             var res = await useCase.HandleAsync(
                 new GetSchemaQuery(
                     context.PositionalArgs,
@@ -64,6 +71,28 @@ public sealed class SpecCliCommand : CliCommand
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            if (iconsOnlyIndex)
+            {
+                var v = res.Value;
+                object iconsPayload = context.GlobalOptions.Quiet
+                    ? new
+                    {
+                        v.SchemaVersion,
+                        mode = "icons",
+                        iconCount = v.Icons?.Count ?? 0,
+                        iconKeys = v.Icons?.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList()
+                    }
+                    : new
+                    {
+                        v.SchemaVersion,
+                        mode = "icons",
+                        topics = v.Schemas.Select(s => new { s.Topic, s.Scope, s.Category }).ToList(),
+                        icons = v.Icons
+                    };
+                CliCommandHelpers.WriteOutput(context, iconsPayload, FormatCompactIndex(v));
+                return ExitCodes.Success;
+            }
 
             if (bareIndex)
             {

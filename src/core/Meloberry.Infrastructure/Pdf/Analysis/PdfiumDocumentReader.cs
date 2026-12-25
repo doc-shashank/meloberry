@@ -613,7 +613,7 @@ internal static class PdfiumDocumentReader
             // Track span geometry in PDF user space (bottom-left origin) so /Rotate 90/180/270 pages group cleanly!
             double pdfMinX = 0, pdfMinY = 0, pdfMaxX = 0, pdfMaxY = 0;
             double firstOriginX = 0, firstOriginY = 0, lastOriginX = 0, lastOriginY = 0;
-            double lastCharRight = 0;
+            double lastCharLeft = 0, lastCharRight = 0;
             double curFontSize = 0;
             double curAngle = 0;
             string? curFontName = null;
@@ -723,13 +723,21 @@ internal static class PdfiumDocumentReader
                 if (fnLen > 1 && fnLen < 256)
                     fontName = Marshal.PtrToStringUTF8(fontNameBuf)?.Trim();
 
-                bool isBold = weight >= 600 ||
-                    (fontFlags & (1 << 18)) != 0 ||
-                    (fontName is not null && (
-                        fontName.Contains("Bold", StringComparison.OrdinalIgnoreCase) ||
-                        fontName.Contains("Black", StringComparison.OrdinalIgnoreCase) ||
-                        fontName.Contains("Heavy", StringComparison.OrdinalIgnoreCase) ||
-                        fontName.Contains("Demi", StringComparison.OrdinalIgnoreCase)));
+                bool explicitlyBoldName = fontName is not null && (
+                    fontName.Contains("Bold", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Black", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Heavy", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Demi", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("SemiBd", StringComparison.OrdinalIgnoreCase));
+
+                bool explicitlyRegularName = fontName is not null && (
+                    fontName.Contains("Regular", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Light", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Book", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Roman", StringComparison.OrdinalIgnoreCase) ||
+                    fontName.Contains("Thin", StringComparison.OrdinalIgnoreCase));
+
+                bool isBold = explicitlyBoldName || (!explicitlyRegularName && weight >= 600);
 
                 bool isItalic = (fontFlags & 64) != 0 ||
                     (fontName is not null && (
@@ -750,13 +758,31 @@ internal static class PdfiumDocumentReader
                     bool contiguous;
                     if (Math.Abs(curAngle) <= 0.08)
                     {
-                        double yTol = Math.Max(3.0, curFontSize * 0.48);
-                        bool sameBaseline = Math.Abs(oy - lastOriginY) <= yTol;
-                        double dx = cl - lastCharRight;
-                        double maxGap = Math.Max(curFontSize * 0.95, 6.5);
-                        contiguous = sameBaseline && dx >= -curFontSize * 0.5 && dx <= maxGap;
-                        if (contiguous && !pendingSpace && dx > Math.Max(curFontSize * 0.45, 3.2))
-                            pendingSpace = true;
+                        // Decomposed OpenType ligature glyphs (e.g., Th, ff, fi, fl, ffi) emit multiple Unicode
+                        // characters that share the exact same glyph origin and bounding box in PDFium.
+                        double charLeft = Math.Min(cl, cr);
+                        double charRight = Math.Max(cl, cr);
+                        bool isSameGlyphLigature =
+                            Math.Abs(ox - lastOriginX) <= 0.75 &&
+                            Math.Abs(oy - lastOriginY) <= 0.75 &&
+                            Math.Abs(charLeft - lastCharLeft) <= 1.0 &&
+                            Math.Abs(charRight - lastCharRight) <= 1.0;
+
+                        if (isSameGlyphLigature)
+                        {
+                            contiguous = true;
+                            pendingSpace = false;
+                        }
+                        else
+                        {
+                            double yTol = Math.Max(3.0, curFontSize * 0.48);
+                            bool sameBaseline = Math.Abs(oy - lastOriginY) <= yTol;
+                            double dx = cl - lastCharRight;
+                            double maxGap = Math.Max(curFontSize * 0.95, 6.5);
+                            contiguous = sameBaseline && dx >= -curFontSize * 0.5 && dx <= maxGap;
+                            if (contiguous && !pendingSpace && dx > Math.Max(curFontSize * 0.45, 3.2))
+                                pendingSpace = true;
+                        }
                     }
                     else
                     {
@@ -784,6 +810,7 @@ internal static class PdfiumDocumentReader
                     firstOriginY = oy;
                     lastOriginX = ox;
                     lastOriginY = oy;
+                    lastCharLeft = Math.Min(cl, cr);
                     lastCharRight = Math.Max(cl, cr);
                     curFontSize = fs;
                     curAngle = angle;
@@ -806,6 +833,7 @@ internal static class PdfiumDocumentReader
                     pdfMaxY = Math.Max(pdfMaxY, Math.Max(cb, ct));
                     lastOriginX = ox;
                     lastOriginY = oy;
+                    lastCharLeft = Math.Min(cl, cr);
                     lastCharRight = Math.Max(cl, cr);
                 }
             }

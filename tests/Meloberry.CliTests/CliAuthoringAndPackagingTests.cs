@@ -170,7 +170,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
                 fb_auto = bq.fill_blank(f"Auto ID uses component prefix: {blank('ok')}.")
                 assert fb_auto == "q_bad_fill_blank_1", fb_auto
             bad_errs = bad.validate()
-            assert any("Component id" in e for e in bad_errs), bad_errs
+            assert any("Component 'Bad Art': id" in e for e in bad_errs), bad_errs
             assert any("requires a non-empty 'note'" in e for e in bad_errs), bad_errs
             assert any("normalized 0..1" in e for e in bad_errs), bad_errs
             assert any("assets/missing.png" in e for e in bad_errs), bad_errs
@@ -296,9 +296,9 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         var coursePkg = Path.Combine(ws, "bundle.mbypkg");
         var expC = new TestConsole();
         var expExit = await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "export-course", s1Id, s2Id, "--title", "CLI Course", "-o", coursePkg, "--json"],
+            ["pkg", "export", s1Id, s2Id, "--title", "CLI Course", "-o", coursePkg, "--json"],
             expC, _fx.AppDataDir);
-        Assert.True(expExit == ExitCodes.Success, $"export-course failed: {expC.StandardOutput}\n{expC.StandardError}");
+        Assert.True(expExit == ExitCodes.Success, $"pkg export course failed: {expC.StandardOutput}\n{expC.StandardError}");
         Assert.True(File.Exists(coursePkg));
 
         var inspC = new TestConsole();
@@ -408,7 +408,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "sync", warnJson, "--workspace", ws, "--json"], syncC, _fx.AppDataDir));
 
         var lintC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["check", "--lint", "--workspace", ws, "--json"], lintC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["check", "draft", "--workspace", ws, "--json"], lintC, _fx.AppDataDir));
         Assert.Contains("Lint.UnusedLinkCard", lintC.StandardOutput);
 
         // 3. One-shot mby build is ephemeral by default (0 sessions persisted)

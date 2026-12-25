@@ -101,7 +101,13 @@ public static partial class FigureQueryParser
             return FigureErrors.InvalidAddress(string.Empty, "Figure selector cannot be empty.");
 
         string original = rawToken.Trim();
-        string tok = original.StartsWith('#') ? original[1..].TrimStart() : original;
+        // Allow fully-qualified document selector tokens like "Doc_123#f1" as well as bare "#f1" / "f1"
+        string normalizedToken = original;
+        int hashIdx = normalizedToken.IndexOf('#');
+        if (hashIdx > 0 && normalizedToken.StartsWith("Doc_", StringComparison.Ordinal))
+            normalizedToken = normalizedToken[hashIdx..];
+
+        string tok = normalizedToken.StartsWith('#') ? normalizedToken[1..].TrimStart() : normalizedToken;
         if (string.IsNullOrWhiteSpace(tok))
             return FigureErrors.InvalidAddress(original, "Figure selector cannot be empty.");
 

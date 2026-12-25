@@ -180,11 +180,20 @@ public sealed class DraftContentValidator(
             if (allowPlaceholders && PathConfinement.IsPlaceholderAssetPath(norm))
                 continue;
 
-            if (!PathConfinement.TryResolveInside(fullWs, rawPath, out var fullImg) || !File.Exists(fullImg))
+            if (!PathConfinement.TryResolveInside(fullWs, rawPath, out var fullImg))
             {
                 return new DraftSpecValidationIssue(
                     compId, specId,
-                    "Draft.ImageNotFound",
+                    "Asset.InvalidPath",
+                    $"Referenced image path '{rawPath}' must be relative and stay inside the active workspace.",
+                    "Use a workspace-relative path under assets/ without '..' traversal.");
+            }
+
+            if (!File.Exists(fullImg))
+            {
+                return new DraftSpecValidationIssue(
+                    compId, specId,
+                    "Asset.NotFound",
                     $"Referenced image '{rawPath}' was not found.",
                     "Verify the image path is workspace-relative and exists on disk.");
             }

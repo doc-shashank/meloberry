@@ -184,7 +184,7 @@ internal static class MbypkgWriter
                 if (!PathConfinement.TryResolveInside(storageDir, relAsset, out var src))
                     return new Error("Asset.InvalidPath", $"Asset path escapes or is invalid for workspace: '{relAsset}'.", ErrorType.Validation);
                 if (!File.Exists(src))
-                    return new Error("Export.MissingAsset", $"Referenced asset '{src}' is missing.", ErrorType.Validation);
+                    return new Error("Asset.NotFound", $"Referenced asset '{src}' is missing.", ErrorType.NotFound);
 
                 var fullSrc = Path.GetFullPath(src);
                 var relUnderAssets = fullSrc.StartsWith(srcAssetsRoot + Path.DirectorySeparatorChar, pathComparison)

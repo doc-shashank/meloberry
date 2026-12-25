@@ -73,7 +73,10 @@ public sealed class WorkspaceApplyHandler(
                 var msg = loadRes.Issues.Count == 1
                     ? $"{first.Path}: {first.Message}"
                     : $"{first.Path}: {first.Message} (+{loadRes.Issues.Count - 1} more validation issue(s))";
-                return new Error(first.ErrorCode, msg, ErrorType.Validation, Path: first.Path, Hint: first.Hint);
+                var errorType = first.ErrorCode.EndsWith(".NotFound", StringComparison.Ordinal)
+                    ? ErrorType.NotFound
+                    : ErrorType.Validation;
+                return new Error(first.ErrorCode, msg, errorType, Path: first.Path, Hint: first.Hint);
             }
             spec = loadRes.Spec!;
         }

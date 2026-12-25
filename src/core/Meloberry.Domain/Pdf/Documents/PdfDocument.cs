@@ -236,7 +236,24 @@ public sealed class PdfDocument
         if (string.IsNullOrEmpty(norm))
             return ([], false);
 
-        var exact = _figures
+        string? requestedBucket = null;
+        if (!literal)
+        {
+            var (prefix, _) = FigureNumberNormalizer.ExtractLeadingPrefix(rawNumber);
+            requestedBucket = FigureNumberNormalizer.InferCategoryGroupFromPrefix(prefix);
+        }
+
+        IEnumerable<DocumentFigure> candidates = _figures;
+        if (requestedBucket is not null)
+        {
+            var bucketFiltered = _figures
+                .Where(f => string.Equals(FigureNumberNormalizer.CategorySeriesBucket(f.Category), requestedBucket, StringComparison.Ordinal))
+                .ToList();
+            if (bucketFiltered.Count > 0)
+                candidates = bucketFiltered;
+        }
+
+        var exact = candidates
             .Where(f => string.Equals(f.NormalizedNumber, norm, StringComparison.Ordinal))
             .ToList();
         if (exact.Count > 0)
@@ -245,7 +262,7 @@ public sealed class PdfDocument
         if (FigureNumberNormalizer.IsPureRoman(norm) || !char.IsDigit(norm[^1]))
             return ([], false);
 
-        var subPanels = _figures
+        var subPanels = candidates
             .Where(f => f.NormalizedNumber is { } fn &&
                         fn.Length > norm.Length &&
                         fn.StartsWith(norm, StringComparison.Ordinal) &&

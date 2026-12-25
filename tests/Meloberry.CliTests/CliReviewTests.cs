@@ -96,7 +96,7 @@ public sealed class CliReviewTests : IDisposable
 
         var ingestC = new TestConsole();
         var ingestExit = await CliApplicationRunner.ExecuteAsync(
-            ["analyze", webOut, "--ingest", reportPath, "--json"], ingestC, _fx.AppDataDir);
+            ["analyze", "ingest", reportPath, webOut, "--json"], ingestC, _fx.AppDataDir);
         Assert.True(ingestExit == ExitCodes.Success, $"ingest failed: {ingestC.StandardOutput}\n{ingestC.StandardError}");
 
         // 4. mby review status --workspace <id> --json
@@ -124,11 +124,11 @@ public sealed class CliReviewTests : IDisposable
             Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("includedCount").GetInt32());
         }
 
-        // 6. mby review export android <out.mbypkg> --limit 10 --json
+        // 6. mby review export --platform android -o <out.mbypkg> --limit 10 --json
         var reviewPkgPath = Path.Combine(_fx.TempRoot, "cli_review.mbypkg");
         var revExportC = new TestConsole();
         var revExportExit = await CliApplicationRunner.ExecuteAsync(
-            ["review", "export", "android", reviewPkgPath, "--limit", "10", "--json"], revExportC, _fx.AppDataDir);
+            ["review", "export", "--platform", "android", "-o", reviewPkgPath, "--limit", "10", "--json"], revExportC, _fx.AppDataDir);
         Assert.True(revExportExit == ExitCodes.Success, $"review export failed: {revExportC.StandardOutput}\n{revExportC.StandardError}");
         Assert.True(File.Exists(reviewPkgPath));
 
@@ -142,10 +142,10 @@ public sealed class CliReviewTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("passed").GetBoolean());
         }
 
-        // 8. mby review insights --workspace <id> --top 10 --json (compact omits remediationPrompt unless --prompt)
+        // 8. mby review insights --workspace <id> --limit 10 --json (compact omits remediationPrompt unless --prompt)
         var insightsC = new TestConsole();
         var insightsExit = await CliApplicationRunner.ExecuteAsync(
-            ["review", "insights", "--workspace", workspaceId, "--top", "10", "--json"], insightsC, _fx.AppDataDir);
+            ["review", "insights", "--workspace", workspaceId, "--limit", "10", "--json"], insightsC, _fx.AppDataDir);
         Assert.True(insightsExit == ExitCodes.Success, $"review insights failed: {insightsC.StandardOutput}\n{insightsC.StandardError}");
         using (var doc = JsonDocument.Parse(insightsC.StandardOutput))
         {
@@ -157,7 +157,7 @@ public sealed class CliReviewTests : IDisposable
 
         var insightsPromptC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["review", "insights", "--workspace", workspaceId, "--top", "10", "--prompt", "--json"], insightsPromptC, _fx.AppDataDir));
+            ["review", "insights", "--workspace", workspaceId, "--limit", "10", "--prompt", "--json"], insightsPromptC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(insightsPromptC.StandardOutput))
         {
             Assert.Contains("Meloberry Post-Study Remediation Brief", doc.RootElement.GetProperty("data").GetProperty("remediationPrompt").GetString());
@@ -194,7 +194,7 @@ public sealed class CliReviewTests : IDisposable
         }
 
         var folderIngestC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["analyze", "--ingest", webOut, "--json"], folderIngestC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["analyze", "ingest", webOut, "--json"], folderIngestC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(folderIngestC.StandardOutput))
         {
             Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("scannedFiles").GetInt32());
@@ -208,11 +208,11 @@ public sealed class CliReviewTests : IDisposable
             ["pkg", "open-for-edit", reviewPkgPath, "--workspace", editWs, "--json"], openEditC, _fx.AppDataDir));
         Assert.True(File.Exists(Path.Combine(editWs, ".meloberry", "draft.json")));
 
-        // 9. mby review cram --workspace <id> -o <cramDir> --json
+        // 9. mby review build --cram --workspace <id> -o <cramDir> --json
         var cramWebDir = _fx.SubDir("cli_cram_web");
         var cramC = new TestConsole();
         var cramExit = await CliApplicationRunner.ExecuteAsync(
-            ["review", "cram", "--workspace", workspaceId, "-o", cramWebDir, "--json"], cramC, _fx.AppDataDir);
+            ["review", "build", "--cram", "--workspace", workspaceId, "-o", cramWebDir, "--json"], cramC, _fx.AppDataDir);
         Assert.True(cramExit == ExitCodes.Success, $"review cram failed: {cramC.StandardOutput}\n{cramC.StandardError}");
         Assert.True(File.Exists(Path.Combine(cramWebDir, "index.html")));
         var cramAppJs = await File.ReadAllTextAsync(Path.Combine(cramWebDir, "app.js"));

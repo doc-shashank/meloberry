@@ -10,15 +10,38 @@ public sealed partial class PdfCliCommand
 {
     public sealed partial class Handler
     {
+        private Task<int> HandleRuntimeAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count < 2)
+                return Task.FromResult(CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    "Usage: mby pdf runtime <status|install|uninstall> [options]",
+                    context.GlobalOptions.Json));
+
+            var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
+            return action switch
+            {
+                "status" => HandleStatusAsync(context),
+                "install" => HandleInstallAsync(context),
+                "uninstall" => HandleUninstallAsync(context),
+                _ => Task.FromResult(CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unknown pdf runtime action '{action}'. Use 'status', 'install', or 'uninstall'.",
+                    context.GlobalOptions.Json))
+            };
+        }
+
         private async Task<int> HandleStatusAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count != 1)
+            if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'pdf status'.",
+                    $"Unexpected positional argument '{context.PositionalArgs[2]}' for 'pdf runtime status'.",
                     context.GlobalOptions.Json,
-                    hint: "Usage: mby pdf status [--json]");
+                    hint: "Usage: mby pdf runtime status [--json]");
 
             var statusRes = await pdfExtraction.GetRuntimeStatusAsync(context.CancellationToken);
             if (!statusRes.IsSuccess)
@@ -109,11 +132,11 @@ public sealed partial class PdfCliCommand
 
         private async Task<int> HandleInstallAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count != 1)
+            if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unexpected positional argument '{context.PositionalArgs[1]}' for 'pdf install'.",
+                    $"Unexpected positional argument '{context.PositionalArgs[2]}' for 'pdf runtime install'.",
                     context.GlobalOptions.Json,
                     hint: "Use '--provider <directml|cpu>'");
 
@@ -149,8 +172,8 @@ public sealed partial class PdfCliCommand
 
         private async Task<int> HandleUninstallAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf uninstall [--keep-model] [--json]", context.GlobalOptions.Json);
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf runtime uninstall [--keep-model] [--json]", context.GlobalOptions.Json);
 
             var res = await uninstallRuntimeHandler.HandleAsync(
                 new UninstallRuntimeCommand(KeepModel: context.HasFlag("keep-model")),

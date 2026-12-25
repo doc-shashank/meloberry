@@ -83,7 +83,7 @@ public sealed class OpenViewerTargetHandler(
             return new Error(
                 "Viewer.IndexNotFound",
                 $"Directory '{trimmedDir}' does not contain an index.html WebApp entry point.",
-                ErrorType.Validation);
+                ErrorType.NotFound);
         }
 
         var serverRes = await localWebHost.StartWebAppPreviewAsync(trimmedDir, exitAfterFirstAnalysis: false, onAnalysisCaptured: null, cancellationToken);

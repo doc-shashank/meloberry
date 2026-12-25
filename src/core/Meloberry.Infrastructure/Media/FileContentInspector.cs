@@ -136,7 +136,7 @@ public sealed class FileContentInspector(ChainTransactionManager? transactionMan
             return new Error("Asset.InvalidPath", $"Invalid or escaping asset path: '{relativeAssetPath}'.", ErrorType.Validation);
 
         if (!File.Exists(fullPath))
-            return new Error("Asset.Missing", $"Image file does not exist: '{fullPath}'.", ErrorType.Validation);
+            return new Error("Asset.NotFound", $"Image file does not exist: '{fullPath}'.", ErrorType.NotFound);
 
         await using var fs = new FileStream(
             fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,

@@ -618,8 +618,7 @@ internal static class PageFigureDetector
                 idx++;
 
             var band = byY.GetRange(bandStart, idx - bandStart);
-            band.Sort((a, b) => a.X.CompareTo(b.X));
-            sorted.AddRange(band);
+            sorted.AddRange(band.OrderBy(s => Math.Round(s.X, 1)));
         }
 
         var merged = new List<ParsedTextSpan>(sorted.Count);
@@ -671,7 +670,7 @@ internal static class PageFigureDetector
                         newBottom - newY,
                         mergedQuad,
                         prev.FontName ?? span.FontName,
-                        prev.IsBold || span.IsBold,
+                        prev.IsBold && span.IsBold,
                         prev.IsItalic && span.IsItalic);
                     continue;
                 }

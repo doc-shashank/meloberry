@@ -44,7 +44,7 @@ public sealed record ApplySpecResponse(
     string? PackagePath = null,
     WebAppVerificationReport? Verify = null,
     [property: JsonIgnore] StudySession? InMemorySession = null,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<DiagnosticWarning>? Warnings = null);
 
 public sealed class ApplySpecHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
@@ -101,7 +101,14 @@ public sealed class ApplySpecHandler(
             ApplyLintSummary? lintSummary = res.Lint;
             LintReportResponse? cachedLintReport = null;
             WebAppVerificationReport? verifyReport = null;
-            IReadOnlyList<string>? buildWarnings = null;
+            var warningList = new List<DiagnosticWarning>();
+            var seenWarnings = new HashSet<string>(StringComparer.Ordinal);
+            void AddWarning(DiagnosticWarning w)
+            {
+                var key = $"{w.Code}|{w.TargetId}|{w.ComponentId}|{w.SpecId}|{w.Message}";
+                if (seenWarnings.Add(key))
+                    warningList.Add(w);
+            }
 
             var ownerWorkspaceId = res.InMemorySession?.Id ?? res.TargetId;
 
@@ -122,7 +129,7 @@ public sealed class ApplySpecHandler(
                         res.InMemorySession,
                         res.StorageDirectory,
                         buildCmd,
-                        includeLintReport: !string.IsNullOrWhiteSpace(command.ExportSpec),
+                        includeLintReport: true,
                         cancellationToken)
                     : await buildWebHandler.HandleAsync(buildCmd, cancellationToken);
                 if (!buildRes.IsSuccess) return buildRes.Error!;
@@ -130,7 +137,19 @@ public sealed class ApplySpecHandler(
                 lintSummary = buildRes.Value.Lint;
                 cachedLintReport = buildRes.Value.LintReport;
                 verifyReport = buildRes.Value.Verify;
-                buildWarnings = buildRes.Value.Warnings;
+                if (buildRes.Value.Warnings is { Count: > 0 })
+                {
+                    foreach (var w in buildRes.Value.Warnings)
+                        AddWarning(new DiagnosticWarning("Build.Warning", w));
+                }
+                if (cachedLintReport?.Issues is { Count: > 0 })
+                {
+                    foreach (var li in cachedLintReport.Issues)
+                    {
+                        if (string.Equals(li.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                            AddWarning(new DiagnosticWarning(li.Code, li.Message, "Warning", TargetId: li.TargetId));
+                    }
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(command.ExportSpec))
@@ -150,6 +169,14 @@ public sealed class ApplySpecHandler(
                 if (!expRes.IsSuccess) return expRes.Error!;
                 pkgOut = expRes.Value.PackagePath;
                 lintSummary = new ApplyLintSummary(expRes.Value.LintReport.IsClean, expRes.Value.LintReport.ErrorCount, expRes.Value.LintReport.WarningCount);
+                if (expRes.Value.LintReport.Issues is { Count: > 0 })
+                {
+                    foreach (var li in expRes.Value.LintReport.Issues)
+                    {
+                        if (string.Equals(li.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                            AddWarning(new DiagnosticWarning(li.Code, li.Message, "Warning", TargetId: li.TargetId));
+                    }
+                }
             }
 
             if (command.SyncDraft && !command.DryRun)
@@ -188,7 +215,7 @@ public sealed class ApplySpecHandler(
                 PackagePath: pkgOut,
                 Verify: verifyReport,
                 InMemorySession: null,
-                Warnings: buildWarnings);
+                Warnings: warningList.Count > 0 ? warningList : null);
         }
         finally
         {

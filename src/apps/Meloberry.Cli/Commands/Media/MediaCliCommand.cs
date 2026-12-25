@@ -11,9 +11,11 @@ public sealed class MediaCliCommand : CliCommand
     private const string UsageText =
         "media <upload|library|assets|optimize|cleanup> [args...]";
 
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "all", "unused", "prune", "to-jpeg"
+        "all", "unused", "to-jpeg"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -32,7 +34,9 @@ public sealed class MediaCliCommand : CliCommand
                     "--session <id>    Target managed session ID (defaults to .meloberry-session pointer).",
                     "--role <name>     Upload role: 'source' (default) or 'asset'."
                 ],
-                Examples: ["mby media upload ./lecture.pdf --session Session_2026... --json"]),
+                Examples: ["mby media upload ./lecture.pdf --session Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "role" }),
             ["library"] = new(
                 Usage: "media library [--kind image|pdf|markdown|text] [--session id] [--limit 25] [--all]",
                 Description: "Inspects deduplicated Vault assets, storage savings, and reference counts.",
@@ -43,25 +47,46 @@ public sealed class MediaCliCommand : CliCommand
                     "--limit <n>       Maximum assets returned (default 25, range 1..500).",
                     "--all             Return all matching Vault assets without truncation."
                 ],
-                Examples: ["mby media library --json", "mby media library --kind image --limit 10 --json"]),
+                Examples: ["mby media library --json", "mby media library --kind image --limit 10 --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kind", "session", "limit" }),
             ["assets"] = new(
-                Usage: "media assets [sessionId] [--session id] [--workspace dir] [--unused] [--prune] [--limit 50] [--all]",
-                Description: "Scans session/workspace assets, filters unused files (--unused), or prunes unused files (--prune).",
+                Usage: "media assets <list|prune> [sessionId] [options]",
+                Description: "Lists session/workspace assets ('assets list') or deletes unused files ('assets prune').",
+                Examples:
+                [
+                    "mby media assets list Session_2026... --unused --json",
+                    "mby media assets prune Session_2026... --json"
+                ]),
+            ["assets list"] = new(
+                Usage: "media assets list [sessionId] [--session id] [--workspace dir] [--unused] [--limit 50] [--all]",
+                Description: "Scans session/workspace assets and optionally filters to unused files (--unused).",
                 OptionsHelp:
                 [
                     "--session <id>    Target managed session ID.",
                     "--workspace <dir> Target workspace directory.",
                     "--unused          List only unreferenced/unused asset files.",
-                    "--prune           Delete unused session assets and orphaned Vault files.",
                     "--limit <n>       Maximum asset rows returned (default 50, range 1..500).",
                     "--all             Return all rows without truncation."
                 ],
                 Examples:
                 [
-                    "mby media assets Session_2026... --json",
-                    "mby media assets Session_2026... --unused --json",
-                    "mby media assets Session_2026... --prune --json"
-                ]),
+                    "mby media assets list Session_2026... --json",
+                    "mby media assets list Session_2026... --unused --json"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "unused", "all" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "workspace", "limit" }),
+            ["assets prune"] = new(
+                Usage: "media assets prune [sessionId] [--session id] [--workspace dir]",
+                Description: "Deletes unused session assets and orphaned Vault files.",
+                OptionsHelp:
+                [
+                    "--session <id>    Target managed session ID.",
+                    "--workspace <dir> Target workspace directory."
+                ],
+                Examples: ["mby media assets prune Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "workspace" }),
             ["optimize"] = new(
                 Usage: "media optimize <sha256|shaPrefix|filePath> [--max-dim 1920] [--quality 85] [--to-jpeg]",
                 Description: "Resizes/recompresses a Vault image (by SHA-256 or unique prefix) or standalone image file.",
@@ -71,11 +96,15 @@ public sealed class MediaCliCommand : CliCommand
                     "--quality <40..100> JPEG quality (default 85).",
                     "--to-jpeg           Convert opaque PNG/BMP to JPEG."
                 ],
-                Examples: ["mby media optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json"]),
+                Examples: ["mby media optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "to-jpeg" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "max-dim", "quality" }),
             ["cleanup"] = new(
                 Usage: "media cleanup",
                 Description: "Deletes orphaned Vault files that are no longer referenced by any session.",
-                Examples: ["mby media cleanup --json"])
+                Examples: ["mby media cleanup --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet)
         };
 
     public MediaCliCommand()
@@ -243,17 +272,15 @@ public sealed class MediaCliCommand : CliCommand
 
         private async Task<int> HandleAssetsAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count > 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: media assets [sessionId] [--session id] [--workspace dir] [--unused] [--prune] [--limit 50] [--all]", context.GlobalOptions.Json);
+            if (context.PositionalArgs.Count < 2 || context.PositionalArgs.Count > 3)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby media assets <list|prune> [sessionId] [--session id] [--workspace dir]", context.GlobalOptions.Json);
 
-            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 50, out int limit, out int? limitErr))
-                return limitErr!.Value;
-
+            var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
             var explicitId = context.GetOptionValue("session")
-                ?? (context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : null);
+                ?? (context.PositionalArgs.Count == 3 ? context.PositionalArgs[2] : null);
             var workspaceDir = context.GetOptionValue("workspace");
 
-            if (context.HasFlag("prune"))
+            if (action == "prune")
             {
                 var pruneRes = await pruneUnusedAssetsHandler.HandleAsync(
                     new PruneUnusedSessionAssetsCommand(
@@ -282,6 +309,12 @@ public sealed class MediaCliCommand : CliCommand
                     $"Pruned {p.RemovedFileCount} unused asset file(s) ({p.ReclaimedBytes} bytes) and {p.VaultOrphansRemoved} Vault orphan(s).");
                 return ExitCodes.Success;
             }
+
+            if (action != "list")
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown media assets action '{action}'. Use 'list' or 'prune'.", context.GlobalOptions.Json);
+
+            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 50, out int limit, out int? limitErr))
+                return limitErr!.Value;
 
             var scanRes = await scanUnusedAssetsHandler.HandleAsync(
                 new ScanUnusedSessionAssetsCommand(SessionId: explicitId, WorkspaceDirectory: workspaceDir),

@@ -628,7 +628,7 @@ public sealed class WorkspaceDraft
 
     private string GenerateUniqueComponentId(BlueprintComponentKind kind)
     {
-        var prefix = kind == BlueprintComponentKind.Quiz ? "q" : "a";
+        var prefix = kind == BlueprintComponentKind.Quiz ? "quiz_" : "a";
         int n = 1;
         while (_components.Any(c => string.Equals(c.Id, $"{prefix}{n}", StringComparison.OrdinalIgnoreCase)))
             n++;
@@ -666,7 +666,7 @@ public sealed class WorkspaceDraft
     private static BlueprintComponent NormalizeComponent(BlueprintComponent comp, int fallbackNumber = 1)
     {
         var id = string.IsNullOrWhiteSpace(comp.Id)
-            ? $"{(comp.Kind == BlueprintComponentKind.Quiz ? "q" : "a")}{fallbackNumber}"
+            ? $"{(comp.Kind == BlueprintComponentKind.Quiz ? "quiz_" : "a")}{fallbackNumber}"
             : comp.Id.Trim();
         var title = string.IsNullOrWhiteSpace(comp.Title)
             ? (comp.Kind == BlueprintComponentKind.Quiz ? $"Quiz {fallbackNumber}" : $"Article {fallbackNumber}")

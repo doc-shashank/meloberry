@@ -35,12 +35,6 @@ public sealed record DraftComponentReadiness(
     bool IsReady,
     IReadOnlyList<DraftSpecReadinessItem> Specs);
 
-public sealed record DraftValidationWarning(
-    string ComponentId,
-    string SpecId,
-    string Code,
-    string Message);
-
 public sealed record DraftReadinessReport(
     bool IsReady,
     int TotalSpecs,
@@ -48,7 +42,7 @@ public sealed record DraftReadinessReport(
     int MissingSpecs,
     IReadOnlyList<DraftComponentReadiness> Components,
     int InvalidSpecs = 0,
-    IReadOnlyList<DraftValidationWarning>? Warnings = null);
+    IReadOnlyList<DiagnosticWarning>? Warnings = null);
 
 public sealed record WorkspaceDraftSnapshot(
     string? Title = null,
@@ -141,7 +135,7 @@ public static class DraftErrors
         new("Draft.InvalidExtension", $"File '{path}' has an unsupported extension. Expected {expected}.", ErrorType.Validation);
 
     public static Error FileNotFound(string path) =>
-        new("Draft.FileNotFound", $"Referenced workspace file '{path}' was not found.", ErrorType.NotFound);
+        new("File.NotFound", $"Referenced workspace file '{path}' was not found.", ErrorType.NotFound);
 
     public static Error InvalidDraft(string reason) =>
         new("Draft.InvalidDraft", reason, ErrorType.Validation);

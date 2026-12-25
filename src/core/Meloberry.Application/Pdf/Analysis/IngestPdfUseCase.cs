@@ -99,7 +99,35 @@ public sealed class IngestPdfHandler(
         if (command.ProjectMode)
             return await IngestAsProjectAsync(fullTarget, command, cancellationToken);
 
-        // 4. Standard ingest: reference source PDF in-place without copying
+        // 4. Standard ingest: deduplicate against existing indexed document when not refreshing
+        if (!command.Refresh &&
+            string.IsNullOrWhiteSpace(command.ModelPath) &&
+            string.IsNullOrWhiteSpace(command.OutputDirectory) &&
+            workingDirectoryProvider.FileExists(fullTarget))
+        {
+            var idRes = await pdfEngine.ComputeSourcePdfIdentityAsync(fullTarget, cancellationToken);
+            if (idRes.IsSuccess)
+            {
+                var existing = await repository.FindDocumentBySourcePdfAsync(
+                    idRes.Value.CanonicalPath,
+                    idRes.Value.Sha256,
+                    idRes.Value.FileSizeBytes,
+                    idRes.Value.LastWriteTimeUtc,
+                    cancellationToken);
+                if (existing is not null &&
+                    workingDirectoryProvider.FileExists(existing.Document.StoredPdfPath) &&
+                    (!command.ConfidenceThreshold.HasValue ||
+                     Math.Abs(existing.Document.ConfidenceThreshold - command.ConfidenceThreshold.Value) <= 1e-4))
+                {
+                    command.OnProgress?.Invoke("cache.hit", $"Reused existing document '{existing.Document.Id}'.", existing.Document.PageCount, existing.Document.PageCount, 100);
+                    return BuildIngestResponse(
+                        existing.Document, existing.StorageDirectory, existing.DatabasePath, "cached",
+                        reopenedExisting: true, previousFigureCount: null, command.Quiet, command.Verbose);
+                }
+            }
+        }
+
+        // Reference source PDF in-place without copying
         command.OnProgress?.Invoke("parse", $"Analyzing '{Path.GetFileName(fullTarget)}'...", null, null, 5);
         var analysisResult = await PdfAnalysisOrchestratorHelper.PrepareAndAnalyzePdfAsync(
             fullTarget, command.ModelPath, command.ConfidenceThreshold, command.Offline,

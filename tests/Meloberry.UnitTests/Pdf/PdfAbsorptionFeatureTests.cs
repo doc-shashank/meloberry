@@ -99,7 +99,8 @@ public sealed class PdfAbsorptionFeatureTests
     public void SpecExtractionPreset_MapsExpectedDefaultsForAllSupportedSpecTopics()
     {
         var relabel = SpecExtractionPreset.ForSpecTopic("relabel");
-        Assert.True(relabel.ObfuscateLabels);
+        Assert.False(relabel.ObfuscateLabels);
+        Assert.True(relabel.DetectLabelsMetadataOnly);
         Assert.True(relabel.EmitCoords);
         Assert.False(relabel.IncludeCaptionInBitmap);
 

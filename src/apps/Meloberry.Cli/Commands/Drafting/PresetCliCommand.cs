@@ -7,7 +7,9 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PresetCliCommand : CliCommand
 {
-    private const string UsageText = "preset <list|show|apply|export|import|save|rm> [args...] [--workspace dir] [-o file]";
+    private const string UsageText = "preset <list|show|apply|export|import|rm> [args...] [--workspace dir] [-o file]";
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "save"
@@ -21,50 +23,49 @@ public sealed class PresetCliCommand : CliCommand
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
-            ["list"] = new("preset list", "Lists built-in and custom workflow presets (compact metadata unless --verbose).", null, ["mby preset list --json"]),
-            ["show"] = new("preset show <presetId>", "Prints the full component/spec blueprint for a single preset.", null, ["mby preset show session-standard-study --json"]),
+            ["list"] = new("preset list", "Lists built-in and custom workflow presets (compact metadata unless --verbose).", null, ["mby preset list --json"], EmptySet, EmptySet),
+            ["show"] = new("preset show <presetId>", "Prints the full component/spec blueprint for a single preset.", null, ["mby preset show session-standard-study --json"], EmptySet, EmptySet),
             ["apply"] = new(
                 "preset apply (<presetId> | --file <file.mbypreset>) [--workspace dir] [--comp compId]",
                 "Applies a library preset or .mbypreset file to a workspace draft or component.",
                 ["--workspace <dir>       Target workspace directory.", "--comp <compId>         Apply a component-scoped preset to a specific component.", "--file <file.mbypreset> Apply a .mbypreset file directly."],
-                ["mby preset apply session-standard-study --workspace ./my_ws --json"]),
+                ["mby preset apply session-standard-study --workspace ./my_ws --json"],
+                EmptySet,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "comp", "file" }),
             ["export"] = new(
                 "preset export -o <file.mbypreset> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]",
                 "Exports a workspace/component draft or JSON input to a portable .mbypreset file.",
                 ["-o, --out <file>    Destination .mbypreset path (required).", "--workspace <dir>   Source workspace directory.", "--comp <compId>     Export a single component preset.", "--input <file|->    In-memory preset JSON file or stdin.", "--name / --desc     Override preset name or description.", "--save              Also save into the app-data preset library."],
-                ["mby preset export --workspace ./my_ws -o ./my_study.mbypreset --save --json"]),
-            ["import"] = new("preset import <file.mbypreset>", "Imports a .mbypreset file into the app-data preset library.", null, ["mby preset import ./my_study.mbypreset --json"]),
-            ["save"] = new("preset save <file|->", "Saves a WorkflowPreset JSON definition into the app-data preset library.", null, ["mby preset save ./preset.json --json"]),
-            ["rm"] = new("preset rm <presetId>", "Deletes a custom preset from the app-data library.", null, ["mby preset rm custom-my-study --json"])
+                ["mby preset export --workspace ./my_ws -o ./my_study.mbypreset --save --json"],
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "save" },
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out", "workspace", "comp", "input", "name", "desc" }),
+            ["import"] = new(
+                "preset import <file|->",
+                "Imports a .mbypreset file or WorkflowPreset JSON (file or '-' stdin) into the app-data preset library.",
+                null,
+                ["mby preset import ./my_study.mbypreset --json", "mby preset import - --json"],
+                EmptySet,
+                EmptySet),
+            ["rm"] = new("preset rm <presetId>", "Deletes a custom preset from the app-data library.", null, ["mby preset rm custom-my-study --json"], EmptySet, EmptySet)
         };
 
     public PresetCliCommand()
         : base(new CommandDescriptor(
             Verb: "preset",
             Usage: UsageText,
-            Description: "Lists, inspects, applies, exports, imports, saves, and deletes reusable workflow and component '.mbypreset' blueprints.",
+            Description: "Lists, inspects, applies, exports, imports, and deletes reusable workflow and component '.mbypreset' blueprints.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Subcommands: 'list', 'show <id>', 'apply (<id> | --file <file.mbypreset>) [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file>', 'save <file|->', 'rm <id>'.",
-            OptionsHelp:
-            [
-                "--workspace <dir>           Target workspace directory (defaults to CWD).",
-                "--comp <compId>             Component ID when exporting or applying a component-scoped preset.",
-                "--file <file.mbypreset>     Apply a '.mbypreset' file directly instead of looking up a library preset ID.",
-                "--name / --desc <text>      Override preset name or description during 'preset export'.",
-                "--input <file|->            In-memory MbyPresetFile or WorkflowPreset JSON input for 'preset export'.",
-                "-o, --out <file>            Destination '.mbypreset' file path for 'preset export'.",
-                "--save                      Also save exported workflow preset into the app-data preset library."
-            ],
+            Prerequisites: "Subcommands: 'list', 'show <id>', 'apply (<id> | --file <file.mbypreset>) [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file|->', 'rm <id>'.",
             Examples:
             [
                 "mby preset list --json",
                 "mby preset apply session-visual-clinical --workspace ./my_ws --json",
                 "mby preset apply --file ./my_study.mbypreset --workspace ./my_ws --json",
                 "mby preset export --workspace ./my_ws -o ./my_study.mbypreset --save --json",
-                "mby preset export --workspace ./my_ws --comp a1 -o ./article_card.mbypreset --json",
                 "mby preset import ./my_study.mbypreset --json",
+                "mby preset import - --json",
                 "mby preset rm custom-my-study --json"
             ],
             Subcommands: SubcommandDocs))
@@ -145,20 +146,6 @@ public sealed class PresetCliCommand : CliCommand
                     return ExitCodes.Success;
                 }
 
-                case "save":
-                {
-                    if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset save <file|->", context.GlobalOptions.Json);
-
-                    var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, context.PositionalArgs[1]);
-                    if (errExit is not null) return errExit.Value;
-
-                    return await CliCommandHelpers.FinishAsync(
-                        context,
-                        saveHandler.HandleAsync(new SavePresetCommand(filePath, inlineJson), context.CancellationToken),
-                        p => $"Saved preset '{p.Name}' ({p.Id})");
-                }
-
                 case "rm":
                 {
                     if (context.PositionalArgs.Count != 2)
@@ -173,11 +160,48 @@ public sealed class PresetCliCommand : CliCommand
                 case "import":
                 {
                     if (context.PositionalArgs.Count != 2)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset import <file.mbypreset>", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset import <file|->", context.GlobalOptions.Json);
+
+                    var rawArg = context.PositionalArgs[1].Trim();
+                    if (string.Equals(rawArg, "-", StringComparison.Ordinal))
+                    {
+                        var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, rawArg);
+                        if (errExit is not null) return errExit.Value;
+
+                        return await CliCommandHelpers.FinishAsync(
+                            context,
+                            saveHandler.HandleAsync(new SavePresetCommand(filePath, inlineJson), context.CancellationToken),
+                            p => $"Imported preset '{p.Name}' ({p.Id})");
+                    }
+
+                    bool isPresetEnvelope = rawArg.EndsWith(".mbypreset", StringComparison.OrdinalIgnoreCase);
+                    if (!isPresetEnvelope && File.Exists(Path.GetFullPath(rawArg)))
+                    {
+                        try
+                        {
+                            var text = await File.ReadAllTextAsync(Path.GetFullPath(rawArg), context.CancellationToken);
+                            using var doc = System.Text.Json.JsonDocument.Parse(text.TrimStart('\uFEFF'));
+                            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                                (doc.RootElement.TryGetProperty("workflowPreset", out _) ||
+                                 doc.RootElement.TryGetProperty("formatVersion", out _)))
+                            {
+                                isPresetEnvelope = true;
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (isPresetEnvelope)
+                    {
+                        return await CliCommandHelpers.FinishAsync(
+                            context,
+                            importHandler.HandleAsync(new ImportPresetCommand(rawArg), context.CancellationToken),
+                            p => $"Imported preset '{p.Name}' ({p.Id})");
+                    }
 
                     return await CliCommandHelpers.FinishAsync(
                         context,
-                        importHandler.HandleAsync(new ImportPresetCommand(context.PositionalArgs[1]), context.CancellationToken),
+                        saveHandler.HandleAsync(new SavePresetCommand(rawArg, null), context.CancellationToken),
                         p => $"Imported preset '{p.Name}' ({p.Id})");
                 }
 

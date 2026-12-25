@@ -39,7 +39,7 @@ public sealed record FinalizeDraftResponse(
     ApplyLintSummary Lint,
     WebAppVerificationReport? Verify = null,
     IReadOnlyList<string>? PlaceholderSpecsUsed = null,
-    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<DiagnosticWarning>? Warnings = null,
     string? PackagePath = null,
     IReadOnlyList<string>? PackageWarnings = null,
     DraftExportTarget ExportTarget = DraftExportTarget.WebApp,
@@ -103,17 +103,11 @@ public sealed class FinalizeDraftHandler(
         string resolvedWebOut;
         if (!string.IsNullOrWhiteSpace(command.OutputDirectory))
         {
-            var rawOut = command.OutputDirectory.Trim();
-            resolvedWebOut = Path.IsPathRooted(rawOut)
-                ? Path.GetFullPath(rawOut)
-                : Path.GetFullPath(Path.Combine(fullWs, rawOut));
+            resolvedWebOut = workingDirectoryProvider.ResolvePath(command.OutputDirectory.Trim());
         }
         else if (!string.IsNullOrWhiteSpace(command.OutputParentDirectory))
         {
-            var rawParent = command.OutputParentDirectory.Trim();
-            var fullParent = Path.IsPathRooted(rawParent)
-                ? Path.GetFullPath(rawParent)
-                : Path.GetFullPath(Path.Combine(fullWs, rawParent));
+            var fullParent = workingDirectoryProvider.ResolvePath(command.OutputParentDirectory.Trim());
             resolvedWebOut = command.SingleFile
                 ? Path.Combine(fullParent, $"{slug}.html")
                 : Path.Combine(fullParent, $"{slug}_web");
@@ -187,17 +181,11 @@ public sealed class FinalizeDraftHandler(
         {
             if (!string.IsNullOrWhiteSpace(command.PackageOutputPath))
             {
-                var rawPkg = command.PackageOutputPath.Trim();
-                resolvedPkgOut = Path.IsPathRooted(rawPkg)
-                    ? Path.GetFullPath(rawPkg)
-                    : Path.GetFullPath(Path.Combine(fullWs, rawPkg));
+                resolvedPkgOut = workingDirectoryProvider.ResolvePath(command.PackageOutputPath.Trim());
             }
             else if (!string.IsNullOrWhiteSpace(command.OutputParentDirectory))
             {
-                var rawParent = command.OutputParentDirectory.Trim();
-                var fullParent = Path.IsPathRooted(rawParent)
-                    ? Path.GetFullPath(rawParent)
-                    : Path.GetFullPath(Path.Combine(fullWs, rawParent));
+                var fullParent = workingDirectoryProvider.ResolvePath(command.OutputParentDirectory.Trim());
                 resolvedPkgOut = Path.Combine(fullParent, $"{slug}.mbypkg");
             }
             else
@@ -335,9 +323,7 @@ public sealed class FinalizeDraftHandler(
                 attachedSources = [];
                 foreach (var rawSrc in command.AttachSourcePaths.Where(s => !string.IsNullOrWhiteSpace(s)))
                 {
-                    var resolvedSrc = Path.IsPathRooted(rawSrc.Trim())
-                        ? Path.GetFullPath(rawSrc.Trim())
-                        : Path.GetFullPath(Path.Combine(fullWs, rawSrc.Trim()));
+                    var resolvedSrc = workingDirectoryProvider.ResolvePath(rawSrc.Trim());
                     var upRes = await uploadSessionAssetHandler.HandleAsync(
                         new UploadSessionAssetCommand(applied.TargetId, resolvedSrc, Role: "source"),
                         cancellationToken);
@@ -352,23 +338,35 @@ public sealed class FinalizeDraftHandler(
                     ? new ApplyLintSummary(pkgExported.LintReport.IsClean, pkgExported.LintReport.ErrorCount, pkgExported.LintReport.WarningCount)
                     : applied.Lint ?? new ApplyLintSummary(true, 0, 0));
 
-            var warningSet = new List<string>();
-            if (generatedScaffold.Warnings is { Count: > 0 }) warningSet.AddRange(generatedScaffold.Warnings);
-            if (webBuilt?.Warnings is { Count: > 0 }) warningSet.AddRange(webBuilt.Warnings);
+            var warningSet = new List<DiagnosticWarning>();
+            var seenWarnings = new HashSet<string>(StringComparer.Ordinal);
+            void AddWarning(DiagnosticWarning w)
+            {
+                var key = $"{w.Code}|{w.TargetId}|{w.ComponentId}|{w.SpecId}|{w.Message}";
+                if (seenWarnings.Add(key))
+                    warningSet.Add(w);
+            }
+
+            if (generatedScaffold.Warnings is { Count: > 0 })
+            {
+                foreach (var w in generatedScaffold.Warnings)
+                    AddWarning(new DiagnosticWarning("Draft.ScaffoldWarning", w));
+            }
+            if (webBuilt?.Warnings is { Count: > 0 })
+            {
+                foreach (var w in webBuilt.Warnings)
+                    AddWarning(new DiagnosticWarning("Build.Warning", w));
+            }
             var lintIssues = webBuilt?.LintReport?.Issues ?? pkgExported?.LintReport?.Issues;
             if (lintIssues is { Count: > 0 })
             {
                 foreach (var li in lintIssues)
                 {
                     if (string.Equals(li.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var formatted = $"[{li.Code}] ({li.TargetId}): {li.Message}";
-                        if (!warningSet.Contains(formatted, StringComparer.Ordinal))
-                            warningSet.Add(formatted);
-                    }
+                        AddWarning(new DiagnosticWarning(li.Code, li.Message, "Warning", TargetId: li.TargetId));
                 }
             }
-            List<string>? combinedWarnings = warningSet.Count > 0 ? warningSet : null;
+            List<DiagnosticWarning>? combinedWarnings = warningSet.Count > 0 ? warningSet : null;
 
             return new FinalizeDraftResponse(
                 WorkspacePath: fullWs,

@@ -33,10 +33,10 @@ public static partial class FigureSequenceAnalyzer
         var highSignalPages = new SortedSet<int>();
         var allAnomalyPages = new SortedSet<int>();
 
-        // 1. Duplicate figure numbers (ignore sub-panels with distinct normalized numbers like 2.1a vs 2.1b)
+        // 1. Duplicate figure numbers (partitioned by category series bucket so Table 3.1 never collides with Fig. 3.1)
         var duplicateGroups = document.Figures
             .Where(f => !string.IsNullOrWhiteSpace(f.NormalizedNumber))
-            .GroupBy(f => f.NormalizedNumber!, StringComparer.Ordinal)
+            .GroupBy(f => (Bucket: FigureNumberNormalizer.CategorySeriesBucket(f.Category), Number: f.NormalizedNumber!))
             .Where(g => g.Count() > 1)
             .ToList();
 
@@ -45,7 +45,7 @@ public static partial class FigureSequenceAnalyzer
             var figs = grp.OrderBy(f => f.PageNumber).ThenBy(f => f.Index).ToList();
             var pages = figs.Select(f => f.PageNumber).Distinct().OrderBy(p => p).ToList();
             var figIds = figs.Select(f => f.Id).ToList();
-            string displayNum = figs[0].FigureNumber ?? grp.Key;
+            string displayNum = figs[0].FigureNumber ?? grp.Key.Number;
 
             foreach (int p in pages)
             {
@@ -62,16 +62,20 @@ public static partial class FigureSequenceAnalyzer
                 FigureIds: figIds));
         }
 
-        // 2. Parse series entries for out-of-order and sequence-gap analysis
-        var parsedEntries = new List<(string SeriesKey, int Ordinal, int PageNumber, int Index, string FigureId, string DisplayNum)>();
+        // 2. Parse series entries for out-of-order and sequence-gap analysis (partitioned by category series bucket)
+        var parsedEntries = new List<(string Bucket, string SeriesKey, int Ordinal, int PageNumber, int Index, string FigureId, string DisplayNum)>();
         foreach (var fig in document.Figures.OrderBy(f => f.PageNumber).ThenBy(f => f.Index))
         {
             if (TryParseSeriesOrdinal(fig.NormalizedNumber, out var seriesKey, out int ordinal))
-                parsedEntries.Add((seriesKey, ordinal, fig.PageNumber, fig.Index, fig.Id, fig.FigureNumber ?? fig.NormalizedNumber!));
+            {
+                string bucket = FigureNumberNormalizer.CategorySeriesBucket(fig.Category);
+                parsedEntries.Add((bucket, seriesKey, ordinal, fig.PageNumber, fig.Index, fig.Id, fig.FigureNumber ?? fig.NormalizedNumber!));
+            }
         }
 
-        foreach (var seriesGroup in parsedEntries.GroupBy(e => e.SeriesKey, StringComparer.Ordinal))
+        foreach (var seriesGroup in parsedEntries.GroupBy(e => (e.Bucket, e.SeriesKey)))
         {
+            var seriesPrefix = seriesGroup.Key.SeriesKey;
             var items = seriesGroup.OrderBy(e => e.PageNumber).ThenBy(e => e.Index).ToList();
             if (items.Count < 2)
                 continue;
@@ -93,7 +97,7 @@ public static partial class FigureSequenceAnalyzer
                     anomalies.Add(new FigureAnomaly(
                         Code: "Anomaly.OutOfOrderNumber",
                         Severity: "warning",
-                        Message: $"Figure '{item.DisplayNum}' on page {item.PageNumber} appears out of order after '{seriesGroup.Key}{maxOrdinal}' on page {maxOrdPage}.",
+                        Message: $"Figure '{item.DisplayNum}' on page {item.PageNumber} appears out of order after '{seriesPrefix}{maxOrdinal}' on page {maxOrdPage}.",
                         ExpectedNumber: item.DisplayNum,
                         SuspectPages: pages,
                         FigureIds: [item.FigureId]));
@@ -133,15 +137,15 @@ public static partial class FigureSequenceAnalyzer
                     allAnomalyPages.Add(p);
                 }
 
-                string firstMissing = $"{seriesGroup.Key}{prev.Ordinal + 1}";
+                string firstMissing = $"{seriesPrefix}{prev.Ordinal + 1}";
                 string missingLabel = diff == 2
                     ? firstMissing
-                    : $"{firstMissing}..{seriesGroup.Key}{curr.Ordinal - 1}";
+                    : $"{firstMissing}..{seriesPrefix}{curr.Ordinal - 1}";
 
                 anomalies.Add(new FigureAnomaly(
                     Code: "Anomaly.SequenceGap",
                     Severity: "warning",
-                    Message: $"Detected {seriesGroup.Key}{prev.Ordinal} (p{prev.MaxPage}) and {seriesGroup.Key}{curr.Ordinal} (p{curr.MinPage}); missing {missingLabel} on page(s) {startPage}-{endPage}.",
+                    Message: $"Detected {seriesPrefix}{prev.Ordinal} (p{prev.MaxPage}) and {seriesPrefix}{curr.Ordinal} (p{curr.MinPage}); missing {missingLabel} on page(s) {startPage}-{endPage}.",
                     ExpectedNumber: firstMissing,
                     SuspectPages: suspectPages));
             }

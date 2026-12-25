@@ -37,9 +37,9 @@ public sealed record SpecExtractionPreset(
             "relabel" or "question-relabel" => new SpecExtractionPreset(
                 SpecTopic: "relabel",
                 DisplayName: "Relabel",
-                Summary: "Masks text labels on the diagram and pre-loads normalized [0..1] boxes for interactive relabeling.",
-                ObfuscateLabels: true,
-                DetectLabelsMetadataOnly: false,
+                Summary: "Extracts an unmasked diagram image alongside normalized [0..1] label occlusion boxes for interactive relabeling.",
+                ObfuscateLabels: false,
+                DetectLabelsMetadataOnly: true,
                 EmitCoords: true,
                 IncludeCaptionInBitmap: false,
                 TableFormat: TableOutputFormat.Image,
@@ -164,7 +164,8 @@ public sealed record ApplyPdfToSpecResponse(
     string? RawImagePath,
     JsonElement SpecData,
     object? Draft,
-    ExtractedPdfFigureArtifact Artifact);
+    ExtractedPdfFigureArtifact Artifact,
+    bool AppliedToDraft = false);
 
 public sealed class ApplyPdfToSpecHandler(
     GetTargetHandler getTargetHandler,
@@ -183,8 +184,39 @@ public sealed class ApplyPdfToSpecHandler(
         var workspaceDir = string.IsNullOrWhiteSpace(command.WorkspaceDirectory)
             ? workingDirectoryProvider.GetCurrentDirectory()
             : command.WorkspaceDirectory;
+
+        bool hasComp = !string.IsNullOrWhiteSpace(command.ComponentId);
+        bool hasSpec = !string.IsNullOrWhiteSpace(command.SpecId);
+        if (hasComp != hasSpec)
+            return new Error("Cli.InvalidArgs", "Provide both '--comp <compId>' and '--spec <specId>' together to mutate a draft spec, or omit both to preview/extract without modifying a draft.", ErrorType.Validation);
+
         var specTopic = (command.SpecTopic ?? "image").Trim().ToLowerInvariant();
+        if (specTopic is "equation" or "formula")
+        {
+            return new Error(
+                "Pdf.InvalidTopic",
+                $"Topic '{command.SpecTopic}' is not a Meloberry ContentSpec topic.",
+                ErrorType.Validation,
+                Hint: "Use '--topic text --latex \"...\"' for KaTeX math blocks or '--topic image' for equation image fallbacks.");
+        }
+
+        if (!IsSupportedApplySpecTopic(specTopic))
+        {
+            return new Error(
+                "Pdf.InvalidTopic",
+                $"Unsupported --topic '{command.SpecTopic}'. Allowed topics: image, relabel, diagram-explore, table, text, mcq, flashcard, spot-error, numeric, case.",
+                ErrorType.Validation);
+        }
+
         var preset = SpecExtractionPreset.ForSpecTopic(specTopic);
+
+        if (command.ObfuscateLabels == true && specTopic is "relabel" or "question-relabel" or "diagram-explore" or "diagram_explore")
+        {
+            return new Error(
+                "Cli.InvalidArgs",
+                $"Option '--obfuscate-labels' cannot be used with '--topic {specTopic}'. Interactive '{specTopic}' specs require an unmasked PNG with client-side occlusion boxes.",
+                ErrorType.Validation);
+        }
 
         bool obfuscateLabels = command.ObfuscateLabels ?? preset.ObfuscateLabels;
         bool emitCoords = command.EmitCoords ?? preset.EmitCoords;
@@ -334,8 +366,16 @@ public sealed class ApplyPdfToSpecHandler(
             RawImagePath: rawArtifact.ImagePath,
             SpecData: shapedData,
             Draft: mutatedDraft,
-            Artifact: artifact));
+            Artifact: artifact,
+            AppliedToDraft: mutatedDraft is not null));
     }
+
+    private static bool IsSupportedApplySpecTopic(string normalizedTopic) =>
+        normalizedTopic is
+            "image" or "relabel" or "question-relabel" or
+            "diagram-explore" or "diagram_explore" or
+            "table" or "text" or
+            "mcq" or "flashcard" or "spot-error" or "numeric" or "case";
 
     public static Result ApplyPresetDataMapping(
         string specTopic,
@@ -350,7 +390,7 @@ public sealed class ApplyPdfToSpecHandler(
         bool preferEquationImage = false)
     {
         var normalizedTopic = (specTopic ?? string.Empty).Trim().ToLowerInvariant();
-        if (normalizedTopic is "equation" or "formula")
+        if (normalizedTopic is "text" or "equation" or "formula")
         {
             if (!preferEquationImage && !string.IsNullOrWhiteSpace(equationLatex))
             {
@@ -362,6 +402,13 @@ public sealed class ApplyPdfToSpecHandler(
                 dataObj["text"] = !string.IsNullOrWhiteSpace(heading)
                     ? $"**{heading}**\n\n{mathBlock}"
                     : mathBlock;
+                return Result.Success();
+            }
+
+            if (normalizedTopic == "text")
+            {
+                var fallbackCaption = cleanCaption ?? cleanLabel ?? "Figure";
+                dataObj["text"] = $"![{fallbackCaption}]({relImagePath})";
                 return Result.Success();
             }
 

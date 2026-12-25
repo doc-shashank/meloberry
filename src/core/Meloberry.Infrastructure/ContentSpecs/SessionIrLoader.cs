@@ -45,7 +45,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
         var issues = new List<SessionIrValidationIssue>();
         if (string.IsNullOrWhiteSpace(sessionJsonPath))
         {
-            issues.Add(new("$", "Json.FileNotFound", "Session IR file path cannot be empty."));
+            issues.Add(new("$", "File.NotFound", "Session IR file path cannot be empty."));
             return new(null, null, issues);
         }
 
@@ -58,7 +58,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
 
         if (!File.Exists(fullPath))
         {
-            issues.Add(new("$", "Json.FileNotFound", $"Session IR file '{sessionJsonPath}' was not found."));
+            issues.Add(new("$", "File.NotFound", $"Session IR file '{sessionJsonPath}' was not found."));
             return new(null, null, issues);
         }
 

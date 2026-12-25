@@ -14,6 +14,8 @@ public sealed class SessionCliCommand : CliCommand
     private const string UsageText =
         "session <list|create|info|rename|rm|checkout|pull|census> [args...]";
 
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "all", "no-uploads", "no-draft", "uploads"
@@ -21,7 +23,7 @@ public sealed class SessionCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "limit", "title", "desc", "preset", "session", "dir", "out"
+        "limit", "title", "desc", "preset", "session", "out"
     };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
@@ -35,7 +37,9 @@ public sealed class SessionCliCommand : CliCommand
                     "--limit <n>   Maximum recent sessions to return (default 10, range 1..500).",
                     "--all         List all cataloged sessions instead of only recent ones."
                 ],
-                Examples: ["mby session list --json", "mby session list --limit 25 --json"]),
+                Examples: ["mby session list --json", "mby session list --limit 25 --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit" }),
             ["create"] = new(
                 Usage: "session create [--title text] [--desc text] [--preset id]",
                 Description: "Creates a new managed study session in LocalAppData.",
@@ -45,12 +49,16 @@ public sealed class SessionCliCommand : CliCommand
                     "--desc <text>   Session description.",
                     "--preset <id>   Optional starter workflow preset ID."
                 ],
-                Examples: ["mby session create --title \"Cardiac Cycle\" --json"]),
+                Examples: ["mby session create --title \"Cardiac Cycle\" --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "preset" }),
             ["info"] = new(
                 Usage: "session info [sessionId] [--session id]",
                 Description: "Inspects session catalog metadata, health diagnostics, and linked uploads.",
                 OptionsHelp: ["--session <id>  Explicit managed session ID (overrides .meloberry-session pointer)."],
-                Examples: ["mby session info Session_2026... --json"]),
+                Examples: ["mby session info Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" }),
             ["rename"] = new(
                 Usage: "session rename [sessionId] --title <text> [--desc text] [--session id]",
                 Description: "Renames a managed session (and updates its draft title/description).",
@@ -60,24 +68,30 @@ public sealed class SessionCliCommand : CliCommand
                     "--desc <text>   Optional updated description.",
                     "--session <id>  Explicit managed session ID."
                 ],
-                Examples: ["mby session rename Session_2026... --title \"Renal Physiology\" --json"]),
+                Examples: ["mby session rename Session_2026... --title \"Renal Physiology\" --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "session" }),
             ["rm"] = new(
                 Usage: "session rm <sessionId>",
                 Description: "Deletes a managed session and unlinks its Vault uploads.",
-                Examples: ["mby session rm Session_2026... --json"]),
+                Examples: ["mby session rm Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" }),
             ["checkout"] = new(
-                Usage: "session checkout [sessionId] --dir <folder> [--session id] [--no-uploads] [--no-draft]",
+                Usage: "session checkout [sessionId] -o, --out <folder> [--session id] [--no-uploads] [--no-draft]",
                 Description: "Creates a disposable agent workbench folder linked via .meloberry-session.",
                 OptionsHelp:
                 [
-                    "--dir <folder>  Destination workbench directory (required).",
-                    "--session <id>  Explicit managed session ID.",
-                    "--no-uploads    Skip copying read-only Vault uploads.",
-                    "--no-draft      Skip writing session-draft.snapshot.json."
+                    "-o, --out <folder>  Destination workbench directory (required).",
+                    "--session <id>      Explicit managed session ID.",
+                    "--no-uploads        Skip copying read-only Vault uploads.",
+                    "--no-draft          Skip writing session-draft.snapshot.json."
                 ],
-                Examples: ["mby session checkout Session_2026... --dir ./agent-work --json"]),
+                Examples: ["mby session checkout Session_2026... -o ./agent-work --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-uploads", "no-draft" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out", "session" }),
             ["pull"] = new(
-                Usage: "session pull [sessionId] --out <dir> [--session id] [--uploads]",
+                Usage: "session pull [sessionId] -o, --out <dir> [--session id] [--uploads]",
                 Description: "Exports session metadata (and optionally linked Vault uploads) to a directory.",
                 OptionsHelp:
                 [
@@ -85,12 +99,16 @@ public sealed class SessionCliCommand : CliCommand
                     "--session <id>  Explicit managed session ID.",
                     "--uploads       Also copy linked Vault uploads into <out>/uploads/."
                 ],
-                Examples: ["mby session pull Session_2026... --out ./exported_meta --uploads --json"]),
+                Examples: ["mby session pull Session_2026... -o ./exported_meta --uploads --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "uploads" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out", "session" }),
             ["census"] = new(
                 Usage: "session census [sessionId|addr] [--session id]",
                 Description: "Computes structural and content-spec census counts for a persisted study session.",
                 OptionsHelp: ["--session <id>  Explicit managed session ID (overrides .meloberry-session pointer)."],
-                Examples: ["mby session census Session_2026... --json"])
+                Examples: ["mby session census Session_2026... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" })
         };
 
     public SessionCliCommand()
@@ -380,15 +398,15 @@ public sealed class SessionCliCommand : CliCommand
                 return Task.FromResult(CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Usage: session checkout [sessionId] --dir <folder> [--session id] [--no-uploads] [--no-draft]",
+                    "Usage: session checkout [sessionId] -o, --out <folder> [--session id] [--no-uploads] [--no-draft]",
                     context.GlobalOptions.Json));
 
-            var targetDir = context.GetOptionValue("dir") ?? context.GetOptionValue("out");
+            var targetDir = context.GetOptionValue("out");
             if (string.IsNullOrWhiteSpace(targetDir))
                 return Task.FromResult(CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Option '--dir <folder>' is required for 'session checkout'.",
+                    "Option '-o, --out <folder>' is required for 'session checkout'.",
                     context.GlobalOptions.Json));
 
             var explicitId = context.GetOptionValue("session")
@@ -415,7 +433,7 @@ public sealed class SessionCliCommand : CliCommand
                     "Usage: session pull [sessionId] --out <dir> [--session id] [--uploads]",
                     context.GlobalOptions.Json));
 
-            var outDir = context.GetOptionValue("out") ?? context.GetOptionValue("dir");
+            var outDir = context.GetOptionValue("out");
             if (string.IsNullOrWhiteSpace(outDir))
                 return Task.FromResult(CliResultExtensions.WriteValidationError(
                     context.Console,

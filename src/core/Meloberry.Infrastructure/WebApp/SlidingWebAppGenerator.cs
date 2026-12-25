@@ -329,6 +329,9 @@ public sealed partial class SlidingWebAppGenerator(
             ? renderer.BuildQuestionSlide(question, layouts, componentOverrides, mergedLayout, fullLayout, specCtx)
             : new SlideRenderModel(question.Id, specTarget, mergedLayout, null, null, null, null);
 
+        if (model.RefKey is null && !string.IsNullOrWhiteSpace(question.RefKey))
+            model = model with { RefKey = question.RefKey };
+
         return question.SourceCitation is not null
             ? model with { SourceCitation = ToSourceCitationRenderModel(question.SourceCitation) }
             : model;

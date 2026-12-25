@@ -5,10 +5,10 @@ export function renderBatchTrayHtml({ batchQueue, batchApplying }) {
   const topicOptions = [
     ["image", "Image"],
     ["table", "Table"],
-    ["equation", "Equation"],
+    ["text", "Text / Equation"],
     ["relabel", "Relabel"],
     ["diagram-explore", "Diagram"],
-    ["question-image", "Q-Image"]
+    ["mcq", "MCQ Image"]
   ];
   return `
     <div class="pdf-wb-batch-tray" id="wbBatchTray">

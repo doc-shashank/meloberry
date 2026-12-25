@@ -268,36 +268,15 @@ public sealed partial class PdfCliCommand
 
         private async Task<int> HandleMasksAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count < 2)
+            if (context.PositionalArgs.Count < 3)
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Usage: mby pdf masks <figureId> [auto|list|add|rm|clear] [--rect x,y,w,h | --poly x1,y1;x2,y2;...] [--label ...] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB] [--index <n>]",
+                    "Usage: mby pdf masks <auto|list|add|rm|clear> <figureId> [--rect x,y,w,h | --poly x1,y1;x2,y2;...] [--label ...] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB] [--index <n>]",
                     context.GlobalOptions.Json);
 
-            var figureId = context.PositionalArgs[1].Trim();
-            var action = context.PositionalArgs.Count >= 3
-                ? context.PositionalArgs[2].Trim().ToLowerInvariant()
-                : "auto";
-
-            if (context.PositionalArgs.Count == 2)
-            {
-                var warnings = await CollectRuntimeWarningsAsync(context);
-                var res = await pdfExtraction.AutoMaskFigureAsync(figureId, ct: context.CancellationToken);
-                if (!res.IsSuccess)
-                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                CliCommandHelpers.WriteOutput(
-                    context,
-                    new
-                    {
-                        figureId,
-                        masks = res.Value,
-                        warnings = warnings.Count > 0 ? warnings : null
-                    },
-                    $"Detected {res.Value.Count} mask box(es) for '{figureId}'.");
-                return ExitCodes.Success;
-            }
+            var action = context.PositionalArgs[1].Trim().ToLowerInvariant();
+            var figureId = context.PositionalArgs[2].Trim();
 
             switch (action)
             {

@@ -202,7 +202,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
 
         var addSpecVerboseC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", "q1", "mcq", "--data", """{"text":"Q1?","options":[{"text":"Yes","isCorrect":true},{"text":"No","isCorrect":false}]}""", "--workspace", ws, "--verbose", "--json"],
+            ["draft", "spec", "add", "quiz_1", "mcq", "--data", """{"text":"Q1?","options":[{"text":"Yes","isCorrect":true},{"text":"No","isCorrect":false}]}""", "--workspace", ws, "--verbose", "--json"],
             addSpecVerboseC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(addSpecVerboseC.StandardOutput))
         {
@@ -264,10 +264,10 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("data").TryGetProperty("draft", out _));
         }
 
-        // 4. check --readiness omits ready components by default; --verbose includes all
+        // 4. check draft --readiness omits ready components by default; --verbose includes all
         var checkDefaultC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["check", "--readiness", "--workspace", ws, "--json"], checkDefaultC, _fx.AppDataDir));
+            ["check", "draft", "--readiness", "--workspace", ws, "--json"], checkDefaultC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(checkDefaultC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
@@ -277,7 +277,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
 
         var checkVerboseC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["check", "--readiness", "--workspace", ws, "--verbose", "--json"], checkVerboseC, _fx.AppDataDir));
+            ["check", "draft", "--readiness", "--workspace", ws, "--verbose", "--json"], checkVerboseC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(checkVerboseC.StandardOutput))
         {
             Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength());
@@ -348,7 +348,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         var live = AgentsMdRenderer.BuildLiveCliWorkflowSection(pdfRuntimeReady: true);
         var md = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", [live]), ContentSpecRegistry.Default);
 
-        Assert.Contains("mby check --lint", md);
+        Assert.Contains("mby check draft", md);
         Assert.Contains("mby pdf unpack", md);
         Assert.Contains("mby pdf text", md);
         Assert.Contains("--emit-boxes-json", md);
@@ -404,7 +404,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
 
         // 2. Scan all assets vs --unused, then prune unused session assets
         var allAssetsC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", s1Id, "--json"], allAssetsC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", "list", s1Id, "--json"], allAssetsC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(allAssetsC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
@@ -413,7 +413,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         }
 
         var scanC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", s1Id, "--unused", "--json"], scanC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", "list", s1Id, "--unused", "--json"], scanC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(scanC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
@@ -422,7 +422,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         }
 
         var pruneC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", s1Id, "--prune", "--json"], pruneC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", "prune", s1Id, "--json"], pruneC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(pruneC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");

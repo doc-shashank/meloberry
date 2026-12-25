@@ -1018,7 +1018,7 @@ class Session:
 
     def quiz(self, title: str, *, id: str | None = None) -> Quiz:
         self._q_seq += 1
-        cid = id.strip().lower() if id and id.strip() else f"q{self._q_seq}"
+        cid = id.strip().lower() if id and id.strip() else f"quiz_{self._q_seq}"
         comp = Quiz(title, cid)
         self.components.append(comp)
         return comp
@@ -1052,8 +1052,7 @@ class Session:
         for comp in self.components:
             if isinstance(comp, Quiz):
                 comp._finalize_cases()
-            if not _SLUG_RE.match(comp.id):
-                errors.append(f"Component id '{comp.id}' must match ^[a-z0-9][a-z0-9_-]{{0,31}}$.")
+            _validate_slug(comp.id, f"Component '{comp.title}'", errors)
             comp_key = comp.id.lower()
             if comp_key in seen_comps:
                 errors.append(f"Duplicate component id '{comp.id}'.")

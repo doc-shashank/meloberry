@@ -14,7 +14,7 @@ public sealed class DiscoverWebAppsHandler(
         CancellationToken cancellationToken = default)
     {
         if (reportStore is null)
-            return new Error("WebDiscovery.Unavailable", "WebApp discovery store is not configured.", ErrorType.Validation);
+            return new Error("WebDiscovery.Unavailable", "WebApp discovery store is not configured.", ErrorType.Failure);
 
         var dir = workingDirectoryProvider.NormalizeDirectoryPath(query.DirectoryFilter);
         return await reportStore.DiscoverWebAppsAsync(dir, cancellationToken);

@@ -13,7 +13,9 @@ namespace Meloberry.Cli.Commands;
 public sealed partial class PdfCliCommand : CliCommand
 {
     private const string UsageText =
-        "pdf <status|install|uninstall|index|extract|text|unpack|render|outline|ocr|latex|ls|get|add|patch|rm|check|masks|apply-spec|batch-apply|unpack-draft|resolve-citation|model|config|cache> [args...] [--workspace dir] [--json]";
+        "pdf <runtime|index|extract|text|unpack|render|outline|ocr|latex|ls|get|add|patch|rm|check|masks|apply-spec|batch-apply|unpack-draft|resolve-citation|model|config|cache> [args...] [--workspace dir] [--json]";
+
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -50,82 +52,231 @@ public sealed partial class PdfCliCommand : CliCommand
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
-            ["status"] = new("pdf status", "Checks PDFium engine, ONNX runtime, active model, and cache status.", Examples: ["mby pdf status --json"]),
-            ["install"] = new("pdf install [--provider directml|cpu] [--skip-model] [--force]", "Downloads pinned ONNX runtime and DocLayout-YOLO weights.", OptionsHelp: ["--provider <directml|cpu>", "--skip-model", "--force"]),
-            ["uninstall"] = new("pdf uninstall [--keep-model]", "Removes downloaded ONNX runtime (and model unless --keep-model).", OptionsHelp: ["--keep-model"]),
-            ["index"] = new("pdf index <pdfPath> [--workspace dir] [--confidence 0..1] [--refresh]", "Indexes a PDF's pages and figures into the cache.", OptionsHelp: ["--workspace <dir>", "--confidence <0..1>", "--refresh"]),
+            ["runtime"] = new(
+                "pdf runtime <status|install|uninstall> [options]",
+                "Checks, installs, or uninstalls the pinned ONNX runtime and DocLayout-YOLO weights.",
+                Examples: ["mby pdf runtime status --json", "mby pdf runtime install --json"]),
+            ["runtime status"] = new(
+                "pdf runtime status",
+                "Checks PDFium engine, ONNX runtime, active model, and cache status.",
+                Examples: ["mby pdf runtime status --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["runtime install"] = new(
+                "pdf runtime install [--provider directml|cpu] [--skip-model] [--force]",
+                "Downloads pinned ONNX runtime and DocLayout-YOLO weights.",
+                OptionsHelp: ["--provider <directml|cpu>", "--skip-model", "--force"],
+                Examples: ["mby pdf runtime install --provider directml --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "skip-model", "force" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "provider" }),
+            ["runtime uninstall"] = new(
+                "pdf runtime uninstall [--keep-model]",
+                "Removes downloaded ONNX runtime (and model unless --keep-model).",
+                OptionsHelp: ["--keep-model"],
+                Examples: ["mby pdf runtime uninstall --keep-model --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "keep-model" },
+                AllowedValueOptions: EmptySet),
+            ["index"] = new(
+                "pdf index <pdfPath> [--workspace dir] [--confidence 0..1] [--refresh] [--offline]",
+                "Indexes a PDF's pages and figures into the cache.",
+                OptionsHelp: ["--workspace <dir>", "--confidence <0..1>", "--refresh", "--offline"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "refresh", "offline" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "confidence" }),
             ["extract"] = new(
-                "pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--obfuscate-labels] [--emit-boxes-json|--emit-boxes-yaml] [--for relabel|diagram-explore]",
+                "pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json|--emit-boxes-yaml] [--for relabel|diagram-explore] [--offline]",
                 "Crops figures/tables from a PDF into workspace assets with optional label masking and normalized box emission.",
                 OptionsHelp:
                 [
                     "--workspace <dir>", "--out-subdir <subdir>", "--format <png|jpg>", "--dpi <72..600>", "--padding <0..100>",
-                    "--include-caption", "--obfuscate-labels", "--ignore-saved-masks", "--style <solid|blur|pixelate|whiteout>",
-                    "--color <#RRGGBB>", "--emit-boxes-json", "--emit-boxes-yaml", "--for <relabel|diagram-explore>",
+                    "--confidence <0..1>", "--include-caption", "--obfuscate-labels", "--ignore-saved-masks",
+                    "--style <solid|blur|pixelate|whiteout>", "--color <#RRGGBB>",
+                    "--emit-boxes-json", "--emit-boxes-yaml", "--for <relabel|diagram-explore>",
                     "--table-format <image|markdown|both>", "--coords", "--tight-label-masks", "--mask-padding <0..64>",
                     "--split-panels", "--preserve-vectors", "--offline"
                 ],
-                Examples: ["mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --obfuscate-labels --emit-boxes-json --json"]),
+                Examples: ["mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --emit-boxes-json --for relabel --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "include-caption", "obfuscate-labels", "ignore-saved-masks",
+                    "emit-boxes-yaml", "emit-boxes-json", "coords", "tight-label-masks",
+                    "split-panels", "preserve-vectors", "offline"
+                },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "workspace", "out-subdir", "format", "for", "confidence", "dpi", "padding",
+                    "mask-padding", "table-format", "style", "mask-style", "color", "mask-color"
+                }),
             ["text"] = new(
-                "pdf text <pdfPath|docId> [--pages 1-5|all] [--format markdown|json] [--headings-only] [--heading query] [--include-captions] [-o file]",
+                "pdf text <pdfPath|docId> [--workspace dir] [--pages 1-5|all] [--format markdown|json] [--headings-only] [--heading query] [--include-captions] [--offline] [-o file]",
                 "Extracts cleaned Markdown, structured blocks, or heading outlines from a PDF.",
-                OptionsHelp: ["--pages <range|all>", "--format <markdown|json>", "--headings-only", "--heading <query>", "--include-captions", "-o, --out <file>"]),
+                OptionsHelp: ["--workspace <dir>", "--pages <range|all>", "--format <markdown|json>", "--headings-only", "--heading <query>", "--include-captions", "--offline", "-o, --out <file>"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "headings-only", "include-captions", "offline" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "pages", "format", "heading", "out" }),
             ["unpack"] = new(
-                "pdf unpack <pdfPath> [--workspace dir] [--pattern sections|pages|single] [--pages range] [--no-figures] [--obfuscate-labels]",
+                "pdf unpack <pdfPath> [--workspace dir] [--pattern sections|pages|single] [--pages range] [--no-figures] [--obfuscate-labels] [--offline]",
                 "Single-pass unpack of a textbook PDF into organized section Markdown and extracted figures.",
                 OptionsHelp:
                 [
                     "--workspace <dir>", "--pattern <sections|pages|single>", "--pages <range|all>", "--heading <query>",
                     "--split-level <1..6>", "--folder-threshold <1..6>", "--asset-layout <assigned|bulk>",
-                    "--out-subdir <dir>", "--assets-subdir <dir>", "--no-figures", "--include-captions", "--obfuscate-labels",
+                    "--out-subdir <dir>", "--assets-subdir <dir>", "--format <png|jpg>", "--confidence <0..1>",
+                    "--no-figures", "--include-captions", "--obfuscate-labels", "--offline",
                     "--table-format <image|markdown|both>", "--coords", "--tight-label-masks", "--mask-padding <0..64>",
                     "--split-panels", "--preserve-vectors"
-                ]),
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "no-figures", "include-captions", "obfuscate-labels", "coords",
+                    "tight-label-masks", "split-panels", "preserve-vectors", "offline"
+                },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "workspace", "pattern", "pages", "heading", "split-level", "folder-threshold",
+                    "asset-layout", "out-subdir", "assets-subdir", "format", "confidence", "table-format", "mask-padding"
+                }),
             ["render"] = new(
-                "pdf render <pdfPath|docId> [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [-o dir]",
+                "pdf render <pdfPath|docId> [--workspace dir] [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [--offline] [-o dir]",
                 "Renders PDF pages to PNG/JPG with optional detected bounding-box QA overlays.",
-                OptionsHelp: ["--pages <range|all>", "--dpi <72..600>", "--format <png|jpg>", "--overlay", "-o, --out <dir>"]),
+                OptionsHelp: ["--workspace <dir>", "--pages <range|all>", "--dpi <72..600>", "--format <png|jpg>", "--overlay", "--offline", "-o, --out <dir>"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "overlay", "offline" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "pages", "dpi", "format", "out" }),
             ["outline"] = new(
-                "pdf outline <docId|pdfPath> [--no-fallback]",
+                "pdf outline <docId|pdfPath> [--workspace dir] [--no-fallback]",
                 "Extracts hierarchical bookmark/heading outline with per-section figure, table, and equation counts.",
-                OptionsHelp: ["--no-fallback  Return only native PDF bookmarks without heading-based fallback."]),
+                OptionsHelp: ["--workspace <dir>", "--no-fallback  Return only native PDF bookmarks without heading-based fallback."],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-fallback" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
             ["ocr"] = new(
                 "pdf ocr <figureId> [--save-masks] [--dpi 200] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]",
                 "Runs local Windows OCR on an indexed figure region and optionally persists detected words as label masks.",
-                OptionsHelp: ["--save-masks", "--dpi <100..360>", "--style <mode>", "--color <#RRGGBB>"]),
+                OptionsHelp: ["--save-masks", "--dpi <100..360>", "--style <mode>", "--color <#RRGGBB>"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "save-masks" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dpi", "style", "color" }),
             ["latex"] = new(
                 "pdf latex <figureId|docId> [--page n] [--box x,y,w,h]",
-                "Reconstructs KaTeX-ready LaTeX from an indexed formula figure or explicit page region.",
-                OptionsHelp: ["--page <n>", "--box <x,y,w,h>  Region in PDF points (required when passing a docId)."]),
-            ["ls"] = new("pdf ls [--dir path] [--limit 25] [--all]", "Lists indexed PDF documents in the cache.", OptionsHelp: ["--dir <path>", "--limit <n>", "--all"]),
-            ["get"] = new("pdf get <docId|figureId> [--view outline|full|ids] [--page n] [--category cat] [--min-conf 0..1]", "Inspects an indexed PDF document or single figure.", OptionsHelp: ["--view <outline|full|ids>", "--page <n>", "--category <cat>", "--min-conf <0..1>"]),
-            ["add"] = new("pdf add <docId> --page <n> --box <x,y,w,h> [--category cat] [--number num] [--label text] [--caption text] [--index n]", "Manually adds a figure region to an indexed PDF."),
-            ["patch"] = new("pdf patch <docId|figureId> [--box x,y,w,h] [--category cat] [--number num] [--label text] [--caption text] [--title text] [--move n]", "Patches figure bounds/metadata or document title."),
-            ["rm"] = new("pdf rm <docId|figureId>", "Removes a figure or indexed document from the PDF index."),
-            ["check"] = new("pdf check <docId>", "Runs integrity checks on an indexed PDF document (exits 2 on errors)."),
+                "Reconstructs KaTeX-ready LaTeX from an indexed formula figure or explicit page region (in PDF points).",
+                OptionsHelp: ["--page <n>", "--box <x,y,w,h>  Region in PDF points (required when passing a docId)."],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "page", "box" }),
+            ["ls"] = new(
+                "pdf ls [--dir path] [--limit 25] [--all]",
+                "Lists indexed PDF documents in the cache.",
+                OptionsHelp: ["--dir <path>", "--limit <n>", "--all"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dir", "limit" }),
+            ["get"] = new(
+                "pdf get <docId|figureId> [--view outline|full|ids] [--page n] [--category cat] [--min-conf 0..1]",
+                "Inspects an indexed PDF document or single figure.",
+                OptionsHelp: ["--view <outline|full|ids>", "--page <n>", "--category <cat>", "--min-conf <0..1>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "view", "page", "category", "min-conf" }),
+            ["add"] = new(
+                "pdf add <docId> --page <n> --box <x,y,w,h> [--category cat] [--number num] [--label text] [--caption text] [--index n]",
+                "Manually adds a figure region (in PDF points, e.g. on 612x792 page) to an indexed PDF.",
+                OptionsHelp: ["--page <n>", "--box <x,y,w,h> (in PDF points)", "--category <cat>", "--number <num>", "--label <text>", "--caption <text>", "--index <n>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "page", "box", "category", "number", "label", "caption", "index" }),
+            ["patch"] = new(
+                "pdf patch <docId|figureId> [--box x,y,w,h] [--category cat] [--number num] [--label text] [--caption text] [--title text] [--move n]",
+                "Patches figure bounds (in PDF points)/metadata or document title.",
+                OptionsHelp: ["--box <x,y,w,h> (in PDF points)", "--category <cat>", "--number <num>", "--label <text>", "--caption <text>", "--title <text>", "--move <n>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "box", "category", "number", "label", "caption", "title", "move" }),
+            ["rm"] = new(
+                "pdf rm <docId|figureId>",
+                "Removes a figure or indexed document from the PDF index.",
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["check"] = new(
+                "pdf check <docId>",
+                "Runs integrity checks on an indexed PDF document (exits 2 on errors).",
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["masks"] = new(
-                "pdf masks <figureId> [auto|list|add|rm|clear] [options]",
-                "Inspects or edits rectangle/polygon label obfuscation masks on a figure.",
-                OptionsHelp: ["--rect <x,y,w,h>", "--poly <x1,y1;x2,y2;...>", "--label <text>", "--style <mode>", "--color <#RRGGBB>", "--match <pattern>", "--index <n>"]),
+                "pdf masks <auto|list|add|rm|clear> <figureId> [options]",
+                "Inspects or edits rectangle/polygon label obfuscation masks (in PDF points) on a figure.",
+                Examples: ["mby pdf masks add Fig_... --rect 120,140,80,18 --label \"Atrium\" --json", "mby pdf masks list Fig_... --json"]),
+            ["masks auto"] = new(
+                "pdf masks auto <figureId> [--match pattern] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]",
+                "Auto-detects text labels inside a figure and persists them as masks.",
+                OptionsHelp: ["--match <pattern>", "--style <mode>", "--color <#RRGGBB>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "match", "style", "color" }),
+            ["masks list"] = new(
+                "pdf masks list <figureId>",
+                "Lists saved masks and detected labels for a figure.",
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["masks add"] = new(
+                "pdf masks add <figureId> (--rect <x,y,w,h> | --poly <x1,y1;x2,y2;...>) [--label text] [--style mode] [--color #RRGGBB]",
+                "Adds a rectangle or polygon mask (in PDF points) to a figure.",
+                OptionsHelp: ["--rect <x,y,w,h> (in PDF points)", "--poly <x1,y1;...> (in PDF points)", "--label <text>", "--style <mode>", "--color <#RRGGBB>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "rect", "box", "poly", "label", "style", "color" }),
+            ["masks rm"] = new(
+                "pdf masks rm <figureId> (<index> | --index <n>)",
+                "Removes a 1-based mask from a figure.",
+                OptionsHelp: ["--index <n>  1-based mask index."],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "index" }),
+            ["masks clear"] = new(
+                "pdf masks clear <figureId>",
+                "Clears all saved masks from a figure.",
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["apply-spec"] = new(
-                "pdf apply-spec <figureId|docId> [--topic image|relabel|diagram-explore|table|equation] [--workspace dir] [--comp id] [--spec id] [--latex str] [--prefer-image]",
-                "Extracts a PDF figure/table/equation with spec-aware preset mapping and optionally writes it directly into a draft spec.",
-                OptionsHelp: ["--topic <spec>", "--workspace <dir>", "--comp <compId>", "--spec <specId>", "--out-subdir <dir>", "--format <png|jpg>", "--dpi <n>", "--latex <str>", "--prefer-image"]),
+                "pdf apply-spec <figureId|docId> [--topic image|relabel|diagram-explore|table|text|mcq|flashcard|spot-error|numeric|case] [--workspace dir] [--comp id] [--spec id] [--latex str] [--prefer-image]",
+                "Extracts a PDF figure/table with spec-aware preset mapping and optionally writes it directly into a draft spec.",
+                OptionsHelp: ["--topic <spec>", "--workspace <dir>", "--comp <compId>", "--spec <specId>", "--out-subdir <dir>", "--format <png|jpg>", "--dpi <n>", "--padding <n>", "--mask-padding <n>", "--include-caption", "--obfuscate-labels", "--coords", "--table-format <mode>", "--style <mode>", "--color <#RRGGBB>", "--tight-label-masks", "--split-panels", "--preserve-vectors", "--latex <str>", "--prefer-image"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-caption", "obfuscate-labels", "coords", "tight-label-masks", "split-panels", "preserve-vectors", "prefer-image" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "topic", "workspace", "comp", "spec", "out-subdir", "format", "dpi", "padding", "mask-padding", "table-format", "style", "mask-style", "color", "mask-color", "latex" }),
             ["batch-apply"] = new(
                 "pdf batch-apply <items.json|-> [--workspace dir] [--article-comp id] [--quiz-comp id] [--format png|jpg] [--dpi n]",
-                "Atomically extracts and appends multiple queued PDF figures/tables/equations into the active workspace draft.",
-                OptionsHelp: ["--workspace <dir>", "--article-comp <id>", "--quiz-comp <id>", "--format <png|jpg>", "--dpi <n>"]),
+                "Atomically extracts and appends multiple queued PDF figures/tables into the active workspace draft.",
+                OptionsHelp: ["--workspace <dir>", "--article-comp <id>", "--quiz-comp <id>", "--out-subdir <dir>", "--format <png|jpg>", "--dpi <n>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "article-comp", "quiz-comp", "out-subdir", "format", "dpi" }),
             ["unpack-draft"] = new(
                 "pdf unpack-draft <docId|pdfPath> [--workspace dir] [--sections file|-] [--no-text] [--no-figures] [--no-tables] [--no-equations] [--format png|jpg] [--dpi n]",
                 "Unpacks chapters/sections of a PDF directly into Article components and cited specs in the active draft.",
-                OptionsHelp: ["--workspace <dir>", "--sections <file|->", "--no-text", "--no-figures", "--no-tables", "--no-equations", "--format <png|jpg>", "--dpi <n>"]),
+                OptionsHelp: ["--workspace <dir>", "--sections <file|->", "--out-subdir <dir>", "--no-text", "--no-figures", "--no-tables", "--no-equations", "--format <png|jpg>", "--dpi <n>"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-text", "no-figures", "no-tables", "no-equations" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "sections", "out-subdir", "format", "dpi" }),
             ["resolve-citation"] = new(
                 "pdf resolve-citation --page <n> [--doc id] [--source-path path] [--figure id] [--region x,y,w,h]",
                 "Resolves study card sourceCitation metadata back to an indexed PDF document, page, and normalized region.",
-                OptionsHelp: ["--page <n> (required)", "--doc <docId>", "--source-path <path>", "--figure <figId>", "--region <x,y,w,h>"]),
-            ["model"] = new("pdf model <info|set|threshold|reset> [args...]", "Inspects or configures the ONNX layout detection model and thresholds."),
-            ["config"] = new("pdf config <get|set|reset> [flags/options]", "Reads, updates, or resets persistent PDF extraction defaults."),
-            ["cache"] = new("pdf cache <status|clear> [--include-projects]", "Inspects or clears the disposable PDF document cache.")
+                OptionsHelp: ["--page <n> (required)", "--doc <docId>", "--source-path <path>", "--figure <figId>", "--region <x,y,w,h>"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "page", "doc", "source-path", "figure", "region" }),
+            ["model"] = new(
+                "pdf model <info|set|threshold|reset> [args...]",
+                "Inspects or configures the ONNX layout detection model and thresholds.",
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "confidence", "iou" }),
+            ["config"] = new(
+                "pdf config <get|set|reset> [flags/options]",
+                "Reads, updates, or resets persistent PDF extraction defaults.",
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "include-caption", "no-include-caption", "tight-bounds", "no-tight-bounds",
+                    "offline", "no-offline", "auto-install", "no-auto-install",
+                    "extract-contour", "no-extract-contour", "include-metadata", "no-include-metadata",
+                    "emit-manifest", "no-emit-manifest", "prefer-polygon-masks", "no-prefer-polygon-masks",
+                    "exclude-headers-footers", "no-exclude-headers-footers",
+                    "de-hyphenate", "no-de-hyphenate", "normalize-ligatures", "no-normalize-ligatures",
+                    "coords", "no-coords", "tight-label-masks", "no-tight-label-masks",
+                    "split-panels", "no-split-panels", "preserve-vectors", "no-preserve-vectors"
+                },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "format", "dpi", "quality", "padding", "provider", "mask-style", "mask-color", "mask-mode",
+                    "table-format", "text-format", "mask-padding"
+                }),
+            ["cache"] = new(
+                "pdf cache <status|clear> [--include-projects]",
+                "Inspects or clears the disposable PDF document cache.",
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-projects" },
+                AllowedValueOptions: EmptySet)
         };
 
     public PdfCliCommand()
@@ -136,58 +287,17 @@ public sealed partial class PdfCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Built-in PDFium engine is always available. Run 'mby pdf install' once to download the optional ONNX runtime and DocLayout-YOLO weights.",
-            OptionsHelp:
-            [
-                "--workspace <dir>         Target workspace directory (defaults to CWD).",
-                "--confidence <0..1>       Detection confidence threshold override.",
-                "--iou <0..1>              NMS IoU threshold override (for 'pdf model').",
-                "--pattern <mode>          Unpack arrangement for 'pdf unpack': 'sections' (default), 'pages', or 'single'.",
-                "--pages <range|all>       Page filter for 'pdf text', 'pdf unpack', or 'pdf render' (e.g. '1-5', '2,4-6', or 'all').",
-                "--page <n>                Single 1-based page number (for 'pdf add', 'pdf get', 'pdf latex', 'pdf resolve-citation').",
-                "--dpi <72..600>           Render/extraction/OCR DPI.",
-                "--overlay                 Draw detected bounding-box QA overlay on rendered pages.",
-                "--box <x,y,w,h>           Figure or equation bounding box in PDF points.",
-                "--rect <x,y,w,h>          Mask rectangle in PDF points (for 'pdf masks <figId> add').",
-                "--poly <x1,y1;x2,y2;...>  Mask polygon vertices in PDF points (for 'pdf masks <figId> add').",
-                "--region <x,y,w,h>        Normalized [0..1] citation region for 'pdf resolve-citation'.",
-                "--category <cat>          Figure category: figure|diagram|chart|table|formula|box|algorithm|region.",
-                "--number <num>            Figure number (e.g. '1.2').",
-                "--label / --caption / --title <text>  Figure/mask/document text fields.",
-                "--view <outline|full|ids> Output detail level for 'pdf get'.",
-                "--limit <n> / --all       Pagination controls for 'pdf ls'.",
-                "--style <mode>            Mask obfuscation style: solid|blur|pixelate|whiteout.",
-                "--color <#RRGGBB>         Mask solid fill hex color.",
-                "--index <n> / --move <n>  1-based figure/mask position indices.",
-                "--provider <directml|cpu> ONNX execution provider for 'pdf install' / 'pdf config set'.",
-                "--skip-model / --force / --keep-model  Runtime install/uninstall toggles.",
-                "--save-masks              Persist OCR detections as label masks on 'pdf ocr'.",
-                "--no-fallback             Disable heading fallback on 'pdf outline'.",
-                "--topic / --comp / --spec Spec targeting for 'pdf apply-spec'.",
-                "--article-comp / --quiz-comp  Default component IDs for 'pdf batch-apply'.",
-                "--sections <file|->       JSON section list for 'pdf unpack-draft'.",
-                "--no-text / --no-figures / --no-tables / --no-equations  Content filters for 'pdf unpack-draft' / 'pdf unpack'.",
-                "--doc / --source-path / --figure  Citation selectors for 'pdf resolve-citation'.",
-                "--out-subdir / --assets-subdir / -o, --out <path>  Output paths.",
-                "--headings-only / --heading <query> / --include-captions  Text extraction controls.",
-                "--format <fmt> / --text-format <fmt> / --table-format <mode>  Output format selectors.",
-                "--include-caption / --obfuscate-labels / --ignore-saved-masks / --padding <0..100>",
-                "--emit-boxes-json / --emit-boxes-yaml / --for <relabel|diagram-explore>",
-                "--coords / --tight-label-masks / --mask-padding <px> / --split-panels / --preserve-vectors",
-                "--offline / --auto-install / --extract-contour / --include-metadata / --emit-manifest / --prefer-polygon-masks / --exclude-headers-footers / --de-hyphenate / --normalize-ligatures (each supports --no-* in 'config set')",
-                "--split-level <1..6> / --folder-threshold <1..6> / --asset-layout <assigned|bulk>",
-                "--refresh / --include-projects"
-            ],
+            Prerequisites: "Built-in PDFium engine is always available. Run 'mby pdf runtime install' once to download the optional ONNX runtime and DocLayout-YOLO weights.",
             Examples:
             [
-                "mby pdf status --json",
+                "mby pdf runtime status --json",
                 "mby pdf unpack ./chapter1.pdf --workspace . --pattern sections --json",
                 "mby pdf outline <docId> --json",
                 "mby pdf ocr <figureId> --save-masks --json",
                 "mby pdf latex <figureId> --json",
-                "mby pdf apply-spec <figureId> --topic relabel --workspace . --comp q1 --spec s1 --json",
-                "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --obfuscate-labels --emit-boxes-json --json",
-                "mby pdf masks <figureId> add --rect 120,140,80,18 --label \"Atrium\" --json"
+                "mby pdf apply-spec <figureId> --topic relabel --workspace . --comp quiz_1 --spec s1 --json",
+                "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --emit-boxes-json --for relabel --json",
+                "mby pdf masks add <figureId> --rect 120,140,80,18 --label \"Atrium\" --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -244,9 +354,7 @@ public sealed partial class PdfCliCommand : CliCommand
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             return sub switch
             {
-                "status" => await HandleStatusAsync(context),
-                "install" => await HandleInstallAsync(context),
-                "uninstall" => await HandleUninstallAsync(context),
+                "runtime" => await HandleRuntimeAsync(context),
                 "index" => await HandleIndexAsync(context),
                 "extract" => await HandleExtractAsync(context),
                 "masks" => await HandleMasksAsync(context),

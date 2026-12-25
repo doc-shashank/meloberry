@@ -154,9 +154,70 @@ public sealed class BuildReviewDeckWorkflow(
         if (!synthesizedRes.IsSuccess) return synthesizedRes.Error!;
 
         var deck = synthesizedRes.Value;
+        return await ExportCustomDeckPackageAsync(
+            deck,
+            platform,
+            command.OutputPath,
+            command.IncludeLayout,
+            defaultFileNamePrefix: "review",
+            asOf,
+            cancellationToken);
+    }
+
+    internal async Task<Result<ExportReviewDeckResponse>> ExportCustomDeckPackageAsync(
+        IReadOnlyList<(string WorkspaceId, string QuestionId)> candidatePairs,
+        int limit,
+        string title,
+        string componentTitle,
+        string descriptionPrefix,
+        string targetPlatform,
+        string? outputPath,
+        string defaultFileNamePrefix,
+        bool includeLayout,
+        bool pruneOrphans,
+        string emptyErrorCode,
+        string emptyErrorMessage,
+        CancellationToken cancellationToken)
+    {
+        var platform = (targetPlatform ?? string.Empty).Trim().ToLowerInvariant();
+        if (platform is not ("desktop" or "android"))
+            return new Error("Export.InvalidPlatform", $"Invalid export target platform '{targetPlatform}'. Use 'desktop' or 'android'.", ErrorType.Validation);
+
+        var asOf = DateTimeOffset.UtcNow;
+        var synthesizedRes = await SynthesizeDeckFromCandidatesAsync(
+            candidatePairs,
+            limit,
+            pruneOrphans,
+            title,
+            componentTitle,
+            descriptionPrefix,
+            emptyErrorCode,
+            emptyErrorMessage,
+            cancellationToken);
+        if (!synthesizedRes.IsSuccess) return synthesizedRes.Error!;
+
+        return await ExportCustomDeckPackageAsync(
+            synthesizedRes.Value,
+            platform,
+            outputPath,
+            includeLayout,
+            defaultFileNamePrefix,
+            asOf,
+            cancellationToken);
+    }
+
+    private async Task<Result<ExportReviewDeckResponse>> ExportCustomDeckPackageAsync(
+        SynthesizedReviewDeck deck,
+        string platform,
+        string? outputPath,
+        bool includeLayout,
+        string defaultFileNamePrefix,
+        DateTimeOffset asOf,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var resolvedOutPath = ResolveExportOutputPath(command.OutputPath, asOf);
+            var resolvedOutPath = ResolveExportOutputPath(outputPath, asOf, defaultFileNamePrefix);
             var questionOrigins = deck.SlideOrigins.ToDictionary(
                 kv => kv.Key,
                 kv => new QuestionOriginMetadata(kv.Value.SourceWorkspaceId, kv.Value.SourceQuestionId, kv.Value.SourceRefKey),
@@ -168,7 +229,7 @@ public sealed class BuildReviewDeckWorkflow(
                     Address: deck.Session.Id,
                     OutputPath: resolvedOutPath,
                     TargetPlatform: platform,
-                    IncludeLayout: command.IncludeLayout,
+                    IncludeLayout: includeLayout,
                     QuestionOrigins: questionOrigins),
                 precomputedLintReport: null,
                 cancellationToken: cancellationToken);
@@ -193,9 +254,9 @@ public sealed class BuildReviewDeckWorkflow(
         }
     }
 
-    private string ResolveExportOutputPath(string? outputPath, DateTimeOffset asOfUtc)
+    private string ResolveExportOutputPath(string? outputPath, DateTimeOffset asOfUtc, string defaultFileNamePrefix = "review")
     {
-        var defaultFileName = $"review_{asOfUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}.mbypkg";
+        var defaultFileName = $"{defaultFileNamePrefix}_{asOfUtc.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}.mbypkg";
         if (string.IsNullOrWhiteSpace(outputPath))
             return Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), defaultFileName);
 

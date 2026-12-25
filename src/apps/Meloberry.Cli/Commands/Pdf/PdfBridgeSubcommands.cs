@@ -13,7 +13,7 @@ public sealed partial class PdfCliCommand
         private async Task<int> HandleApplySpecAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf apply-spec <figureId|docId> [--topic image|relabel|diagram-explore|table|equation] [--workspace dir] [--comp id] [--spec id] [--latex str] [--prefer-image]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf apply-spec <figureId|docId> [--topic image|relabel|diagram-explore|table|text|mcq|flashcard|spot-error|numeric|case] [--workspace dir] [--comp id] [--spec id] [--latex str] [--prefer-image]", context.GlobalOptions.Json);
 
             if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
                 return wsErr!.Value;
@@ -61,6 +61,7 @@ public sealed partial class PdfCliCommand
                     v.SpecTopic,
                     v.ComponentId,
                     v.SpecId,
+                    v.AppliedToDraft,
                     v.ImagePath,
                     specData = context.GlobalOptions.Quiet ? (JsonElement?)null : v.SpecData,
                     figureId = v.Artifact.FigureId,
@@ -96,7 +97,7 @@ public sealed partial class PdfCliCommand
             {
                 var fullPath = Path.GetFullPath(filePath!);
                 if (!File.Exists(fullPath))
-                    return CliResultExtensions.WriteNotFoundError(context.Console, "Json.FileNotFound", $"Batch items file '{filePath}' was not found.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteNotFoundError(context.Console, "File.NotFound", $"Batch items file '{filePath}' was not found.", context.GlobalOptions.Json);
                 rawJson = (await File.ReadAllTextAsync(fullPath, context.CancellationToken)).TrimStart('\uFEFF');
             }
 

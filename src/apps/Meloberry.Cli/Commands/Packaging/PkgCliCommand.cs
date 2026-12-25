@@ -6,6 +6,8 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class PkgCliCommand : CliCommand
 {
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "include-layout", "copy", "overwrite", "activate-bridge"
@@ -13,42 +15,47 @@ public sealed class PkgCliCommand : CliCommand
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "out", "title", "description", "platform", "workspace"
+        "out", "title", "desc", "platform", "workspace"
     };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
             ["export"] = new(
-                "pkg export <wsId> <desktop|android> [outPath] [--include-layout]",
-                "Runs mandatory lint and exports a single session into a SHA-256 verified .mbypkg v0 archive.",
-                OptionsHelp: ["--include-layout  Bundle non-default layout profiles & entity overrides."],
-                Examples: ["mby pkg export Session_2026... android ./chapter2.mbypkg --json"]),
-            ["export-course"] = new(
-                "pkg export-course <wsId...> [--title t] [--description d] [--platform desktop|android] [-o outPath] [--include-layout]",
-                "Exports multiple study sessions into a single Course Pack .mbypkg v0 archive.",
+                "pkg export <wsId...> [--platform desktop|android] [-o outPath] [--title t] [--desc d] [--include-layout]",
+                "Runs mandatory lint and exports one session (or 2+ sessions / titled pack as a Course Pack) into a SHA-256 verified .mbypkg v0 archive.",
                 OptionsHelp:
                 [
-                    "--title <text>        Course pack display title.",
-                    "--description <text>  Course pack description.",
-                    "--platform <p>        'desktop' (default) or 'android'.",
-                    "-o, --out <path>      Output .mbypkg path or directory.",
-                    "--include-layout      Bundle non-default layout profiles."
+                    "--platform <p>    Target platform: 'desktop' (default) or 'android'.",
+                    "-o, --out <path>  Output .mbypkg path or directory.",
+                    "--title <text>    Course pack display title (creates a course pack).",
+                    "--desc <text>     Course pack description.",
+                    "--include-layout  Bundle non-default layout profiles & entity overrides."
                 ],
-                Examples: ["mby pkg export-course Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json"]),
+                Examples:
+                [
+                    "mby pkg export Session_2026... --platform android -o ./chapter2.mbypkg --json",
+                    "mby pkg export Session_A Session_B --platform desktop --title \"Cardiology\" -o ./cardiology.mbypkg --json"
+                ],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-layout" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "title", "desc" }),
             ["inspect"] = new(
                 "pkg inspect <file.mbypkg>",
                 "Validates integrity and prints package metadata without touching the database.",
-                Examples: ["mby pkg inspect ./chapter2.mbypkg --json"]),
+                Examples: ["mby pkg inspect ./chapter2.mbypkg --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["import"] = new(
                 "pkg import <file.mbypkg> [destDir] [--copy|--overwrite]",
-                "Imports a .mbypkg archive into workspace storage with explicit conflict handling.",
+                "Imports a .mbypkg archive into managed session storage (or destDir) with explicit conflict handling.",
                 OptionsHelp:
                 [
                     "--copy       Allocate fresh session ID(s) on conflict and rewrite cross-session links.",
                     "--overwrite  Atomically replace existing session(s) in place with rollback safety."
                 ],
-                Examples: ["mby pkg import ./chapter2.mbypkg ./.meloberry/workspaces --copy --json"]),
+                Examples: ["mby pkg import ./chapter2.mbypkg --copy --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "copy", "overwrite" },
+                AllowedValueOptions: EmptySet),
             ["open-for-edit"] = new(
                 "pkg open-for-edit <file.mbypkg> [--workspace dir] [--activate-bridge]",
                 "Unpacks a .mbypkg archive into an editable draft workspace (.meloberry/draft.json + assets/).",
@@ -57,36 +64,26 @@ public sealed class PkgCliCommand : CliCommand
                     "--workspace <dir>  Target editable workspace directory (allocates a managed session if omitted).",
                     "--activate-bridge  Also generate AGENTS.md, mby_builder.py, and ./docs/ inside the unpacked workspace."
                 ],
-                Examples: ["mby pkg open-for-edit ./chapter2.mbypkg --workspace ./edit_ws --activate-bridge --json"])
+                Examples: ["mby pkg open-for-edit ./chapter2.mbypkg --workspace ./edit_ws --activate-bridge --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "activate-bridge" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" })
         };
 
     public PkgCliCommand()
         : base(new CommandDescriptor(
             Verb: "pkg",
-            Usage: "pkg <export|export-course|inspect|import|open-for-edit> [args...]",
+            Usage: "pkg <export|inspect|import|open-for-edit> [args...]",
             Description: "Exports single-session or multi-session Course Pack .mbypkg v0 archives, inspects or imports packages, or unpacks a package into an editable draft workspace.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Runs mandatory lint before export. Import fails safely on conflict unless --copy or --overwrite is passed.",
-            OptionsHelp:
-            [
-                "--include-layout     Bundle non-default global layout profiles & entity layoutOverrides inside the .mbypkg.",
-                "--copy               On import conflict, allocate fresh session ID(s) and rewrite internal cross-session links.",
-                "--overwrite          On import conflict, atomically replace existing session(s) in place with rollback safety.",
-                "-o, --out <path>     Output .mbypkg file path or directory (for export-course).",
-                "--title <text>       Course pack display title (for export-course).",
-                "--description <text> Course pack description (for export-course).",
-                "--platform <p>       Target platform for export-course: 'desktop' (default) or 'android'.",
-                "--workspace <dir>    Target editable workspace directory for 'pkg open-for-edit'.",
-                "--activate-bridge    Export AGENTS.md, mby_builder.py, and ./docs/ during 'pkg open-for-edit'."
-            ],
+            Prerequisites: "Runs mandatory lint before export. Import defaults to <app-data>/sessions/ and fails safely on conflict unless --copy or --overwrite is passed.",
             Examples:
             [
-                "mby pkg export Session_2026... android ./chapter2.mbypkg --json",
-                "mby pkg export-course Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json",
+                "mby pkg export Session_2026... --platform android -o ./chapter2.mbypkg --json",
+                "mby pkg export Session_A Session_B --title \"Cardiology\" -o ./cardiology.mbypkg --json",
                 "mby pkg inspect ./chapter2.mbypkg --json",
-                "mby pkg import ./chapter2.mbypkg ./.meloberry/workspaces --copy --json",
+                "mby pkg import ./chapter2.mbypkg --copy --json",
                 "mby pkg open-for-edit ./chapter2.mbypkg --workspace ./edit_ws --activate-bridge --json"
             ],
             Subcommands: SubcommandDocs))
@@ -103,51 +100,53 @@ public sealed class PkgCliCommand : CliCommand
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg <export|export-course|inspect|import|open-for-edit> ...", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg <export|inspect|import|open-for-edit> ...", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
             if (sub == "export")
             {
-                if (context.PositionalArgs.Count is < 3 or > 4)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg export <wsId> <desktop|android> [outPath] [--include-layout]", context.GlobalOptions.Json);
-
-                var wsId = context.PositionalArgs[1];
-                var platform = context.PositionalArgs[2];
-                var outPath = context.PositionalArgs.Count == 4 ? context.PositionalArgs[3] : context.GetOptionValue("out");
-                bool includeLayout = context.HasFlag("include-layout");
-
-                var res = await exportHandler.HandleAsync(new ExportPackageCommand(wsId, outPath, platform, includeLayout), context.CancellationToken);
-                if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var v = res.Value;
-                object payload = context.GlobalOptions.Quiet
-                    ? new { v.TargetId, v.PackagePath, v.TargetPlatform, v.IncludedLayout }
-                    : v;
-                CliCommandHelpers.WriteOutput(context, payload, $"Exported {v.TargetPlatform} package to '{v.PackagePath}'");
-                return ExitCodes.Success;
-            }
-
-            if (sub == "export-course")
-            {
                 if (context.PositionalArgs.Count < 2)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg export-course <wsId1> [wsId2...] [--title \"Course\"] [--description \"...\"] [--platform desktop|android] [-o outPath] [--include-layout]", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg export <wsId...> [--platform desktop|android] [-o outPath] [--title text] [--desc text] [--include-layout]", context.GlobalOptions.Json);
 
                 var sessionIds = context.PositionalArgs.Skip(1).ToList();
-                var title = context.GetOptionValue("title");
-                var description = context.GetOptionValue("description");
                 var platform = context.GetOptionValue("platform") ?? "desktop";
                 var outPath = context.GetOptionValue("out");
+                var title = context.GetOptionValue("title");
+                var description = context.GetOptionValue("desc");
                 bool includeLayout = context.HasFlag("include-layout");
 
-                var res = await exportCourseHandler.HandleAsync(new ExportCoursePackCommand(sessionIds, title, description, outPath, platform, includeLayout), context.CancellationToken);
-                if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+                bool isCoursePack = sessionIds.Count > 1 ||
+                                    !string.IsNullOrWhiteSpace(title) ||
+                                    !string.IsNullOrWhiteSpace(description);
 
-                var v = res.Value;
-                object payload = context.GlobalOptions.Quiet
-                    ? new { v.CourseId, v.Title, sessionCount = v.SessionIds.Count, v.PackagePath, v.TargetPlatform }
-                    : v;
-                CliCommandHelpers.WriteOutput(context, payload, $"Exported course pack '{v.Title}' ({v.SessionIds.Count} session(s)) to '{v.PackagePath}'");
-                return ExitCodes.Success;
+                if (isCoursePack)
+                {
+                    var res = await exportCourseHandler.HandleAsync(
+                        new ExportCoursePackCommand(sessionIds, title, description, outPath, platform, includeLayout),
+                        context.CancellationToken);
+                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var v = res.Value;
+                    object payload = context.GlobalOptions.Quiet
+                        ? new { v.CourseId, v.Title, sessionCount = v.SessionIds.Count, v.PackagePath, v.TargetPlatform }
+                        : v;
+                    CliCommandHelpers.WriteOutput(context, payload, $"Exported course pack '{v.Title}' ({v.SessionIds.Count} session(s)) to '{v.PackagePath}'");
+                    return ExitCodes.Success;
+                }
+                else
+                {
+                    var res = await exportHandler.HandleAsync(
+                        new ExportPackageCommand(sessionIds[0], outPath, platform, includeLayout),
+                        context.CancellationToken);
+                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var v = res.Value;
+                    object payload = context.GlobalOptions.Quiet
+                        ? new { v.TargetId, v.PackagePath, v.TargetPlatform, v.IncludedLayout }
+                        : v;
+                    CliCommandHelpers.WriteOutput(context, payload, $"Exported {v.TargetPlatform} package to '{v.PackagePath}'");
+                    return ExitCodes.Success;
+                }
             }
 
             if (sub == "inspect")
@@ -247,7 +246,7 @@ public sealed class PkgCliCommand : CliCommand
                 return ExitCodes.Success;
             }
 
-            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown pkg subcommand '{sub}'. Use 'export', 'export-course', 'inspect', 'import', or 'open-for-edit'.", context.GlobalOptions.Json);
+            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown pkg subcommand '{sub}'. Use 'export', 'inspect', 'import', or 'open-for-edit'.", context.GlobalOptions.Json);
         }
     }
 }
