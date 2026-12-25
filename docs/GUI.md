@@ -44,7 +44,7 @@ WebView2 maps two local virtual origins (never exposing arbitrary host filesyste
 7. **Direct-Core 19-Spec Layout Editor (`layout-editor.js`):**
    - Requests HTML directly from `GetLayoutEditorHtmlHandler` (`LayoutEditorTransportMode.HostBridge`) via the `layout.editor.html` RPC and renders it in `<iframe srcdoc>` without starting `HttpLocalWebHost`.
    - Communicates via `window.parent.postMessage` (`mby-layout-rpc` / `mby-layout-rpc-res`) bridged to `layout.get` (`includeAllSpecs: true`), `layout.save`, and `layout.reset`.
-8. **Native Settings Modal (`#settingsModal`):** Houses the 4 themes (`Berry`, `Light`, `Dark`, `Paper`), host/CLI paths, export folder selector, and the full **PDF Extraction & ONNX Engine** panel (DirectML/CPU provider download/switch/remove, document cache status & clear, plus collapsible Extraction Defaults & ONNX Model Threshold controls). Idle ONNX DirectML GPU sessions automatically evict after 2 minutes of inactivity.
+8. **Native Settings Modal (`#settingsModal`):** Houses the 4 themes (`Berry`, `Light`, `Dark`, `Paper`), host/CLI paths, export folder selector, and the full **PDF Extraction & ONNX Engine** panel (DirectML/CPU provider download/switch/remove, document cache status & clear, plus collapsible Extraction Defaults & multi-role ONNX Model Slot controls for `layout`, `segmentation`, and `text-det`). Idle ONNX DirectML GPU sessions automatically evict after 2 minutes of inactivity.
 
 ---
 

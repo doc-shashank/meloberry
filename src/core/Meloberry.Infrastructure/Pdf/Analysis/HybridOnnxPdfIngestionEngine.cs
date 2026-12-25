@@ -196,7 +196,7 @@ public sealed class HybridOnnxPdfIngestionEngine(
                 IsBuiltIn: true,
                 modelProfile.IrVersion,
                 modelProfile.OpsetVersion,
-                "melomg-heuristic",
+                "pdf-heuristic",
                 modelProfile.InputWidth,
                 modelProfile.InputHeight,
                 "images",

@@ -22,7 +22,7 @@ public sealed class DraftCliCommand : CliCommand
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "workspace", "session", "view", "title", "desc", "mode",
-        "use-melomg", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
+        "use-pdf", "allow-placeholders", "source-text", "subtype", "qty", "notes", "modes",
         "data", "body-file", "source", "out", "out-parent", "timeout", "signal-dir",
         "export-target", "package-out", "target-platform", "theme"
     };
@@ -43,7 +43,7 @@ public sealed class DraftCliCommand : CliCommand
                 "--view <outline|full>         Output detail on 'draft get': 'outline' (default, omits inline data blobs) or 'full'.",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
                 "--mode <mode>                 Workflow mode: 'direct' or 'liveAgent'.",
-                "--use-melomg <true|false>     Enable or disable melomg PDF figure extraction guidance.",
+                "--use-pdf <true|false>        Enable or disable native PDF figure extraction guidance.",
                 "--allow-placeholders <bool>   Persist allowPlaceholdersOnFinalize on 'draft patch'.",
                 "--source-text <text>          Update or clear (\"\") inline draft source notes.",
                 "--qty <1..50>                 Quantity for 'draft spec add' (default 1).",
@@ -310,13 +310,13 @@ public sealed class DraftCliCommand : CliCommand
                 workflowMode = parsedMode;
             }
 
-            bool? useMelomg = null;
-            if (context.NamedOptions.ContainsKey("use-melomg"))
+            bool? usePdf = null;
+            if (context.NamedOptions.ContainsKey("use-pdf"))
             {
-                var rawBool = context.GetOptionValue("use-melomg") ?? string.Empty;
+                var rawBool = context.GetOptionValue("use-pdf") ?? string.Empty;
                 if (!bool.TryParse(rawBool, out var parsedBool))
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --use-melomg '{rawBool}'. Pass 'true' or 'false'.", context.GlobalOptions.Json);
-                useMelomg = parsedBool;
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --use-pdf '{rawBool}'. Pass 'true' or 'false'.", context.GlobalOptions.Json);
+                usePdf = parsedBool;
             }
 
             bool? allowPlaceholders = null;
@@ -335,7 +335,7 @@ public sealed class DraftCliCommand : CliCommand
                     Description: context.GetOptionValue("desc"),
                     HasDescription: context.NamedOptions.ContainsKey("desc"),
                     WorkflowMode: workflowMode,
-                    UseMelomgForPdfs: useMelomg,
+                    UsePdfExtraction: usePdf,
                     AllowPlaceholdersOnFinalize: allowPlaceholders,
                     SourceText: context.GetOptionValue("source-text"),
                     HasSourceText: context.NamedOptions.ContainsKey("source-text")),
@@ -725,7 +725,7 @@ public sealed class DraftCliCommand : CliCommand
                     description = d.Description,
                     workflowMode = d.WorkflowMode,
                     workingDirectory = d.WorkingDirectory,
-                    useMelomgForPdfs = d.UseMelomgForPdfs,
+                    usePdfExtraction = d.UsePdfExtraction,
                     allowPlaceholdersOnFinalize = d.AllowPlaceholdersOnFinalize,
                     agentsMdExists = d.AgentsMdExists,
                     attachmentCount = d.Attachments?.Count ?? 0,

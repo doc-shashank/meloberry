@@ -168,7 +168,7 @@ public static partial class PromptRenderer
         sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then sync atomically — Meloberry Studio tails `.meloberry/events.jsonl` and animates changes automatically.");
         sb.AppendLine();
         sb.AppendLine($"1. **Inspect workspace & docs**: Run `{cmd} draft get --workspace . --json` and read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
-        if (pdfGuidanceEnabled && draft.UseMelomgForPdfs)
+        if (pdfGuidanceEnabled && draft.UsePdfExtraction)
         {
             var runtimeNote = pdfRuntimeReady
                 ? string.Empty
@@ -182,13 +182,13 @@ public static partial class PromptRenderer
             sb.AppendLine($"2. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
             sb.AppendLine($"3. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.json --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.json --workspace . --json`.");
         }
-        var checkStep = pdfGuidanceEnabled && draft.UseMelomgForPdfs ? 5 : 4;
+        var checkStep = pdfGuidanceEnabled && draft.UsePdfExtraction ? 5 : 4;
         var finalizeStep = checkStep + 1;
         sb.AppendLine($"{checkStep}. **Verify lint & readiness**: Run `{cmd} check --lint --workspace . --json` (exits `2` on missing/invalid specs; use `{cmd} check --readiness --workspace . --json` for non-failing inspection).");
         sb.AppendLine($"{finalizeStep}. **Finalize & verify**: Run `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
         sb.AppendLine();
 
-        AppendSourceMaterial(sb, draft, cmd, includePdfHint: pdfGuidanceEnabled && draft.UseMelomgForPdfs, pdfRuntimeReady: pdfRuntimeReady);
+        AppendSourceMaterial(sb, draft, cmd, includePdfHint: pdfGuidanceEnabled && draft.UsePdfExtraction, pdfRuntimeReady: pdfRuntimeReady);
         AppendComponentBlueprint(sb, activeComponents);
 
         return sb.ToString().TrimEnd() + "\n";

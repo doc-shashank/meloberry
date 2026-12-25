@@ -182,7 +182,7 @@ public sealed partial class CliAgentsContractTests : IDisposable
             Title: "Contract Test Module",
             WorkflowMode: DraftWorkflowMode.LiveAgent,
             WorkingDirectory: ".",
-            UseMelomgForPdfs: true,
+            UsePdfExtraction: true,
             AllowPlaceholdersOnFinalize: true);
         var readiness = new DraftReadinessReport(
             IsReady: false,

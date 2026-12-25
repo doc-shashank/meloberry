@@ -8,7 +8,7 @@ public sealed record VaultAssetRecord(
     string MediaKind,
     long ByteLength,
     DateTimeOffset CreatedAtUtc,
-    string? MelomgCacheKey = null);
+    string? PdfCacheKey = null);
 
 public sealed record SessionUploadLink(
     string SessionId,
@@ -19,7 +19,7 @@ public sealed record SessionUploadLink(
     string MediaKind,
     long ByteLength,
     DateTimeOffset LinkedAtUtc,
-    string? MelomgCacheKey = null);
+    string? PdfCacheKey = null);
 
 public sealed record VaultIngestResult(
     string Sha256,
@@ -29,7 +29,7 @@ public sealed record VaultIngestResult(
     string MediaKind,
     long ByteLength,
     bool Deduplicated,
-    string? MelomgCacheKey = null);
+    string? PdfCacheKey = null);
 
 public sealed record VaultCleanupResult(
     int RemovedAssetCount,
@@ -49,7 +49,7 @@ public sealed record MediaLibraryAssetDto(
     string MediaKind,
     long ByteLength,
     DateTimeOffset CreatedAtUtc,
-    string? MelomgCacheKey,
+    string? PdfCacheKey,
     string VaultFilePath,
     int? PixelWidth,
     int? PixelHeight,
@@ -99,11 +99,11 @@ public interface IUploadVaultStore
         string targetDirectory,
         CancellationToken cancellationToken = default);
 
-    Task<string?> GetMelomgCacheKeyAsync(
+    Task<string?> GetPdfCacheKeyAsync(
         string sha256,
         CancellationToken cancellationToken = default);
 
-    Task SetMelomgCacheKeyAsync(
+    Task SetPdfCacheKeyAsync(
         string sha256,
         string cacheKey,
         CancellationToken cancellationToken = default);

@@ -42,7 +42,8 @@ public sealed record ExtractFiguresCommand(
     bool TightLabelMasks = false,
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
-    bool PreserveVectors = false);
+    bool PreserveVectors = false,
+    bool UseSavedMasksOnly = false);
 
 public sealed record ExtractFiguresResponse(
     string DocumentId,
@@ -84,7 +85,7 @@ public sealed class ExtractFiguresHandler(
             command.Quality, command.IncludeMetadata, command.EmitManifest,
             command.DetectLabelsOnly, command.TightBounds, command.ExtractContour,
             command.TableFormat, command.EmitCoords, command.TightLabelMasks, command.MaskPaddingPx,
-            command.SplitPanels, command.PreserveVectors);
+            command.SplitPanels, command.PreserveVectors, command.UseSavedMasksOnly);
         if (!optionsResult.IsSuccess) return optionsResult.Error!;
 
         if (string.IsNullOrWhiteSpace(command.Target))
@@ -125,7 +126,7 @@ public sealed class ExtractFiguresHandler(
                     "Cli.InvalidArgs",
                     $"Cannot combine extra selectors ({string.Join(", ", command.Selectors)}) with a specific target address '{target}'.",
                     ErrorType.Validation,
-                    Hint: $"Pass selectors after the document ID instead: melomg extract {document.Id} <selector1> <selector2>");
+                    Hint: $"Pass selectors after the document ID instead: mby pdf extract {document.Id} <selector1> <selector2>");
             }
             targets = resolved.Figures;
         }

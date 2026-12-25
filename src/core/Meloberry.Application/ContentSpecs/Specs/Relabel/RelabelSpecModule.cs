@@ -44,7 +44,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
         new(
             Topic: "relabel",
             CompactSignature: """
-                // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect or melomg .meta.json)
+                // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect or mby pdf .meta.json)
                 { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect:[x,y,w,h]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
             Command: "Inside quiz.specs[]",
@@ -58,7 +58,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
                 new("prompt", "string", false, "Optional prompt/instruction Markdown/KaTeX."),
                 new("mode", "string", false, "Interaction mode (default 'bank').", ["reveal", "bank", "recall"]),
                 new("style", "string", false, "Occlusion box style (default 'solid').", ["solid", "blur", "pixelate", "whiteout"]),
-                new("masksPath", "string", false, "Optional sidecar (melomg --mask-all --meta .meta.json). Mutually exclusive with inline 'boxes'."),
+                new("masksPath", "string", false, "Optional sidecar (mby pdf extract .meta.json). Mutually exclusive with inline 'boxes'."),
                 new("include", "array<string>", false, "Optional label filter applied to sidecar boxes (case-insensitive exact then substring)."),
                 new("boxes", "array<relabelBox>", false, "Inline boxes with normalized 0..1 image-fraction coordinates ({label, aliases?, rect:[x,y,w,h]}). Mutually exclusive with masksPath."),
                 new("distractors", "array<string>", false, "Optional decoy labels added to the shuffled bank in 'bank' mode."),

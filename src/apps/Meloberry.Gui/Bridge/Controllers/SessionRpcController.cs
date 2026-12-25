@@ -153,7 +153,7 @@ public sealed class SessionRpcController(
                             description: hasDesc ? desc : null,
                             hasDescription: hasDesc,
                             workflowMode: null,
-                            useMelomgForPdfs: null,
+                            usePdfExtraction: null,
                             allowPlaceholdersOnFinalize: null,
                             sourceText: null,
                             hasSourceText: false);

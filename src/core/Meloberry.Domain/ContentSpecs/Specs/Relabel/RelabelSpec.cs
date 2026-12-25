@@ -91,7 +91,7 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                 var root = doc.RootElement;
                 var boxes = new List<RelabelBox>();
 
-                // Canonical melomg --meta (.meta.json) with pixelWidth, pixelHeight & appliedMasks[]
+                // Canonical PDF sidecar (.meta.json) with pixelWidth, pixelHeight & appliedMasks[]
                 if (root.ValueKind != JsonValueKind.Object ||
                     !TryGetJsonPropIgnoreCase(root, "appliedMasks", out var appliedEl) ||
                     appliedEl.ValueKind != JsonValueKind.Array)
@@ -102,20 +102,20 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
                 if (!TryGetJsonDouble(root, "pixelWidth", out double imgW) || imgW <= 0 ||
                     !TryGetJsonDouble(root, "pixelHeight", out double imgH) || imgH <= 0)
                 {
-                    return new Error("Relabel.InvalidSidecar", "melomg '.meta.json' sidecar must include positive 'pixelWidth' and 'pixelHeight'.", ErrorType.Validation);
+                    return new Error("Relabel.InvalidSidecar", "PDF '.meta.json' sidecar must include positive 'pixelWidth' and 'pixelHeight'.", ErrorType.Validation);
                 }
 
                 int idx = 0;
                 foreach (var item in appliedEl.EnumerateArray())
                 {
                     if (item.ValueKind != JsonValueKind.Object)
-                        return new Error("Relabel.InvalidSidecar", $"melomg appliedMasks[{idx}] must be a JSON object.", ErrorType.Validation);
+                        return new Error("Relabel.InvalidSidecar", $"PDF sidecar appliedMasks[{idx}] must be a JSON object.", ErrorType.Validation);
                     if (!TryGetJsonDouble(item, "pixelX", out double px) ||
                         !TryGetJsonDouble(item, "pixelY", out double py) ||
                         !TryGetJsonDouble(item, "pixelWidth", out double pw) ||
                         !TryGetJsonDouble(item, "pixelHeight", out double ph))
                     {
-                        return new Error("Relabel.InvalidSidecar", $"melomg appliedMasks[{idx}] is missing numeric pixelX/pixelY/pixelWidth/pixelHeight.", ErrorType.Validation);
+                        return new Error("Relabel.InvalidSidecar", $"PDF sidecar appliedMasks[{idx}] is missing numeric pixelX/pixelY/pixelWidth/pixelHeight.", ErrorType.Validation);
                     }
 
                     double x = Math.Clamp(px / imgW, 0.0, 1.0);

@@ -1372,8 +1372,14 @@ public sealed class GuiRpcRouterAndControllersTests
         public Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default) =>
             Task.FromResult(Result<PdfRuntimeStatusDto>.Success(new PdfRuntimeStatusDto(true, "cpu", "onnxruntime-cpu", "1.20.1", workspaceRoot, "doclayout", null, true, "", 1024)));
 
+        public bool LastInstallForce { get; private set; }
         public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default) =>
-            GetRuntimeStatusAsync(ct);
+            EnsureRuntimeAsync(provider, includeModel, force: false, onProgress, ct);
+        public Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, bool force, Action<string>? onProgress, CancellationToken ct = default)
+        {
+            LastInstallForce = force;
+            return GetRuntimeStatusAsync(ct);
+        }
 
         public Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(string pdfPath, string workspaceDirectory, double? confidenceOverride = null, bool refresh = false, Action<PdfProgressDto>? onProgress = null, CancellationToken ct = default) =>
             Task.FromResult(Result<PdfDocumentSummaryDto>.Success(new PdfDocumentSummaryDto("Doc_1", "Book", workspaceRoot, pdfPath, 1, 1, "heuristic-fallback", 0.35, "managed-fallback", [])));
@@ -1572,6 +1578,22 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Equal("Table 1: Pressures", tableData.GetProperty("title").GetString());
             Assert.Equal(2, tableData.GetProperty("headers").GetArrayLength());
             Assert.Equal(2, tableData.GetProperty("rows").GetArrayLength());
+
+            // Table preset returns a clear validation error when no GFM table markdown can be parsed
+            fakePort.NextMarkdownPath = null;
+            var applyBadTable = await CallRpcAsync(router, "pdf.workbench.applyToSpec", new
+            {
+                workspacePath = wsDir,
+                figureId = "Doc_1#f1",
+                specTopic = "table"
+            });
+            Assert.False(applyBadTable.GetProperty("ok").GetBoolean());
+            Assert.Equal("Pdf.TableParseFailed", applyBadTable.GetProperty("error").GetProperty("code").GetString());
+
+            // pdf.runtime.install forwards force: true
+            var forceInstall = await CallRpcAsync(router, "pdf.runtime.install", new { provider = "cpu", includeModel = true, force = true });
+            Assert.True(forceInstall.GetProperty("ok").GetBoolean(), forceInstall.GetRawText());
+            Assert.True(fakePort.LastInstallForce);
         }
     }
 

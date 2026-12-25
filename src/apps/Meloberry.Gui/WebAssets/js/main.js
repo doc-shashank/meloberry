@@ -815,8 +815,13 @@ function openSettingsModal() {
         <label class="check-label"><input type="checkbox" id="spdfTightMasks" ${cfg?.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
         <label class="check-label"><input type="checkbox" id="spdfPreserveVectors" ${cfg?.preserveVectors ? "checked" : ""} /> Preserve vector SVG</label>
       </div>
-      <div class="row gap-6 mt-8">
-        <input id="spdfModelPath" type="text" class="input input-sm" style="flex:1 1 auto;" value="${esc(mod?.modelPath || "")}" placeholder="Built-in / DocLayout-YOLO ONNX path..." readonly />
+      <div class="row gap-6 mt-8 wrap">
+        <select id="spdfModelRole" class="select select-h30" style="width:136px;" aria-label="ONNX model role">
+          <option value="layout" selected>Layout Slot</option>
+          <option value="segmentation">Segmentation Slot</option>
+          <option value="text-det">Text-Det Slot</option>
+        </select>
+        <input id="spdfModelPath" type="text" class="input input-sm" style="flex:1 1 160px;" value="${esc(mod?.modelPath || "")}" placeholder="Built-in / DocLayout-YOLO ONNX path..." readonly />
         <button id="btnSpdfBrowseModel" class="btn btn-xs btn-ghost" type="button">Custom .onnx...</button>
         <button id="btnSpdfResetModel" class="btn btn-xs btn-ghost" type="button">Reset Model</button>
       </div>
@@ -825,6 +830,45 @@ function openSettingsModal() {
         <button id="btnSpdfSaveDefaults" class="btn btn-xs btn-primary" type="button">Save PDF Defaults</button>
       </div>
     `;
+
+    const resolveSlotInfo = (role) => {
+      if (role === "layout") {
+        return {
+          modelPath: mod?.modelPath || "",
+          confidenceThreshold: Number(mod?.confidenceThreshold ?? 0.35),
+          iouThreshold: Number(mod?.iouThreshold ?? 0.45),
+          placeholder: "Built-in / DocLayout-YOLO ONNX path..."
+        };
+      }
+      const slots = Array.isArray(mod?.slots) ? mod.slots : [];
+      const found = slots.find((s) => String(s.role || "").toLowerCase() === role);
+      return {
+        modelPath: found?.modelPath || "",
+        confidenceThreshold: Number(found?.confidenceThreshold ?? 0.35),
+        iouThreshold: Number(found?.iouThreshold ?? 0.45),
+        placeholder: `Optional ${role} .onnx model (not configured)`
+      };
+    };
+
+    const syncModelRoleUi = () => {
+      const role = host.querySelector("#spdfModelRole")?.value || "layout";
+      const info = resolveSlotInfo(role);
+      const pathInput = host.querySelector("#spdfModelPath");
+      const confInput = host.querySelector("#spdfConf");
+      const iouInput = host.querySelector("#spdfIou");
+      const confVal = host.querySelector("#spdfConfVal");
+      const iouVal = host.querySelector("#spdfIouVal");
+      if (pathInput) {
+        pathInput.value = info.modelPath;
+        pathInput.placeholder = info.placeholder;
+      }
+      if (confInput) confInput.value = String(info.confidenceThreshold);
+      if (iouInput) iouInput.value = String(info.iouThreshold);
+      if (confVal) confVal.textContent = info.confidenceThreshold.toFixed(2);
+      if (iouVal) iouVal.textContent = info.iouThreshold.toFixed(2);
+    };
+
+    host.querySelector("#spdfModelRole")?.addEventListener("change", syncModelRoleUi);
 
     host.querySelector("#spdfConf")?.addEventListener("input", (e) => {
       const lbl = host.querySelector("#spdfConfVal");
@@ -836,6 +880,7 @@ function openSettingsModal() {
     });
     host.querySelector("#btnSpdfSaveDefaults")?.addEventListener("click", async () => {
       try {
+        const role = host.querySelector("#spdfModelRole")?.value || "layout";
         await rpc.call("pdf.config.update", {
           dpi: parseInt(host.querySelector("#spdfDpi")?.value, 10) || 220,
           format: host.querySelector("#spdfFormat")?.value || "png",
@@ -844,10 +889,14 @@ function openSettingsModal() {
           tightLabelMasks: Boolean(host.querySelector("#spdfTightMasks")?.checked),
           preserveVectors: Boolean(host.querySelector("#spdfPreserveVectors")?.checked)
         });
-        await rpc.call("pdf.model.threshold", {
-          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
-          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
-        });
+        const slotInfo = resolveSlotInfo(role);
+        if (role === "layout" || slotInfo.modelPath) {
+          await rpc.call("pdf.model.threshold", {
+            role,
+            confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
+            iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
+          });
+        }
         toast("Saved PDF extraction defaults & model thresholds.", "ok");
       } catch (err) {
         toast(err.message, "error");
@@ -864,13 +913,19 @@ function openSettingsModal() {
     });
     host.querySelector("#btnSpdfBrowseModel")?.addEventListener("click", async () => {
       try {
+        const role = host.querySelector("#spdfModelRole")?.value || "layout";
         const res = await rpc.call("shell.dialog.openFile", {
-          title: "Select Custom Layout ONNX Model",
+          title: `Select Custom ${role} ONNX Model`,
           filter: "ONNX Models (*.onnx)|*.onnx"
         });
         if (!res?.path) return;
-        await rpc.call("pdf.model.set", { modelPath: res.path });
-        toast("Updated layout ONNX model.", "ok");
+        await rpc.call("pdf.model.set", {
+          role,
+          modelPath: res.path,
+          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
+          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
+        });
+        toast(`Updated ${role} ONNX model.`, "ok");
         openSettingsModal();
       } catch (err) {
         toast(err.message, "error");
@@ -878,8 +933,9 @@ function openSettingsModal() {
     });
     host.querySelector("#btnSpdfResetModel")?.addEventListener("click", async () => {
       try {
-        await rpc.call("pdf.model.reset");
-        toast("Reset ONNX model to default.", "ok");
+        const role = host.querySelector("#spdfModelRole")?.value || "layout";
+        await rpc.call("pdf.model.reset", { role });
+        toast(`Reset ${role} ONNX model to default.`, "ok");
         openSettingsModal();
       } catch (err) {
         toast(err.message, "error");

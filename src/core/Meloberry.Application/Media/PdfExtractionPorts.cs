@@ -105,7 +105,8 @@ public sealed record PdfExtractRequest(
     bool TightLabelMasks = false,
     int? MaskPaddingPx = null,
     bool SplitPanels = false,
-    bool PreserveVectors = false);
+    bool PreserveVectors = false,
+    bool UseSavedMasksOnly = false);
 
 public sealed record PdfBundleRequest(
     string Target,
@@ -220,6 +221,8 @@ public interface IPdfFigureExtractionPort
     bool IsAvailable { get; }
     Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default);
     Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, Action<string>? onProgress, CancellationToken ct = default);
+    Task<Result<PdfRuntimeStatusDto>> EnsureRuntimeAsync(string provider, bool includeModel, bool force, Action<string>? onProgress, CancellationToken ct = default) =>
+        EnsureRuntimeAsync(provider, includeModel, onProgress, ct);
     Task<Result<PdfDocumentSummaryDto>> IngestPdfAsync(
         string pdfPath,
         string workspaceDirectory,

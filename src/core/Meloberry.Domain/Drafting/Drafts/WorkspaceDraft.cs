@@ -26,7 +26,7 @@ public sealed class WorkspaceDraft
         IEnumerable<DraftSourceAttachment> attachments,
         IEnumerable<string> copiedFolders,
         IEnumerable<BlueprintComponent> components,
-        bool useMelomgForPdfs,
+        bool usePdfExtraction,
         bool allowPlaceholdersOnFinalize,
         bool agentsMdExists)
     {
@@ -38,7 +38,7 @@ public sealed class WorkspaceDraft
         _attachments = attachments.ToList();
         _copiedFolders = copiedFolders.ToList();
         _components = components.ToList();
-        UseMelomgForPdfs = useMelomgForPdfs;
+        UsePdfExtraction = usePdfExtraction;
         AllowPlaceholdersOnFinalize = allowPlaceholdersOnFinalize;
         AgentsMdExists = agentsMdExists;
     }
@@ -51,7 +51,7 @@ public sealed class WorkspaceDraft
     public IReadOnlyList<DraftSourceAttachment> Attachments => _attachments;
     public IReadOnlyList<string> CopiedFolders => _copiedFolders;
     public IReadOnlyList<BlueprintComponent> Components => _components;
-    public bool UseMelomgForPdfs { get; private set; }
+    public bool UsePdfExtraction { get; private set; }
     public bool AllowPlaceholdersOnFinalize { get; private set; }
     public bool AgentsMdExists { get; private set; }
 
@@ -65,7 +65,7 @@ public sealed class WorkspaceDraft
             attachments: [],
             copiedFolders: [],
             components: [],
-            useMelomgForPdfs: false,
+            usePdfExtraction: false,
             allowPlaceholdersOnFinalize: false,
             agentsMdExists: false);
 
@@ -94,7 +94,7 @@ public sealed class WorkspaceDraft
             attachments: snapshot.Attachments ?? [],
             copiedFolders: snapshot.CopiedFolders ?? [],
             components: normalizedComponents,
-            useMelomgForPdfs: snapshot.UseMelomgForPdfs,
+            usePdfExtraction: snapshot.UsePdfExtraction,
             allowPlaceholdersOnFinalize: snapshot.AllowPlaceholdersOnFinalize,
             agentsMdExists: snapshot.AgentsMdExists);
     }
@@ -109,7 +109,7 @@ public sealed class WorkspaceDraft
             Attachments: _attachments.ToList(),
             CopiedFolders: _copiedFolders.ToList(),
             Components: _components.ToList(),
-            UseMelomgForPdfs: UseMelomgForPdfs,
+            UsePdfExtraction: UsePdfExtraction,
             AllowPlaceholdersOnFinalize: AllowPlaceholdersOnFinalize,
             AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists);
 
@@ -142,7 +142,7 @@ public sealed class WorkspaceDraft
         string? description,
         bool hasDescription,
         DraftWorkflowMode? workflowMode,
-        bool? useMelomgForPdfs,
+        bool? usePdfExtraction,
         bool? allowPlaceholdersOnFinalize,
         string? sourceText,
         bool hasSourceText)
@@ -168,10 +168,10 @@ public sealed class WorkspaceDraft
             changed.Add($"workflow mode ({label})");
         }
 
-        if (useMelomgForPdfs.HasValue)
+        if (usePdfExtraction.HasValue)
         {
-            UseMelomgForPdfs = useMelomgForPdfs.Value;
-            changed.Add(useMelomgForPdfs.Value ? "enabled PDF figure extraction" : "disabled PDF figure extraction");
+            UsePdfExtraction = usePdfExtraction.Value;
+            changed.Add(usePdfExtraction.Value ? "enabled PDF figure extraction" : "disabled PDF figure extraction");
         }
 
         if (allowPlaceholdersOnFinalize.HasValue)
@@ -202,7 +202,7 @@ public sealed class WorkspaceDraft
         WorkflowMode = source.WorkflowMode;
         WorkingDirectory = source.WorkingDirectory;
         SourceText = source.SourceText;
-        UseMelomgForPdfs = source.UseMelomgForPdfs;
+        UsePdfExtraction = source.UsePdfExtraction;
         AllowPlaceholdersOnFinalize = source.AllowPlaceholdersOnFinalize;
         AgentsMdExists = source.AgentsMdExists;
 

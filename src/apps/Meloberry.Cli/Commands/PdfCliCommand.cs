@@ -16,14 +16,18 @@ namespace Meloberry.Cli.Commands;
 public sealed partial class PdfCliCommand : CliCommand
 {
     private const string UsageText =
-        "pdf <status|install|uninstall|index|extract|text|unpack|render|ls|get|add|patch|rm|masks|model|config|cache> [args...] [--workspace dir] [--json]";
+        "pdf <status|install|uninstall|index|extract|text|unpack|render|ls|get|add|patch|rm|check|masks|model|config|cache> [args...] [--workspace dir] [--json]";
 
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "skip-model", "force", "keep-model", "include-caption", "include-captions", "obfuscate-labels",
+        "skip-model", "force", "keep-model", "include-caption", "no-include-caption", "include-captions",
+        "obfuscate-labels", "ignore-saved-masks",
         "emit-boxes-yaml", "emit-boxes-json", "no-signal", "no-figures", "headings-only",
-        "coords", "tight-label-masks", "split-panels", "preserve-vectors", "refresh",
-        "overlay", "include-projects", "tight-bounds", "offline"
+        "coords", "no-coords", "tight-label-masks", "no-tight-label-masks",
+        "split-panels", "no-split-panels", "preserve-vectors", "no-preserve-vectors", "refresh",
+        "overlay", "include-projects", "tight-bounds", "no-tight-bounds", "offline", "no-offline",
+        "auto-install", "no-auto-install", "extract-contour", "no-extract-contour",
+        "include-metadata", "no-include-metadata"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
@@ -79,9 +83,15 @@ public sealed partial class PdfCliCommand : CliCommand
                 "-o, --out <path>          Output file ('pdf text') or output directory ('pdf render').",
                 "--headings-only           Return only heading outline on 'pdf text'.",
                 "--format <fmt>            Image format ('png'|'jpg') or text format ('markdown'|'json').",
-                "--include-caption         Expand image crop to bake caption text visually into the PNG.",
+                "--include-caption         Expand image crop to bake caption text visually into the PNG (use --no-include-caption in 'config set' to disable).",
                 "--include-captions        Include figure caption text in 'pdf text' or 'pdf unpack' prose output.",
                 "--obfuscate-labels        Obfuscate detected text labels on extracted figures.",
+                "--ignore-saved-masks      Ignore saved figure label masks during 'pdf extract'.",
+                "--padding <0..100>        Extra pixel margin around cropped figures (for 'pdf extract' / 'pdf config set').",
+                "--offline                 Disable automatic ONNX runtime/model download (use --no-offline in 'config set' to disable).",
+                "--auto-install            Enable/disable automatic ONNX runtime install in 'pdf config set' (--auto-install / --no-auto-install).",
+                "--extract-contour         Enable/disable figure contour segmentation in 'pdf config set' (--extract-contour / --no-extract-contour).",
+                "--include-metadata        Enable/disable sidecar .meta.json emission in 'pdf config set' (--include-metadata / --no-include-metadata).",
                 "--emit-boxes-json         Emit Session-IR-ready normalized [0..1] 'boxes' JSON array.",
                 "--emit-boxes-yaml         Emit normalized [0..1] 'boxes:' YAML.",
                 "--for <spec>              Target format for --emit-boxes-json: 'relabel' (default) or 'diagram-explore'.",
@@ -111,6 +121,7 @@ public sealed partial class PdfCliCommand : CliCommand
                 "mby pdf get <docId|figureId> --view full --json",
                 "mby pdf add <docId> --page 1 --box 40,80,420,260 --category diagram --json",
                 "mby pdf patch <figureId> --box 36,75,430,270 --caption \"Figure 1.1\" --json",
+                "mby pdf check <docId> --json",
                 "mby pdf masks <figureId> add --rect 120,140,80,18 --label \"Atrium\" --json",
                 "mby pdf extract ./chapter1.pdf \"Figure 1.2\" --workspace . --obfuscate-labels --emit-boxes-json --json",
                 "mby pdf model info --json",
@@ -134,6 +145,7 @@ public sealed partial class PdfCliCommand : CliCommand
         AddManualFigureHandler addManualFigureHandler,
         PatchTargetHandler patchTargetHandler,
         DeleteTargetHandler deleteTargetHandler,
+        LintDocumentHandler lintDocumentHandler,
         ListFigureMasksHandler listFigureMasksHandler,
         AddFigureMaskHandler addFigureMaskHandler,
         RemoveFigureMaskHandler removeFigureMaskHandler,
@@ -177,13 +189,14 @@ public sealed partial class PdfCliCommand : CliCommand
                 "add" => await HandleAddFigureAsync(context),
                 "patch" => await HandlePatchTargetAsync(context),
                 "rm" or "delete" => await HandleRemoveTargetAsync(context),
+                "check" or "lint" => await HandleCheckDocumentAsync(context),
                 "model" => await HandleModelAsync(context),
                 "config" => await HandleConfigAsync(context),
                 "cache" => await HandleCacheAsync(context),
                 _ => CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Unknown pdf subcommand '{sub}'. Use 'status', 'install', 'uninstall', 'index', 'extract', 'text', 'unpack', 'render', 'ls', 'get', 'add', 'patch', 'rm', 'masks', 'model', 'config', or 'cache'.",
+                    $"Unknown pdf subcommand '{sub}'. Use 'status', 'install', 'uninstall', 'index', 'extract', 'text', 'unpack', 'render', 'ls', 'get', 'add', 'patch', 'rm', 'check', 'masks', 'model', 'config', or 'cache'.",
                     context.GlobalOptions.Json)
             };
         }
@@ -253,12 +266,13 @@ public sealed partial class PdfCliCommand : CliCommand
 
             var provider = context.GetOptionValue("provider") ?? "directml";
             bool includeModel = !context.HasFlag("skip-model");
+            bool force = context.HasFlag("force");
 
             Action<string>? onProgress = context.GlobalOptions.Json
                 ? null
                 : line => context.Console.Error.WriteLine(line);
 
-            var res = await pdfExtraction.EnsureRuntimeAsync(provider, includeModel, onProgress, context.CancellationToken);
+            var res = await pdfExtraction.EnsureRuntimeAsync(provider, includeModel, force, onProgress, context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -418,6 +432,18 @@ public sealed partial class PdfCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --table-format '{tableFormat}'. Use 'image', 'markdown', or 'both'.", context.GlobalOptions.Json);
             }
 
+            int? paddingPx = null;
+            var rawPad = context.GetOptionValue("padding");
+            if (!string.IsNullOrWhiteSpace(rawPad))
+            {
+                if (!int.TryParse(rawPad, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPadPx) || parsedPadPx < 0 || parsedPadPx > 100)
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --padding '{rawPad}'. Provide an integer between 0 and 100.", context.GlobalOptions.Json);
+                paddingPx = parsedPadPx;
+            }
+
+            var obfuscateStyle = context.GetOptionValue("style") ?? context.GetOptionValue("mask-style");
+            var obfuscateColorHex = context.GetOptionValue("color") ?? context.GetOptionValue("mask-color");
+
             var extractRes = await extractFiguresHandler.HandleAsync(
                 new ExtractPdfFiguresCommand(
                     WorkspaceDirectory: workspace,
@@ -432,8 +458,13 @@ public sealed partial class PdfCliCommand : CliCommand
                     EmitSignal: false,
                     SuppressSignal: context.HasFlag("no-signal"),
                     Dpi: dpi,
+                    PaddingPx: paddingPx,
+                    IgnoreSavedMasks: context.HasFlag("ignore-saved-masks"),
+                    ObfuscateStyle: obfuscateStyle,
+                    ObfuscateColorHex: obfuscateColorHex,
                     IncludeMetadata: detectLabelsOnly || obfuscateLabels,
                     RetainDatabase: true,
+                    Offline: context.HasFlag("offline"),
                     DetectLabelsMetadataOnly: detectLabelsOnly,
                     TableFormat: tableFormat,
                     EmitCoords: context.HasFlag("coords"),

@@ -69,7 +69,7 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
     return items.filter((a) => {
       const sha = String(a.sha256 || "").toLowerCase();
       const kind = String(a.mediaKind || "").toLowerCase();
-      const cacheKey = String(a.melomgCacheKey || "").toLowerCase();
+      const cacheKey = String(a.pdfCacheKey || "").toLowerCase();
       const names = (a.sessions || [])
         .map((s) => `${s.displayName || ""} ${s.assetAlias || ""} ${s.sessionTitle || ""} ${s.sessionId || ""}`)
         .join(" ")
@@ -162,7 +162,7 @@ export function createMediaLibraryController(containerEl, { onOpenPdfWorkbench }
                         ? `<img src="${esc(a.thumbnailUrl)}" alt="${esc(primaryName)}" loading="lazy" />`
                         : `<div class="media-asset-placeholder">${isPdf ? "PDF" : esc(String(a.extension || a.mediaKind || "FILE").toUpperCase())}</div>`}
                       <span class="media-kind-badge">${esc(a.mediaKind || "file")}</span>
-                      ${a.melomgCacheKey ? `<span class="media-cache-badge" title="Cached PDF index: ${esc(a.melomgCacheKey)}">Indexed</span>` : ""}
+                      ${a.pdfCacheKey ? `<span class="media-cache-badge" title="Cached PDF index: ${esc(a.pdfCacheKey)}">Indexed</span>` : ""}
                     </div>
                     <div class="media-asset-meta">
                       <strong class="media-asset-title" title="${esc(primaryName)}">${esc(primaryName)}</strong>

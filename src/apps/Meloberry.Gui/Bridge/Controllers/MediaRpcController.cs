@@ -78,7 +78,7 @@ public sealed class MediaRpcController(
                         fileExistsOnDisk = asset.FileExistsOnDisk,
                         pixelWidth = asset.PixelWidth,
                         pixelHeight = asset.PixelHeight,
-                        melomgCacheKey = asset.MelomgCacheKey,
+                        pdfCacheKey = asset.PdfCacheKey,
                         referenceCount = asset.ReferenceCount,
                         sessions = asset.Sessions,
                         thumbnailUrl = previewUrl,
