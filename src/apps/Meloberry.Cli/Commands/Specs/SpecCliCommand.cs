@@ -1,140 +1,10 @@
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.AgentBridge;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Layouts;
 
 namespace Meloberry.Cli.Commands;
-
-public sealed class PrimeCliCommand : CliCommand
-{
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "plain-text"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "format", "workspace", "out", "mode", "blueprint", "role"
-    };
-
-    public PrimeCliCommand()
-        : base(new CommandDescriptor(
-            Verb: "prime",
-            Usage: "prime [--workspace dir] [--format docs|prompt] [--mode direct|liveAgent] [--blueprint file|-] [--role text] [--plain-text] [-o file]",
-            Description: "Exports full specification docs + mby_builder.py + AGENTS.md to the active workspace (or prints a compact prompt).",
-            HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
-            Prerequisites: "Exports docs/SDK + AGENTS.md in 'docs' mode; 'prompt' reads from --blueprint <file|-> or --workspace draft.",
-            OptionsHelp:
-            [
-                "--format <mode>           Output format: 'docs' (default) or 'prompt'.",
-                "--mode <workflowMode>     Prompt mode override for --format prompt: 'direct' or 'liveAgent'.",
-                "--blueprint <file|->      Draft blueprint JSON file or '-' (stdin) for --format prompt.",
-                "--workspace <dir>         Optional workspace path recorded in AGENTS.md or loaded for --format prompt.",
-                "--role <persona>          Optional educator persona for --format prompt (defaults to subject-neutral educator).",
-                "--plain-text              Output plain text (stripped Markdown) in text mode and -o output for --format prompt.",
-                "-o, --out <file>          Optional output file path for generated AGENTS.md or prompt."
-            ],
-            Examples:
-            [
-                "mby prime",
-                "mby prime --json",
-                "mby prime --workspace ./my_ws --json",
-                "mby prime --format prompt --workspace ./my_ws --mode liveAgent --json",
-                "mby prime --format prompt --blueprint - --plain-text"
-            ]))
-    {
-    }
-
-    public sealed class Handler(
-        ExportWorkspaceDocsHandler exportDocsHandler,
-        BuildAgentPromptHandler buildPromptHandler,
-        IEnumerable<CliCommand> registeredCommands) : ICommandHandler
-    {
-        public async Task<int> InvokeAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count > 0)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'prime'.", context.GlobalOptions.Json, hint: "Use '--format docs|prompt'");
-
-            var commandVerbs = registeredCommands.Select(c => c.Descriptor.Verb).ToArray();
-            var format = (context.GetOptionValue("format") ?? "docs").Trim().ToLowerInvariant();
-            bool plainText = context.HasFlag("plain-text");
-
-            if (format is "" or "docs")
-            {
-                var res = await exportDocsHandler.HandleAsync(
-                    new ExportWorkspaceDocsCommand(
-                        WorkspacePath: context.GetOptionValue("workspace"),
-                        OutputFilePath: context.GetOptionValue("out")),
-                    context.CancellationToken);
-                if (!res.IsSuccess)
-                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var r = res.Value;
-                var payload = new
-                {
-                    version = r.Version,
-                    guide = r.Message,
-                    specTopics = r.SpecTopics,
-                    commands = commandVerbs,
-                    approximateTokens = r.ApproximateTokens,
-                    characterCount = r.CharacterCount,
-                    writtenPath = r.WrittenPath,
-                    exportedFiles = r.ExportedFiles
-                };
-                CliCommandHelpers.WriteOutput(context, payload, r.Message);
-                return ExitCodes.Success;
-            }
-
-            if (format is "prompt")
-            {
-                var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
-                if (errExit is not null) return errExit.Value;
-
-                var res = await buildPromptHandler.HandleAsync(
-                    new BuildAgentPromptQuery(
-                        WorkspacePath: context.GetOptionValue("workspace"),
-                        OutputFilePath: context.GetOptionValue("out"),
-                        BlueprintFilePath: blueprintFile,
-                        InlineBlueprintJson: inlineBlueprint,
-                        Mode: context.GetOptionValue("mode"),
-                        PlainText: plainText,
-                        EducatorRole: context.GetOptionValue("role")),
-                    context.CancellationToken);
-                if (!res.IsSuccess)
-                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var r = res.Value;
-                var payload = new
-                {
-                    version = r.Version,
-                    guide = r.Markdown,
-                    specTopics = r.SpecTopics,
-                    commands = commandVerbs,
-                    approximateTokens = r.ApproximateTokens,
-                    characterCount = r.CharacterCount,
-                    writtenPath = r.WrittenPath,
-                    plainText = r.PlainText,
-                    readiness = r.Readiness
-                };
-                CliCommandHelpers.WriteOutput(context, payload, plainText ? r.PlainText : r.Markdown);
-                return ExitCodes.Success;
-            }
-
-            return CliResultExtensions.WriteValidationError(
-                context.Console,
-                "Prime.InvalidFormat",
-                $"Invalid --format '{context.GetOptionValue("format")}'. Use 'docs' or 'prompt'.",
-                context.GlobalOptions.Json,
-                hint: "Use '--format docs|prompt'");
-        }
-    }
-}
 
 public sealed class SpecCliCommand : CliCommand
 {
@@ -146,7 +16,7 @@ public sealed class SpecCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "icons", "nested", "templates", "schema" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype" },
-            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, layouts, pkg, build, analyze) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit to print all.",
+            Prerequisites: $"Stateless; pass topic names ({string.Join(", ", GetSchemaHandler.SupportedTopics)}, layouts, pkg, build, analyze, verify) or group selectors ({string.Join(", ", GetSchemaHandler.SupportedGroups)}), or omit for a compact index.",
             OptionsHelp:
             [
                 "--icons              Include embedded SVG spec/subtype icons in JSON output.",
@@ -198,19 +68,26 @@ public sealed class SpecCliCommand : CliCommand
             if (bareIndex)
             {
                 var v = res.Value;
-                var indexPayload = new
-                {
-                    v.SchemaVersion,
-                    mode = "index",
-                    hint = "Pass topic names (e.g. 'mby spec mcq relabel --json'), group selectors ('@blocks', '@questions'), '--schema', or '--verbose' for full field definitions.",
-                    topics = v.Schemas.Select(s => new
+                object indexPayload = context.GlobalOptions.Quiet
+                    ? new
                     {
-                        s.Topic,
-                        s.Scope,
-                        s.Category,
-                        s.Summary
-                    }).ToList()
-                };
+                        v.SchemaVersion,
+                        mode = "index",
+                        topics = v.Schemas.Select(s => s.Topic).ToList()
+                    }
+                    : new
+                    {
+                        v.SchemaVersion,
+                        mode = "index",
+                        hint = "Pass topic names (e.g. 'mby spec mcq relabel --json'), group selectors ('@blocks', '@questions'), '--schema', or '--verbose' for full field definitions.",
+                        topics = v.Schemas.Select(s => new
+                        {
+                            s.Topic,
+                            s.Scope,
+                            s.Category,
+                            s.Summary
+                        }).ToList()
+                    };
                 CliCommandHelpers.WriteOutput(context, indexPayload, FormatCompactIndex(v));
                 return ExitCodes.Success;
             }

@@ -1,11 +1,7 @@
 using System.Globalization;
-using Meloberry.Application.Pdf.Analysis;
-using Meloberry.Application.Pdf.Configuration;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
-using Meloberry.Application.Pdf.Models;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
 
 namespace Meloberry.Cli.Commands;
@@ -14,104 +10,44 @@ public sealed partial class PdfCliCommand
 {
     public sealed partial class Handler
     {
-        private async Task<int> HandleUninstallAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf uninstall [--keep-model] [--json]", context.GlobalOptions.Json);
-
-            var res = await uninstallRuntimeHandler.HandleAsync(
-                new UninstallRuntimeCommand(KeepModel: context.HasFlag("keep-model")),
-                context.CancellationToken);
-            if (!res.IsSuccess)
-                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-            var v = res.Value;
-            CliCommandHelpers.WriteOutput(
-                context,
-                v,
-                $"Uninstalled ONNX runtime (removedFiles={v.RemovedFileCount}, freedBytes={v.FreedBytes}, modelRemoved={v.RemovedPretrainedModel}).");
-            return ExitCodes.Success;
-        }
-
-        private async Task<int> HandleRenderAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf render <pdfPath|docId> [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [-o dir]", context.GlobalOptions.Json);
-
-            var rawTarget = context.PositionalArgs[1].Trim();
-            var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
-            var resolvedPdf = File.Exists(rawTarget)
-                ? Path.GetFullPath(rawTarget)
-                : (Directory.Exists(workspace) && File.Exists(Path.Combine(workspace, rawTarget))
-                    ? Path.GetFullPath(Path.Combine(workspace, rawTarget))
-                    : rawTarget);
-            string docId = resolvedPdf;
-
-            if (File.Exists(resolvedPdf) || (!AddressResolver.LooksLikeEntityIdAddress(rawTarget) && rawTarget.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
-            {
-                var ingestRes = await coreIngestPdfHandler.HandleAsync(
-                    new IngestPdfCommand(TargetPath: Path.GetFullPath(resolvedPdf), RetainDatabase: true),
-                    context.CancellationToken);
-                if (!ingestRes.IsSuccess)
-                    return ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-                docId = ingestRes.Value.Id;
-            }
-
-            int? dpi = null;
-            if (TryParseOptionalInt(context, "dpi", 72, 600, out dpi, out var dpiErr))
-                return dpiErr!.Value;
-
-            var format = (context.GetOptionValue("format") ?? "png").Trim().ToLowerInvariant();
-            var outDir = context.GetOptionValue("out");
-            bool overlay = context.HasFlag("overlay");
-            var rawPages = context.GetOptionValue("pages");
-
-            if (string.IsNullOrWhiteSpace(rawPages) || rawPages.Equals("all", StringComparison.OrdinalIgnoreCase))
-            {
-                var res = await renderPagesHandler.HandleAsync(
-                    new RenderPagesCommand(docId, PageNumber: null, RenderAll: true, OutputDirectory: outDir, Format: format, Dpi: dpi, Overlay: overlay),
-                    context.CancellationToken);
-                if (!res.IsSuccess)
-                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                CliCommandHelpers.WriteOutput(context, res.Value, $"Rendered {res.Value.RenderedCount} page(s) of '{docId}' into '{res.Value.OutputDirectory}'.");
-                return ExitCodes.Success;
-            }
-
-            var pageNumbers = ParsePageRange(rawPages);
-            if (pageNumbers.Count == 0)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --pages range '{rawPages}'. Use e.g. '1', '1-3', '2,4-6', or 'all'.", context.GlobalOptions.Json);
-
-            var allArtifacts = new List<RenderedPageArtifact>();
-            RenderPagesResponse? lastResp = null;
-            foreach (var p in pageNumbers)
-            {
-                var res = await renderPagesHandler.HandleAsync(
-                    new RenderPagesCommand(docId, PageNumber: p, RenderAll: false, OutputDirectory: outDir, Format: format, Dpi: dpi, Overlay: overlay),
-                    context.CancellationToken);
-                if (!res.IsSuccess)
-                    return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                lastResp = res.Value;
-                allArtifacts.AddRange(res.Value.Artifacts);
-            }
-
-            var combined = lastResp! with { RenderedCount = allArtifacts.Count, Artifacts = allArtifacts };
-            CliCommandHelpers.WriteOutput(context, combined, $"Rendered {combined.RenderedCount} page(s) of '{docId}' into '{combined.OutputDirectory}'.");
-            return ExitCodes.Success;
-        }
-
         private async Task<int> HandleListDocsAsync(CliInvocationContext context)
         {
+            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 25, out int limit, out var limitErr))
+                return limitErr!.Value;
+
             var dir = context.GetOptionValue("dir");
             var res = await listDocumentsHandler.HandleAsync(new ListDocumentsQuery(dir), context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var docs = res.Value;
+            bool showAll = context.HasFlag("all") || context.GlobalOptions.Verbose;
+            var sliced = showAll ? docs : docs.Take(limit).ToList();
+            bool truncated = sliced.Count < docs.Count;
+
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    count = docs.Count,
+                    documentIds = sliced.Select(d => d.DocumentId).ToList(),
+                    truncated
+                }
+                : new
+                {
+                    count = docs.Count,
+                    returnedCount = sliced.Count,
+                    truncated,
+                    documents = sliced
+                };
+
             CliCommandHelpers.WriteOutput(
                 context,
-                new { count = docs.Count, documents = docs },
-                docs.Count == 0 ? "No indexed PDF documents found." : $"Found {docs.Count} indexed PDF document(s).");
+                payload,
+                docs.Count == 0
+                    ? "No indexed PDF documents found."
+                    : truncated
+                        ? $"Found {docs.Count} indexed PDF document(s) (showing {sliced.Count}; pass '--all' for full list)."
+                        : $"Found {docs.Count} indexed PDF document(s).");
             return ExitCodes.Success;
         }
 
@@ -131,17 +67,11 @@ public sealed partial class PdfCliCommand
             if (!Enum.IsDefined(view))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --view '{viewRaw}'. Use 'outline', 'full', or 'ids'.", context.GlobalOptions.Json);
 
-            if (TryParseOptionalInt(context, "page", 1, 100000, out int? page, out var pageErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "page", 1, 100000, out int? page, out var pageErr))
                 return pageErr!.Value;
 
-            double? minConf = null;
-            var rawMinConf = context.GetOptionValue("min-conf");
-            if (!string.IsNullOrWhiteSpace(rawMinConf))
-            {
-                if (!double.TryParse(rawMinConf, NumberStyles.Float, CultureInfo.InvariantCulture, out double mc) || mc < 0 || mc > 1)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --min-conf '{rawMinConf}'. Provide a number in [0..1].", context.GlobalOptions.Json);
-                minConf = mc;
-            }
+            if (!CliCommandHelpers.TryParseOptionalDoubleOption(context, "min-conf", 0, 1, out double? minConf, out var minConfErr))
+                return minConfErr!.Value;
 
             var res = await getTargetHandler.HandleAsync(
                 new GetTargetQuery(context.PositionalArgs[1].Trim(), view, page, context.GetOptionValue("category"), minConf),
@@ -154,12 +84,89 @@ public sealed partial class PdfCliCommand
             return ExitCodes.Success;
         }
 
+        private async Task<int> HandleOutlineAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf outline <docId|pdfPath> [--no-fallback]", context.GlobalOptions.Json);
+
+            var (docId, resolveErr) = await ResolveOrIngestDocumentIdAsync(context, context.PositionalArgs[1].Trim());
+            if (resolveErr is not null) return resolveErr.Value;
+
+            var res = await getDocumentOutlineHandler.HandleAsync(
+                new GetDocumentOutlineQuery(docId!, IncludeHeadingsFallback: !context.HasFlag("no-fallback")),
+                context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var v = res.Value;
+            object payload = context.GlobalOptions.Quiet
+                ? new { v.DocumentId, v.Title, v.PageCount, v.HasNativeBookmarks, nodeCount = v.Nodes.Count }
+                : v;
+            CliCommandHelpers.WriteOutput(context, payload, $"Outline for '{v.Title}' ({v.DocumentId}): {v.Nodes.Count} top-level node(s), nativeBookmarks={v.HasNativeBookmarks}.");
+            return ExitCodes.Success;
+        }
+
+        private async Task<int> HandleOcrAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf ocr <figureId> [--save-masks] [--dpi 200] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]", context.GlobalOptions.Json);
+
+            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "dpi", 100, 360, 200, out int dpi, out var dpiErr))
+                return dpiErr!.Value;
+
+            var res = await runFigureOcrHandler.HandleAsync(
+                new RunFigureOcrCommand(
+                    Address: context.PositionalArgs[1].Trim(),
+                    SaveAsMasks: context.HasFlag("save-masks"),
+                    Dpi: dpi,
+                    Style: context.GetOptionValue("style") ?? context.GetOptionValue("mask-style"),
+                    ColorHex: context.GetOptionValue("color") ?? context.GetOptionValue("mask-color")),
+                context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var v = res.Value;
+            object payload = context.GlobalOptions.Quiet
+                ? new { v.FigureId, v.PageNumber, v.Engine, boxCount = v.Boxes.Count, v.SavedMaskCount }
+                : v;
+            CliCommandHelpers.WriteOutput(context, payload, $"OCR ({v.Engine}) on '{v.FigureId}': detected {v.Boxes.Count} box(es), savedMasks={v.SavedMaskCount}.");
+            return ExitCodes.Success;
+        }
+
+        private async Task<int> HandleLatexAsync(CliInvocationContext context)
+        {
+            if (context.PositionalArgs.Count != 2)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf latex <figureId|docId> [--page n] [--box x,y,w,h]", context.GlobalOptions.Json);
+
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "page", 1, 100000, out int? page, out var pageErr))
+                return pageErr!.Value;
+
+            BoundingBox? regionPts = null;
+            var rawBox = context.GetOptionValue("box");
+            if (!string.IsNullOrWhiteSpace(rawBox))
+            {
+                if (!TryParseBox(rawBox, out var parsedBox, out var boxMsg))
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", boxMsg!, context.GlobalOptions.Json);
+                regionPts = parsedBox;
+            }
+
+            var res = await extractEquationLatexHandler.HandleAsync(
+                new ExtractEquationLatexCommand(context.PositionalArgs[1].Trim(), page, regionPts),
+                context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var v = res.Value;
+            CliCommandHelpers.WriteOutput(context, v, $"Equation ({v.Source}, conf={v.Confidence:F2}, fallback={v.RecommendImageFallback}): {v.Latex}");
+            return ExitCodes.Success;
+        }
+
         private async Task<int> HandleAddFigureAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf add <docId> --page <n> --box <x,y,w,h> [--category ...] [--number ...] [--label ...] [--caption ...]", context.GlobalOptions.Json);
 
-            if (TryParseOptionalInt(context, "page", 1, 100000, out int? page, out var pageErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "page", 1, 100000, out int? page, out var pageErr))
                 return pageErr!.Value;
             if (!page.HasValue)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Missing required --page <n> option.", context.GlobalOptions.Json);
@@ -168,7 +175,7 @@ public sealed partial class PdfCliCommand
             if (!TryParseBox(rawBox, out var box, out var boxMsg))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", boxMsg!, context.GlobalOptions.Json);
 
-            if (TryParseOptionalInt(context, "index", 1, 100000, out int? idx, out var idxErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "index", 1, 100000, out int? idx, out var idxErr))
                 return idxErr!.Value;
 
             var res = await addManualFigureHandler.HandleAsync(
@@ -207,7 +214,7 @@ public sealed partial class PdfCliCommand
                 bbox = parsedBox;
             }
 
-            if (TryParseOptionalInt(context, "move", 1, 100000, out int? moveIdx, out var moveErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "move", 1, 100000, out int? moveIdx, out var moveErr))
                 return moveErr!.Value;
 
             var res = await patchTargetHandler.HandleAsync(
@@ -273,7 +280,6 @@ public sealed partial class PdfCliCommand
                 ? context.PositionalArgs[2].Trim().ToLowerInvariant()
                 : "auto";
 
-            // Bare `mby pdf masks <figureId>` preserves legacy auto-mask normalized boxes contract
             if (context.PositionalArgs.Count == 2)
             {
                 var warnings = await CollectRuntimeWarningsAsync(context);
@@ -358,7 +364,7 @@ public sealed partial class PdfCliCommand
                     int? maskIndex = null;
                     if (context.PositionalArgs.Count >= 4 && int.TryParse(context.PositionalArgs[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int posIdx))
                         maskIndex = posIdx;
-                    else if (TryParseOptionalInt(context, "index", 1, 100000, out maskIndex, out var idxErr))
+                    else if (!CliCommandHelpers.TryParseOptionalIntOption(context, "index", 1, 100000, out maskIndex, out var idxErr))
                         return idxErr!.Value;
 
                     if (!maskIndex.HasValue || maskIndex.Value < 1)
@@ -379,300 +385,6 @@ public sealed partial class PdfCliCommand
                 default:
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown masks action '{action}'. Use 'auto', 'list', 'add', 'rm', or 'clear'.", context.GlobalOptions.Json);
             }
-        }
-
-        private async Task<int> HandleModelAsync(CliInvocationContext context)
-        {
-            var action = context.PositionalArgs.Count >= 2 ? context.PositionalArgs[1].Trim().ToLowerInvariant() : "info";
-
-            switch (action)
-            {
-                case "info" or "status":
-                {
-                    var res = await getModelInfoHandler.HandleAsync(new GetModelInfoQuery(), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Active model: {res.Value.ModelName} (conf={res.Value.ConfidenceThreshold}, iou={res.Value.IouThreshold}, engine={res.Value.InferenceEngine}).");
-                    return ExitCodes.Success;
-                }
-                case "set":
-                {
-                    if (context.PositionalArgs.Count != 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model set <onnxPath> [--confidence 0..1] [--iou 0..1]", context.GlobalOptions.Json);
-
-                    if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? conf, out int? confErr))
-                        return confErr!.Value;
-                    if (TryParseOptionalDouble(context, "iou", 0.1, 0.95, out double? iou, out var iouErr))
-                        return iouErr!.Value;
-
-                    var res = await setModelHandler.HandleAsync(new SetModelCommand(context.PositionalArgs[2].Trim(), conf, iou), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Updated ONNX layout model: {res.Value.ModelName}.");
-                    return ExitCodes.Success;
-                }
-                case "threshold":
-                {
-                    double? conf = null;
-                    if (context.PositionalArgs.Count >= 3 && double.TryParse(context.PositionalArgs[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double posConf))
-                        conf = posConf;
-                    else if (!CliCommandHelpers.TryParseConfidenceOption(context, out conf, out int? confErr))
-                        return confErr!.Value;
-
-                    if (!conf.HasValue)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model threshold <0.05..0.99> [--iou <0.1..0.95>]", context.GlobalOptions.Json);
-
-                    if (TryParseOptionalDouble(context, "iou", 0.1, 0.95, out double? iou, out var iouErr))
-                        return iouErr!.Value;
-
-                    var res = await setModelThresholdHandler.HandleAsync(new SetModelThresholdCommand(conf.Value, iou), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Updated thresholds: confidence={res.Value.ConfidenceThreshold}, iou={res.Value.IouThreshold}.");
-                    return ExitCodes.Success;
-                }
-                case "reset":
-                {
-                    var res = await resetModelHandler.HandleAsync(new ResetModelCommand(), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Reset layout model to default ({res.Value.ModelName}).");
-                    return ExitCodes.Success;
-                }
-                default:
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown model subcommand '{action}'. Use 'info', 'set', 'threshold', or 'reset'.", context.GlobalOptions.Json);
-            }
-        }
-
-        private async Task<int> HandleConfigAsync(CliInvocationContext context)
-        {
-            var action = context.PositionalArgs.Count >= 2 ? context.PositionalArgs[1].Trim().ToLowerInvariant() : "get";
-            switch (action)
-            {
-                case "get" or "show":
-                {
-                    var res = await getPdfDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"PDF defaults: format={res.Value.Format}, dpi={res.Value.Dpi}, maskStyle={res.Value.MaskStyle}, provider={res.Value.DefaultProvider}.");
-                    return ExitCodes.Success;
-                }
-                case "set":
-                {
-                    if (TryParseOptionalInt(context, "dpi", 72, 600, out int? dpi, out var dpiErr)) return dpiErr!.Value;
-                    if (TryParseOptionalInt(context, "padding", 0, 100, out int? pad, out var padErr)) return padErr!.Value;
-                    if (TryParseOptionalInt(context, "mask-padding", 0, 20, out int? mpad, out var mpadErr)) return mpadErr!.Value;
-
-                    if (TryResolveBoolToggle(context, "include-caption", "no-include-caption", out bool? includeCaption, out var bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "include-metadata", "no-include-metadata", out bool? includeMetadata, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "tight-bounds", "no-tight-bounds", out bool? tightBounds, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "extract-contour", "no-extract-contour", out bool? extractContour, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "auto-install", "no-auto-install", out bool? autoInstall, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "offline", "no-offline", out bool? offlineByDefault, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "tight-label-masks", "no-tight-label-masks", out bool? tightLabelMasks, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "coords", "no-coords", out bool? emitCoords, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "split-panels", "no-split-panels", out bool? splitPanels, out bErr)) return bErr!.Value;
-                    if (TryResolveBoolToggle(context, "preserve-vectors", "no-preserve-vectors", out bool? preserveVectors, out bErr)) return bErr!.Value;
-
-                    var cmd = new UpdatePdfDefaultsCommand(
-                        Format: context.GetOptionValue("format"),
-                        Dpi: dpi,
-                        Quality: context.GetOptionValue("quality"),
-                        PaddingPx: pad,
-                        IncludeCaption: includeCaption,
-                        IncludeMetadata: includeMetadata,
-                        TightBounds: tightBounds,
-                        ExtractContour: extractContour,
-                        MaskStyle: context.GetOptionValue("mask-style") ?? context.GetOptionValue("style"),
-                        MaskColorHex: context.GetOptionValue("mask-color") ?? context.GetOptionValue("color"),
-                        MaskMode: context.GetOptionValue("mask-mode"),
-                        DefaultProvider: context.GetOptionValue("provider"),
-                        AutoInstallRuntime: autoInstall,
-                        OfflineByDefault: offlineByDefault,
-                        TightLabelMasks: tightLabelMasks,
-                        MaskPaddingPx: mpad,
-                        EmitCoords: emitCoords,
-                        TableFormat: context.GetOptionValue("table-format"),
-                        SplitPanels: splitPanels,
-                        PreserveVectors: preserveVectors);
-
-                    var res = await updatePdfDefaultsHandler.HandleAsync(cmd, context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, $"Updated PDF defaults (format={res.Value.Format}, dpi={res.Value.Dpi}, provider={res.Value.DefaultProvider}).");
-                    return ExitCodes.Success;
-                }
-                case "reset":
-                {
-                    var res = await resetPdfDefaultsHandler.HandleAsync(new ResetPdfDefaultsCommand(), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    CliCommandHelpers.WriteOutput(context, res.Value, "Reset PDF extraction defaults.");
-                    return ExitCodes.Success;
-                }
-                default:
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown config subcommand '{action}'. Use 'get', 'set', or 'reset'.", context.GlobalOptions.Json);
-            }
-        }
-
-        private async Task<int> HandleCacheAsync(CliInvocationContext context)
-        {
-            var action = context.PositionalArgs.Count >= 2 ? context.PositionalArgs[1].Trim().ToLowerInvariant() : "status";
-            switch (action)
-            {
-                case "status":
-                {
-                    var res = await getCacheStatusHandler.HandleAsync(new GetCacheStatusQuery(), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    var v = res.Value;
-                    CliCommandHelpers.WriteOutput(context, v, $"PDF cache: {v.CachedDocumentCount} doc(s), {v.TotalBytes} byte(s) in '{v.CacheDirectory}'.");
-                    return ExitCodes.Success;
-                }
-                case "clear":
-                {
-                    var res = await clearCacheHandler.HandleAsync(new ClearCacheCommand(IncludeProjects: context.HasFlag("include-projects")), context.CancellationToken);
-                    if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    var v = res.Value;
-                    CliCommandHelpers.WriteOutput(context, v, $"Cleared {v.RemovedDocuments} cached doc(s) ({v.FreedBytes} byte(s) freed).");
-                    return ExitCodes.Success;
-                }
-                default:
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown cache subcommand '{action}'. Use 'status' or 'clear'.", context.GlobalOptions.Json);
-            }
-        }
-
-        private static bool TryResolveBoolToggle(
-            CliInvocationContext context,
-            string positiveFlag,
-            string negativeFlag,
-            out bool? value,
-            out int? errorExit)
-        {
-            value = null;
-            errorExit = null;
-            bool pos = context.HasFlag(positiveFlag);
-            bool neg = context.HasFlag(negativeFlag);
-            if (pos && neg)
-            {
-                errorExit = CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    $"Cannot specify both '--{positiveFlag}' and '--{negativeFlag}' together.",
-                    context.GlobalOptions.Json);
-                return true;
-            }
-            if (pos) value = true;
-            else if (neg) value = false;
-            return false;
-        }
-
-        private static bool TryParseOptionalInt(CliInvocationContext context, string optionName, int min, int max, out int? value, out int? errorExit)
-        {
-            value = null;
-            errorExit = null;
-            var raw = context.GetOptionValue(optionName);
-            if (string.IsNullOrWhiteSpace(raw)) return false;
-
-            if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < min || parsed > max)
-            {
-                errorExit = CliResultExtensions.WriteValidationError(
-                    context.Console, "Cli.InvalidArgs", $"Invalid --{optionName} '{raw}'. Provide an integer between {min} and {max}.", context.GlobalOptions.Json);
-                return true;
-            }
-            value = parsed;
-            return false;
-        }
-
-        private static bool TryParseOptionalDouble(CliInvocationContext context, string optionName, double min, double max, out double? value, out int? errorExit)
-        {
-            value = null;
-            errorExit = null;
-            var raw = context.GetOptionValue(optionName);
-            if (string.IsNullOrWhiteSpace(raw)) return false;
-
-            if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || parsed < min || parsed > max)
-            {
-                errorExit = CliResultExtensions.WriteValidationError(
-                    context.Console, "Cli.InvalidArgs", $"Invalid --{optionName} '{raw}'. Provide a number between {min} and {max}.", context.GlobalOptions.Json);
-                return true;
-            }
-            value = parsed;
-            return false;
-        }
-
-        private static bool TryParseBox(string? raw, out BoundingBox box, out string? error)
-        {
-            box = new BoundingBox(0, 0, 1, 1);
-            error = null;
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                error = "Missing bounding box coordinates (expected x,y,w,h in PDF points).";
-                return false;
-            }
-
-            var parts = raw.Split(',', StringSplitOptions.TrimEntries);
-            if (parts.Length != 4 ||
-                !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
-                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
-                !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double w) ||
-                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
-            {
-                error = $"Invalid bounding box '{raw}'. Expected four comma-separated numbers: x,y,w,h.";
-                return false;
-            }
-
-            var res = BoundingBox.Create(x, y, w, h);
-            if (!res.IsSuccess)
-            {
-                error = res.Error!.Description;
-                return false;
-            }
-            box = res.Value;
-            return true;
-        }
-
-        private static bool TryParsePolygon(string raw, out IReadOnlyList<PdfPoint>? points, out string? error)
-        {
-            points = null;
-            error = null;
-            var list = new List<PdfPoint>();
-            foreach (var pair in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var xy = pair.Split(',', StringSplitOptions.TrimEntries);
-                if (xy.Length != 2 ||
-                    !double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
-                    !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
-                {
-                    error = $"Invalid polygon vertex '{pair}'. Expected format: x1,y1;x2,y2;x3,y3...";
-                    return false;
-                }
-                list.Add(new PdfPoint(x, y));
-            }
-            if (list.Count < 3)
-            {
-                error = "Polygon mask requires at least 3 vertices (x1,y1;x2,y2;x3,y3).";
-                return false;
-            }
-            points = list;
-            return true;
-        }
-
-        private static List<int> ParsePageRange(string raw)
-        {
-            var pages = new SortedSet<int>();
-            foreach (var seg in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var dash = seg.IndexOf('-');
-                if (dash > 0)
-                {
-                    if (int.TryParse(seg[..dash], NumberStyles.Integer, CultureInfo.InvariantCulture, out int a) &&
-                        int.TryParse(seg[(dash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int b) &&
-                        a >= 1 && b >= a && b - a < 2000)
-                    {
-                        for (int p = a; p <= b; p++) pages.Add(p);
-                    }
-                    else return [];
-                }
-                else if (int.TryParse(seg, NumberStyles.Integer, CultureInfo.InvariantCulture, out int single) && single >= 1)
-                {
-                    pages.Add(single);
-                }
-                else return [];
-            }
-            return [.. pages];
         }
     }
 }

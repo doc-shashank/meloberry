@@ -24,8 +24,8 @@ public sealed class CheckCliCommand : CliCommand
             Prerequisites: "Target workspace or sub-entity must exist for '<addr>' lint (exits 2 on errors). '--readiness' inspects & lints the workspace draft (exits 0 with isReady/invalidSpecs). '--lint' runs the same full draft lint gate and exits 2 if any spec is missing or invalid.",
             OptionsHelp:
             [
-                "--quiet               Omit empty issues array when lint is clean.",
-                "--verbose             Include full issue details.",
+                "--quiet               Omit empty issues/components arrays when clean.",
+                "--verbose             Include full issue/component details.",
                 "--readiness           Evaluate draft completeness and full content lint (always exits 0 for valid drafts).",
                 "--lint                Run full content lint + completeness gate on the active workspace draft (exits 2 on any missing or invalid spec).",
                 "--session <id>        Target managed session ID (auto-detected from .meloberry-session if present).",

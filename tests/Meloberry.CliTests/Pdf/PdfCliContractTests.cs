@@ -250,7 +250,32 @@ public sealed class PdfCliContractTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", figId, "clear", "--json"], cMaskClear, _fx.AppDataDir));
         Assert.Equal(1, JsonDocument.Parse(cMaskClear.StandardOutput).RootElement.GetProperty("data").GetProperty("clearedCount").GetInt32());
 
-        // 9. mby pdf text & mby pdf unpack
+        // 9. mby pdf text, outline, apply-spec, resolve-citation & unpack
+        var cOutline = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["pdf", "outline", docId, "--json"], cOutline, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(cOutline.StandardOutput))
+        {
+            Assert.Equal(docId, doc.RootElement.GetProperty("data").GetProperty("documentId").GetString());
+            Assert.True(doc.RootElement.GetProperty("data").GetProperty("nodes").GetArrayLength() >= 1);
+        }
+
+        var cApply = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["pdf", "apply-spec", figId, "--topic", "image", "--workspace", ws, "--json"], cApply, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(cApply.StandardOutput))
+        {
+            Assert.Equal("image", doc.RootElement.GetProperty("data").GetProperty("specTopic").GetString());
+        }
+
+        var cCite = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["pdf", "resolve-citation", "--page", "1", "--doc", docId, "--figure", figId, "--json"], cCite, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(cCite.StandardOutput))
+        {
+            Assert.True(doc.RootElement.GetProperty("data").GetProperty("existsInIndex").GetBoolean());
+        }
+
         var cText = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["pdf", "text", pdfPath, "--workspace", ws, "--json"], cText, _fx.AppDataDir));

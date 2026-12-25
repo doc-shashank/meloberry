@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Text;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
@@ -12,27 +12,96 @@ namespace Meloberry.Cli.Commands;
 public sealed class SessionCliCommand : CliCommand
 {
     private const string UsageText =
-        "session <list [--limit 10] [--all] | create [--title text] [--desc text] [--preset id] | info [sessionId] [--session id] | rename [sessionId] --title text [--desc text] [--session id] | rm <sessionId> | upload <file> [--session id] [--role source|asset] | checkout [sessionId] --dir <folder> [--session id] [--no-uploads] [--no-draft] | pull [sessionId] --out <dir> [--session id] [--uploads] | library [--kind image|pdf|markdown|text] [--session id] | assets [sessionId] [--session id] [--unused] [--prune] | optimize <sha256|file> [--max-dim 1920] [--quality 85] [--to-jpeg] | cleanup>";
+        "session <list|create|info|rename|rm|checkout|pull|census> [args...]";
 
     private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "all", "no-uploads", "no-draft", "uploads", "unused", "prune", "to-jpeg"
+        "all", "no-uploads", "no-draft", "uploads"
     };
 
     private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
     {
-        "limit", "title", "desc", "preset", "session", "role", "dir", "out", "kind", "max-dim", "quality"
+        "limit", "title", "desc", "preset", "session", "dir", "out"
     };
+
+    private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
+        new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["list"] = new(
+                Usage: "session list [--limit 10] [--all]",
+                Description: "Lists recent (or all) managed LocalAppData study sessions.",
+                OptionsHelp:
+                [
+                    "--limit <n>   Maximum recent sessions to return (default 10, range 1..500).",
+                    "--all         List all cataloged sessions instead of only recent ones."
+                ],
+                Examples: ["mby session list --json", "mby session list --limit 25 --json"]),
+            ["create"] = new(
+                Usage: "session create [--title text] [--desc text] [--preset id]",
+                Description: "Creates a new managed study session in LocalAppData.",
+                OptionsHelp:
+                [
+                    "--title <text>  Session display title.",
+                    "--desc <text>   Session description.",
+                    "--preset <id>   Optional starter workflow preset ID."
+                ],
+                Examples: ["mby session create --title \"Cardiac Cycle\" --json"]),
+            ["info"] = new(
+                Usage: "session info [sessionId] [--session id]",
+                Description: "Inspects session catalog metadata, health diagnostics, and linked uploads.",
+                OptionsHelp: ["--session <id>  Explicit managed session ID (overrides .meloberry-session pointer)."],
+                Examples: ["mby session info Session_2026... --json"]),
+            ["rename"] = new(
+                Usage: "session rename [sessionId] --title <text> [--desc text] [--session id]",
+                Description: "Renames a managed session (and updates its draft title/description).",
+                OptionsHelp:
+                [
+                    "--title <text>  New session title (required).",
+                    "--desc <text>   Optional updated description.",
+                    "--session <id>  Explicit managed session ID."
+                ],
+                Examples: ["mby session rename Session_2026... --title \"Renal Physiology\" --json"]),
+            ["rm"] = new(
+                Usage: "session rm <sessionId>",
+                Description: "Deletes a managed session and unlinks its Vault uploads.",
+                Examples: ["mby session rm Session_2026... --json"]),
+            ["checkout"] = new(
+                Usage: "session checkout [sessionId] --dir <folder> [--session id] [--no-uploads] [--no-draft]",
+                Description: "Creates a disposable agent workbench folder linked via .meloberry-session.",
+                OptionsHelp:
+                [
+                    "--dir <folder>  Destination workbench directory (required).",
+                    "--session <id>  Explicit managed session ID.",
+                    "--no-uploads    Skip copying read-only Vault uploads.",
+                    "--no-draft      Skip writing session-draft.snapshot.json."
+                ],
+                Examples: ["mby session checkout Session_2026... --dir ./agent-work --json"]),
+            ["pull"] = new(
+                Usage: "session pull [sessionId] --out <dir> [--session id] [--uploads]",
+                Description: "Exports session metadata (and optionally linked Vault uploads) to a directory.",
+                OptionsHelp:
+                [
+                    "-o, --out <dir> Destination output directory (required).",
+                    "--session <id>  Explicit managed session ID.",
+                    "--uploads       Also copy linked Vault uploads into <out>/uploads/."
+                ],
+                Examples: ["mby session pull Session_2026... --out ./exported_meta --uploads --json"]),
+            ["census"] = new(
+                Usage: "session census [sessionId|addr] [--session id]",
+                Description: "Computes structural and content-spec census counts for a persisted study session.",
+                OptionsHelp: ["--session <id>  Explicit managed session ID (overrides .meloberry-session pointer)."],
+                Examples: ["mby session census Session_2026... --json"])
+        };
 
     public SessionCliCommand()
         : base(new CommandDescriptor(
             Verb: "session",
             Usage: UsageText,
-            Description: "Manages LocalAppData study sessions, deduplicated uploads vault assets, disposable agent workbenches, and session metadata pulls.",
+            Description: "Manages LocalAppData study sessions, disposable agent workbenches, metadata pulls, and content census.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "Sessions are stored safely in <app-data>/sessions/<sessionId> and uploaded materials are SHA-256 deduplicated in <app-data>/uploads/. Use '--session <id>' or checkout a disposable workbench folder (.meloberry-session) to target a session without coupling to the Studio GUI.",
+            Prerequisites: "Sessions live in <app-data>/sessions/<sessionId>. Use 'mby media' for Vault uploads, media library, unused asset hygiene, and image optimization.",
             OptionsHelp:
             [
                 "--limit <n>        Maximum recent sessions to show on 'session list' (default 10, range 1..500).",
@@ -41,32 +110,22 @@ public sealed class SessionCliCommand : CliCommand
                 "--title <text>     Session title for 'session create' or 'session rename'.",
                 "--desc <text>      Session description for 'session create' or 'session rename'.",
                 "--preset <id>      Starter preset ID for 'session create'.",
-                "--role <name>      Upload role on 'session upload' (default 'source'; e.g. 'source' or 'asset').",
                 "--dir <folder>     Destination disposable workbench directory for 'session checkout'.",
                 "--no-uploads       Skip copying read-only Vault uploads during 'session checkout'.",
                 "--no-draft         Skip writing session-draft.snapshot.json during 'session checkout'.",
                 "-o, --out <dir>    Destination output directory for 'session pull'.",
-                "--uploads          Also materialize linked Vault uploads into <out>/uploads/ on 'session pull'.",
-                "--kind <type>      Filter 'session library' by media kind ('image', 'pdf', 'markdown', 'text').",
-                "--unused           Show only unused session assets on 'session assets'.",
-                "--prune            Delete unused session assets (and orphaned Vault files) on 'session assets'.",
-                "--max-dim <px>     Max pixel dimension for 'session optimize' (default 1920, range 256..8192).",
-                "--quality <40..100> JPEG quality for 'session optimize' (default 85).",
-                "--to-jpeg          Convert opaque PNG/BMP to JPEG during 'session optimize'."
+                "--uploads          Also materialize linked Vault uploads into <out>/uploads/ on 'session pull'."
             ],
             Examples:
             [
                 "mby session list --json",
                 "mby session create --title \"Cardiac Cycle\" --json",
-                "mby session upload ./lecture.pdf --session Session_2026... --json",
                 "mby session checkout Session_2026... --dir ./agent-work --json",
                 "mby session pull Session_2026... --out ./exported_meta --uploads --json",
-                "mby session library --json",
-                "mby session assets Session_2026... --unused --prune --json",
-                "mby session optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json",
-                "mby session rm Session_2026... --json",
-                "mby session cleanup --json"
-            ]))
+                "mby session census Session_2026... --json",
+                "mby session rm Session_2026... --json"
+            ],
+            Subcommands: SubcommandDocs))
     {
     }
 
@@ -78,12 +137,7 @@ public sealed class SessionCliCommand : CliCommand
         CreateManagedSessionHandler createHandler,
         CheckoutAgentWorkbenchHandler checkoutHandler,
         PullSessionMetadataHandler pullHandler,
-        UploadSessionAssetHandler uploadHandler,
-        CleanupUploadVaultHandler cleanupHandler,
-        GetMediaLibraryHandler mediaLibraryHandler,
-        ScanUnusedSessionAssetsHandler scanUnusedAssetsHandler,
-        PruneUnusedSessionAssetsHandler pruneUnusedAssetsHandler,
-        OptimizeMediaImageHandler optimizeImageHandler) : ICommandHandler
+        GetSessionCensusHandler censusHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -91,40 +145,22 @@ public sealed class SessionCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            switch (sub)
+            return sub switch
             {
-                case "list":
-                    return await HandleListAsync(context);
-                case "create":
-                    return await HandleCreateAsync(context);
-                case "info":
-                    return await HandleInfoAsync(context);
-                case "rename":
-                    return await HandleRenameAsync(context);
-                case "rm":
-                case "delete":
-                    return await HandleRemoveAsync(context);
-                case "upload":
-                    return await HandleUploadAsync(context);
-                case "checkout":
-                    return await HandleCheckoutAsync(context);
-                case "pull":
-                    return await HandlePullAsync(context);
-                case "library":
-                    return await HandleLibraryAsync(context);
-                case "assets":
-                    return await HandleAssetsAsync(context);
-                case "optimize":
-                    return await HandleOptimizeAsync(context);
-                case "cleanup":
-                    return await HandleCleanupAsync(context);
-                default:
-                    return CliResultExtensions.WriteValidationError(
-                        context.Console,
-                        "Cli.InvalidArgs",
-                        $"Unknown session subcommand '{sub}'. Use 'list', 'create', 'info', 'rename', 'rm', 'upload', 'checkout', 'pull', 'library', 'assets', 'optimize', or 'cleanup'.",
-                        context.GlobalOptions.Json);
-            }
+                "list" => await HandleListAsync(context),
+                "create" => await HandleCreateAsync(context),
+                "info" => await HandleInfoAsync(context),
+                "rename" => await HandleRenameAsync(context),
+                "rm" or "delete" => await HandleRemoveAsync(context),
+                "checkout" => await HandleCheckoutAsync(context),
+                "pull" => await HandlePullAsync(context),
+                "census" => await HandleCensusAsync(context),
+                _ => CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Unknown session subcommand '{sub}'. Use 'list', 'create', 'info', 'rename', 'rm', 'checkout', 'pull', or 'census' (media operations moved to 'mby media').",
+                    context.GlobalOptions.Json)
+            };
         }
 
         private async Task<int> HandleListAsync(CliInvocationContext context)
@@ -132,52 +168,60 @@ public sealed class SessionCliCommand : CliCommand
             if (context.PositionalArgs.Count != 1)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session list [--limit 10] [--all]", context.GlobalOptions.Json);
 
-            int limit = 10;
-            var rawLimit = context.GetOptionValue("limit");
-            if (!string.IsNullOrWhiteSpace(rawLimit))
-            {
-                if (!int.TryParse(rawLimit, NumberStyles.Integer, CultureInfo.InvariantCulture, out limit) || limit < 1 || limit > 500)
-                {
-                    return CliResultExtensions.WriteValidationError(
-                        context.Console,
-                        "Cli.InvalidArgs",
-                        $"Invalid --limit '{rawLimit}'. Provide an integer between 1 and 500.",
-                        context.GlobalOptions.Json);
-                }
-            }
+            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 10, out int limit, out int? limitErr))
+                return limitErr!.Value;
 
             IReadOnlyList<WorkspaceListItem> sessions = context.HasFlag("all")
                 ? await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, context.CancellationToken)
                 : await workspaceRepository.ListRecentSessionsAsync(limit, context.CancellationToken);
 
-            var payload = new
-            {
-                count = sessions.Count,
-                sessions
-            };
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    count = sessions.Count,
+                    sessionIds = sessions.Select(s => s.Id).ToList()
+                }
+                : new
+                {
+                    count = sessions.Count,
+                    sessions
+                };
 
             CliCommandHelpers.WriteOutput(context, payload, FormatSessionList(sessions));
             return ExitCodes.Success;
         }
 
-        private Task<int> HandleCreateAsync(CliInvocationContext context)
+        private async Task<int> HandleCreateAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 1)
-                return Task.FromResult(CliResultExtensions.WriteValidationError(
+                return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
                     "Usage: session create [--title text] [--desc text] [--preset id]",
-                    context.GlobalOptions.Json));
+                    context.GlobalOptions.Json);
 
-            return CliCommandHelpers.FinishAsync(
-                context,
-                createHandler.HandleAsync(
-                    new CreateManagedSessionCommand(
-                        Title: context.GetOptionValue("title"),
-                        Description: context.GetOptionValue("desc"),
-                        PresetId: context.GetOptionValue("preset")),
-                    context.CancellationToken),
-                r => $"Created session {r.SessionId} ({r.Draft.Title ?? "Untitled"}) at {r.StorageDirectory}");
+            var res = await createHandler.HandleAsync(
+                new CreateManagedSessionCommand(
+                    Title: context.GetOptionValue("title"),
+                    Description: context.GetOptionValue("desc"),
+                    PresetId: context.GetOptionValue("preset")),
+                context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var r = res.Value;
+            object payload = context.GlobalOptions.Verbose
+                ? r
+                : new
+                {
+                    r.SessionId,
+                    title = r.Draft.Title,
+                    r.StorageDirectory,
+                    componentCount = r.Draft.Components?.Count ?? 0,
+                    specCount = r.Draft.Components?.Sum(c => c.OrderedItems?.Count ?? 0) ?? 0
+                };
+            CliCommandHelpers.WriteOutput(context, payload, $"Created session {r.SessionId} ({r.Draft.Title ?? "Untitled"}) at {r.StorageDirectory}");
+            return ExitCodes.Success;
         }
 
         private async Task<int> HandleInfoAsync(CliInvocationContext context)
@@ -209,12 +253,47 @@ public sealed class SessionCliCommand : CliCommand
             }
 
             var uploads = await uploadVaultStore.ListSessionUploadsAsync(sessionId, context.CancellationToken);
-            var payload = new
+            object payload;
+            if (context.GlobalOptions.Quiet)
             {
-                session = entry,
-                diagnosticError,
-                uploads
-            };
+                payload = new
+                {
+                    id = entry.Id,
+                    title = entry.Title,
+                    status = entry.Status,
+                    entry.ArticleCount,
+                    entry.QuestionCount,
+                    uploadCount = uploads.Count,
+                    diagnosticError
+                };
+            }
+            else if (context.GlobalOptions.Verbose)
+            {
+                payload = new
+                {
+                    session = entry,
+                    diagnosticError,
+                    uploads
+                };
+            }
+            else
+            {
+                payload = new
+                {
+                    session = entry,
+                    diagnosticError,
+                    uploadCount = uploads.Count,
+                    uploads = uploads.Select(u => new
+                    {
+                        u.AssetAlias,
+                        sha256Prefix = u.Sha256[..Math.Min(12, u.Sha256.Length)],
+                        u.DisplayName,
+                        u.Role,
+                        u.MediaKind,
+                        u.ByteLength
+                    }).ToList()
+                };
+            }
 
             var sb = new StringBuilder();
             sb.AppendLine($"Session {entry.Id} ({entry.Title ?? "(untitled)"})");
@@ -295,29 +374,6 @@ public sealed class SessionCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
-        private Task<int> HandleUploadAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 2)
-                return Task.FromResult(CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    "Usage: session upload <file> [--session id] [--role source|asset]",
-                    context.GlobalOptions.Json));
-
-            var sourcePath = context.PositionalArgs[1];
-            var explicitId = context.GetOptionValue("session");
-            var role = context.GetOptionValue("role") ?? "source";
-
-            return CliCommandHelpers.FinishAsync(
-                context,
-                uploadHandler.HandleAsync(
-                    new UploadSessionAssetCommand(explicitId, sourcePath, role),
-                    context.CancellationToken),
-                r => r.Deduplicated
-                    ? $"Linked existing Vault asset {r.AssetAlias} (SHA-256 deduplicated, {r.ByteLength} bytes)."
-                    : $"Uploaded {r.AssetAlias} to Vault ({r.ByteLength} bytes, sha256={r.Sha256[..12]}...).");
-        }
-
         private Task<int> HandleCheckoutAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count > 2)
@@ -381,116 +437,41 @@ public sealed class SessionCliCommand : CliCommand
                 r => $"Pulled {r.SessionId} metadata to {r.OutputDirectory} ({r.CopiedUploadCount} upload(s)).");
         }
 
-        private async Task<int> HandleLibraryAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session library [--kind image|pdf|markdown|text] [--session id]", context.GlobalOptions.Json);
-
-            var kind = context.GetOptionValue("kind");
-            var sessionId = context.GetOptionValue("session");
-            var overview = await mediaLibraryHandler.HandleAsync(new GetMediaLibraryQuery(kind, sessionId), context.CancellationToken);
-
-            var sb = new StringBuilder();
-            sb.AppendLine($"Media Library: {overview.UniqueAssetCount} unique asset(s), {overview.TotalReferenceCount} session link(s), {overview.OrphanedAssetCount} orphan(s).");
-            sb.AppendLine($"  Stored: {overview.UniqueBytes} B | Logical: {overview.LogicalReferencedBytes} B | Dedup saved: {overview.SavedBytes} B");
-            foreach (var a in overview.Assets)
-            {
-                var cacheTag = !string.IsNullOrWhiteSpace(a.PdfCacheKey) ? $" [pdf:{a.PdfCacheKey}]" : string.Empty;
-                sb.AppendLine($"  - {a.Sha256[..12]}  [{a.MediaKind}] {a.Extension}  {a.ByteLength} B  refs={a.ReferenceCount}{cacheTag}");
-            }
-
-            CliCommandHelpers.WriteOutput(context, overview, sb.ToString().TrimEnd());
-            return ExitCodes.Success;
-        }
-
-        private async Task<int> HandleAssetsAsync(CliInvocationContext context)
+        private async Task<int> HandleCensusAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count > 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session assets [sessionId] [--session id] [--unused] [--prune]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session census [sessionId|addr] [--session id]", context.GlobalOptions.Json);
 
-            var explicitId = context.GetOptionValue("session")
-                ?? (context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : null);
-
-            if (context.HasFlag("prune"))
+            var targetAddr = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : context.GetOptionValue("session");
+            if (string.IsNullOrWhiteSpace(targetAddr))
             {
-                var pruneRes = await pruneUnusedAssetsHandler.HandleAsync(
-                    new PruneUnusedSessionAssetsCommand(
-                        SessionId: explicitId,
-                        PruneVaultOrphans: true,
-                        Source: "cli"),
-                    context.CancellationToken);
-                if (!pruneRes.IsSuccess)
-                    return pruneRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var p = pruneRes.Value;
-                CliCommandHelpers.WriteOutput(
-                    context,
-                    p,
-                    $"Pruned {p.RemovedFileCount} unused asset file(s) ({p.ReclaimedBytes} bytes) and {p.VaultOrphansRemoved} Vault orphan(s).");
-                return ExitCodes.Success;
+                var resolvedRes = await sessionResolver.ResolveTargetSessionAsync(null, workingDirectory: null, context.CancellationToken);
+                if (!resolvedRes.IsSuccess)
+                    return resolvedRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+                targetAddr = resolvedRes.Value.SessionId;
             }
 
-            var scanRes = await scanUnusedAssetsHandler.HandleAsync(
-                new ScanUnusedSessionAssetsCommand(SessionId: explicitId),
-                context.CancellationToken);
-            if (!scanRes.IsSuccess)
-                return scanRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+            var res = await censusHandler.HandleAsync(new GetSessionCensusQuery(targetAddr), context.CancellationToken);
+            if (!res.IsSuccess)
+                return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-            var r = scanRes.Value;
-            var sb = new StringBuilder();
-            sb.AppendLine($"Session Assets ({r.SessionId ?? r.StorageDirectory}): {r.TotalAssetFileCount} total, {r.ReferencedAssetCount} referenced, {r.UnusedAssetCount} unused ({r.UnusedAssetBytes} bytes).");
-            foreach (var u in r.UnusedAssets)
-                sb.AppendLine($"  - [unused] {u.RelativePath} ({u.ByteLength} B)");
-
-            CliCommandHelpers.WriteOutput(context, r, sb.ToString().TrimEnd());
-            return ExitCodes.Success;
-        }
-
-        private async Task<int> HandleOptimizeAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session optimize <sha256|filePath> [--max-dim 1920] [--quality 85] [--to-jpeg]", context.GlobalOptions.Json);
-
-            int maxDim = 1920;
-            var rawMax = context.GetOptionValue("max-dim");
-            if (!string.IsNullOrWhiteSpace(rawMax) &&
-                (!int.TryParse(rawMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out maxDim) || maxDim < 256 || maxDim > 8192))
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --max-dim '{rawMax}'. Provide an integer between 256 and 8192.", context.GlobalOptions.Json);
-
-            int quality = 85;
-            var rawQ = context.GetOptionValue("quality");
-            if (!string.IsNullOrWhiteSpace(rawQ) &&
-                (!int.TryParse(rawQ, NumberStyles.Integer, CultureInfo.InvariantCulture, out quality) || quality < 40 || quality > 100))
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --quality '{rawQ}'. Provide an integer between 40 and 100.", context.GlobalOptions.Json);
-
-            var target = context.PositionalArgs[1].Trim();
-            bool isSha = target.Length == 64 && target.All(Uri.IsHexDigit) && !File.Exists(target);
-
-            var cmd = new OptimizeMediaImageCommand(
-                Sha256: isSha ? target : null,
-                FilePath: isSha ? null : target,
-                MaxDimensionPx: maxDim,
-                JpegQuality: quality,
-                ConvertLargePngPhotosToJpeg: context.HasFlag("to-jpeg"));
-
-            return await CliCommandHelpers.FinishAsync(
-                context,
-                optimizeImageHandler.HandleAsync(cmd, context.CancellationToken),
-                r => r.WasModified
-                    ? $"Optimized '{r.OutputFilePath}': {r.OriginalWidth}x{r.OriginalHeight} -> {r.OptimizedWidth}x{r.OptimizedHeight}, saved {r.SavedBytes} bytes."
-                    : "Image was already optimal.");
-        }
-
-        private async Task<int> HandleCleanupAsync(CliInvocationContext context)
-        {
-            if (context.PositionalArgs.Count != 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session cleanup", context.GlobalOptions.Json);
-
-            var res = await cleanupHandler.HandleAsync(context.CancellationToken);
+            var r = res.Value;
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    r.SessionId,
+                    r.Title,
+                    r.Census.ArticleCount,
+                    r.Census.QuizCount,
+                    r.Census.BlockCount,
+                    r.Census.QuestionCount,
+                    r.Census.UniqueAssetCount
+                }
+                : r;
             CliCommandHelpers.WriteOutput(
                 context,
-                res,
-                $"Vault cleanup complete: removed {res.RemovedAssetCount} orphaned asset(s), reclaimed {res.ReclaimedBytes} byte(s).");
+                payload,
+                $"Census {r.SessionId} ({r.Title}): {r.Census.ArticleCount} article(s) ({r.Census.BlockCount} block(s)), {r.Census.QuizCount} quiz(zes) ({r.Census.QuestionCount} question(s)), {r.Census.UniqueAssetCount} asset(s).");
             return ExitCodes.Success;
         }
 

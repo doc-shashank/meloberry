@@ -17,6 +17,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("prime")]
     [InlineData("spec")]
     [InlineData("session")]
+    [InlineData("media")]
     [InlineData("preset")]
     [InlineData("pdf")]
     [InlineData("draft")]
@@ -28,7 +29,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("analyze")]
     [InlineData("review")]
     [InlineData("version")]
-    public async Task Retained14Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained15Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -67,7 +68,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(14, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(15, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -99,6 +100,26 @@ public sealed class CliContractAndHelpTests : IDisposable
         Assert.Equal(ExitCodes.Success, pdfExit);
         Assert.Contains("--emit-boxes-yaml", pdfC.StandardOutput);
         Assert.Contains("--for", pdfC.StandardOutput);
+
+        // Subcommand-scoped --help --json returns compact subcommand list on top-level and scoped options on subcommand
+        var pdfJsonC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "--help", "--json"], pdfJsonC, _fx.AppDataDir));
+        using (var pdfDoc = JsonDocument.Parse(pdfJsonC.StandardOutput))
+        {
+            var data = pdfDoc.RootElement.GetProperty("data");
+            Assert.True(data.GetProperty("subcommands").GetArrayLength() >= 20);
+            Assert.False(data.TryGetProperty("options", out _), "Compact top-level --help --json should omit flat options unless --verbose.");
+        }
+
+        var masksHelpC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "--help", "--json"], masksHelpC, _fx.AppDataDir));
+        using (var maskDoc = JsonDocument.Parse(masksHelpC.StandardOutput))
+        {
+            var data = maskDoc.RootElement.GetProperty("data");
+            Assert.Equal("pdf", data.GetProperty("verb").GetString());
+            Assert.Equal("masks", data.GetProperty("subcommand").GetString());
+            Assert.True(data.GetProperty("options").GetArrayLength() >= 4);
+        }
     }
 
     [Fact]
@@ -114,7 +135,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (14):", c.StandardOutput);
+                Assert.Contains("Cmds (15):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));
@@ -151,7 +172,7 @@ public sealed class CliContractAndHelpTests : IDisposable
         await TestAssets.WritePngAsync(imgPath);
         var upC = new TestConsole();
         var upExit = await CliApplicationRunner.ExecuteAsync(
-            ["session", "upload", imgPath, "--session", sessionId, "--json"], upC, _fx.AppDataDir);
+            ["media", "upload", imgPath, "--session", sessionId, "--json"], upC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, upExit);
 
         var workbenchDir = _fx.SubDir("cli_workbench");

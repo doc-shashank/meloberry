@@ -18,6 +18,7 @@ public static class CliServiceRegistration
         new PrimeCliCommand(),
         new SpecCliCommand(),
         new SessionCliCommand(),
+        new MediaCliCommand(),
         new PresetCliCommand(),
         new PdfCliCommand(),
         new DraftCliCommand(),

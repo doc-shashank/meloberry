@@ -390,31 +390,42 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         await TestAssets.WritePngAsync(imgPath);
 
         var up1 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "upload", imgPath, "--session", s1Id, "--json"], up1, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "upload", imgPath, "--session", s1Id, "--json"], up1, _fx.AppDataDir));
         var up2 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "upload", imgPath, "--session", s2Id, "--json"], up2, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "upload", imgPath, "--session", s2Id, "--json"], up2, _fx.AppDataDir));
 
         var libC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "library", "--kind", "image", "--json"], libC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "library", "--kind", "image", "--json"], libC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(libC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
             Assert.Equal(1, data.GetProperty("uniqueAssetCount").GetInt32());
             Assert.Equal(2, data.GetProperty("totalReferenceCount").GetInt32());
             Assert.True(data.GetProperty("savedBytes").GetInt64() > 0);
+            Assert.True(data.GetProperty("assets")[0].TryGetProperty("sha256Prefix", out _));
         }
 
-        // 2. Scan and prune unused session assets (diagram.png was uploaded but never referenced in draft/session)
+        // 2. Scan all assets vs --unused, then prune unused session assets
+        var allAssetsC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", s1Id, "--json"], allAssetsC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(allAssetsC.StandardOutput))
+        {
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal("all", data.GetProperty("mode").GetString());
+            Assert.True(data.GetProperty("assets").GetArrayLength() >= 1);
+        }
+
         var scanC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "assets", s1Id, "--unused", "--json"], scanC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", s1Id, "--unused", "--json"], scanC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(scanC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
+            Assert.Equal("unused", data.GetProperty("mode").GetString());
             Assert.True(data.GetProperty("unusedAssetCount").GetInt32() >= 1);
         }
 
         var pruneC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "assets", s1Id, "--prune", "--json"], pruneC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "assets", s1Id, "--prune", "--json"], pruneC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(pruneC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
@@ -422,11 +433,11 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         }
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(s1Dir, "assets")));
 
-        // 3. Optimize a standalone PNG down to max 160px
+        // 3. Optimize a standalone PNG down to max 256px
         var optTarget = Path.Combine(_fx.SubDir("cli_opt_src"), "big.png");
         await TestAssets.WritePngAsync(optTarget);
         var optC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "optimize", optTarget, "--max-dim", "256", "--json"], optC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["media", "optimize", optTarget, "--max-dim", "256", "--json"], optC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(optC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");

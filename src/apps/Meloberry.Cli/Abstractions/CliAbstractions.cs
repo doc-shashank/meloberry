@@ -61,6 +61,12 @@ public interface ICommandHandler
     Task<int> InvokeAsync(CliInvocationContext context);
 }
 
+public sealed record SubcommandHelp(
+    string Usage,
+    string Description,
+    IReadOnlyList<string>? OptionsHelp = null,
+    IReadOnlyList<string>? Examples = null);
+
 public sealed record CommandDescriptor(
     string Verb,
     string Usage,
@@ -70,7 +76,8 @@ public sealed record CommandDescriptor(
     IReadOnlySet<string>? AllowedValueOptions = null,
     IReadOnlyList<string>? OptionsHelp = null,
     string? Prerequisites = null,
-    IReadOnlyList<string>? Examples = null);
+    IReadOnlyList<string>? Examples = null,
+    IReadOnlyDictionary<string, SubcommandHelp>? Subcommands = null);
 
 public abstract class CliCommand(CommandDescriptor descriptor)
 {

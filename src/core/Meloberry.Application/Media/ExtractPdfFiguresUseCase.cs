@@ -116,9 +116,12 @@ public sealed class ExtractPdfFiguresHandler(
             Directory.CreateDirectory(fullOutDir);
         }
 
+        bool isSpecificFigureTarget = !string.IsNullOrWhiteSpace(command.PdfPath) &&
+            (command.PdfPath.Trim().StartsWith("Fig_", StringComparison.Ordinal) ||
+             command.PdfPath.Contains('#', StringComparison.Ordinal));
         IReadOnlyList<string> effectiveSelectors = command.Selectors is { Count: > 0 }
             ? command.Selectors
-            : ["all"];
+            : (isSpecificFigureTarget ? [] : ["all"]);
 
         // Attempt Vault cache reuse when target is a local PDF file and no confidence override is requested
         string effectiveTarget = command.PdfPath;

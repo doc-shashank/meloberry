@@ -229,7 +229,7 @@ public sealed class CheckoutAgentWorkbenchHandler(
             This disposable workbench is linked via `.meloberry-session` to managed session **{label}**.
             - Canonical session metadata lives safely inside Meloberry's managed AppData store; **do not edit internal AppData `.db` files directly**.
             - Run `mby` commands from this folder (the `.meloberry-session` pointer is picked up automatically), or pass `--session {sessionId}` explicitly from anywhere.
-            - Any files inside `./uploads/` or `session-draft.snapshot.json` are read-only copies for inspection. Use `mby draft ...`, `mby session upload <file> --session {sessionId}`, and `mby draft finalize --session {sessionId}` to mutate and rebuild the session in place.
+            - Any files inside `./uploads/` or `session-draft.snapshot.json` are read-only copies for inspection. Use `mby draft ...`, `mby media upload <file> --session {sessionId}`, and `mby draft finalize --session {sessionId}` to mutate and rebuild the session in place.
             """;
     }
 }

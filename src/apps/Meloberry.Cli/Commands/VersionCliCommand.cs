@@ -30,7 +30,16 @@ public sealed class VersionCliCommand : CliCommand
         {
             var meta = metadataProvider.GetMetadata();
             var text = $"{meta.ProductName} ({meta.ExecutableName}) v{meta.Version} | {meta.Runtime}";
-            CliCommandHelpers.WriteOutput(context, meta, text);
+            object payload = context.GlobalOptions.Quiet
+                ? new
+                {
+                    meta.ProductName,
+                    meta.ExecutableName,
+                    meta.Version,
+                    meta.Runtime
+                }
+                : meta;
+            CliCommandHelpers.WriteOutput(context, payload, text);
             return Task.FromResult(ExitCodes.Success);
         }
     }
