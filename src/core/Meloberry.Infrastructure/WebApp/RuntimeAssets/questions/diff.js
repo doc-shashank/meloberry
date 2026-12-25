@@ -323,6 +323,7 @@
 
     checkBtn.addEventListener('click', () => {
       let allOk = true, anyFuzzy = false;
+      const subResults = [];
       wrap.querySelectorAll('.mby-diff-fix-badge').forEach(el => el.remove());
       correctionsBox.innerHTML = '';
       correctionsBox.classList.add('hidden');
@@ -337,6 +338,9 @@
           if (verdict === 'exact') { inp?.classList.add('correct'); expEl?.classList.add('hidden'); }
           else if (verdict === 'fuzzy') { inp?.classList.add('fuzzy-ok'); anyFuzzy = true; if (expEl) { expEl.innerHTML = 'Accepted: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(expEl); expEl.classList.remove('hidden'); } }
           else { inp?.classList.add('wrong'); allOk = false; if (expEl) { expEl.innerHTML = 'Answer: ' + (sc.primaryAnswerHtml || ''); ctx.renderMathIn(expEl); expEl.classList.remove('hidden'); } }
+          const rowLbl = ctx.htmlToPlainText(d.rowsHtml[sc.rowIndex]?.[0] || `Row ${sc.rowIndex + 1}`);
+          const colLbl = ctx.htmlToPlainText(d.headersHtml[sc.colIndex] || `Col ${sc.colIndex + 1}`);
+          subResults.push({ subItemId: `cell-${sc.rowIndex}-${sc.colIndex}`, label: `${rowLbl} · ${colLbl}`, passed: verdict !== 'wrong', selectedValue: val });
         });
         overrideBtn.classList.toggle('hidden', allOk);
         feedback.textContent = allOk ? (anyFuzzy ? 'Almost Correct!' : 'Correct!') : 'Review highlighted cells.';
@@ -345,6 +349,7 @@
         const fixItems = [];
         if (errorCells.length === 0) {
           allOk = st.pickedNoError && st.selectedCells.size === 0;
+          subResults.push({ subItemId: 'no-error', label: 'No Error Check', passed: allOk, selectedValue: st.pickedNoError ? 'no-error' : '' });
           if (noErrorBtn) { noErrorBtn.classList.remove('correct', 'wrong'); noErrorBtn.classList.add('correct'); }
           spotButtons.forEach((btn, key) => {
             btn.classList.remove('correct', 'wrong', 'missed-error');
@@ -361,9 +366,13 @@
               if (picked) btn.classList.add('correct');
               else { btn.classList.add('missed-error'); allOk = false; }
               if (sc.primaryCorrectionHtml) fixItems.push(sc);
+              const rowLbl = ctx.htmlToPlainText(d.rowsHtml[sc.rowIndex]?.[0] || `Row ${sc.rowIndex + 1}`);
+              const colLbl = ctx.htmlToPlainText(d.headersHtml[sc.colIndex] || `Col ${sc.colIndex + 1}`);
+              subResults.push({ subItemId: `err-${sc.rowIndex}-${sc.colIndex}`, label: `${rowLbl} · ${colLbl}`, passed: picked, selectedValue: picked ? 'flagged' : 'missed' });
             } else if (picked) {
               btn.classList.add('wrong');
               allOk = false;
+              subResults.push({ subItemId: `fp-${key}`, label: `Cell ${key}`, passed: false, selectedValue: 'false-positive' });
             }
           });
         }
@@ -404,6 +413,9 @@
               badge.innerHTML = '→ ' + (d.rowsHtml[r]?.[c] || escapeHtml(expectedVal)); ctx.renderMathIn(badge);
               btn?.insertAdjacentElement('afterend', badge);
             }
+            const rowLbl = ctx.htmlToPlainText(d.rowsHtml[r]?.[0] || `Row ${r + 1}`);
+            const colLbl = ctx.htmlToPlainText(d.headersHtml[c] || `Col ${c + 1}`);
+            subResults.push({ subItemId: `cell-${r}-${c}`, label: `${rowLbl} · ${colLbl}`, passed: cellOk, selectedValue: currentVal });
           }
         }
         feedback.textContent = allOk ? 'Correct!' : 'Review swapped cells.';
@@ -411,6 +423,7 @@
 
       MBY.helpers.setFeedbackMessage(feedback, feedback.textContent, allOk);
       st.checked = true; st.isCorrect = allOk; st.overridden = false;
+      if (m && subResults.length > 0) m.subItemResults = subResults;
       retryBtn.classList.remove('hidden');
       MBY.helpers.recordGradeAttempt(m, allOk);
       if (explanationBox) explanationBox.classList.remove('hidden');

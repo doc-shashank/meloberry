@@ -131,6 +131,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
         public string Category => "question";
         public string DisplayName => "Fill in the Blank";
         public QuestionType? QuestionType => Ir.QuestionType.FillBlank;
+        public bool IsCompositeQuestion => true;
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {

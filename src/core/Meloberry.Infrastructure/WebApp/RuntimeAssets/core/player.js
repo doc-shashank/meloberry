@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const scrollDownBtn = $('scrollDownBtn'), greetingScreen = $('greetingScreen'), greetingMeta = $('greetingMeta'), greetingGeneratorFooter = $('greetingGeneratorFooter');
 /*!__BASE_CORE_JS__*/
 const startSessionBtn = $('startSessionBtn'), playerTopbar = $('playerTopbar'), playerViewport = $('playerViewport'), playerControls = $('playerControls'), finishScreen = $('finishScreen');
-const backToSlidesBtn = $('backToSlidesBtn'), topbarModeHint = $('topbarModeHint'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
+const backToSlidesBtn = $('backToSlidesBtn'), topbarModeHint = $('topbarModeHint'), idlePauseCue = $('idlePauseCue'), prevBtn = $('prevBtn'), prevCompMenu = $('prevCompMenu'), prevCompMenuItem = $('prevCompMenuItem');
 const nextBtn = $('nextBtn'), finishBtn = $('finishBtn'), continueSessionBtn = $('continueSessionBtn'), earlyFinishModal = $('earlyFinishModal'), dotsNav = $('dotsNav');
 const searchModal = $('searchModal'), searchInput = $('searchInput'), searchClearBtn = $('searchClearBtn'), searchFiltersEl = $('searchFilters'), searchResultsEl = $('searchResults'), searchMetaEl = $('searchMeta'), topbarSearchBtn = $('topbarSearchBtn'), greetingSearchBtn = $('greetingSearchBtn'), searchCloseBtn = $('searchCloseBtn');
 const readerControlsBtn = $('readerControlsBtn'), readerControlsPopover = $('readerControlsPopover'), resetProgressBtn = $('resetProgressBtn');
@@ -15,6 +15,8 @@ const SAVE_ICON_SVG = '<svg class="mby-save-icon" viewBox="0 0 24 24" aria-hidde
 const GITHUB_ICON_SVG = '<svg class="mby-github-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#mby-ico-github"/></svg>';
 
 let currentIndex = 0, isFinished = false, sessionStartedAt = new Date(), activeLeafEnterMs = null, lastVisitedLeafId = null, autoSaveSent = false, hasSessionStarted = false;
+const IDLE_TIMEOUT_MS = 60_000;
+let idlePausedAtMs = null, sessionIdlePausedMs = 0, _idleTimeoutHandle = null, _idleCueHideHandle = null, _lastActivityStamp = 0;
 const activeQuizQuestionIdx = new Map(), quizControllers = new Map(), mcqStateMap = new Map(), flashcardStateMap = new Map(), gradedStateMap = new Map(), revealStateMap = new Map();
 const _memStorage = new Map();
 function safeStorageGet(key) {
@@ -43,15 +45,76 @@ let _suppressProgressSave = false;
 const isGradedKind = k => !!MBY.gradedKinds[k];
 const leafSlides = DATA.slides.flatMap(s => (s.kind === 'quiz' && Array.isArray(s.questions)) ? s.questions : [s]);
 const slideTelemetry = leafSlides.map((s, idx) => ({
-  slideIndex: idx + 1, id: s.id, kind: s.kind, timeSpentMs: 0, visitedCount: 0,
+  slideIndex: idx + 1, id: s.id, kind: s.kind, activeTimeSpentMs: 0, idlePausedMs: 0, visitedCount: 0,
   checkAttempts: isGradedKind(s.kind) ? 0 : null,
   selectedOptionIndices: s.kind === 'mcq' ? [] : null,
   correctOptionIndices: s.kind === 'mcq' ? s.mcq.options.filter(o => o.isCorrect).map(o => o.index) : null,
+  selectedDistractors: s.kind === 'mcq' ? [] : null,
   firstTryCorrect: null, isCorrect: null, flipCount: s.kind === 'flashcard' ? 0 : null, flashcardRating: null,
+  subItemResults: null,
+  ...(s.refKey ? { refKey: s.refKey } : {}),
+  ...(s.componentId ? { componentId: s.componentId } : {}),
+  ...(s.topicTitle ? { topicTitle: s.topicTitle } : {}),
   ...(s.sourceWorkspaceId ? { sourceWorkspaceId: s.sourceWorkspaceId } : {}),
-  ...(s.sourceQuestionId ? { sourceQuestionId: s.sourceQuestionId } : {})
+  ...(s.sourceQuestionId ? { sourceQuestionId: s.sourceQuestionId } : {}),
+  ...(s.sourceRefKey ? { sourceRefKey: s.sourceRefKey } : {})
 }));
 const metricById = new Map(slideTelemetry.map(m => [m.id, m]));
+
+function showIdleCue(text, autoHideMs = 0) {
+  if (!idlePauseCue) return;
+  if (_idleCueHideHandle !== null) { clearTimeout(_idleCueHideHandle); _idleCueHideHandle = null; }
+  idlePauseCue.textContent = text;
+  idlePauseCue.classList.remove('hidden');
+  if (autoHideMs > 0) {
+    _idleCueHideHandle = setTimeout(() => { idlePauseCue.classList.add('hidden'); _idleCueHideHandle = null; }, autoHideMs);
+  }
+}
+function clearIdleTimer() {
+  if (_idleTimeoutHandle !== null) { clearTimeout(_idleTimeoutHandle); _idleTimeoutHandle = null; }
+}
+function scheduleIdleTimeout() {
+  clearIdleTimer();
+  if (!hasSessionStarted || isFinished || idlePausedAtMs !== null) return;
+  _idleTimeoutHandle = setTimeout(() => pauseActiveTimer('idle'), IDLE_TIMEOUT_MS);
+}
+function pauseActiveTimer() {
+  if (!hasSessionStarted || isFinished || idlePausedAtMs !== null) return;
+  clearIdleTimer();
+  if (activeLeafEnterMs !== null) {
+    const m = metricById.get(getActiveLeafId());
+    if (m) m.activeTimeSpentMs += Math.max(0, Math.round(Date.now() - activeLeafEnterMs));
+    activeLeafEnterMs = null;
+  }
+  idlePausedAtMs = Date.now();
+  showIdleCue('Timer paused');
+}
+function resumeActiveTimer() {
+  if (idlePausedAtMs === null) { scheduleIdleTimeout(); return; }
+  const pausedDelta = Math.max(0, Math.round(Date.now() - idlePausedAtMs));
+  idlePausedAtMs = null;
+  sessionIdlePausedMs += pausedDelta;
+  const m = metricById.get(getActiveLeafId());
+  if (m) m.idlePausedMs = (m.idlePausedMs || 0) + pausedDelta;
+  if (hasSessionStarted && !isFinished) {
+    activeLeafEnterMs = Date.now();
+    scheduleIdleTimeout();
+    showIdleCue('Timer paused', 2200);
+  } else {
+    idlePauseCue?.classList.add('hidden');
+  }
+}
+function noteUserActivity() {
+  const now = Date.now();
+  if (idlePausedAtMs !== null) {
+    if (!document.hidden) resumeActiveTimer();
+    _lastActivityStamp = now;
+    return;
+  }
+  if (now - _lastActivityStamp < 1000) return;
+  _lastActivityStamp = now;
+  scheduleIdleTimeout();
+}
 
 function getActiveLeafId() {
   const s = DATA.slides[currentIndex];
@@ -67,12 +130,23 @@ function enterActiveLeaf(forceRecord = false) {
     if (m) m.visitedCount += 1;
     lastVisitedLeafId = leafId;
   }
-  activeLeafEnterMs = Date.now();
+  if (idlePausedAtMs === null && !document.hidden) {
+    activeLeafEnterMs = Date.now();
+    scheduleIdleTimeout();
+  }
 }
 function flushActiveLeafTime() {
+  if (idlePausedAtMs !== null) {
+    const pausedDelta = Math.max(0, Math.round(Date.now() - idlePausedAtMs));
+    idlePausedAtMs = Date.now();
+    sessionIdlePausedMs += pausedDelta;
+    const m = metricById.get(getActiveLeafId());
+    if (m) m.idlePausedMs = (m.idlePausedMs || 0) + pausedDelta;
+    return;
+  }
   if (activeLeafEnterMs === null) return;
   const m = metricById.get(getActiveLeafId());
-  if (m) m.timeSpentMs += Math.max(0, Math.round(Date.now() - activeLeafEnterMs));
+  if (m) m.activeTimeSpentMs += Math.max(0, Math.round(Date.now() - activeLeafEnterMs));
   activeLeafEnterMs = Date.now();
 }
 function populateGeneratorFooter(footerEl, includeTimestamp) {
@@ -103,7 +177,7 @@ function htmlToPlainText(html) {
 const ctx = {
   DATA,
   getCurrentIndex: () => currentIndex,
-  setSessionStarted: () => { sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; },
+  setSessionStarted: () => { sessionStartedAt = new Date(); activeLeafEnterMs = null; lastVisitedLeafId = null; idlePausedAtMs = null; sessionIdlePausedMs = 0; clearIdleTimer(); idlePauseCue?.classList.add('hidden'); },
   greetingScreen, playerTopbar, playerViewport, playerControls,
   activeQuizQuestionIdx, quizControllers, mcqStateMap, flashcardStateMap, gradedStateMap, revealStateMap,
   metricById,
@@ -130,35 +204,87 @@ function renderSingleQuestionWidget(q, onChanged, onFlipStart, onFlipEnd) {
   return node;
 }
 
+function classifyFlashcardTier(c) {
+  const r = String(c.flashcardRating || '').toLowerCase();
+  if (r === 'again' || r === 'needsreview') return 'again';
+  if (r === 'hard') return 'hard';
+  if (r === 'good') return 'good';
+  if (r === 'easy') return 'easy';
+  if (r === 'known') {
+    const flips = c.flipCount || 0;
+    if (flips <= 1 && c.activeTimeSpentMs > 0 && c.activeTimeSpentMs <= 12000) return 'easy';
+    if (flips >= 3 || c.activeTimeSpentMs >= 45000) return 'hard';
+    return 'good';
+  }
+  return null;
+}
+
+function isSlideWeak(s) {
+  if (isGradedKind(s.kind)) {
+    if (s.isCorrect !== true) return true;
+    if ((s.checkAttempts || 0) >= 3) return true;
+    if (Array.isArray(s.subItemResults) && s.subItemResults.some(r => r && r.passed === false)) return true;
+    return false;
+  }
+  if (s.kind === 'flashcard') {
+    const tier = classifyFlashcardTier(s);
+    return tier === 'again';
+  }
+  return false;
+}
+
 function buildAnalysisReport() {
   flushActiveLeafTime();
-  const completedAt = new Date(), totalDurationMs = Math.max(0, completedAt.getTime() - sessionStartedAt.getTime());
-  const mcqs = slideTelemetry.filter(s => isGradedKind(s.kind)), cards = slideTelemetry.filter(s => s.kind === 'flashcard'), articles = slideTelemetry.filter(s => s.kind === 'article');
-  const mcqCorrectFinal = mcqs.filter(m => m.isCorrect === true).length, mcqCorrectFirstTry = mcqs.filter(m => m.firstTryCorrect === true).length;
-  const mcqAccuracy = mcqs.length === 0 ? 100 : Math.round((mcqCorrectFinal / mcqs.length) * 1000) / 10;
-  const weakItemIds = [...mcqs.filter(m => m.isCorrect !== true).map(m => m.id), ...cards.filter(c => c.flashcardRating === 'needsReview').map(c => c.id)];
+  clearIdleTimer();
+  const completedAt = new Date();
+  const wallDurationMs = Math.max(0, completedAt.getTime() - sessionStartedAt.getTime());
+  const totalDurationMs = Math.max(0, wallDurationMs - sessionIdlePausedMs);
+  const graded = slideTelemetry.filter(s => isGradedKind(s.kind)), cards = slideTelemetry.filter(s => s.kind === 'flashcard'), articles = slideTelemetry.filter(s => s.kind === 'article');
+  const gradedCorrectFinal = graded.filter(m => m.isCorrect === true).length, gradedCorrectFirstTry = graded.filter(m => m.firstTryCorrect === true).length;
+  const gradedAccuracyPercent = graded.length === 0 ? 100 : Math.round((gradedCorrectFinal / graded.length) * 1000) / 10;
+  const flashcardRatings = { again: 0, hard: 0, good: 0, easy: 0 };
+  cards.forEach(c => { const t = classifyFlashcardTier(c); if (t) flashcardRatings[t] += 1; });
+  const weakItemIds = slideTelemetry.filter(isSlideWeak).map(s => s.id);
   return {
-    schemaVersion: '0.0', workspaceId: DATA.id, title: DATA.title, startedAtUtc: sessionStartedAt.toISOString(), completedAtUtc: completedAt.toISOString(), totalDurationMs,
-    summary: { totalSlides: leafSlides.length, mcqTotal: mcqs.length, mcqCorrectFirstTry, mcqCorrectFinal, mcqAccuracyPercent: mcqAccuracy,
-      flashcardTotal: cards.length, flashcardKnown: cards.filter(c => c.flashcardRating === 'known').length, flashcardNeedsReview: cards.filter(c => c.flashcardRating === 'needsReview').length, articleSlidesViewed: articles.filter(a => a.visitedCount > 0).length },
+    schemaVersion: '1.0', workspaceId: DATA.id, title: DATA.title,
+    startedAtUtc: sessionStartedAt.toISOString(), completedAtUtc: completedAt.toISOString(),
+    totalDurationMs, idlePausedMs: sessionIdlePausedMs,
+    sessionMode: DATA.sessionMode || 'standard',
+    summary: {
+      totalSlides: leafSlides.length,
+      gradedTotal: graded.length,
+      gradedCorrectFirstTry,
+      gradedCorrectFinal,
+      gradedAccuracyPercent,
+      flashcardTotal: cards.length,
+      flashcardRatings,
+      articleSlidesViewed: articles.filter(a => a.visitedCount > 0).length
+    },
     slides: slideTelemetry.map(s => ({ ...s })), weakItemIds
   };
 }
 
 function buildAnalysisMarkdown(report) {
-  const lines = ['# Meloberry Session Analysis — ' + report.workspaceId, '', '- **Title:** ' + report.title, '- **Started (UTC):** ' + report.startedAtUtc, '- **Completed (UTC):** ' + report.completedAtUtc, '- **Total Duration:** ' + (report.totalDurationMs / 1000).toFixed(1) + 's', '', '## Summary', '',
+  const fr = report.summary.flashcardRatings || { again: 0, hard: 0, good: 0, easy: 0 };
+  const idleNote = report.idlePausedMs > 0 ? ` (idle paused: ${(report.idlePausedMs / 1000).toFixed(1)}s)` : '';
+  const lines = ['# Meloberry Session Analysis — ' + report.workspaceId, '', '- **Title:** ' + report.title, '- **Mode:** ' + (report.sessionMode || 'standard'), '- **Started (UTC):** ' + report.startedAtUtc, '- **Completed (UTC):** ' + report.completedAtUtc, '- **Active Duration:** ' + (report.totalDurationMs / 1000).toFixed(1) + 's' + idleNote, '', '## Summary', '',
     '- **Total Content Slides:** ' + report.summary.totalSlides,
-    '- **Graded Questions:** ' + report.summary.mcqCorrectFinal + ' / ' + report.summary.mcqTotal + ' correct (' + report.summary.mcqAccuracyPercent.toFixed(1) + '% | First-try: ' + report.summary.mcqCorrectFirstTry + ')',
-    '- **Flashcards:** ' + report.summary.flashcardKnown + ' known, ' + report.summary.flashcardNeedsReview + ' needs review (of ' + report.summary.flashcardTotal + ')',
+    '- **Graded Questions:** ' + report.summary.gradedCorrectFinal + ' / ' + report.summary.gradedTotal + ' correct (' + report.summary.gradedAccuracyPercent.toFixed(1) + '% | First-try: ' + report.summary.gradedCorrectFirstTry + ')',
+    '- **Flashcards:** ' + fr.again + ' again, ' + fr.hard + ' hard, ' + fr.good + ' good, ' + fr.easy + ' easy (of ' + report.summary.flashcardTotal + ')',
     '- **Articles Viewed:** ' + report.summary.articleSlidesViewed, ''];
   if (report.weakItemIds.length > 0) { lines.push('## Weak / Review Items', ''); report.weakItemIds.forEach(id => lines.push('- `' + id + '`')); lines.push(''); }
-  lines.push('## Per-Slide Breakdown', '', '| # | ID | Kind | Time (s) | Visits | Result / Details |', '| :---: | :--- | :--- | ---: | ---: | :--- |');
+  lines.push('## Per-Slide Breakdown', '', '| # | ID | RefKey | Kind | Active (s) | Visits | Result / Details |', '| :---: | :--- | :--- | :--- | ---: | ---: | :--- |');
   report.slides.forEach(s => {
     let d = s.visitedCount > 0 ? 'Viewed' : 'Skipped';
-    if (s.kind === 'mcq') d = 'Correct: ' + (s.isCorrect === true ? 'Yes' : 'No') + ', Checks: ' + (s.checkAttempts || 0) + ', Selected: [' + (s.selectedOptionIndices || []).join(',') + ']';
-    else if (isGradedKind(s.kind)) d = 'Correct: ' + (s.isCorrect === true ? 'Yes' : 'No') + ', Checks: ' + (s.checkAttempts || 0);
-    else if (s.kind === 'flashcard') d = 'Flips: ' + (s.flipCount || 0) + ', Rating: ' + (s.flashcardRating || 'unrated');
-    lines.push('| ' + s.slideIndex + ' | `' + s.id + '` | ' + s.kind + ' | ' + (s.timeSpentMs / 1000).toFixed(1) + ' | ' + s.visitedCount + ' | ' + d + ' |');
+    if (isGradedKind(s.kind)) {
+      const parts = ['Correct: ' + (s.isCorrect === true ? 'Yes' : 'No'), 'Checks: ' + (s.checkAttempts || 0)];
+      if (s.kind === 'mcq') parts.push('Selected: [' + (s.selectedOptionIndices || []).join(',') + ']');
+      if (Array.isArray(s.selectedDistractors) && s.selectedDistractors.length > 0) parts.push('Distractors: ' + s.selectedDistractors.join('; '));
+      if (Array.isArray(s.subItemResults) && s.subItemResults.length > 0) parts.push('Sub-items: ' + s.subItemResults.filter(r => r.passed).length + '/' + s.subItemResults.length);
+      d = parts.join(', ');
+    } else if (s.kind === 'flashcard') d = 'Flips: ' + (s.flipCount || 0) + ', Rating: ' + (s.flashcardRating || 'unrated');
+    const rk = s.refKey ? '`' + s.refKey + '`' : '—';
+    lines.push('| ' + s.slideIndex + ' | `' + s.id + '` | ' + rk + ' | ' + s.kind + ' | ' + ((s.activeTimeSpentMs || 0) / 1000).toFixed(1) + ' | ' + s.visitedCount + ' | ' + d + ' |');
   });
   return lines.join('\n');
 }
@@ -213,18 +339,22 @@ function openFinishScreen(triggerSave) {
   finishScreen.innerHTML = '';
   const body = mk('div', 'mby-card-body');
   body.dataset.workspaceId = report.workspaceId;
+  const modeLabel = report.sessionMode === 'cram' ? 'Cram Practice (non-destructive) · ' : (report.sessionMode === 'review' ? 'Review Deck · ' : '');
+  const idleMeta = report.idlePausedMs > 0 ? ` · Idle paused ${(report.idlePausedMs / 1000).toFixed(1)}s` : '';
   body.appendChild(mk('div', 'mby-summary-header', null, [
     mk('h2', null, report.title || 'Session Summary'),
-    mk('div', 'mby-summary-meta', `Completed in ${(report.totalDurationMs / 1000).toFixed(1)}s`)
+    mk('div', 'mby-summary-meta', `${modeLabel}Active time ${(report.totalDurationMs / 1000).toFixed(1)}s${idleMeta}`)
   ]));
 
+  const fr = report.summary.flashcardRatings || { again: 0, hard: 0, good: 0, easy: 0 };
+  const fcPositive = fr.hard + fr.good + fr.easy;
   const statItems = [];
-  if (report.summary.mcqTotal > 0) {
-    statItems.push(['Graded Score', `${report.summary.mcqCorrectFinal} / ${report.summary.mcqTotal}`]);
-    statItems.push(['Accuracy', `${report.summary.mcqAccuracyPercent.toFixed(1)}%`]);
+  if (report.summary.gradedTotal > 0) {
+    statItems.push(['Graded Score', `${report.summary.gradedCorrectFinal} / ${report.summary.gradedTotal}`]);
+    statItems.push(['Accuracy', `${report.summary.gradedAccuracyPercent.toFixed(1)}%`]);
   }
   if (report.summary.flashcardTotal > 0) {
-    statItems.push(['Flashcards Known', `${report.summary.flashcardKnown} / ${report.summary.flashcardTotal}`]);
+    statItems.push(['Flashcards Passed', `${fcPositive} / ${report.summary.flashcardTotal}`]);
   }
   const articleTotal = report.slides.filter(s => s.kind === 'article').length;
   if (articleTotal > 0) {
@@ -235,12 +365,12 @@ function openFinishScreen(triggerSave) {
     body.appendChild(grid);
   }
 
-  if (report.summary.mcqTotal === 0 && report.summary.flashcardTotal === 0) {
+  if (report.summary.gradedTotal === 0 && report.summary.flashcardTotal === 0) {
     body.appendChild(mk('div', 'mby-review-box ok', `Reading session complete — ${report.summary.articleSlidesViewed} of ${articleTotal} article(s) viewed.`));
   } else if (report.weakItemIds.length === 0) {
     const okMsg = report.summary.flashcardTotal === 0
       ? 'All graded questions look solid — no review flags raised.'
-      : (report.summary.mcqTotal === 0 ? 'All flashcards rated known — no review flags raised.' : 'All graded questions & flashcards look solid — no review flags raised.');
+      : (report.summary.gradedTotal === 0 ? 'All flashcards passed — no review flags raised.' : 'All graded questions & flashcards look solid — no review flags raised.');
     body.appendChild(mk('div', 'mby-review-box ok', okMsg));
   } else {
     const chips = mk('div', 'mby-weak-chips', null, report.weakItemIds.map(id => {
@@ -260,11 +390,26 @@ function openFinishScreen(triggerSave) {
   body.appendChild(mk('strong', null, `Item-by-Item Breakdown (${report.slides.length})`));
   const list = mk('div', 'mby-breakdown-list', null, report.slides.map(s => {
     let statusText = s.visitedCount > 0 ? 'Viewed' : 'Skipped', statusCls = s.visitedCount > 0 ? 'accent' : 'muted', activity = `Visits: ${s.visitedCount}`;
-    if (isGradedKind(s.kind)) { statusText = s.isCorrect === true ? 'Correct' : 'Missed'; statusCls = s.isCorrect === true ? 'ok' : 'bad'; activity = `Checks: ${s.checkAttempts || 0} • Visits: ${s.visitedCount}`; }
-    else if (s.kind === 'flashcard') { statusText = s.flashcardRating === 'known' ? 'Known' : (s.flashcardRating === 'needsReview' ? 'Review' : 'Unrated'); statusCls = s.flashcardRating === 'known' ? 'ok' : (s.flashcardRating === 'needsReview' ? 'bad' : 'muted'); activity = `Flips: ${s.flipCount || 0} • Visits: ${s.visitedCount}`; }
+    if (isGradedKind(s.kind)) {
+      const weak = isSlideWeak(s);
+      statusText = s.isCorrect === true ? (weak ? 'Flagged' : 'Correct') : 'Missed';
+      statusCls = s.isCorrect === true ? (weak ? 'warn' : 'ok') : 'bad';
+      const subNote = Array.isArray(s.subItemResults) && s.subItemResults.length > 0
+        ? ` • Parts: ${s.subItemResults.filter(r => r.passed).length}/${s.subItemResults.length}`
+        : '';
+      activity = `Checks: ${s.checkAttempts || 0}${subNote} • Visits: ${s.visitedCount}`;
+    } else if (s.kind === 'flashcard') {
+      const r = String(s.flashcardRating || '').toLowerCase();
+      if (r === 'easy') { statusText = 'Easy'; statusCls = 'accent'; }
+      else if (r === 'good' || r === 'known') { statusText = r === 'known' ? 'Known' : 'Good'; statusCls = 'ok'; }
+      else if (r === 'hard') { statusText = 'Hard'; statusCls = 'warn'; }
+      else if (r === 'again' || r === 'needsreview') { statusText = r === 'again' ? 'Again' : 'Review'; statusCls = 'bad'; }
+      else { statusText = 'Unrated'; statusCls = 'muted'; }
+      activity = `Flips: ${s.flipCount || 0} • Visits: ${s.visitedCount}`;
+    }
     const left = mk('div', 'mby-breakdown-left'), right = mk('div', 'mby-breakdown-right');
     left.innerHTML = `<span class="mby-idx-badge">#${s.slideIndex}</span><div><div class="mby-item-kind">${escapeHtml(getHumanKindLabel(s.kind))}</div><div class="mby-item-sub">${escapeHtml(activity)}</div></div>`;
-    right.innerHTML = `<span class="mby-status-pill ${statusCls}">${statusText}</span><span class="mby-item-sub">${(s.timeSpentMs / 1000).toFixed(1)}s</span>`;
+    right.innerHTML = `<span class="mby-status-pill ${statusCls}">${statusText}</span><span class="mby-item-sub">${((s.activeTimeSpentMs || 0) / 1000).toFixed(1)}s</span>`;
     const rowEl = mk('div', 'mby-breakdown-item', null, [left, right]);
     rowEl.dataset.componentId = s.id;
     rowEl.dataset.slideKind = s.kind;
@@ -559,11 +704,13 @@ function getEntryStatus(item) {
     return m.visitedCount > 0 ? { key: 'viewed', text: 'Viewed', cls: 'ok' } : { key: 'unanswered', text: 'Unread', cls: '' };
   }
   if (m.kind === 'flashcard') {
-    if (m.flashcardRating === 'known') return { key: 'correct', text: 'Known', cls: 'ok' };
-    if (m.flashcardRating === 'needsReview') return { key: 'weak', text: 'Needs Review', cls: 'bad' };
+    const r = String(m.flashcardRating || '').toLowerCase();
+    if (r === 'known' || r === 'good' || r === 'easy') return { key: 'correct', text: r === 'easy' ? 'Easy' : (r === 'good' ? 'Good' : 'Known'), cls: 'ok' };
+    if (r === 'hard') return { key: 'correct', text: 'Hard', cls: '' };
+    if (r === 'needsreview' || r === 'again') return { key: 'weak', text: r === 'again' ? 'Again' : 'Needs Review', cls: 'bad' };
     return { key: 'unanswered', text: 'Unrated', cls: '' };
   }
-  if (m.isCorrect === true) return { key: 'correct', text: 'Correct', cls: 'ok' };
+  if (m.isCorrect === true) return isSlideWeak(m) ? { key: 'weak', text: 'Flagged', cls: 'bad' } : { key: 'correct', text: 'Correct', cls: 'ok' };
   if (m.isCorrect === false) return { key: 'weak', text: 'Needs Review', cls: 'bad' };
   return { key: 'unanswered', text: 'Unanswered', cls: '' };
 }
@@ -808,7 +955,22 @@ document.addEventListener('keydown', e => {
   if (printModal && !printModal.classList.contains('hidden')) { if (e.key === 'Escape') closePrintModal(); return; }
   if (readerControlsPopover && !readerControlsPopover.classList.contains('hidden') && e.key === 'Escape') { closeReaderPopover(); return; }
   if (!prevCompMenu.classList.contains('hidden') && e.key === 'Escape') { closePrevCompMenu(); return; }
-  if (!isTyping && greetingScreen.classList.contains('hidden') && !isFinished) { if (e.key === 'ArrowLeft') navigatePrevious(); if (e.key === 'ArrowRight') navigateNext(); }
+  if (!isTyping && greetingScreen.classList.contains('hidden') && !isFinished) {
+    if (e.key === 'ArrowLeft') navigatePrevious();
+    if (e.key === 'ArrowRight') navigateNext();
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+      const leafId = getActiveLeafId();
+      const fcState = leafId ? flashcardStateMap.get(leafId) : null;
+      if (fcState && fcState.flipped && typeof fcState.rateFn === 'function') {
+        e.preventDefault();
+        const isTwoState = document.documentElement.dataset.fcMode === '2-state';
+        const keyMap = isTwoState
+          ? { '1': 'needsReview', '2': 'known', '3': 'known', '4': 'known' }
+          : { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' };
+        fcState.rateFn(keyMap[e.key]);
+      }
+    }
+  }
 });
 
 function loadReaderPrefs() {
@@ -826,6 +988,7 @@ function syncReaderControlsUi() {
   const activeTheme = (document.documentElement.dataset.theme || DATA.themeMode || 'berry').toLowerCase();
   const activeScale = document.documentElement.dataset.readerScale || 'm';
   const activeWidth = document.documentElement.dataset.readingWidth || 'comfortable';
+  const activeFcMode = document.documentElement.dataset.fcMode || '4-tier';
   readerControlsPopover?.querySelectorAll('[data-reader-theme]').forEach(btn => {
     const on = btn.dataset.readerTheme === activeTheme;
     btn.classList.toggle('active', on);
@@ -841,6 +1004,11 @@ function syncReaderControlsUi() {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+  readerControlsPopover?.querySelectorAll('[data-reader-fc-mode]').forEach(btn => {
+    const on = btn.dataset.readerFcMode === activeFcMode;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 function applyReaderPrefs(prefs, persist = false) {
   const current = loadReaderPrefs();
@@ -853,7 +1021,9 @@ function applyReaderPrefs(prefs, persist = false) {
   document.documentElement.style.setProperty('--mby-reader-scale', READER_SCALE_MAP[scaleKey]);
   const widthKey = merged.readingWidth === 'wide' ? 'wide' : 'comfortable';
   document.documentElement.dataset.readingWidth = widthKey;
-  if (persist) saveReaderPrefs({ theme: document.documentElement.dataset.theme, fontScale: scaleKey, readingWidth: widthKey });
+  const fcModeKey = merged.flashcardMode === '2-state' ? '2-state' : '4-tier';
+  document.documentElement.dataset.fcMode = fcModeKey;
+  if (persist) saveReaderPrefs({ theme: document.documentElement.dataset.theme, fontScale: scaleKey, readingWidth: widthKey, flashcardMode: fcModeKey });
   syncReaderControlsUi();
   requestAnimationFrame(updateScrollDownHint);
 }
@@ -1000,13 +1170,19 @@ function resetProgress() {
     activeQuizQuestionIdx.clear();
     quizControllers.clear();
     hydratedSlides.clear();
+    sessionIdlePausedMs = 0;
+    idlePausedAtMs = null;
+    clearIdleTimer();
+    idlePauseCue?.classList.add('hidden');
     slideTelemetry.forEach(m => {
-      m.timeSpentMs = 0;
+      m.activeTimeSpentMs = 0;
+      m.idlePausedMs = 0;
       m.visitedCount = 0;
       if (isGradedKind(m.kind)) m.checkAttempts = 0;
-      if (m.kind === 'mcq') m.selectedOptionIndices = [];
+      if (m.kind === 'mcq') { m.selectedOptionIndices = []; m.selectedDistractors = []; }
       m.firstTryCorrect = null;
       m.isCorrect = null;
+      m.subItemResults = null;
       if (m.kind === 'flashcard') m.flipCount = 0;
       m.flashcardRating = null;
     });
@@ -1131,6 +1307,16 @@ readerControlsPopover?.querySelectorAll('[data-reader-scale]').forEach(btn => {
 });
 readerControlsPopover?.querySelectorAll('[data-reader-width]').forEach(btn => {
   btn.addEventListener('click', () => applyReaderPrefs({ readingWidth: btn.dataset.readerWidth }, true));
+});
+readerControlsPopover?.querySelectorAll('[data-reader-fc-mode]').forEach(btn => {
+  btn.addEventListener('click', () => applyReaderPrefs({ flashcardMode: btn.dataset.readerFcMode }, true));
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseActiveTimer();
+  else if (hasSessionStarted && !isFinished) resumeActiveTimer();
+});
+['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'].forEach(evt => {
+  window.addEventListener(evt, noteUserActivity, { passive: true });
 });
 resetProgressBtn?.addEventListener('click', () => resetProgress());
 resumeBannerDismiss?.addEventListener('click', hideResumeBanner);

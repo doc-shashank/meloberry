@@ -35,7 +35,7 @@
       feedback.textContent = '';
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
-      if (m) m.isCorrect = null;
+      if (m) { m.isCorrect = null; m.selectedDistractors = []; }
       if (onAnswered) onAnswered();
       ctx.notifyProgressChanged?.();
       requestAnimationFrame(ctx.updateScrollDownHint);
@@ -50,7 +50,12 @@
         if (picked !== opt.isCorrect) allCorrect = false;
       });
       st.checked = true; st.isCorrect = allCorrect;
-      if (m) m.selectedOptionIndices = Array.from(st.selected).sort((a, b) => a - b);
+      if (m) {
+        m.selectedOptionIndices = Array.from(st.selected).sort((a, b) => a - b);
+        m.selectedDistractors = mcq.options
+          .filter(opt => st.selected.has(opt.index) && !opt.isCorrect)
+          .map(opt => ctx.htmlToPlainText(opt.textHtml) || `Option ${opt.index}`);
+      }
       MBY.helpers.recordGradeAttempt(m, allCorrect);
       MBY.helpers.renderMcqFeedback(feedback, allCorrect);
       retryBtn.classList.remove('hidden');

@@ -460,42 +460,37 @@ public sealed class LayoutCliCommand : CliCommand
 
 public sealed class AnalyzeCliCommand : CliCommand
 {
-    private const string UsageText = "analyze <webDir|report.json> [--headless] [--static-only] [--timeout 30] [--all] [--live] [--ingest file|-] [--no-wait]";
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "all", "live", "no-wait", "headless", "static-only" };
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "timeout", "ingest" };
+    private const string UsageText = "analyze <webDir|report.json> [--all] [--live] [--ingest file|-] [--no-wait]";
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "all", "live", "no-wait" };
+    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase) { "ingest" };
 
     public AnalyzeCliCommand()
         : base(new CommandDescriptor(
             Verb: "analyze",
             Usage: UsageText,
-            Description: "Runs zero-touch headless browser/static verification (--headless/--static-only), ingests external telemetry JSON (--ingest), or analyzes captured *.analysis.json telemetry reports.",
+            Description: "Ingests external study telemetry JSON (--ingest), captures live telemetry (--live), or analyzes saved *.analysis.json session reports.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: AllowedFlags,
             AllowedValueOptions: AllowedValues,
-            Prerequisites: "For --headless: Edge or Chrome installed (or MBY_BROWSER_PATH set). For --ingest: pass <webDir> and JSON file or '-'. For telemetry mode: requires reports/*.analysis.json.",
+            Prerequisites: "For --ingest: pass <webDir> and JSON file or '-'. For telemetry mode: requires reports/*.analysis.json. For browser/static WebApp QA, use 'mby verify'.",
             OptionsHelp:
             [
-                "--headless       Launch headless Edge/Chrome via CDP, step every slide/question, check images/overflow/KaTeX/console, write reports/verify.latest.json.",
-                "--static-only    Verify HTML/JS/CSS, DATA JSON, and referenced local image assets on disk without launching a browser.",
-                "--timeout <n>    Timeout in seconds for --headless (default 30, range 5..180).",
-                "--ingest <f|->   Validate and store an analysis telemetry report JSON into <webDir>/reports/.",
+                "--ingest <f|->   Validate and store an analysis telemetry report JSON into <webDir>/reports/ and update the review schedule.",
                 "--live           Start preview server + /api/analysis receiver to save runtime session telemetry.",
                 "--all            Aggregate all saved *.analysis.json telemetry files in <webDir>/reports.",
                 "--no-wait        Exit immediately after printing URL in --live mode."
             ],
             Examples:
             [
-                "mby analyze ./study_web --headless --json",
-                "mby analyze ./study_web --static-only --json",
                 "mby analyze ./study_web --ingest - --json",
-                "mby analyze ./study_web --all --no-wait --json"
+                "mby analyze ./study_web --live --no-wait --json",
+                "mby analyze ./study_web --all --json"
             ]))
     {
     }
 
     public sealed class Handler(
         AnalyzeWebAppHandler useCase,
-        VerifyWebAppHandler verifyUseCase,
         ILocalPreviewHost previewHost) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -514,39 +509,6 @@ public sealed class AnalyzeCliCommand : CliCommand
                     context,
                     useCase.IngestAsync(new IngestAnalysisCommand(targetPath, filePath, inlineJson), context.CancellationToken),
                     saved => $"Saved analysis report '{saved.JsonPath}' and summary '{saved.MarkdownPath}'.");
-            }
-
-            bool headless = context.HasFlag("headless");
-            bool staticOnly = context.HasFlag("static-only");
-
-            if (headless || staticOnly)
-            {
-                if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
-                    return timeoutErr!.Value;
-
-                var verRes = await verifyUseCase.HandleAsync(new VerifyWebAppCommand(targetPath, staticOnly, timeout), context.CancellationToken);
-                if (!verRes.IsSuccess) return verRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                var report = verRes.Value;
-                var summary = $"Verify {(report.Passed ? "PASSED" : "FAILED")} ({report.Engine}): slides={report.SlidesChecked}, images={report.ImagesChecked}, consoleErrors={report.ConsoleErrors.Count}, brokenAssets={report.BrokenAssets.Count}, overflow={report.OverflowIssues.Count}, katexErrors={report.KatexErrors.Count}";
-
-                if (!report.Passed)
-                {
-                    if (context.GlobalOptions.Json)
-                    {
-                        return Result.Failure(new Error(
-                            "Verify.Failed",
-                            summary,
-                            ErrorType.Validation,
-                            Hint: string.IsNullOrWhiteSpace(report.ReportPath) ? null : $"Inspect verification details at '{report.ReportPath}'.",
-                            Data: report)).ToExitCode(context.Console, json: true);
-                    }
-                    context.Console.Error.WriteLine(summary);
-                    return ExitCodes.ValidationError;
-                }
-
-                CliCommandHelpers.WriteOutput(context, report, summary);
-                return ExitCodes.Success;
             }
 
             if (context.HasFlag("live"))

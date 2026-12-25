@@ -45,6 +45,14 @@ const WORKFLOWS = [
   }
 ];
 
+const ANALYTICS_CARD = {
+  id: "analytics",
+  title: "Analytics",
+  desc: "Track streaks, accuracy trends, topic mastery, leech alerts, exam cramming, and offline report imports.",
+  icon: "ui/analytics",
+  cta: "Open Dashboard"
+};
+
 const LAYOUT_EDITOR_CARD = {
   id: "layout-editor",
   title: "Layout Editor",
@@ -180,6 +188,22 @@ export function createLandingController(containerEl, { onSelectWorkflow, onOpenR
           </div>
 
           <div class="landing-side-rail">
+            <div class="landing-card landing-analytics-card" role="button" tabindex="0" data-wf-card="${ANALYTICS_CARD.id}">
+              <div class="landing-card-top">
+                <span class="landing-icon" data-icon="${ANALYTICS_CARD.icon}"></span>
+              </div>
+              <div class="landing-card-body">
+                <div class="landing-card-title">${esc(ANALYTICS_CARD.title)}</div>
+                <div class="landing-card-desc">${dueCount > 0 ? `${dueCount} due today · ${trackedCount} tracked card(s). ` : ""}${esc(ANALYTICS_CARD.desc)}</div>
+              </div>
+              <div class="landing-card-foot">
+                <span class="landing-card-cta">
+                  <span>${esc(ANALYTICS_CARD.cta)}</span>
+                  <span class="icon-slot" data-icon="ui/chevron-right"></span>
+                </span>
+              </div>
+            </div>
+
             <div class="landing-card landing-layout-editor-card" role="button" tabindex="0" data-wf-card="${LAYOUT_EDITOR_CARD.id}">
               <div class="landing-card-top">
                 <span class="landing-icon" data-icon="${LAYOUT_EDITOR_CARD.icon}"></span>

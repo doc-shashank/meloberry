@@ -25,6 +25,7 @@ public static class CliServiceRegistration
         new BuildCliCommand(),
         new PkgCliCommand(),
         new LayoutCliCommand(),
+        new VerifyCliCommand(),
         new AnalyzeCliCommand(),
         new ReviewCliCommand(),
         new VersionCliCommand()

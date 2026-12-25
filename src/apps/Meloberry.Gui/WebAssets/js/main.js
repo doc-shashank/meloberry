@@ -20,6 +20,7 @@ import { createLandingController } from "./views/landing.js";
 import { createCreateFlowController } from "./views/create-flow.js";
 import { createEditFlowController } from "./views/edit-flow.js";
 import { createViewerController } from "./views/viewer.js";
+import { createAnalyticsController } from "./views/analytics.js";
 import { createMediaLibraryController } from "./views/media-library.js";
 import { createLayoutEditorController } from "./views/layout-editor.js";
 import { createPdfWorkbenchController } from "./views/pdf-workbench.js";
@@ -27,7 +28,7 @@ import { createPdfWorkbenchController } from "./views/pdf-workbench.js";
 const $ = (id) => document.getElementById(id);
 const controllers = {};
 
-const VIEW_ORDER = ["landing", "create", "edit", "viewer", "media-library", "layout-editor", "pdf-workbench"];
+const VIEW_ORDER = ["landing", "create", "edit", "viewer", "analytics", "media-library", "layout-editor", "pdf-workbench"];
 
 function updateTitlebarCenter(stepperCfg) {
   const centerEl = $("titlebarCenter");
@@ -40,6 +41,7 @@ function updateTitlebarCenter(stepperCfg) {
 
   if (
     appState.activeView === "viewer" ||
+    appState.activeView === "analytics" ||
     appState.activeView === "media-library" ||
     appState.activeView === "layout-editor" ||
     appState.activeView === "pdf-workbench"
@@ -47,11 +49,13 @@ function updateTitlebarCenter(stepperCfg) {
     const label =
       appState.activeView === "viewer"
         ? "Viewer"
-        : appState.activeView === "media-library"
-          ? "Media Library"
-          : appState.activeView === "layout-editor"
-            ? "Layout Editor"
-            : (controllers["pdf-workbench"]?.getTitleLabel?.() || "PDF Workbench");
+        : appState.activeView === "analytics"
+          ? "Analytics"
+          : appState.activeView === "media-library"
+            ? "Media Library"
+            : appState.activeView === "layout-editor"
+              ? "Layout Editor"
+              : (controllers["pdf-workbench"]?.getTitleLabel?.() || "PDF Workbench");
     centerEl.innerHTML = `<span class="pill pill-accent" style="font-size:12px;padding:3px 12px;">${esc(label)}</span>`;
     return;
   }
@@ -268,6 +272,7 @@ function switchViewImmediate(viewName) {
   if (
     viewName === "landing" ||
     viewName === "viewer" ||
+    viewName === "analytics" ||
     viewName === "media-library" ||
     viewName === "layout-editor" ||
     viewName === "pdf-workbench"
@@ -307,6 +312,12 @@ function openTargetInViewer(targetPath) {
 function openReviewDeckInViewer(options = {}) {
   switchView("viewer", () => {
     controllers.viewer?.openReviewDeck?.(options);
+  });
+}
+
+function openCramDeckInViewer(options = {}) {
+  switchView("viewer", () => {
+    controllers.viewer?.openCramDeck?.(options);
   });
 }
 
@@ -1040,6 +1051,11 @@ function bindShellControls() {
     toggleWindowMaximize();
   });
 
+  $("btnTopbarAnalytics")?.addEventListener("click", () => {
+    closeHeaderPopovers();
+    switchView("analytics");
+  });
+
   $("btnOpenSettings")?.addEventListener("click", () => {
     closeHeaderPopovers();
     openSettingsModal();
@@ -1489,6 +1505,12 @@ async function boot() {
     onRefreshToolchain: refreshToolchainStatus
   });
   controllers.viewer = createViewerController($("view-viewer"));
+  controllers.analytics = createAnalyticsController($("view-analytics"), {
+    onOpenReviewDeck: (opts) => openReviewDeckInViewer(opts || { limit: 30 }),
+    onOpenCramDeck: (opts) => openCramDeckInViewer(opts || { limit: 30 }),
+    onOpenViewer: () => switchView("viewer"),
+    onRefreshReviewStatus: () => void refreshReviewStatus()
+  });
   controllers["media-library"] = createMediaLibraryController($("view-media-library"), {
     onOpenPdfWorkbench: openPdfWorkbench
   });

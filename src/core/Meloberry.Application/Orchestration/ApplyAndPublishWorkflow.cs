@@ -1,8 +1,8 @@
 using System.Text.Json.Serialization;
-using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Packaging;
+using Meloberry.Application.Verification;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;

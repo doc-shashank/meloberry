@@ -16,15 +16,23 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
         ReviewOutcome outcome,
         DateTimeOffset reviewedAtUtc,
         long timeSpentMs = 0,
-        string? sourceSessionWorkspaceId = null)
+        string? sourceSessionWorkspaceId = null,
+        string? refKey = null,
+        string? componentId = null,
+        string? topicTitle = null,
+        string sessionMode = SessionModes.Standard,
+        IReadOnlyList<string>? selectedDistractors = null,
+        IReadOnlyList<SubItemResult>? missedSubItems = null,
+        int leechThreshold = ReviewCardState.DefaultLeechThreshold)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(questionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(questionKind);
 
         var normalizedKind = SlideOutcomeMapper.NormalizeQuestionKind(questionKind);
+        var normalizedMode = SessionModes.Normalize(sessionMode);
         var utc = reviewedAtUtc.ToUniversalTime();
-        var state = currentState ?? ReviewCardState.CreateNew(workspaceId, questionId, normalizedKind, utc).Value;
+        var state = currentState ?? ReviewCardState.CreateNew(workspaceId, questionId, normalizedKind, utc, refKey, componentId, topicTitle).Value;
 
         double prevInterval = state.IntervalDays;
         double prevMultiplier = state.Multiplier;
@@ -95,7 +103,12 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
             newLapses,
             utc,
             nextDueAtUtc,
-            outcome);
+            outcome,
+            questionIdOverride: questionId.Trim(),
+            refKey: refKey,
+            componentId: componentId,
+            topicTitle: topicTitle,
+            leechThreshold: leechThreshold);
 
         var log = new ReviewLogEntry(
             updated.WorkspaceId,
@@ -108,7 +121,11 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
             prevMultiplier,
             newMultiplier,
             Math.Max(0, timeSpentMs),
-            string.IsNullOrWhiteSpace(sourceSessionWorkspaceId) ? null : sourceSessionWorkspaceId.Trim());
+            string.IsNullOrWhiteSpace(sourceSessionWorkspaceId) ? null : sourceSessionWorkspaceId.Trim(),
+            updated.RefKey,
+            normalizedMode,
+            selectedDistractors is { Count: > 0 } ? selectedDistractors : null,
+            missedSubItems is { Count: > 0 } ? missedSubItems : null);
 
         return new ReviewScheduleResult(updated, log);
     }

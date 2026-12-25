@@ -15,6 +15,41 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         WriteIndented = true
     };
 
+    public Result<SessionAnalysisReport> ParseAndValidateReport(string rawReportJson, string sourceLabel = "analysis.json")
+    {
+        if (string.IsNullOrWhiteSpace(rawReportJson))
+            return AnalysisErrors.InvalidReportFormat(sourceLabel, "Report payload is empty.");
+
+        SessionAnalysisReport? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<SessionAnalysisReport>(rawReportJson.TrimStart('\uFEFF'), JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            return AnalysisErrors.InvalidReportFormat(sourceLabel, ex.Message);
+        }
+
+        if (!IsValidReport(parsed))
+        {
+            return AnalysisErrors.InvalidReportFormat(
+                sourceLabel,
+                $"Missing or invalid schemaVersion ('{SessionAnalysisReport.CurrentSchemaVersion}'), workspaceId, summary (with flashcardRatings), slides, or sessionMode fields.");
+        }
+
+        var normalizedMode = SessionModes.Normalize(parsed!.SessionMode);
+        var canonicalWeak = parsed.ComputeCanonicalWeakItemIds();
+        var mergedWeak = parsed.WeakItemIds is { Count: > 0 }
+            ? parsed.WeakItemIds.Concat(canonicalWeak).Distinct(StringComparer.Ordinal).ToList()
+            : canonicalWeak;
+
+        return parsed with
+        {
+            SessionMode = normalizedMode,
+            WeakItemIds = mergedWeak
+        };
+    }
+
     public async Task<Result<IReadOnlyList<SessionAnalysisReport>>> LoadReportsAsync(string webAppOrReportPath, CancellationToken cancellationToken = default)
     {
         var fullPath = workingDirectoryProvider.NormalizeDirectoryPath(webAppOrReportPath.Trim());
@@ -49,23 +84,21 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         if (string.IsNullOrWhiteSpace(webAppDirectory) || !Directory.Exists(webAppDirectory))
             return AnalysisErrors.WebAppOrReportNotFound(webAppDirectory);
 
-        SessionAnalysisReport? parsed;
-        try { parsed = JsonSerializer.Deserialize<SessionAnalysisReport>(rawReportJson, JsonOptions); }
-        catch (JsonException ex) { return AnalysisErrors.InvalidReportFormat("POST /api/analysis", ex.Message); }
-
-        if (!IsValidReport(parsed))
-            return AnalysisErrors.InvalidReportFormat("POST /api/analysis", "Missing or invalid schemaVersion ('0.0'), workspaceId, summary, or slides fields.");
+        var parsedRes = ParseAndValidateReport(rawReportJson, "POST /api/analysis");
+        if (!parsedRes.IsSuccess) return parsedRes.Error!;
+        var parsed = parsedRes.Value;
 
         var reportsDir = Path.Combine(Path.GetFullPath(webAppDirectory), "reports");
         Directory.CreateDirectory(reportsDir);
 
         var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd_HHmmss_fff");
-        var safeId = parsed!.WorkspaceId;
+        var safeId = parsed.WorkspaceId;
         foreach (var ch in Path.GetInvalidFileNameChars()) safeId = safeId.Replace(ch, '_');
 
         var jsonPath = Path.Combine(reportsDir, $"{safeId}_analysis_{stamp}.analysis.json");
         var mdPath = Path.Combine(reportsDir, $"{safeId}_analysis_{stamp}.analysis.md");
         await File.WriteAllTextAsync(jsonPath, JsonSerializer.Serialize(parsed, JsonOptions), cancellationToken);
+        // Canonical Markdown rendering always originates from the validated v1.0 report unless an explicit override is supplied.
         await File.WriteAllTextAsync(mdPath, string.IsNullOrWhiteSpace(rawMarkdown) ? parsed.ToMarkdownReport() : rawMarkdown, cancellationToken);
         return new SavedAnalysisFiles(jsonPath, mdPath, parsed);
     }
@@ -141,23 +174,25 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         File.Exists(Path.Combine(directoryPath, "index.html")) &&
         File.Exists(Path.Combine(directoryPath, "app.js"));
 
-    private static async Task<Result<SessionAnalysisReport>> DeserializeReportFileAsync(string filePath, CancellationToken cancellationToken)
+    private async Task<Result<SessionAnalysisReport>> DeserializeReportFileAsync(string filePath, CancellationToken cancellationToken)
     {
         try
         {
-            await using var stream = File.OpenRead(filePath);
-            var report = await JsonSerializer.DeserializeAsync<SessionAnalysisReport>(stream, JsonOptions, cancellationToken);
-            return IsValidReport(report)
-                ? report!
-                : AnalysisErrors.InvalidReportFormat(filePath, "Missing or invalid schemaVersion ('0.0'), workspaceId, summary, or slides fields.");
+            var text = await File.ReadAllTextAsync(filePath, cancellationToken);
+            return ParseAndValidateReport(text, filePath);
         }
-        catch (JsonException ex) { return AnalysisErrors.InvalidReportFormat(filePath, ex.Message); }
+        catch (IOException ex)
+        {
+            return AnalysisErrors.InvalidReportFormat(filePath, ex.Message);
+        }
     }
 
     private static bool IsValidReport(SessionAnalysisReport? r) =>
         r is not null &&
-        string.Equals(r.SchemaVersion?.Trim(), "0.0", StringComparison.Ordinal) &&
+        string.Equals(r.SchemaVersion?.Trim(), SessionAnalysisReport.CurrentSchemaVersion, StringComparison.Ordinal) &&
         !string.IsNullOrWhiteSpace(r.WorkspaceId) &&
         r.Summary is not null &&
-        r.Slides is not null;
+        r.Summary.FlashcardRatings is not null &&
+        r.Slides is not null &&
+        SessionModes.IsValid(r.SessionMode);
 }

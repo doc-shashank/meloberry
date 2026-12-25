@@ -10,5 +10,12 @@ public interface IReviewScheduler
         ReviewOutcome outcome,
         DateTimeOffset reviewedAtUtc,
         long timeSpentMs = 0,
-        string? sourceSessionWorkspaceId = null);
+        string? sourceSessionWorkspaceId = null,
+        string? refKey = null,
+        string? componentId = null,
+        string? topicTitle = null,
+        string sessionMode = SessionModes.Standard,
+        IReadOnlyList<string>? selectedDistractors = null,
+        IReadOnlyList<SubItemResult>? missedSubItems = null,
+        int leechThreshold = ReviewCardState.DefaultLeechThreshold);
 }

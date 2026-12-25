@@ -16,9 +16,12 @@ internal static class MbypkgWriter
     public const string CurrentPackageVersion = "0.0";
     public static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.IndentedCamelCase;
 
-    public static SessionPackageDto MapSessionToDto(StudySession session, bool includeLayouts) =>
+    public static SessionPackageDto MapSessionToDto(
+        StudySession session,
+        bool includeLayouts,
+        IReadOnlyDictionary<string, QuestionOriginMetadata>? questionOrigins = null) =>
         new(session.Id, session.ActiveComponentId, session.Components.Select(c => new ComponentPackageDto(
-            c.Id, c.Index, c.Kind.ToString(), c.Quiz is null ? null : MapQuizToDto(c.Quiz, includeLayouts),
+            c.Id, c.Index, c.Kind.ToString(), c.Quiz is null ? null : MapQuizToDto(c.Quiz, includeLayouts, questionOrigins),
             c.ArticleBlocks.Select(b => new ArticleBlockPackageDto(
                 b.Id, b.Index, b.Kind.ToString(), b.TextContent, b.ImagePath,
                 b.Caption, b.Alt,
@@ -32,22 +35,33 @@ internal static class MbypkgWriter
             c.LinkCards.Count > 0 ? c.LinkCards.ToList() : null)).ToList(),
             session.Name, session.Description);
 
-    public static QuizPackageDto MapQuizToDto(Quiz quiz, bool includeLayouts) =>
-        new(quiz.Id, quiz.Type.ToString(), quiz.Questions.Select(q => q switch
+    public static QuizPackageDto MapQuizToDto(
+        Quiz quiz,
+        bool includeLayouts,
+        IReadOnlyDictionary<string, QuestionOriginMetadata>? questionOrigins = null) =>
+        new(quiz.Id, quiz.Type.ToString(), quiz.Questions.Select(q =>
         {
-            McqQuestion m => new QuestionPackageDto(m.Id, m.Index, Question.ToWireString(m.Type), m.Text, m.MaxOptions, m.IsMultiCorrect,
-                m.Options.Select(o => new OptionPackageDto(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
-                null, null, includeLayouts ? m.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
-                m.ImagePath, m.Explanation, m.RefKey, m.PayloadJson),
-            FlashcardQuestion f => new QuestionPackageDto(f.Id, f.Index, Question.ToWireString(f.Type), null, 0, false, [],
-                new SidePackageDto(f.Front.Text, f.Front.ImagePath, f.Front.Position.ToString(), f.Front.IsPositionExplicit),
-                new SidePackageDto(f.Back.Text, f.Back.ImagePath, f.Back.Position.ToString(), f.Back.IsPositionExplicit),
-                includeLayouts ? f.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
-                null, null, f.RefKey, f.PayloadJson),
-            PayloadQuestion p => new QuestionPackageDto(p.Id, p.Index, Question.ToWireString(p.Type), null, 0, false, [],
-                null, null, includeLayouts ? p.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
-                null, null, p.RefKey, p.PayloadJson),
-            _ => throw new InvalidOperationException("Unsupported question type.")
+            QuestionOriginMetadata? origin = null;
+            questionOrigins?.TryGetValue(q.Id, out origin);
+            return q switch
+            {
+                McqQuestion m => new QuestionPackageDto(m.Id, m.Index, Question.ToWireString(m.Type), m.Text, m.MaxOptions, m.IsMultiCorrect,
+                    m.Options.Select(o => new OptionPackageDto(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
+                    null, null, includeLayouts ? m.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
+                    m.ImagePath, m.Explanation, m.RefKey, m.PayloadJson,
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey),
+                FlashcardQuestion f => new QuestionPackageDto(f.Id, f.Index, Question.ToWireString(f.Type), null, 0, false, [],
+                    new SidePackageDto(f.Front.Text, f.Front.ImagePath, f.Front.Position.ToString(), f.Front.IsPositionExplicit),
+                    new SidePackageDto(f.Back.Text, f.Back.ImagePath, f.Back.Position.ToString(), f.Back.IsPositionExplicit),
+                    includeLayouts ? f.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
+                    null, null, f.RefKey, f.PayloadJson,
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey),
+                PayloadQuestion p => new QuestionPackageDto(p.Id, p.Index, Question.ToWireString(p.Type), null, 0, false, [],
+                    null, null, includeLayouts ? p.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
+                    null, null, p.RefKey, p.PayloadJson,
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey),
+                _ => throw new InvalidOperationException("Unsupported question type.")
+            };
         }).ToList(),
         string.IsNullOrWhiteSpace(quiz.Name) ? null : quiz.Name,
         string.IsNullOrWhiteSpace(quiz.Description) ? null : quiz.Description);
@@ -61,7 +75,8 @@ internal static class MbypkgWriter
         bool includeLayouts,
         ChainTransactionManager? transactionManager,
         IWorkingDirectoryProvider? workingDirectoryProvider,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, QuestionOriginMetadata>? questionOrigins = null) =>
         WritePackageCoreAsync(
             packageId: session.Id,
             kind: "session",
@@ -75,7 +90,8 @@ internal static class MbypkgWriter
             includeLayouts: includeLayouts,
             transactionManager: transactionManager,
             workingDirectoryProvider: workingDirectoryProvider,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken,
+            questionOrigins: questionOrigins);
 
     public static Task<Result<string>> WriteCoursePackAsync(
         string courseId,
@@ -131,7 +147,8 @@ internal static class MbypkgWriter
         bool includeLayouts,
         ChainTransactionManager? transactionManager,
         IWorkingDirectoryProvider? workingDirectoryProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, QuestionOriginMetadata>? questionOrigins = null)
     {
         var normalizedPlatform = string.Equals(targetPlatform, "android", StringComparison.OrdinalIgnoreCase) ? "android" : "desktop";
         var resolvedOut = ResolvePackageOutputPath(packageId, defaultOutputBaseDir, outputPath, workingDirectoryProvider);
@@ -196,7 +213,7 @@ internal static class MbypkgWriter
                 session,
                 entryPath,
                 assetPrefix,
-                MapSessionToDto(session, includeLayouts),
+                MapSessionToDto(session, includeLayouts, questionOrigins),
                 articleCount,
                 questionCount,
                 resolvedAssetPairs));

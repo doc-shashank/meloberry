@@ -89,7 +89,8 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json`");
         sb.AppendLine($"- **Apply & Live Studio Sync**: `{cmd} draft sync ./session.json --workspace . --json`");
         sb.AppendLine($"- **Strict Lint Gate & Finalize**: `{cmd} check --lint --workspace . --json` *(exits `2` on any missing/invalid spec; use `{cmd} check --readiness --workspace . --json` for non-failing status)* -> `{cmd} draft finalize --workspace . --all-themes --verify --json`");
-        sb.AppendLine($"- **Headless QA**: `{cmd} analyze ./dist_web --headless --json`");
+        sb.AppendLine($"- **Headless QA**: `{cmd} verify ./dist_web --json`");
+        sb.AppendLine($"- **Post-Study Remediation Loop**: Inspect `.meloberry/study-summary.json` or run `{cmd} review insights --workspace . --top 15 --json` to retrieve hydrated weak/leech prompts, recurring distractors, and missed sub-items -> strengthen explanations, callouts, or mnemonics in `build_study.py` / `./content/*.md` (preserving `refKey` values so SRS history reconciles) -> `{cmd} draft sync ./session.json --workspace . --json` -> `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
         sb.AppendLine();
     }
 
@@ -112,7 +113,7 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- **Curriculum Presets**: `{cmd} preset list --json`, `{cmd} preset show <id> --json`, `{cmd} preset apply <id> --workspace . --json`.");
         sb.AppendLine($"- **Layout Profiles**: `{cmd} layout get --json` (non-default overrides), `{cmd} layout get mcq --json`, `{cmd} layout set <target> <prop> <val> --json`, `{cmd} layout --help --json`.");
         sb.AppendLine($"- **One-Shot Build & Packages**: `{cmd} build --help --json` (ephemeral WebApp builds), `{cmd} pkg --help --json` (`.mbypkg` v0 export/import).");
-        sb.AppendLine($"- **Spaced-Repetition Review**: `{cmd} review status --json`, `{cmd} review --help --json` (cross-workspace due decks).");
+        sb.AppendLine($"- **Spaced-Repetition & Diagnostics**: `{cmd} review status --json`, `{cmd} review insights --workspace . --json`, `{cmd} review cram --json`, `{cmd} review --help --json` (due decks, non-destructive exam cramming, and hydrated weak-item dossiers).");
         sb.AppendLine();
     }
 

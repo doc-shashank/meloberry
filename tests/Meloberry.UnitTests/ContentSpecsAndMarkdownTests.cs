@@ -297,12 +297,13 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
         var schemaHandler = scope.ServiceProvider.GetRequiredService<GetSchemaHandler>();
 
         // Contributed non-content topics resolve cleanly via ISchemaTopicContributor
-        var contribRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["layouts", "build", "pkg", "analyze"]));
+        var contribRes = await schemaHandler.HandleAsync(new GetSchemaQuery(["layouts", "build", "pkg", "verify", "analyze"]));
         Assert.True(contribRes.IsSuccess, contribRes.Error?.Description);
         Assert.NotNull(contribRes.Value.LayoutProperties);
         Assert.NotEmpty(contribRes.Value.LayoutProperties!);
         Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "build");
         Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "pkg");
+        Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "verify");
         Assert.Contains(contribRes.Value.Schemas, s => s.Topic == "analyze");
 
         // Variant-aware starter templates via Subtype

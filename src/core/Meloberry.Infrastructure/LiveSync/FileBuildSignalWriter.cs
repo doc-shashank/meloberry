@@ -126,6 +126,43 @@ public sealed class FileBuildSignalWriter(
         return await AppendEventEntryAsync(signalDir, entry, cancellationToken);
     }
 
+    public async Task<string> WriteStudySessionCompletedSignalAsync(
+        StudySessionSignalRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var effectiveWorkspacePath = !string.IsNullOrWhiteSpace(request.WorkspacePath)
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.WorkspacePath.Trim())
+            : workingDirectoryProvider.GetCurrentDirectory();
+
+        var signalDir = !string.IsNullOrWhiteSpace(request.SignalDirectory)
+            ? workingDirectoryProvider.NormalizeDirectoryPath(request.SignalDirectory.Trim())
+            : effectiveWorkspacePath;
+
+        var meta = metadataProvider.GetMetadata();
+        var summary = $"Study ({request.SessionMode}): accuracy={request.GradedAccuracyPercent:F1}%, due={request.DueCount}, leeches={request.LeechCount}";
+        var entry = new WorkspaceEventLogEntry(
+            Version: 0,
+            Id: Guid.NewGuid().ToString("N"),
+            Timestamp: DateTimeOffset.UtcNow.ToString("O"),
+            Event: "study_session_completed",
+            Source: NormalizeOptional(request.Source),
+            Producer: $"{meta.ExecutableName}/{meta.Version}",
+            WorkspacePath: SanitizeValue(effectiveWorkspacePath),
+            Op: SanitizeValue(request.SessionMode),
+            Summary: SanitizeValue(summary),
+            TargetComponentId: null,
+            TargetSpecId: null,
+            ChangedIds: request.WeakRefKeys is { Count: > 0 } ? request.WeakRefKeys : null,
+            WorkspaceId: SanitizeValue(request.WorkspaceId),
+            WebOutputPath: null,
+            Title: null,
+            ChangedAssets: null);
+
+        return await AppendEventEntryAsync(signalDir, entry, cancellationToken);
+    }
+
     private async Task<string> AppendEventEntryAsync(
         string signalDir,
         WorkspaceEventLogEntry entry,

@@ -62,6 +62,7 @@ public static class GuiServiceRegistration
         RegisterController<PdfRpcController>(services, PdfRpcController.SupportedMethods);
         RegisterController<MediaRpcController>(services, MediaRpcController.SupportedMethods);
         RegisterController<ReviewRpcController>(services, ReviewRpcController.SupportedMethods);
+        RegisterController<AnalyticsRpcController>(services, AnalyticsRpcController.SupportedMethods);
         RegisterController<ShellRpcController>(services, ShellRpcController.SupportedMethods);
 
         return services;

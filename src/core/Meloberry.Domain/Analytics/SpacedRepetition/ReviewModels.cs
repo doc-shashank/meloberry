@@ -15,6 +15,7 @@ public sealed class ReviewCardState
     public const double DefaultMultiplier = 2.0;
     public const double MinMultiplier = 1.3;
     public const double MaxMultiplier = 3.5;
+    public const int DefaultLeechThreshold = 4;
 
     private ReviewCardState(
         string workspaceId,
@@ -26,7 +27,11 @@ public sealed class ReviewCardState
         int lapses,
         DateTimeOffset? lastReviewedAtUtc,
         DateTimeOffset nextDueAtUtc,
-        ReviewOutcome? lastOutcome)
+        ReviewOutcome? lastOutcome,
+        string? refKey,
+        string? componentId,
+        string? topicTitle,
+        bool isLeech)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(questionId);
@@ -42,6 +47,10 @@ public sealed class ReviewCardState
         LastReviewedAtUtc = lastReviewedAtUtc?.ToUniversalTime();
         NextDueAtUtc = nextDueAtUtc.ToUniversalTime();
         LastOutcome = lastOutcome;
+        RefKey = NormalizeOptionalKey(refKey);
+        ComponentId = NormalizeOptionalText(componentId);
+        TopicTitle = NormalizeOptionalText(topicTitle);
+        IsLeech = isLeech;
     }
 
     public string WorkspaceId { get; private set; }
@@ -54,6 +63,10 @@ public sealed class ReviewCardState
     public DateTimeOffset? LastReviewedAtUtc { get; private set; }
     public DateTimeOffset NextDueAtUtc { get; private set; }
     public ReviewOutcome? LastOutcome { get; private set; }
+    public string? RefKey { get; private set; }
+    public string? ComponentId { get; private set; }
+    public string? TopicTitle { get; private set; }
+    public bool IsLeech { get; private set; }
 
     public bool IsDue(DateTimeOffset asOfUtc) => NextDueAtUtc <= asOfUtc.ToUniversalTime();
 
@@ -61,7 +74,10 @@ public sealed class ReviewCardState
         string workspaceId,
         string questionId,
         string questionKind,
-        DateTimeOffset initialDueAtUtc)
+        DateTimeOffset initialDueAtUtc,
+        string? refKey = null,
+        string? componentId = null,
+        string? topicTitle = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceId))
             return new Error("Review.InvalidWorkspaceId", "Workspace ID is required for review card state.", ErrorType.Validation);
@@ -80,7 +96,11 @@ public sealed class ReviewCardState
             lapses: 0,
             lastReviewedAtUtc: null,
             nextDueAtUtc: initialDueAtUtc.ToUniversalTime(),
-            lastOutcome: null);
+            lastOutcome: null,
+            refKey: refKey,
+            componentId: componentId,
+            topicTitle: topicTitle,
+            isLeech: false);
     }
 
     public static ReviewCardState Rehydrate(
@@ -93,8 +113,26 @@ public sealed class ReviewCardState
         int lapses,
         DateTimeOffset? lastReviewedAtUtc,
         DateTimeOffset nextDueAtUtc,
-        ReviewOutcome? lastOutcome = null) =>
-        new(workspaceId, questionId, questionKind, intervalDays, multiplier, reps, lapses, lastReviewedAtUtc, nextDueAtUtc, lastOutcome);
+        ReviewOutcome? lastOutcome = null,
+        string? refKey = null,
+        string? componentId = null,
+        string? topicTitle = null,
+        bool? isLeech = null) =>
+        new(
+            workspaceId,
+            questionId,
+            questionKind,
+            intervalDays,
+            multiplier,
+            reps,
+            lapses,
+            lastReviewedAtUtc,
+            nextDueAtUtc,
+            lastOutcome,
+            refKey,
+            componentId,
+            topicTitle,
+            isLeech ?? (lapses >= DefaultLeechThreshold));
 
     public ReviewCardState WithUpdatedSchedule(
         string questionKind,
@@ -104,10 +142,17 @@ public sealed class ReviewCardState
         int lapses,
         DateTimeOffset reviewedAtUtc,
         DateTimeOffset nextDueAtUtc,
-        ReviewOutcome outcome) =>
-        new(
+        ReviewOutcome outcome,
+        string? questionIdOverride = null,
+        string? refKey = null,
+        string? componentId = null,
+        string? topicTitle = null,
+        int leechThreshold = DefaultLeechThreshold)
+    {
+        int effectiveThreshold = Math.Max(1, leechThreshold);
+        return new(
             WorkspaceId,
-            QuestionId,
+            string.IsNullOrWhiteSpace(questionIdOverride) ? QuestionId : questionIdOverride,
             string.IsNullOrWhiteSpace(questionKind) ? QuestionKind : questionKind,
             intervalDays,
             multiplier,
@@ -115,7 +160,18 @@ public sealed class ReviewCardState
             lapses,
             reviewedAtUtc,
             nextDueAtUtc,
-            outcome);
+            outcome,
+            NormalizeOptionalKey(refKey) ?? RefKey,
+            NormalizeOptionalText(componentId) ?? ComponentId,
+            NormalizeOptionalText(topicTitle) ?? TopicTitle,
+            lapses >= effectiveThreshold);
+    }
+
+    private static string? NormalizeOptionalKey(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
+
+    private static string? NormalizeOptionalText(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
 public sealed record ReviewLogEntry(
@@ -129,7 +185,11 @@ public sealed record ReviewLogEntry(
     double PreviousMultiplier,
     double NewMultiplier,
     long TimeSpentMs,
-    string? SourceSessionWorkspaceId = null);
+    string? SourceSessionWorkspaceId = null,
+    string? RefKey = null,
+    string SessionMode = SessionModes.Standard,
+    IReadOnlyList<string>? SelectedDistractors = null,
+    IReadOnlyList<SubItemResult>? MissedSubItems = null);
 
 public sealed record ReviewScheduleResult(
     ReviewCardState UpdatedState,

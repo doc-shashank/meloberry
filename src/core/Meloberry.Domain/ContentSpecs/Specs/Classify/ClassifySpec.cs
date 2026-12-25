@@ -38,6 +38,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
         public string Category => "question";
         public string DisplayName => "Classification";
         public QuestionType? QuestionType => Ir.QuestionType.Classify;
+        public bool IsCompositeQuestion => true;
 
         public IEnumerable<string> EnumerateQuestionMarkdownStrings(Question question)
         {

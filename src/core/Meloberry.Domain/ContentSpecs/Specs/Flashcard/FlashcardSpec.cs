@@ -14,6 +14,9 @@ public sealed class FlashcardSpecDescriptor : IContentSpecDescriptor
     public string Category => "question";
     public string DisplayName => "Flashcard";
     public QuestionType? QuestionType => Ir.QuestionType.Flashcard;
+    public QuestionGradingKind GradingKind => QuestionGradingKind.Flashcard;
+    public long EasyCeilingMs => 12_000;
+    public long HardFloorMs => 45_000;
 
     public void CollectQuestionAssets(Question question, List<string> assets)
     {

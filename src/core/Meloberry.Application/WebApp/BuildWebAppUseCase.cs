@@ -19,7 +19,8 @@ public sealed record CompileWebAppCommand(
     string? ThemeOverride = null,
     bool PublishEventBus = true,
     IReadOnlyDictionary<string, SlideOriginMetadata>? SlideOrigins = null,
-    bool SingleFile = false);
+    bool SingleFile = false,
+    string SessionMode = "standard");
 
 public sealed record CompileWebAppResponse(
     string TargetId,
@@ -84,7 +85,8 @@ public sealed class CompileWebAppHandler(
         var webRes = await webAppGenerator.GenerateForSessionAsync(
             ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory,
             includeAllThemes: true, command.ThemeOverride, cancellationToken, command.SlideOrigins,
-            singleFile: command.SingleFile);
+            singleFile: command.SingleFile,
+            sessionMode: command.SessionMode);
 
         if (!webRes.IsSuccess) return webRes.Error!;
         var webDir = Path.GetDirectoryName(webRes.Value) ?? webRes.Value;

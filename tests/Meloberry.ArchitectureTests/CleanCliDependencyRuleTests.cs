@@ -371,6 +371,7 @@ public sealed class CleanCliDependencyRuleTests
         "Pdf",
         "Media",
         "Analytics",
+        "Verification",
         "LiveSync",
         "AgentBridge"
     };
@@ -387,6 +388,7 @@ public sealed class CleanCliDependencyRuleTests
         ["Pdf"] = ["Kernel", "Pdf"],
         ["Media"] = ["Kernel", "Media", "LiveSync"],
         ["Analytics"] = ["Kernel", "Analytics"],
+        ["Verification"] = ["Kernel", "Verification"],
         ["LiveSync"] = ["Kernel", "LiveSync"],
         ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "AgentBridge"]
     };

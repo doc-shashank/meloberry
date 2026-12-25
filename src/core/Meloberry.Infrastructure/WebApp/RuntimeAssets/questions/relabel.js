@@ -251,6 +251,7 @@
 
       checkBtn.addEventListener('click', () => {
         let allOk = true;
+        const subResults = [];
         boxes.forEach(b => {
           const assignedId = st.assignedChipByBox[b.index];
           const assignedItem = assignedId !== undefined ? chipById.get(assignedId) : null;
@@ -259,8 +260,10 @@
           btn?.classList.remove('correct', 'wrong', 'revealed');
           btn?.classList.add(ok ? 'correct' : 'wrong');
           if (!ok) allOk = false;
+          subResults.push({ subItemId: `pin-${b.index}`, label: b.label || `Pin #${b.index}`, passed: ok, selectedValue: assignedItem?.label || '' });
         });
         st.checked = true; st.isCorrect = allOk;
+        if (m) m.subItemResults = subResults;
         unlockZoom();
         renderBankUi();
         MBY.helpers.recordGradeAttempt(m, allOk);
@@ -321,6 +324,7 @@
 
       checkBtn.addEventListener('click', () => {
         let allOk = true, anyFuzzy = false;
+        const subResults = [];
         boxes.forEach(b => {
           const inp = recallInputMap.get(b.index), expEl = recallExpectedMap.get(b.index), btn = boxBtnMap.get(b.index);
           const val = inp?.value || '';
@@ -337,8 +341,10 @@
             allOk = false; inp?.classList.add('wrong'); btn?.classList.add('wrong');
             if (expEl) { expEl.textContent = 'Answer: ' + b.label; expEl.classList.remove('hidden'); }
           }
+          subResults.push({ subItemId: `pin-${b.index}`, label: b.label || `Pin #${b.index}`, passed: verdict !== 'wrong', selectedValue: val });
         });
         st.checked = true; st.isCorrect = allOk;
+        if (m) m.subItemResults = subResults;
         unlockZoom();
         MBY.helpers.recordGradeAttempt(m, allOk);
         MBY.helpers.setFeedbackMessage(feedback, allOk ? (anyFuzzy ? 'Almost Correct!' : 'All labels correct!') : 'Review highlighted labels.', allOk);

@@ -42,7 +42,7 @@
       overrideBtn.classList.add('hidden');
       if (explanationBox) explanationBox.classList.add('hidden');
       retryBtn.classList.add('hidden');
-      if (m) m.isCorrect = null;
+      if (m) { m.isCorrect = null; m.subItemResults = null; }
       if (onAnswered) onAnswered();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }, st.checked);
@@ -56,6 +56,7 @@
 
     checkBtn.addEventListener('click', () => {
       let allOk = true, anyFuzzy = false;
+      const subResults = [];
       inputs.forEach((inp, idx) => {
         st.values[idx] = inp.value;
         const slot = fb.blanks[idx];
@@ -64,8 +65,10 @@
         if (verdict === 'exact') { inp.classList.add('correct'); expectedEls[idx]?.classList.add('hidden'); }
         else if (verdict === 'fuzzy') { inp.classList.add('fuzzy-ok'); anyFuzzy = true; if (expectedEls[idx]) { expectedEls[idx].innerHTML = 'Accepted: ' + (slot?.primaryAnswerHtml || ''); ctx.renderMathIn(expectedEls[idx]); expectedEls[idx].classList.remove('hidden'); } }
         else { inp.classList.add('wrong'); allOk = false; if (expectedEls[idx]) { expectedEls[idx].innerHTML = 'Answer: ' + (slot?.primaryAnswerHtml || ''); ctx.renderMathIn(expectedEls[idx]); expectedEls[idx].classList.remove('hidden'); } }
+        subResults.push({ subItemId: `blank-${idx + 1}`, label: slot?.answers?.[0] ? `Blank ${idx + 1} (${slot.answers[0]})` : `Blank ${idx + 1}`, passed: verdict !== 'wrong', selectedValue: inp.value || '' });
       });
       st.checked = true; st.isCorrect = allOk; st.overridden = false;
+      if (m) m.subItemResults = subResults;
       MBY.helpers.recordGradeAttempt(m, allOk);
       applyGradeUi(allOk, anyFuzzy);
       if (onAnswered) onAnswered();
@@ -75,7 +78,7 @@
     overrideBtn.addEventListener('click', () => {
       st.isCorrect = true; st.overridden = true;
       inputs.forEach(inp => { inp.classList.remove('wrong'); inp.classList.add('correct'); });
-      if (m) m.isCorrect = true;
+      if (m) { m.isCorrect = true; if (Array.isArray(m.subItemResults)) m.subItemResults = m.subItemResults.map(r => ({ ...r, passed: true })); }
       MBY.helpers.setFeedbackMessage(feedback, 'Marked correct (self-override).', true);
       overrideBtn.classList.add('hidden');
       retryBtn.classList.remove('hidden');

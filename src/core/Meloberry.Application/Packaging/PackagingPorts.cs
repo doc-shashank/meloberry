@@ -64,6 +64,11 @@ public sealed record PackageInspectionResult(
     string? CoverThumbnailDataUri = null,
     IReadOnlyList<string>? ConflictingSessionIds = null);
 
+public sealed record QuestionOriginMetadata(
+    string SourceWorkspaceId,
+    string SourceQuestionId,
+    string? SourceRefKey = null);
+
 public sealed record CoursePackSessionSource(
     StudySession Session,
     string StorageDirectory);
@@ -96,7 +101,8 @@ public interface IPackageExporter
 {
     Task<Result<string>> ExportSessionAsync(
         StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
-        string? outputPath, string targetPlatform = "desktop", bool includeLayouts = false, CancellationToken cancellationToken = default);
+        string? outputPath, string targetPlatform = "desktop", bool includeLayouts = false, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, QuestionOriginMetadata>? questionOrigins = null);
 
     Task<Result<string>> ExportCourseAsync(
         string courseId,

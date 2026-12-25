@@ -24,6 +24,17 @@ public sealed record AssetsSignalRequest(
     string? Source = null,
     string? SignalDirectory = null);
 
+public sealed record StudySessionSignalRequest(
+    string WorkspacePath,
+    string WorkspaceId,
+    string SessionMode,
+    double GradedAccuracyPercent,
+    int DueCount,
+    int LeechCount,
+    IReadOnlyList<string>? WeakRefKeys = null,
+    string? Source = null,
+    string? SignalDirectory = null);
+
 public interface IBuildSignalWriter
 {
     Task<string> WriteWebAppBuiltSignalAsync(BuildSignalRequest request, CancellationToken cancellationToken = default);
@@ -32,6 +43,9 @@ public interface IBuildSignalWriter
         Task.FromResult(string.Empty);
 
     Task<string> WriteAssetsUpdatedSignalAsync(AssetsSignalRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(string.Empty);
+
+    Task<string> WriteStudySessionCompletedSignalAsync(StudySessionSignalRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(string.Empty);
 }
 

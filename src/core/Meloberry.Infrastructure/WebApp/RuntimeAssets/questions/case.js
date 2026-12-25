@@ -80,6 +80,17 @@
         parentMetric.checkAttempts = attemptsSum;
         parentMetric.isCorrect = allChecked ? allCorrect : null;
         parentMetric.firstTryCorrect = allChecked ? allFirstTry : null;
+        parentMetric.subItemResults = subQuestions.map((sq, idx) => {
+          const sm = ctx.metricById.get(sq.id);
+          const fcR = String(sm?.flashcardRating || '').toLowerCase();
+          const passed = sq.kind === 'flashcard'
+            ? (fcR === 'known' || fcR === 'hard' || fcR === 'good' || fcR === 'easy')
+            : (sm?.isCorrect === true);
+          const sel = sq.kind === 'flashcard'
+            ? (sm?.flashcardRating || null)
+            : (Array.isArray(sm?.selectedOptionIndices) && sm.selectedOptionIndices.length > 0 ? '[' + sm.selectedOptionIndices.join(',') + ']' : null);
+          return { subItemId: sq.id, label: `Part ${idx + 1} (${MBY.kindLabels[sq.kind] || sq.kind})`, passed, selectedValue: sel };
+        });
       }
       if (explanationBox && (allChecked || allFlashcardsRated)) explanationBox.classList.remove('hidden');
     }
@@ -97,8 +108,11 @@
         const sq = subQuestions[idx];
         const sm = sq ? ctx.metricById.get(sq.id) : null;
         tab.classList.toggle('active', idx === st.activePartIdx);
-        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || (sm.isCorrect !== false && sm.flashcardRating === 'known'))));
-        tab.classList.toggle('wrong', !!(sm && sm.isCorrect === false));
+        const fcR = String(sm?.flashcardRating || '').toLowerCase();
+        const fcOk = fcR === 'known' || fcR === 'hard' || fcR === 'good' || fcR === 'easy';
+        const fcBad = fcR === 'needsreview' || fcR === 'again';
+        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || (sm.isCorrect !== false && fcOk))));
+        tab.classList.toggle('wrong', !!(sm && (sm.isCorrect === false || fcBad)));
       });
     }
 

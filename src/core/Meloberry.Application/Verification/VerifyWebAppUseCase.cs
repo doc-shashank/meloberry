@@ -1,6 +1,6 @@
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Application.Analytics;
+namespace Meloberry.Application.Verification;
 
 public sealed record VerifyWebAppCommand(
     string WebDirectory,
@@ -14,7 +14,7 @@ public sealed class VerifyWebAppHandler(IHeadlessWebAppVerifier verifier)
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(command.WebDirectory))
-            return new Error("Verify.InvalidArgs", "Provide a WebApp output directory.", ErrorType.Validation);
+            return new Error("Verify.InvalidArgs", "Provide a WebApp output directory or single-file HTML path.", ErrorType.Validation);
 
         int timeout = Math.Clamp(command.TimeoutSeconds, 5, 180);
         return await verifier.VerifyAsync(command.WebDirectory, command.StaticOnly, timeout, cancellationToken);

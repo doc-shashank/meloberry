@@ -1722,9 +1722,9 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var completedAt = DateTimeOffset.UtcNow.AddDays(-2);
             var report = new SessionAnalysisReport(
-                "0.0", session.Id, "GUI Review Quiz",
+                "1.0", session.Id, "GUI Review Quiz",
                 completedAt.AddMinutes(-1).ToString("O"), completedAt.ToString("O"), 60_000,
-                new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, 0, 0, 0),
+                new SessionAnalysisSummary(1, 1, 0, 0, 0, 0, new FlashcardRatingCounts(0, 0, 0, 0), 0),
                 [new SlideAnalysisEntry(1, qId, "mcq", 10_000, 1, 1, [2], [1], false, false, null, null)],
                 [qId]);
             var recRes = await recorder.HandleAsync(new RecordAnalysisToScheduleCommand(report));
@@ -1742,6 +1742,53 @@ public sealed class GuiRpcRouterAndControllersTests
 
             var closeRes = await CallRpcAsync(router, "viewer.close");
             Assert.True(closeRes.GetProperty("ok").GetBoolean(), closeRes.GetRawText());
+
+            // Analytics RPCs: dashboard, insights, examTarget set/delete, leechThreshold, ingestReport, ingestFolder & review.openCramDeck
+            var examSetRes = await CallRpcAsync(router, "analytics.examTarget.set", new
+            {
+                workspaceId = session.Id,
+                examName = "Math Quiz Exam",
+                targetDateUtc = DateTimeOffset.UtcNow.AddDays(10).ToString("O"),
+                dailyCap = 25
+            });
+            Assert.True(examSetRes.GetProperty("ok").GetBoolean(), examSetRes.GetRawText());
+
+            var dashRes = await CallRpcAsync(router, "analytics.dashboard", new { workspaceId = session.Id, windowDays = 30 });
+            Assert.True(dashRes.GetProperty("ok").GetBoolean(), dashRes.GetRawText());
+            var dashData = dashRes.GetProperty("data");
+            Assert.Equal(1, dashData.GetProperty("kpis").GetProperty("totalTrackedCards").GetInt32());
+            Assert.Equal(14, dashData.GetProperty("forecast14Days").GetArrayLength());
+            Assert.Equal(1, dashData.GetProperty("examTargets").GetArrayLength());
+
+            var insRes = await CallRpcAsync(router, "analytics.insights", new { workspaceId = session.Id, top = 10 });
+            Assert.True(insRes.GetProperty("ok").GetBoolean(), insRes.GetRawText());
+            Assert.Contains("2+2?", insRes.GetProperty("data").GetProperty("items")[0].GetProperty("promptExcerpt").GetString());
+
+            var threshRes = await CallRpcAsync(router, "analytics.leechThreshold.set", new { leechThreshold = 1 });
+            Assert.True(threshRes.GetProperty("ok").GetBoolean(), threshRes.GetRawText());
+            Assert.Equal(1, threshRes.GetProperty("data").GetProperty("activeLeechCount").GetInt32());
+
+            var cramOpenRes = await CallRpcAsync(router, "review.openCramDeck", new { workspaceId = session.Id, limit = 10, leechesOnly = true });
+            Assert.True(cramOpenRes.GetProperty("ok").GetBoolean(), cramOpenRes.GetRawText());
+            Assert.Equal("cram", cramOpenRes.GetProperty("data").GetProperty("sessionMode").GetString());
+            Assert.True((await CallRpcAsync(router, "viewer.close")).GetProperty("ok").GetBoolean());
+
+            // Offline folder import deduplicates already-ingested reports and imports new ones
+            var importDir = fixture.SubDir("offline_imports");
+            var newCompleted = DateTimeOffset.UtcNow.AddHours(-1);
+            var report2 = report with { CompletedAtUtc = newCompleted.ToString("O"), StartedAtUtc = newCompleted.AddMinutes(-1).ToString("O") };
+            var jsonOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            await File.WriteAllTextAsync(Path.Combine(importDir, "run1.analysis.json"), JsonSerializer.Serialize(report, jsonOpts));
+            await File.WriteAllTextAsync(Path.Combine(importDir, "run2.analysis.json"), JsonSerializer.Serialize(report2, jsonOpts));
+
+            var folderRes = await CallRpcAsync(router, "analytics.ingestFolder", new { folderPath = importDir });
+            Assert.True(folderRes.GetProperty("ok").GetBoolean(), folderRes.GetRawText());
+            Assert.Equal(1, folderRes.GetProperty("data").GetProperty("importedCount").GetInt32());
+            Assert.Equal(1, folderRes.GetProperty("data").GetProperty("duplicateCount").GetInt32());
+
+            var examDelRes = await CallRpcAsync(router, "analytics.examTarget.delete", new { workspaceId = session.Id });
+            Assert.True(examDelRes.GetProperty("ok").GetBoolean(), examDelRes.GetRawText());
+            Assert.True(examDelRes.GetProperty("data").GetProperty("deleted").GetBoolean());
         }
     }
 

@@ -85,13 +85,13 @@ public sealed class AssetMarkdownTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "verify.latest.json"), """{"passed":true}""");
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "run1.analysis.json"), """
         {
-          "schemaVersion": "0.0",
+          "schemaVersion": "1.0",
           "workspaceId": "Session_20261129_100000_000",
           "title": "Single Bundle",
           "startedAtUtc": "2026-11-29T09:00:00Z",
           "completedAtUtc": "2026-11-29T09:05:00Z",
           "totalDurationMs": 1000,
-          "summary": { "totalSlides": 1, "mcqTotal": 0, "mcqCorrectFirstTry": 0, "mcqCorrectFinal": 0, "mcqAccuracyPercent": 0, "flashcardTotal": 0, "flashcardKnown": 0, "flashcardNeedsReview": 0, "articleSlidesViewed": 1 },
+          "summary": { "totalSlides": 1, "gradedTotal": 0, "gradedCorrectFirstTry": 0, "gradedCorrectFinal": 0, "gradedAccuracyPercent": 0, "flashcardTotal": 0, "flashcardRatings": { "again": 0, "hard": 0, "good": 0, "easy": 0 }, "articleSlidesViewed": 1 },
           "slides": [],
           "weakItemIds": []
         }
@@ -119,13 +119,13 @@ public sealed class AssetMarkdownTests : IDisposable
         // Root-level analysis files are ignored (only reports/*.analysis.json is canonical)
         await File.WriteAllTextAsync(Path.Combine(bundleDir, "root_run.analysis.json"), """
         {
-          "schemaVersion": "0.0",
+          "schemaVersion": "1.0",
           "workspaceId": "Session_20261129_100000_000",
           "title": "Bundle",
           "startedAtUtc": "2026-11-29T08:00:00Z",
           "completedAtUtc": "2026-11-29T08:05:00Z",
           "totalDurationMs": 1000,
-          "summary": { "totalSlides": 1, "mcqTotal": 1, "mcqCorrectFirstTry": 1, "mcqCorrectFinal": 1, "mcqAccuracyPercent": 100, "flashcardTotal": 0, "flashcardKnown": 0, "flashcardNeedsReview": 0, "articleSlidesViewed": 0 },
+          "summary": { "totalSlides": 1, "gradedTotal": 1, "gradedCorrectFirstTry": 1, "gradedCorrectFinal": 1, "gradedAccuracyPercent": 100, "flashcardTotal": 0, "flashcardRatings": { "again": 0, "hard": 0, "good": 0, "easy": 0 }, "articleSlidesViewed": 0 },
           "slides": [],
           "weakItemIds": []
         }
@@ -137,13 +137,13 @@ public sealed class AssetMarkdownTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "corrupt.analysis.json"), "{bad json");
         await File.WriteAllTextAsync(Path.Combine(reportsDir, "sub_run.analysis.json"), """
         {
-          "schemaVersion": "0.0",
+          "schemaVersion": "1.0",
           "workspaceId": "Session_20261129_100000_000",
           "title": "Bundle",
           "startedAtUtc": "2026-11-29T10:00:00Z",
           "completedAtUtc": "2026-11-29T10:15:00Z",
           "totalDurationMs": 1500,
-          "summary": { "totalSlides": 1, "mcqTotal": 1, "mcqCorrectFirstTry": 1, "mcqCorrectFinal": 1, "mcqAccuracyPercent": 100, "flashcardTotal": 0, "flashcardKnown": 0, "flashcardNeedsReview": 0, "articleSlidesViewed": 0 },
+          "summary": { "totalSlides": 1, "gradedTotal": 1, "gradedCorrectFirstTry": 1, "gradedCorrectFinal": 1, "gradedAccuracyPercent": 100, "flashcardTotal": 0, "flashcardRatings": { "again": 0, "hard": 0, "good": 0, "easy": 0 }, "articleSlidesViewed": 0 },
           "slides": [],
           "weakItemIds": []
         }
