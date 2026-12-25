@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="styles/paper-theme.css" />
   <link rel="stylesheet" href="styles/base.css" />
   <link rel="stylesheet" href="styles/chrome.css" />
-  <link rel="stylesheet" href="styles/landing.css" />
+  <link rel="stylesheet" href="styles/home-library.css" />
   <link rel="stylesheet" href="styles/organize.css" />
   <link rel="stylesheet" href="styles/studio.css" />
   <link rel="stylesheet" href="styles/viewer.css" />
@@ -85,27 +85,35 @@
 
               <div id="wsUnifiedMenu" class="dropdown-menu dropdown-menu-left ws-unified-menu hidden">
                 <div class="ws-menu-section-head">
-                  <span class="dropdown-heading">Active Workspace</span>
+                  <span class="dropdown-heading">Active Session</span>
                   <span id="wsMenuStatusBadge" class="pill">None</span>
                 </div>
                 <div class="ws-menu-current">
-                  <strong id="workspace-path-label" class="ws-menu-current-name">No Active Workspace</strong>
+                  <strong id="workspace-path-label" class="ws-menu-current-name">No Active Session</strong>
                   <small id="wsMenuCurrentPath" class="ws-menu-current-path hidden"></small>
                 </div>
                 <button id="btnMenuRecentWorkspaces" class="dropdown-item dropdown-item-row" type="button" aria-expanded="false">
-                  <span>Recent...</span>
+                  <span>Switch Session...</span>
                   <span class="icon-slot" data-icon="ui/chevron-right" aria-hidden="true"></span>
+                </button>
+                <button id="btnMenuPullSession" class="dropdown-item" type="button" disabled>
+                  <span>Pull Session Metadata...</span>
+                  <small>Export raw draft &amp; session JSON to a folder</small>
                 </button>
 
                 <div class="menu-divider"></div>
 
                 <div class="ws-menu-section-head">
-                  <span class="dropdown-heading">AGENTS.md</span>
+                  <span class="dropdown-heading">AI Workbench (AGENTS.md)</span>
                   <span id="wsAgentsBadge" class="pill">Unavailable</span>
                 </div>
+                <button id="btnMenuCheckoutAi" class="dropdown-item" type="button" disabled>
+                  <span>Checkout AI Workbench...</span>
+                  <small>Export disposable AGENTS.md + docs + uploads folder</small>
+                </button>
                 <button id="btnMenuInspectAgents" class="dropdown-item" type="button" disabled>
                   <span>Inspect AGENTS.md</span>
-                  <small id="agentsMenuMetrics">Activate an agentic workspace first</small>
+                  <small id="agentsMenuMetrics">No AGENTS.md in active workspace</small>
                 </button>
                 <button id="btnMenuOpenAgentsFolder" class="dropdown-item" type="button" disabled>
                   <span>Open Folder</span>
@@ -154,9 +162,8 @@
 
       <!-- Sliding Viewport Wrapper -->
       <div id="viewsViewport" class="views-viewport" style="--chrome-offset: 0px;">
-        <section id="view-landing" class="view-panel active" aria-label="Landing"></section>
-        <section id="view-create" class="view-panel" aria-label="Create New"></section>
-        <section id="view-edit" class="view-panel" aria-label="Edit Existing"></section>
+        <section id="view-landing" class="view-panel active" aria-label="Home &amp; Study Library"></section>
+        <section id="view-create" class="view-panel" aria-label="Authoring Studio"></section>
         <section id="view-viewer" class="view-panel" aria-label="Viewer"></section>
         <section id="view-analytics" class="view-panel" aria-label="Analytics"></section>
         <section id="view-media-library" class="view-panel" aria-label="Media Library"></section>
@@ -186,7 +193,7 @@
           <span id="specContentTopicBadge" class="pill pill-accent"></span>
         </div>
         <div class="row gap-6">
-          <button id="btnInsertSpecStarter" class="btn btn-xs btn-ghost" type="button" title="Insert Markdown starter template">+ Starter</button>
+          <button id="btnInsertSpecStarter" class="btn btn-xs btn-ghost" type="button" title="Insert JSON starter template">+ Starter</button>
           <button id="btnToggleSpecSyntax" class="btn btn-xs btn-ghost hidden" type="button" aria-expanded="false">? Syntax</button>
           <button id="btnCloseSpecContentModal" class="btn btn-xs btn-ghost" type="button">Close</button>
         </div>

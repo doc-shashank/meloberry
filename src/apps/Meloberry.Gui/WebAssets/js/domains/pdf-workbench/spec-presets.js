@@ -1,0 +1,80 @@
+import { esc } from "../../core/rpc.js";
+
+export const CATEGORIES = ["figure", "diagram", "chart", "table", "formula", "box", "algorithm", "region"];
+
+export const SPEC_PRESETS = {
+  relabel: {
+    label: "Relabel Preset",
+    summary: "Mask Labels ON · Pre-load Coords ON → imagePath + boxes[]",
+    obfuscateLabels: true,
+    emitCoords: true,
+    includeCaption: false,
+    tableFormat: "image"
+  },
+  "diagram-explore": {
+    label: "Diagram Explore Preset",
+    summary: "Mask Labels OFF · Pre-load Coords ON → imagePath + hotspots[]",
+    obfuscateLabels: false,
+    emitCoords: true,
+    includeCaption: false,
+    tableFormat: "image"
+  },
+  table: {
+    label: "Table Preset",
+    summary: "Markdown + Image → title, headers[] & rows[][]",
+    obfuscateLabels: false,
+    emitCoords: false,
+    includeCaption: false,
+    tableFormat: "both"
+  },
+  equation: {
+    label: "Equation (KaTeX) Preset",
+    summary: "Extracts KaTeX LaTeX math block with optional high-DPI image fallback",
+    obfuscateLabels: false,
+    emitCoords: false,
+    includeCaption: false,
+    tableFormat: "image"
+  },
+  image: {
+    label: "Image Preset",
+    summary: "Clean Bitmap · Caption OFF in PNG → imagePath + caption & alt",
+    obfuscateLabels: false,
+    emitCoords: false,
+    includeCaption: false,
+    tableFormat: "image"
+  },
+  default: {
+    label: "Question Image Preset",
+    summary: "Clean Bitmap → attaches imagePath while preserving existing text/options",
+    obfuscateLabels: false,
+    emitCoords: false,
+    includeCaption: false,
+    tableFormat: "image"
+  }
+};
+
+export function getSpecPdfPreset(specTopic) {
+  const key = String(specTopic || "").trim().toLowerCase();
+  if (key === "question-relabel") return SPEC_PRESETS.relabel;
+  if (key === "diagram_explore") return SPEC_PRESETS["diagram-explore"];
+  if (key === "formula") return SPEC_PRESETS.equation;
+  return SPEC_PRESETS[key] || SPEC_PRESETS.default;
+}
+
+export function defaultSpecTopicForCategory(cat) {
+  const c = String(cat || "").toLowerCase();
+  if (c === "table") return "table";
+  if (c === "formula") return "equation";
+  return "image";
+}
+
+export function renderLatexPreviewHtml(latex) {
+  const clean = String(latex || "").trim().replace(/^\$\$\s*/, "").replace(/\s*\$\$$/, "");
+  if (!clean) return '<span class="muted" style="font-size:11.5px;">No LaTeX extracted yet.</span>';
+  if (window.katex?.renderToString) {
+    try {
+      return window.katex.renderToString(clean, { displayMode: true, throwOnError: false });
+    } catch { /* fall back */ }
+  }
+  return `<code style="font-family:var(--font-mono);font-size:12px;">${esc(clean)}</code>`;
+}
