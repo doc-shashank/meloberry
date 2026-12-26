@@ -216,43 +216,18 @@ public sealed class ResetLayoutProfileHandler(ILayoutRepository layoutRepository
 
         if (command.Keys is null)
         {
-            if (isTier2)
-            {
-                await layoutRepository.DeleteProfileAsync(normalizedType, cancellationToken);
-                return inheritedProfile;
-            }
-
-            await layoutRepository.SaveProfilesAsync([defaults], cancellationToken);
-            return defaults;
+            await layoutRepository.DeleteProfileAsync(normalizedType, cancellationToken);
+            return inheritedProfile;
         }
 
         var updated = allProfiles.TryGetValue(normalizedType, out var existing)
             ? existing
             : GetLayoutBoundsHandler.ResolveEffectiveProfile(allProfiles, normalizedType);
-        allProfiles[normalizedType] = updated;
 
         foreach (var canonical in canonicalKeysToReset)
-            updated.SetProperty(canonical, inheritedProfile.GetValue(canonical));
-
-        if (isTier2 && ProfilesMatch(updated, inheritedProfile))
-        {
-            await layoutRepository.DeleteProfileAsync(normalizedType, cancellationToken);
-            return inheritedProfile;
-        }
+            updated.ClearOverride(canonical, inheritedProfile.GetValue(canonical));
 
         await layoutRepository.SaveProfilesAsync([updated], cancellationToken);
         return updated;
-    }
-
-    private static bool ProfilesMatch(LayoutProfile a, LayoutProfile b)
-    {
-        if (a.Values.Count != b.Values.Count)
-            return false;
-        foreach (var (key, val) in a.Values)
-        {
-            if (!string.Equals(val, b.GetValue(key), StringComparison.Ordinal))
-                return false;
-        }
-        return true;
     }
 }

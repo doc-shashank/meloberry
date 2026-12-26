@@ -57,6 +57,9 @@ public sealed class CliInvocationContext(
     public string? GetOptionValue(string name) =>
         NamedOptions.TryGetValue(name, out var list) && list.Count > 0 ? list[^1] : null;
 
+    public string? GetTrimmedOptionValue(string name) =>
+        GetOptionValue(name)?.Trim();
+
     public IReadOnlyList<string> GetOptionValues(string name) =>
         NamedOptions.TryGetValue(name, out var list) ? list : [];
 }
@@ -66,13 +69,22 @@ public interface ICommandHandler
     Task<int> InvokeAsync(CliInvocationContext context);
 }
 
+public sealed record OptionExclusion(string OptionA, string OptionB, string? Message = null);
+
+public sealed record OptionRequirement(string Option, string RequiresOption, string? Message = null);
+
 public sealed record SubcommandHelp(
     string Usage,
     string Description,
     IReadOnlyList<string>? OptionsHelp = null,
     IReadOnlyList<string>? Examples = null,
     IReadOnlySet<string>? AllowedFlagOptions = null,
-    IReadOnlySet<string>? AllowedValueOptions = null);
+    IReadOnlySet<string>? AllowedValueOptions = null,
+    int? MinArgs = null,
+    int? MaxArgs = null,
+    IReadOnlySet<string>? AllowEmptyValueOptions = null,
+    IReadOnlyList<OptionExclusion>? MutuallyExclusiveOptions = null,
+    IReadOnlyList<OptionRequirement>? RequiredWithOptions = null);
 
 public sealed record CommandDescriptor(
     string Verb,
@@ -84,7 +96,35 @@ public sealed record CommandDescriptor(
     IReadOnlyList<string>? OptionsHelp = null,
     string? Prerequisites = null,
     IReadOnlyList<string>? Examples = null,
-    IReadOnlyDictionary<string, SubcommandHelp>? Subcommands = null);
+    IReadOnlyDictionary<string, SubcommandHelp>? Subcommands = null,
+    int? MinArgs = null,
+    int? MaxArgs = null,
+    IReadOnlySet<string>? AllowEmptyValueOptions = null,
+    IReadOnlyList<OptionExclusion>? MutuallyExclusiveOptions = null,
+    IReadOnlyList<OptionRequirement>? RequiredWithOptions = null)
+{
+    public static IReadOnlySet<string> UnionFlags(IReadOnlyDictionary<string, SubcommandHelp> subcommands, params string[] extra)
+    {
+        var set = new HashSet<string>(extra, StringComparer.OrdinalIgnoreCase);
+        foreach (var sub in subcommands.Values)
+        {
+            if (sub.AllowedFlagOptions is not null)
+                set.UnionWith(sub.AllowedFlagOptions);
+        }
+        return set;
+    }
+
+    public static IReadOnlySet<string> UnionValues(IReadOnlyDictionary<string, SubcommandHelp> subcommands, params string[] extra)
+    {
+        var set = new HashSet<string>(extra, StringComparer.OrdinalIgnoreCase);
+        foreach (var sub in subcommands.Values)
+        {
+            if (sub.AllowedValueOptions is not null)
+                set.UnionWith(sub.AllowedValueOptions);
+        }
+        return set;
+    }
+}
 
 public abstract class CliCommand(CommandDescriptor descriptor)
 {

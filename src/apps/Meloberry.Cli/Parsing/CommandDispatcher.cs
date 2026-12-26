@@ -222,28 +222,63 @@ public sealed class CommandDispatcher(
         }
     }
 
+    private sealed record EffectiveCommandScope(
+        IReadOnlySet<string> Flags,
+        IReadOnlySet<string> Values,
+        string ScopeLabel,
+        string Usage,
+        int SubcommandTokenCount,
+        int? MinArgs,
+        int? MaxArgs,
+        IReadOnlySet<string> AllowEmptyValues,
+        IReadOnlyList<OptionExclusion>? Exclusions,
+        IReadOnlyList<OptionRequirement>? Requirements);
+
+    private static EffectiveCommandScope ResolveEffectiveScope(
+        CliCommand cliCommand,
+        IReadOnlyList<string> positional)
+    {
+        var desc = cliCommand.Descriptor;
+        if (positional.Count >= 1 && desc.Subcommands is not null)
+        {
+            var subKey = ResolveSubcommandKey(desc.Subcommands, positional);
+            if (subKey is not null && desc.Subcommands.TryGetValue(subKey, out var subHelp))
+            {
+                int keyTokens = subKey.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                bool hasScopedOpts = subHelp.AllowedFlagOptions is not null || subHelp.AllowedValueOptions is not null;
+                return new EffectiveCommandScope(
+                    Flags: hasScopedOpts ? (subHelp.AllowedFlagOptions ?? EmptyOptionSet) : (desc.AllowedFlagOptions ?? EmptyOptionSet),
+                    Values: hasScopedOpts ? (subHelp.AllowedValueOptions ?? EmptyOptionSet) : (desc.AllowedValueOptions ?? EmptyOptionSet),
+                    ScopeLabel: $"{desc.Verb} {subKey}",
+                    Usage: subHelp.Usage,
+                    SubcommandTokenCount: keyTokens,
+                    MinArgs: subHelp.MinArgs,
+                    MaxArgs: subHelp.MaxArgs,
+                    AllowEmptyValues: subHelp.AllowEmptyValueOptions ?? desc.AllowEmptyValueOptions ?? EmptyOptionSet,
+                    Exclusions: subHelp.MutuallyExclusiveOptions ?? desc.MutuallyExclusiveOptions,
+                    Requirements: subHelp.RequiredWithOptions ?? desc.RequiredWithOptions);
+            }
+        }
+
+        return new EffectiveCommandScope(
+            Flags: desc.AllowedFlagOptions ?? EmptyOptionSet,
+            Values: desc.AllowedValueOptions ?? EmptyOptionSet,
+            ScopeLabel: desc.Verb,
+            Usage: desc.Usage,
+            SubcommandTokenCount: 0,
+            MinArgs: desc.MinArgs,
+            MaxArgs: desc.MaxArgs,
+            AllowEmptyValues: desc.AllowEmptyValueOptions ?? EmptyOptionSet,
+            Exclusions: desc.MutuallyExclusiveOptions,
+            Requirements: desc.RequiredWithOptions);
+    }
+
     private static (IReadOnlySet<string> Flags, IReadOnlySet<string> Values, string ScopeLabel) ResolveEffectiveOptionSets(
         CliCommand cliCommand,
         IReadOnlyList<string> positional)
     {
-        if (positional.Count >= 1 && cliCommand.Descriptor.Subcommands is not null)
-        {
-            var subKey = ResolveSubcommandKey(cliCommand.Descriptor.Subcommands, positional);
-            if (subKey is not null &&
-                cliCommand.Descriptor.Subcommands.TryGetValue(subKey, out var subHelp) &&
-                (subHelp.AllowedFlagOptions is not null || subHelp.AllowedValueOptions is not null))
-            {
-                return (
-                    subHelp.AllowedFlagOptions ?? EmptyOptionSet,
-                    subHelp.AllowedValueOptions ?? EmptyOptionSet,
-                    $"{cliCommand.Descriptor.Verb} {subKey}");
-            }
-        }
-
-        return (
-            cliCommand.Descriptor.AllowedFlagOptions ?? EmptyOptionSet,
-            cliCommand.Descriptor.AllowedValueOptions ?? EmptyOptionSet,
-            cliCommand.Descriptor.Verb);
+        var scope = ResolveEffectiveScope(cliCommand, positional);
+        return (scope.Flags, scope.Values, scope.ScopeLabel);
     }
 
     private static bool TryValidateCommandOptions(
@@ -254,24 +289,78 @@ public sealed class CommandDispatcher(
         bool json,
         out int exitCode)
     {
-        var (allowedFlags, allowedValues, scopeLabel) = ResolveEffectiveOptionSets(cliCommand, positional);
+        var scope = ResolveEffectiveScope(cliCommand, positional);
 
         foreach (var (optName, values) in named)
         {
             bool isFlag = values.Count == 0;
             bool supported = isFlag
-                ? allowedFlags.Contains(optName)
-                : allowedValues.Contains(optName);
+                ? scope.Flags.Contains(optName)
+                : scope.Values.Contains(optName);
 
             if (!supported)
             {
                 exitCode = CliResultExtensions.WriteValidationError(
                     console,
                     "Cli.UnsupportedOption",
-                    $"Option '--{optName}' is not supported by command '{scopeLabel}'.",
+                    $"Option '--{optName}' is not supported by command '{scope.ScopeLabel}'.",
                     json);
                 return true;
             }
+
+            if (!isFlag && !scope.AllowEmptyValues.Contains(optName) && values.Any(string.IsNullOrWhiteSpace))
+            {
+                exitCode = CliResultExtensions.WriteValidationError(
+                    console,
+                    "Cli.InvalidArgs",
+                    $"Option '--{optName}' cannot be empty or whitespace.",
+                    json);
+                return true;
+            }
+        }
+
+        if (scope.Exclusions is { Count: > 0 })
+        {
+            foreach (var ex in scope.Exclusions)
+            {
+                if (named.ContainsKey(ex.OptionA) && named.ContainsKey(ex.OptionB))
+                {
+                    exitCode = CliResultExtensions.WriteValidationError(
+                        console,
+                        "Cli.InvalidArgs",
+                        ex.Message ?? $"Cannot specify both '--{ex.OptionA}' and '--{ex.OptionB}' together.",
+                        json);
+                    return true;
+                }
+            }
+        }
+
+        if (scope.Requirements is { Count: > 0 })
+        {
+            foreach (var req in scope.Requirements)
+            {
+                if (named.ContainsKey(req.Option) && !named.ContainsKey(req.RequiresOption))
+                {
+                    exitCode = CliResultExtensions.WriteValidationError(
+                        console,
+                        "Cli.InvalidArgs",
+                        req.Message ?? $"Option '--{req.Option}' requires '--{req.RequiresOption}'.",
+                        json);
+                    return true;
+                }
+            }
+        }
+
+        int argCount = positional.Count - scope.SubcommandTokenCount;
+        if ((scope.MinArgs.HasValue && argCount < scope.MinArgs.Value) ||
+            (scope.MaxArgs.HasValue && argCount > scope.MaxArgs.Value))
+        {
+            exitCode = CliResultExtensions.WriteValidationError(
+                console,
+                "Cli.InvalidArgs",
+                $"Usage: mby {scope.Usage}",
+                json);
+            return true;
         }
 
         exitCode = ExitCodes.Success;

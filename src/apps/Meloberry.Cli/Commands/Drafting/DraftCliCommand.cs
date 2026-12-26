@@ -16,20 +16,9 @@ public sealed class DraftCliCommand : CliCommand
 {
     private const string UsageText = "draft <get|replace|patch|comp|spec|batch|sync|finalize> [args...] [--workspace dir]";
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "placeholders", "all-themes", "single-file", "verify", "static-only", "clear", "dry-run", "include-layout", "no-validate", "new-session",
-        "use-pdf", "no-use-pdf", "allow-placeholders", "no-allow-placeholders"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "workspace", "session", "view", "title", "desc", "mode",
-        "source-text", "subtype", "qty", "notes", "modes",
-        "data", "body-file", "out", "out-parent", "timeout",
-        "export-target", "package-out", "target-platform", "theme", "attach-source"
-    };
+    private static readonly HashSet<string> ClearableMetaFields = new(StringComparer.OrdinalIgnoreCase) { "title", "desc", "source-text" };
+    private static readonly HashSet<string> ClearableSpecFields = new(StringComparer.OrdinalIgnoreCase) { "subtype", "modes", "notes" };
+    private static readonly IReadOnlyList<OptionExclusion> TargetExclusions = [new("session", "workspace", "Options '--session' and '--workspace' cannot be specified together.")];
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -65,7 +54,8 @@ public sealed class DraftCliCommand : CliCommand
                 ],
                 Examples: ["mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --use-pdf --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "use-pdf", "no-use-pdf", "allow-placeholders", "no-allow-placeholders" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "mode", "source-text", "workspace", "session" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "mode", "source-text", "workspace", "session" },
+                AllowEmptyValueOptions: ClearableMetaFields),
             ["comp"] = new(
                 "draft comp <add|rename|rm|move> [args...] [--workspace dir] [--session id]",
                 "Adds, renames, removes, or reorders (0-based index) article/quiz components.",
@@ -137,7 +127,13 @@ public sealed class DraftCliCommand : CliCommand
                 ],
                 Examples: ["mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "qty", "subtype", "modes", "notes", "data", "body-file", "workspace", "session" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "qty", "subtype", "modes", "notes", "data", "body-file", "workspace", "session" },
+                AllowEmptyValueOptions: ClearableSpecFields,
+                MutuallyExclusiveOptions:
+                [
+                    new("session", "workspace", "Options '--session' and '--workspace' cannot be specified together."),
+                    new("subtype", "modes", "Cannot specify both '--subtype' and '--modes' together. Use either '--subtype' or '--modes'.")
+                ]),
             ["spec update"] = new(
                 "draft spec update <compId> <specId> [--subtype s] [--modes csv] [--notes s] [--workspace dir] [--session id]",
                 "Updates metadata (subtype, modes, notes) on an existing spec.",
@@ -151,7 +147,8 @@ public sealed class DraftCliCommand : CliCommand
                 ],
                 Examples: ["mby draft spec update q1 mcq_1 --subtype multi --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype", "modes", "notes", "workspace", "session" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype", "modes", "notes", "workspace", "session" },
+                AllowEmptyValueOptions: ClearableSpecFields),
             ["spec rm"] = new(
                 "draft spec rm <compId> <specId> [--workspace dir] [--session id]",
                 "Removes a spec from a component.",
@@ -234,7 +231,12 @@ public sealed class DraftCliCommand : CliCommand
                 ],
                 Examples: ["mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "placeholders", "include-layout", "all-themes", "single-file", "new-session", "verify", "static-only" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "out", "out-parent", "export-target", "package-out", "target-platform", "theme", "attach-source", "timeout" })
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "out", "out-parent", "export-target", "package-out", "target-platform", "theme", "attach-source", "timeout" },
+                MutuallyExclusiveOptions:
+                [
+                    new("session", "workspace", "Options '--session' and '--workspace' cannot be specified together."),
+                    new("out", "out-parent", "Cannot specify both '-o / --out' and '--out-parent' together.")
+                ])
         };
 
     public DraftCliCommand()
@@ -243,8 +245,8 @@ public sealed class DraftCliCommand : CliCommand
             Usage: UsageText,
             Description: "Manages the workspace study draft (.meloberry/draft.json) and atomically finalizes it into a compiled WebApp.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             Prerequisites: "Subcommands: 'get [--view outline|full]', 'replace <file|->', 'patch [opts]', 'comp <add|rename|rm|move>', 'spec <add|update|rm|move|clone|move-to|set-content>', 'batch <plan.json|->', 'sync <session.json|wsId> [--dry-run]', 'finalize'. Indices are 0-based. Pass '--verbose' for full inline draft payloads.",
             OptionsHelp:
             [
@@ -289,7 +291,8 @@ public sealed class DraftCliCommand : CliCommand
                 "mby draft sync ./session.json --dry-run --workspace ./my_ws --json",
                 "mby draft finalize --workspace ./my_ws --all-themes --verify --static-only --json"
             ],
-            Subcommands: SubcommandDocs))
+            Subcommands: SubcommandDocs,
+            MutuallyExclusiveOptions: TargetExclusions))
     {
     }
 
@@ -308,44 +311,18 @@ public sealed class DraftCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            if (context.NamedOptions.ContainsKey("session") && context.NamedOptions.ContainsKey("workspace"))
-            {
-                return CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    "Options '--session' and '--workspace' cannot be specified together.",
-                    context.GlobalOptions.Json);
-            }
+            var workspace = context.GetTrimmedOptionValue("workspace");
+            var explicitSession = context.GetTrimmedOptionValue("session");
 
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "workspace", out var workspace, out var wsErr))
-                return wsErr!.Value;
-
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var explicitSession, out var sessErr))
-                return sessErr!.Value;
-
-            string? resolvedSessionId = null;
-
-            if (!string.IsNullOrWhiteSpace(explicitSession))
-            {
-                var sessionRes = await sessionResolver.ResolveTargetSessionAsync(explicitSession, workingDirectory: null, context.CancellationToken);
-                if (!sessionRes.IsSuccess)
-                    return sessionRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-                resolvedSessionId = sessionRes.Value.SessionId;
-                workspace = sessionRes.Value.StorageDirectory;
-            }
-            else if (string.IsNullOrWhiteSpace(workspace))
-            {
-                var pointerSessionId = sessionResolver.TryReadPointerSessionId();
-                if (!string.IsNullOrWhiteSpace(pointerSessionId))
-                {
-                    var sessionRes = await sessionResolver.ResolveTargetSessionAsync(pointerSessionId, workingDirectory: null, context.CancellationToken);
-                    if (sessionRes.IsSuccess)
-                    {
-                        resolvedSessionId = sessionRes.Value.SessionId;
-                        workspace = sessionRes.Value.StorageDirectory;
-                    }
-                }
-            }
+            var draftTargetRes = await sessionResolver.ResolveDraftWorkspaceAsync(
+                explicitSession,
+                workspace,
+                allowPointerFallback: true,
+                context.CancellationToken);
+            if (!draftTargetRes.IsSuccess)
+                return draftTargetRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+            workspace = draftTargetRes.Value.WorkspacePath;
+            string? resolvedSessionId = draftTargetRes.Value.SessionId;
 
             switch (sub)
             {
@@ -359,9 +336,7 @@ public sealed class DraftCliCommand : CliCommand
                             context.GlobalOptions.Json,
                             hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
 
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "view", out var rawView, out var viewErr))
-                        return viewErr!.Value;
-
+                    var rawView = context.GetTrimmedOptionValue("view");
                     var view = rawView is null
                         ? (context.GlobalOptions.Verbose ? "full" : "outline")
                         : rawView.ToLowerInvariant();
@@ -445,93 +420,32 @@ public sealed class DraftCliCommand : CliCommand
                             context.GlobalOptions.Json,
                             hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
 
-                    if (context.NamedOptions.ContainsKey("allow-placeholders"))
-                        return CliResultExtensions.WriteValidationError(
-                            context.Console,
-                            "Cli.UnsupportedOption",
-                            "Option '--allow-placeholders' is not supported for 'draft finalize'. Use '--placeholders'.",
-                            context.GlobalOptions.Json);
-
                     if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                         return timeoutErr!.Value;
 
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out", out var outDir, out var outErr))
-                        return outErr!.Value;
-
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out-parent", out var outParent, out var outParentErr))
-                        return outParentErr!.Value;
-
-                    if (outDir is not null && outParent is not null)
-                        return CliResultExtensions.WriteValidationError(
-                            context.Console,
-                            "Cli.InvalidArgs",
-                            "Cannot specify both '-o / --out' and '--out-parent' together.",
-                            context.GlobalOptions.Json);
-
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "export-target", out var rawExportTarget, out var expTargetErr))
-                        return expTargetErr!.Value;
-
-                    var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(rawExportTarget);
+                    var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(context.GetTrimmedOptionValue("export-target"));
                     if (!exportTargetRes.IsSuccess)
                         return exportTargetRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    var exportTarget = exportTargetRes.Value ?? DraftExportTarget.WebApp;
-
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "package-out", out var packageOut, out var pkgOutErr))
-                        return pkgOutErr!.Value;
-
-                    if (exportTarget == DraftExportTarget.WebApp && packageOut is not null)
-                        return CliResultExtensions.WriteValidationError(
-                            context.Console,
-                            "Cli.InvalidArgs",
-                            "Option '--package-out' cannot be used when '--export-target' is 'webApp'. Use '--export-target mbypkg' or 'both'.",
-                            context.GlobalOptions.Json);
-
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "target-platform", out var rawPlatform, out var platErr))
-                        return platErr!.Value;
-
-                    var targetPlatform = (rawPlatform ?? "desktop").ToLowerInvariant();
-                    if (targetPlatform is not ("desktop" or "android"))
-                        return CliResultExtensions.WriteValidationError(
-                            context.Console,
-                            "Cli.InvalidArgs",
-                            $"Invalid --target-platform '{rawPlatform}'. Use 'desktop' or 'android'.",
-                            context.GlobalOptions.Json);
-
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "theme", out var rawTheme, out var themeEmptyErr))
-                        return themeEmptyErr!.Value;
-
-                    var themeCheck = ThemeTokens.ValidateOptionalTheme(rawTheme);
-                    if (!themeCheck.IsSuccess)
-                        return themeCheck.ToExitCode(context.Console, context.GlobalOptions.Json);
-
-                    var attachSources = context.GetOptionValues("attach-source");
-                    if (attachSources.Any(string.IsNullOrWhiteSpace))
-                        return CliResultExtensions.WriteValidationError(
-                            context.Console,
-                            "Cli.InvalidArgs",
-                            "Option '--attach-source' cannot be empty or whitespace.",
-                            context.GlobalOptions.Json);
 
                     var finRes = await finalizeHandler.HandleAsync(
                         new FinalizeDraftCommand(
                             WorkspacePath: workspace,
                             AllowPlaceholders: context.HasFlag("placeholders"),
-                            OutputDirectory: outDir,
-                            OutputParentDirectory: outParent,
+                            OutputDirectory: context.GetTrimmedOptionValue("out"),
+                            OutputParentDirectory: context.GetTrimmedOptionValue("out-parent"),
                             IncludeAllThemes: context.HasFlag("all-themes"),
                             VerifyWeb: context.HasFlag("verify"),
                             StaticVerifyOnly: context.HasFlag("static-only"),
                             VerifyTimeoutSeconds: timeout,
-                            ExportTarget: exportTarget,
-                            PackageOutputPath: packageOut,
-                            TargetPlatform: targetPlatform,
+                            ExportTarget: exportTargetRes.Value ?? DraftExportTarget.WebApp,
+                            PackageOutputPath: context.GetTrimmedOptionValue("package-out"),
+                            TargetPlatform: context.GetTrimmedOptionValue("target-platform") ?? "desktop",
                             IncludeLayout: context.HasFlag("include-layout"),
-                            ThemeOverride: themeCheck.Value,
+                            ThemeOverride: context.GetTrimmedOptionValue("theme"),
                             SessionId: resolvedSessionId,
                             SingleFile: context.HasFlag("single-file"),
                             ForceNewSession: context.HasFlag("new-session"),
-                            AttachSourcePaths: attachSources),
+                            AttachSourcePaths: context.GetOptionValues("attach-source")),
                         context.CancellationToken);
                     if (!finRes.IsSuccess)
                         return finRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -826,9 +740,6 @@ public sealed class DraftCliCommand : CliCommand
                     if (contentErr is not null) return contentErr.Value;
 
                     var hasModes = context.NamedOptions.ContainsKey("modes");
-                    var hasSubtype = context.NamedOptions.ContainsKey("subtype");
-                    if (hasModes && hasSubtype)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot specify both '--subtype' and '--modes' together. Use either '--subtype' or '--modes'.", context.GlobalOptions.Json);
                     var modes = hasModes ? ParseModes(context.GetOptionValues("modes")) : null;
 
                     return await FinishMutateAsync(

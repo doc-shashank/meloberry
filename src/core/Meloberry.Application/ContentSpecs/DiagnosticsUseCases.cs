@@ -31,7 +31,18 @@ public sealed class LintHandler(
     {
         var resolved = await entityResolver.ResolveEntityAsync(command.Address, cancellationToken);
         if (!resolved.IsSuccess)
+        {
+            if (await entityResolver.IsDraftOnlySessionAsync(command.Address, cancellationToken))
+            {
+                var baseSessionId = command.Address.Split('#')[0].Trim();
+                return new Error(
+                    "Session.NotPublished",
+                    $"Session '{baseSessionId}' is still a draft and has not been finalized yet.",
+                    ErrorType.Validation,
+                    Hint: "Run 'mby draft finalize' first, or use 'mby check draft'.");
+            }
             return new Error("Lint.TargetNotFound", $"Target '{command.Address}' was not found.", ErrorType.NotFound);
+        }
 
         var entity = resolved.Value;
         var issues = new List<LintIssue>();

@@ -20,7 +20,9 @@ public sealed class VersionCliCommand : CliCommand
             [
                 "mby version",
                 "mby -v --json"
-            ]))
+            ],
+            MinArgs: 0,
+            MaxArgs: 0))
     {
     }
 
@@ -28,16 +30,6 @@ public sealed class VersionCliCommand : CliCommand
     {
         public Task<int> InvokeAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count != 0)
-            {
-                return Task.FromResult(CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    $"Unexpected positional argument '{context.PositionalArgs[0]}' for 'version'.",
-                    context.GlobalOptions.Json,
-                    hint: "Usage: mby version [--json]"));
-            }
-
             var meta = metadataProvider.GetMetadata();
             var text = $"{meta.ProductName} ({meta.ExecutableName}) v{meta.Version} | {meta.Runtime}";
             object payload = context.GlobalOptions.Quiet

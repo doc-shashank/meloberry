@@ -43,8 +43,7 @@ public sealed class SpecCliCommand : CliCommand
         {
             bool includeIcons = context.HasFlag("icons");
             bool includeNested = context.HasFlag("nested");
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "subtype", out var subtype, out var subtypeErr))
-                return subtypeErr!.Value;
+            var subtype = context.GetTrimmedOptionValue("subtype");
             bool includeTemplates = context.HasFlag("templates") || subtype is not null;
             bool includeSchema = context.HasFlag("schema");
             bool bareIndex = context.PositionalArgs.Count == 0 &&

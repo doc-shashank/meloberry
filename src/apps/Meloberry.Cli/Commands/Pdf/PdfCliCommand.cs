@@ -16,38 +16,7 @@ public sealed partial class PdfCliCommand : CliCommand
         "pdf <runtime|index|extract|text|unpack|render|outline|ocr|latex|ls|get|add|patch|rm|check|masks|apply-spec|batch-apply|unpack-draft|resolve-citation|model|config|cache> [args...] [--workspace dir] [--json]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "skip-model", "force", "keep-model", "include-caption", "no-include-caption", "include-captions",
-        "obfuscate-labels", "ignore-saved-masks",
-        "emit-boxes-yaml", "emit-boxes-json", "no-figures", "headings-only",
-        "coords", "no-coords", "tight-label-masks", "no-tight-label-masks",
-        "split-panels", "no-split-panels", "preserve-vectors", "no-preserve-vectors", "refresh",
-        "overlay", "include-projects", "tight-bounds", "no-tight-bounds", "offline", "no-offline",
-        "auto-install", "no-auto-install", "extract-contour", "no-extract-contour",
-        "include-metadata", "no-include-metadata",
-        "emit-manifest", "no-emit-manifest",
-        "prefer-polygon-masks", "no-prefer-polygon-masks",
-        "exclude-headers-footers", "no-exclude-headers-footers",
-        "de-hyphenate", "no-de-hyphenate",
-        "normalize-ligatures", "no-normalize-ligatures",
-        "all", "save-masks", "no-fallback",
-        "prefer-image", "no-text", "no-tables", "no-equations"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "workspace", "confidence", "iou", "out-subdir", "assets-subdir", "provider",
-        "format", "for", "pages", "page", "pattern", "out",
-        "table-format", "mask-padding", "padding", "split-level", "folder-threshold", "asset-layout", "heading",
-        "dpi", "quality", "dir", "view", "category", "min-conf",
-        "box", "rect", "poly", "number", "label", "caption", "title", "index", "move",
-        "style", "color", "match", "mask-style", "mask-color", "mask-mode",
-        "text-format", "limit",
-        "topic", "comp", "spec", "latex", "article-comp", "quiz-comp",
-        "sections", "doc", "source-path", "figure", "region"
-    };
+    private static readonly HashSet<string> ClearablePdfTextFields = new(StringComparer.OrdinalIgnoreCase) { "caption", "label", "title" };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -364,8 +333,9 @@ public sealed partial class PdfCliCommand : CliCommand
             Usage: UsageText,
             Description: "Integrated native PDF intelligence engine for text, figures, outlines, OCR, KaTeX equations, page rendering, surgical box/mask editing, draft bridging, and ONNX runtime/model management.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
+            AllowEmptyValueOptions: ClearablePdfTextFields,
             Prerequisites: "Built-in PDFium engine is always available. Run 'mby pdf runtime install' once to download the optional ONNX runtime and DocLayout-YOLO weights.",
             Examples:
             [

@@ -1033,4 +1033,39 @@ public sealed class LayoutAndWebAppTests : IDisposable
             Assert.Equal("Verify.BrowserNotFound", cdpRes.Error!.Code);
         }
     }
+
+    [Fact]
+    public async Task SparseLayoutProfiles_Tier1ChangesCascadeToCustomizedTier2_AndEmptyResetDeletesRow()
+    {
+        using var sp = _fx.CreateProvider("appdata_sparse_layout");
+        var setHandler = sp.GetRequiredService<SetLayoutPropertyHandler>();
+        var getBounds = sp.GetRequiredService<GetLayoutBoundsHandler>();
+        var resetHandler = sp.GetRequiredService<ResetLayoutProfileHandler>();
+        var repo = sp.GetRequiredService<ILayoutRepository>();
+
+        // 1. Customize an unrelated property on Tier-2 (callout)
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("callout", "cardMaxWidthPx", "820"))).IsSuccess);
+
+        var afterTier2Set = await repo.GetAllProfilesAsync();
+        Assert.True(afterTier2Set.TryGetValue("callout", out var calloutProfile));
+        Assert.Single(calloutProfile.ExplicitOverrides);
+        Assert.Equal("820", calloutProfile.ExplicitOverrides["cardMaxWidthPx"]);
+
+        // 2. Update Tier-1 (article) blockSpacingPx — must still cascade into customized Tier-2 (callout)
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("article", "blockSpacingPx", "36"))).IsSuccess);
+
+        var calloutBounds = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("callout"))).Value.Properties;
+        Assert.Equal("820", calloutBounds.First(p => p.Property == "cardMaxWidthPx").CurrentValue);
+        Assert.Equal("36", calloutBounds.First(p => p.Property == "blockSpacingPx").CurrentValue);
+
+        // 3. Partial reset of callout explicit override clears its persisted row and restores full inheritance
+        var resetRes = await resetHandler.HandleAsync(new ResetLayoutProfileCommand("callout", ["cardMaxWidthPx"]));
+        Assert.True(resetRes.IsSuccess, resetRes.Error?.Description);
+        Assert.Empty(resetRes.Value.ExplicitOverrides);
+
+        var afterReset = await repo.GetAllProfilesAsync();
+        Assert.False(afterReset.ContainsKey("callout"));
+        var calloutAfterReset = (await getBounds.HandleAsync(new GetLayoutBoundsQuery("callout"))).Value.Properties;
+        Assert.Equal("36", calloutAfterReset.First(p => p.Property == "blockSpacingPx").CurrentValue);
+    }
 }

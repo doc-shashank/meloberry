@@ -42,31 +42,11 @@ public sealed class LocalPreviewHost(
         object? extraMetadata,
         CancellationToken cancellationToken)
     {
-        var fullInput = Path.GetFullPath(directoryPath);
-        bool isSingleFile = File.Exists(fullInput) &&
-            (fullInput.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
-             fullInput.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
+        var targetRes = WebAppPreviewTarget.Resolve(directoryPath);
+        if (!targetRes.IsSuccess)
+            return targetRes.ToExitCode(console, jsonOutput);
 
-        string fullDir;
-        string serveTarget;
-        if (isSingleFile)
-        {
-            fullDir = Path.GetDirectoryName(fullInput)!;
-            serveTarget = fullInput;
-        }
-        else
-        {
-            fullDir = fullInput;
-            serveTarget = fullDir;
-            if (!Directory.Exists(fullDir) || !File.Exists(Path.Combine(fullDir, "index.html")))
-            {
-                return CliResultExtensions.WriteNotFoundError(
-                    console,
-                    "Analytics.TargetNotFound",
-                    $"WebApp directory '{directoryPath}' does not exist or is missing index.html.",
-                    jsonOutput);
-            }
-        }
+        var target = targetRes.Value;
 
         if (noWait)
         {
@@ -77,13 +57,13 @@ public sealed class LocalPreviewHost(
                     extraMetadata,
                     mode: exitAfterFirstAnalysis ? "live-analysis" : "preview",
                     url: noWaitPrefix,
-                    root: isSingleFile ? fullInput : fullDir,
+                    root: target.DisplayRoot,
                     running: null));
             }
             else if (!silent)
             {
                 var modeLabel = exitAfterFirstAnalysis ? "Live analysis capture ready" : "Preview ready";
-                console.Out.WriteLine($"{modeLabel} at {noWaitPrefix} (root: '{(isSingleFile ? fullInput : fullDir)}')");
+                console.Out.WriteLine($"{modeLabel} at {noWaitPrefix} (root: '{target.DisplayRoot}')");
             }
 
             return ExitCodes.Success;
@@ -98,7 +78,7 @@ public sealed class LocalPreviewHost(
             }
             : null;
 
-        var startRes = await localWebHost.StartWebAppPreviewAsync(serveTarget, exitAfterFirstAnalysis, onCaptured, cancellationToken);
+        var startRes = await localWebHost.StartWebAppPreviewAsync(target.ServeTarget, exitAfterFirstAnalysis, onCaptured, cancellationToken);
         if (!startRes.IsSuccess)
             return startRes.ToExitCode(console, jsonOutput);
 
@@ -118,7 +98,7 @@ public sealed class LocalPreviewHost(
                         extraMetadata,
                         mode: "preview",
                         url: handle.BaseUrl.AbsoluteUri,
-                        root: isSingleFile ? fullInput : fullDir,
+                        root: target.DisplayRoot,
                         running: true));
                 }
             }

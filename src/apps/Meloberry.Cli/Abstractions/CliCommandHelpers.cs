@@ -56,38 +56,6 @@ internal static class CliCommandHelpers
             : humanReadableText);
     }
 
-    public static bool TryGetOptionalNonEmptyOption(
-        CliInvocationContext context,
-        string optionName,
-        out string? value,
-        out int? errorExit)
-    {
-        value = null;
-        errorExit = null;
-        if (!context.NamedOptions.ContainsKey(optionName))
-            return true;
-
-        var raw = context.GetOptionValue(optionName);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            errorExit = CliResultExtensions.WriteValidationError(
-                context.Console,
-                "Cli.InvalidArgs",
-                $"Option '--{optionName}' cannot be empty or whitespace.",
-                context.GlobalOptions.Json);
-            return false;
-        }
-
-        value = raw.Trim();
-        return true;
-    }
-
-    public static bool RejectExplicitEmptyOption(
-        CliInvocationContext context,
-        string optionName,
-        out int? errorExit) =>
-        TryGetOptionalNonEmptyOption(context, optionName, out _, out errorExit);
-
     public static bool TryParseTimeoutOption(CliInvocationContext context, out int timeout, out int? errorExit)
     {
         timeout = 30;

@@ -15,16 +15,7 @@ public sealed class SessionCliCommand : CliCommand
         "session <list|create|info|rename|rm|checkout|pull|census> [args...]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "all", "no-uploads", "no-draft", "uploads"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "limit", "title", "desc", "preset", "session", "out"
-    };
+    private static readonly HashSet<string> ClearableDesc = new(StringComparer.OrdinalIgnoreCase) { "desc" };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -121,8 +112,9 @@ public sealed class SessionCliCommand : CliCommand
             Usage: UsageText,
             Description: "Manages LocalAppData study sessions, disposable agent workbenches, metadata pulls, and content census.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
+            AllowEmptyValueOptions: ClearableDesc,
             Prerequisites: "Sessions live in <app-data>/sessions/<sessionId>. Use 'mby media' for Vault uploads, media library, unused asset hygiene, and image optimization.",
             OptionsHelp:
             [
@@ -486,23 +478,7 @@ public sealed class SessionCliCommand : CliCommand
 
             var res = await censusHandler.HandleAsync(new GetSessionCensusQuery(targetAddr), context.CancellationToken);
             if (!res.IsSuccess)
-            {
-                if (res.Error?.Code == "Census.TargetNotFound")
-                {
-                    var baseSessionId = targetAddr.Split('#')[0].Trim();
-                    var cat = await workspaceRepository.GetCatalogEntryAsync(baseSessionId, context.CancellationToken);
-                    if (cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return Result.Failure(new Error(
-                            "Session.NotPublished",
-                            $"Session '{baseSessionId}' is still a draft and has not been finalized yet.",
-                            ErrorType.Validation,
-                            Hint: "Run 'mby draft finalize' first, or use 'mby check draft'."))
-                            .ToExitCode(context.Console, context.GlobalOptions.Json);
-                    }
-                }
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
-            }
 
             var r = res.Value;
             object payload = context.GlobalOptions.Quiet

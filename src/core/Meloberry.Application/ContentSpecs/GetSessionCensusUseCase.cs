@@ -23,7 +23,18 @@ public sealed class GetSessionCensusHandler(IWorkspaceEntityLintResolver entityR
 
         var resolved = await entityResolver.ResolveEntityAsync(query.Address, cancellationToken);
         if (!resolved.IsSuccess)
+        {
+            if (await entityResolver.IsDraftOnlySessionAsync(query.Address, cancellationToken))
+            {
+                var baseSessionId = query.Address.Split('#')[0].Trim();
+                return new Error(
+                    "Session.NotPublished",
+                    $"Session '{baseSessionId}' is still a draft and has not been finalized yet.",
+                    ErrorType.Validation,
+                    Hint: "Run 'mby draft finalize' first, or use 'mby check draft'.");
+            }
             return new Error("Census.TargetNotFound", $"Target '{query.Address}' was not found.", ErrorType.NotFound);
+        }
 
         var session = resolved.Value.Session ?? await entityResolver.FindSessionAsync(resolved.Value.WorkspaceId, cancellationToken);
         if (session is null)

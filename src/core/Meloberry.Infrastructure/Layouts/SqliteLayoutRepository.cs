@@ -66,25 +66,38 @@ public sealed class SqliteLayoutRepository(SqliteAppSettingsStore appSettingsSto
         }
 
         await using var tx = await conn.BeginTransactionAsync(cancellationToken);
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = (SqliteTransaction)tx;
-        cmd.CommandText = """
-            INSERT INTO LayoutProfiles (TargetType, PropertiesJson, UpdatedAtUtc)
-            VALUES ($targetType, $json, $updatedAt)
-            ON CONFLICT(TargetType) DO UPDATE SET PropertiesJson = excluded.PropertiesJson, UpdatedAtUtc = excluded.UpdatedAtUtc;
+        await using var upsertCmd = conn.CreateCommand();
+        upsertCmd.Transaction = (SqliteTransaction)tx;
+        upsertCmd.CommandText = """
+            INSERT INTO LayoutProfiles (TargetType, PropertiesJson, UpdatedAtUtc, IsSparse)
+            VALUES ($targetType, $json, $updatedAt, 1)
+            ON CONFLICT(TargetType) DO UPDATE SET PropertiesJson = excluded.PropertiesJson, UpdatedAtUtc = excluded.UpdatedAtUtc, IsSparse = 1;
             """;
 
-        var targetParam = cmd.Parameters.Add("$targetType", SqliteType.Text);
-        var jsonParam = cmd.Parameters.Add("$json", SqliteType.Text);
-        var updatedParam = cmd.Parameters.Add("$updatedAt", SqliteType.Text);
+        var targetParam = upsertCmd.Parameters.Add("$targetType", SqliteType.Text);
+        var jsonParam = upsertCmd.Parameters.Add("$json", SqliteType.Text);
+        var updatedParam = upsertCmd.Parameters.Add("$updatedAt", SqliteType.Text);
+
+        await using var deleteCmd = conn.CreateCommand();
+        deleteCmd.Transaction = (SqliteTransaction)tx;
+        deleteCmd.CommandText = "DELETE FROM LayoutProfiles WHERE LOWER(TargetType) = LOWER($targetType);";
+        var deleteTargetParam = deleteCmd.Parameters.Add("$targetType", SqliteType.Text);
+
         var now = DateTimeOffset.UtcNow.ToString("O");
 
         foreach (var profile in profiles)
         {
+            if (profile.ExplicitOverrides.Count == 0)
+            {
+                deleteTargetParam.Value = profile.TargetType;
+                await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
+                continue;
+            }
+
             targetParam.Value = profile.TargetType;
-            jsonParam.Value = JsonSerializer.Serialize(profile.Values);
+            jsonParam.Value = JsonSerializer.Serialize(profile.ExplicitOverrides);
             updatedParam.Value = now;
-            await cmd.ExecuteNonQueryAsync(cancellationToken);
+            await upsertCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await tx.CommitAsync(cancellationToken);

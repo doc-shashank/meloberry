@@ -21,7 +21,8 @@ public interface IDraftContentValidator
     Task<IReadOnlyList<DraftSpecValidationIssue>> ValidateDraftAsync(
         WorkspaceDraft draft,
         string workspaceDirectory,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool checkEmptyStructure = false);
 }
 
 public interface IDraftRepository

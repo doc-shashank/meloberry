@@ -1,10 +1,10 @@
 namespace Meloberry.Infrastructure.Layouts;
 
 /// <summary>
-/// Canonical CSS custom-property tokens for all 4 Meloberry themes (berry, light, dark, paper),
-/// shared between the Layout Editor and WebApp compiler/canvas.
+/// Canonical CSS custom-property tokens for the themes defined in <see cref="Meloberry.Domain.Kernel.ThemeTokens"/>
+/// (berry, light, dark, paper), shared between the Layout Editor and WebApp compiler/canvas.
 /// </summary>
-internal static class ThemeTokens
+internal static class ThemeCssTokens
 {
     public const string BerryVarsBody =
         "--bg: #fdf6f9; --surface: #ffffff; --text: #1f1722; --muted: #6c5b70; --accent: #b8295b; --accent-soft: #fce8ef; --select: #2563eb; --select-soft: #e0edff; --table-hideable-bg: #eef2ff; --table-hideable-color: #3730a3; --border: #ecd7e0; --ok: #198754; --bad: #dc3545; --gray-label: #9e9e9e; --slide-ms: 380ms; --callout-pearl: #b45309; --callout-pearl-bg: #fffbeb; --callout-clinical: #0369a1; --callout-clinical-bg: #f0f9ff; --callout-warning: #dc2626; --callout-warning-bg: #fef2f2;";

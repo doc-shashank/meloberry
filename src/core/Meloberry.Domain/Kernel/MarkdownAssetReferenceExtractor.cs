@@ -1,12 +1,13 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Meloberry.Domain.Kernel;
 
 /// <summary>
-/// Extracts relative workspace asset references (e.g. <c>assets/fig.png</c>) embedded in
-/// Markdown image syntax (<c>![alt](assets/...)</c>) and HTML <c>&lt;img src="assets/..."&gt;</c>
-/// tags while ignoring fenced code blocks.
+/// Canonical workspace asset reference scanner for Markdown image syntax (<c>![alt](...)</c>),
+/// HTML <c>&lt;img src="..."&gt;</c> tags (ignoring fenced code blocks), and JSON spec payloads
+/// (<c>imagePath</c>/<c>masksPath</c> fields plus nested Markdown prose).
 /// </summary>
 public static partial class MarkdownAssetReferenceExtractor
 {
@@ -19,12 +20,13 @@ public static partial class MarkdownAssetReferenceExtractor
     [GeneratedRegex(@"<\s*img\b[^>]*?\bsrc\s*=\s*(?:""([^""]+)""|'([^']+)'|([^\s>]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HtmlImgSrcRegex();
 
-    public static void ExtractAssetPaths(string? text, ICollection<string> target)
+    public static void ExtractAssetPaths(string? text, ICollection<string> target, bool requireAssetsPrefix = true)
     {
         if (string.IsNullOrWhiteSpace(text))
             return;
 
-        if (!text.Contains("assets/", StringComparison.OrdinalIgnoreCase) &&
+        if (requireAssetsPrefix &&
+            !text.Contains("assets/", StringComparison.OrdinalIgnoreCase) &&
             !text.Contains("assets\\", StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -35,7 +37,8 @@ public static partial class MarkdownAssetReferenceExtractor
         foreach (Match m in MarkdownImageRegex().Matches(cleaned))
         {
             var raw = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
-            TryAddNormalizedAssetPath(raw, target);
+            if (TryNormalizeAssetPath(raw, requireAssetsPrefix, out var norm))
+                target.Add(norm);
         }
 
         foreach (Match m in HtmlImgSrcRegex().Matches(cleaned))
@@ -43,7 +46,8 @@ public static partial class MarkdownAssetReferenceExtractor
             var raw = m.Groups[1].Success
                 ? m.Groups[1].Value
                 : (m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value);
-            TryAddNormalizedAssetPath(raw, target);
+            if (TryNormalizeAssetPath(raw, requireAssetsPrefix, out var norm))
+                target.Add(norm);
         }
     }
 
@@ -69,7 +73,10 @@ public static partial class MarkdownAssetReferenceExtractor
         }
     }
 
-    public static void ExtractAssetPathsFromJsonElement(JsonElement element, ICollection<string> target)
+    public static void ExtractAssetPathsFromJsonElement(
+        JsonElement element,
+        ICollection<string> target,
+        bool includeUnprefixedImageFields = false)
     {
         switch (element.ValueKind)
         {
@@ -83,20 +90,25 @@ public static partial class MarkdownAssetReferenceExtractor
                             continue;
 
                         if (prop.Name is "imagePath" or "masksPath")
-                            TryAddNormalizedAssetPath(val, target);
+                        {
+                            if (TryNormalizeAssetPath(val, requireAssetsPrefix: !includeUnprefixedImageFields, out var norm))
+                                target.Add(norm);
+                        }
                         else
+                        {
                             ExtractAssetPaths(val, target);
+                        }
                     }
                     else if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
                     {
-                        ExtractAssetPathsFromJsonElement(prop.Value, target);
+                        ExtractAssetPathsFromJsonElement(prop.Value, target, includeUnprefixedImageFields);
                     }
                 }
                 break;
 
             case JsonValueKind.Array:
                 foreach (var item in element.EnumerateArray())
-                    ExtractAssetPathsFromJsonElement(item, target);
+                    ExtractAssetPathsFromJsonElement(item, target, includeUnprefixedImageFields);
                 break;
 
             case JsonValueKind.String:
@@ -105,10 +117,87 @@ public static partial class MarkdownAssetReferenceExtractor
         }
     }
 
-    private static void TryAddNormalizedAssetPath(string? rawPath, ICollection<string> target)
+    /// <summary>
+    /// Collects raw non-whitespace <c>imagePath</c> field values from a JSON spec payload without normalizing,
+    /// allowing validators to inspect and reject traversal or malformed paths.
+    /// </summary>
+    public static void ExtractRawImageFieldValuesFromJsonElement(JsonElement element, ICollection<string> target)
     {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (prop.Name == "imagePath" && prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var val = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(val))
+                            target.Add(val);
+                    }
+                    else if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                    {
+                        ExtractRawImageFieldValuesFromJsonElement(prop.Value, target);
+                    }
+                }
+                break;
+
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                    ExtractRawImageFieldValuesFromJsonElement(item, target);
+                break;
+        }
+    }
+
+    public static void ExtractAssetPathsFromJsonNode(
+        JsonNode? node,
+        ISet<string> collected,
+        ref bool requiresPlaceholderImage)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var kv in obj)
+            {
+                if (kv.Value is JsonValue jv && jv.TryGetValue<string>(out var str) && !string.IsNullOrWhiteSpace(str))
+                {
+                    if (kv.Key is "imagePath" or "masksPath")
+                    {
+                        if (TryNormalizeAssetPath(str, requireAssetsPrefix: false, out var norm))
+                        {
+                            collected.Add(norm);
+                            if (PathConfinement.IsPlaceholderAssetPath(norm))
+                                requiresPlaceholderImage = true;
+                        }
+                    }
+                    else
+                    {
+                        var inlineRefs = new List<string>();
+                        ExtractAssetPaths(str, inlineRefs, requireAssetsPrefix: false);
+                        foreach (var norm in inlineRefs)
+                        {
+                            collected.Add(norm);
+                            if (PathConfinement.IsPlaceholderAssetPath(norm))
+                                requiresPlaceholderImage = true;
+                        }
+                    }
+                }
+                else
+                {
+                    ExtractAssetPathsFromJsonNode(kv.Value, collected, ref requiresPlaceholderImage);
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+                ExtractAssetPathsFromJsonNode(item, collected, ref requiresPlaceholderImage);
+        }
+    }
+
+    private static bool TryNormalizeAssetPath(string? rawPath, bool requireAssetsPrefix, out string normalized)
+    {
+        normalized = string.Empty;
         if (string.IsNullOrWhiteSpace(rawPath))
-            return;
+            return false;
 
         var trimmed = rawPath.Trim();
         if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
@@ -116,7 +205,7 @@ public static partial class MarkdownAssetReferenceExtractor
             trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("#", StringComparison.Ordinal))
         {
-            return;
+            return false;
         }
 
         // Strip optional query string or fragment from relative asset URLs
@@ -126,9 +215,12 @@ public static partial class MarkdownAssetReferenceExtractor
 
         var norm = PathConfinement.NormalizeRelativeAssetPath(trimmed);
         if (string.IsNullOrWhiteSpace(norm))
-            return;
+            return false;
 
-        if (norm.StartsWith("assets/", StringComparison.OrdinalIgnoreCase))
-            target.Add(norm);
+        if (requireAssetsPrefix && !norm.StartsWith("assets/", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        normalized = norm;
+        return true;
     }
 }

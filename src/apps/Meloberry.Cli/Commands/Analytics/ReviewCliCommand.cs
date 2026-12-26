@@ -16,16 +16,6 @@ public sealed class ReviewCliCommand : CliCommand
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "preview", "no-wait", "all-themes", "include-layout", "prune-orphans", "leeches-only", "prompt", "cram"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "limit", "workspace", "kind", "out", "theme", "days", "leech-threshold", "name", "date", "daily-cap", "platform"
-    };
-
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
@@ -139,7 +129,10 @@ public sealed class ReviewCliCommand : CliCommand
                     "mby review build --cram --workspace Session_2026... --leeches-only -o ./cram_web --json"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cram", "leeches-only", "prune-orphans", "all-themes", "preview", "no-wait" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit", "workspace", "kind", "out", "theme" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit", "workspace", "kind", "out", "theme" },
+                MaxArgs: 0,
+                MutuallyExclusiveOptions: [new("kind", "cram", "Option '--kind' is not supported together with '--cram'.")],
+                RequiredWithOptions: [new("leeches-only", "cram", "Option '--leeches-only' requires '--cram' on 'review build'.")]),
             ["export"] = new(
                 "review export [--platform desktop|android] [--cram] [-o out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [--include-layout]",
                 "Exports a due review deck (or non-destructive cram deck with --cram) as a portable .mbypkg v0 archive.",
@@ -161,7 +154,10 @@ public sealed class ReviewCliCommand : CliCommand
                     "mby review export --platform android --cram --leeches-only -o ./cram_pack.mbypkg --json"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cram", "leeches-only", "prune-orphans", "include-layout" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "limit", "workspace", "kind" })
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "platform", "out", "limit", "workspace", "kind" },
+                MaxArgs: 0,
+                MutuallyExclusiveOptions: [new("kind", "cram", "Option '--kind' is not supported together with '--cram'.")],
+                RequiredWithOptions: [new("leeches-only", "cram", "Option '--leeches-only' requires '--cram' on 'review export'.")])
         };
 
     public ReviewCliCommand()
@@ -170,8 +166,8 @@ public sealed class ReviewCliCommand : CliCommand
             Usage: UsageText,
             Description: "Inspects due spaced-repetition cards, analytics dashboards, SRS config, exam targets, hydrated weak/leech dossiers, refKey reconciliation, and review/cram decks.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             Prerequisites: "Populated automatically when study telemetry is ingested via 'mby analyze ingest' or live '/api/analysis' sessions (stored in <app-data>/review_schedule.db).",
             Examples:
             [
@@ -370,27 +366,15 @@ public sealed class ReviewCliCommand : CliCommand
 
                 case "build":
                 {
-                    if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review build [--cram] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [-o webDir] [--all-themes] [--theme name] [--preview] [--no-wait]", context.GlobalOptions.Json);
-
                     if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
                         return limitErr!.Value;
 
-                    var outDir = context.GetOptionValue("out");
-                    if (outDir is not null && string.IsNullOrWhiteSpace(outDir))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
-
+                    var outDir = context.GetTrimmedOptionValue("out");
                     bool cramMode = context.HasFlag("cram");
-                    if (cramMode && !string.IsNullOrWhiteSpace(kindFilter))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--kind' is not supported together with '--cram'.", context.GlobalOptions.Json);
-                    if (!cramMode && leechesOnly)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--leeches-only' requires '--cram' on 'review build'.", context.GlobalOptions.Json);
                     bool preview = context.HasFlag("preview");
                     bool noWait = context.HasFlag("no-wait");
                     bool allThemes = context.HasFlag("all-themes");
-                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "theme", out var rawTheme, out var themeEmptyErr))
-                        return themeEmptyErr!.Value;
-                    var themeCheck = ThemeTokens.ValidateOptionalTheme(rawTheme);
+                    var themeCheck = ThemeTokens.ValidateOptionalTheme(context.GetTrimmedOptionValue("theme"));
                     if (!themeCheck.IsSuccess)
                         return themeCheck.ToExitCode(context.Console, context.GlobalOptions.Json);
                     var themeOverride = themeCheck.Value;
@@ -443,21 +427,12 @@ public sealed class ReviewCliCommand : CliCommand
 
                 case "export":
                 {
-                    if (context.PositionalArgs.Count != 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review export [--platform desktop|android] [--cram] [-o out.mbypkg] [--limit 30] [--workspace id] [--kind type] [--leeches-only] [--prune-orphans] [--include-layout]", context.GlobalOptions.Json);
-
                     if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 30, out int limit, out int? limitErr))
                         return limitErr!.Value;
 
-                    var platform = context.GetOptionValue("platform") ?? "desktop";
-                    var outPath = context.GetOptionValue("out");
-                    if (outPath is not null && string.IsNullOrWhiteSpace(outPath))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
+                    var platform = context.GetTrimmedOptionValue("platform") ?? "desktop";
+                    var outPath = context.GetTrimmedOptionValue("out");
                     bool cramMode = context.HasFlag("cram");
-                    if (cramMode && !string.IsNullOrWhiteSpace(kindFilter))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--kind' is not supported together with '--cram'.", context.GlobalOptions.Json);
-                    if (!cramMode && leechesOnly)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--leeches-only' requires '--cram' on 'review export'.", context.GlobalOptions.Json);
                     bool includeLayout = context.HasFlag("include-layout");
 
                     var exportTask = cramMode

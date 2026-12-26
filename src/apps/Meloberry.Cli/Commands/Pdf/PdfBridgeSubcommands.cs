@@ -125,8 +125,7 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch items JSON: {ex.Message}", context.GlobalOptions.Json);
             }
 
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out-subdir", out var outSubdir, out var subErr))
-                return subErr!.Value;
+            var outSubdir = context.GetTrimmedOptionValue("out-subdir");
 
             var res = await batchApplyPdfItemsHandler.HandleAsync(
                 new BatchApplyPdfItemsCommand(
@@ -193,8 +192,7 @@ public sealed partial class PdfCliCommand
                 }
             }
 
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out-subdir", out var outSubdir, out var subErr))
-                return subErr!.Value;
+            var outSubdir = context.GetTrimmedOptionValue("out-subdir");
 
             var res = await unpackPdfToDraftHandler.HandleAsync(
                 new UnpackPdfToDraftCommand(
@@ -234,8 +232,7 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Missing required --page <n> option for 'pdf resolve-citation'.", context.GlobalOptions.Json);
 
             double[]? region = null;
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "region", out var rawRegion, out var regEmptyErr))
-                return regEmptyErr!.Value;
+            var rawRegion = context.GetTrimmedOptionValue("region");
             if (rawRegion is not null)
             {
                 var parts = rawRegion.Split(',', StringSplitOptions.TrimEntries);

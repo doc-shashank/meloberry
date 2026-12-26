@@ -76,8 +76,9 @@ public sealed class MbypkgExporter(
     public Task<Result<UnpackedPackageResult>> UnpackPackageAsync(
         string packagePath,
         string targetDirectory,
-        CancellationToken cancellationToken = default) =>
-        MbypkgReader.UnpackPackageAsync(packagePath, targetDirectory, cancellationToken);
+        CancellationToken cancellationToken = default,
+        bool rejectCoursePack = false) =>
+        MbypkgReader.UnpackPackageAsync(packagePath, targetDirectory, cancellationToken, rejectCoursePack);
 
     public Task<Result<PackageImportResult>> ImportPackageAsync(
         string packagePath,

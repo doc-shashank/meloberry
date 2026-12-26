@@ -2,7 +2,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
@@ -13,7 +12,7 @@ namespace Meloberry.Domain.Drafting.Scaffolding;
 /// Pure domain scaffold generator compiling normalized study blueprints into canonical
 /// Session IR JSON (<c>schemaVersion: "0.0"</c>) across all 19 content topics.
 /// </summary>
-public static partial class ScaffoldGenerator
+public static class ScaffoldGenerator
 {
     public static readonly byte[] PlaceholderPngBytes =
     [
@@ -34,9 +33,6 @@ public static partial class ScaffoldGenerator
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
-
-    [GeneratedRegex(@"!\[[^\]]*\]\((?:<([^>\r\n]+)>|([^)\s""]+))(?:\s+""[^""]*"")?\)", RegexOptions.CultureInvariant)]
-    private static partial Regex MarkdownImageRegex();
 
     public static Result<GeneratedScaffoldOutput> GenerateSessionIrJson(
         WorkspaceDraft draft,
@@ -98,14 +94,14 @@ public static partial class ScaffoldGenerator
                         if (content.Data is { ValueKind: JsonValueKind.Object } metaObj && metaObj.EnumerateObject().Any())
                         {
                             var clonedMeta = JsonNode.Parse(metaObj.GetRawText())!;
-                            CollectAssetsFromJsonNode(clonedMeta, referencedAssets, ref requiresPlaceholderImage);
+                            MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonNode(clonedMeta, referencedAssets, ref requiresPlaceholderImage);
                             specObj["data"] = clonedMeta;
                         }
                     }
                     else if (content.Mode == BlueprintContentMode.Data && content.Data is { ValueKind: JsonValueKind.Object } dataObj)
                     {
                         var clonedData = JsonNode.Parse(dataObj.GetRawText())!;
-                        CollectAssetsFromJsonNode(clonedData, referencedAssets, ref requiresPlaceholderImage);
+                        MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonNode(clonedData, referencedAssets, ref requiresPlaceholderImage);
                         specObj["data"] = clonedData;
                     }
                 }
@@ -119,7 +115,7 @@ public static partial class ScaffoldGenerator
 
                     placeholdersUsed.Add($"{comp.Id}.{inst.Id}");
                     var phData = ContentSpecStarterFactory.BuildPlaceholderData(topic, inst.Subtype, inst.Id, ref requiresPlaceholderImage);
-                    CollectAssetsFromJsonNode(phData, referencedAssets, ref requiresPlaceholderImage);
+                    MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonNode(phData, referencedAssets, ref requiresPlaceholderImage);
                     specObj["data"] = phData;
                 }
 
@@ -158,78 +154,5 @@ public static partial class ScaffoldGenerator
             PlaceholderSpecsUsed: placeholdersUsed,
             RequiresPlaceholderImage: requiresPlaceholderImage,
             Warnings: warnings);
-    }
-
-    public static void CollectImagePathsFromElement(JsonElement el, IList<string> paths)
-    {
-        if (el.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var p in el.EnumerateObject())
-            {
-                if (p.Name == "imagePath" && p.Value.ValueKind == JsonValueKind.String)
-                {
-                    var val = p.Value.GetString();
-                    if (!string.IsNullOrWhiteSpace(val)) paths.Add(val);
-                }
-                else if (p.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-                {
-                    CollectImagePathsFromElement(p.Value, paths);
-                }
-            }
-        }
-        else if (el.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in el.EnumerateArray())
-                CollectImagePathsFromElement(item, paths);
-        }
-    }
-
-    public static void CollectAssetsFromJsonNode(
-        JsonNode? node,
-        ISet<string> collected,
-        ref bool requiresPlaceholderImage)
-    {
-        if (node is JsonObject obj)
-        {
-            foreach (var kv in obj)
-            {
-                if (kv.Value is JsonValue jv && jv.TryGetValue<string>(out var str) && !string.IsNullOrWhiteSpace(str))
-                {
-                    if (kv.Key is "imagePath" or "masksPath")
-                    {
-                        var norm = PathConfinement.NormalizeRelativeAssetPath(str);
-                        if (!string.IsNullOrWhiteSpace(norm))
-                        {
-                            collected.Add(norm);
-                            if (PathConfinement.IsPlaceholderAssetPath(norm))
-                                requiresPlaceholderImage = true;
-                        }
-                    }
-                    else
-                    {
-                        foreach (Match m in MarkdownImageRegex().Matches(str))
-                        {
-                            var rawTarget = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
-                            var norm = PathConfinement.NormalizeRelativeAssetPath(rawTarget);
-                            if (!string.IsNullOrWhiteSpace(norm))
-                            {
-                                collected.Add(norm);
-                                if (PathConfinement.IsPlaceholderAssetPath(norm))
-                                    requiresPlaceholderImage = true;
-                            }
-                        }
-                    }
-                }
-                else
-                {
-                    CollectAssetsFromJsonNode(kv.Value, collected, ref requiresPlaceholderImage);
-                }
-            }
-        }
-        else if (node is JsonArray arr)
-        {
-            foreach (var item in arr)
-                CollectAssetsFromJsonNode(item, collected, ref requiresPlaceholderImage);
-        }
     }
 }
