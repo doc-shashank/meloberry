@@ -26,30 +26,12 @@ public sealed class HttpLocalWebHost(
         Action<LiveAnalysisCapturedEvent>? onAnalysisCaptured = null,
         CancellationToken cancellationToken = default)
     {
-        var fullInput = Path.GetFullPath(directoryPath);
-        bool isSingleFile = File.Exists(fullInput) &&
-            (fullInput.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
-             fullInput.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
+        var targetRes = WebAppPreviewTarget.Resolve(directoryPath);
+        if (!targetRes.IsSuccess)
+            return Task.FromResult(Result<ILocalWebServerHandle>.Failure(targetRes.Error!));
 
-        string fullDir;
-        string defaultEntryFile;
-        if (isSingleFile)
-        {
-            fullDir = Path.GetDirectoryName(fullInput)!;
-            defaultEntryFile = Path.GetFileName(fullInput);
-        }
-        else
-        {
-            fullDir = fullInput;
-            defaultEntryFile = "index.html";
-            if (!Directory.Exists(fullDir) || !File.Exists(Path.Combine(fullDir, "index.html")))
-            {
-                return Task.FromResult(Result<ILocalWebServerHandle>.Failure(new Error(
-                    "Analytics.TargetNotFound",
-                    $"WebApp directory '{directoryPath}' does not exist or is missing index.html.",
-                    ErrorType.NotFound)));
-            }
-        }
+        var fullDir = targetRes.Value.RootDirectory;
+        var defaultEntryFile = targetRes.Value.DefaultEntryFile;
 
         var (listener, prefix) = LocalHttpServerLoop.StartHttpListenerWithRetry();
         var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

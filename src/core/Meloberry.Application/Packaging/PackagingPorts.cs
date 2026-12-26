@@ -123,7 +123,10 @@ public interface IPackageExporter
         CancellationToken cancellationToken = default);
 
     Task<Result<UnpackedPackageResult>> UnpackPackageAsync(
-        string packagePath, string targetDirectory, CancellationToken cancellationToken = default);
+        string packagePath,
+        string targetDirectory,
+        CancellationToken cancellationToken = default,
+        bool rejectCoursePack = false);
 
     Task<Result<PackageImportResult>> ImportPackageAsync(
         string packagePath,

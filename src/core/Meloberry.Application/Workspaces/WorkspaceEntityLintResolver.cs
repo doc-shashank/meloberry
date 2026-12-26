@@ -34,4 +34,17 @@ public sealed class WorkspaceEntityLintResolver(
         var lookup = await workspaceRepository.FindSessionAsync(sessionId, cancellationToken);
         return lookup?.Session;
     }
+
+    public async Task<bool> IsDraftOnlySessionAsync(string address, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+            return false;
+
+        var baseSessionId = address.Split('#')[0].Trim();
+        if (string.IsNullOrWhiteSpace(baseSessionId))
+            return false;
+
+        var cat = await workspaceRepository.GetCatalogEntryAsync(baseSessionId, cancellationToken);
+        return cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase);
+    }
 }

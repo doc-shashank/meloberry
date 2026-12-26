@@ -14,16 +14,6 @@ public sealed class MediaCliCommand : CliCommand
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "all", "unused", "to-jpeg"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "session", "workspace", "role", "kind", "limit", "max-dim", "quality"
-    };
-
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
@@ -116,8 +106,8 @@ public sealed class MediaCliCommand : CliCommand
             Usage: UsageText,
             Description: "Manages deduplicated Uploads Vault media, session asset hygiene, image optimization, and orphan cleanup.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             Prerequisites: "Uploaded materials are SHA-256 deduplicated under <app-data>/uploads/ and reference-counted across managed sessions.",
             OptionsHelp:
             [
@@ -184,12 +174,8 @@ public sealed class MediaCliCommand : CliCommand
                     "Usage: media upload <file> [--session id] [--role source|asset]",
                     context.GlobalOptions.Json));
 
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var explicitId, out var sessErr))
-                return Task.FromResult(sessErr!.Value);
-
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "role", out var rawRole, out var roleErr))
-                return Task.FromResult(roleErr!.Value);
-
+            var explicitId = context.GetTrimmedOptionValue("session");
+            var rawRole = context.GetTrimmedOptionValue("role");
             var role = (rawRole ?? "source").ToLowerInvariant();
             if (role is not ("source" or "asset"))
                 return Task.FromResult(CliResultExtensions.WriteValidationError(
@@ -218,9 +204,7 @@ public sealed class MediaCliCommand : CliCommand
             if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 25, out int limit, out int? limitErr))
                 return limitErr!.Value;
 
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "kind", out var kind, out var kindErr))
-                return kindErr!.Value;
-
+            var kind = context.GetTrimmedOptionValue("kind");
             if (kind is not null)
             {
                 var normKind = kind.ToLowerInvariant();
@@ -233,8 +217,7 @@ public sealed class MediaCliCommand : CliCommand
                 kind = normKind;
             }
 
-            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var sessionId, out var sessionErr))
-                return sessionErr!.Value;
+            var sessionId = context.GetTrimmedOptionValue("session");
 
             if (sessionId is not null)
             {

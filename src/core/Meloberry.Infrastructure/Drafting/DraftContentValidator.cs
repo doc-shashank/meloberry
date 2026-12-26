@@ -19,7 +19,8 @@ public sealed class DraftContentValidator(
     public async Task<IReadOnlyList<DraftSpecValidationIssue>> ValidateDraftAsync(
         WorkspaceDraft draft,
         string workspaceDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool checkEmptyStructure = false)
     {
         ArgumentNullException.ThrowIfNull(draft);
         if (string.IsNullOrWhiteSpace(workspaceDirectory))
@@ -27,6 +28,8 @@ public sealed class DraftContentValidator(
 
         var fullWs = Path.GetFullPath(workspaceDirectory);
         var issues = new List<DraftSpecValidationIssue>();
+        if (checkEmptyStructure)
+            CollectEmptyStructureIssues(draft, issues);
         var lintComponents = new List<SessionComponent>();
         var targetLookup = new Dictionary<string, (string CompId, string SpecId)>(StringComparer.OrdinalIgnoreCase);
         var compFallbackSpec = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -182,7 +185,7 @@ public sealed class DraftContentValidator(
             return null;
 
         var paths = new List<string>();
-        ScaffoldGenerator.CollectImagePathsFromElement(obj, paths);
+        MarkdownAssetReferenceExtractor.ExtractRawImageFieldValuesFromJsonElement(obj, paths);
         foreach (var rawPath in paths)
         {
             var norm = PathConfinement.NormalizeRelativeAssetPath(rawPath) ?? string.Empty;
@@ -219,6 +222,34 @@ public sealed class DraftContentValidator(
         }
 
         return null;
+    }
+
+    private static void CollectEmptyStructureIssues(WorkspaceDraft draft, List<DraftSpecValidationIssue> issues)
+    {
+        if (draft.Components.Count == 0)
+        {
+            issues.Add(new DraftSpecValidationIssue(
+                "$",
+                "components",
+                "Lint.EmptySession",
+                "Session must contain at least one component.",
+                "Add at least one article or quiz component to 'components[]'."));
+            return;
+        }
+
+        foreach (var comp in draft.Components)
+        {
+            if (comp.OrderedItems is null || comp.OrderedItems.Count == 0)
+            {
+                var expectedField = comp.Kind == BlueprintComponentKind.Article ? "blocks[]" : "questions[]";
+                issues.Add(new DraftSpecValidationIssue(
+                    comp.Id,
+                    comp.Id,
+                    "Lint.EmptyComponent",
+                    $"Component '{comp.Id}' has no items. Provide at least one entry in '{expectedField}'.",
+                    $"Populate '{expectedField}' for component '{comp.Id}' or remove the empty component."));
+            }
+        }
     }
 
     private static (string CompId, string SpecId) MapLintTarget(

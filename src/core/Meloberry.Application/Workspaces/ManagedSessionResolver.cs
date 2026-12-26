@@ -88,6 +88,34 @@ public sealed class ManagedSessionResolver(
         return pointerPath;
     }
 
+    public async Task<Result<(string? WorkspacePath, string? SessionId)>> ResolveDraftWorkspaceAsync(
+        string? explicitSessionId,
+        string? explicitWorkspacePath,
+        bool allowPointerFallback = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitSessionId))
+        {
+            var resolved = await ResolveTargetSessionAsync(explicitSessionId, workingDirectory: null, cancellationToken);
+            if (!resolved.IsSuccess)
+                return resolved.Error!;
+            return (resolved.Value.StorageDirectory, resolved.Value.SessionId);
+        }
+
+        if (string.IsNullOrWhiteSpace(explicitWorkspacePath) && allowPointerFallback)
+        {
+            var pointerSessionId = TryReadPointerSessionId();
+            if (!string.IsNullOrWhiteSpace(pointerSessionId))
+            {
+                var resolved = await ResolveTargetSessionAsync(pointerSessionId, workingDirectory: null, cancellationToken);
+                if (resolved.IsSuccess)
+                    return (resolved.Value.StorageDirectory, resolved.Value.SessionId);
+            }
+        }
+
+        return (explicitWorkspacePath, null);
+    }
+
     public async Task<Result<ResolvedTargetSession>> ResolveTargetSessionAsync(
         string? explicitSessionId = null,
         string? workingDirectory = null,

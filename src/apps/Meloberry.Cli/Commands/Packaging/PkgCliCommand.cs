@@ -8,15 +8,7 @@ public sealed class PkgCliCommand : CliCommand
 {
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "include-layout", "copy", "overwrite", "activate-bridge"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "out", "title", "desc", "platform", "workspace"
-    };
+    private static readonly HashSet<string> ClearableDesc = new(StringComparer.OrdinalIgnoreCase) { "desc" };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -75,8 +67,9 @@ public sealed class PkgCliCommand : CliCommand
             Usage: "pkg <export|inspect|import|open-for-edit> [args...]",
             Description: "Exports single-session or multi-session Course Pack .mbypkg v0 archives, inspects or imports packages, or unpacks a package into an editable draft workspace.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
+            AllowEmptyValueOptions: ClearableDesc,
             Prerequisites: "Runs mandatory lint before export. Import defaults to <app-data>/sessions/ and fails safely on conflict unless --copy or --overwrite is passed.",
             Examples:
             [

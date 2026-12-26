@@ -184,19 +184,29 @@ internal static class MbypkgReader
     public static async Task<Result<UnpackedPackageResult>> UnpackPackageAsync(
         string packagePath,
         string targetDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool rejectCoursePack = false)
     {
         if (!TryOpenPackageArchive(packagePath, out var archive, out var openErr))
             return openErr!;
         using var ownedArchive = archive!;
 
-        if (!TryPrepareDestinationDirectory(targetDirectory, out var fullTargetDir, out var destErr))
-            return destErr!;
-
         var payloadRes = await ReadAndVerifyPackagePayloadAsync(ownedArchive, cancellationToken);
         if (!payloadRes.IsSuccess) return payloadRes.Error!;
         var payload = payloadRes.Value;
         bool isCourse = string.Equals(payload.Manifest.Kind, "course", StringComparison.OrdinalIgnoreCase);
+
+        if (rejectCoursePack && isCourse)
+        {
+            return new Error(
+                "Package.CoursePackUnsupportedForSingleEdit",
+                $"Course pack '{payload.Manifest.Manifest.Id}' contains {payload.Sessions.Count} session(s) and cannot be opened as a single editable draft workspace.",
+                ErrorType.Validation,
+                Hint: "Import the course pack via 'mby pkg import <file.mbypkg>' and open individual sessions for editing.");
+        }
+
+        if (!TryPrepareDestinationDirectory(targetDirectory, out var fullTargetDir, out var destErr))
+            return destErr!;
 
         var stagingRoot = Path.Combine(fullTargetDir, $".unpack_staging_{Guid.NewGuid():N}");
         Directory.CreateDirectory(stagingRoot);

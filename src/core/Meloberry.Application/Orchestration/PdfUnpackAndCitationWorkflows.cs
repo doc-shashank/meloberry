@@ -1,10 +1,10 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Pdf;
+using Meloberry.Application.Pdf.Analysis;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Domain.Drafting.Scaffolding;
@@ -406,7 +406,8 @@ public sealed record ResolvedPdfCitationTarget(
 /// (or on-disk PDF path) so Desktop Studio can open the PDF Workbench at the exact page and region.
 /// </summary>
 public sealed class ResolvePdfCitationTargetHandler(
-    IDocumentWorkspaceRepository repository)
+    IDocumentWorkspaceRepository repository,
+    IPdfIngestionEngine? pdfEngine = null)
 {
     public async Task<Result<ResolvedPdfCitationTarget>> HandleAsync(
         ResolvePdfCitationQuery query,
@@ -441,15 +442,17 @@ public sealed class ResolvePdfCitationTargetHandler(
             string lookupPath = rawSource;
             try
             {
-                var fullSource = Path.GetFullPath(rawSource);
-                lookupPath = fullSource;
-                if (File.Exists(fullSource))
+                lookupPath = Path.GetFullPath(rawSource);
+                if (pdfEngine is not null)
                 {
-                    var fi = new FileInfo(fullSource);
-                    fileSize = fi.Length;
-                    lastWrite = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero);
-                    await using var fs = new FileStream(fullSource, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true);
-                    sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs, cancellationToken));
+                    var idRes = await pdfEngine.ComputeSourcePdfIdentityAsync(rawSource, cancellationToken);
+                    if (idRes.IsSuccess)
+                    {
+                        lookupPath = idRes.Value.CanonicalPath;
+                        sha256 = idRes.Value.Sha256;
+                        fileSize = idRes.Value.FileSizeBytes;
+                        lastWrite = idRes.Value.LastWriteTimeUtc;
+                    }
                 }
             }
             catch { }

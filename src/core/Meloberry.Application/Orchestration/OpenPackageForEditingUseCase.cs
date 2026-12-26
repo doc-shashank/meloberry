@@ -59,30 +59,6 @@ public sealed class OpenPackageForEditingHandler(
         if (!workingDirectoryProvider.FileExists(fullPkgPath))
             return new Error("Package.NotFound", $"Package '{fullPkgPath}' was not found.", ErrorType.NotFound);
 
-        var inspectRes = await packageExporter.InspectPackageAsync(
-            fullPkgPath,
-            includeCoverThumbnail: false,
-            checkConflicts: false,
-            destinationDirectory: null,
-            cancellationToken);
-        if (!inspectRes.IsSuccess)
-            return inspectRes.Error!;
-        if (!inspectRes.Value.IntegrityVerified)
-        {
-            return new Error(
-                "Package.IntegrityFailed",
-                inspectRes.Value.IntegrityError ?? "Package SHA-256 integrity verification failed.",
-                ErrorType.Validation);
-        }
-        if (string.Equals(inspectRes.Value.Kind, "course", StringComparison.OrdinalIgnoreCase))
-        {
-            return new Error(
-                "Package.CoursePackUnsupportedForSingleEdit",
-                $"Course pack '{inspectRes.Value.Id}' contains {inspectRes.Value.Sessions.Count} session(s) and cannot be opened as a single editable draft workspace.",
-                ErrorType.Validation,
-                Hint: "Import the course pack via 'mby pkg import <file.mbypkg>' and open individual sessions for editing.");
-        }
-
         string workDir;
         string? managedSessionId = null;
         try
@@ -100,14 +76,17 @@ public sealed class OpenPackageForEditingHandler(
             {
                 workDir = Path.Combine(workingDirectoryProvider.GetCurrentDirectory(), ".meloberry", $"edit_{Guid.NewGuid():N}"[..13]);
             }
-            Directory.CreateDirectory(workDir);
         }
         catch (Exception ex)
         {
             return DraftErrors.InvalidPath(command.WorkingDirectory ?? string.Empty, ex.Message);
         }
 
-        var unpackRes = await packageExporter.UnpackPackageAsync(fullPkgPath, workDir, cancellationToken);
+        var unpackRes = await packageExporter.UnpackPackageAsync(
+            fullPkgPath,
+            workDir,
+            cancellationToken,
+            rejectCoursePack: true);
         if (!unpackRes.IsSuccess)
             return unpackRes.Error!;
 

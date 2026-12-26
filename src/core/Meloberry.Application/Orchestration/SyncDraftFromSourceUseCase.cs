@@ -74,8 +74,7 @@ public sealed class SyncDraftFromSourceHandler(
 
             if (loadedDraft is not null && allIssues.Count == 0)
             {
-                CollectEmptyStructureIssues(loadedDraft, allIssues);
-                var contentIssues = await contentValidator.ValidateDraftAsync(loadedDraft, fullWs, cancellationToken);
+                var contentIssues = await contentValidator.ValidateDraftAsync(loadedDraft, fullWs, cancellationToken, checkEmptyStructure: true);
                 foreach (var ci in contentIssues)
                 {
                     if (string.Equals(ci.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
@@ -105,8 +104,7 @@ public sealed class SyncDraftFromSourceHandler(
         else if (command.DryRun)
         {
             var blocking = new List<DraftSpecValidationIssue>();
-            CollectEmptyStructureIssues(projected, blocking);
-            var contentIssues = await contentValidator.ValidateDraftAsync(projected, fullWs, cancellationToken);
+            var contentIssues = await contentValidator.ValidateDraftAsync(projected, fullWs, cancellationToken, checkEmptyStructure: true);
             foreach (var ci in contentIssues)
             {
                 if (string.Equals(ci.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
@@ -155,33 +153,5 @@ public sealed class SyncDraftFromSourceHandler(
 
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs }, warningsOut);
-    }
-
-    private static void CollectEmptyStructureIssues(WorkspaceDraft draft, List<DraftSpecValidationIssue> issues)
-    {
-        if (draft.Components.Count == 0)
-        {
-            issues.Add(new DraftSpecValidationIssue(
-                "$",
-                "components",
-                "Lint.EmptySession",
-                "Session must contain at least one component.",
-                "Add at least one article or quiz component to 'components[]'."));
-            return;
-        }
-
-        foreach (var comp in draft.Components)
-        {
-            if (comp.OrderedItems is null || comp.OrderedItems.Count == 0)
-            {
-                var expectedField = comp.Kind == BlueprintComponentKind.Article ? "blocks[]" : "questions[]";
-                issues.Add(new DraftSpecValidationIssue(
-                    comp.Id,
-                    comp.Id,
-                    "Lint.EmptyComponent",
-                    $"Component '{comp.Id}' has no items. Provide at least one entry in '{expectedField}'.",
-                    $"Populate '{expectedField}' for component '{comp.Id}' or remove the empty component."));
-            }
-        }
     }
 }

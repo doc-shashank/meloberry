@@ -194,9 +194,31 @@ public sealed class HybridOnnxPdfIngestionEngine(
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(pdfPath))
-            return DocumentErrors.PdfFileNotFound(string.Empty);
+            return new Error("Pdf.InvalidFile", "PDF file path cannot be empty.", ErrorType.Validation);
 
         var fullPath = Path.GetFullPath(pdfPath.Trim());
+        if (Directory.Exists(fullPath))
+            return new Error("Pdf.InvalidFile", $"Expected a PDF file path, but '{fullPath}' is a directory.", ErrorType.Validation);
+
+        if (!File.Exists(fullPath))
+            return DocumentErrors.PdfFileNotFound(fullPath);
+
+        try
+        {
+            await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096, useAsync: true);
+            if (fs.Length == 0)
+                return DocumentErrors.InvalidPdfFormat(fullPath, "PDF file is empty.");
+
+            byte[] header = new byte[1024];
+            int read = await fs.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
+            if (!HasPdfSignature(header.AsSpan(0, read)))
+                return DocumentErrors.InvalidPdfFormat(fullPath, "Missing '%PDF-' magic header.");
+        }
+        catch (IOException ex)
+        {
+            return new Error("Pdf.InvalidFile", $"Cannot read PDF file '{fullPath}': {ex.Message}", ErrorType.Validation);
+        }
+
         var cachedResult = await GetOrBuildCachedDocumentAsync(fullPath, preloadedBytes: null, cancellationToken, password);
         return cachedResult.IsSuccess ? Result.Success() : cachedResult.Error!;
     }

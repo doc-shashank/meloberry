@@ -10,15 +10,7 @@ public sealed class PresetCliCommand : CliCommand
     private const string UsageText = "preset <list|show|apply|export|import|rm> [args...] [--workspace dir] [-o file]";
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "save"
-    };
-
-    private static readonly HashSet<string> AllowedValues = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "workspace", "comp", "name", "desc", "input", "out", "file"
-    };
+    private static readonly HashSet<string> ClearableDesc = new(StringComparer.OrdinalIgnoreCase) { "desc" };
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -55,8 +47,9 @@ public sealed class PresetCliCommand : CliCommand
             Usage: UsageText,
             Description: "Lists, inspects, applies, exports, imports, and deletes reusable workflow and component '.mbypreset' blueprints.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
-            AllowedValueOptions: AllowedValues,
+            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
+            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
+            AllowEmptyValueOptions: ClearableDesc,
             Prerequisites: "Subcommands: 'list', 'show <id>', 'apply (<id> | --file <file.mbypreset>) [--workspace dir] [--comp id]', 'export -o <file> [--workspace dir [--comp id] | --input <file|->] [--name n] [--desc d] [--save]', 'import <file|->', 'rm <id>'.",
             Examples:
             [

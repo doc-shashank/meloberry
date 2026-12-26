@@ -12,9 +12,9 @@ namespace Meloberry.Infrastructure.WebApp;
 internal static class WebAppSharedStyles
 {
     public static string BuildThemeCss(string? activeTheme) =>
-        ThemeTokens.BuildThemeCss(activeTheme);
+        ThemeCssTokens.BuildThemeCss(activeTheme);
 
-    private const string EditorAppThemeCss = ThemeTokens.EditorAppThemeCss;
+    private const string EditorAppThemeCss = ThemeCssTokens.EditorAppThemeCss;
 
     public static string BuildBaseCss() =>
         WebAppRuntimeAssetLoader.Load("core", "base.css");

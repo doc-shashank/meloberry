@@ -71,7 +71,7 @@ public sealed class FinalizeDraftHandler(
         if (!string.IsNullOrWhiteSpace(command.OutputDirectory) && !string.IsNullOrWhiteSpace(command.OutputParentDirectory))
         {
             return new Error(
-                "Cli.InvalidArgs",
+                "Draft.InvalidOptions",
                 "Cannot specify both '-o / --out' and '--out-parent' together.",
                 ErrorType.Validation);
         }
@@ -82,7 +82,7 @@ public sealed class FinalizeDraftHandler(
         if (normalizedPlatform is not ("desktop" or "android"))
         {
             return new Error(
-                "Cli.InvalidArgs",
+                "Draft.InvalidOptions",
                 $"Invalid '--target-platform' value '{command.TargetPlatform}'. Allowed values: 'desktop', 'android'.",
                 ErrorType.Validation);
         }
@@ -90,7 +90,7 @@ public sealed class FinalizeDraftHandler(
         if (command.ExportTarget == DraftExportTarget.WebApp && !string.IsNullOrWhiteSpace(command.PackageOutputPath))
         {
             return new Error(
-                "Cli.InvalidArgs",
+                "Draft.InvalidOptions",
                 "Option '--package-out' cannot be used when '--export-target' is 'webApp'. Use '--export-target mbypkg' or 'both'.",
                 ErrorType.Validation);
         }

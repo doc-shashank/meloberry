@@ -5,7 +5,6 @@ using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Orchestration;
@@ -294,8 +293,7 @@ public sealed class ScanUnusedSessionAssetsHandler(
                 if (content.Data is { ValueKind: JsonValueKind.Object } obj)
                 {
                     collected.Clear();
-                    ScaffoldGenerator.CollectImagePathsFromElement(obj, collected);
-                    MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonElement(obj, collected);
+                    MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonElement(obj, collected, includeUnprefixedImageFields: true);
                     foreach (var p in collected)
                         AddNormalizedReference(referenced, p);
                 }
