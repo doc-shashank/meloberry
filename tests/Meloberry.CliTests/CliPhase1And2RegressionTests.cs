@@ -85,7 +85,7 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
     {
         var createC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--title", "Phase1 CLI Test", "--json"], createC, _fx.AppDataDir));
+            ["session", "create", "--subject", "Security", "--topic", "Path Guards", "--title", "Phase1 CLI Test", "--json"], createC, _fx.AppDataDir));
         var sessionId = JsonDocument.Parse(createC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
 
         // VER-04: session pull into managed sessions dir -> rc=2 Session.ProtectedStorage

@@ -93,7 +93,6 @@ public sealed class Quiz
             "diff" => (true, QuestionType.Differentiation),
             "mechanism" => (true, QuestionType.Mechanism),
             "relabel" => (true, QuestionType.RelabelImage),
-            "case" => (true, QuestionType.CaseGroup),
             "classify" => (true, QuestionType.Classify),
             "match" => (true, QuestionType.Match),
             "numeric" => (true, QuestionType.Numeric),

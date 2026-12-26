@@ -87,11 +87,11 @@ public sealed class FinalizeDraftHandler(
                 ErrorType.Validation);
         }
 
-        if (command.ExportTarget == DraftExportTarget.WebApp && !string.IsNullOrWhiteSpace(command.PackageOutputPath))
+        if (command.ExportTarget != DraftExportTarget.Mbypkg && !string.IsNullOrWhiteSpace(command.PackageOutputPath))
         {
             return new Error(
                 "Draft.InvalidOptions",
-                "Option '--package-out' cannot be used when '--export-target' is 'webApp'. Use '--export-target mbypkg' or 'both'.",
+                "Option '--package-out' can only be used when '--export-target' is 'mbypkg'.",
                 ErrorType.Validation);
         }
 
@@ -217,8 +217,8 @@ public sealed class FinalizeDraftHandler(
             : (storagePathProvider?.SessionsDirectory ?? Path.Combine(fullWs, ".meloberry", "workspaces"));
         var stageDir = Path.Combine(fullWs, ".meloberry", "build-src", $"stage_{Guid.NewGuid():N}"[..14]);
 
-        bool buildWebApp = command.ExportTarget is DraftExportTarget.WebApp or DraftExportTarget.Both;
-        bool exportPkg = command.ExportTarget is DraftExportTarget.Mbypkg or DraftExportTarget.Both;
+        bool buildWebApp = command.ExportTarget == DraftExportTarget.WebApp;
+        bool exportPkg = command.ExportTarget == DraftExportTarget.Mbypkg;
         if (exportPkg && exportPackageHandler is null)
             return new Error("Draft.PackageExportUnavailable", "Package exporter is not configured.", ErrorType.Failure);
 

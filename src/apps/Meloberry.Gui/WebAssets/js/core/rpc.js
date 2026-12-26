@@ -100,14 +100,58 @@ class MeloberryRpcClient {
 
 export const rpc = new MeloberryRpcClient();
 
-export function toast(message, kind = "info") {
+export function toast(message, kind = "info", options = null) {
   const stack = document.getElementById("toastContainer");
   if (!stack) return;
+  const opts = options && typeof options === "object" ? options : {};
+  const durationMs = Number.isFinite(opts.durationMs) ? Math.max(1200, opts.durationMs) : 4200;
+
   const el = document.createElement("div");
-  el.className = `toast ${kind}`;
-  el.textContent = message;
+  el.className = `toast ${kind}${opts.actionLabel ? " has-action" : ""}`;
+
+  const textSpan = document.createElement("span");
+  textSpan.className = "toast-text";
+  textSpan.textContent = message;
+  el.appendChild(textSpan);
+
+  let timer = null;
+  let remaining = durationMs;
+  let startedAt = Date.now();
+
+  const dismiss = () => {
+    if (timer) clearTimeout(timer);
+    el.remove();
+  };
+
+  if (opts.actionLabel && typeof opts.onAction === "function") {
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "btn btn-xs btn-primary toast-action-btn";
+    actionBtn.textContent = opts.actionLabel;
+    actionBtn.addEventListener("click", () => {
+      try { opts.onAction(); } finally { dismiss(); }
+    });
+    el.appendChild(actionBtn);
+  }
+
+  const startTimer = () => {
+    startedAt = Date.now();
+    timer = setTimeout(dismiss, remaining);
+  };
+
+  el.addEventListener("mouseenter", () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+      remaining = Math.max(400, remaining - (Date.now() - startedAt));
+    }
+  });
+  el.addEventListener("mouseleave", () => {
+    if (!timer) startTimer();
+  });
+
   stack.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  startTimer();
 }
 
 export function esc(value) {

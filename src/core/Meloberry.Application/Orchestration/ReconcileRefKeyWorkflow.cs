@@ -29,7 +29,7 @@ public sealed class ReconcileRefKeyWorkflow(
         var mappings = new List<RefKeyIdentityMapping>();
         foreach (var comp in session.Components)
         {
-            if (comp.Kind != ComponentKind.Quiz || comp.Quiz is null)
+            if (!comp.SupportsQuestions || comp.Quiz is null)
                 continue;
 
             var topicTitle = !string.IsNullOrWhiteSpace(comp.Title) ? comp.Title : session.Name;

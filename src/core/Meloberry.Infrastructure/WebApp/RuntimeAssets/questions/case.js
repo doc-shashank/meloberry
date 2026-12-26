@@ -1,155 +1,132 @@
 (function (MBY) {
-  function buildCaseGroupCard(slide, ctx, onAnswered) {
-    const cs = slide.caseGroup;
-    const subQuestions = cs.questions || [];
-    const card = mk('div', 'mby-card', null, [createUpperTab(cs.title ? 'CASE STUDY • ' + cs.title : 'CASE STUDY')]);
-    applySlideLayoutVars(card, resolveSlideLayout(slide, 'mcq', 'case'));
+  function buildCaseStudySlide(slide, ctx) {
+    const questions = Array.isArray(slide.questions) ? slide.questions : [];
+    const blocks = Array.isArray(slide.articleBlocks) ? slide.articleBlocks : [];
+    const shell = mk('div', 'mby-case-study-shell');
+    applySlideLayoutVars(shell, resolveSlideLayout(slide, 'case-study', 'case-study'));
 
-    const st = ctx.gradedStateMap.get(slide.id) || { activePartIdx: 0, checked: false, isCorrect: null };
-    ctx.gradedStateMap.set(slide.id, st);
+    const headerBar = mk('div', 'mby-case-study-head');
+    const titleWrap = mk('div', 'mby-case-study-title-wrap');
+    titleWrap.appendChild(mk('span', 'mby-case-stem-badge', 'Case Study'));
+    if (slide.title) titleWrap.appendChild(mk('h2', 'mby-case-study-title', slide.title));
+    headerBar.appendChild(titleWrap);
 
-    subQuestions.forEach((sq, idx) => {
-      if (!ctx.metricById.has(sq.id)) {
-        ctx.metricById.set(sq.id, {
-          slideIndex: idx + 1, id: sq.id, kind: sq.kind, timeSpentMs: 0, visitedCount: 0,
-          checkAttempts: ctx.isGradedKind(sq.kind) ? 0 : null,
-          selectedOptionIndices: sq.kind === 'mcq' ? [] : null,
-          correctOptionIndices: sq.kind === 'mcq' ? (sq.mcq?.options || []).filter(o => o.isCorrect).map(o => o.index) : null,
-          firstTryCorrect: null, isCorrect: null, flipCount: sq.kind === 'flashcard' ? 0 : null, flashcardRating: null
-        });
-      }
+    const mobileToggleBtn = mk('button', 'mby-case-mobile-toggle', 'Hide Vignette');
+    mobileToggleBtn.type = 'button';
+    mobileToggleBtn.setAttribute('aria-expanded', 'true');
+    headerBar.appendChild(mobileToggleBtn);
+
+    const scoreBadge = mk('span', 'mby-step-counter');
+    headerBar.appendChild(scoreBadge);
+    shell.appendChild(headerBar);
+
+    const splitGrid = mk('div', 'mby-case-layout has-split');
+
+    // Left Zone (Desktop) / Collapsible Top Sheet (Mobile): Scrollable Case Vignette
+    const vignettePane = mk('aside', 'mby-case-vignette-pane');
+    const vignetteHead = mk('div', 'mby-case-stem-head');
+    vignetteHead.appendChild(mk('span', 'mby-case-pane-label', 'Case Vignette'));
+    vignettePane.appendChild(vignetteHead);
+
+    const vignetteBody = mk('div', 'mby-article-blocks mby-case-vignette-body');
+    blocks.forEach(b => {
+      const el = ctx.renderArticleBlock ? ctx.renderArticleBlock(b, slide) : null;
+      if (el) vignetteBody.appendChild(el);
+    });
+    vignettePane.appendChild(vignetteBody);
+    splitGrid.appendChild(vignettePane);
+
+    let vignetteCollapsed = false;
+    mobileToggleBtn.addEventListener('click', () => {
+      vignetteCollapsed = !vignetteCollapsed;
+      vignettePane.classList.toggle('is-collapsed', vignetteCollapsed);
+      mobileToggleBtn.textContent = vignetteCollapsed ? 'Show Vignette' : 'Hide Vignette';
+      mobileToggleBtn.setAttribute('aria-expanded', String(!vignetteCollapsed));
+      requestAnimationFrame(ctx.updateScrollDownHint);
     });
 
-    const body = mk('div', 'mby-card-body');
-    const useSplit = !!cs.imagePath || ctx.htmlToPlainText(cs.stemHtml || '').length > 160;
-    const layout = mk('div', 'mby-case-layout' + (useSplit ? ' has-split' : ''));
-
-    const stemBox = mk('div', 'mby-case-stem');
-    const stemHeader = mk('div', 'mby-case-stem-head');
-    stemHeader.appendChild(mk('span', 'mby-case-stem-badge', 'Case Stem'));
-    const scoreBadge = mk('span', 'mby-step-counter');
-    stemHeader.appendChild(scoreBadge);
-    stemBox.appendChild(stemHeader);
-
-    const stemContent = mk('div');
-    stemContent.innerHTML = cs.stemHtml || '';
-    ctx.renderMathIn(stemContent);
-    stemBox.appendChild(stemContent);
-
-    if (cs.imagePath) {
-      const imgWrap = ctx.makeZoomImg(cs.imagePath, cs.title || 'Case figure');
-      stemBox.appendChild(imgWrap);
-      if (cs.captionHtml) {
-        const capEl = mk('div', 'mby-figcaption');
-        capEl.innerHTML = cs.captionHtml;
-        ctx.renderMathIn(capEl);
-        stemBox.appendChild(capEl);
-      }
-    }
-    layout.appendChild(stemBox);
-
+    // Right Zone: Interactive Step-Through Case Questions
     const mainCol = mk('div', 'mby-case-main');
     const tabsRow = mk('div', 'mby-case-tabs');
-    const subHost = mk('div', 'mby-case-subhost');
-    const explanationBox = MBY.helpers.createExplanationBox(cs.explanationHtml, false, ctx);
+    const qHost = mk('div', 'mby-case-subhost');
     mainCol.appendChild(tabsRow);
-    mainCol.appendChild(subHost);
-    layout.appendChild(mainCol);
-    body.appendChild(layout);
-    if (explanationBox) body.appendChild(explanationBox);
-    card.appendChild(body);
+    mainCol.appendChild(qHost);
+    splitGrid.appendChild(mainCol);
+    shell.appendChild(splitGrid);
 
-    function recomputeAggregate() {
-      const gradedSubs = subQuestions.filter(sq => ctx.isGradedKind(sq.kind));
-      const gradedMetrics = gradedSubs.map(sq => ctx.metricById.get(sq.id));
-      const correctCount = gradedMetrics.filter(sm => sm?.isCorrect === true).length;
-      const attemptsSum = gradedMetrics.reduce((acc, sm) => acc + (sm?.checkAttempts || 0), 0);
-      const allChecked = gradedMetrics.length > 0 && gradedMetrics.every(sm => sm && sm.isCorrect !== null);
-      const allCorrect = allChecked && gradedMetrics.every(sm => sm?.isCorrect === true);
-      const allFirstTry = allChecked && gradedMetrics.every(sm => sm?.firstTryCorrect === true);
-      const allFlashcardsRated = gradedSubs.length === 0 && subQuestions.length > 0 && subQuestions.every(sq => Boolean(ctx.metricById.get(sq.id)?.flashcardRating));
+    const nodeCache = new Map();
+    let currentQIdx = Math.max(0, Math.min(ctx.activeQuizQuestionIdx.get(slide.id) || 0, Math.max(0, questions.length - 1)));
+    ctx.activeQuizQuestionIdx.set(slide.id, currentQIdx);
 
-      scoreBadge.textContent = gradedSubs.length > 0
-        ? `${correctCount} / ${gradedSubs.length} parts correct`
-        : `${subQuestions.length} parts`;
+    function updateProgressUi() {
+      const gradedQs = questions.filter(q => ctx.isGradedKind(q.kind));
+      const correctCount = gradedQs.filter(q => ctx.metricById.get(q.id)?.isCorrect === true).length;
+      scoreBadge.textContent = gradedQs.length > 0
+        ? `Q${currentQIdx + 1}/${questions.length} · ${correctCount}/${gradedQs.length} correct`
+        : `Q${currentQIdx + 1}/${questions.length}`;
 
-      st.checked = allChecked;
-      st.isCorrect = allChecked ? allCorrect : null;
-      const parentMetric = ctx.metricById.get(slide.id);
-      if (parentMetric) {
-        parentMetric.checkAttempts = attemptsSum;
-        parentMetric.isCorrect = allChecked ? allCorrect : null;
-        parentMetric.firstTryCorrect = allChecked ? allFirstTry : null;
-        parentMetric.subItemResults = subQuestions.map((sq, idx) => {
-          const sm = ctx.metricById.get(sq.id);
-          const fcR = String(sm?.flashcardRating || '').toLowerCase();
-          const passed = sq.kind === 'flashcard'
-            ? (fcR === 'known' || fcR === 'hard' || fcR === 'good' || fcR === 'easy')
-            : (sm?.isCorrect === true);
-          const sel = sq.kind === 'flashcard'
-            ? (sm?.flashcardRating || null)
-            : (Array.isArray(sm?.selectedOptionIndices) && sm.selectedOptionIndices.length > 0 ? '[' + sm.selectedOptionIndices.join(',') + ']' : null);
-          return { subItemId: sq.id, label: `Part ${idx + 1} (${MBY.kindLabels[sq.kind] || sq.kind})`, passed, selectedValue: sel };
-        });
-      }
-      if (explanationBox && (allChecked || allFlashcardsRated)) explanationBox.classList.remove('hidden');
-    }
-
-    const partNodeCache = new Map();
-    subQuestions.forEach((_, idx) => {
-      const tab = mk('button', 'mby-case-tab', `Part ${idx + 1}`);
-      tab.type = 'button';
-      tab.addEventListener('click', () => { st.activePartIdx = idx; renderTabsAndActiveSub(); });
-      tabsRow.appendChild(tab);
-    });
-
-    function renderTabsOnly() {
       Array.from(tabsRow.children).forEach((tab, idx) => {
-        const sq = subQuestions[idx];
-        const sm = sq ? ctx.metricById.get(sq.id) : null;
-        tab.classList.toggle('active', idx === st.activePartIdx);
-        const fcR = String(sm?.flashcardRating || '').toLowerCase();
+        const q = questions[idx];
+        const m = q ? ctx.metricById.get(q.id) : null;
+        tab.classList.toggle('active', idx === currentQIdx);
+        const fcR = String(m?.flashcardRating || '').toLowerCase();
         const fcOk = fcR === 'known' || fcR === 'hard' || fcR === 'good' || fcR === 'easy';
         const fcBad = fcR === 'needsreview' || fcR === 'again';
-        tab.classList.toggle('correct', !!(sm && (sm.isCorrect === true || (sm.isCorrect !== false && fcOk))));
-        tab.classList.toggle('wrong', !!(sm && (sm.isCorrect === false || fcBad)));
+        tab.classList.toggle('correct', !!(m && (m.isCorrect === true || (m.isCorrect !== false && fcOk))));
+        tab.classList.toggle('wrong', !!(m && (m.isCorrect === false || fcBad)));
       });
     }
 
-    function renderTabsAndActiveSub() {
-      recomputeAggregate();
-      renderTabsOnly();
-      partNodeCache.forEach(node => node.classList.add('hidden'));
-      const activeIdx = Math.max(0, Math.min(st.activePartIdx, subQuestions.length - 1));
-      const activeSq = subQuestions[activeIdx];
-      if (activeSq) {
-        let partNode = partNodeCache.get(activeIdx);
-        if (!partNode) {
-          partNode = ctx.renderSingleQuestionWidget(activeSq, () => {
-            recomputeAggregate();
-            renderTabsOnly();
-            if (onAnswered) onAnswered();
+    questions.forEach((q, idx) => {
+      const tab = mk('button', 'mby-case-tab', `Q${idx + 1}`);
+      tab.type = 'button';
+      tab.title = `Question ${idx + 1} (${MBY.kindLabels[q.kind] || q.kind})`;
+      tab.addEventListener('click', () => selectQuestion(idx));
+      tabsRow.appendChild(tab);
+    });
+
+    function selectQuestion(nextIdx, opts = {}) {
+      if (questions.length === 0) return;
+      const clamped = Math.max(0, Math.min(nextIdx, questions.length - 1));
+      if (opts.flushPrevious !== false) ctx.flushActiveLeafTime();
+      currentQIdx = clamped;
+      ctx.activeQuizQuestionIdx.set(slide.id, clamped);
+
+      nodeCache.forEach(node => node.classList.add('hidden'));
+      const activeQ = questions[clamped];
+      if (activeQ) {
+        let qNode = nodeCache.get(clamped);
+        if (!qNode) {
+          qNode = ctx.renderSingleQuestionWidget(activeQ, () => {
+            updateProgressUi();
+            ctx.notifyProgressChanged();
           });
-          partNodeCache.set(activeIdx, partNode);
-          subHost.appendChild(partNode);
+          nodeCache.set(clamped, qNode);
+          qHost.appendChild(qNode);
         }
-        partNode.classList.remove('hidden');
+        qNode.classList.remove('hidden');
       }
+
+      if (opts.recordVisit !== false) ctx.enterActiveLeaf();
+      updateProgressUi();
+      ctx.updateNavButtonsUi();
+      if (opts.scrollToTop !== false) {
+        const slideWrap = shell.closest('.mby-slide');
+        if (slideWrap) ctx.scrollSlideToTop(slideWrap);
+      }
+      ctx.notifyProgressChanged();
       requestAnimationFrame(ctx.updateScrollDownHint);
     }
 
-    renderTabsAndActiveSub();
-    return card;
+    ctx.quizControllers.set(slide.id, {
+      selectQuestion,
+      syncHeight: () => requestAnimationFrame(ctx.updateScrollDownHint)
+    });
+
+    selectQuestion(currentQIdx, { recordVisit: false, flushPrevious: false, scrollToTop: false });
+    return shell;
   }
 
-  MBY.gradedKinds['case'] = true;
-  MBY.kindLabels['case'] = 'Case Study';
-  MBY.questions['case'] = buildCaseGroupCard;
-  MBY.search['case'] = (q, parts, ctx) => {
-    if (!q.caseGroup) return;
-    if (q.caseGroup.titleHtml) parts.push(ctx.htmlToPlainText(q.caseGroup.titleHtml));
-    parts.push(ctx.htmlToPlainText(q.caseGroup.stemHtml));
-    (q.caseGroup.questions || []).forEach(sq => MBY.search[sq.kind]?.(sq, parts, ctx));
-    if (q.caseGroup.explanationHtml) parts.push(ctx.htmlToPlainText(q.caseGroup.explanationHtml));
-  };
+  MBY.kindLabels['case-study'] = 'Case Study';
+  MBY.helpers.buildCaseStudySlide = buildCaseStudySlide;
 })(window.MBY = window.MBY || { blocks: {}, questions: {}, helpers: {}, search: {}, blockSearch: {}, gradedKinds: {}, kindLabels: {} });

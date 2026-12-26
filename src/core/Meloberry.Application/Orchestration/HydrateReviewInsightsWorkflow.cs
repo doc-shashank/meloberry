@@ -14,7 +14,8 @@ namespace Meloberry.Application.Orchestration;
 public sealed record HydrateReviewInsightsQuery(
     string? WorkspaceFilter = null,
     int Top = 15,
-    bool LeechesOnly = false);
+    bool LeechesOnly = false,
+    IReadOnlyList<string>? WorkspaceIdsFilter = null);
 
 public sealed record HydratedInsightItemDto(
     string WorkspaceId,
@@ -68,6 +69,7 @@ public sealed class HydrateReviewInsightsWorkflow(
             resolvedWsId,
             limit: query.Top,
             leechesOnly: query.LeechesOnly,
+            workspaceIdsFilter: query.WorkspaceIdsFilter,
             cancellationToken: cancellationToken);
 
         var sessionCache = new Dictionary<string, SessionLookupContext?>(StringComparer.Ordinal);
@@ -307,7 +309,7 @@ public sealed class HydrateReviewInsightsWorkflow(
             var c = session.Components[i];
             if (c.Kind == ComponentKind.Article)
                 articles.Add((i, c));
-            else if (c.Kind == ComponentKind.Quiz && c.Quiz is not null)
+            else if (c.SupportsQuestions && c.Quiz is not null)
                 quizzes.Add((i, c));
         }
 
@@ -323,7 +325,7 @@ public sealed class HydrateReviewInsightsWorkflow(
                 continue;
             }
 
-            if (comp.Kind == ComponentKind.Quiz && comp.Quiz is not null)
+            if (comp.SupportsQuestions && comp.Quiz is not null)
             {
                 Question? matched = comp.Quiz.FindQuestion(questionId);
                 if (matched is null && !string.IsNullOrWhiteSpace(refKey))
@@ -334,9 +336,11 @@ public sealed class HydrateReviewInsightsWorkflow(
 
                 if (matched is not null)
                 {
-                    string? paired = isGroupedLayout
-                        ? ResolveGroupedPairedArticleTitle(comp, quizOrdinal, articles)
-                        : lastArticleTitle;
+                    string? paired = comp.Kind == ComponentKind.CaseStudy
+                        ? (!string.IsNullOrWhiteSpace(comp.Title) ? comp.Title : comp.Id)
+                        : (isGroupedLayout
+                            ? ResolveGroupedPairedArticleTitle(comp, quizOrdinal, articles)
+                            : lastArticleTitle);
                     return (comp, matched, paired);
                 }
 
@@ -430,9 +434,6 @@ public sealed class HydrateReviewInsightsWorkflow(
                     return (Truncate(mt.Title ?? "Matching", 240), TruncateOptional(mt.Explanation, 240));
                 case QuestionType.Numeric when PayloadCodec.TryDeserialize<NumericPayload>(json, out var nm) && nm is not null:
                     return (Truncate(nm.Prompt, 240), TruncateOptional(nm.Explanation, 240));
-                case QuestionType.CaseGroup when PayloadCodec.TryDeserialize<CaseGroupPayload>(json, out var cs) && cs is not null:
-                    var head = !string.IsNullOrWhiteSpace(cs.Title) ? $"{cs.Title}: {cs.Stem}" : cs.Stem;
-                    return (Truncate(head, 240), TruncateOptional(cs.Explanation, 240));
             }
         }
 

@@ -143,6 +143,7 @@ public sealed class McqQuestion : Question
             Explanation,
             newRefKey);
         clone.SetSourceCitation(SourceCitation);
+        clone.SetStageIndex(StageIndex);
         return clone;
     }
 }

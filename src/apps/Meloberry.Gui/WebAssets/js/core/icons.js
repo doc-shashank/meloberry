@@ -41,7 +41,9 @@ export async function preloadCommonIcons() {
     "refresh", "save", "wand", "back",
     "nav-viewer", "nav-setup", "analytics",
     "board", "canvas", "preset", "plus",
-    "arrow-right", "trash", "workspace-menu", "add-block"
+    "arrow-right", "trash", "workspace-menu", "add-block",
+    "create", "image", "layout-editor", "viewer", "package-edit",
+    "more-vertical", "pdf-file", "markdown-file"
   ];
   await Promise.all(names.map(loadUiIcon));
 }

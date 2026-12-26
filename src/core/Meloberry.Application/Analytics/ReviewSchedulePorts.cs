@@ -23,7 +23,8 @@ public sealed record GetDueReviewQueueQuery(
     string? WorkspaceId = null,
     string? QuestionKind = null,
     DateTimeOffset? AsOfUtc = null,
-    bool LeechesOnly = false);
+    bool LeechesOnly = false,
+    IReadOnlyList<string>? WorkspaceIdsFilter = null);
 
 public sealed record DueReviewCardDto(
     string WorkspaceId,
@@ -40,7 +41,9 @@ public sealed record DueReviewCardDto(
     string? RefKey = null,
     string? ComponentId = null,
     string? TopicTitle = null,
-    bool IsLeech = false);
+    bool IsLeech = false,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record ReviewQueueStatusResponse(
     int TotalTrackedCards,
@@ -68,7 +71,9 @@ public sealed record IngestedReportRecord(
     int GradedCorrectFirstTry = 0,
     int GradedCorrectFinal = 0,
     int FlashcardTotal = 0,
-    int WeakItemCount = 0);
+    int WeakItemCount = 0,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record RefKeyIdentityMapping(
     string QuestionId,
@@ -151,7 +156,9 @@ public sealed record IngestedSessionSummaryDto(
     int GradedCorrectFirstTry,
     int GradedCorrectFinal,
     int FlashcardTotal,
-    int WeakItemCount);
+    int WeakItemCount,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record AnalyticsDashboardResponse(
     string? WorkspaceFilter,
@@ -189,6 +196,7 @@ public interface IReviewScheduleStore
         string? workspaceIdFilter = null,
         string? questionKindFilter = null,
         bool leechesOnly = false,
+        IReadOnlyList<string>? workspaceIdsFilter = null,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ReviewCardState>> GetAllCardsAsync(
@@ -229,6 +237,7 @@ public interface IReviewScheduleStore
         string? workspaceIdFilter = null,
         int limit = 25,
         bool leechesOnly = false,
+        IReadOnlyList<string>? workspaceIdsFilter = null,
         CancellationToken cancellationToken = default);
 
     Task<AnalyticsDashboardResponse> GetDashboardSnapshotAsync(
@@ -236,6 +245,7 @@ public interface IReviewScheduleStore
         int? windowDays = 30,
         DateTimeOffset? asOfUtc = null,
         int leechThreshold = ReviewCardState.DefaultLeechThreshold,
+        IReadOnlyList<string>? workspaceIdsFilter = null,
         CancellationToken cancellationToken = default);
 
     Task<int> RecalculateLeechesAsync(

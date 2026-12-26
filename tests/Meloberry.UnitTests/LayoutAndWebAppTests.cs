@@ -256,8 +256,17 @@ public sealed class LayoutAndWebAppTests : IDisposable
                     { "id": "s_rel2", "topic": "relabel", "data": { "imagePath": "assets/heart.png", "mode": "reveal", "style": "whiteout", "prompt": "Tap masks to reveal.", "boxes": [{ "label": "Loop of Henle", "rect": [0.20, 0.30, 0.28, 0.18] }] } },
                     { "id": "s_cls", "topic": "classify", "data": { "title": "Circuit Classification", "buckets": ["Pulmonary", "Systemic"], "items": [{ "bucket": "Pulmonary", "text": "Right Ventricle" }, { "bucket": "Pulmonary", "text": "Pulmonary Trunk" }, { "bucket": "Systemic", "text": "Left Ventricle" }], "explanation": "Right ventricle pumps to pulmonary trunk." } },
                     { "id": "s_mat", "topic": "match", "data": { "title": "Valves", "pairs": [{ "left": "Mitral", "right": "Left atrium to left ventricle" }, { "left": "Tricuspid", "right": "Right atrium to right ventricle" }], "distractors": ["Aortic valve"], "explanation": "Mitral is bicuspid." } },
-                    { "id": "s_num", "topic": "numeric", "data": { "prompt": "Estimate resting stroke volume ($\\text{SV}$):", "answer": 70, "tolerance": 10, "toleranceMode": "percent", "unit": "mL", "explanation": "Normal SV is ~70 mL." } },
-                    { "id": "s_case", "topic": "case", "data": { "title": "Valvular Murmur Case", "stem": "A 72-year-old presents with systolic murmur radiating to the carotids.", "questions": [{ "topic": "mcq", "data": { "text": "Which lesion is most likely?", "options": [{ "text": "Aortic stenosis", "isCorrect": true }, { "text": "Mitral regurgitation", "isCorrect": false }], "explanation": "Classic presentation of aortic stenosis." } }, { "topic": "numeric", "data": { "prompt": "Upper valve area threshold ($\\text{cm}^2$) for severe AS:", "answer": 1, "tolerance": 0.5, "toleranceMode": "absolute", "unit": "cm2", "explanation": "Severe AS area is < 1.0 cm2." } }] } }
+                    { "id": "s_num", "topic": "numeric", "data": { "prompt": "Estimate resting stroke volume ($\\text{SV}$):", "answer": 70, "tolerance": 10, "toleranceMode": "percent", "unit": "mL", "explanation": "Normal SV is ~70 mL." } }
+                  ]
+                },
+                {
+                  "id": "case_murmur",
+                  "kind": "caseStudy",
+                  "title": "Valvular Murmur Case",
+                  "specs": [
+                    { "id": "cs_vignette", "topic": "text", "data": { "text": "A 72-year-old presents with systolic murmur radiating to the carotids." } },
+                    { "id": "cs_q1", "topic": "mcq", "data": { "text": "Which lesion is most likely?", "options": [{ "text": "Aortic stenosis", "isCorrect": true }, { "text": "Mitral regurgitation", "isCorrect": false }], "explanation": "Classic presentation of aortic stenosis." } },
+                    { "id": "cs_q2", "topic": "numeric", "data": { "prompt": "Upper valve area threshold ($\\text{cm}^2$) for severe AS:", "answer": 1, "tolerance": 0.5, "toleranceMode": "absolute", "unit": "cm2", "explanation": "Severe AS area is < 1.0 cm2." } }
                   ]
                 }
               ]
@@ -292,7 +301,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(cdpRes.IsSuccess, cdpRes.Error?.Description);
         Assert.True(cdpRes.Value.Passed,
             $"CDP failed: console=[{string.Join("; ", cdpRes.Value.ConsoleErrors)}], overflow=[{string.Join("; ", cdpRes.Value.OverflowIssues)}], broken=[{string.Join("; ", cdpRes.Value.BrokenAssets)}], katex=[{string.Join("; ", cdpRes.Value.KatexErrors)}]");
-        Assert.Equal(2, cdpRes.Value.SlidesChecked);
+        Assert.Equal(3, cdpRes.Value.SlidesChecked);
         Assert.Empty(cdpRes.Value.ConsoleErrors);
         Assert.Empty(cdpRes.Value.OverflowIssues);
         Assert.Empty(cdpRes.Value.BrokenAssets);
@@ -412,32 +421,32 @@ public sealed class LayoutAndWebAppTests : IDisposable
                         "headers": ["Col A", "Col B"],
                         "rows": [["Same", "~~Bad~~ -> Good"]]
                       }
+                    }
+                  ]
+                },
+                {
+                  "id": "case_inh",
+                  "kind": "caseStudy",
+                  "title": "Case Inheritance",
+                  "layoutOverrides": { "cardMaxWidthPx": "760" },
+                  "specs": [
+                    { "id": "cs_v", "topic": "text", "data": { "text": "Clinical scenario." } },
+                    {
+                      "id": "cs_fc",
+                      "topic": "flashcard",
+                      "data": {
+                        "front": { "text": "Sub front" },
+                        "back": { "text": "Sub back" }
+                      }
                     },
                     {
-                      "id": "s_case",
-                      "topic": "case",
-                      "layoutOverrides": { "cardMaxWidthPx": "760" },
+                      "id": "cs_mcq",
+                      "topic": "mcq",
                       "data": {
-                        "title": "Case Inheritance",
-                        "stem": "Clinical scenario.",
-                        "questions": [
-                          {
-                            "topic": "flashcard",
-                            "data": {
-                              "front": { "text": "Sub front" },
-                              "back": { "text": "Sub back" }
-                            }
-                          },
-                          {
-                            "topic": "mcq",
-                            "data": {
-                              "text": "Sub MCQ?",
-                              "options": [
-                                { "text": "Yes", "isCorrect": true },
-                                { "text": "No", "isCorrect": false }
-                              ]
-                            }
-                          }
+                        "text": "Sub MCQ?",
+                        "options": [
+                          { "text": "Yes", "isCorrect": true },
+                          { "text": "No", "isCorrect": false }
                         ]
                       }
                     }
@@ -479,40 +488,33 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.json")));
         Assert.False(File.Exists(Path.Combine(mcqWeb, "preview-index.js")));
 
-        // 3. Transitive case dependencies (Set3 case hosting Set1 mcq + Set2 fill-blank)
+        // 3. Transitive case-study dependencies (CaseStudy hosting text vignette + Set1 mcq + Set2 fill-blank)
         var caseApplied = (await apply.HandleAsync(new ApplySpecCommand(null, """
             {
               "schemaVersion": "0.0",
               "title": "Case Transitive Check",
               "components": [
                 {
-                  "id": "quiz_case",
-                  "kind": "quiz",
-                  "title": "Case Transitive Check",
+                  "id": "case_trans",
+                  "kind": "caseStudy",
+                  "title": "Clinical Vignette",
                   "specs": [
+                    { "id": "cs_v", "topic": "text", "data": { "text": "A patient presents with acute dyspnea." } },
                     {
-                      "id": "s_case",
-                      "topic": "case",
+                      "id": "cs_q1",
+                      "topic": "mcq",
                       "data": {
-                        "title": "Clinical Vignette",
-                        "stem": "A patient presents with acute dyspnea.",
-                        "questions": [
-                          {
-                            "topic": "mcq",
-                            "data": {
-                              "text": "First-line bedside imaging?",
-                              "options": [
-                                { "text": "Chest radiograph", "isCorrect": true },
-                                { "text": "MRI brain", "isCorrect": false }
-                              ]
-                            }
-                          },
-                          {
-                            "topic": "fill-blank",
-                            "data": { "text": "Normal arterial pH is approximately {{7.40}}." }
-                          }
+                        "text": "First-line bedside imaging?",
+                        "options": [
+                          { "text": "Chest radiograph", "isCorrect": true },
+                          { "text": "MRI brain", "isCorrect": false }
                         ]
                       }
+                    },
+                    {
+                      "id": "cs_q2",
+                      "topic": "fill-blank",
+                      "data": { "text": "Normal arterial pH is approximately {{7.40}}." }
                     }
                   ]
                 }
@@ -732,7 +734,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         var exportPkg = sp.GetRequiredService<ExportPackageHandler>();
         var importPkg = sp.GetRequiredService<ImportPackageHandler>();
 
-        Assert.Equal(19, LayoutBoundsCatalog.AllSpecTargets.Count);
+        Assert.Equal(18, LayoutBoundsCatalog.AllSpecTargets.Count);
 
         // Tier-1 base update propagates to uncustomized Tier-2 spec queries
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("article", "cardMaxWidthPx", "980"))).IsSuccess);
@@ -754,7 +756,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("classify", "bucketColumns", "3"))).IsSuccess);
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("match", "matchGapPx", "18"))).IsSuccess);
         Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("numeric", "numericInputWidthPx", "240"))).IsSuccess);
-        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("case", "caseStemMaxHeightPx", "480"))).IsSuccess);
+        Assert.True((await setHandler.HandleAsync(new SetLayoutPropertyCommand("case-study", "caseStemMaxHeightPx", "480"))).IsSuccess);
 
         // Verify default unbounded query returns global + base + all 19 specs
         var allSpecs = (await getBounds.HandleAsync(new GetLayoutBoundsQuery(null))).Value.Properties;
@@ -787,7 +789,7 @@ public sealed class LayoutAndWebAppTests : IDisposable
         Assert.True(impRes.IsSuccess, impRes.Error?.Description);
         Assert.Equal("34", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("diagram-explore"))).Value.Properties.First(p => p.Property == "hotspotPinSizePx").CurrentValue);
         Assert.Equal("3", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("classify"))).Value.Properties.First(p => p.Property == "bucketColumns").CurrentValue);
-        Assert.Equal("480", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("case"))).Value.Properties.First(p => p.Property == "caseStemMaxHeightPx").CurrentValue);
+        Assert.Equal("480", (await getBounds.HandleAsync(new GetLayoutBoundsQuery("case-study"))).Value.Properties.First(p => p.Property == "caseStemMaxHeightPx").CurrentValue);
     }
 
     [Fact]

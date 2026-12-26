@@ -15,7 +15,8 @@ public sealed class MediaRpcController(
     ScanUnusedSessionAssetsHandler scanUnusedAssetsHandler,
     PruneUnusedSessionAssetsHandler pruneUnusedAssetsHandler,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
-    IAssetPreviewHost? assetPreviewHost = null) : IRpcController
+    IAssetPreviewHost? assetPreviewHost = null,
+    IStoragePathProvider? storagePathProvider = null) : IRpcController
 {
     private const long MaxReadableTextBytes = 2L * 1024 * 1024;
     private static readonly HashSet<string> AllowedTextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -26,6 +27,7 @@ public sealed class MediaRpcController(
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
         "media.library.get",
+        "media.library.upload",
         "media.asset.thumbnail",
         "media.asset.optimize",
         "media.asset.delete",
@@ -80,11 +82,16 @@ public sealed class MediaRpcController(
                         pixelHeight = asset.PixelHeight,
                         pdfCacheKey = asset.PdfCacheKey,
                         referenceCount = asset.ReferenceCount,
+                        isStandalone = asset.IsStandalone,
                         sessions = asset.Sessions,
                         thumbnailUrl = previewUrl,
                         fullUrl
                     });
                 }
+
+                var vaultDir = storagePathProvider?.UploadsDirectory;
+                if (!string.IsNullOrWhiteSpace(vaultDir))
+                    Directory.CreateDirectory(vaultDir);
 
                 return Result<object?>.Success(new
                 {
@@ -94,7 +101,54 @@ public sealed class MediaRpcController(
                     storedBytes = overview.UniqueBytes,
                     logicalBytes = overview.LogicalReferencedBytes,
                     savedBytes = overview.SavedBytes,
+                    vaultDirectory = vaultDir,
                     assets = assetsWithUrls
+                });
+            }
+
+            case "media.library.upload":
+            {
+                var singlePath = RpcParams.GetString(parameters, "filePath") ?? RpcParams.GetString(parameters, "sourceFilePath");
+                var listPaths = RpcParams.GetStringList(parameters, "filePaths");
+                var targets = new List<string>();
+                if (!string.IsNullOrWhiteSpace(singlePath))
+                    targets.Add(singlePath.Trim());
+                if (listPaths is { Count: > 0 })
+                {
+                    foreach (var p in listPaths)
+                    {
+                        if (!string.IsNullOrWhiteSpace(p))
+                            targets.Add(p.Trim());
+                    }
+                }
+
+                if (targets.Count == 0)
+                    return RpcParams.MissingParam("filePath");
+
+                var uploaded = new List<VaultIngestResult>();
+                var errors = new List<string>();
+                foreach (var target in targets)
+                {
+                    var ingestRes = await uploadVaultStore.IngestFileAsync(
+                        sourceFilePath: target,
+                        sessionId: null,
+                        role: "library",
+                        isStandalone: true,
+                        cancellationToken: cancellationToken);
+                    if (ingestRes.IsSuccess)
+                        uploaded.Add(ingestRes.Value);
+                    else
+                        errors.Add($"{Path.GetFileName(target)}: {ingestRes.Error!.Description}");
+                }
+
+                if (uploaded.Count == 0 && errors.Count > 0)
+                    return new Error("Media.UploadFailed", errors[0], ErrorType.Validation);
+
+                return Result<object?>.Success(new
+                {
+                    uploadedCount = uploaded.Count,
+                    uploads = uploaded,
+                    errors
                 });
             }
 

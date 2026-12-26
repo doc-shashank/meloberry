@@ -2,7 +2,7 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Ir;
 
-public enum QuestionType { Mcq, Flashcard, FillBlank, AssertionReason, SpotError, Differentiation, Mechanism, RelabelImage, CaseGroup, Classify, Match, Numeric }
+public enum QuestionType { Mcq, Flashcard, FillBlank, AssertionReason, SpotError, Differentiation, Mechanism, RelabelImage, Classify, Match, Numeric }
 public enum FlashcardFace { Front, Back }
 public enum MediaPosition { TextBelowImage, TextAboveImage }
 
@@ -41,6 +41,7 @@ public abstract class Question : IIndexedEntity
     public string? RefKey { get; private set; }
     public string? PayloadJson { get; protected set; }
     public SourceCitation? SourceCitation { get; private set; }
+    public int StageIndex { get; private set; }
     public IReadOnlyDictionary<string, string> LayoutOverrides => _layoutOverrides;
     public string LayoutTargetKey => ToWireString(Type);
 
@@ -54,7 +55,6 @@ public abstract class Question : IIndexedEntity
         QuestionType.Differentiation => "diff",
         QuestionType.Mechanism => "mechanism",
         QuestionType.RelabelImage => "relabel",
-        QuestionType.CaseGroup => "case",
         QuestionType.Classify => "classify",
         QuestionType.Match => "match",
         QuestionType.Numeric => "numeric",
@@ -62,6 +62,7 @@ public abstract class Question : IIndexedEntity
     };
 
     public void SetSourceCitation(SourceCitation? citation) => SourceCitation = citation;
+    public void SetStageIndex(int stageIndex) => StageIndex = Math.Max(0, stageIndex);
 
     public Result SetRefKey(string? refKey)
     {

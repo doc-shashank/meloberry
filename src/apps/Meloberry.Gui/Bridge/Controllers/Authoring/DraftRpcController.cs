@@ -3,8 +3,10 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
@@ -21,7 +23,8 @@ public sealed class DraftRpcController(
     ApplyPresetHandler applyPresetHandler,
     ImportPresetHandler importPresetHandler,
     ExportPresetHandler exportPresetHandler,
-    ISessionIrLoader sessionIrLoader) : IRpcController
+    ISessionIrLoader sessionIrLoader,
+    IWorkspaceRepository? workspaceRepository = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -30,6 +33,7 @@ public sealed class DraftRpcController(
         "draft.mutate",
         "draft.spec.validate",
         "draft.readiness",
+        "draft.syncLocal",
         "draft.finalize",
         "preset.list",
         "preset.save",
@@ -112,6 +116,59 @@ public sealed class DraftRpcController(
                 return RpcParams.Box(await checkDraftReadinessHandler.HandleAsync(query, cancellationToken));
             }
 
+            case "draft.synclocal":
+            {
+                var wsPath = RpcParams.GetString(parameters, "workspacePath");
+                var sessionId = RpcParams.GetString(parameters, "sessionId");
+                var readinessRes = await checkDraftReadinessHandler.HandleAsync(
+                    new CheckDraftReadinessQuery(WorkspacePath: wsPath),
+                    cancellationToken);
+                if (!readinessRes.IsSuccess) return readinessRes.Error!;
+
+                if (readinessRes.Value.IsReady)
+                {
+                    var finRes = await finalizeDraftHandler.HandleAsync(
+                        new FinalizeDraftCommand(
+                            WorkspacePath: wsPath,
+                            SessionId: sessionId,
+                            AllowPlaceholders: false,
+                            ExportTarget: DraftExportTarget.LocalOnly),
+                        cancellationToken);
+                    if (finRes.IsSuccess)
+                    {
+                        return Result<object?>.Success(new
+                        {
+                            synced = true,
+                            ready = true,
+                            status = "Ready",
+                            sessionId = finRes.Value.TargetId,
+                            readiness = readinessRes.Value
+                        });
+                    }
+
+                    await MarkSessionDraftIfTrackedAsync(wsPath, sessionId, cancellationToken);
+                    return Result<object?>.Success(new
+                    {
+                        synced = false,
+                        ready = false,
+                        status = "Draft",
+                        sessionId,
+                        readiness = readinessRes.Value,
+                        error = finRes.Error!.Description
+                    });
+                }
+
+                await MarkSessionDraftIfTrackedAsync(wsPath, sessionId, cancellationToken);
+                return Result<object?>.Success(new
+                {
+                    synced = false,
+                    ready = false,
+                    status = "Draft",
+                    sessionId,
+                    readiness = readinessRes.Value
+                });
+            }
+
             case "draft.finalize":
             {
                 var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(RpcParams.GetString(parameters, "exportTarget"));
@@ -128,12 +185,12 @@ public sealed class DraftRpcController(
                     var fullExportDir = Path.GetFullPath(defaultExportDir.Trim());
                     Directory.CreateDirectory(fullExportDir);
                     if (string.IsNullOrWhiteSpace(explicitOutDir) && string.IsNullOrWhiteSpace(explicitOutParent) &&
-                        target is Domain.Drafting.Drafts.DraftExportTarget.WebApp or Domain.Drafting.Drafts.DraftExportTarget.Both)
+                        target == Domain.Drafting.Drafts.DraftExportTarget.WebApp)
                     {
                         explicitOutParent = fullExportDir;
                     }
                     if (string.IsNullOrWhiteSpace(explicitPkgPath) &&
-                        target is Domain.Drafting.Drafts.DraftExportTarget.Mbypkg or Domain.Drafting.Drafts.DraftExportTarget.Both)
+                        target == Domain.Drafting.Drafts.DraftExportTarget.Mbypkg)
                     {
                         var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(RpcParams.GetString(parameters, "workspacePath")), cancellationToken);
                         var rawTitle = draftRes.IsSuccess ? draftRes.Value.Draft?.Title : null;
@@ -222,6 +279,45 @@ public sealed class DraftRpcController(
         }
     }
 
+    private async Task MarkSessionDraftIfTrackedAsync(string? workspacePath, string? sessionId, CancellationToken cancellationToken)
+    {
+        if (workspaceRepository is null)
+            return;
+
+        var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspacePath), cancellationToken);
+        if (!draftRes.IsSuccess)
+            return;
+
+        var snap = draftRes.Value.Draft;
+        var resolvedWs = draftRes.Value.WorkspacePath;
+        var sid = !string.IsNullOrWhiteSpace(sessionId)
+            ? sessionId.Trim()
+            : !string.IsNullOrWhiteSpace(snap.PublishedSessionId)
+                ? snap.PublishedSessionId.Trim()
+                : Path.GetFileName(resolvedWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+        if (string.IsNullOrWhiteSpace(sid) || !sid.StartsWith("Session_", StringComparison.Ordinal))
+            return;
+
+        var entry = await workspaceRepository.GetCatalogEntryAsync(sid, cancellationToken);
+        if (entry is null)
+            return;
+
+        int articleCount = (snap.Components ?? []).Count(c => c.Kind == BlueprintComponentKind.Article);
+        int questionCount = (snap.Components ?? []).Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
+        await workspaceRepository.UpsertDraftSessionCatalogAsync(
+            sid,
+            snap.Title,
+            snap.Description,
+            resolvedWs,
+            articleCount,
+            questionCount,
+            subject: snap.Subject,
+            topic: snap.Topic,
+            forceDraftStatus: true,
+            cancellationToken: cancellationToken);
+    }
+
     private static Result<DraftMutation> TryBuildRpcMutation(string rawOp, JsonElement? parameters)
     {
         var op = rawOp.Trim().ToLowerInvariant();
@@ -240,7 +336,11 @@ public sealed class DraftRpcController(
                     UsePdfExtraction: RpcParams.GetNullableBool(parameters, "usePdfExtraction"),
                     AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),
                     SourceText: RpcParams.GetString(parameters, "sourceText"),
-                    HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _));
+                    HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _),
+                    Subject: RpcParams.GetString(parameters, "subject"),
+                    HasSubject: RpcParams.TryGetProperty(parameters, "subject", out _),
+                    Topic: RpcParams.GetString(parameters, "topic"),
+                    HasTopic: RpcParams.TryGetProperty(parameters, "topic", out _));
             }
 
             case "add-comp":

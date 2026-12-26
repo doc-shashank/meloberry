@@ -138,17 +138,22 @@ public sealed partial class CliAgentsContractTests : IDisposable
             Assert.Equal(Path.GetFullPath(pkgPath), data.GetProperty("packagePath").GetString());
         }
 
-        // 2. --export-target both -o <webDir> --package-out <pkgBoth> --all-themes --include-layout --verify --static-only
+        // 2. --export-target webApp -o <webDir> --all-themes --include-layout --theme paper --verify --static-only
         var webOut = Path.Combine(_fx.TempRoot, "exports", "hemo_web");
-        var pkgBoth = Path.Combine(_fx.TempRoot, "exports", "hemo_both.mbypkg");
-        var bothC = new TestConsole();
-        var bothExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "--export-target", "both", "-o", webOut, "--package-out", pkgBoth, "--all-themes", "--include-layout", "--theme", "paper", "--verify", "--static-only", "--json"],
-            bothC, _fx.AppDataDir);
-        Assert.True(bothExit == ExitCodes.Success, $"finalize both failed ({bothExit}): {bothC.StandardOutput}\n{bothC.StandardError}");
+        var webC = new TestConsole();
+        var webExit = await CliApplicationRunner.ExecuteAsync(
+            ["draft", "finalize", "--workspace", ws, "--export-target", "webApp", "-o", webOut, "--all-themes", "--include-layout", "--theme", "paper", "--verify", "--static-only", "--json"],
+            webC, _fx.AppDataDir);
+        Assert.True(webExit == ExitCodes.Success, $"finalize webApp failed ({webExit}): {webC.StandardOutput}\n{webC.StandardError}");
         Assert.True(File.Exists(Path.Combine(webOut, "index.html")));
-        Assert.True(File.Exists(pkgBoth));
         Assert.Contains("data-theme=\"paper\"", await File.ReadAllTextAsync(Path.Combine(webOut, "index.html")));
+
+        // 2b. --export-target localOnly compiles in-place without writing external artifacts
+        var localC = new TestConsole();
+        var localExit = await CliApplicationRunner.ExecuteAsync(
+            ["draft", "finalize", "--workspace", ws, "--export-target", "localOnly", "--json"],
+            localC, _fx.AppDataDir);
+        Assert.True(localExit == ExitCodes.Success, $"finalize localOnly failed ({localExit}): {localC.StandardOutput}\n{localC.StandardError}");
 
         // 3. Invalid --export-target returns ValidationError
         var badC = new TestConsole();

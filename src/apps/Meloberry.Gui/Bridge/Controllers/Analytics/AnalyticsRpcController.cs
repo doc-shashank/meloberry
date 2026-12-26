@@ -13,7 +13,8 @@ public sealed class AnalyticsRpcController(
     ManageExamTargetsHandler examTargetsHandler,
     HydrateReviewInsightsWorkflow insightsWorkflow,
     AnalyzeWebAppHandler analyzeHandler,
-    IWorkspaceRepository workspaceRepository) : IRpcController
+    IWorkspaceRepository workspaceRepository,
+    ITaxonomyRegistryStore? taxonomyRegistryStore = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -36,10 +37,14 @@ public sealed class AnalyticsRpcController(
             case "analytics.insights":
             {
                 var wsFilter = RpcParams.GetString(parameters, "workspaceId");
+                var subjectFilter = RpcParams.GetString(parameters, "subject");
+                var topicFilter = RpcParams.GetString(parameters, "topic");
                 int top = RpcParams.GetNullableInt(parameters, "top") ?? 25;
                 bool leechesOnly = RpcParams.GetBool(parameters, "leechesOnly");
+                var allWorkspaces = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, cancellationToken);
+                var wsIdsFilter = ResolveTaxonomyWorkspaceFilter(wsFilter, subjectFilter, topicFilter, allWorkspaces);
                 return RpcParams.Box(await insightsWorkflow.HandleAsync(
-                    new HydrateReviewInsightsQuery(wsFilter, top, leechesOnly),
+                    new HydrateReviewInsightsQuery(wsFilter, top, leechesOnly, wsIdsFilter),
                     cancellationToken));
             }
 
@@ -83,53 +88,207 @@ public sealed class AnalyticsRpcController(
     private async Task<Result<object?>> HandleDashboardAsync(JsonElement? parameters, CancellationToken ct)
     {
         var wsId = RpcParams.GetString(parameters, "workspaceId");
+        var subjectFilter = RpcParams.GetString(parameters, "subject");
+        var topicFilter = RpcParams.GetString(parameters, "topic");
         var windowDays = RpcParams.GetNullableInt(parameters, "windowDays");
         if (!RpcParams.TryGetProperty(parameters, "windowDays", out _))
             windowDays = 30;
         int leechThreshold = RpcParams.GetNullableInt(parameters, "leechThreshold") ?? ReviewCardState.DefaultLeechThreshold;
 
+        var allWorkspaces = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, ct);
+        var wsIdsFilter = ResolveTaxonomyWorkspaceFilter(wsId, subjectFilter, topicFilter, allWorkspaces);
+
         var dashRes = await dashboardHandler.HandleAsync(
-            new GetAnalyticsDashboardQuery(wsId, windowDays, AsOfUtc: null, LeechThreshold: leechThreshold),
+            new GetAnalyticsDashboardQuery(wsId, windowDays, AsOfUtc: null, LeechThreshold: leechThreshold, WorkspaceIdsFilter: wsIdsFilter),
             ct);
         if (!dashRes.IsSuccess)
             return Result<object?>.Failure(dashRes.Error!);
 
         var dash = dashRes.Value;
-        var allWorkspaces = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, ct);
-        var titleByWsId = new Dictionary<string, string>(StringComparer.Ordinal);
+        var wsById = new Dictionary<string, WorkspaceListItem>(StringComparer.Ordinal);
         foreach (var w in allWorkspaces)
         {
             if (!string.IsNullOrWhiteSpace(w.Id))
-                titleByWsId[w.Id] = !string.IsNullOrWhiteSpace(w.Title) ? w.Title! : w.Id;
+                wsById[w.Id] = w;
         }
 
         var workspaceOptions = dash.TrackedWorkspaceIds
             .Concat(allWorkspaces.Select(w => w.Id))
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.Ordinal)
-            .OrderBy(id => titleByWsId.GetValueOrDefault(id, id), StringComparer.OrdinalIgnoreCase)
-            .Select(id => new
+            .OrderBy(id => wsById.TryGetValue(id, out var w) && !string.IsNullOrWhiteSpace(w.Title) ? w.Title! : id, StringComparer.OrdinalIgnoreCase)
+            .Select(id =>
             {
-                id,
-                title = titleByWsId.GetValueOrDefault(id, id)
+                wsById.TryGetValue(id, out var w);
+                return new
+                {
+                    id,
+                    title = !string.IsNullOrWhiteSpace(w?.Title) ? w!.Title! : id,
+                    subject = w?.Subject ?? string.Empty,
+                    topic = w?.Topic ?? string.Empty
+                };
             })
+            .ToList();
+
+        // Build Subject -> Topic taxonomy options from registry + workspace catalog
+        var registeredSubjects = taxonomyRegistryStore is not null
+            ? await taxonomyRegistryStore.ListTaxonomyAsync(cancellationToken: ct)
+            : [];
+        var taxonomyMap = new Dictionary<string, (string Name, HashSet<string> Topics)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in registeredSubjects)
+        {
+            if (!taxonomyMap.TryGetValue(s.Name, out var bucket))
+            {
+                bucket = (s.Name, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                taxonomyMap[s.Name] = bucket;
+            }
+            foreach (var t in s.Topics)
+                bucket.Topics.Add(t.Name);
+        }
+        foreach (var w in allWorkspaces)
+        {
+            if (string.IsNullOrWhiteSpace(w.Subject)) continue;
+            if (!taxonomyMap.TryGetValue(w.Subject, out var bucket))
+            {
+                bucket = (w.Subject, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                taxonomyMap[w.Subject] = bucket;
+            }
+            if (!string.IsNullOrWhiteSpace(w.Topic))
+                bucket.Topics.Add(w.Topic);
+        }
+        var taxonomyOptions = taxonomyMap.Values
+            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(s => new
+            {
+                subject = s.Name,
+                topics = s.Topics.OrderBy(t => t, StringComparer.OrdinalIgnoreCase).ToList()
+            })
+            .ToList();
+
+        // Roll up Subject -> Topic Mastery from TopicMastery entries enriched with workspace Subject/Topic
+        var subjectMastery = dash.TopicMastery
+            .GroupBy(tm =>
+            {
+                var subj = wsById.TryGetValue(tm.WorkspaceId, out var w) && !string.IsNullOrWhiteSpace(w.Subject)
+                    ? w.Subject
+                    : "Uncategorized";
+                return subj;
+            }, StringComparer.OrdinalIgnoreCase)
+            .Select(sg =>
+            {
+                var subjectName = sg.Key;
+                var topics = sg
+                    .GroupBy(tm =>
+                    {
+                        var top = wsById.TryGetValue(tm.WorkspaceId, out var w) && !string.IsNullOrWhiteSpace(w.Topic)
+                            ? w.Topic
+                            : (!string.IsNullOrWhiteSpace(tm.TopicTitle) ? tm.TopicTitle : "General");
+                        return top;
+                    }, StringComparer.OrdinalIgnoreCase)
+                    .Select(tg =>
+                    {
+                        int cards = tg.Sum(x => x.CardCount);
+                        int mastered = tg.Sum(x => x.MasteredCount);
+                        int due = tg.Sum(x => x.DueCount);
+                        int leeches = tg.Sum(x => x.LeechCount);
+                        double pct = cards > 0 ? Math.Round((mastered * 100.0) / cards, 1) : 0.0;
+                        double avgMult = cards > 0
+                            ? Math.Round(tg.Sum(x => x.AvgMultiplier * x.CardCount) / cards, 2)
+                            : ReviewCardState.DefaultMultiplier;
+                        return new
+                        {
+                            subject = subjectName,
+                            topic = tg.Key,
+                            cardCount = cards,
+                            masteredCount = mastered,
+                            dueCount = due,
+                            leechCount = leeches,
+                            masteryPercent = pct,
+                            avgMultiplier = avgMult,
+                            sessionCount = tg.Select(x => x.WorkspaceId).Distinct(StringComparer.Ordinal).Count()
+                        };
+                    })
+                    .OrderBy(t => t.masteryPercent)
+                    .ThenByDescending(t => t.dueCount)
+                    .ThenBy(t => t.topic, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                int totalCards = topics.Sum(t => t.cardCount);
+                int totalMastered = topics.Sum(t => t.masteredCount);
+                int totalDue = topics.Sum(t => t.dueCount);
+                int totalLeeches = topics.Sum(t => t.leechCount);
+                double subjPct = totalCards > 0 ? Math.Round((totalMastered * 100.0) / totalCards, 1) : 0.0;
+                double subjMult = totalCards > 0
+                    ? Math.Round(topics.Sum(t => t.avgMultiplier * t.cardCount) / totalCards, 2)
+                    : ReviewCardState.DefaultMultiplier;
+
+                return new
+                {
+                    subject = subjectName,
+                    cardCount = totalCards,
+                    masteredCount = totalMastered,
+                    dueCount = totalDue,
+                    leechCount = totalLeeches,
+                    masteryPercent = subjPct,
+                    avgMultiplier = subjMult,
+                    topicCount = topics.Count,
+                    topics
+                };
+            })
+            .OrderBy(s => s.masteryPercent)
+            .ThenByDescending(s => s.dueCount)
+            .ThenBy(s => s.subject, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         return Result<object?>.Success(new
         {
             dash.WorkspaceFilter,
+            subjectFilter = string.IsNullOrWhiteSpace(subjectFilter) ? null : subjectFilter.Trim(),
+            topicFilter = string.IsNullOrWhiteSpace(topicFilter) ? null : topicFilter.Trim(),
             dash.WindowDays,
             dash.LeechThreshold,
             dash.Kpis,
             dash.Forecast14Days,
             dash.AccuracyTrend,
             dash.TopicMastery,
+            subjectMastery,
             dash.WeakCards,
             dash.ExamTargets,
             dash.RecentSessions,
             dash.TrackedWorkspaceIds,
-            workspaceOptions
+            workspaceOptions,
+            taxonomyOptions
         });
+    }
+
+    internal static IReadOnlyList<string>? ResolveTaxonomyWorkspaceFilter(
+        string? workspaceId,
+        string? subject,
+        string? topic,
+        IReadOnlyList<WorkspaceListItem> allWorkspaces)
+    {
+        if (!string.IsNullOrWhiteSpace(workspaceId))
+            return null;
+
+        bool hasSubject = !string.IsNullOrWhiteSpace(subject);
+        bool hasTopic = !string.IsNullOrWhiteSpace(topic);
+        if (!hasSubject && !hasTopic)
+            return null;
+
+        string? subjKey = hasSubject ? TaxonomyNameValidator.NormalizeKey(subject!) : null;
+        string? topKey = hasTopic ? TaxonomyNameValidator.NormalizeKey(topic!) : null;
+
+        var matched = new List<string>();
+        foreach (var w in allWorkspaces)
+        {
+            if (subjKey is not null && !string.Equals(TaxonomyNameValidator.NormalizeKey(w.Subject), subjKey, StringComparison.Ordinal))
+                continue;
+            if (topKey is not null && !string.Equals(TaxonomyNameValidator.NormalizeKey(w.Topic), topKey, StringComparison.Ordinal))
+                continue;
+            matched.Add(w.Id);
+        }
+
+        return matched;
     }
 
     private async Task<Result<object?>> HandleIngestReportAsync(JsonElement? parameters, CancellationToken ct)

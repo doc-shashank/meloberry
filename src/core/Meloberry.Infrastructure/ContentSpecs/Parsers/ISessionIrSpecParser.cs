@@ -64,8 +64,7 @@ internal sealed class SessionIrSpecParserRegistry
             RelabelSpecIrParser.Instance,
             ClassifySpecIrParser.Instance,
             MatchSpecIrParser.Instance,
-            NumericSpecIrParser.Instance,
-            CaseSpecIrParser.Instance
+            NumericSpecIrParser.Instance
         ]);
 
     private readonly Dictionary<string, IArticleSpecIrParser> _articleByTopic;

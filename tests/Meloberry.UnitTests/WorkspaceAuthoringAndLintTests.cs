@@ -67,8 +67,15 @@ public sealed class AddressPatchAndLintTests : IDisposable
               "specs": [
                 { "id": "s_mech_dup", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "Same" }, { "orderGroup": 2, "text": "same" }] } },
                 { "id": "s_mech_dist", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "O1" }, { "orderGroup": 2, "text": "O2" }, { "isDistractor": true, "text": "D1" }, { "isDistractor": true, "text": "D2" }, { "isDistractor": true, "text": "D3" }] } },
-                { "id": "s_cls_dup", "topic": "classify", "data": { "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "Dup" }, { "bucket": "B2", "text": "Dup" }] } },
-                { "id": "s_case_short", "topic": "case", "data": { "stem": "Short", "questions": [{ "topic": "numeric", "data": { "prompt": "Q?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }] } }
+                { "id": "s_cls_dup", "topic": "classify", "data": { "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "Dup" }, { "bucket": "B2", "text": "Dup" }] } }
+              ]
+            },
+            {
+              "id": "empty_case",
+              "kind": "caseStudy",
+              "title": "Incomplete Case",
+              "specs": [
+                { "id": "cs_vig", "topic": "text", "data": { "text": "Only vignette, no questions." } }
               ]
             }
           ]
@@ -83,7 +90,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
         {
             "Lint.MissingLinkCard", "Lint.UnresolvedArticleLink", "Lint.UnresolvedSessionLink",
             "Lint.DuplicateMechanismStep", "Lint.ExcessiveMechanismDistractors",
-            "Lint.DuplicateClassifyItem", "Lint.InsufficientCaseQuestions"
+            "Lint.DuplicateClassifyItem", "Lint.EmptyComponent"
         })
         {
             Assert.Contains(report.Issues, i => i.Code == code);
@@ -115,7 +122,6 @@ public sealed class AddressPatchAndLintTests : IDisposable
         var denseBuckets = string.Join(",", Enumerable.Range(1, PayloadRules.MaxClassifyBuckets + 1).Select(idx => $"\"B{idx}\""));
         var denseItems = string.Join(",", Enumerable.Range(1, PayloadRules.MaxClassifyItems + 1).Select(idx => $"{{\"bucket\":\"B{(idx % (PayloadRules.MaxClassifyBuckets + 1)) + 1}\",\"text\":\"Item {idx}\"}}"));
         var densePairs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxMatchPairs + 1).Select(idx => $"{{\"left\":\"L{idx}\",\"right\":\"R{idx}\"}}"));
-        var denseSubQs = string.Join(",", Enumerable.Range(1, PayloadRules.MaxCaseQuestions + 1).Select(idx => $"{{\"topic\":\"numeric\",\"data\":{{\"prompt\":\"Q{idx}\",\"answer\":{idx},\"tolerance\":0,\"toleranceMode\":\"absolute\"}}}}"));
         var denseSpecPath = await WriteTempJsonAsync(srcDir, "dense_warnings.json", $$"""
         {
           "schemaVersion": "0.0",
@@ -136,8 +142,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
               "title": "Dense Quiz",
               "specs": [
                 { "id": "s_cls", "topic": "classify", "data": { "buckets": [{{denseBuckets}}], "items": [{{denseItems}}] } },
-                { "id": "s_mat", "topic": "match", "data": { "pairs": [{{densePairs}}] } },
-                { "id": "s_case", "topic": "case", "data": { "stem": "Dense stem.", "questions": [{{denseSubQs}}] } }
+                { "id": "s_mat", "topic": "match", "data": { "pairs": [{{densePairs}}] } }
               ]
             }
           ]
@@ -152,8 +157,7 @@ public sealed class AddressPatchAndLintTests : IDisposable
             "Lint.ExcessiveRevealSteps",
             "Lint.ExcessiveClassifyBuckets",
             "Lint.ExcessiveClassifyItems",
-            "Lint.ExcessiveMatchPairs",
-            "Lint.ExcessiveCaseQuestions"
+            "Lint.ExcessiveMatchPairs"
         })
         {
             Assert.Single(denseReport.Issues, i => i.Severity == "Warning" && i.Code == warnCode);

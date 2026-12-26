@@ -143,7 +143,9 @@ public sealed class RecordAnalysisToScheduleHandler(
                 sessionMode: sessionMode,
                 selectedDistractors: distractors,
                 missedSubItems: missedSubItems,
-                leechThreshold: leechThreshold);
+                leechThreshold: leechThreshold,
+                subject: report.Subject,
+                topic: report.Topic);
 
             inBatchStates[key] = scheduled.UpdatedState;
             cardUpserts.Add(scheduled.UpdatedState);
@@ -166,7 +168,9 @@ public sealed class RecordAnalysisToScheduleHandler(
             GradedCorrectFirstTry: report.Summary?.GradedCorrectFirstTry ?? 0,
             GradedCorrectFinal: report.Summary?.GradedCorrectFinal ?? 0,
             FlashcardTotal: report.Summary?.FlashcardTotal ?? 0,
-            WeakItemCount: canonicalWeakCount);
+            WeakItemCount: canonicalWeakCount,
+            Subject: report.Subject,
+            Topic: report.Topic);
 
         bool committed = await store.RecordReportIngestionAtomicAsync(
             reportRecord,
@@ -231,6 +235,7 @@ public sealed class GetDueReviewQueueHandler(IReviewScheduleStore store)
             workspaceFilter,
             normalizedKind,
             query.LeechesOnly,
+            query.WorkspaceIdsFilter,
             cancellationToken);
 
         var duePage = page.DueCards
@@ -249,7 +254,9 @@ public sealed class GetDueReviewQueueHandler(IReviewScheduleStore store)
                 RefKey: c.RefKey,
                 ComponentId: c.ComponentId,
                 TopicTitle: c.TopicTitle,
-                IsLeech: c.IsLeech))
+                IsLeech: c.IsLeech,
+                Subject: c.Subject,
+                Topic: c.Topic))
             .ToList();
 
         return new ReviewQueueStatusResponse(

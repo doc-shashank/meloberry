@@ -7,7 +7,8 @@ public sealed record GetAnalyticsDashboardQuery(
     string? WorkspaceId = null,
     int? WindowDays = 30,
     DateTimeOffset? AsOfUtc = null,
-    int LeechThreshold = ReviewCardState.DefaultLeechThreshold);
+    int LeechThreshold = ReviewCardState.DefaultLeechThreshold,
+    IReadOnlyList<string>? WorkspaceIdsFilter = null);
 
 public sealed record SetExamTargetCommand(
     string WorkspaceId,
@@ -31,7 +32,7 @@ public sealed class GetAnalyticsDashboardHandler(IReviewScheduleStore store)
 
         int threshold = Math.Clamp(query.LeechThreshold, 1, 50);
         var wsFilter = string.IsNullOrWhiteSpace(query.WorkspaceId) ? null : query.WorkspaceId.Trim();
-        var snapshot = await store.GetDashboardSnapshotAsync(wsFilter, query.WindowDays, query.AsOfUtc, threshold, cancellationToken);
+        var snapshot = await store.GetDashboardSnapshotAsync(wsFilter, query.WindowDays, query.AsOfUtc, threshold, query.WorkspaceIdsFilter, cancellationToken);
         return snapshot;
     }
 }

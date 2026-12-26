@@ -22,8 +22,7 @@ export const INTERACTIVE_QUIZ_TOPICS = new Set([
   "classify",
   "mechanism",
   "diff",
-  "relabel",
-  "case"
+  "relabel"
 ]);
 
 export function parseInteractiveQuizForm(t, obj, subtype = "") {

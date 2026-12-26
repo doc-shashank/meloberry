@@ -18,7 +18,7 @@ public sealed record LayoutPropertySpec(
 public static class LayoutBoundsCatalog
 {
     public const string GlobalTarget = "global";
-    public static readonly IReadOnlyList<string> SupportedTargets = ["mcq", "flashcard", "article"];
+    public static readonly IReadOnlyList<string> SupportedTargets = ["mcq", "flashcard", "article", "case-study"];
     public static readonly IReadOnlyList<string> ArticleSpecTargets = ContentTopicCatalog.ArticleTopics;
     public static readonly IReadOnlyList<string> QuizSpecTargets = ContentTopicCatalog.QuizTopics;
     public static readonly IReadOnlyList<string> AllSpecTargets = ContentTopicCatalog.AllTopics;
@@ -58,7 +58,7 @@ public static class LayoutBoundsCatalog
         new("bucketColumns", "Number of bucket columns for classify questions", LayoutPropertyType.Integer, 1, 3, [], "2", ["classify"]),
         new("matchGapPx", "Vertical gap between matching pairs in pixels", LayoutPropertyType.Integer, 6, 28, [], "12", ["match"]),
         new("numericInputWidthPx", "Width of numeric answer input in pixels", LayoutPropertyType.Integer, 100, 360, [], "180", ["numeric"]),
-        new("caseStemMaxHeightPx", "Maximum scrollable height of case vignette stem in pixels", LayoutPropertyType.Integer, 160, 640, [], "320", ["case"]),
+        new("caseStemMaxHeightPx", "Maximum scrollable height of case vignette pane in pixels", LayoutPropertyType.Integer, 160, 640, [], "320", ["case-study"]),
 
         // Shared Card Frame
         new("cardBorderRadiusPx", "Card outer corner radius in pixels", LayoutPropertyType.Integer, 0, 32, [], "18", ProfileTargets),
@@ -247,14 +247,14 @@ public static class LayoutBoundsCatalog
         new("numericUnitTextColor", "Numeric unit badge text color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["numeric"]),
 
         // Per-Spec: case
-        new("caseLayoutMode", "Case study stem vs sub-question layout mode", LayoutPropertyType.Enum, null, null, ["auto", "split", "stacked"], "auto", ["case"]),
-        new("caseSplitGapPx", "Gap between case vignette stem and sub-questions in pixels", LayoutPropertyType.Integer, 8, 28, [], "12", ["case"]),
-        new("caseStemPaddingPx", "Case vignette stem inner padding in pixels", LayoutPropertyType.Integer, 8, 24, [], "14", ["case"]),
-        new("caseStemRadiusPx", "Case vignette stem corner radius in pixels", LayoutPropertyType.Integer, 6, 20, [], "12", ["case"]),
-        new("caseStemBgColor", "Case vignette stem background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["case"]),
-        new("caseBadgeColor", "Case stem badge accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["case"]),
-        new("caseTabRadiusPx", "Case part tab pill corner radius in pixels", LayoutPropertyType.Integer, 6, 999, [], "999", ["case"]),
-        new("caseTabActiveColor", "Active case part tab accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["case"])
+        new("caseLayoutMode", "Case study vignette vs question layout mode", LayoutPropertyType.Enum, null, null, ["auto", "split", "stacked"], "auto", ["case-study"]),
+        new("caseSplitGapPx", "Gap between case vignette pane and questions in pixels", LayoutPropertyType.Integer, 8, 28, [], "16", ["case-study"]),
+        new("caseStemPaddingPx", "Case vignette pane inner padding in pixels", LayoutPropertyType.Integer, 8, 24, [], "16", ["case-study"]),
+        new("caseStemRadiusPx", "Case vignette pane corner radius in pixels", LayoutPropertyType.Integer, 6, 20, [], "14", ["case-study"]),
+        new("caseStemBgColor", "Case vignette pane background color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["case-study"]),
+        new("caseBadgeColor", "Case study badge accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["case-study"]),
+        new("caseTabRadiusPx", "Case question tab pill corner radius in pixels", LayoutPropertyType.Integer, 6, 999, [], "999", ["case-study"]),
+        new("caseTabActiveColor", "Active case question tab accent color ('theme' or #RRGGBB)", LayoutPropertyType.Color, null, null, [], "theme", ["case-study"])
     ];
 
     public static bool IsBaseProfileTarget(string targetType) =>

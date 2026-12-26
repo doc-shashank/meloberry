@@ -96,6 +96,7 @@ public static class DependencyInjection
         services.AddSingleton<IAppSettingsSchemaContributor, WorkspacesAppSettingsSchemaContributor>();
         services.AddSingleton<WorkspaceSessionDbStore>();
         services.AddSingleton<SqliteWorkspaceCatalogStore>();
+        services.AddSingleton<ITaxonomyRegistryStore, SqliteTaxonomyRegistryStore>();
         services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
         return services;
     }

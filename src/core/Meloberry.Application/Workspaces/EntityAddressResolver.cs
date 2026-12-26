@@ -147,7 +147,7 @@ public sealed partial class EntityAddressResolver(
             int.TryParse(blockMatch.Groups["b"].Value, out int bIdx))
         {
             var comp = session.Components.FirstOrDefault(c => c.Index == bcIdx);
-            if (comp is null || comp.Kind != ComponentKind.Article) return AddressErrors.NotFound(fullAddress);
+            if (comp is null || !comp.SupportsArticleBlocks) return AddressErrors.NotFound(fullAddress);
             var block = comp.ArticleBlocks.FirstOrDefault(b => b.Index == bIdx);
             return block is null
                 ? AddressErrors.NotFound(fullAddress)
@@ -159,7 +159,7 @@ public sealed partial class EntityAddressResolver(
             int.TryParse(qMatch.Groups["q"].Value, out int qIdx))
         {
             var comp = session.Components.FirstOrDefault(c => c.Index == qcIdx);
-            if (comp is null || comp.Kind != ComponentKind.Quiz || comp.Quiz is null) return AddressErrors.NotFound(fullAddress);
+            if (comp is null || !comp.SupportsQuestions || comp.Quiz is null) return AddressErrors.NotFound(fullAddress);
             var question = comp.Quiz.Questions.FirstOrDefault(q => q.Index == qIdx);
             return question is null
                 ? AddressErrors.NotFound(fullAddress)

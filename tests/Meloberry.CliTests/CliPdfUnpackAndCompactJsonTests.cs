@@ -367,7 +367,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
     {
         // 1. Create two sessions and upload the same PNG to verify deduplication reporting in 'session library'
         var c1 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--title", "Lib A", "--json"], c1, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--subject", "Biology", "--topic", "Lab A", "--title", "Lib A", "--json"], c1, _fx.AppDataDir));
         string s1Id;
         string s1Dir;
         using (var doc = JsonDocument.Parse(c1.StandardOutput))
@@ -378,7 +378,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         }
 
         var c2 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--title", "Lib B", "--json"], c2, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "create", "--subject", "Biology", "--topic", "Lab B", "--title", "Lib B", "--json"], c2, _fx.AppDataDir));
         string s2Id;
         using (var doc = JsonDocument.Parse(c2.StandardOutput))
             s2Id = doc.RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;

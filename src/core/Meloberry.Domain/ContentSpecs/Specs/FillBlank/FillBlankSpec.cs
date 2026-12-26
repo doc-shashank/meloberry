@@ -177,9 +177,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.FillBlank
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<FillBlankPayload>(payloadJson, out var fb) &&
             fb is not null &&
             !string.IsNullOrWhiteSpace(fb.Text) &&

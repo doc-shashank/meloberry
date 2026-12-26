@@ -268,21 +268,74 @@ export function renderOrganizeView(hostEl, options = {}) {
     });
 
   const renderComponentCard = (comp, pulseIds) => {
-    const kind = String(comp.kind || "article").toLowerCase();
+    const rawKind = String(comp.kind || "article").toLowerCase();
+    const isCaseStudy = rawKind === "casestudy" || rawKind === "case-study";
+    const kind = isCaseStudy ? "casestudy" : rawKind;
     const specs = Array.isArray(comp.orderedItems) ? comp.orderedItems : [];
     const addLabel = kind === "quiz" ? "Add Question" : "Add Block";
+    const kindDisplay = isCaseStudy ? "Case Study" : (kind === "quiz" ? "Quiz" : "Article");
+    const iconKey = isCaseStudy ? "viewer" : (kind === "quiz" ? "quiz" : "article");
     const pulseIdx = pulseIds instanceof Map ? pulseIds.get(comp.id) : (pulseIds.has(comp.id) ? 0 : undefined);
     const touched = pulseIdx !== undefined ? " agent-touched" : "";
     const pulseStyle = pulseIdx !== undefined ? ` style="--pulse-delay:${Math.min(pulseIdx * 75, 1200)}ms"` : "";
     const animAdd = lastAddedCompId === comp.id ? " animate-add" : "";
 
+    if (isCaseStudy) {
+      const vignetteSpecs = specs.filter((s) => String(getTopicDefinition(s.topic)?.category || "").toLowerCase() !== "question");
+      const questionSpecs = specs.filter((s) => String(getTopicDefinition(s.topic)?.category || "").toLowerCase() === "question");
+      return `
+        <article class="org-comp-card kind-casestudy${touched}${animAdd}"${pulseStyle} data-comp-id="${esc(comp.id)}" data-comp-kind="casestudy">
+          <div class="org-comp-header" title="Drag header to reorder card">
+            <div class="org-comp-header-left">
+              <span class="org-comp-icon" data-icon="ui/${iconKey}"></span>
+              <div class="org-comp-meta">
+                <span class="org-comp-kind">${kindDisplay}</span>
+                <input class="org-comp-title-input" type="text" value="${esc(comp.title || "")}" data-comp-title="${esc(comp.id)}" aria-label="Card title" />
+              </div>
+            </div>
+            <div class="org-comp-header-right">
+              <button class="org-remove-btn" type="button" data-rm-comp="${esc(comp.id)}" title="Remove card">&times;</button>
+            </div>
+          </div>
+
+          <div class="org-comp-body">
+            <div class="org-case-section">
+              <div class="org-case-section-head">
+                <span class="org-case-section-label">Case Vignette</span>
+                <button class="org-add-spec-btn org-case-add-btn" type="button" data-open-add-spec="${esc(comp.id)}" data-comp-kind="article">+ Add Block</button>
+              </div>
+              <div class="org-spec-list" data-spec-list="${esc(comp.id)}">
+                ${vignetteSpecs.length === 0 ? `<div class="org-empty-hint">Add vignette text, vitals table, callout, or imaging blocks.</div>` : ""}
+                ${vignetteSpecs.map((spec) => renderSpecTile(comp, spec, pulseIds)).join("")}
+              </div>
+            </div>
+
+            <div class="org-case-section org-case-section-questions">
+              <div class="org-case-section-head">
+                <span class="org-case-section-label">Case Questions</span>
+                <button class="org-add-spec-btn org-case-add-btn" type="button" data-open-add-spec="${esc(comp.id)}" data-comp-kind="quiz">+ Add Question</button>
+              </div>
+              <div class="org-spec-list" data-spec-list="${esc(comp.id)}:questions">
+                ${questionSpecs.length === 0 ? `<div class="org-empty-hint">Add 1 or more questions tied to this vignette.</div>` : ""}
+                ${questionSpecs.map((spec) => renderSpecTile(comp, spec, pulseIds)).join("")}
+              </div>
+            </div>
+
+            <div class="org-card-footer">
+              <span class="muted">${vignetteSpecs.length} block${vignetteSpecs.length === 1 ? "" : "s"} &middot; ${questionSpecs.length} question${questionSpecs.length === 1 ? "" : "s"}</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
     return `
       <article class="org-comp-card kind-${esc(kind)}${touched}${animAdd}"${pulseStyle} data-comp-id="${esc(comp.id)}" data-comp-kind="${esc(kind)}">
         <div class="org-comp-header" title="Drag header to reorder card">
           <div class="org-comp-header-left">
-            <span class="org-comp-icon" data-icon="ui/${kind === "quiz" ? "quiz" : "article"}"></span>
+            <span class="org-comp-icon" data-icon="ui/${iconKey}"></span>
             <div class="org-comp-meta">
-              <span class="org-comp-kind">${kind === "quiz" ? "Quiz" : "Article"}</span>
+              <span class="org-comp-kind">${kindDisplay}</span>
               <input class="org-comp-title-input" type="text" value="${esc(comp.title || "")}" data-comp-title="${esc(comp.id)}" aria-label="Card title" />
             </div>
           </div>
@@ -383,6 +436,10 @@ export function renderOrganizeView(hostEl, options = {}) {
     const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase() === "quiz").length;
     mutate({ op: "add-comp", componentKind: "quiz", title: `Quiz ${count + 1}` });
   };
+  const addCaseStudy = () => {
+    const count = (appState.draft?.components || []).filter((c) => String(c.kind).toLowerCase().replace("-", "") === "casestudy").length;
+    mutate({ op: "add-comp", componentKind: "case-study", title: `Case Study ${count + 1}` });
+  };
 
   const renderStripToolbar = (canFinalize) => {
     if (!stripRightEl) return;
@@ -432,6 +489,10 @@ export function renderOrganizeView(hostEl, options = {}) {
             <button id="optOrgAddQuiz" class="dropdown-item dropdown-item-row" type="button">
               <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
               <small>Practice questions</small>
+            </button>
+            <button id="optOrgAddCaseStudy" class="dropdown-item dropdown-item-row" type="button">
+              <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/viewer"></span><span>Case Study</span></span>
+              <small>Vignette + questions</small>
             </button>
           </div>
         </div>
@@ -521,6 +582,10 @@ export function renderOrganizeView(hostEl, options = {}) {
       closePopovers();
       addQuiz();
     });
+    stripRightEl.querySelector("#optOrgAddCaseStudy")?.addEventListener("click", () => {
+      closePopovers();
+      addCaseStudy();
+    });
   };
 
   const paint = () => {
@@ -578,8 +643,8 @@ export function renderOrganizeView(hostEl, options = {}) {
           <div class="org-add-comp-slot-wrap" id="orgAddSlotWrap">
             <div class="org-add-comp-slot" id="org-add-slot" role="button" tabindex="0">
               <span class="spec-icon-wrap" data-icon="ui/article"></span>
-              <strong>+ Add Article or Quiz</strong>
-              <span class="org-add-comp-hint">Click to choose Article or Quiz.</span>
+              <strong>+ Add Article, Quiz, or Case Study</strong>
+              <span class="org-add-comp-hint">Click to choose a component type.</span>
             </div>
             <div id="orgAddSlotMenu" class="dropdown-menu org-add-slot-menu ${addSlotMenuOpen ? "" : "hidden"}">
               <button id="optSlotAddArticle" class="dropdown-item dropdown-item-row" type="button">
@@ -589,6 +654,10 @@ export function renderOrganizeView(hostEl, options = {}) {
               <button id="optSlotAddQuiz" class="dropdown-item dropdown-item-row" type="button">
                 <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/quiz"></span><span>Quiz</span></span>
                 <small>Practice questions</small>
+              </button>
+              <button id="optSlotAddCaseStudy" class="dropdown-item dropdown-item-row" type="button">
+                <span class="row gap-8"><span class="spec-icon-wrap" data-icon="ui/viewer"></span><span>Case Study</span></span>
+                <small>Vignette + questions</small>
               </button>
             </div>
           </div>
@@ -726,6 +795,10 @@ export function renderOrganizeView(hostEl, options = {}) {
     hostEl.querySelector("#optSlotAddQuiz")?.addEventListener("click", () => {
       addSlotMenuOpen = false;
       addQuiz();
+    });
+    hostEl.querySelector("#optSlotAddCaseStudy")?.addEventListener("click", () => {
+      addSlotMenuOpen = false;
+      addCaseStudy();
     });
 
     for (const input of hostEl.querySelectorAll("[data-comp-title]")) {

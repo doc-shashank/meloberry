@@ -427,8 +427,17 @@ public sealed class PersistenceAndPackagingTests : IDisposable
                     { "id": "s_rel", "topic": "relabel", "data": { "imagePath": "img.png", "mode": "bank", "style": "blur", "boxes": [{ "label": "Node", "rect": [0.1, 0.1, 0.2, 0.2] }] } },
                     { "id": "s_cls", "topic": "classify", "data": { "buckets": ["B1", "B2"], "items": [{ "bucket": "B1", "text": "I1" }, { "bucket": "B2", "text": "I2" }] } },
                     { "id": "s_mat", "topic": "match", "data": { "pairs": [{ "left": "L1", "right": "R1" }, { "left": "L2", "right": "R2" }] } },
-                    { "id": "s_num", "topic": "numeric", "data": { "prompt": "Num?", "answer": 10, "tolerance": 1, "toleranceMode": "absolute" } },
-                    { "id": "s_case", "topic": "case", "data": { "stem": "Stem.", "questions": [{ "topic": "mcq", "data": { "text": "S1?", "options": [{ "text": "X", "isCorrect": true }, { "text": "Y", "isCorrect": false }] } }, { "topic": "numeric", "data": { "prompt": "S2?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }] } }
+                    { "id": "s_num", "topic": "numeric", "data": { "prompt": "Num?", "answer": 10, "tolerance": 1, "toleranceMode": "absolute" } }
+                  ]
+                },
+                {
+                  "id": "case_pkg",
+                  "kind": "caseStudy",
+                  "title": "Case Study",
+                  "specs": [
+                    { "id": "cs_stem", "topic": "text", "data": { "text": "Stem." } },
+                    { "id": "cs_s1", "topic": "mcq", "data": { "text": "S1?", "options": [{ "text": "X", "isCorrect": true }, { "text": "Y", "isCorrect": false }] } },
+                    { "id": "cs_s2", "topic": "numeric", "data": { "prompt": "S2?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }
                   ]
                 }
               ]
@@ -460,7 +469,10 @@ public sealed class PersistenceAndPackagingTests : IDisposable
             var callout = Assert.Single(loaded.Components[0].ArticleBlocks, b => b.Kind == ArticleBlockKind.Callout);
             Assert.Equal(CalloutTone.Pearl, callout.CalloutTone);
             Assert.Equal("Pearl Title", callout.Title);
-            Assert.Equal(12, loaded.Components[1].Quiz!.Questions.Count);
+            Assert.Equal(3, loaded.Components.Count);
+            Assert.Equal(11, loaded.Components[1].Quiz!.Questions.Count);
+            Assert.Equal(ComponentKind.CaseStudy, loaded.Components[2].Kind);
+            Assert.Equal(2, loaded.Components[2].Quiz!.Questions.Count);
         }
 
         // Export simple quiz for v2 null-omission + BOM import check

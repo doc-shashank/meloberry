@@ -35,8 +35,8 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         var ingest = scope.ServiceProvider.GetRequiredService<IngestPdfWithCacheHandler>();
         var vault = scope.ServiceProvider.GetRequiredService<IUploadVaultStore>();
 
-        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Cardiology"))).Value;
-        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Physiology"))).Value;
+        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Cardiology", Subject: "Cardiology", Topic: "Hemodynamics"))).Value;
+        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Physiology", Subject: "Physiology", Topic: "Circulation"))).Value;
 
         var srcPdf = Path.Combine(_fx.SubDir("pdf_in"), "cardiac.pdf");
         await File.WriteAllBytesAsync(srcPdf, "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"u8.ToArray());
@@ -172,7 +172,9 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
 
         var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
             Title: "Hygiene Session",
-            EnsureDefaultComponent: true))).Value;
+            EnsureDefaultComponent: true,
+            Subject: "Media",
+            Topic: "Hygiene"))).Value;
 
         var assetsDir = Path.Combine(created.StorageDirectory, "assets");
         var usedImg = Path.Combine(assetsDir, "used_fig.png");
@@ -274,8 +276,8 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         var discovery = scope.ServiceProvider.GetRequiredService<DiscoverWorkspacePdfsHandler>();
         var vault = scope.ServiceProvider.GetRequiredService<IUploadVaultStore>();
 
-        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Anatomy A"))).Value;
-        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Anatomy B"))).Value;
+        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Anatomy A", Subject: "Anatomy", Topic: "Thorax"))).Value;
+        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Anatomy B", Subject: "Anatomy", Topic: "Abdomen"))).Value;
 
         var pdfPath = Path.Combine(_fx.SubDir("lib_in"), "atlas.pdf");
         await File.WriteAllBytesAsync(pdfPath, "%PDF-1.4\n"u8.ToArray().Concat(new byte[4096]).ToArray());

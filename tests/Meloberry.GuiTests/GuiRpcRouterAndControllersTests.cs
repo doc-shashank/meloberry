@@ -51,6 +51,7 @@ public sealed class GuiRpcRouterAndControllersTests
         public string? NextSaveFile { get; set; }
         public string? NextFolder { get; set; }
         public List<string> OpenedPaths { get; } = [];
+        public List<string> OpenedFiles { get; } = [];
 
         public void Minimize() => MinimizeCount++;
         public bool ToggleMaximize() => IsMaximized = !IsMaximized;
@@ -65,6 +66,14 @@ public sealed class GuiRpcRouterAndControllersTests
             if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
                 return false;
             OpenedPaths.Add(path);
+            return true;
+        }
+
+        public bool OpenFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
+                return false;
+            OpenedFiles.Add(path);
             return true;
         }
     }
@@ -520,20 +529,28 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(moveCompResp.GetProperty("ok").GetBoolean(), moveCompResp.GetRawText());
             Assert.Equal(agentCompId, moveCompResp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString());
 
-            // Finalize to both WebApp and .mbypkg
+            // Finalize to WebApp and .mbypkg separately
             var webOut = fixture.SubDir("phase4_web");
             var pkgOut = Path.Combine(fixture.WorkDir, "phase4.mbypkg");
-            var finalizeResp = await CallRpcAsync(router, "draft.finalize", new
+            var finalizeWebResp = await CallRpcAsync(router, "draft.finalize", new
             {
                 workspacePath = projectDir,
-                exportTarget = "both",
+                exportTarget = "webApp",
                 outputDirectory = webOut,
-                packageOutputPath = pkgOut,
                 includeAllThemes = true,
                 allowPlaceholders = true
             });
-            Assert.True(finalizeResp.GetProperty("ok").GetBoolean(), finalizeResp.GetRawText());
+            Assert.True(finalizeWebResp.GetProperty("ok").GetBoolean(), finalizeWebResp.GetRawText());
             Assert.True(File.Exists(Path.Combine(webOut, "index.html")));
+
+            var finalizePkgResp = await CallRpcAsync(router, "draft.finalize", new
+            {
+                workspacePath = projectDir,
+                exportTarget = "mbypkg",
+                packageOutputPath = pkgOut,
+                allowPlaceholders = true
+            });
+            Assert.True(finalizePkgResp.GetProperty("ok").GetBoolean(), finalizePkgResp.GetRawText());
             Assert.True(File.Exists(pkgOut));
         }
     }
@@ -1712,7 +1729,7 @@ public sealed class GuiRpcRouterAndControllersTests
 
         await using (provider)
         {
-            var createRes = await CallRpcAsync(router, "session.create", new { title = "Media Studio Session", ensureDefaultComponent = true });
+            var createRes = await CallRpcAsync(router, "session.create", new { title = "Media Studio Session", subject = "Biology", topic = "Cells", ensureDefaultComponent = true });
             Assert.True(createRes.GetProperty("ok").GetBoolean(), createRes.GetRawText());
             var sessionId = createRes.GetProperty("data").GetProperty("sessionId").GetString()!;
             var storageDir = createRes.GetProperty("data").GetProperty("storageDirectory").GetString()!;
@@ -1843,6 +1860,8 @@ public sealed class GuiRpcRouterAndControllersTests
             var created = await CallRpcAsync(router, "session.create", new
             {
                 title = "Cardiology Review",
+                subject = "Cardiology",
+                topic = "Valves",
                 description = "Managed study session",
                 initialUploads = new[] { srcImg }
             });
@@ -1851,10 +1870,10 @@ public sealed class GuiRpcRouterAndControllersTests
             var storageDir = created.GetProperty("data").GetProperty("storageDirectory").GetString()!;
             Assert.Equal(1, created.GetProperty("data").GetProperty("uploads").GetArrayLength());
 
-            // 3. session.study returns Session.NotPublished on an unfinalized Draft
+            // 3. session.study returns Session.DraftIncomplete on an empty incomplete Draft
             var draftStudy = await CallRpcAsync(router, "session.study", new { sessionId });
             Assert.False(draftStudy.GetProperty("ok").GetBoolean());
-            Assert.Equal("Session.NotPublished", draftStudy.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("Session.DraftIncomplete", draftStudy.GetProperty("error").GetProperty("code").GetString());
 
             // Add a valid quiz question, check draft.readiness, export/import preset, then finalize with defaultExportDirectory
             var addComp = await CallRpcAsync(router, "draft.mutate", new
@@ -1911,7 +1930,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var finRes = await CallRpcAsync(router, "draft.finalize", new
             {
                 workspacePath = storageDir,
-                exportTarget = "both",
+                exportTarget = "mbypkg",
                 defaultExportDirectory = exportDir
             });
             Assert.True(finRes.GetProperty("ok").GetBoolean(), finRes.GetRawText());

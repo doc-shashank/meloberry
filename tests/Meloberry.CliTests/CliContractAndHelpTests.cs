@@ -68,7 +68,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(15, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(16, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -135,7 +135,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (15):", c.StandardOutput);
+                Assert.Contains("Cmds (16):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));
@@ -152,7 +152,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     {
         var createC = new TestConsole();
         var createExit = await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--title", "CLI Managed Session", "--json"], createC, _fx.AppDataDir);
+            ["session", "create", "--subject", "General", "--topic", "CLI Basics", "--title", "CLI Managed Session", "--json"], createC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, createExit);
 
         string sessionId;

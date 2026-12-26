@@ -18,7 +18,11 @@ public sealed class SyncDraftFromSourceHandler(
     IDraftRepository draftRepository,
     IWorkspaceRepository workspaceRepository,
     ISessionIrLoader sessionIrLoader,
-    IDraftContentValidator contentValidator)
+    IDraftContentValidator contentValidator,
+    GenerateScaffoldHandler? generateScaffoldHandler = null,
+    WorkspaceApplyHandler? workspaceApplyHandler = null,
+    ReconcileRefKeyWorkflow? reconcileRefKeyWorkflow = null,
+    IStoragePathProvider? storagePathProvider = null)
 {
     public async Task<Result<GetDraftResponse>> HandleAsync(
         SyncDraftFromSourceCommand command,
@@ -127,10 +131,12 @@ public sealed class SyncDraftFromSourceHandler(
             }
         }
 
-        // Preserve user/workspace preferences from existing draft
+        // Preserve user/workspace preferences (and existing taxonomy when not specified in synced source)
         var projectedSnap = projected.ToSnapshot();
         var mergedSnap = projectedSnap with
         {
+            Subject = !string.IsNullOrWhiteSpace(projectedSnap.Subject) ? projectedSnap.Subject : existingSnap.Subject,
+            Topic = !string.IsNullOrWhiteSpace(projectedSnap.Topic) ? projectedSnap.Topic : existingSnap.Topic,
             WorkflowMode = existingSnap.WorkflowMode,
             UsePdfExtraction = existingSnap.UsePdfExtraction,
             AllowPlaceholdersOnFinalize = existingSnap.AllowPlaceholdersOnFinalize,
@@ -151,7 +157,82 @@ public sealed class SyncDraftFromSourceHandler(
 
         await draftRepository.SaveAsync(fullWs, mergedDraft, cancellationToken);
 
+        // Auto-Ready: compile valid synced drafts directly into local session DB in-place
+        if (generateScaffoldHandler is not null &&
+            workspaceApplyHandler is not null &&
+            mergedDraft.EvaluateReadiness().IsReady)
+        {
+            await TryAutoCompileLocalSessionAsync(fullWs, mergedDraft, cancellationToken);
+        }
+
         bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(fullWs, "AGENTS.md"));
         return new GetDraftResponse(fullWs, mergedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs }, warningsOut);
+    }
+
+    private async Task TryAutoCompileLocalSessionAsync(
+        string fullWs,
+        WorkspaceDraft draft,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var scaffoldRes = await generateScaffoldHandler!.HandleAsync(
+                new GenerateScaffoldCommand(
+                    AllowPlaceholders: false,
+                    BaseDirectoryOverride: fullWs,
+                    Blueprint: draft.ToBlueprint(allowPlaceholdersOverride: false)),
+                cancellationToken);
+            if (!scaffoldRes.IsSuccess || string.IsNullOrWhiteSpace(scaffoldRes.Value.RawJson))
+                return;
+
+            var irLoadRes = await sessionIrLoader.LoadJsonAsync(
+                scaffoldRes.Value.RawJson,
+                fullWs,
+                sourceLabel: "draft-session.json",
+                cancellationToken);
+            if (!irLoadRes.IsSuccess || irLoadRes.Spec is null)
+                return;
+
+            string? existingSessionId = !string.IsNullOrWhiteSpace(draft.PublishedSessionId)
+                ? draft.PublishedSessionId.Trim()
+                : null;
+            var dirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (existingSessionId is null && dirName.StartsWith("Session_", StringComparison.Ordinal))
+                existingSessionId = dirName;
+
+            // Only auto-compile in-place for tracked/managed sessions; leave standalone/unmanaged folders as drafts
+            if (existingSessionId is null)
+                return;
+
+            var applyWorkDir = string.Equals(dirName, existingSessionId, StringComparison.Ordinal)
+                ? fullWs
+                : (storagePathProvider?.SessionsDirectory ?? Path.Combine(fullWs, ".meloberry", "workspaces"));
+
+            var applyRes = await workspaceApplyHandler!.HandleAsync(
+                new ApplyWorkspaceSpecCommand(
+                    JsonFilePath: null,
+                    WorkingDirectory: applyWorkDir,
+                    AssetBaseDirectoryOverride: fullWs,
+                    PreParsedSpec: irLoadRes.Spec,
+                    ExistingSessionId: existingSessionId,
+                    DeferPostPersistLint: false),
+                cancellationToken);
+
+            if (applyRes.IsSuccess && !string.IsNullOrWhiteSpace(applyRes.Value.TargetId))
+            {
+                if (reconcileRefKeyWorkflow is not null)
+                    await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(applyRes.Value.TargetId, applyRes.Value.InMemorySession, cancellationToken);
+
+                if (!string.Equals(draft.PublishedSessionId, applyRes.Value.TargetId, StringComparison.Ordinal))
+                {
+                    draft.BindPublishedSession(applyRes.Value.TargetId);
+                    await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
+                }
+            }
+        }
+        catch
+        {
+            // Auto-compile on sync is best-effort; explicit finalize surfaces full diagnostics.
+        }
     }
 }

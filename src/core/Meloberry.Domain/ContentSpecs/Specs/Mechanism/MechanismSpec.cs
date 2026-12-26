@@ -92,9 +92,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Mechanism
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<MechanismPayload>(payloadJson, out var mp) &&
             mp is not null &&
             mp.Steps is { Count: >= 2 } &&

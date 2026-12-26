@@ -66,29 +66,13 @@ public static class StudySessionCensusCalculator
             {
                 relabelBoxCount += rel.Boxes.Count;
             }
-            else if (pq.Type == QuestionType.CaseGroup &&
-                     PayloadCodec.TryDeserialize<CaseGroupPayload>(pq.PayloadJson, out var cg) &&
-                     cg?.Questions is not null)
-            {
-                foreach (var sub in cg.Questions)
-                {
-                    if (sub is not null &&
-                        Quiz.TryParseQuestionType(sub.Type, out var subType) &&
-                        subType == QuestionType.RelabelImage &&
-                        PayloadCodec.TryDeserialize<RelabelImagePayload>(sub.PayloadJson, out var subRel) &&
-                        subRel?.Boxes is not null)
-                    {
-                        relabelBoxCount += subRel.Boxes.Count;
-                    }
-                }
-            }
         }
 
         foreach (var comp in session.Components)
         {
-            if (comp.Kind == ComponentKind.Article)
+            if (comp.SupportsArticleBlocks)
             {
-                articleCount++;
+                if (comp.Kind == ComponentKind.Article) articleCount++;
                 foreach (var block in comp.ArticleBlocks)
                 {
                     blockCount++;
@@ -110,9 +94,10 @@ public static class StudySessionCensusCalculator
                 foreach (var md in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
                     ScanMarkdown(md);
             }
-            else if (comp.Kind == ComponentKind.Quiz)
+
+            if (comp.SupportsQuestions)
             {
-                quizCount++;
+                if (comp.Kind == ComponentKind.Quiz) quizCount++;
                 if (comp.Quiz is not null)
                 {
                     foreach (var q in comp.Quiz.Questions)

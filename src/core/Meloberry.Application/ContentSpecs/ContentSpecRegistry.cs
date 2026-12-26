@@ -1,6 +1,5 @@
 using Meloberry.Application.ContentSpecs.Specs.AssertionReason;
 using Meloberry.Application.ContentSpecs.Specs.Callout;
-using Meloberry.Application.ContentSpecs.Specs.Case;
 using Meloberry.Application.ContentSpecs.Specs.Classify;
 using Meloberry.Application.ContentSpecs.Specs.DiagramExplore;
 using Meloberry.Application.ContentSpecs.Specs.Diff;
@@ -42,8 +41,7 @@ public sealed class ContentSpecRegistry : IContentSpecRegistry
         RelabelSpecModule.Instance,
         ClassifySpecModule.Instance,
         MatchSpecModule.Instance,
-        NumericSpecModule.Instance,
-        CaseSpecModule.Instance
+        NumericSpecModule.Instance
     ]);
 
     private readonly Dictionary<string, IContentSpecModule> _byTopic;

@@ -12,7 +12,8 @@ public sealed class ShellRpcController(
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
     GetToolchainStatusHandler toolchainStatusHandler,
     IAssetPreviewHost? assetPreviewHost = null,
-    GuiHostOptions? hostOptions = null) : IRpcController
+    GuiHostOptions? hostOptions = null,
+    IStoragePathProvider? storagePathProvider = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -25,6 +26,7 @@ public sealed class ShellRpcController(
         "shell.dialog.saveFile",
         "shell.dialog.openFolder",
         "shell.openPath",
+        "shell.openFile",
         "shell.assets.map",
         "shell.host.info",
         "shell.toolchain.status"
@@ -62,6 +64,7 @@ public sealed class ShellRpcController(
                 path = windowBridge.ShowFolderDialog(RpcParams.GetString(parameters, "title"))
             }),
             "shell.openpath" => HandleOpenPath(parameters),
+            "shell.openfile" => HandleOpenFile(parameters),
             "shell.assets.map" => HandleMapAssets(parameters),
             "shell.host.info" => Result<object?>.Success(new
             {
@@ -70,7 +73,8 @@ public sealed class ShellRpcController(
                 workspaceSpecifiedByCli = !string.IsNullOrWhiteSpace(hostOptions?.InitialWorkspaceDirectory),
                 borderlessChrome = hostOptions?.BorderlessChrome ?? false,
                 isMaximized = windowBridge.IsMaximized,
-                defaultExportDirectory = ResolveDefaultExportDirectory()
+                defaultExportDirectory = ResolveDefaultExportDirectory(),
+                uploadsDirectory = storagePathProvider?.UploadsDirectory
             }),
             _ => new Error("Rpc.MethodNotFound", $"Unsupported shell method '{method}'.", ErrorType.NotFound)
         };
@@ -105,6 +109,18 @@ public sealed class ShellRpcController(
 
         if (!windowBridge.OpenInExplorer(path))
             return new Error("Shell.PathNotFound", $"Path '{path}' does not exist and could not be opened.", ErrorType.NotFound);
+
+        return Result<object?>.Success(new { opened = true, path });
+    }
+
+    private Result<object?> HandleOpenFile(JsonElement? parameters)
+    {
+        var path = RpcParams.GetString(parameters, "path");
+        if (string.IsNullOrWhiteSpace(path))
+            return RpcParams.MissingParam("path");
+
+        if (!windowBridge.OpenFile(path))
+            return new Error("Shell.FileOpenFailed", $"File '{path}' could not be opened with the system viewer.", ErrorType.Failure);
 
         return Result<object?>.Success(new { opened = true, path });
     }

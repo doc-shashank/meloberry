@@ -164,9 +164,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.DiagramExplore
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<DiagramExplorePayload>(payloadJson, out var parsedDiag) &&
             parsedDiag is not null &&
             !string.IsNullOrWhiteSpace(parsedDiag.ImagePath) &&

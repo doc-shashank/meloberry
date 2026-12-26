@@ -15,17 +15,30 @@ public sealed class SqliteWorkspaceRepository(
     ChainTransactionManager transactionManager,
     MeloberryStorageOptions storageOptions,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IUploadVaultStore? uploadVaultStore = null) : IWorkspaceRepository
+    IUploadVaultStore? uploadVaultStore = null,
+    ITaxonomyRegistryStore? taxonomyRegistryStore = null) : IWorkspaceRepository
 {
     public Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default) =>
         SaveSessionAsync(session, cancellationToken);
 
     public async Task SaveSessionAsync(StudySession session, CancellationToken cancellationToken = default)
     {
+        if (taxonomyRegistryStore is not null &&
+            !string.IsNullOrWhiteSpace(session.Subject) &&
+            !string.IsNullOrWhiteSpace(session.Topic))
+        {
+            var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(session.Subject, session.Topic, cancellationToken);
+            if (taxRes.IsSuccess)
+                session.SetTaxonomy(taxRes.Value.SubjectName, taxRes.Value.TopicName);
+        }
+
         transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
         await sessionDbStore.SaveSessionAsync(session, cancellationToken);
         var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
         await catalogStore.UpsertPublishedSessionAsync(session, dbPath, cancellationToken);
+
+        if (taxonomyRegistryStore is not null)
+            await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
     }
 
     public async Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -45,6 +58,9 @@ public sealed class SqliteWorkspaceRepository(
 
         if (Directory.Exists(storageDirectory))
             Directory.Delete(storageDirectory, recursive: true);
+
+        if (taxonomyRegistryStore is not null)
+            await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
     }
 
     public async Task<SessionLookupContext?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -150,20 +166,54 @@ public sealed class SqliteWorkspaceRepository(
         return SqliteWorkspaceCatalogStore.ToListItem(row, liveGuiSessionId);
     }
 
-    public Task UpsertDraftSessionCatalogAsync(
+    public async Task UpsertDraftSessionCatalogAsync(
         string sessionId,
         string? title,
         string? description,
         string storageDirectory,
         int articleCount,
         int questionCount,
-        CancellationToken cancellationToken = default) =>
-        catalogStore.UpsertDraftSessionAsync(sessionId, title, description, storageDirectory, articleCount, questionCount, cancellationToken);
+        string? subject = null,
+        string? topic = null,
+        bool? forceDraftStatus = null,
+        CancellationToken cancellationToken = default)
+    {
+        string? resolvedSubject = subject;
+        string? resolvedTopic = topic;
+        if (taxonomyRegistryStore is not null &&
+            !string.IsNullOrWhiteSpace(subject) &&
+            !string.IsNullOrWhiteSpace(topic))
+        {
+            var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(subject, topic, cancellationToken);
+            if (taxRes.IsSuccess)
+            {
+                resolvedSubject = taxRes.Value.SubjectName;
+                resolvedTopic = taxRes.Value.TopicName;
+            }
+        }
+
+        await catalogStore.UpsertDraftSessionAsync(
+            sessionId,
+            title,
+            description,
+            storageDirectory,
+            articleCount,
+            questionCount,
+            subject: resolvedSubject,
+            topic: resolvedTopic,
+            forceDraftStatus: forceDraftStatus,
+            cancellationToken: cancellationToken);
+
+        if (taxonomyRegistryStore is not null)
+            await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
+    }
 
     public async Task<Result<WorkspaceListItem>> RenameSessionAsync(
         string sessionId,
         string title,
         string? description = null,
+        string? subject = null,
+        string? topic = null,
         CancellationToken cancellationToken = default)
     {
         var titleRes = SessionTitleValidator.ValidateOptional(title, string.Empty);
@@ -183,6 +233,31 @@ public sealed class SqliteWorkspaceRepository(
 
         string trimmedTitle = titleRes.Value;
         string? trimmedDescription = description is null ? row.Description : (string.IsNullOrWhiteSpace(description) ? null : description.Trim());
+        string? updatedSubject = null;
+        string? updatedTopic = null;
+        if (subject is not null || topic is not null)
+        {
+            var targetSubject = subject ?? row.Subject;
+            var targetTopic = topic ?? row.Topic;
+            var subRes = TaxonomyNameValidator.ValidateRequired(targetSubject, "Subject");
+            if (!subRes.IsSuccess)
+                return subRes.Error!;
+            var topRes = TaxonomyNameValidator.ValidateRequired(targetTopic, "Topic");
+            if (!topRes.IsSuccess)
+                return topRes.Error!;
+
+            updatedSubject = subRes.Value;
+            updatedTopic = topRes.Value;
+            if (taxonomyRegistryStore is not null)
+            {
+                var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(updatedSubject, updatedTopic, cancellationToken);
+                if (!taxRes.IsSuccess)
+                    return taxRes.Error!;
+                updatedSubject = taxRes.Value.SubjectName;
+                updatedTopic = taxRes.Value.TopicName;
+            }
+        }
+
         string? dbLastWriteUtc = row.DbLastWriteUtc;
 
         if (File.Exists(row.DbPath))
@@ -190,7 +265,14 @@ public sealed class SqliteWorkspaceRepository(
             try
             {
                 transactionManager.NotifyWorkspaceMutating(row.StorageDirectory);
-                await sessionDbStore.UpdateSessionMetadataAsync(row.DbPath, sessionId, trimmedTitle, trimmedDescription, cancellationToken);
+                await sessionDbStore.UpdateSessionMetadataAsync(
+                    row.DbPath,
+                    sessionId,
+                    trimmedTitle,
+                    trimmedDescription,
+                    updatedSubject,
+                    updatedTopic,
+                    cancellationToken);
                 dbLastWriteUtc = File.GetLastWriteTimeUtc(row.DbPath).ToString("O");
             }
             catch (Exception ex) when (ex is SqliteException or InvalidDataException)
@@ -201,7 +283,18 @@ public sealed class SqliteWorkspaceRepository(
             }
         }
 
-        await catalogStore.UpdateTitleAndDescriptionAsync(sessionId, trimmedTitle, trimmedDescription, dbLastWriteUtc, cancellationToken);
+        await catalogStore.UpdateTitleAndDescriptionAsync(
+            sessionId,
+            trimmedTitle,
+            trimmedDescription,
+            dbLastWriteUtc,
+            subject: updatedSubject,
+            topic: updatedTopic,
+            cancellationToken: cancellationToken);
+
+        if (taxonomyRegistryStore is not null && (updatedSubject is not null || updatedTopic is not null))
+            await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
+
         var updated = await GetCatalogEntryAsync(sessionId, cancellationToken);
         return updated is null ? SessionErrors.NotFound(sessionId) : updated;
     }

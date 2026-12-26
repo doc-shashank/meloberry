@@ -156,7 +156,7 @@ public static partial class PayloadRules
 {
     public static IEnumerable<string> EnumerateArticleBlockMarkdownStrings(SessionComponent comp)
     {
-        if (comp.Kind != ComponentKind.Article) yield break;
+        if (!comp.SupportsArticleBlocks) yield break;
 
         foreach (var b in comp.ArticleBlocks)
         {

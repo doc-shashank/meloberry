@@ -15,7 +15,7 @@ public static class ContentTopicCatalog
     [
         "mcq", "flashcard", "fill-blank", "assertion-reason",
         "spot-error", "diff", "mechanism", "relabel",
-        "classify", "match", "numeric", "case"
+        "classify", "match", "numeric"
     ];
 
     public static readonly IReadOnlyList<string> AllTopics = [.. ArticleTopics, .. QuizTopics];

@@ -32,25 +32,31 @@ public sealed class ReviewRpcController(
             case "review.status":
             {
                 int limit = RpcParams.GetNullableInt(parameters, "limit") ?? 30;
+                var wsId = RpcParams.GetString(parameters, "workspaceId");
+                var wsIdsFilter = await ResolveScopedWorkspacesAsync(wsId, parameters, cancellationToken);
                 var query = new GetDueReviewQueueQuery(
                     Limit: limit,
-                    WorkspaceId: RpcParams.GetString(parameters, "workspaceId"),
-                    QuestionKind: RpcParams.GetString(parameters, "questionKind"));
+                    WorkspaceId: wsId,
+                    QuestionKind: RpcParams.GetString(parameters, "questionKind"),
+                    WorkspaceIdsFilter: wsIdsFilter);
                 return RpcParams.Box(await dueQueueHandler.HandleAsync(query, cancellationToken));
             }
 
             case "review.opendeck":
             {
                 int limit = RpcParams.GetNullableInt(parameters, "limit") ?? 30;
+                var wsId = RpcParams.GetString(parameters, "workspaceId");
+                var wsIdsFilter = await ResolveScopedWorkspacesAsync(wsId, parameters, cancellationToken);
                 var reviewWebDir = Path.Combine(storagePathProvider.AppDataDirectory, "review_deck_web");
                 var buildRes = await buildReviewDeckWorkflow.BuildWebAppAsync(
                     new BuildReviewDeckCommand(
                         Limit: limit,
-                        WorkspaceId: RpcParams.GetString(parameters, "workspaceId"),
+                        WorkspaceId: wsId,
                         QuestionKind: RpcParams.GetString(parameters, "questionKind"),
                         OutputDirectory: reviewWebDir,
                         IncludeAllThemes: true,
-                        PruneOrphans: RpcParams.GetBool(parameters, "pruneOrphans")),
+                        PruneOrphans: RpcParams.GetBool(parameters, "pruneOrphans"),
+                        WorkspaceIdsFilter: wsIdsFilter),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)
@@ -82,15 +88,18 @@ public sealed class ReviewRpcController(
             case "review.opencramdeck":
             {
                 int limit = RpcParams.GetNullableInt(parameters, "limit") ?? 30;
+                var wsId = RpcParams.GetString(parameters, "workspaceId");
+                var wsIdsFilter = await ResolveScopedWorkspacesAsync(wsId, parameters, cancellationToken);
                 var cramWebDir = Path.Combine(storagePathProvider.AppDataDirectory, "cram_deck_web");
                 var buildRes = await buildCramDeckWorkflow.BuildWebAppAsync(
                     new BuildCramDeckCommand(
                         Limit: limit,
-                        WorkspaceId: RpcParams.GetString(parameters, "workspaceId"),
+                        WorkspaceId: wsId,
                         LeechesOnly: RpcParams.GetBool(parameters, "leechesOnly"),
                         OutputDirectory: cramWebDir,
                         IncludeAllThemes: true,
-                        PruneOrphans: RpcParams.GetBool(parameters, "pruneOrphans")),
+                        PruneOrphans: RpcParams.GetBool(parameters, "pruneOrphans"),
+                        WorkspaceIdsFilter: wsIdsFilter),
                     cancellationToken);
 
                 if (!buildRes.IsSuccess)
@@ -123,6 +132,8 @@ public sealed class ReviewRpcController(
             case "review.exportdeck":
             {
                 int limit = RpcParams.GetNullableInt(parameters, "limit") ?? 30;
+                var wsId = RpcParams.GetString(parameters, "workspaceId");
+                var wsIdsFilter = await ResolveScopedWorkspacesAsync(wsId, parameters, cancellationToken);
                 var platform = RpcParams.GetString(parameters, "targetPlatform") ?? "android";
                 var outputPath = RpcParams.GetString(parameters, "outputPath");
                 if (string.IsNullOrWhiteSpace(outputPath))
@@ -138,10 +149,11 @@ public sealed class ReviewRpcController(
                         TargetPlatform: platform,
                         OutputPath: outputPath,
                         Limit: limit,
-                        WorkspaceId: RpcParams.GetString(parameters, "workspaceId"),
+                        WorkspaceId: wsId,
                         QuestionKind: RpcParams.GetString(parameters, "questionKind"),
                         IncludeLayout: RpcParams.GetBool(parameters, "includeLayout", defaultValue: true),
-                        PruneOrphans: RpcParams.GetBool(parameters, "pruneOrphans")),
+                        PruneOrphans: RpcParams.GetBool(parameters, "pruneOrphans"),
+                        WorkspaceIdsFilter: wsIdsFilter),
                     cancellationToken);
                 return RpcParams.Box(exportRes);
             }
@@ -172,5 +184,22 @@ public sealed class ReviewRpcController(
             default:
                 return new Error("Rpc.MethodNotFound", $"Unsupported review method '{method}'.", ErrorType.NotFound);
         }
+    }
+
+    private async Task<IReadOnlyList<string>?> ResolveScopedWorkspacesAsync(
+        string? workspaceId,
+        JsonElement? parameters,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(workspaceId))
+            return null;
+
+        var subject = RpcParams.GetString(parameters, "subject");
+        var topic = RpcParams.GetString(parameters, "topic");
+        if (string.IsNullOrWhiteSpace(subject) && string.IsNullOrWhiteSpace(topic))
+            return null;
+
+        var allWorkspaces = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, ct);
+        return AnalyticsRpcController.ResolveTaxonomyWorkspaceFilter(null, subject, topic, allWorkspaces);
     }
 }

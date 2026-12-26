@@ -99,7 +99,7 @@ public sealed class SpacedRepetitionTests : IDisposable
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
             new SlideAnalysisEntry(5, "Q_hard_slow", "numeric", 120_000, 1, 1, null, null, true, true, null, null)));
         Assert.Equal(ReviewOutcome.Hard, SlideOutcomeMapper.MapOutcome(
-            new SlideAnalysisEntry(6, "Q_hard_retry", "case", 40_000, 1, 2, null, null, false, true, null, null)));
+            new SlideAnalysisEntry(6, "Q_hard_retry", "mcq", 40_000, 1, 2, null, null, false, true, null, null)));
         Assert.Equal(ReviewOutcome.Again, SlideOutcomeMapper.MapOutcome(
             new SlideAnalysisEntry(7, "Q_wrong", "relabel", 25_000, 1, 1, null, null, false, false, null, null)));
 
@@ -132,13 +132,13 @@ public sealed class SpacedRepetitionTests : IDisposable
             new SlideAnalysisEntry(15, "Q_partial", "relabel", 20_000, 1, CheckAttempts: 1, FirstTryCorrect: true, IsCorrect: true,
                 SubItemResults: [new SubItemResult("pin-1", "Aorta", true), new SubItemResult("pin-2", "Vena Cava", false)])));
 
-        // All 12 canonical question kinds are recognized
-        string[] all12 =
+        // All 11 canonical question kinds are recognized
+        string[] all11 =
         [
             "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
-            "diff", "mechanism", "relabel", "case", "classify", "match", "numeric"
+            "diff", "mechanism", "relabel", "classify", "match", "numeric"
         ];
-        foreach (var kind in all12)
+        foreach (var kind in all11)
             Assert.True(SlideOutcomeMapper.IsQuestionKind(kind), $"Expected '{kind}' to be schedulable.");
 
         // Origin target resolution prefers SourceWorkspaceId/SourceQuestionId/SourceRefKey
@@ -187,7 +187,7 @@ public sealed class SpacedRepetitionTests : IDisposable
             await conn.OpenAsync();
             await using var verCmd = conn.CreateCommand();
             verCmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(2L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
+            Assert.Equal(3L, Convert.ToInt64(await verCmd.ExecuteScalarAsync()));
 
             await using var modeCmd = conn.CreateCommand();
             modeCmd.CommandText = "PRAGMA journal_mode;";

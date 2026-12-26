@@ -66,11 +66,17 @@ public sealed class QaRemediationRegressionTests : IDisposable
                     { "id": "rk_rel", "topic": "relabel", "data": { "imagePath": "assets/fig.png", "boxes": [{ "label": "L1", "rect": [0.1, 0.1, 0.2, 0.2] }] } },
                     { "id": "rk_cls", "topic": "classify", "data": { "buckets": ["B1", "B2"], "items": [{ "text": "I1", "bucket": "B1" }, { "text": "I2", "bucket": "B2" }] } },
                     { "id": "rk_mat", "topic": "match", "data": { "pairs": [{ "left": "L1", "right": "R1" }, { "left": "L2", "right": "R2" }] } },
-                    { "id": "rk_num", "topic": "numeric", "data": { "prompt": "Val?", "answer": 10, "tolerance": 1, "toleranceMode": "absolute" } },
-                    { "id": "rk_case", "topic": "case", "data": { "stem": "Stem", "questions": [
-                      { "topic": "mcq", "data": { "text": "Sub1?", "options": [{ "text": "Y", "isCorrect": true }, { "text": "N", "isCorrect": false }] } },
-                      { "topic": "numeric", "data": { "prompt": "Sub2?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }
-                    ] } }
+                    { "id": "rk_num", "topic": "numeric", "data": { "prompt": "Val?", "answer": 10, "tolerance": 1, "toleranceMode": "absolute" } }
+                  ]
+                },
+                {
+                  "id": "rk_case",
+                  "kind": "caseStudy",
+                  "title": "Case",
+                  "specs": [
+                    { "id": "rk_cs_stem", "topic": "text", "data": { "text": "Stem" } },
+                    { "id": "rk_cs_q1", "topic": "mcq", "data": { "text": "Sub1?", "options": [{ "text": "Y", "isCorrect": true }, { "text": "N", "isCorrect": false }] } },
+                    { "id": "rk_cs_q2", "topic": "numeric", "data": { "prompt": "Sub2?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }
                   ]
                 }
               ]

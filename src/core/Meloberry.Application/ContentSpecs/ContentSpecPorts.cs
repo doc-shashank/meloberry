@@ -20,8 +20,8 @@ public sealed record JsonQuestionSpec(
     string? Explanation = null,
     string? Ref = null,
     string? PayloadJson = null,
-    IReadOnlyList<JsonQuestionSpec>? SubQuestions = null,
-    SourceCitation? SourceCitation = null);
+    SourceCitation? SourceCitation = null,
+    int StageIndex = 0);
 
 public sealed record DeclarativeArticleBlockSpec(
     string Kind,
@@ -33,7 +33,8 @@ public sealed record DeclarativeArticleBlockSpec(
     string? Tone = null,
     string? Title = null,
     string? PayloadJson = null,
-    SourceCitation? SourceCitation = null);
+    SourceCitation? SourceCitation = null,
+    int StageIndex = 0);
 
 public sealed record DeclarativeLinkCardSpec(
     string Id,
@@ -63,7 +64,9 @@ public sealed record DeclarativeApplySpec(
     Dictionary<string, string>? LayoutOverrides,
     string? AssetBaseDirectory = null,
     string? Ref = null,
-    IReadOnlyList<DeclarativeLinkCardSpec>? Links = null);
+    IReadOnlyList<DeclarativeLinkCardSpec>? Links = null,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record SessionIrValidationIssue(
     string Path,
@@ -95,7 +98,9 @@ public sealed record SessionIrComponentDocument(
 public sealed record SessionIrDocument(
     string Title,
     string? Description,
-    IReadOnlyList<SessionIrComponentDocument> Components);
+    IReadOnlyList<SessionIrComponentDocument> Components,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record SessionIrLoadResult(
     DeclarativeApplySpec? Spec,

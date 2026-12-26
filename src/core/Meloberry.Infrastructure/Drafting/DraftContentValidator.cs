@@ -138,6 +138,14 @@ public sealed class DraftContentValidator(
                     quiz: null, articleBlocks: articleBlocks, layoutOverrides: null,
                     title: comp.Title, refKey: comp.Id, linkCards: linkCards));
             }
+            else if (comp.Kind == BlueprintComponentKind.CaseStudy)
+            {
+                var quiz = Quiz.Rehydrate(comp.Id, QuizType.Mixed, fullWs, quizQuestions, name: comp.Title);
+                lintComponents.Add(SessionComponent.Rehydrate(
+                    comp.Id, "Session_DraftPreview", compIdx, ComponentKind.CaseStudy,
+                    quiz: quiz, articleBlocks: articleBlocks, layoutOverrides: null,
+                    title: comp.Title, refKey: comp.Id, linkCards: linkCards));
+            }
             else
             {
                 var quiz = Quiz.Rehydrate(comp.Id, QuizType.Mixed, fullWs, quizQuestions, name: comp.Title);

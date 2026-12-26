@@ -67,13 +67,26 @@ public static class DraftReadinessEvaluator
                     reason));
             }
 
+            bool compReady = compFilled == items.Count;
+            if (comp.Kind == BlueprintComponentKind.CaseStudy)
+            {
+                bool hasVignetteBlock = items.Any(i => ContentTopicCatalog.IsArticleBlockTopic(i.Topic));
+                bool hasQuestion = items.Any(i => ContentTopicCatalog.IsQuizTopic(i.Topic));
+                if (!hasVignetteBlock || !hasQuestion)
+                {
+                    compReady = false;
+                    allReady = false;
+                    missingSpecs++;
+                }
+            }
+
             compReports.Add(new DraftComponentReadiness(
                 comp.Id,
                 comp.Title,
                 comp.Kind,
                 TotalSpecs: items.Count,
                 FilledSpecs: compFilled,
-                IsReady: compFilled == items.Count,
+                IsReady: compReady,
                 Specs: specReports));
         }
 

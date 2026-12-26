@@ -4,7 +4,7 @@ using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Domain.ContentSpecs.Ir;
 
-public enum ComponentKind { Article, Quiz }
+public enum ComponentKind { Article, Quiz, CaseStudy }
 
 public sealed class SessionComponent : IIndexedEntity
 {
@@ -60,6 +60,12 @@ public sealed class SessionComponent : IIndexedEntity
     public static SessionComponent CreateQuiz(string id, string sessionId, int index, QuizType quizType, string workingDirectory) =>
         new(id, sessionId, index, ComponentKind.Quiz, Quiz.CreateForComponent(id, quizType, workingDirectory), [], null, null);
 
+    public static SessionComponent CreateCaseStudy(string id, string sessionId, int index, string workingDirectory) =>
+        new(id, sessionId, index, ComponentKind.CaseStudy, Quiz.CreateForComponent(id, QuizType.Mixed, workingDirectory), [], null, null);
+
+    public bool SupportsArticleBlocks => Kind is ComponentKind.Article or ComponentKind.CaseStudy;
+    public bool SupportsQuestions => Kind is ComponentKind.Quiz or ComponentKind.CaseStudy;
+
     public static SessionComponent Rehydrate(
         string id,
         string sessionId,
@@ -93,7 +99,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result<ArticleBlock> AddTextBlock(string artCompId, string textContent, int? targetIndex = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var blockResult = ArticleBlock.CreateText(artCompId, Id, textContent);
         if (!blockResult.IsSuccess) return blockResult.Error!;
         var insertResult = IndexedListReorderer.InsertAt(_articleBlocks, blockResult.Value, targetIndex);
@@ -102,7 +108,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result<ArticleBlock> AddImageBlock(string artCompId, string imagePath, int? targetIndex = null, string? caption = null, string? alt = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var block = ArticleBlock.CreateImage(artCompId, Id, imagePath, caption, alt);
         var insertResult = IndexedListReorderer.InsertAt(_articleBlocks, block, targetIndex);
         return insertResult.IsSuccess ? block : insertResult.Error!;
@@ -110,7 +116,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result<ArticleBlock> AddCalloutBlock(string artCompId, CalloutTone tone, string textContent, string? title = null, int? targetIndex = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var blockResult = ArticleBlock.CreateCallout(artCompId, Id, tone, textContent, title);
         if (!blockResult.IsSuccess) return blockResult.Error!;
         var insertResult = IndexedListReorderer.InsertAt(_articleBlocks, blockResult.Value, targetIndex);
@@ -119,7 +125,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result<ArticleBlock> AddTableBlock(string artCompId, string payloadJson, string? title = null, int? targetIndex = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var blockResult = ArticleBlock.CreateTable(artCompId, Id, payloadJson, title);
         if (!blockResult.IsSuccess) return blockResult.Error!;
         var insertResult = IndexedListReorderer.InsertAt(_articleBlocks, blockResult.Value, targetIndex);
@@ -135,7 +141,7 @@ public sealed class SessionComponent : IIndexedEntity
         string? alt = null,
         int? targetIndex = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var blockResult = ArticleBlock.CreateDiagramExplore(artCompId, Id, imagePath, payloadJson, title, caption, alt);
         if (!blockResult.IsSuccess) return blockResult.Error!;
         var insertResult = IndexedListReorderer.InsertAt(_articleBlocks, blockResult.Value, targetIndex);
@@ -144,7 +150,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result<ArticleBlock> AddRevealBlock(string artCompId, string payloadJson, string? title = null, int? targetIndex = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var blockResult = ArticleBlock.CreateReveal(artCompId, Id, payloadJson, title);
         if (!blockResult.IsSuccess) return blockResult.Error!;
         var insertResult = IndexedListReorderer.InsertAt(_articleBlocks, blockResult.Value, targetIndex);
@@ -152,18 +158,18 @@ public sealed class SessionComponent : IIndexedEntity
     }
 
     public Result ReorderBlock(string artCompId, int targetIndex, ReorderMode mode) =>
-        Kind != ComponentKind.Article
+        !SupportsArticleBlocks
             ? ComponentErrors.WrongKind(Id, "article")
             : IndexedListReorderer.Reorder(_articleBlocks, artCompId, targetIndex, mode, ArticleErrors.BlockNotFound(artCompId));
 
     public Result DeleteBlock(string artCompId) =>
-        Kind != ComponentKind.Article
+        !SupportsArticleBlocks
             ? ComponentErrors.WrongKind(Id, "article")
             : IndexedListReorderer.RemoveAndShiftUp(_articleBlocks, artCompId, ArticleErrors.BlockNotFound(artCompId));
 
     internal Result<ArticleBlock> DetachBlock(string blockId)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var block = FindBlock(blockId);
         if (block is null) return ArticleErrors.BlockNotFound(blockId);
         var rm = IndexedListReorderer.RemoveAndShiftUp(_articleBlocks, blockId, ArticleErrors.BlockNotFound(blockId));
@@ -172,14 +178,14 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result<int> InsertBlockAt(ArticleBlock block, int? targetIndex = null)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         block.ReassignComponentInternal(Id);
         return IndexedListReorderer.InsertAt(_articleBlocks, block, targetIndex);
     }
 
     public Result ReplaceBlockAt(string existingBlockId, ArticleBlock replacement)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         int currentIdx = _articleBlocks.FindIndex(b => string.Equals(b.Id, existingBlockId, StringComparison.Ordinal));
         if (currentIdx < 0) return ArticleErrors.BlockNotFound(existingBlockId);
 
@@ -192,7 +198,7 @@ public sealed class SessionComponent : IIndexedEntity
     }
 
     public Result ReorderBlocksExact(IReadOnlyList<string> orderedBlockIds) =>
-        Kind != ComponentKind.Article
+        !SupportsArticleBlocks
             ? ComponentErrors.WrongKind(Id, "article")
             : IndexedListReorderer.ApplyExactOrder(_articleBlocks, orderedBlockIds, "articleBlock");
 
@@ -239,7 +245,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result AddOrReplaceLinkCard(ArticleLinkCard card)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         var validatedRes = ValidateAndNormalizeLinkCard(card);
         if (!validatedRes.IsSuccess) return validatedRes.Error!;
         var normalizedCard = validatedRes.Value!;
@@ -253,7 +259,7 @@ public sealed class SessionComponent : IIndexedEntity
 
     public Result SetLinkCards(IEnumerable<ArticleLinkCard> cards)
     {
-        if (Kind != ComponentKind.Article) return ComponentErrors.WrongKind(Id, "article");
+        if (!SupportsArticleBlocks) return ComponentErrors.WrongKind(Id, "article");
         ArgumentNullException.ThrowIfNull(cards);
 
         var validated = new List<ArticleLinkCard>();
@@ -307,11 +313,14 @@ public sealed class SessionComponent : IIndexedEntity
     }
 
     private IReadOnlyList<string> GetLayoutTargets() =>
-        Kind == ComponentKind.Article
-            ? ["article", .. ContentTopicCatalog.ArticleTopics]
-            : Quiz?.Type == QuizType.Flashcard
+        Kind switch
+        {
+            ComponentKind.Article => ["article", .. ContentTopicCatalog.ArticleTopics],
+            ComponentKind.CaseStudy => ["case-study", "article", .. ContentTopicCatalog.ArticleTopics, .. ContentTopicCatalog.QuizTopics],
+            _ => Quiz?.Type == QuizType.Flashcard
                 ? ["flashcard"]
-                : ContentTopicCatalog.QuizTopics;
+                : ContentTopicCatalog.QuizTopics
+        };
 
     void IIndexedEntity.SetIndexInternal(int index)
     {

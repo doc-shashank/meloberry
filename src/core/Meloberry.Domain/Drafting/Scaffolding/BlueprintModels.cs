@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Meloberry.Domain.Drafting.Scaffolding;
 
-public enum BlueprintComponentKind { Article, Quiz }
+public enum BlueprintComponentKind { Article, Quiz, CaseStudy }
 
 public enum BlueprintContentMode { None, Data, BodyFile }
 
@@ -17,7 +17,8 @@ public sealed record BlueprintSpecInstance(
     int InstanceNumber,
     string? Subtype = null,
     BlueprintContentSource? Content = null,
-    string? Notes = null);
+    string? Notes = null,
+    int StageIndex = 0);
 
 public sealed record BlueprintComponent(
     string Id,
@@ -35,7 +36,9 @@ public sealed record NormalizedBlueprint(
     string Title,
     string? Description,
     IReadOnlyList<BlueprintComponent> Components,
-    bool AllowPlaceholders);
+    bool AllowPlaceholders,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record ScaffoldMissingContentItem(
     string ComponentId,

@@ -354,9 +354,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Relabel
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<RelabelImagePayload>(payloadJson, out var rel) &&
             rel is not null &&
             !string.IsNullOrWhiteSpace(rel.ImagePath) &&

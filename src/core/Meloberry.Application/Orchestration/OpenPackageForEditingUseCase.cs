@@ -105,7 +105,9 @@ public sealed class OpenPackageForEditingHandler(
                 workDir,
                 articleCount,
                 questionCount,
-                cancellationToken);
+                subject: projectedDraft.Subject,
+                topic: projectedDraft.Topic,
+                cancellationToken: cancellationToken);
         }
 
         string? agentsMdPath = null;

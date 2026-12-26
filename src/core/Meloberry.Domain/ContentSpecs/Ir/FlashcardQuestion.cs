@@ -71,6 +71,7 @@ public sealed class FlashcardQuestion : Question
             CloneLayoutOverrides(),
             newRefKey);
         clone.SetSourceCitation(SourceCitation);
+        clone.SetStageIndex(StageIndex);
         return clone;
     }
 

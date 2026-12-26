@@ -29,10 +29,14 @@ public sealed class WorkspaceDraft
         bool usePdfExtraction,
         bool allowPlaceholdersOnFinalize,
         bool agentsMdExists,
-        string? publishedSessionId = null)
+        string? publishedSessionId = null,
+        string? subject = null,
+        string? topic = null)
     {
         Title = title;
         Description = description;
+        Subject = string.IsNullOrWhiteSpace(subject) ? null : subject.Trim();
+        Topic = string.IsNullOrWhiteSpace(topic) ? null : topic.Trim();
         WorkflowMode = workflowMode;
         WorkingDirectory = workingDirectory;
         SourceText = sourceText;
@@ -47,6 +51,8 @@ public sealed class WorkspaceDraft
 
     public string Title { get; private set; }
     public string? Description { get; private set; }
+    public string? Subject { get; private set; }
+    public string? Topic { get; private set; }
     public DraftWorkflowMode WorkflowMode { get; private set; }
     public string? WorkingDirectory { get; private set; }
     public string? SourceText { get; private set; }
@@ -105,7 +111,9 @@ public sealed class WorkspaceDraft
             usePdfExtraction: snapshot.UsePdfExtraction,
             allowPlaceholdersOnFinalize: snapshot.AllowPlaceholdersOnFinalize,
             agentsMdExists: snapshot.AgentsMdExists,
-            publishedSessionId: snapshot.PublishedSessionId);
+            publishedSessionId: snapshot.PublishedSessionId,
+            subject: snapshot.Subject,
+            topic: snapshot.Topic);
     }
 
     public WorkspaceDraftSnapshot ToSnapshot(bool? agentsMdExistsOverride = null) =>
@@ -121,14 +129,18 @@ public sealed class WorkspaceDraft
             UsePdfExtraction: UsePdfExtraction,
             AllowPlaceholdersOnFinalize: AllowPlaceholdersOnFinalize,
             AgentsMdExists: agentsMdExistsOverride ?? AgentsMdExists,
-            PublishedSessionId: PublishedSessionId);
+            PublishedSessionId: PublishedSessionId,
+            Subject: Subject,
+            Topic: Topic);
 
     public NormalizedBlueprint ToBlueprint(bool? allowPlaceholdersOverride = null) =>
         new(
             Title: Title,
             Description: Description,
             Components: _components.ToList(),
-            AllowPlaceholders: allowPlaceholdersOverride ?? AllowPlaceholdersOnFinalize);
+            AllowPlaceholders: allowPlaceholdersOverride ?? AllowPlaceholdersOnFinalize,
+            Subject: Subject,
+            Topic: Topic);
 
     public DraftReadinessReport EvaluateReadiness() =>
         DraftReadinessEvaluator.Evaluate(_components);
@@ -143,6 +155,7 @@ public sealed class WorkspaceDraft
     {
         BlueprintComponentKind.Article => ContentTopicCatalog.IsArticleTopic(topic),
         BlueprintComponentKind.Quiz => ContentTopicCatalog.IsQuizTopic(topic),
+        BlueprintComponentKind.CaseStudy => ContentTopicCatalog.IsArticleTopic(topic) || ContentTopicCatalog.IsQuizTopic(topic),
         _ => false
     };
 
@@ -155,7 +168,11 @@ public sealed class WorkspaceDraft
         bool? usePdfExtraction,
         bool? allowPlaceholdersOnFinalize,
         string? sourceText,
-        bool hasSourceText)
+        bool hasSourceText,
+        string? subject = null,
+        bool hasSubject = false,
+        string? topic = null,
+        bool hasTopic = false)
     {
         var changed = new List<string>();
 
@@ -171,6 +188,22 @@ public sealed class WorkspaceDraft
         {
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
             changed.Add("description");
+        }
+
+        if (hasSubject)
+        {
+            var subjRes = TaxonomyNameValidator.ValidateRequired(subject, "subject");
+            if (!subjRes.IsSuccess) return subjRes.Error!;
+            Subject = subjRes.Value;
+            changed.Add("subject");
+        }
+
+        if (hasTopic)
+        {
+            var topicRes = TaxonomyNameValidator.ValidateRequired(topic, "topic");
+            if (!topicRes.IsSuccess) return topicRes.Error!;
+            Topic = topicRes.Value;
+            changed.Add("topic");
         }
 
         if (workflowMode.HasValue)
@@ -211,6 +244,8 @@ public sealed class WorkspaceDraft
 
         Title = source.Title;
         Description = source.Description;
+        Subject = source.Subject;
+        Topic = source.Topic;
         WorkflowMode = source.WorkflowMode;
         WorkingDirectory = source.WorkingDirectory;
         SourceText = source.SourceText;
@@ -252,15 +287,23 @@ public sealed class WorkspaceDraft
     public Result<DraftMutationOutcome> AddComponent(BlueprintComponentKind kind, string? title)
     {
         var id = GenerateUniqueComponentId(kind);
-        var defaultTitle = kind == BlueprintComponentKind.Quiz
-            ? $"Quiz {_components.Count(c => c.Kind == BlueprintComponentKind.Quiz) + 1}"
-            : $"Article {_components.Count(c => c.Kind == BlueprintComponentKind.Article) + 1}";
+        var defaultTitle = kind switch
+        {
+            BlueprintComponentKind.Quiz => $"Quiz {_components.Count(c => c.Kind == BlueprintComponentKind.Quiz) + 1}",
+            BlueprintComponentKind.CaseStudy => $"Case Study {_components.Count(c => c.Kind == BlueprintComponentKind.CaseStudy) + 1}",
+            _ => $"Article {_components.Count(c => c.Kind == BlueprintComponentKind.Article) + 1}"
+        };
         var resolvedTitle = string.IsNullOrWhiteSpace(title) ? defaultTitle : title.Trim();
 
         var comp = new BlueprintComponent(id, kind, resolvedTitle, []);
         _components.Add(comp);
 
-        var kindLabel = kind == BlueprintComponentKind.Quiz ? "quiz" : "article";
+        var kindLabel = kind switch
+        {
+            BlueprintComponentKind.Quiz => "quiz",
+            BlueprintComponentKind.CaseStudy => "case-study",
+            _ => "article"
+        };
         return new DraftMutationOutcome(
             "add-comp",
             $"Added {kindLabel} component '{resolvedTitle}'.",
@@ -531,19 +574,18 @@ public sealed class WorkspaceDraft
         var srcComp = _components[srcIdx];
         var dstComp = _components[dstIdx];
 
-        if (srcComp.Kind != dstComp.Kind)
+        var srcItems = GetMutableOrderedItems(srcComp);
+        var specIdx = FindSpecIndex(srcItems, specId);
+        if (specIdx < 0) return DraftErrors.SpecNotFound(sourceComponentId, specId);
+
+        if (!IsValidTopicForKind(srcItems[specIdx].Topic, dstComp.Kind))
             return DraftErrors.ComponentKindMismatch(srcComp.Id, srcComp.Kind, dstComp.Id, dstComp.Kind);
 
         if (srcIdx == dstIdx)
         {
-            var sameItems = GetMutableOrderedItems(srcComp);
-            var idx = targetIndex ?? Math.Max(0, sameItems.Count - 1);
+            var idx = targetIndex ?? Math.Max(0, srcItems.Count - 1);
             return MoveSpec(sourceComponentId, specId, idx);
         }
-
-        var srcItems = GetMutableOrderedItems(srcComp);
-        var specIdx = FindSpecIndex(srcItems, specId);
-        if (specIdx < 0) return DraftErrors.SpecNotFound(sourceComponentId, specId);
 
         var dstItems = GetMutableOrderedItems(dstComp);
         int insertAt = targetIndex ?? dstItems.Count;
@@ -645,7 +687,12 @@ public sealed class WorkspaceDraft
 
     private string GenerateUniqueComponentId(BlueprintComponentKind kind)
     {
-        var prefix = kind == BlueprintComponentKind.Quiz ? "quiz_" : "a";
+        var prefix = kind switch
+        {
+            BlueprintComponentKind.Quiz => "quiz_",
+            BlueprintComponentKind.CaseStudy => "case_",
+            _ => "a"
+        };
         int n = 1;
         while (_components.Any(c => string.Equals(c.Id, $"{prefix}{n}", StringComparison.OrdinalIgnoreCase)))
             n++;
@@ -682,11 +729,23 @@ public sealed class WorkspaceDraft
 
     private static BlueprintComponent NormalizeComponent(BlueprintComponent comp, int fallbackNumber = 1)
     {
+        var prefix = comp.Kind switch
+        {
+            BlueprintComponentKind.Quiz => "quiz_",
+            BlueprintComponentKind.CaseStudy => "case_",
+            _ => "a"
+        };
+        var defaultTitle = comp.Kind switch
+        {
+            BlueprintComponentKind.Quiz => $"Quiz {fallbackNumber}",
+            BlueprintComponentKind.CaseStudy => $"Case Study {fallbackNumber}",
+            _ => $"Article {fallbackNumber}"
+        };
         var id = string.IsNullOrWhiteSpace(comp.Id)
-            ? $"{(comp.Kind == BlueprintComponentKind.Quiz ? "quiz_" : "a")}{fallbackNumber}"
+            ? $"{prefix}{fallbackNumber}"
             : comp.Id.Trim();
         var title = string.IsNullOrWhiteSpace(comp.Title)
-            ? (comp.Kind == BlueprintComponentKind.Quiz ? $"Quiz {fallbackNumber}" : $"Article {fallbackNumber}")
+            ? defaultTitle
             : comp.Title.Trim();
 
         var normalized = comp with { Id = id, Title = title };

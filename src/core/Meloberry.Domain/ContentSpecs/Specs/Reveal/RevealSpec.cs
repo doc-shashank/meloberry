@@ -79,9 +79,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Reveal
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<RevealBlockPayload>(payloadJson, out var parsedRev) &&
             parsedRev is not null &&
             parsedRev.Steps is { Count: > 0 } &&

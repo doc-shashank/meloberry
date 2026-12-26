@@ -136,7 +136,7 @@ public sealed class Phase1SecurityAndIoGuardsTests : IDisposable
         var pull = scope.ServiceProvider.GetRequiredService<PullSessionMetadataHandler>();
         var storagePaths = scope.ServiceProvider.GetRequiredService<IStoragePathProvider>();
 
-        var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Guard Test"))).Value;
+        var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Guard Test", Subject: "Security", Topic: "Guards"))).Value;
 
         // VER-04: pull into managed SessionsDirectory must fail with Session.ProtectedStorage
         var badPullProtected = await pull.HandleAsync(new PullSessionMetadataCommand(

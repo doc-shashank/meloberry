@@ -20,7 +20,7 @@ public sealed class CliPhase3To5RegressionTests : IDisposable
     {
         var createC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--title", "Phase3 Media", "--json"], createC, _fx.AppDataDir));
+            ["session", "create", "--subject", "Media", "--topic", "Validation", "--title", "Phase3 Media", "--json"], createC, _fx.AppDataDir));
         var sessionId = JsonDocument.Parse(createC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
 
         var filesDir = _fx.SubDir("media_files");

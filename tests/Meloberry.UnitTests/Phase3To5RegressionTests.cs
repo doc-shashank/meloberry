@@ -150,8 +150,8 @@ public sealed class Phase3To5RegressionTests : IDisposable
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
         var pruneHandler = scope.ServiceProvider.GetRequiredService<PruneUnusedSessionAssetsHandler>();
 
-        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Opt Sync"))).Value;
-        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Orphan Source"))).Value;
+        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Opt Sync", Subject: "Media", Topic: "Optimization"))).Value;
+        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Orphan Source", Subject: "Media", Topic: "Cleanup"))).Value;
 
         var srcPng = Path.Combine(_fx.SubDir("opt_src"), "photo.png");
         await WriteOpaqueRgbPngAsync(srcPng, 320, 200);
@@ -258,7 +258,7 @@ public sealed class Phase3To5RegressionTests : IDisposable
         Assert.Equal(beforeSessions.Count, afterSessions.Count);
 
         // VER-15: finalize --workspace <wb> resolves JSON .meloberry-session pointer
-        var managed = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Pointer Bound"))).Value;
+        var managed = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Pointer Bound", Subject: "General", Topic: "Pointers"))).Value;
         var wbDir = _fx.SubDir("pointer_wb");
         sessionResolver.WritePointerFile(wbDir, managed.SessionId);
         await draftRepo.SaveAsync(wbDir, validDraft);

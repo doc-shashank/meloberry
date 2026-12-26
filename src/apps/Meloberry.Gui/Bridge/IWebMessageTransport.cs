@@ -25,4 +25,5 @@ public interface IShellWindowBridge
     string? ShowSaveFileDialog(string? title, string? filter, string? defaultFileName, string? initialDirectory);
     string? ShowFolderDialog(string? title);
     bool OpenInExplorer(string path);
+    bool OpenFile(string path);
 }

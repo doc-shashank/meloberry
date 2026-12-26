@@ -86,7 +86,9 @@ public sealed record SessionAnalysisReport(
     IReadOnlyList<string> WeakItemIds,
     long IdlePausedMs = 0,
     string SessionMode = SessionModes.Standard,
-    string? SourceOrigin = null)
+    string? SourceOrigin = null,
+    string? Subject = null,
+    string? Topic = null)
 {
     public const string CurrentSchemaVersion = "1.0";
 

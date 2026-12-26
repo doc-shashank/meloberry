@@ -122,22 +122,32 @@ public sealed partial class SlidingWebAppGenerator(
             if (comp.Kind == ComponentKind.Article)
             {
                 slides.Add(BuildArticleSlide(comp, layouts, renderContext));
-                foreach (var lc in comp.LinkCards)
-                {
-                    linkCards[lc.Id] = new LinkCardRenderModel(
-                        lc.Id,
-                        lc.Title,
-                        !string.IsNullOrWhiteSpace(lc.Text) ? RenderSafeMarkdownHtml(lc.Text, renderContext) : null,
-                        EncodeAssetPath(lc.ImagePath, renderContext));
-                }
-                foreach (var mdStr in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
-                {
-                    foreach (var parsed in ArticleLinkRules.ExtractMbyLinksFromMarkdown(mdStr))
+                CollectComponentLinksAndExternalRefs(comp, linkCards, referencedSessionIds, renderContext);
+            }
+            else if (comp.Kind == ComponentKind.CaseStudy)
+            {
+                CollectComponentLinksAndExternalRefs(comp, linkCards, referencedSessionIds, renderContext);
+                var blocks = comp.ArticleBlocks.Select(b => BuildArticleBlockRenderModel(b, renderContext)).ToList();
+                var topicTitle = !string.IsNullOrWhiteSpace(comp.Title) ? comp.Title : (string.IsNullOrWhiteSpace(session.Name) ? session.Id : session.Name);
+                var questionSlides = (comp.Quiz?.Questions ?? [])
+                    .Select(q => ApplySlideOrigin(BuildQuestionSlide(q, layouts, comp.LayoutOverrides, renderContext) with
                     {
-                        if (parsed.Kind == "session")
-                            referencedSessionIds.Add(parsed.TargetId);
-                    }
-                }
+                        ComponentId = comp.Id,
+                        TopicTitle = topicTitle
+                    }, slideOrigins))
+                    .ToList();
+                var mergedCaseLayout = MergeProfile(layouts, "case-study", comp.LayoutOverrides, null);
+                slides.Add(new SlideRenderModel(
+                    comp.Id,
+                    "case-study",
+                    mergedCaseLayout,
+                    null,
+                    null,
+                    blocks,
+                    questionSlides,
+                    comp.Title,
+                    RefKey: comp.RefKey,
+                    ComponentIndex: comp.Index));
             }
             else if (comp.Quiz is not null && comp.Quiz.Questions.Count > 0)
             {
@@ -187,6 +197,8 @@ public sealed partial class SlidingWebAppGenerator(
             themeOverride,
             singleFile,
             normalizedSessionMode,
+            session.Subject,
+            session.Topic,
             cancellationToken);
     }
 
@@ -276,6 +288,30 @@ public sealed partial class SlidingWebAppGenerator(
             (q, layouts, overrides) => BuildQuestionSlide(q, layouts, overrides, effective),
             MergeSparseOverrides,
             FilterOverridesForTarget);
+    }
+
+    private static void CollectComponentLinksAndExternalRefs(
+        SessionComponent comp,
+        Dictionary<string, LinkCardRenderModel> linkCards,
+        HashSet<string> referencedSessionIds,
+        WebRenderContext? renderContext)
+    {
+        foreach (var lc in comp.LinkCards)
+        {
+            linkCards[lc.Id] = new LinkCardRenderModel(
+                lc.Id,
+                lc.Title,
+                !string.IsNullOrWhiteSpace(lc.Text) ? RenderSafeMarkdownHtml(lc.Text, renderContext) : null,
+                EncodeAssetPath(lc.ImagePath, renderContext));
+        }
+        foreach (var mdStr in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
+        {
+            foreach (var parsed in ArticleLinkRules.ExtractMbyLinksFromMarkdown(mdStr))
+            {
+                if (parsed.Kind == "session")
+                    referencedSessionIds.Add(parsed.TargetId);
+            }
+        }
     }
 
     private static SlideRenderModel BuildArticleSlide(SessionComponent comp, IReadOnlyDictionary<string, LayoutProfile> layouts, WebRenderContext? renderContext = null) =>
@@ -490,6 +526,8 @@ public sealed partial class SlidingWebAppGenerator(
         string? themeOverride,
         bool singleFile,
         string sessionMode,
+        string? subject,
+        string? topic,
         CancellationToken cancellationToken)
     {
         var normalizedOverride = themeOverride?.Trim().ToLowerInvariant() is "berry" or "light" or "dark" or "paper"
@@ -500,7 +538,7 @@ public sealed partial class SlidingWebAppGenerator(
         var profiles = BuildProfilesMap(layouts);
         var toolMeta = metadataProvider.GetMetadata();
         var generatorInfo = new WebGeneratorInfoModel(toolMeta.ProductName, toolMeta.ExecutableName, toolMeta.Version, toolMeta.Runtime, DateTimeOffset.UtcNow.ToString("O"), toolMeta.AppName, toolMeta.RepositoryUrl);
-        var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews, sessionMode), JsonOptions);
+        var payloadJson = JsonSerializer.Serialize(new WebBundlePayload(id, title, description, globalTheme, slideMs, profiles, generatorInfo, slides, linkCards, externalPreviews, sessionMode, string.IsNullOrWhiteSpace(subject) ? null : subject, string.IsNullOrWhiteSpace(topic) ? null : topic), JsonOptions);
 
         var features = WebAppFeatureSet.Analyze(slides, linkCards, externalPreviews);
         var neededModules = WebComponentCatalog.ResolveNeeded(features);
@@ -1078,7 +1116,9 @@ public sealed partial class SlidingWebAppGenerator(
         List<SlideRenderModel> Slides,
         Dictionary<string, LinkCardRenderModel>? LinkCards = null,
         Dictionary<string, SessionPreviewSidecarModel>? ExternalPreviews = null,
-        string SessionMode = "standard");
+        string SessionMode = "standard",
+        string? Subject = null,
+        string? Topic = null);
     private sealed record WebGeneratorInfoModel(string ToolName, string Executable, string Version, string Runtime, string GeneratedAtUtc, string AppName = "Meloberry", string RepositoryUrl = "https://github.com/doc-shashank/meloberry");
     internal sealed record LinkCardRenderModel(string Id, string? Title, string? TextHtml, string? ImagePath);
     internal sealed record ArticlePreviewSidecarModel(string Id, string? RefKey, int Index, string Title, string Excerpt);
@@ -1103,7 +1143,6 @@ public sealed partial class SlidingWebAppGenerator(
         ClassifyRenderModel? Classify = null,
         MatchRenderModel? Match = null,
         NumericRenderModel? Numeric = null,
-        CaseGroupRenderModel? CaseGroup = null,
         string? SourceWorkspaceId = null,
         string? SourceQuestionId = null,
         SourceCitationRenderModel? SourceCitation = null,
@@ -1200,5 +1239,4 @@ public sealed partial class SlidingWebAppGenerator(
     internal sealed record MatchBankOptionRenderModel(int OptionId, string Html, int? CorrectPairId);
     internal sealed record MatchRenderModel(string? Title, string? TitleHtml, List<MatchPairRenderModel> Pairs, List<MatchBankOptionRenderModel> RightPool, string? ExplanationHtml);
     internal sealed record NumericRenderModel(string PromptHtml, double Answer, double Tolerance, string ToleranceMode, string? Unit, string? Placeholder, string? ImagePath, string? ExplanationHtml);
-    internal sealed record CaseGroupRenderModel(string? Title, string? TitleHtml, string StemHtml, string? ImagePath, string? CaptionHtml, List<SlideRenderModel> Questions, string? ExplanationHtml);
 }

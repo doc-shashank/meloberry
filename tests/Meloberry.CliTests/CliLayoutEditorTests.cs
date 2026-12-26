@@ -331,7 +331,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
             ("classify", "bucketColumns", "3"),
             ("match", "matchGapPx", "16"),
             ("numeric", "numericInputWidthPx", "220"),
-            ("case", "caseStemMaxHeightPx", "420")
+            ("case-study", "caseStemMaxHeightPx", "420")
         };
 
         foreach (var (spec, prop, val) in specsAndProps)
@@ -362,7 +362,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
             using var apiDoc = JsonDocument.Parse(apiJson);
             Assert.Equal("diagram-explore", apiDoc.RootElement.GetProperty("initialComponent").GetString());
             var profiles = apiDoc.RootElement.GetProperty("profiles");
-            foreach (var spec in new[] { "text", "image", "callout", "table", "diagram-explore", "reveal", "link", "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "classify", "match", "numeric", "case" })
+            foreach (var spec in new[] { "text", "image", "callout", "table", "diagram-explore", "reveal", "link", "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "classify", "match", "numeric", "case-study" })
                 Assert.True(profiles.TryGetProperty(spec, out _), $"Missing profile '{spec}' in /api/layout.");
         }
         finally
