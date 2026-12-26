@@ -42,7 +42,5 @@ public interface IContentSpecDescriptor
 
     bool IsValidPackagePayload(
         string? payloadJson,
-        Func<string?, bool> isSafeRelativeAssetPath,
-        bool allowCaseGroup,
-        Func<CaseSubQuestion?, bool> validateCaseSubQuestion) => true;
+        Func<string?, bool> isSafeRelativeAssetPath) => true;
 }

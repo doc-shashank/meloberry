@@ -104,9 +104,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Numeric
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<NumericPayload>(payloadJson, out var nm) &&
             nm is not null &&
             !string.IsNullOrWhiteSpace(nm.Prompt) &&

@@ -17,5 +17,7 @@ public interface IReviewScheduler
         string sessionMode = SessionModes.Standard,
         IReadOnlyList<string>? selectedDistractors = null,
         IReadOnlyList<SubItemResult>? missedSubItems = null,
-        int leechThreshold = ReviewCardState.DefaultLeechThreshold);
+        int leechThreshold = ReviewCardState.DefaultLeechThreshold,
+        string? subject = null,
+        string? topic = null);
 }

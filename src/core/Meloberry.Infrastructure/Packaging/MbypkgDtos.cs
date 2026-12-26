@@ -38,7 +38,9 @@ internal sealed record SessionPackageDto(
     string? ActiveComponentId,
     List<ComponentPackageDto> Components,
     string? Name = null,
-    string? Description = null);
+    string? Description = null,
+    string? Subject = null,
+    string? Topic = null);
 
 internal sealed record ComponentPackageDto(
     string Id,
@@ -62,7 +64,8 @@ internal sealed record ArticleBlockPackageDto(
     string? CalloutTone = null,
     string? Title = null,
     string? RefKey = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadJson = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadJson = null,
+    int StageIndex = 0);
 
 internal sealed record QuizPackageDto(
     string Id,
@@ -88,7 +91,8 @@ internal sealed record QuestionPackageDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PayloadJson = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceWorkspaceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceQuestionId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceRefKey = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceRefKey = null,
+    int StageIndex = 0);
 
 internal sealed record OptionPackageDto(
     int Index,

@@ -162,7 +162,7 @@ public sealed class LintHandler(
     private async Task LintSessionNativeLinksAsync(StudySession session, List<LintIssue> issues, CancellationToken ct)
     {
         var sessionArticles = session.Components
-            .Where(c => c.Kind == ComponentKind.Article)
+            .Where(c => c.SupportsArticleBlocks)
             .ToList();
 
         var cardOwnerById = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -260,7 +260,7 @@ public sealed class LintHandler(
                 await CheckLinksInMarkdownAsync(comp.Id, localCardIds, mdText);
         }
 
-        foreach (var comp in session.Components.Where(c => c.Kind == ComponentKind.Quiz && c.Quiz is not null))
+        foreach (var comp in session.Components.Where(c => c.SupportsQuestions && c.Quiz is not null))
         {
             foreach (var q in comp.Quiz!.Questions)
             {
@@ -296,7 +296,23 @@ public sealed class LintHandler(
         CancellationToken ct,
         bool allowPlaceholderImages = false)
     {
-        if (component.Kind == ComponentKind.Article)
+        if (component.Kind == ComponentKind.CaseStudy)
+        {
+            if (component.ArticleBlocks.Count == 0)
+                issues.Add(new LintIssue("Error", "Lint.EmptyComponent", component.Id, "Case Study component requires at least 1 vignette block."));
+            foreach (var block in component.ArticleBlocks)
+                await LintArticleBlockAsync(block, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
+            foreach (var lc in component.LinkCards)
+            {
+                if (!string.IsNullOrWhiteSpace(lc.ImagePath))
+                    await CheckImageAssetAsync(storageDirectory, lc.ImagePath, $"{component.Id}:link:{lc.Id}", issues, verifiedAssets, ct, allowPlaceholderImages);
+            }
+            if (component.Quiz is null || component.Quiz.Questions.Count == 0)
+                issues.Add(new LintIssue("Error", "Lint.EmptyComponent", component.Id, "Case Study component requires at least 1 question."));
+            else
+                await LintQuizAsync(component.Quiz, storageDirectory, issues, verifiedAssets, ct, allowPlaceholderImages);
+        }
+        else if (component.Kind == ComponentKind.Article)
         {
             if (component.ArticleBlocks.Count == 0)
             {

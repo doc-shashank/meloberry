@@ -21,7 +21,11 @@ public abstract record DraftMutation
         bool? UsePdfExtraction = null,
         bool? AllowPlaceholdersOnFinalize = null,
         string? SourceText = null,
-        bool HasSourceText = false) : DraftMutation
+        bool HasSourceText = false,
+        string? Subject = null,
+        bool HasSubject = false,
+        string? Topic = null,
+        bool HasTopic = false) : DraftMutation
     {
         public override string Op => "patch-meta";
     }
@@ -141,7 +145,9 @@ internal static class DraftMutationExecutor
                     m.Description, m.HasDescription,
                     m.WorkflowMode,
                     m.UsePdfExtraction, m.AllowPlaceholdersOnFinalize,
-                    m.SourceText, m.HasSourceText);
+                    m.SourceText, m.HasSourceText,
+                    m.Subject, m.HasSubject,
+                    m.Topic, m.HasTopic);
 
             case DraftMutation.AddComponent m:
                 return draft.AddComponent(m.Kind, m.Title);

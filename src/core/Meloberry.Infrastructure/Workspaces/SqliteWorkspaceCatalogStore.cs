@@ -20,7 +20,9 @@ public sealed record WorkspaceCatalogRow(
     int ArticleCount,
     int QuestionCount,
     int ItemCount,
-    string? DbLastWriteUtc);
+    string? DbLastWriteUtc,
+    string Subject = "",
+    string Topic = "");
 
 public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegistry)
 {
@@ -43,14 +45,16 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             null,
             """
             INSERT INTO WorkspaceRegistry (
-                WorkspaceId, Title, Description, Status, LastError, DbPath, StorageDirectory,
+                WorkspaceId, Title, Description, Subject, Topic, Status, LastError, DbPath, StorageDirectory,
                 CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc
             )
-            VALUES ($id, $title, $desc, 'Published', NULL, $db, $sd, $now, $now, $articles, $questions, $items, $mtime)
+            VALUES ($id, $title, $desc, $subject, $topic, 'Ready', NULL, $db, $sd, $now, $now, $articles, $questions, $items, $mtime)
             ON CONFLICT(WorkspaceId) DO UPDATE SET
                 Title = excluded.Title,
                 Description = excluded.Description,
-                Status = 'Published',
+                Subject = CASE WHEN excluded.Subject != '' THEN excluded.Subject ELSE WorkspaceRegistry.Subject END,
+                Topic = CASE WHEN excluded.Topic != '' THEN excluded.Topic ELSE WorkspaceRegistry.Topic END,
+                Status = 'Ready',
                 LastError = NULL,
                 DbPath = excluded.DbPath,
                 StorageDirectory = excluded.StorageDirectory,
@@ -64,6 +68,8 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             ("$id", session.Id),
             ("$title", session.Name),
             ("$desc", session.Description),
+            ("$subject", session.Subject ?? string.Empty),
+            ("$topic", session.Topic ?? string.Empty),
             ("$db", dbPath),
             ("$sd", session.WorkingDirectory),
             ("$now", now),
@@ -80,15 +86,20 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         string storageDirectory,
         int articleCount,
         int questionCount,
+        string? subject = null,
+        string? topic = null,
+        bool? forceDraftStatus = null,
         CancellationToken cancellationToken = default)
     {
         await appRegistry.EnsureInitializedAsync(cancellationToken);
         var now = DateTimeOffset.UtcNow.ToString("O");
         var dbPath = Path.Combine(storageDirectory, $"{sessionId}.db");
-        bool hasPublishedDb = File.Exists(dbPath);
-        string status = hasPublishedDb ? "Published" : "Draft";
-        string? dbLastWriteUtc = hasPublishedDb ? File.GetLastWriteTimeUtc(dbPath).ToString("O") : null;
+        bool hasReadyDb = File.Exists(dbPath) && forceDraftStatus != true;
+        string status = hasReadyDb ? "Ready" : "Draft";
+        string? dbLastWriteUtc = File.Exists(dbPath) ? File.GetLastWriteTimeUtc(dbPath).ToString("O") : null;
         int itemCount = articleCount + (questionCount > 0 ? 1 : 0);
+        string cleanSubject = string.IsNullOrWhiteSpace(subject) ? string.Empty : subject.Trim();
+        string cleanTopic = string.IsNullOrWhiteSpace(topic) ? string.Empty : topic.Trim();
 
         await using var conn = await appRegistry.OpenConfiguredAppConnectionAsync(cancellationToken);
         await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
@@ -97,16 +108,18 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             null,
             """
             INSERT INTO WorkspaceRegistry (
-                WorkspaceId, Title, Description, Status, LastError, DbPath, StorageDirectory,
+                WorkspaceId, Title, Description, Subject, Topic, Status, LastError, DbPath, StorageDirectory,
                 CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc
             )
-            VALUES ($id, $title, $desc, $status, NULL, $db, $sd, $now, $now, $articles, $questions, $items, $mtime)
+            VALUES ($id, $title, $desc, $subject, $topic, $status, NULL, $db, $sd, $now, $now, $articles, $questions, $items, $mtime)
             ON CONFLICT(WorkspaceId) DO UPDATE SET
                 Title = COALESCE(excluded.Title, WorkspaceRegistry.Title),
                 Description = COALESCE(excluded.Description, WorkspaceRegistry.Description),
+                Subject = CASE WHEN excluded.Subject != '' THEN excluded.Subject ELSE WorkspaceRegistry.Subject END,
+                Topic = CASE WHEN excluded.Topic != '' THEN excluded.Topic ELSE WorkspaceRegistry.Topic END,
                 Status = CASE
                     WHEN WorkspaceRegistry.Status = 'Damaged' THEN WorkspaceRegistry.Status
-                    WHEN $hasDb = 1 THEN 'Published'
+                    WHEN $hasDb = 1 THEN 'Ready'
                     ELSE 'Draft'
                 END,
                 DbPath = excluded.DbPath,
@@ -121,6 +134,8 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             ("$id", sessionId),
             ("$title", title),
             ("$desc", description),
+            ("$subject", cleanSubject),
+            ("$topic", cleanTopic),
             ("$status", status),
             ("$db", dbPath),
             ("$sd", storageDirectory),
@@ -129,7 +144,7 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             ("$questions", questionCount),
             ("$items", itemCount),
             ("$mtime", dbLastWriteUtc),
-            ("$hasDb", hasPublishedDb ? 1 : 0));
+            ("$hasDb", hasReadyDb ? 1 : 0));
     }
 
     public async Task<WorkspaceCatalogRow?> GetRowAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -139,7 +154,8 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT WorkspaceId, Title, Description, Status, LastError, DbPath, StorageDirectory,
-                   CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc
+                   CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc,
+                   Subject, Topic
             FROM WorkspaceRegistry
             WHERE WorkspaceId = $id;
             """;
@@ -160,14 +176,16 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         cmd.CommandText = limit.HasValue && limit.Value > 0
             ? """
               SELECT WorkspaceId, Title, Description, Status, LastError, DbPath, StorageDirectory,
-                     CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc
+                     CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc,
+                     Subject, Topic
               FROM WorkspaceRegistry
               ORDER BY UpdatedAtUtc DESC, WorkspaceId DESC
               LIMIT $limit;
               """
             : """
               SELECT WorkspaceId, Title, Description, Status, LastError, DbPath, StorageDirectory,
-                     CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc
+                     CreatedAtUtc, UpdatedAtUtc, ArticleCount, QuestionCount, ItemCount, DbLastWriteUtc,
+                     Subject, Topic
               FROM WorkspaceRegistry
               ORDER BY UpdatedAtUtc DESC, WorkspaceId DESC;
               """;
@@ -186,6 +204,8 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         string title,
         string? description,
         string? dbLastWriteUtc,
+        string? subject = null,
+        string? topic = null,
         CancellationToken cancellationToken = default)
     {
         await appRegistry.EnsureInitializedAsync(cancellationToken);
@@ -197,6 +217,8 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             UPDATE WorkspaceRegistry
             SET Title = $title,
                 Description = $desc,
+                Subject = COALESCE($subject, Subject),
+                Topic = COALESCE($topic, Topic),
                 UpdatedAtUtc = $now,
                 DbLastWriteUtc = COALESCE($mtime, DbLastWriteUtc)
             WHERE WorkspaceId = $id;
@@ -205,6 +227,8 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             ("$id", sessionId),
             ("$title", title),
             ("$desc", description),
+            ("$subject", subject),
+            ("$topic", topic),
             ("$now", DateTimeOffset.UtcNow.ToString("O")),
             ("$mtime", dbLastWriteUtc));
     }
@@ -299,7 +323,7 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         string status = row.Status;
         string? lastError = row.LastError;
 
-        if (string.Equals(status, "Published", StringComparison.OrdinalIgnoreCase) && !File.Exists(row.DbPath))
+        if (string.Equals(status, "Ready", StringComparison.OrdinalIgnoreCase) && !File.Exists(row.DbPath))
         {
             status = "Damaged";
             lastError ??= $"Session metadata file is missing: '{row.DbPath}'.";
@@ -320,7 +344,9 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
             CreatedAtUtc: row.CreatedAtUtc,
             UpdatedAtUtc: row.UpdatedAtUtc,
             IsActiveInGui: !string.IsNullOrWhiteSpace(liveGuiSessionId) &&
-                           string.Equals(row.WorkspaceId, liveGuiSessionId, StringComparison.Ordinal));
+                           string.Equals(row.WorkspaceId, liveGuiSessionId, StringComparison.Ordinal),
+            Subject: row.Subject,
+            Topic: row.Topic);
     }
 
     private static bool IsProcessAlive(int pid)
@@ -346,7 +372,7 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         WorkspaceId: r.GetString(0),
         Title: r.IsDBNull(1) ? null : r.GetString(1),
         Description: r.IsDBNull(2) ? null : r.GetString(2),
-        Status: r.IsDBNull(3) ? "Published" : r.GetString(3),
+        Status: r.IsDBNull(3) ? "Ready" : r.GetString(3),
         LastError: r.IsDBNull(4) ? null : r.GetString(4),
         DbPath: r.GetString(5),
         StorageDirectory: r.GetString(6),
@@ -355,7 +381,9 @@ public sealed class SqliteWorkspaceCatalogStore(SqliteAppSettingsStore appRegist
         ArticleCount: r.IsDBNull(9) ? 0 : r.GetInt32(9),
         QuestionCount: r.IsDBNull(10) ? 0 : r.GetInt32(10),
         ItemCount: r.IsDBNull(11) ? 0 : r.GetInt32(11),
-        DbLastWriteUtc: r.IsDBNull(12) ? null : r.GetString(12));
+        DbLastWriteUtc: r.IsDBNull(12) ? null : r.GetString(12),
+        Subject: r.IsDBNull(13) ? string.Empty : r.GetString(13),
+        Topic: r.IsDBNull(14) ? string.Empty : r.GetString(14));
 
     private static DateTimeOffset ParseTimestamp(string raw) =>
         DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto)

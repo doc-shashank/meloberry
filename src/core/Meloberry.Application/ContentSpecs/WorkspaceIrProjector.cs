@@ -32,17 +32,27 @@ public static class WorkspaceIrProjector
 
         foreach (var comp in session.Components.OrderBy(c => c.Index))
         {
-            var fallbackId = comp.Kind == ComponentKind.Quiz ? $"quiz_{comp.Index}" : $"article_{comp.Index}";
+            var fallbackId = comp.Kind switch
+            {
+                ComponentKind.Quiz => $"quiz_{comp.Index}",
+                ComponentKind.CaseStudy => $"case_{comp.Index}",
+                _ => $"article_{comp.Index}"
+            };
             var compId = RefKeyValidator.GenerateSlug(comp.RefKey ?? comp.Title, fallbackId, usedCompIds);
             var compTitle = !string.IsNullOrWhiteSpace(comp.Title)
                 ? comp.Title.Trim()
-                : (comp.Kind == ComponentKind.Quiz ? $"Quiz {comp.Index}" : $"Article {comp.Index}");
+                : comp.Kind switch
+                {
+                    ComponentKind.Quiz => $"Quiz {comp.Index}",
+                    ComponentKind.CaseStudy => $"Case Study {comp.Index}",
+                    _ => $"Article {comp.Index}"
+                };
 
             var specs = new JsonArray();
             var usedSpecIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var perTopic = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-            if (comp.Kind == ComponentKind.Article)
+            if (comp.SupportsArticleBlocks)
             {
                 foreach (var block in comp.ArticleBlocks.OrderBy(b => b.Index))
                 {
@@ -62,6 +72,8 @@ public static class WorkspaceIrProjector
                     {
                         specObj["subtype"] = blockSubtype;
                     }
+                    if (block.StageIndex > 0)
+                        specObj["stageIndex"] = block.StageIndex;
                     specs.Add(specObj);
                 }
 
@@ -78,7 +90,7 @@ public static class WorkspaceIrProjector
                     });
                 }
             }
-            else if (comp.Kind == ComponentKind.Quiz && comp.Quiz is not null)
+            if (comp.SupportsQuestions && comp.Quiz is not null)
             {
                 foreach (var q in comp.Quiz.Questions.OrderBy(x => x.Index))
                 {
@@ -98,6 +110,8 @@ public static class WorkspaceIrProjector
                     {
                         specObj["subtype"] = qSubtype;
                     }
+                    if (q.StageIndex > 0)
+                        specObj["stageIndex"] = q.StageIndex;
                     if (q.LayoutOverrides is { Count: > 0 })
                         specObj["layoutOverrides"] = ToJsonStringMap(q.LayoutOverrides);
                     specs.Add(specObj);
@@ -107,7 +121,12 @@ public static class WorkspaceIrProjector
             var compObj = new JsonObject
             {
                 ["id"] = compId,
-                ["kind"] = comp.Kind == ComponentKind.Quiz ? "quiz" : "article",
+                ["kind"] = comp.Kind switch
+                {
+                    ComponentKind.Quiz => "quiz",
+                    ComponentKind.CaseStudy => "caseStudy",
+                    _ => "article"
+                },
                 ["title"] = compTitle
             };
             if (comp.Kind == ComponentKind.Quiz && comp.Quiz is not null)

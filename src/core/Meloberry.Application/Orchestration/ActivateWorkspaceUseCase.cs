@@ -128,7 +128,9 @@ public sealed class ActivateWorkspaceHandler(
                     fullWs,
                     articleCount,
                     questionCount,
-                    cancellationToken);
+                    subject: draft.Subject,
+                    topic: draft.Topic,
+                    cancellationToken: cancellationToken);
             }
         }
 

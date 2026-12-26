@@ -23,7 +23,9 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
         string sessionMode = SessionModes.Standard,
         IReadOnlyList<string>? selectedDistractors = null,
         IReadOnlyList<SubItemResult>? missedSubItems = null,
-        int leechThreshold = ReviewCardState.DefaultLeechThreshold)
+        int leechThreshold = ReviewCardState.DefaultLeechThreshold,
+        string? subject = null,
+        string? topic = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(questionId);
@@ -32,7 +34,7 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
         var normalizedKind = SlideOutcomeMapper.NormalizeQuestionKind(questionKind);
         var normalizedMode = SessionModes.Normalize(sessionMode);
         var utc = reviewedAtUtc.ToUniversalTime();
-        var state = currentState ?? ReviewCardState.CreateNew(workspaceId, questionId, normalizedKind, utc, refKey, componentId, topicTitle).Value;
+        var state = currentState ?? ReviewCardState.CreateNew(workspaceId, questionId, normalizedKind, utc, refKey, componentId, topicTitle, subject, topic).Value;
 
         double prevInterval = state.IntervalDays;
         double prevMultiplier = state.Multiplier;
@@ -108,7 +110,9 @@ public sealed class DynamicMultiplierReviewScheduler : IReviewScheduler
             refKey: refKey,
             componentId: componentId,
             topicTitle: topicTitle,
-            leechThreshold: leechThreshold);
+            leechThreshold: leechThreshold,
+            subject: subject,
+            topic: topic);
 
         var log = new ReviewLogEntry(
             updated.WorkspaceId,

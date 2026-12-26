@@ -6,6 +6,7 @@ using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
+using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
@@ -24,7 +25,10 @@ public sealed class SessionRpcController(
     ReadWorkspaceAgentsContractHandler readAgentsContractHandler,
     GetToolchainStatusHandler toolchainStatusHandler,
     IStoragePathProvider storagePathProvider,
-    IMutableWorkingDirectoryProvider activeWorkspaceDirectory) : IRpcController
+    IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
+    FinalizeDraftHandler? finalizeDraftHandler = null,
+    ListTaxonomyHandler? listTaxonomyHandler = null,
+    PruneOrphanTaxonomyHandler? pruneOrphanTaxonomyHandler = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -38,7 +42,9 @@ public sealed class SessionRpcController(
         "session.uploads.list",
         "session.workbench.checkout",
         "session.pull",
-        "session.vault.cleanup"
+        "session.vault.cleanup",
+        "taxonomy.list",
+        "taxonomy.pruneOrphans"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -62,7 +68,9 @@ public sealed class SessionRpcController(
                     Description: RpcParams.GetString(parameters, "description"),
                     PresetId: RpcParams.GetString(parameters, "presetId"),
                     EnsureDefaultComponent: RpcParams.GetBool(parameters, "ensureDefaultComponent", defaultValue: false),
-                    GuiProcessId: Environment.ProcessId);
+                    GuiProcessId: Environment.ProcessId,
+                    Subject: RpcParams.GetString(parameters, "subject"),
+                    Topic: RpcParams.GetString(parameters, "topic"));
 
                 var res = await createManagedSessionHandler.HandleAsync(cmd, cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
@@ -115,7 +123,7 @@ public sealed class SessionRpcController(
                         Hint: "You can safely delete the damaged session via 'session.delete'.");
                 }
 
-                if (string.Equals(entry.Status, "Published", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase))
                 {
                     var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(entry.Id, cancellationToken);
                     if (!diagRes.IsSuccess)
@@ -169,13 +177,40 @@ public sealed class SessionRpcController(
                 if (entry is null)
                     return SessionErrors.NotFound(trimmedId);
 
-                if (!string.Equals(entry.Status, "Published", StringComparison.OrdinalIgnoreCase))
+                // Auto-Ready: compile valid draft in-place if not yet compiled or if draft is newer than DB
+                bool needsAutoCompile = !string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase);
+                if (!needsAutoCompile && Directory.Exists(entry.StorageDirectory))
+                {
+                    var draftPath = Path.Combine(entry.StorageDirectory, ".meloberry", "draft.json");
+                    var dbPath = Path.Combine(entry.StorageDirectory, $"{entry.Id}.db");
+                    if (File.Exists(draftPath) && (!File.Exists(dbPath) || File.GetLastWriteTimeUtc(draftPath) > File.GetLastWriteTimeUtc(dbPath)))
+                        needsAutoCompile = true;
+                }
+
+                if (needsAutoCompile && finalizeDraftHandler is not null && Directory.Exists(entry.StorageDirectory))
+                {
+                    var draftRes = await draftRepository.LoadOrCreateDefaultAsync(entry.StorageDirectory, cancellationToken);
+                    if (draftRes.IsSuccess && draftRes.Value.EvaluateReadiness().IsReady)
+                    {
+                        var autoFin = await finalizeDraftHandler.HandleAsync(
+                            new FinalizeDraftCommand(
+                                WorkspacePath: entry.StorageDirectory,
+                                SessionId: entry.Id,
+                                AllowPlaceholders: false,
+                                ExportTarget: DraftExportTarget.LocalOnly),
+                            cancellationToken);
+                        if (autoFin.IsSuccess)
+                            entry = await workspaceRepository.GetCatalogEntryAsync(trimmedId, cancellationToken) ?? entry;
+                    }
+                }
+
+                if (!string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase))
                 {
                     return new Error(
-                        "Session.NotPublished",
-                        "Finalize this session before opening it in the Study Reader.",
+                        "Session.DraftIncomplete",
+                        "This session is still an incomplete draft. Complete all required content before viewing it in the Study Reader.",
                         ErrorType.Validation,
-                        Hint: "Open the session in Edit Studio and click Finalize first.");
+                        Hint: "Open the session via Edit and fill any missing blocks or questions.");
                 }
 
                 var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(entry.Id, cancellationToken);
@@ -226,7 +261,17 @@ public sealed class SessionRpcController(
 
                 bool hasDesc = RpcParams.TryGetProperty(parameters, "description", out _);
                 var desc = RpcParams.GetString(parameters, "description");
-                var renameRes = await workspaceRepository.RenameSessionAsync(sessionId.Trim(), title, hasDesc ? desc : null, cancellationToken);
+                bool hasSubject = RpcParams.TryGetProperty(parameters, "subject", out _);
+                var subject = RpcParams.GetString(parameters, "subject");
+                bool hasTopic = RpcParams.TryGetProperty(parameters, "topic", out _);
+                var topic = RpcParams.GetString(parameters, "topic");
+                var renameRes = await workspaceRepository.RenameSessionAsync(
+                    sessionId.Trim(),
+                    title,
+                    description: hasDesc ? desc : null,
+                    subject: hasSubject ? subject : null,
+                    topic: hasTopic ? topic : null,
+                    cancellationToken: cancellationToken);
                 if (!renameRes.IsSuccess) return renameRes.Error!;
 
                 if (Directory.Exists(renameRes.Value.StorageDirectory))
@@ -243,7 +288,11 @@ public sealed class SessionRpcController(
                             usePdfExtraction: null,
                             allowPlaceholdersOnFinalize: null,
                             sourceText: null,
-                            hasSourceText: false);
+                            hasSourceText: false,
+                            subject: hasSubject ? renameRes.Value.Subject : null,
+                            hasSubject: hasSubject,
+                            topic: hasTopic ? renameRes.Value.Topic : null,
+                            hasTopic: hasTopic);
                         if (patchRes.IsSuccess)
                             await draftRepository.SaveAsync(renameRes.Value.StorageDirectory, draftRes.Value, cancellationToken);
                     }
@@ -342,6 +391,35 @@ public sealed class SessionRpcController(
             {
                 var res = await cleanupUploadVaultHandler.HandleAsync(cancellationToken);
                 return Result<object?>.Success(res);
+            }
+
+            case "taxonomy.list":
+            {
+                if (listTaxonomyHandler is null)
+                    return Result<object?>.Success(new { subjectCount = 0, topicCount = 0, subjects = Array.Empty<object>() });
+
+                var res = await listTaxonomyHandler.HandleAsync(
+                    new ListTaxonomyQuery(
+                        SubjectFilter: RpcParams.GetString(parameters, "subject"),
+                        StatusFilter: RpcParams.GetString(parameters, "status")),
+                    cancellationToken);
+                if (!res.IsSuccess) return res.Error!;
+                var subjects = res.Value;
+                return Result<object?>.Success(new
+                {
+                    subjectCount = subjects.Count,
+                    topicCount = subjects.Sum(s => s.Topics.Count),
+                    subjects
+                });
+            }
+
+            case "taxonomy.pruneorphans":
+            {
+                if (pruneOrphanTaxonomyHandler is null)
+                    return Result<object?>.Success(new TaxonomyPruneResult(0, 0));
+
+                var res = await pruneOrphanTaxonomyHandler.HandleAsync(cancellationToken);
+                return RpcParams.Box(res);
             }
 
             default:

@@ -14,13 +14,18 @@ public static class DraftEnumParser
             return false;
         }
 
-        switch (raw.Trim())
+        switch (raw.Trim().ToLowerInvariant())
         {
             case "article":
                 value = BlueprintComponentKind.Article;
                 return true;
             case "quiz":
                 value = BlueprintComponentKind.Quiz;
+                return true;
+            case "casestudy":
+            case "case-study":
+            case "case_study":
+                value = BlueprintComponentKind.CaseStudy;
                 return true;
             default:
                 value = default;
@@ -35,7 +40,7 @@ public static class DraftEnumParser
 
         return TryParseComponentKind(raw, out var value)
             ? Result<BlueprintComponentKind?>.Success(value)
-            : InvalidEnumError("componentKind", raw, "article, quiz");
+            : InvalidEnumError("componentKind", raw, "article, quiz, case-study");
     }
 
     public static bool TryParseContentMode(string? raw, out BlueprintContentMode value)
@@ -115,14 +120,14 @@ public static class DraftEnumParser
 
         switch (raw.Trim())
         {
+            case "localOnly":
+                value = DraftExportTarget.LocalOnly;
+                return true;
             case "webApp":
                 value = DraftExportTarget.WebApp;
                 return true;
             case "mbypkg":
                 value = DraftExportTarget.Mbypkg;
-                return true;
-            case "both":
-                value = DraftExportTarget.Both;
                 return true;
             default:
                 value = default;
@@ -137,7 +142,7 @@ public static class DraftEnumParser
 
         return TryParseExportTarget(raw, out var value)
             ? Result<DraftExportTarget?>.Success(value)
-            : InvalidEnumError("exportTarget", raw, "webApp, mbypkg, both");
+            : InvalidEnumError("exportTarget", raw, "webApp, mbypkg, localOnly");
     }
 
     private static Error InvalidEnumError(string fieldName, string rawValue, string allowedValues) =>

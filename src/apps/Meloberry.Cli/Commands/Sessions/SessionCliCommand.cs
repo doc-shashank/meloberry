@@ -32,17 +32,19 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit" }),
             ["create"] = new(
-                Usage: "session create [--title text] [--desc text] [--preset id]",
-                Description: "Creates a new managed study session in LocalAppData.",
+                Usage: "session create --subject <name> --topic <name> [--title text] [--desc text] [--preset id]",
+                Description: "Creates a new managed study session in LocalAppData with required Subject and Topic taxonomy.",
                 OptionsHelp:
                 [
-                    "--title <text>  Session display title.",
-                    "--desc <text>   Session description.",
-                    "--preset <id>   Optional starter workflow preset ID."
+                    "--subject <name>  Required Subject name (run 'mby taxonomy list --json' first to reuse canonical names).",
+                    "--topic <name>    Required Subject-scoped Topic name.",
+                    "--title <text>    Session display title.",
+                    "--desc <text>     Session description.",
+                    "--preset <id>     Optional starter workflow preset ID."
                 ],
-                Examples: ["mby session create --title \"Cardiac Cycle\" --json"],
+                Examples: ["mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "preset" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "topic", "title", "desc", "preset" }),
             ["info"] = new(
                 Usage: "session info [sessionId] [--session id]",
                 Description: "Inspects session catalog metadata, health diagnostics, and linked uploads.",
@@ -51,17 +53,19 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" }),
             ["rename"] = new(
-                Usage: "session rename [sessionId] --title <text> [--desc text] [--session id]",
-                Description: "Renames a managed session (and updates its draft title/description).",
+                Usage: "session rename [sessionId] --title <text> [--desc text] [--subject name] [--topic name] [--session id]",
+                Description: "Renames a managed session (and updates its draft title, description, or taxonomy).",
                 OptionsHelp:
                 [
-                    "--title <text>  New session title (required).",
-                    "--desc <text>   Optional updated description.",
-                    "--session <id>  Explicit managed session ID."
+                    "--title <text>    New session title (required).",
+                    "--desc <text>     Optional updated description.",
+                    "--subject <name>  Optional updated Subject name.",
+                    "--topic <name>    Optional updated Topic name.",
+                    "--session <id>    Explicit managed session ID."
                 ],
                 Examples: ["mby session rename Session_2026... --title \"Renal Physiology\" --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "session" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "subject", "topic", "session" }),
             ["rm"] = new(
                 Usage: "session rm <sessionId>",
                 Description: "Deletes a managed session and unlinks its Vault uploads.",
@@ -121,6 +125,8 @@ public sealed class SessionCliCommand : CliCommand
                 "--limit <n>        Maximum recent sessions to show on 'session list' (default 10, range 1..500).",
                 "--all              List all cataloged sessions instead of only the most recent ones.",
                 "--session <id>     Explicit managed session ID (overrides .meloberry-session pointer).",
+                "--subject <name>   Required Subject name for 'session create' (optional on 'session rename').",
+                "--topic <name>     Required Subject-scoped Topic name for 'session create' (optional on 'session rename').",
                 "--title <text>     Session title for 'session create' or 'session rename'.",
                 "--desc <text>      Session description for 'session create' or 'session rename'.",
                 "--preset <id>      Starter preset ID for 'session create'.",
@@ -132,7 +138,7 @@ public sealed class SessionCliCommand : CliCommand
             Examples:
             [
                 "mby session list --json",
-                "mby session create --title \"Cardiac Cycle\" --json",
+                "mby session create --subject \"Cardiology\" --topic \"Cardiac Cycle\" --title \"Systole & Diastole\" --json",
                 "mby session checkout Session_2026... -o ./agent-work --json",
                 "mby session pull Session_2026... -o ./exported_meta --uploads --json",
                 "mby session census Session_2026... --json",
@@ -150,7 +156,8 @@ public sealed class SessionCliCommand : CliCommand
         CreateManagedSessionHandler createHandler,
         CheckoutAgentWorkbenchHandler checkoutHandler,
         PullSessionMetadataHandler pullHandler,
-        GetSessionCensusHandler censusHandler) : ICommandHandler
+        GetSessionCensusHandler censusHandler,
+        ITaxonomyRegistryStore? taxonomyRegistryStore = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -210,14 +217,43 @@ public sealed class SessionCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Usage: session create [--title text] [--desc text] [--preset id]",
+                    "Usage: session create --subject <name> --topic <name> [--title text] [--desc text] [--preset id]",
                     context.GlobalOptions.Json);
+
+            var subject = context.GetOptionValue("subject");
+            var topic = context.GetOptionValue("topic");
+            if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(topic))
+            {
+                object? availableData = null;
+                if (taxonomyRegistryStore is not null)
+                {
+                    var subjects = await taxonomyRegistryStore.ListTaxonomyAsync(cancellationToken: context.CancellationToken);
+                    availableData = new
+                    {
+                        availableSubjects = subjects.Select(s => new
+                        {
+                            name = s.Name,
+                            status = s.Status,
+                            topics = s.Topics.Select(t => new { name = t.Name, status = t.Status }).ToList()
+                        }).ToList()
+                    };
+                }
+
+                return Meloberry.Domain.Kernel.Result.Failure(new Meloberry.Domain.Kernel.Error(
+                    "Taxonomy.Required",
+                    "Both '--subject <name>' and '--topic <name>' are required. Run 'mby taxonomy list --json' first to inspect existing canonical Subjects and Topics.",
+                    Meloberry.Domain.Kernel.ErrorType.Validation,
+                    Hint: "Reuse an existing canonical Subject/Topic name or supply a new pair via --subject \"<Subject>\" --topic \"<Topic>\".",
+                    Data: availableData)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
 
             var res = await createHandler.HandleAsync(
                 new CreateManagedSessionCommand(
                     Title: context.GetOptionValue("title"),
                     Description: context.GetOptionValue("desc"),
-                    PresetId: context.GetOptionValue("preset")),
+                    PresetId: context.GetOptionValue("preset"),
+                    Subject: subject,
+                    Topic: topic),
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -229,11 +265,16 @@ public sealed class SessionCliCommand : CliCommand
                 {
                     r.SessionId,
                     title = r.Draft.Title,
+                    subject = r.Draft.Subject,
+                    topic = r.Draft.Topic,
                     r.StorageDirectory,
                     componentCount = r.Draft.Components?.Count ?? 0,
                     specCount = r.Draft.Components?.Sum(c => c.OrderedItems?.Count ?? 0) ?? 0
                 };
-            CliCommandHelpers.WriteOutput(context, payload, $"Created session {r.SessionId} ({r.Draft.Title ?? "Untitled"}) at {r.StorageDirectory}");
+            CliCommandHelpers.WriteOutput(
+                context,
+                payload,
+                $"Created session {r.SessionId} ({r.Draft.Title ?? "Untitled"}) [{r.Draft.Subject} / {r.Draft.Topic}] at {r.StorageDirectory}");
             return ExitCodes.Success;
         }
 
@@ -259,7 +300,7 @@ public sealed class SessionCliCommand : CliCommand
             {
                 diagnosticError = $"Session storage directory '{entry.StorageDirectory}' is missing on disk.";
             }
-            else if (string.Equals(entry.Status, "Published", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase))
             {
                 var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(sessionId, context.CancellationToken);
                 if (!diagRes.IsSuccess)
@@ -344,7 +385,17 @@ public sealed class SessionCliCommand : CliCommand
 
             var desc = context.GetOptionValue("desc");
             var hasDesc = context.NamedOptions.ContainsKey("desc");
-            var renameRes = await workspaceRepository.RenameSessionAsync(resolvedRes.Value.SessionId, title, hasDesc ? desc : null, context.CancellationToken);
+            var subject = context.GetOptionValue("subject");
+            var hasSubject = context.NamedOptions.ContainsKey("subject");
+            var topic = context.GetOptionValue("topic");
+            var hasTopic = context.NamedOptions.ContainsKey("topic");
+            var renameRes = await workspaceRepository.RenameSessionAsync(
+                resolvedRes.Value.SessionId,
+                title,
+                description: hasDesc ? desc : null,
+                subject: hasSubject ? subject : null,
+                topic: hasTopic ? topic : null,
+                cancellationToken: context.CancellationToken);
             if (!renameRes.IsSuccess)
                 return renameRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
@@ -362,7 +413,11 @@ public sealed class SessionCliCommand : CliCommand
                         usePdfExtraction: null,
                         allowPlaceholdersOnFinalize: null,
                         sourceText: null,
-                        hasSourceText: false);
+                        hasSourceText: false,
+                        subject: hasSubject ? renameRes.Value.Subject : null,
+                        hasSubject: hasSubject,
+                        topic: hasTopic ? renameRes.Value.Topic : null,
+                        hasTopic: hasTopic);
                     if (patchRes.IsSuccess)
                         await draftRepository.SaveAsync(renameRes.Value.StorageDirectory, draftRes.Value, context.CancellationToken);
                 }
@@ -503,7 +558,7 @@ public sealed class SessionCliCommand : CliCommand
         private static string FormatSessionList(IReadOnlyList<WorkspaceListItem> sessions)
         {
             if (sessions.Count == 0)
-                return "No managed sessions found. Create one with 'mby session create --title \"My Study Session\"'.";
+                return "No managed sessions found. Create one with 'mby session create --subject \"Subject\" --topic \"Topic\" --title \"My Study Session\"'.";
 
             var sb = new StringBuilder();
             sb.AppendLine($"Managed sessions ({sessions.Count}):");
@@ -516,7 +571,10 @@ public sealed class SessionCliCommand : CliCommand
                     : string.Equals(s.Status, "Draft", StringComparison.OrdinalIgnoreCase)
                         ? " [draft]"
                         : string.Empty;
-                sb.AppendLine($"  {s.Id}  {title}{guiTag}{statusTag}  ({s.ArticleCount} art, {s.QuestionCount} q)");
+                var taxTag = !string.IsNullOrWhiteSpace(s.Subject)
+                    ? $"  [{s.Subject}{(string.IsNullOrWhiteSpace(s.Topic) ? string.Empty : $" / {s.Topic}")}]"
+                    : string.Empty;
+                sb.AppendLine($"  {s.Id}  {title}{taxTag}{guiTag}{statusTag}  ({s.ArticleCount} art, {s.QuestionCount} q)");
                 if (string.Equals(s.Status, "Damaged", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(s.LastError))
                     sb.AppendLine($"      Error: {s.LastError}");
             }

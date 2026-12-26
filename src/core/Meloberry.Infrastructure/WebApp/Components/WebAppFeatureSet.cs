@@ -116,6 +116,25 @@ internal sealed class WebAppFeatureSet
                 return;
             }
 
+            if (string.Equals(s.Kind, "case-study", StringComparison.OrdinalIgnoreCase))
+            {
+                features.Add(WebAppFeatures.Case);
+                features.Add(WebAppFeatures.Article);
+                foreach (var b in s.ArticleBlocks ?? [])
+                {
+                    InspectHtml(b.TextHtml);
+                    InspectHtml(b.CaptionHtml);
+                    InspectHtml(b.TitleHtml);
+                    if (!string.IsNullOrWhiteSpace(b.ImagePath))
+                        acc.Add(WebAppFeatures.Images);
+
+                    if (WebSpecRendererRegistry.Default.TryGetByKind(b.Kind, out var blockRenderer))
+                        blockRenderer.ContributeBlockFeatures(b, acc);
+                }
+                foreach (var q in s.Questions ?? []) VisitSlide(q);
+                return;
+            }
+
             if (string.Equals(s.Kind, "quiz", StringComparison.OrdinalIgnoreCase))
             {
                 features.Add(WebAppFeatures.QuizBundle);

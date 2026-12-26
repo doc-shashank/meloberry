@@ -160,10 +160,10 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         var beforeCount = Directory.Exists(sessionsRoot) ? Directory.GetDirectories(sessionsRoot).Length : 0;
         var badPresetC = new TestConsole();
         Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--preset", "no_such_preset", "--json"], badPresetC, _fx.AppDataDir));
+            ["session", "create", "--subject", "Test", "--topic", "Preset", "--preset", "no_such_preset", "--json"], badPresetC, _fx.AppDataDir));
         var badTitleC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--title", "../../evil", "--json"], badTitleC, _fx.AppDataDir));
+            ["session", "create", "--subject", "Test", "--topic", "Title", "--title", "../../evil", "--json"], badTitleC, _fx.AppDataDir));
         Assert.Contains("Session.InvalidTitle", badTitleC.StandardError);
         var afterCount = Directory.Exists(sessionsRoot) ? Directory.GetDirectories(sessionsRoot).Length : 0;
         Assert.Equal(beforeCount, afterCount);
@@ -171,7 +171,7 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         // VER-70 & VER-71: draft-only session returns Session.NotPublished on census/check session, and missing storage is detected
         var draftOnlyC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--title", "Draft Only", "--json"], draftOnlyC, _fx.AppDataDir));
+            ["session", "create", "--subject", "Test", "--topic", "DraftOnly", "--title", "Draft Only", "--json"], draftOnlyC, _fx.AppDataDir));
         var draftSid = JsonDocument.Parse(draftOnlyC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
 
         var censusDraftC = new TestConsole();
@@ -241,14 +241,14 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Contains("open-for-edit", specPkgC.StandardOutput);
         Assert.DoesNotContain("export-course", specPkgC.StandardOutput);
 
-        // VER-29: bare spec & prime docs expose all 28 topics including 'layouts'
+        // VER-29: bare spec & prime docs expose all 27 topics including 'layouts'
         var bareSpecC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
             ["spec", "--quiet", "--json"], bareSpecC, _fx.AppDataDir));
         var specTopics = JsonDocument.Parse(bareSpecC.StandardOutput).RootElement
             .GetProperty("data").GetProperty("topics").EnumerateArray().Select(e => e.GetString()!).ToList();
         Assert.Contains("layouts", specTopics);
-        Assert.Equal(28, specTopics.Count);
+        Assert.Equal(27, specTopics.Count);
 
         var docsWs = _fx.SubDir("prime_docs_ws");
         var customAgents = Path.Combine(docsWs, "CUSTOM_GUIDE.md");
@@ -258,7 +258,7 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         using (var primeDoc = JsonDocument.Parse(primeDocsC.StandardOutput))
         {
             var data = primeDoc.RootElement.GetProperty("data");
-            Assert.Equal(28, data.GetProperty("specTopics").GetArrayLength());
+            Assert.Equal(27, data.GetProperty("specTopics").GetArrayLength());
             // VER-26: exportedFiles[0] reports actual custom output filename, not hardcoded AGENTS.md
             Assert.Equal("CUSTOM_GUIDE.md", data.GetProperty("exportedFiles")[0].GetString());
             Assert.Contains("CUSTOM_GUIDE.md", data.GetProperty("guide").GetString());

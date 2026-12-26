@@ -43,7 +43,8 @@ const READER_SCALE_MAP = { s: '0.9', m: '1', l: '1.12', xl: '1.25' };
 let _progressSaveTimer = null;
 let _suppressProgressSave = false;
 const isGradedKind = k => !!MBY.gradedKinds[k];
-const leafSlides = DATA.slides.flatMap(s => (s.kind === 'quiz' && Array.isArray(s.questions)) ? s.questions : [s]);
+const isMultiQuestionSlide = s => !!(s && (s.kind === 'quiz' || s.kind === 'case-study') && Array.isArray(s.questions) && s.questions.length > 0);
+const leafSlides = DATA.slides.flatMap(s => isMultiQuestionSlide(s) ? s.questions : [s]);
 const slideTelemetry = leafSlides.map((s, idx) => ({
   slideIndex: idx + 1, id: s.id, kind: s.kind, activeTimeSpentMs: 0, idlePausedMs: 0, visitedCount: 0,
   checkAttempts: isGradedKind(s.kind) ? 0 : null,
@@ -119,7 +120,7 @@ function noteUserActivity() {
 function getActiveLeafId() {
   const s = DATA.slides[currentIndex];
   if (!s) return null;
-  if (s.kind === 'quiz' && s.questions?.length) return s.questions[Math.max(0, Math.min(activeQuizQuestionIdx.get(s.id) || 0, s.questions.length - 1))].id;
+  if (isMultiQuestionSlide(s)) return s.questions[Math.max(0, Math.min(activeQuizQuestionIdx.get(s.id) || 0, s.questions.length - 1))].id;
   return s.id;
 }
 function enterActiveLeaf(forceRecord = false) {
@@ -189,6 +190,7 @@ const ctx = {
   openZoomLightbox: (src, alt) => MBY.helpers.openZoomLightbox?.(src, alt),
   updateScrollDownHint: () => updateScrollDownHint(),
   renderSingleQuestionWidget: (q, onChanged, onFlipStart, onFlipEnd) => renderSingleQuestionWidget(q, onChanged, onFlipStart, onFlipEnd),
+  renderArticleBlock: (b, slide) => renderArticleBlock(b, slide),
   closePrevCompMenu: () => closePrevCompMenu(),
   flushActiveLeafTime,
   enterActiveLeaf,
@@ -247,6 +249,7 @@ function buildAnalysisReport() {
   const weakItemIds = slideTelemetry.filter(isSlideWeak).map(s => s.id);
   return {
     schemaVersion: '1.0', workspaceId: DATA.id, title: DATA.title,
+    subject: DATA.subject || null, topic: DATA.topic || null,
     startedAtUtc: sessionStartedAt.toISOString(), completedAtUtc: completedAt.toISOString(),
     totalDurationMs, idlePausedMs: sessionIdlePausedMs,
     sessionMode: DATA.sessionMode || 'standard',
@@ -324,7 +327,7 @@ function updateScrollDownHint() {
 }
 
 function getHumanKindLabel(kind) {
-  return MBY.kindLabels[kind] || ({ article: 'Article', quiz: 'Quiz' })[kind] || String(kind || 'Item').toUpperCase();
+  return MBY.kindLabels[kind] || ({ article: 'Article', quiz: 'Quiz', 'case-study': 'Case Study' })[kind] || String(kind || 'Item').toUpperCase();
 }
 
 function openFinishScreen(triggerSave) {
@@ -439,7 +442,7 @@ function returnToSlides() {
 }
 const closePrevCompMenu = () => { if (prevCompMenu) prevCompMenu.classList.add('hidden'); };
 function getActiveQuizContext() {
-  const slide = DATA.slides[currentIndex], isQuiz = !!(slide?.kind === 'quiz' && slide.questions?.length);
+  const slide = DATA.slides[currentIndex], isQuiz = isMultiQuestionSlide(slide);
   return { slide, isQuiz, qIdx: isQuiz ? (activeQuizQuestionIdx.get(slide.id) || 0) : 0, qCount: isQuiz ? slide.questions.length : 0 };
 }
 function isAtFinalSaveStep() {
@@ -476,6 +479,38 @@ function scrollSlideToTop(slideEl) {
   activeScrollAnimMap.set(slideEl, requestAnimationFrame(step));
 }
 
+function renderArticleBlock(b, slide) {
+  let out = null;
+  if (b.kind === 'text' && b.textHtml) {
+    const d = mk('div');
+    d.dataset.blockId = b.id;
+    d.innerHTML = b.textHtml;
+    renderMathIn(d);
+    out = d;
+  } else if (b.kind === 'image' && b.imagePath) {
+    const plainCap = htmlToPlainText(b.captionHtml);
+    const figChildren = [ctx.makeZoomImg(b.imagePath, b.alt || plainCap)];
+    if (b.captionHtml) {
+      const figCap = mk('figcaption', 'mby-figcaption');
+      figCap.innerHTML = b.captionHtml;
+      renderMathIn(figCap);
+      figChildren.push(figCap);
+    }
+    const fig = mk('figure', 'mby-figure', null, figChildren);
+    fig.dataset.blockId = b.id;
+    applySlideLayoutVars(fig, resolveSlideLayout(slide, 'article', 'image'));
+    out = fig;
+  } else {
+    const blockBuilder = MBY.blocks[b.kind];
+    if (!blockBuilder) return null;
+    const blockEl = blockBuilder(b, ctx);
+    if (blockEl) applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind));
+    out = blockEl;
+  }
+  if (out && b.sourceCitation) appendCitationBadge(out, b.sourceCitation);
+  return out;
+}
+
 const hydratedSlides = new Set();
 function ensureSlideRendered(idx, eagerImages = false) {
   if (idx < 0 || idx >= DATA.slides.length) return;
@@ -487,39 +522,11 @@ function ensureSlideRendered(idx, eagerImages = false) {
     if (slide.kind === 'article') {
       const card = mk('div', 'mby-card', null, [createUpperTab(slide.title ? 'ARTICLE • ' + slide.title : 'ARTICLE')]);
       applySlideLayoutVars(card, resolveSlideLayout(slide, 'article', 'text'));
-      const stack = mk('div', 'mby-article-blocks', null, (slide.articleBlocks || []).map(b => {
-        let out = null;
-        if (b.kind === 'text' && b.textHtml) {
-          const d = mk('div');
-          d.dataset.blockId = b.id;
-          d.innerHTML = b.textHtml;
-          renderMathIn(d);
-          out = d;
-        } else if (b.kind === 'image' && b.imagePath) {
-          const plainCap = htmlToPlainText(b.captionHtml);
-          const figChildren = [ctx.makeZoomImg(b.imagePath, b.alt || plainCap)];
-          if (b.captionHtml) {
-            const figCap = mk('figcaption', 'mby-figcaption');
-            figCap.innerHTML = b.captionHtml;
-            renderMathIn(figCap);
-            figChildren.push(figCap);
-          }
-          const fig = mk('figure', 'mby-figure', null, figChildren);
-          fig.dataset.blockId = b.id;
-          applySlideLayoutVars(fig, resolveSlideLayout(slide, 'article', 'image'));
-          out = fig;
-        } else {
-          const blockBuilder = MBY.blocks[b.kind];
-          if (!blockBuilder) return null;
-          const blockEl = blockBuilder(b, ctx);
-          if (blockEl) applySlideLayoutVars(blockEl, resolveSlideLayout(slide, 'article', b.kind));
-          out = blockEl;
-        }
-        if (out && b.sourceCitation) appendCitationBadge(out, b.sourceCitation);
-        return out;
-      }));
+      const stack = mk('div', 'mby-article-blocks', null, (slide.articleBlocks || []).map(b => renderArticleBlock(b, slide)));
       card.appendChild(mk('div', 'mby-card-body', null, [stack]));
       slideEl.appendChild(card);
+    } else if (slide.kind === 'case-study' && MBY.helpers.buildCaseStudySlide) {
+      slideEl.appendChild(MBY.helpers.buildCaseStudySlide(slide, ctx));
     } else if (slide.kind === 'quiz') {
       slideEl.appendChild(MBY.helpers.buildBundledQuiz(slide, ctx));
     } else {
@@ -538,7 +545,7 @@ function goToSlide(idx, targetQIdx = null, opts = {}) {
   currentIndex = Math.max(0, Math.min(idx, DATA.slides.length - 1));
   ensureSlideRendered(currentIndex, true);
   const slide = DATA.slides[currentIndex];
-  if (slide?.kind === 'quiz' && targetQIdx !== null && targetQIdx !== undefined) {
+  if (isMultiQuestionSlide(slide) && targetQIdx !== null && targetQIdx !== undefined) {
     quizControllers.get(slide.id)?.selectQuestion(targetQIdx, { recordVisit: false, flushPrevious: false, scrollToTop: shouldScrollToTop });
   }
   enterActiveLeaf();
@@ -547,7 +554,7 @@ function goToSlide(idx, targetQIdx = null, opts = {}) {
   Array.from(dotsNav.children).forEach((d, i) => d.classList.toggle('active', i === currentIndex));
   if (shouldScrollToTop) scrollSlideToTop(track.children[currentIndex]);
   else cancelScrollAnimation(track.children[currentIndex]);
-  requestAnimationFrame(() => { if (slide?.kind === 'quiz') quizControllers.get(slide.id)?.syncHeight(); updateScrollDownHint(); });
+  requestAnimationFrame(() => { if (isMultiQuestionSlide(slide)) quizControllers.get(slide.id)?.syncHeight(); updateScrollDownHint(); });
   if (currentIndex + 1 < DATA.slides.length) {
     const idle = window.requestIdleCallback || (fn => setTimeout(fn, 120));
     idle(() => ensureSlideRendered(currentIndex + 1, false));
@@ -650,6 +657,38 @@ function getSearchIndex() {
             slideIdx, qIdx: null, blockId: b.id, leafId: slide.id, kind: 'article', badge,
             componentTitle: slideName, title: b.title || b.table?.title || b.diagramExplore?.title || b.reveal?.title || slideName,
             refKey: slide.refKey || '', titleLower: (slideName + ' ' + (b.title || '')).toLowerCase(),
+            rawText, lower: rawText.toLowerCase()
+          });
+        }
+      });
+    } else if (slide.kind === 'case-study') {
+      (slide.articleBlocks || []).forEach(b => {
+        const parts = [];
+        if (slide.title) parts.push(slide.title);
+        if (b.title) parts.push(b.title);
+        if (b.textHtml) parts.push(htmlToPlainText(b.textHtml));
+        if (b.captionHtml) parts.push(htmlToPlainText(b.captionHtml));
+        if (b.alt) parts.push(b.alt);
+        MBY.blockSearch[b.kind]?.(b, parts, ctx);
+        const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
+        if (rawText) {
+          entries.push({
+            slideIdx, qIdx: null, blockId: b.id, leafId: slide.id, kind: 'article', badge: 'CASE VIGNETTE',
+            componentTitle: slideName, title: b.title || slideName,
+            refKey: slide.refKey || '', titleLower: (slideName + ' ' + (b.title || '')).toLowerCase(),
+            rawText, lower: rawText.toLowerCase()
+          });
+        }
+      });
+      (slide.questions || []).forEach((q, qIdx) => {
+        const parts = [slideName];
+        collectQuestionSearchText(q, parts);
+        const rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
+        if (rawText) {
+          entries.push({
+            slideIdx, qIdx, blockId: null, leafId: q.id, kind: 'question', badge: `Q${qIdx + 1} • ${getHumanKindLabel(q.kind).toUpperCase()}`,
+            componentTitle: slideName, title: `${slideName} • Q${qIdx + 1}`,
+            refKey: q.refKey || '', titleLower: (slideName + ' q' + (qIdx + 1) + ' ' + getHumanKindLabel(q.kind)).toLowerCase(),
             rawText, lower: rawText.toLowerCase()
           });
         }
@@ -1150,7 +1189,7 @@ function tryRestoreSavedProgress() {
     playerControls.classList.remove('hidden');
     const targetIdx = Math.max(0, Math.min(Number(saved.currentSlideIndex || 0), DATA.slides.length - 1));
     const targetSlide = DATA.slides[targetIdx];
-    const targetQ = targetSlide?.kind === 'quiz' ? (activeQuizQuestionIdx.get(targetSlide.id) ?? 0) : null;
+    const targetQ = isMultiQuestionSlide(targetSlide) ? (activeQuizQuestionIdx.get(targetSlide.id) ?? 0) : null;
     goToSlide(targetIdx, targetQ, { scrollToTop: true });
     showResumeBanner(targetIdx + 1);
     return true;
@@ -1246,10 +1285,6 @@ function summarizeQuestionAnswer(q) {
     const unit = q.numeric.unit ? ` ${q.numeric.unit}` : '';
     return { answer: `${q.numeric.answer}${unit} (±${q.numeric.tolerance}${q.numeric.toleranceMode === 'percent' ? '%' : ''})`, explanationHtml: q.numeric.explanationHtml || '' };
   }
-  if (q.kind === 'case' && q.caseGroup) {
-    const parts = (q.caseGroup.questions || []).map((sub, i) => `Part ${i + 1}: ${summarizeQuestionAnswer(sub).answer}`);
-    return { answer: parts.join(' | '), explanationHtml: q.caseGroup.explanationHtml || '' };
-  }
   return { answer: '', explanationHtml: '' };
 }
 function buildPrintAnswerKey() {
@@ -1258,7 +1293,7 @@ function buildPrintAnswerKey() {
   const items = [];
   let qCounter = 0;
   DATA.slides.forEach((slide, sIdx) => {
-    const qList = slide.kind === 'quiz' && Array.isArray(slide.questions) ? slide.questions : (slide.kind !== 'article' ? [slide] : []);
+    const qList = isMultiQuestionSlide(slide) ? slide.questions : (slide.kind !== 'article' ? [slide] : []);
     qList.forEach(q => {
       qCounter += 1;
       const summary = summarizeQuestionAnswer(q);

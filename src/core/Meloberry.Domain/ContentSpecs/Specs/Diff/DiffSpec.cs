@@ -262,9 +262,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Diff
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<DifferentiationPayload>(payloadJson, out var dp) &&
             dp is not null &&
             PayloadRules.IsValidDiffMode(dp.Mode) &&

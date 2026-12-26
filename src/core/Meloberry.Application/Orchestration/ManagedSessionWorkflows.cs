@@ -16,7 +16,9 @@ public sealed record CreateManagedSessionCommand(
     string? Description = null,
     string? PresetId = null,
     bool EnsureDefaultComponent = false,
-    int? GuiProcessId = null);
+    int? GuiProcessId = null,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record CreateManagedSessionResponse(
     string SessionId,
@@ -29,13 +31,29 @@ public sealed class CreateManagedSessionHandler(
     IStoragePathProvider storagePathProvider,
     IDraftRepository draftRepository,
     IWorkspaceRepository workspaceRepository,
-    IPresetRepository? presetRepository = null)
+    IPresetRepository? presetRepository = null,
+    ITaxonomyRegistryStore? taxonomyRegistryStore = null)
 {
     public async Task<Result<CreateManagedSessionResponse>> HandleAsync(
         CreateManagedSessionCommand command,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
+
+        var subjectCheck = TaxonomyNameValidator.ValidateRequired(command.Subject, "subject");
+        if (!subjectCheck.IsSuccess) return subjectCheck.Error!;
+        var topicCheck = TaxonomyNameValidator.ValidateRequired(command.Topic, "topic");
+        if (!topicCheck.IsSuccess) return topicCheck.Error!;
+
+        string canonicalSubject = subjectCheck.Value;
+        string canonicalTopic = topicCheck.Value;
+        if (taxonomyRegistryStore is not null)
+        {
+            var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(canonicalSubject, canonicalTopic, cancellationToken);
+            if (!taxRes.IsSuccess) return taxRes.Error!;
+            canonicalSubject = taxRes.Value.SubjectName;
+            canonicalTopic = taxRes.Value.TopicName;
+        }
 
         bool hasTitle = !string.IsNullOrWhiteSpace(command.Title);
         if (hasTitle)
@@ -65,20 +83,21 @@ public sealed class CreateManagedSessionHandler(
         var draft = draftRes.Value;
 
         bool hasDescription = command.Description is not null;
-        if (hasTitle || hasDescription)
-        {
-            var patchRes = draft.PatchMetadata(
-                title: command.Title,
-                hasTitle: hasTitle,
-                description: command.Description,
-                hasDescription: hasDescription,
-                workflowMode: null,
-                usePdfExtraction: null,
-                allowPlaceholdersOnFinalize: null,
-                sourceText: null,
-                hasSourceText: false);
-            if (!patchRes.IsSuccess) return patchRes.Error!;
-        }
+        var patchRes = draft.PatchMetadata(
+            title: command.Title,
+            hasTitle: hasTitle,
+            description: command.Description,
+            hasDescription: hasDescription,
+            workflowMode: null,
+            usePdfExtraction: null,
+            allowPlaceholdersOnFinalize: null,
+            sourceText: null,
+            hasSourceText: false,
+            subject: canonicalSubject,
+            hasSubject: true,
+            topic: canonicalTopic,
+            hasTopic: true);
+        if (!patchRes.IsSuccess) return patchRes.Error!;
 
         if (resolvedPreset is not null)
         {
@@ -112,7 +131,9 @@ public sealed class CreateManagedSessionHandler(
             sessionDir,
             articleCount,
             questionCount,
-            cancellationToken);
+            subject: canonicalSubject,
+            topic: canonicalTopic,
+            cancellationToken: cancellationToken);
 
         if (command.GuiProcessId.HasValue)
             await workspaceRepository.SetGuiActiveSessionHintAsync(sessionId, command.GuiProcessId.Value, cancellationToken);

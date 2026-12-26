@@ -22,8 +22,7 @@ internal sealed class WebSpecRendererRegistry
         RelabelWebSpecRenderer.Instance,
         ClassifyWebSpecRenderer.Instance,
         MatchWebSpecRenderer.Instance,
-        NumericWebSpecRenderer.Instance,
-        CaseWebSpecRenderer.Instance
+        NumericWebSpecRenderer.Instance
     ]);
 
     private readonly Dictionary<string, IWebSpecRenderer> _byKind;

@@ -39,7 +39,7 @@ internal static class WorkspaceAssetStaging
                 var verifyRes = await contentInspector.VerifyStoredAssetAsync(storageDirectory, relAssetPath, cancellationToken);
                 if (!verifyRes.IsSuccess) return verifyRes.Error!;
                 if (uploadVaultStore is not null && !string.IsNullOrWhiteSpace(sessionId))
-                    _ = await uploadVaultStore.IngestFileAsync(storedFullPath, sessionId, role: "asset", cancellationToken);
+                    _ = await uploadVaultStore.IngestFileAsync(storedFullPath, sessionId, role: "asset", cancellationToken: cancellationToken);
                 return relAssetPath;
             }
         }
@@ -52,7 +52,7 @@ internal static class WorkspaceAssetStaging
 
         if (uploadVaultStore is not null && !string.IsNullOrWhiteSpace(sessionId))
         {
-            var vaultRes = await uploadVaultStore.IngestFileAsync(resolvedPath, sessionId, role: "asset", cancellationToken);
+            var vaultRes = await uploadVaultStore.IngestFileAsync(resolvedPath, sessionId, role: "asset", cancellationToken: cancellationToken);
             if (!vaultRes.IsSuccess) return vaultRes.Error!;
 
             if (string.Equals(vaultRes.Value.MediaKind, "image", StringComparison.OrdinalIgnoreCase))
@@ -122,7 +122,7 @@ internal static class WorkspaceAssetStaging
             File.Copy(srcFullPath, dstFullPath, overwrite: true);
 
             if (uploadVaultStore is not null && !string.IsNullOrWhiteSpace(sessionId))
-                _ = await uploadVaultStore.IngestFileAsync(dstFullPath, sessionId, role: "asset", cancellationToken);
+                _ = await uploadVaultStore.IngestFileAsync(dstFullPath, sessionId, role: "asset", cancellationToken: cancellationToken);
         }
 
         return Result.Success();

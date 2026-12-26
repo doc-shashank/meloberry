@@ -260,23 +260,15 @@ public static class SpecMaterializer
                             continue;
                         payloadJson = resolvedPayload;
                     }
-                    else if (qType == QuestionType.CaseGroup && q.SubQuestions is { Count: > 0 })
-                    {
-                        if (PayloadCodec.TryDeserialize<CaseGroupPayload>(payloadJson, out var parsedCase) && parsedCase is not null)
-                        {
-                            var subs = await BuildInMemoryCaseSubQuestionsAsync(
-                                componentId, specId, q.SubQuestions, fullWs, fileReader, issues, cancellationToken);
-                            if (subs is null)
-                                continue;
-                            payloadJson = PayloadCodec.Serialize(parsedCase with { Questions = subs });
-                        }
-                    }
 
                     quizQuestions.Add(PayloadQuestion.Rehydrate(entityId, componentId, quizQuestions.Count + 1, qType, payloadJson, q.LayoutOverrides, q.Ref));
                 }
-                if (q.SourceCitation is not null && quizQuestions.Count > 0 && quizQuestions[^1].Id == entityId)
+                if (quizQuestions.Count > 0 && quizQuestions[^1].Id == entityId)
                 {
-                    quizQuestions[^1].SetSourceCitation(q.SourceCitation);
+                    if (q.SourceCitation is not null)
+                        quizQuestions[^1].SetSourceCitation(q.SourceCitation);
+                    if (q.StageIndex > 0)
+                        quizQuestions[^1].SetStageIndex(q.StageIndex);
                 }
             }
         }
@@ -323,90 +315,6 @@ public static class SpecMaterializer
             Include = null
         });
     }
-
-    private static async Task<List<CaseSubQuestion>?> BuildInMemoryCaseSubQuestionsAsync(
-        string componentId,
-        string specId,
-        IReadOnlyList<JsonQuestionSpec> subSpecs,
-        string fullWs,
-        ISidecarFileReader fileReader,
-        List<SpecMaterializationIssue> issues,
-        CancellationToken cancellationToken)
-    {
-        var subs = new List<CaseSubQuestion>(subSpecs.Count);
-        bool failed = false;
-        for (int si = 0; si < subSpecs.Count; si++)
-        {
-            var sq = subSpecs[si];
-            var sqNorm = (sq.Type ?? string.Empty).Trim().ToLowerInvariant();
-            CaseSubMcqData? subMcq = null;
-            CaseSubFlashcardData? subFc = null;
-            string? subPayloadJson = sq.PayloadJson;
-            if (sqNorm == "mcq")
-            {
-                var subOpts = (sq.Options ?? [])
-                    .Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect))
-                    .ToList();
-                int subMax = sq.MaxOptions ?? Math.Max(4, subOpts.Count > 0 ? subOpts.Max(o => o.Index) : 4);
-                subMcq = new CaseSubMcqData(
-                    Text: sq.Text ?? string.Empty,
-                    MaxOptions: subMax,
-                    IsMultiCorrect: sq.IsMultiCorrect,
-                    Options: subOpts,
-                    ImagePath: sq.ImagePath,
-                    Explanation: sq.Explanation);
-            }
-            else if (sqNorm == "flashcard")
-            {
-                subFc = new CaseSubFlashcardData(
-                    Front: new CaseSubFlashcardSide(sq.Front?.Text, sq.Front?.ImagePath, sq.Front?.TextPosition ?? "belowImage"),
-                    Back: new CaseSubFlashcardSide(sq.Back?.Text, sq.Back?.ImagePath, sq.Back?.TextPosition ?? "belowImage"));
-            }
-            else if (sqNorm == "relabel" && !string.IsNullOrWhiteSpace(subPayloadJson))
-            {
-                var resolvedSubPayload = await TryResolveInMemoryRelabelPayloadAsync(
-                    componentId, specId, subPayloadJson, sq.ImagePath, fullWs, fileReader, issues, cancellationToken);
-                if (resolvedSubPayload is null)
-                {
-                    failed = true;
-                    continue;
-                }
-                subPayloadJson = resolvedSubPayload;
-            }
-            subs.Add(new CaseSubQuestion(
-                Index: si + 1,
-                Type: sqNorm,
-                Mcq: subMcq,
-                Flashcard: subFc,
-                PayloadJson: subPayloadJson));
-        }
-        return failed ? null : subs;
-    }
-
-    public static CaseSubQuestion ToCaseSubQuestion(int index, Question question) => question switch
-    {
-        McqQuestion smcq => new CaseSubQuestion(
-            index,
-            "mcq",
-            Mcq: new CaseSubMcqData(
-                smcq.Text,
-                smcq.MaxOptions,
-                smcq.IsMultiCorrect,
-                smcq.Options.Select(o => new CaseSubMcqOption(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
-                smcq.ImagePath,
-                smcq.Explanation)),
-        FlashcardQuestion sfc => new CaseSubQuestion(
-            index,
-            "flashcard",
-            Flashcard: new CaseSubFlashcardData(
-                new(sfc.Front.Text, sfc.Front.ImagePath, FlashcardSide.PositionToWireString(sfc.Front.Position)),
-                new(sfc.Back.Text, sfc.Back.ImagePath, FlashcardSide.PositionToWireString(sfc.Back.Position)))),
-        PayloadQuestion spq => new CaseSubQuestion(
-            index,
-            Question.ToWireString(spq.Type),
-            PayloadJson: spq.PayloadJson),
-        _ => throw new ArgumentOutOfRangeException(nameof(question), $"Unsupported case sub-question type '{question.GetType().Name}'.")
-    };
 
     /// <summary>
     /// Materializes a single canonical <see cref="ArticleBlock"/> from a declarative block spec,
@@ -721,7 +629,7 @@ public static class SpecMaterializer
         {
             if (spec.Front is not null || spec.Back is not null || spec.MaxOptions.HasValue ||
                 spec.IsMultiCorrect || spec.Options.Count > 0 ||
-                (!string.IsNullOrWhiteSpace(spec.ImagePath) && qType is not (QuestionType.RelabelImage or QuestionType.SpotError or QuestionType.Numeric or QuestionType.CaseGroup)))
+                (!string.IsNullOrWhiteSpace(spec.ImagePath) && qType is not (QuestionType.RelabelImage or QuestionType.SpotError or QuestionType.Numeric)))
             {
                 return new Error("Json.InvalidFieldForType", $"Question type '{Question.ToWireString(qType)}' cannot specify MCQ/Flashcard fields ('front', 'back', 'options', 'maxOptions', 'isMultiCorrect', 'imagePath').", ErrorType.Validation);
             }
@@ -978,52 +886,6 @@ public static class SpecMaterializer
                 string.IsNullOrWhiteSpace(parsed.Placeholder) ? null : parsed.Placeholder.Trim(),
                 string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim(),
                 storedImg));
-        }
-
-        if (qType == QuestionType.CaseGroup)
-        {
-            if (!PayloadCodec.TryDeserialize<CaseGroupPayload>(spec.PayloadJson, out var parsed) || parsed is null)
-                return new Error("Json.InvalidQuestion", "Case question requires valid stem payload data.", ErrorType.Validation);
-
-            string? storedStemImg = null;
-            if (!string.IsNullOrWhiteSpace(parsed.ImagePath))
-            {
-                var imgCopy = await resolveImageAsync(parsed.ImagePath, cancellationToken);
-                if (!imgCopy.IsSuccess) return imgCopy.Error!;
-                storedStemImg = imgCopy.Value;
-            }
-
-            var subQuestions = new List<CaseSubQuestion>();
-            if (spec.SubQuestions is { Count: > 0 })
-            {
-                for (int sIdx = 0; sIdx < spec.SubQuestions.Count; sIdx++)
-                {
-                    var subSpec = spec.SubQuestions[sIdx];
-                    if (Quiz.TryParseQuestionType(subSpec.Type, out var subQType) && subQType == QuestionType.CaseGroup)
-                        return new Error("Case.NestedCaseNotAllowed", "Nested 'case' sub-questions inside 'case' are not allowed.", ErrorType.Validation);
-
-                    var subMat = await MaterializeQuestionAsync(
-                        $"{questionId}_sub{sIdx}",
-                        containerId,
-                        sIdx + 1,
-                        subSpec,
-                        componentAssetDirectory,
-                        specRootDirectory,
-                        sidecarFileReader,
-                        resolveImageAsync,
-                        cancellationToken);
-                    if (!subMat.IsSuccess) return subMat.Error!;
-                    subQuestions.Add(ToCaseSubQuestion(sIdx, subMat.Value));
-                }
-            }
-
-            return PayloadCodec.Serialize(new CaseGroupPayload(
-                string.IsNullOrWhiteSpace(parsed.Title) ? null : parsed.Title.Trim(),
-                (parsed.Stem ?? string.Empty).Trim(),
-                storedStemImg,
-                string.IsNullOrWhiteSpace(parsed.Caption) ? null : parsed.Caption.Trim(),
-                subQuestions,
-                string.IsNullOrWhiteSpace(parsed.Explanation) ? null : parsed.Explanation.Trim()));
         }
 
         return spec.PayloadJson ?? "{}";

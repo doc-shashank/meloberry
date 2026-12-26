@@ -103,9 +103,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Classify
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<ClassifyPayload>(payloadJson, out var cl) &&
             cl is not null &&
             cl.Buckets is { Count: >= 2 } &&

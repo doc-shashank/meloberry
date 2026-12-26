@@ -55,8 +55,8 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         {
             var data = readyDoc.RootElement.GetProperty("data");
             Assert.True(data.GetProperty("isReady").GetBoolean());
-            Assert.Equal(19, data.GetProperty("totalSpecs").GetInt32());
-            Assert.Equal(19, data.GetProperty("filledSpecs").GetInt32());
+            Assert.Equal(22, data.GetProperty("totalSpecs").GetInt32());
+            Assert.Equal(22, data.GetProperty("filledSpecs").GetInt32());
             Assert.Equal(0, data.GetProperty("invalidSpecs").GetInt32());
         }
 
@@ -177,10 +177,10 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             var reloadedRes = await irLoader.LoadFileAsync(irPath);
             Assert.True(reloadedRes.IsSuccess, $"JSON Session IR round-trip reload failed: {string.Join("; ", reloadedRes.Issues.Select(i => $"{i.Path}: {i.Message}"))}");
             Assert.NotNull(reloadedRes.Spec?.Components);
-            Assert.Equal(2, reloadedRes.Spec!.Components!.Count);
+            Assert.Equal(3, reloadedRes.Spec!.Components!.Count);
             Assert.Equal(6, reloadedRes.Spec.Components[0].Blocks!.Count);
             Assert.Single(reloadedRes.Spec.Components[0].Links!);
-            Assert.Equal(12, reloadedRes.Spec.Components[1].Questions!.Count);
+            Assert.Equal(11, reloadedRes.Spec.Components[1].Questions!.Count);
         }
 
         // 6. Smoke-check LayoutEditorPageBuilder (HTTP + HostBridge) and DraftCanvasPageBuilder (all 7 blocks + all 12 quiz specs)
@@ -210,7 +210,7 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             var getDraft = await scope.ServiceProvider.GetRequiredService<GetDraftHandler>().HandleAsync(new GetDraftQuery(ws));
             Assert.True(getDraft.IsSuccess);
             var quizComp = getDraft.Value.Draft.Components!.Single(c => c.Id == "quiz_ks");
-            Assert.Equal(12, quizComp.OrderedItems!.Count);
+            Assert.Equal(11, quizComp.OrderedItems!.Count);
 
             foreach (var qSpec in quizComp.OrderedItems)
             {
@@ -529,42 +529,6 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
                       }
                     },
                     {
-                      "id": "ks_case",
-                      "topic": "case",
-                      "data": {
-                        "title": "Mucocutaneous Bleeding Vignette",
-                        "stem": "A 16-year-old presents with epistaxis, prolonged bleeding time, and abnormal ristocetin cofactor assay.",
-                        "questions": [
-                          {
-                            "topic": "mcq",
-                            "data": {
-                              "text": "Most likely diagnosis?",
-                              "options": [
-                                { "text": "von Willebrand disease", "isCorrect": true },
-                                { "text": "Hemophilia A", "isCorrect": false }
-                              ]
-                            }
-                          },
-                          {
-                            "topic": "numeric",
-                            "data": {
-                              "prompt": "Lower limit of normal platelet count?",
-                              "answer": 150,
-                              "tolerance": 5,
-                              "toleranceMode": "percent",
-                              "unit": "x10^9/L"
-                            }
-                          },
-                          {
-                            "topic": "fill-blank",
-                            "data": {
-                              "text": "The deficient bridge glycoprotein is {{vWF | von Willebrand factor}}."
-                            }
-                          }
-                        ]
-                      }
-                    },
-                    {
                       "id": "ks_cls",
                       "topic": "classify",
                       "data": {
@@ -598,6 +562,49 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
                         "tolerance": 10,
                         "toleranceMode": "percent",
                         "unit": "min"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "ks_case",
+                  "kind": "caseStudy",
+                  "title": "Mucocutaneous Bleeding Vignette",
+                  "specs": [
+                    {
+                      "id": "ks_case_stem",
+                      "topic": "text",
+                      "data": {
+                        "text": "A 16-year-old presents with epistaxis, prolonged bleeding time, and abnormal ristocetin cofactor assay."
+                      }
+                    },
+                    {
+                      "id": "ks_case_mcq",
+                      "topic": "mcq",
+                      "data": {
+                        "text": "Most likely diagnosis?",
+                        "options": [
+                          { "text": "von Willebrand disease", "isCorrect": true },
+                          { "text": "Hemophilia A", "isCorrect": false }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "ks_case_num",
+                      "topic": "numeric",
+                      "data": {
+                        "prompt": "Lower limit of normal platelet count?",
+                        "answer": 150,
+                        "tolerance": 5,
+                        "toleranceMode": "percent",
+                        "unit": "x10^9/L"
+                      }
+                    },
+                    {
+                      "id": "ks_case_fb",
+                      "topic": "fill-blank",
+                      "data": {
+                        "text": "The deficient bridge glycoprotein is {{vWF | von Willebrand factor}}."
                       }
                     }
                   ]

@@ -42,11 +42,12 @@ public sealed class DraftCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
             ["patch"] = new(
-                "draft patch [--title s] [--desc s] [--mode direct|liveAgent] [--use-pdf|--no-use-pdf] [--allow-placeholders|--no-allow-placeholders] [--source-text s] [--workspace dir] [--session id]",
+                "draft patch [--title s] [--desc s] [--subject s] [--topic s] [--mode direct|liveAgent] [--use-pdf|--no-use-pdf] [--allow-placeholders|--no-allow-placeholders] [--source-text s] [--workspace dir] [--session id]",
                 "Patches top-level draft metadata fields.",
                 OptionsHelp:
                 [
                     "--title / --desc <text>                      Draft title or description (pass \"\" to clear).",
+                    "--subject / --topic <name>                   Update canonical Subject or Topic taxonomy.",
                     "--mode <direct|liveAgent>                    Workflow mode.",
                     "--use-pdf / --no-use-pdf                     Toggle PDF extraction guidance.",
                     "--allow-placeholders / --no-allow-placeholders Toggle allowPlaceholdersOnFinalize.",
@@ -54,20 +55,20 @@ public sealed class DraftCliCommand : CliCommand
                 ],
                 Examples: ["mby draft patch --title \"Cardiac Cycle\" --mode liveAgent --use-pdf --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "use-pdf", "no-use-pdf", "allow-placeholders", "no-allow-placeholders" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "mode", "source-text", "workspace", "session" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "subject", "topic", "mode", "source-text", "workspace", "session" },
                 AllowEmptyValueOptions: ClearableMetaFields),
             ["comp"] = new(
                 "draft comp <add|rename|rm|move> [args...] [--workspace dir] [--session id]",
-                "Adds, renames, removes, or reorders (0-based index) article/quiz components.",
+                "Adds, renames, removes, or reorders (0-based index) article/quiz/case-study components.",
                 OptionsHelp: ["--title <text>  Component title for 'add' or 'rename'."],
-                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp move quiz_1 0 --json"],
+                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp add case-study --title \"Chest Pain Case\" --json", "mby draft comp move quiz_1 0 --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["comp add"] = new(
-                "draft comp add <article|quiz> [--title text] [--workspace dir] [--session id]",
-                "Adds an article or quiz component to the active draft.",
+                "draft comp add <article|quiz|case-study> [--title text] [--workspace dir] [--session id]",
+                "Adds an article, quiz, or case-study component to the active draft.",
                 OptionsHelp: ["--title <text>  Optional component title.", "--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
-                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json"],
+                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp add case-study --title \"Clinical Case\" --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "workspace", "session" }),
             ["comp rename"] = new(
@@ -211,14 +212,14 @@ public sealed class DraftCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dry-run" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
             ["finalize"] = new(
-                "draft finalize [--workspace dir] [--session id] [--placeholders] [-o webDir] [--out-parent dir] [--export-target webApp|mbypkg|both] [--package-out path] [--target-platform desktop|android] [--include-layout] [--theme name] [--all-themes] [--single-file] [--new-session] [--attach-source file] [--verify] [--static-only] [--timeout 30]",
-                "Compiles and validates the workspace draft into a WebApp, portable .mbypkg v0 archive, or both.",
+                "draft finalize [--workspace dir] [--session id] [--placeholders] [-o webDir] [--out-parent dir] [--export-target webApp|mbypkg|localOnly] [--package-out path] [--target-platform desktop|android] [--include-layout] [--theme name] [--all-themes] [--single-file] [--new-session] [--attach-source file] [--verify] [--static-only] [--timeout 30]",
+                "Compiles and validates the workspace draft into a WebApp, portable .mbypkg v0 archive, or local session database.",
                 OptionsHelp:
                 [
                     "--placeholders                Allow placeholder content during finalization.",
                     "-o, --out <webDir>            Explicit WebApp output directory (or .html with --single-file).",
                     "--out-parent <dir>            Parent directory for '<slug>_web' / '<slug>.mbypkg'.",
-                    "--export-target <target>      'webApp' (default), 'mbypkg', or 'both'.",
+                    "--export-target <target>      'webApp' (default), 'mbypkg', or 'localOnly'.",
                     "--package-out <path>          Explicit .mbypkg output path.",
                     "--target-platform <platform>  'desktop' (default) or 'android'.",
                     "--include-layout              Bundle non-default layout profiles inside .mbypkg.",
@@ -269,8 +270,8 @@ public sealed class DraftCliCommand : CliCommand
                 "--placeholders                Allow placeholders during 'draft finalize'.",
                 "-o, --out <webDir>            Explicit WebApp output directory on 'draft finalize'.",
                 "--out-parent <dir>            Parent directory for '<slug>_web' / '<slug>.mbypkg' output on 'draft finalize'.",
-                "--export-target <target>      Output target on 'draft finalize': 'webApp' (default), 'mbypkg', or 'both'.",
-                "--package-out <path>          Explicit .mbypkg output path on 'draft finalize' (for 'mbypkg' or 'both').",
+                "--export-target <target>      Output target on 'draft finalize': 'webApp' (default), 'mbypkg', or 'localOnly'.",
+                "--package-out <path>          Explicit .mbypkg output path on 'draft finalize' (for 'mbypkg').",
                 "--target-platform <platform>  Package platform on 'draft finalize': 'desktop' (default) or 'android'.",
                 "--include-layout              Bundle non-default layouts inside exported .mbypkg on 'draft finalize'.",
                 "--theme <theme>               Override default WebApp theme ('berry', 'light', 'dark', or 'paper') on 'draft finalize'.",
@@ -465,7 +466,7 @@ public sealed class DraftCliCommand : CliCommand
                     var text = r.ExportTarget switch
                     {
                         DraftExportTarget.Mbypkg => $"Finalized {r.TargetId} -> {r.PackagePath}",
-                        DraftExportTarget.Both => $"Finalized {r.TargetId} -> {r.WebAppDirectory} & {r.PackagePath}",
+                        DraftExportTarget.LocalOnly => $"Synced local session {r.TargetId}",
                         _ => $"Finalized {r.TargetId} -> {r.WebAppDirectory}"
                     };
                     CliCommandHelpers.WriteOutput(context, payload, text);
@@ -636,7 +637,11 @@ public sealed class DraftCliCommand : CliCommand
                     UsePdfExtraction: usePdf,
                     AllowPlaceholdersOnFinalize: allowPlaceholders,
                     SourceText: context.GetOptionValue("source-text"),
-                    HasSourceText: context.NamedOptions.ContainsKey("source-text")),
+                    HasSourceText: context.NamedOptions.ContainsKey("source-text"),
+                    Subject: context.GetOptionValue("subject"),
+                    HasSubject: context.NamedOptions.ContainsKey("subject"),
+                    Topic: context.GetOptionValue("topic"),
+                    HasTopic: context.NamedOptions.ContainsKey("topic")),
                 WorkspacePath: workspace);
 
             return await FinishMutateAsync(context, mutateHandler.HandleAsync(cmd, context.CancellationToken));
@@ -655,10 +660,10 @@ public sealed class DraftCliCommand : CliCommand
                 case "add":
                 {
                     if (context.PositionalArgs.Count != 3)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp add <article|quiz> [--title \"...\"]", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft comp add <article|quiz|case-study> [--title \"...\"]", context.GlobalOptions.Json);
 
                     if (!DraftEnumParser.TryParseComponentKind(context.PositionalArgs[2], out var kind))
-                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid component kind '{context.PositionalArgs[2]}'. Use 'article' or 'quiz'.", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid component kind '{context.PositionalArgs[2]}'. Use 'article', 'quiz', or 'case-study'.", context.GlobalOptions.Json);
 
                     var title = context.GetOptionValue("title");
                     return await FinishMutateAsync(

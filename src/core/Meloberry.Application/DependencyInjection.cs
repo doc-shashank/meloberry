@@ -80,8 +80,12 @@ public static class DependencyInjection
                 "session.rename",
                 "session.rm",
                 "session.checkout",
-                "session.pull"));
+                "session.pull",
+                "taxonomy.list",
+                "taxonomy.prune"));
         services.AddScoped<ManagedSessionResolver>();
+        services.AddScoped<ListTaxonomyHandler>();
+        services.AddScoped<PruneOrphanTaxonomyHandler>();
         services.AddScoped<EntityAddressResolver>();
         services.AddScoped<WorkspaceMediaAdapter>();
         services.AddScoped<IWorkspaceDirectoryResolver>(sp => sp.GetRequiredService<WorkspaceMediaAdapter>());

@@ -8,7 +8,8 @@ public sealed record VaultAssetRecord(
     string MediaKind,
     long ByteLength,
     DateTimeOffset CreatedAtUtc,
-    string? PdfCacheKey = null);
+    string? PdfCacheKey = null,
+    bool IsStandalone = false);
 
 public sealed record SessionUploadLink(
     string SessionId,
@@ -55,7 +56,8 @@ public sealed record MediaLibraryAssetDto(
     int? PixelHeight,
     int ReferenceCount,
     IReadOnlyList<VaultAssetSessionRef> Sessions,
-    bool FileExistsOnDisk = true);
+    bool FileExistsOnDisk = true,
+    bool IsStandalone = false);
 
 public sealed record MediaLibraryOverviewDto(
     int UniqueAssetCount,
@@ -76,6 +78,7 @@ public interface IUploadVaultStore
         string sourceFilePath,
         string? sessionId = null,
         string role = "source",
+        bool isStandalone = false,
         CancellationToken cancellationToken = default);
 
     Task<Result> ValidateIngestFileAsync(

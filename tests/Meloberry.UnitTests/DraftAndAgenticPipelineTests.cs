@@ -824,11 +824,12 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
     }
 
     [Fact]
-    public async Task FinalizeDraft_ExportsWebApp_Mbypkg_AndBoth_AndParsesExportTargetStrictly()
+    public async Task FinalizeDraft_ExportsWebApp_Mbypkg_AndLocalOnly_AndParsesExportTargetStrictly()
     {
         Assert.Equal(DraftExportTarget.WebApp, DraftEnumParser.ParseOptionalExportTarget("webApp").Value);
         Assert.Equal(DraftExportTarget.Mbypkg, DraftEnumParser.ParseOptionalExportTarget("mbypkg").Value);
-        Assert.Equal(DraftExportTarget.Both, DraftEnumParser.ParseOptionalExportTarget("both").Value);
+        Assert.Equal(DraftExportTarget.LocalOnly, DraftEnumParser.ParseOptionalExportTarget("localOnly").Value);
+        Assert.False(DraftEnumParser.ParseOptionalExportTarget("both").IsSuccess);
         Assert.False(DraftEnumParser.ParseOptionalExportTarget("pdf").IsSuccess);
 
         using var sp = _fx.CreateProvider();
@@ -866,21 +867,14 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         Assert.True(File.Exists(pkgOnlyRes.Value.PackagePath));
         Assert.Equal(DraftExportTarget.Mbypkg, pkgOnlyRes.Value.ExportTarget);
 
-        // 3. Both WebApp + Mbypkg
-        var bothWebOut = _fx.SubDir("out_both_web");
-        var bothPkgPath = Path.Combine(_fx.SubDir("out_both_pkg"), "study_both.mbypkg");
-        var bothRes = await finalize.HandleAsync(new FinalizeDraftCommand(
+        // 3. LocalOnly (Auto-Ready in-place compile)
+        var localRes = await finalize.HandleAsync(new FinalizeDraftCommand(
             WorkspacePath: ws,
-            OutputDirectory: bothWebOut,
-            IncludeAllThemes: true,
-            ExportTarget: DraftExportTarget.Both,
-            PackageOutputPath: bothPkgPath,
-            TargetPlatform: "desktop"));
-        Assert.True(bothRes.IsSuccess, bothRes.Error?.Description);
-        Assert.True(File.Exists(bothRes.Value.IndexHtmlPath));
-        Assert.NotNull(bothRes.Value.PackagePath);
-        Assert.True(File.Exists(bothRes.Value.PackagePath));
-        Assert.Equal(DraftExportTarget.Both, bothRes.Value.ExportTarget);
+            ExportTarget: DraftExportTarget.LocalOnly));
+        Assert.True(localRes.IsSuccess, localRes.Error?.Description);
+        Assert.Equal(string.Empty, localRes.Value.WebAppDirectory);
+        Assert.Null(localRes.Value.PackagePath);
+        Assert.Equal(DraftExportTarget.LocalOnly, localRes.Value.ExportTarget);
     }
 
     [Fact]
@@ -1005,11 +999,15 @@ public sealed class Phase2WorkflowEnginesTests : IDisposable
         await SeedReadySessionDraftAsync(ws, mutate);
         var webOut = _fx.SubDir("viewer_web_out");
         var pkgPath = Path.Combine(_fx.SubDir("viewer_pkg_out"), "viewer_deck.mbypkg");
-        var fin = await finalize.HandleAsync(new FinalizeDraftCommand(
+        var finWeb = await finalize.HandleAsync(new FinalizeDraftCommand(
             WorkspacePath: ws,
             OutputDirectory: webOut,
             IncludeAllThemes: true,
-            ExportTarget: DraftExportTarget.Both,
+            ExportTarget: DraftExportTarget.WebApp));
+        Assert.True(finWeb.IsSuccess, finWeb.Error?.Description);
+        var fin = await finalize.HandleAsync(new FinalizeDraftCommand(
+            WorkspacePath: ws,
+            ExportTarget: DraftExportTarget.Mbypkg,
             PackageOutputPath: pkgPath));
         Assert.True(fin.IsSuccess, fin.Error?.Description);
 
@@ -1173,7 +1171,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         var contentSchemas = schemaRes.Value.Schemas
             .Where(s => s.Category is "block" or "question")
             .ToList();
-        Assert.Equal(19, contentSchemas.Count);
+        Assert.Equal(18, contentSchemas.Count);
 
         foreach (var def in contentSchemas)
         {
@@ -1411,8 +1409,17 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
                     { "id": "s_mcq", "topic": "mcq", "data": { "imagePath": "assets/fig.png", "text": "Pick one", "options": [{ "text": "A", "isCorrect": true }, { "text": "B", "isCorrect": false }] } },
                     { "id": "s_fc", "topic": "flashcard", "data": { "front": { "imagePath": "assets/fig.png", "text": "Front text" }, "back": { "text": "Back text" } } },
                     { "id": "s_rel", "topic": "relabel", "data": { "imagePath": "assets/fig.png", "boxes": [{ "label": "Aorta", "rect": [0.1, 0.2, 0.3, 0.4] }] } },
-                    { "id": "s_se", "topic": "spot-error", "data": { "text": "The [~~left~~ -> right] [ventricle] pumps." } },
-                    { "id": "s_case", "topic": "case", "data": { "title": "Case 1", "stem": "Patient stem.", "questions": [{ "topic": "mcq", "data": { "text": "Sub Q?", "options": [{ "text": "Yes", "isCorrect": true }, { "text": "No", "isCorrect": false }] } }, { "topic": "numeric", "data": { "prompt": "Value?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }] } }
+                    { "id": "s_se", "topic": "spot-error", "data": { "text": "The [~~left~~ -> right] [ventricle] pumps." } }
+                  ]
+                },
+                {
+                  "id": "case_rich",
+                  "kind": "caseStudy",
+                  "title": "Case 1",
+                  "specs": [
+                    { "id": "cs_stem", "topic": "text", "data": { "text": "Patient stem." } },
+                    { "id": "cs_subq", "topic": "mcq", "data": { "text": "Sub Q?", "options": [{ "text": "Yes", "isCorrect": true }, { "text": "No", "isCorrect": false }] } },
+                    { "id": "cs_num", "topic": "numeric", "data": { "prompt": "Value?", "answer": 5, "tolerance": 1, "toleranceMode": "absolute" } }
                   ]
                 }
               ]
@@ -1423,7 +1430,7 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.True(syncRes.IsSuccess, syncRes.Error?.Description);
 
         var comps = syncRes.Value.Draft.Components!;
-        Assert.Equal(2, comps.Count);
+        Assert.Equal(3, comps.Count);
 
         var artItems = comps[0].OrderedItems!;
         Assert.Contains(artItems, i => i.Topic == "table" && i.Content!.Data!.Value.GetRawText().Contains("Electrolytes"));
@@ -1436,7 +1443,10 @@ public sealed class AgenticPipelineOverhaulTests : IDisposable
         Assert.Contains(quizItems, i => i.Topic == "flashcard" && i.Content!.Data!.Value.GetRawText().Contains("assets/fig.png"));
         Assert.Contains(quizItems, i => i.Topic == "relabel" && i.Content!.Data!.Value.GetRawText().Contains("Aorta"));
         Assert.Contains(quizItems, i => i.Topic == "spot-error" && i.Content!.Data!.Value.GetRawText().Contains("[~~left~~ -> right]"));
-        Assert.Contains(quizItems, i => i.Topic == "case" && i.Content!.Data!.Value.GetRawText().Contains("Sub Q?"));
+
+        Assert.Equal(BlueprintComponentKind.CaseStudy, comps[2].Kind);
+        var caseItems = comps[2].OrderedItems!;
+        Assert.Contains(caseItems, i => i.Topic == "mcq" && i.Content!.Data!.Value.GetRawText().Contains("Sub Q?"));
     }
 
     [Fact]

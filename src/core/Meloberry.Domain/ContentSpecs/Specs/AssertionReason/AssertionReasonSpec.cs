@@ -116,9 +116,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.AssertionReason
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<AssertionReasonPayload>(payloadJson, out var ar) &&
             ar is not null &&
             ar.Assertion is not null &&

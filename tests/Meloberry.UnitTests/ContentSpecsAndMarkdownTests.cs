@@ -102,10 +102,18 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
                     { "id": "s_diff", "topic": "diff", "data": { "mode": "fill", "headers": ["F", "A", "B"], "rows": [["X", "{{1}}", "{{2}}"]] } },
                     { "id": "s_mech", "topic": "mechanism", "data": { "steps": [{ "orderGroup": 1, "text": "Step 1" }, { "orderGroup": 2, "text": "Step 2" }] } },
                     { "id": "s_rel", "topic": "relabel", "data": { "imagePath": "assets/fig.png", "boxes": [{ "label": "L1", "rect": [0.1, 0.1, 0.2, 0.2] }] } },
-                    { "id": "s_case", "topic": "case", "data": { "title": "Case", "stem": "Vignette.", "questions": [{ "topic": "mcq", "data": { "text": "Dx?", "options": [{ "text": "A", "isCorrect": true }, { "text": "B", "isCorrect": false }] } }] } },
                     { "id": "s_cls", "topic": "classify", "data": { "buckets": ["G1", "G2"], "items": [{ "bucket": "G1", "text": "I1" }, { "bucket": "G2", "text": "I2" }] } },
                     { "id": "s_mat", "topic": "match", "data": { "pairs": [{ "left": "L1", "right": "R1" }, { "left": "L2", "right": "R2" }] } },
                     { "id": "s_num", "topic": "numeric", "data": { "prompt": "Val?", "answer": 42, "tolerance": 5, "toleranceMode": "percent", "unit": "u" } }
+                  ]
+                },
+                {
+                  "id": "case_1",
+                  "kind": "caseStudy",
+                  "title": "Case Study",
+                  "specs": [
+                    { "id": "cs_txt", "topic": "text", "data": { "text": "Vignette." } },
+                    { "id": "cs_mcq", "topic": "mcq", "data": { "text": "Dx?", "options": [{ "text": "A", "isCorrect": true }, { "text": "B", "isCorrect": false }] } }
                   ]
                 }
               ]
@@ -120,10 +128,13 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
 
         var loaded = await repo.FindSessionAsync(applied.Value.TargetId);
         Assert.NotNull(loaded);
-        Assert.Equal(2, loaded!.Session.Components.Count);
+        Assert.Equal(3, loaded!.Session.Components.Count);
         Assert.Equal(6, loaded.Session.Components[0].ArticleBlocks.Count);
         Assert.Single(loaded.Session.Components[0].LinkCards);
-        Assert.Equal(12, loaded.Session.Components[1].Quiz!.Questions.Count);
+        Assert.Equal(11, loaded.Session.Components[1].Quiz!.Questions.Count);
+        Assert.Equal(ComponentKind.CaseStudy, loaded.Session.Components[2].Kind);
+        Assert.Single(loaded.Session.Components[2].ArticleBlocks);
+        Assert.Single(loaded.Session.Components[2].Quiz!.Questions);
 
         // Project back to canonical IR JSON and re-load strictly
         var projectedJson = WorkspaceIrProjector.ProjectSessionToIrJson(loaded.Session);
@@ -135,9 +146,11 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
 
         var reloaded = await irLoader.LoadFileAsync(rtPath);
         Assert.True(reloaded.IsSuccess, string.Join("; ", reloaded.Issues.Select(i => $"{i.Path}: {i.Message}")));
-        Assert.Equal(2, reloaded.Spec!.Components!.Count);
+        Assert.Equal(3, reloaded.Spec!.Components!.Count);
         Assert.Equal(6, reloaded.Spec.Components[0].Blocks!.Count);
-        Assert.Equal(12, reloaded.Spec.Components[1].Questions!.Count);
+        Assert.Equal(11, reloaded.Spec.Components[1].Questions!.Count);
+        Assert.Single(reloaded.Spec.Components[2].Blocks!);
+        Assert.Single(reloaded.Spec.Components[2].Questions!);
     }
 
     [Fact]
@@ -238,39 +251,28 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
             WorkingDirectory: ws,
             Components:
             [
-                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Renal Quiz",
+                new BlueprintComponent("case_1", BlueprintComponentKind.CaseStudy, "Renal Case",
                 [
-                    new BlueprintSpecInstance("c1", "case", 1, Content: new BlueprintContentSource(
+                    new BlueprintSpecInstance("v1", "text", 1, Content: new BlueprintContentSource(
+                        BlueprintContentMode.Data,
+                        Data: JsonSerializer.SerializeToElement(new { text = "Patient presents with proteinuria." }))),
+                    new BlueprintSpecInstance("r1", "relabel", 1, Content: new BlueprintContentSource(
                         BlueprintContentMode.Data,
                         Data: JsonSerializer.SerializeToElement(new
                         {
-                            title = "Renal Case",
-                            stem = "Patient presents with proteinuria.",
-                            questions = new object[]
-                            {
-                                new
-                                {
-                                    topic = "relabel",
-                                    data = new
-                                    {
-                                        imagePath = "assets/nephron.png",
-                                        mode = "bank",
-                                        style = "solid",
-                                        masksPath = "assets/nephron.meta.json"
-                                    }
-                                },
-                                new
-                                {
-                                    topic = "numeric",
-                                    data = new
-                                    {
-                                        prompt = "Normal GFR (mL/min)?",
-                                        answer = 120,
-                                        tolerance = 10,
-                                        toleranceMode = "percent"
-                                    }
-                                }
-                            }
+                            imagePath = "assets/nephron.png",
+                            mode = "bank",
+                            style = "solid",
+                            masksPath = "assets/nephron.meta.json"
+                        }))),
+                    new BlueprintSpecInstance("n1", "numeric", 1, Content: new BlueprintContentSource(
+                        BlueprintContentMode.Data,
+                        Data: JsonSerializer.SerializeToElement(new
+                        {
+                            prompt = "Normal GFR (mL/min)?",
+                            answer = 120,
+                            tolerance = 10,
+                            toleranceMode = "percent"
                         })))
                 ])
             ]), ws);

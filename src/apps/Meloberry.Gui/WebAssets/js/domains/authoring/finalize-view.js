@@ -1,64 +1,107 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState, addNotification, getEffectiveExportDirectory } from "../../core/state.js";
+import { mountCustomSelect } from "../../core/dropdown.js";
 
-function deriveEditedPackageFileName(originalPackagePath) {
-  if (originalPackagePath) {
-    const fileName = String(originalPackagePath).split(/[\\/]/).pop() || "";
-    const stem = fileName.replace(/\.mbypkg$/i, "");
-    if (stem) return stem.toLowerCase().endsWith("-edited") ? `${stem}.mbypkg` : `${stem}-edited.mbypkg`;
+function openReadinessBlockingModal(issues, { onJumpToSpec } = {}) {
+  const existing = document.getElementById("finReadinessModalOverlay");
+  if (existing) existing.remove();
+
+  const overlay = document.createElement("div");
+  overlay.id = "finReadinessModalOverlay";
+  overlay.className = "modal-backdrop";
+
+  const close = () => {
+    window.removeEventListener("keydown", onKey, true);
+    overlay.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    }
+  };
+  window.addEventListener("keydown", onKey, true);
+
+  overlay.innerHTML = `
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <h3>Fix Incomplete Items Before Export</h3>
+        <button type="button" class="btn btn-xs btn-ghost" id="finBlockClose">Close</button>
+      </div>
+      <div class="modal-body" style="gap:8px;">
+        <p class="muted" style="margin:0;">${issues.length} item${issues.length === 1 ? "" : "s"} must be completed or fixed before exporting:</p>
+        <div class="fin-block-list">
+          ${issues.map((it) => `
+            <div class="fin-block-row">
+              <div style="min-width:0;">
+                <div style="font-size:12.5px;font-weight:650;">${esc(it.componentTitle || it.componentId)} &rsaquo; ${esc(it.topic)} #${it.instanceNumber ?? 1}</div>
+                <div class="muted" style="font-size:11.5px;">${esc(it.reason || (it.isFilled ? "Validation error" : "Empty spec content"))}</div>
+              </div>
+              ${onJumpToSpec ? `<button type="button" class="btn btn-xs btn-primary" data-block-fix-comp="${esc(it.componentId)}" data-block-fix-spec="${esc(it.specId)}">Fix</button>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-h30 btn-ghost" id="finBlockDone">Close</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector("#finBlockClose")?.addEventListener("click", close);
+  overlay.querySelector("#finBlockDone")?.addEventListener("click", close);
+  for (const btn of overlay.querySelectorAll("[data-block-fix-comp]")) {
+    btn.addEventListener("click", () => {
+      const compId = btn.dataset.blockFixComp;
+      const specId = btn.dataset.blockFixSpec;
+      close();
+      onJumpToSpec?.(compId, specId);
+    });
   }
-  const title = appState.draft?.title || appState.activeSession?.title || "study";
-  const slug = String(title).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "study";
-  return `${slug}.mbypkg`;
-}
-
-function isSamePath(a, b) {
-  if (!a || !b) return false;
-  const norm = (p) => String(p).trim().replace(/\//g, "\\").toLowerCase();
-  return norm(a) === norm(b);
 }
 
 export function renderFinalizeView(hostEl, options = {}) {
-  const { defaultTarget = "webApp", originalPackagePath = "", onOpenInViewer, onStudySession, onJumpToSpec } = options;
+  const { defaultTarget = "webApp", onOpenInViewer, onJumpToSpec } = options;
   let disposed = false;
-  let exportTarget = defaultTarget;
-  let lastResult = null;
+  let exportTarget = defaultTarget === "mbypkg" ? "mbypkg" : "webApp";
   let busy = false;
-  let readinessLoading = true;
-  let readiness = null;
-  let readinessError = "";
-  let outDir = "";
+  let webOutDir = "";
+  let pkgOutDir = "";
   let defaultTheme = appState.theme || "berry";
   let includeAllThemes = true;
   let singleFile = false;
   let verifyWeb = false;
-  let pkgPath = "";
   let targetPlatform = "desktop";
   let includeLayout = true;
+  let mountedControls = [];
 
-  const checkReadiness = async () => {
-    readinessLoading = true;
-    readinessError = "";
-    paint();
-    try {
-      const res = await rpc.call("draft.readiness", {
-        workspacePath: appState.activeWorkspaceDir || undefined
-      });
-      if (disposed) return;
-      readiness = res;
-    } catch (err) {
-      if (disposed) return;
-      readiness = null;
-      readinessError = err?.message || "Could not check readiness.";
-    } finally {
-      if (!disposed) {
-        readinessLoading = false;
-        paint();
-      }
+  const destroyControls = () => {
+    for (const c of mountedControls) {
+      try { c?.destroy?.(); } catch { /* ignore */ }
     }
+    mountedControls = [];
   };
 
-  const getReadinessIssues = () => {
+  const captureFormValues = () => {
+    const outEl = hostEl.querySelector("#fin-out-dir");
+    if (outEl) {
+      if (exportTarget === "webApp") webOutDir = outEl.value;
+      else pkgOutDir = outEl.value;
+    }
+    const themesEl = hostEl.querySelector("#fin-all-themes");
+    if (themesEl) includeAllThemes = themesEl.checked;
+    const singleFileEl = hostEl.querySelector("#fin-single-file");
+    if (singleFileEl) singleFile = singleFileEl.checked;
+    const verifyEl = hostEl.querySelector("#fin-verify");
+    if (verifyEl) verifyWeb = verifyEl.checked;
+    const layEl = hostEl.querySelector("#fin-layout");
+    if (layEl) includeLayout = layEl.checked;
+  };
+
+  const collectReadinessIssues = (readiness) => {
     const issues = [];
     for (const comp of readiness?.components || []) {
       for (const spec of comp.specs || []) {
@@ -70,287 +113,195 @@ export function renderFinalizeView(hostEl, options = {}) {
     return issues;
   };
 
-  const captureFormValues = () => {
-    const outEl = hostEl.querySelector("#fin-out-dir");
-    if (outEl) outDir = outEl.value;
-    const themeEl = hostEl.querySelector("#fin-theme");
-    if (themeEl) defaultTheme = themeEl.value;
-    const themesEl = hostEl.querySelector("#fin-all-themes");
-    if (themesEl) includeAllThemes = themesEl.checked;
-    const singleFileEl = hostEl.querySelector("#fin-single-file");
-    if (singleFileEl) singleFile = singleFileEl.checked;
-    const verifyEl = hostEl.querySelector("#fin-verify");
-    if (verifyEl) verifyWeb = verifyEl.checked;
-    const pkgEl = hostEl.querySelector("#fin-pkg-path");
-    if (pkgEl) pkgPath = pkgEl.value;
-    const platEl = hostEl.querySelector("#fin-platform");
-    if (platEl) targetPlatform = platEl.value;
-    const layEl = hostEl.querySelector("#fin-layout");
-    if (layEl) includeLayout = layEl.checked;
-  };
-
-  const renderResultBadges = (res) => {
-    const badges = [`<span class="pill pill-ok">Success</span>`];
-    if (res?.lint) {
-      const lintOk = res.lint.isClean && (res.lint.errors ?? 0) === 0;
-      const lintText = lintOk
-        ? ((res.lint.warnings ?? 0) > 0 ? `Lint: ${res.lint.warnings} warn` : "Lint Clean")
-        : `Lint: ${res.lint.errors ?? 0} err`;
-      badges.push(`<span class="pill ${lintOk ? "pill-ok" : "pill-warn"}">${esc(lintText)}</span>`);
-    }
-    if (res?.verify) {
-      const vOk = Boolean(res.verify.passed);
-      badges.push(`<span class="pill ${vOk ? "pill-ok" : "pill-warn"}">${vOk ? "Verify Passed" : "Verify Failed"}</span>`);
-    }
-    return badges.join("");
-  };
-
-  const bindEvents = (viewerTarget, folderTarget) => {
-    hostEl.querySelector("#fin-recheck-readiness")?.addEventListener("click", () => void checkReadiness());
-
-    for (const fixBtn of hostEl.querySelectorAll("[data-fix-comp]")) {
-      fixBtn.addEventListener("click", () => {
-        onJumpToSpec?.(fixBtn.dataset.fixComp, fixBtn.dataset.fixSpec);
+  const runExport = async () => {
+    captureFormValues();
+    busy = true;
+    paint();
+    try {
+      const readiness = await rpc.call("draft.readiness", {
+        workspacePath: appState.activeWorkspaceDir || undefined
       });
-    }
+      if (disposed) return;
 
-    for (const btn of hostEl.querySelectorAll("[data-fin-target]")) {
-      btn.addEventListener("click", () => {
-        captureFormValues();
-        exportTarget = btn.dataset.finTarget;
-        paint();
-      });
-    }
-
-    hostEl.querySelector("#fin-pkg-path")?.addEventListener("input", (e) => {
-      pkgPath = e.target.value;
-      const warn = hostEl.querySelector("#fin-pkg-overwrite-warn");
-      if (warn) {
-        warn.classList.toggle("hidden", !isSamePath(pkgPath, originalPackagePath));
-      }
-    });
-
-    hostEl.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
-      try {
-        const res = await rpc.call("shell.dialog.openFolder", { title: "Select WebApp Output Folder" });
-        if (disposed) return;
-        if (res?.path) {
-          captureFormValues();
-          outDir = res.path;
-          paint();
-        }
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
-
-    hostEl.querySelector("#fin-pick-pkg-path")?.addEventListener("click", async () => {
-      try {
-        const res = await rpc.call("shell.dialog.saveFile", {
-          title: "Save Meloberry Package (.mbypkg)",
-          filter: "Meloberry Package (*.mbypkg)|*.mbypkg",
-          defaultFileName: deriveEditedPackageFileName(originalPackagePath),
-          initialDirectory: getEffectiveExportDirectory() || undefined
-        });
-        if (disposed) return;
-        if (res?.path) {
-          captureFormValues();
-          pkgPath = res.path;
-          paint();
-        }
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
-
-    hostEl.querySelector("#fin-run")?.addEventListener("click", async () => {
-      captureFormValues();
-      busy = true;
-      paint();
-      try {
-        const defaultExportDir = getEffectiveExportDirectory();
-        const result = await rpc.call("draft.finalize", {
-          workspacePath: appState.activeWorkspaceDir || undefined,
-          allowPlaceholders: false,
-          exportTarget,
-          outputDirectory: exportTarget !== "mbypkg" ? (outDir.trim() || undefined) : undefined,
-          defaultExportDirectory: defaultExportDir || undefined,
-          themeOverride: exportTarget !== "mbypkg" ? (defaultTheme || undefined) : undefined,
-          includeAllThemes,
-          singleFile,
-          verifyWeb,
-          packageOutputPath: exportTarget !== "webApp" ? (pkgPath.trim() || undefined) : undefined,
-          targetPlatform,
-          includeLayout
-        });
-        const finalTarget = result?.webAppDirectory || result?.packagePath || result?.workspacePath || "";
-        toast("Export completed successfully.", "ok");
-        addNotification({ title: "Export Complete", message: finalTarget || "Build finished.", kind: "ok" });
-        if (disposed) return;
-        lastResult = result;
-      } catch (err) {
-        toast(err.message, "error");
-        addNotification({ title: "Export Failed", message: err.message, kind: "err" });
-      } finally {
+      const issues = collectReadinessIssues(readiness);
+      if (readiness && (!readiness.isReady || issues.length > 0)) {
         busy = false;
-        if (!disposed) paint();
-      }
-    });
-
-    hostEl.querySelector("#fin-open-viewer")?.addEventListener("click", () => {
-      if (viewerTarget) onOpenInViewer?.(viewerTarget);
-    });
-
-    hostEl.querySelector("#fin-study-session")?.addEventListener("click", () => {
-      if (appState.activeSessionId) onStudySession?.(appState.activeSessionId);
-    });
-
-    hostEl.querySelector("#fin-open-folder")?.addEventListener("click", async () => {
-      if (folderTarget) {
-        try {
-          await rpc.call("shell.openPath", { path: folderTarget });
-        } catch (err) {
-          toast(err.message, "error");
+        paint();
+        if (issues.length > 0) {
+          openReadinessBlockingModal(issues, { onJumpToSpec });
+        } else {
+          toast("Session has incomplete components. Add at least one filled Article or Quiz.", "warn");
         }
+        return;
       }
-    });
+
+      const defaultExportDir = getEffectiveExportDirectory();
+      const chosenDir = (exportTarget === "webApp" ? webOutDir : pkgOutDir).trim();
+      const result = await rpc.call("draft.finalize", {
+        workspacePath: appState.activeWorkspaceDir || undefined,
+        allowPlaceholders: false,
+        exportTarget,
+        outputParentDirectory: chosenDir || undefined,
+        defaultExportDirectory: chosenDir ? undefined : (defaultExportDir || undefined),
+        themeOverride: exportTarget === "webApp" ? (defaultTheme || undefined) : undefined,
+        includeAllThemes,
+        singleFile,
+        verifyWeb,
+        targetPlatform,
+        includeLayout
+      });
+
+      const viewerTarget = exportTarget === "mbypkg"
+        ? (result?.packagePath || "")
+        : (result?.webAppDirectory || result?.indexHtmlPath || "");
+
+      const toastMsg = exportTarget === "mbypkg"
+        ? "Meloberry package was exported successfully."
+        : "WebApp exported successfully.";
+
+      toast(toastMsg, "ok", {
+        durationMs: 5000,
+        actionLabel: viewerTarget && onOpenInViewer ? "View" : undefined,
+        onAction: viewerTarget && onOpenInViewer ? () => onOpenInViewer(viewerTarget) : undefined
+      });
+      addNotification({
+        title: exportTarget === "mbypkg" ? "Package Exported" : "WebApp Exported",
+        message: viewerTarget || "Export finished.",
+        kind: "ok"
+      });
+    } catch (err) {
+      toast(err?.message || "Export failed.", "error");
+      addNotification({ title: "Export Failed", message: err?.message || "Export failed.", kind: "err" });
+    } finally {
+      busy = false;
+      if (!disposed) paint();
+    }
   };
 
   const paint = () => {
     if (disposed) return;
-    const viewerTarget = lastResult?.webAppDirectory || lastResult?.packagePath || lastResult?.workspacePath || "";
-    const folderTarget = lastResult?.packagePath || lastResult?.webAppDirectory || lastResult?.workspacePath || "";
+    destroyControls();
+
     const defaultExportDir = getEffectiveExportDirectory() || "Downloads\\Meloberry";
-    const issues = getReadinessIssues();
-    const isBlocked = Boolean(readiness && (!readiness.isReady || issues.length > 0));
+    const currentDir = exportTarget === "webApp" ? webOutDir : pkgOutDir;
 
     hostEl.innerHTML = `
       <div class="step-centered-grid review-grid">
         <div class="step-hero-row">
           <header class="step-hero">
             <h1 class="step-hero-title">Finalize &amp; Export</h1>
-            <p class="step-hero-sub">Verify readiness and export your study session as an offline WebApp or <code>.mbypkg</code> archive.</p>
+            <p class="step-hero-sub">Export your study session as an offline WebApp or portable <code>.mbypkg</code> archive.</p>
           </header>
         </div>
 
-        <section class="card" style="padding:12px 16px;">
-          <div class="row-between wrap gap-8">
-            <div class="row gap-8 wrap">
-              <strong style="font-size:13.5px;">Pre-Export Readiness</strong>
-              ${readinessLoading ? `<span class="pill">Checking...</span>` : readinessError ? `<span class="pill pill-warn">Check Failed</span>` : isBlocked ? `<span class="pill pill-warn">${issues.length} issue(s) found</span>` : `<span class="pill pill-ok">Ready (${readiness?.filledSpecs ?? 0}/${readiness?.totalSpecs ?? 0} specs valid)</span>`}
-            </div>
-            <button type="button" class="btn btn-xs btn-ghost" id="fin-recheck-readiness" ${readinessLoading ? "disabled" : ""}>Re-check</button>
-          </div>
-          ${readinessError ? `<div class="muted mt-6" style="font-size:12px;">${esc(readinessError)}</div>` : ""}
-          ${!readinessLoading && issues.length > 0 ? `
-            <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
-              ${issues.map((it) => `
-                <div class="row-between gap-8" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);">
-                  <div style="min-width:0;">
-                    <div style="font-size:12.5px;font-weight:600;">${esc(it.componentTitle || it.componentId)} &rsaquo; ${esc(it.topic)} #${it.instanceNumber ?? 1}</div>
-                    <div class="muted" style="font-size:11.5px;">${esc(it.reason || (it.isFilled ? "Validation error" : "Empty spec content"))}</div>
-                  </div>
-                  ${onJumpToSpec ? `<button type="button" class="btn btn-xs btn-primary" data-fix-comp="${esc(it.componentId)}" data-fix-spec="${esc(it.specId)}">Fix</button>` : ""}
-                </div>
-              `).join("")}
-            </div>
-          ` : ""}
-        </section>
-
-        <section class="card preview-card review-preview-card">
+        <section class="card fin-export-card">
           <div class="card-head row-between wrap gap-8">
-            <div class="segmented segmented-inline">
-              <button class="seg-btn ${exportTarget === "webApp" ? "active" : ""}" type="button" data-fin-target="webApp">WebApp</button>
-              <button class="seg-btn ${exportTarget === "mbypkg" ? "active" : ""}" type="button" data-fin-target="mbypkg">.mbypkg</button>
-              <button class="seg-btn ${exportTarget === "both" ? "active" : ""}" type="button" data-fin-target="both">Both</button>
+            <div class="segmented segmented-inline" role="tablist" aria-label="Export target">
+              <button class="seg-btn ${exportTarget === "webApp" ? "active" : ""}" type="button" data-fin-target="webApp" role="tab" aria-selected="${exportTarget === "webApp"}">WebApp</button>
+              <button class="seg-btn ${exportTarget === "mbypkg" ? "active" : ""}" type="button" data-fin-target="mbypkg" role="tab" aria-selected="${exportTarget === "mbypkg"}">.mbypkg</button>
             </div>
           </div>
 
-          <div class="direct-readiness-panel">
-            <div class="form-grid">
-              ${exportTarget !== "mbypkg" ? `
-                <label class="field field-span2">
-                  <span>WebApp Output Directory (optional)</span>
-                  <div class="row gap-6">
-                    <input class="input" type="text" id="fin-out-dir" value="${esc(outDir)}" placeholder="Defaults to ${esc(defaultExportDir)}" style="flex:1 1 auto" />
-                    <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-out-dir">Browse</button>
-                  </div>
-                </label>
-              ` : ""}
-              ${exportTarget !== "webApp" ? `
-                <label class="field field-span2">
-                  <span>.mbypkg Save Path (optional)</span>
-                  <div class="row gap-6">
-                    <input class="input" type="text" id="fin-pkg-path" value="${esc(pkgPath)}" placeholder="Defaults to ${esc(defaultExportDir)}" style="flex:1 1 auto" />
-                    <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-pkg-path">Browse</button>
-                  </div>
-                </label>
-              ` : ""}
-            </div>
+          <div class="fin-vertical-stack">
+            <label class="field">
+              <span>Output directory (optional)</span>
+              <div class="row gap-6">
+                <input class="input" type="text" id="fin-out-dir" value="${esc(currentDir)}" placeholder="Defaults to ${esc(defaultExportDir)}" style="flex:1 1 auto" ${busy ? "disabled" : ""} />
+                <button class="btn btn-h30 btn-ghost" type="button" id="fin-pick-out-dir" ${busy ? "disabled" : ""}>Browse</button>
+              </div>
+            </label>
 
-            ${exportTarget !== "webApp" ? `
-              <div id="fin-pkg-overwrite-warn" class="outdated-bar ${isSamePath(pkgPath, originalPackagePath) ? "" : "hidden"}">This will overwrite the original <code>.mbypkg</code> archive.</div>
-            ` : ""}
+            ${exportTarget === "webApp" ? `
+              <div class="field fin-narrow-field">
+                <span>Default Theme</span>
+                <div id="fin-theme-host"></div>
+              </div>
+              <div class="fin-check-stack">
+                <label class="check-label"><input type="checkbox" id="fin-single-file" ${singleFile ? "checked" : ""} ${busy ? "disabled" : ""} /> Single-File Portable HTML</label>
+                <label class="check-label"><input type="checkbox" id="fin-all-themes" ${includeAllThemes ? "checked" : ""} ${busy ? "disabled" : ""} /> All Themes</label>
+                <label class="check-label"><input type="checkbox" id="fin-verify" ${verifyWeb ? "checked" : ""} ${busy ? "disabled" : ""} /> Verify WebApp</label>
+              </div>
+            ` : `
+              <div class="field fin-narrow-field">
+                <span>Platform</span>
+                <div id="fin-platform-host"></div>
+              </div>
+              <div class="fin-check-stack">
+                <label class="check-label"><input type="checkbox" id="fin-layout" ${includeLayout ? "checked" : ""} ${busy ? "disabled" : ""} /> Include Layout</label>
+              </div>
+            `}
+          </div>
 
-            <div class="row gap-12 wrap">
-              ${exportTarget !== "mbypkg" ? `
-                <label class="row gap-6 muted">
-                  <span>Default Theme</span>
-                  <select id="fin-theme" class="select select-h30">
-                    <option value="berry" ${defaultTheme === "berry" ? "selected" : ""}>Berry</option>
-                    <option value="light" ${defaultTheme === "light" ? "selected" : ""}>Light</option>
-                    <option value="dark" ${defaultTheme === "dark" ? "selected" : ""}>Dark</option>
-                    <option value="paper" ${defaultTheme === "paper" ? "selected" : ""}>Paper</option>
-                  </select>
-                </label>
-                <label class="check-label"><input type="checkbox" id="fin-single-file" ${singleFile ? "checked" : ""} /> Single-File Portable HTML</label>
-                <label class="check-label"><input type="checkbox" id="fin-all-themes" ${includeAllThemes ? "checked" : ""} /> All Themes</label>
-                <label class="check-label"><input type="checkbox" id="fin-verify" ${verifyWeb ? "checked" : ""} /> Verify WebApp</label>
-              ` : ""}
-              ${exportTarget !== "webApp" ? `
-                <label class="row gap-6 muted">
-                  <span>Platform</span>
-                  <select id="fin-platform" class="select select-h30">
-                    <option value="desktop" ${targetPlatform === "desktop" ? "selected" : ""}>Desktop</option>
-                    <option value="android" ${targetPlatform === "android" ? "selected" : ""}>Android</option>
-                  </select>
-                </label>
-                <label class="check-label"><input type="checkbox" id="fin-layout" ${includeLayout ? "checked" : ""} /> Include Layout</label>
-              ` : ""}
-            </div>
-
-            <div class="row-end mt-8" style="padding-top:12px;border-top:1px solid var(--border);">
-              <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy || isBlocked ? "disabled" : ""} title="${isBlocked ? "Fix the readiness issues above before exporting" : ""}">
-                ${busy ? "Finalizing..." : "Finalize & Export"}
-              </button>
-            </div>
+          <div class="row-end mt-10" style="padding-top:12px;border-top:1px solid var(--border);">
+            <button class="btn btn-h32 btn-primary btn-finalize" type="button" id="fin-run" ${busy ? "disabled" : ""}>
+              ${busy ? "Exporting..." : "Export"}
+            </button>
           </div>
         </section>
-
-        ${lastResult ? `
-          <section class="card" style="padding:12px 16px;">
-            <div class="row-between wrap gap-8">
-              <div class="row gap-6 wrap">${renderResultBadges(lastResult)}</div>
-              <div class="row gap-8">
-                ${appState.activeSessionId && onStudySession ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-study-session">Study in Reader</button>` : (viewerTarget && onOpenInViewer ? `<button class="btn btn-h30 btn-primary" type="button" id="fin-open-viewer">Open in Viewer</button>` : "")}
-                ${folderTarget ? `<button class="btn btn-h30 btn-ghost" type="button" id="fin-open-folder">Open Folder</button>` : ""}
-              </div>
-            </div>
-            ${lastResult.webAppDirectory ? `<div class="muted mt-8">WebApp: <code>${esc(lastResult.webAppDirectory)}</code></div>` : ""}
-            ${lastResult.packagePath ? `<div class="muted mt-8">Package: <code>${esc(lastResult.packagePath)}</code></div>` : ""}
-          </section>
-        ` : ""}
       </div>
     `;
 
-    bindEvents(viewerTarget, folderTarget);
+    if (exportTarget === "webApp") {
+      mountedControls.push(mountCustomSelect(hostEl.querySelector("#fin-theme-host"), {
+        id: "fin-theme",
+        value: defaultTheme,
+        options: [
+          { value: "berry", label: "Berry" },
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+          { value: "paper", label: "Paper" }
+        ],
+        ariaLabel: "Default Theme",
+        compact: true,
+        disabled: busy,
+        onChange: (val) => { defaultTheme = val; }
+      }));
+    } else {
+      mountedControls.push(mountCustomSelect(hostEl.querySelector("#fin-platform-host"), {
+        id: "fin-platform",
+        value: targetPlatform,
+        options: [
+          { value: "desktop", label: "Desktop" },
+          { value: "android", label: "Android" }
+        ],
+        ariaLabel: "Target Platform",
+        compact: true,
+        disabled: busy,
+        onChange: (val) => { targetPlatform = val; }
+      }));
+    }
+
+    for (const btn of hostEl.querySelectorAll("[data-fin-target]")) {
+      btn.addEventListener("click", () => {
+        if (busy) return;
+        captureFormValues();
+        exportTarget = btn.dataset.finTarget === "mbypkg" ? "mbypkg" : "webApp";
+        paint();
+      });
+    }
+
+    hostEl.querySelector("#fin-pick-out-dir")?.addEventListener("click", async () => {
+      try {
+        const res = await rpc.call("shell.dialog.openFolder", {
+          title: exportTarget === "mbypkg" ? "Select .mbypkg Output Directory" : "Select WebApp Output Directory"
+        });
+        if (disposed || !res?.path) return;
+        captureFormValues();
+        if (exportTarget === "webApp") webOutDir = res.path;
+        else pkgOutDir = res.path;
+        paint();
+      } catch (err) {
+        toast(err?.message || "Could not open folder picker.", "error");
+      }
+    });
+
+    hostEl.querySelector("#fin-run")?.addEventListener("click", () => void runExport());
   };
 
-  void checkReadiness();
+  paint();
   const cleanup = () => {
     disposed = true;
+    destroyControls();
   };
-  cleanup.onExternalDraftUpdate = () => { void checkReadiness(); };
-  cleanup.onAssetsExternalUpdate = () => {};
   return cleanup;
 }

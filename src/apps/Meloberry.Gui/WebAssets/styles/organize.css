@@ -408,6 +408,38 @@
   background: var(--select-soft);
   color: var(--select);
 }
+.org-case-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.org-case-section-questions {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.org-case-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.org-case-section-label {
+  font-size: 11px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.org-case-add-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.org-case-section-questions .org-case-add-btn {
+  border-color: var(--select);
+  background: var(--select-soft);
+  color: var(--select);
+}
 .org-add-spec-btn:hover { filter: brightness(0.96); }
 .org-add-spec-btn:active { transform: scale(0.97); }
 

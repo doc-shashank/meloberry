@@ -40,14 +40,15 @@ public sealed class SqliteUploadVaultStore(
         string sourceFilePath,
         string? sessionId = null,
         string role = "source",
+        bool isStandalone = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
             return new Error("Vault.FileNotFound", $"File '{sourceFilePath}' was not found.", ErrorType.NotFound);
 
         var normalizedRole = string.IsNullOrWhiteSpace(role) ? "source" : role.Trim().ToLowerInvariant();
-        if (normalizedRole is not ("source" or "asset"))
-            return new Error("Media.InvalidRole", $"Invalid upload role '{role}'. Allowed values: 'source', 'asset'.", ErrorType.Validation);
+        if (normalizedRole is not ("source" or "asset" or "library"))
+            return new Error("Media.InvalidRole", $"Invalid upload role '{role}'. Allowed values: 'source', 'asset', 'library'.", ErrorType.Validation);
 
         var fullSource = Path.GetFullPath(sourceFilePath.Trim());
         var info = new FileInfo(fullSource);
@@ -111,15 +112,24 @@ public sealed class SqliteUploadVaultStore(
             await using var insAsset = conn.CreateCommand();
             insAsset.Transaction = tx;
             insAsset.CommandText = """
-                INSERT OR IGNORE INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey)
-                VALUES ($sha, $ext, $kind, $len, $ts, NULL);
+                INSERT OR IGNORE INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey, IsStandalone)
+                VALUES ($sha, $ext, $kind, $len, $ts, NULL, $standalone);
                 """;
             insAsset.Parameters.AddWithValue("$sha", sha256);
             insAsset.Parameters.AddWithValue("$ext", canonicalExt);
             insAsset.Parameters.AddWithValue("$kind", mediaKind);
             insAsset.Parameters.AddWithValue("$len", byteLength);
             insAsset.Parameters.AddWithValue("$ts", nowIso);
+            insAsset.Parameters.AddWithValue("$standalone", isStandalone ? 1 : 0);
             await insAsset.ExecuteNonQueryAsync(cancellationToken);
+        }
+        else if (isStandalone)
+        {
+            await using var markCmd = conn.CreateCommand();
+            markCmd.Transaction = tx;
+            markCmd.CommandText = "UPDATE VaultAssets SET IsStandalone = 1 WHERE Sha256 = $sha;";
+            markCmd.Parameters.AddWithValue("$sha", sha256);
+            await markCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
         string alias = displayName;
@@ -187,7 +197,7 @@ public sealed class SqliteUploadVaultStore(
         await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey
+            SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey, IsStandalone
             FROM VaultAssets
             WHERE Sha256 = $sha
             LIMIT 1;
@@ -288,7 +298,7 @@ public sealed class SqliteUploadVaultStore(
         await using (var assetCmd = conn.CreateCommand())
         {
             assetCmd.CommandText = """
-                SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey
+                SELECT Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey, IsStandalone
                 FROM VaultAssets
                 ORDER BY CreatedAtUtc DESC, Sha256 ASC;
                 """;
@@ -355,7 +365,7 @@ public sealed class SqliteUploadVaultStore(
             storedBytes += a.ByteLength;
             int refCount = sessionRefs.Count;
             totalLinks += refCount;
-            if (refCount == 0)
+            if (refCount == 0 && !a.IsStandalone)
                 orphanCount++;
             logicalBytes += a.ByteLength * Math.Max(1, refCount);
 
@@ -371,7 +381,8 @@ public sealed class SqliteUploadVaultStore(
                 PixelHeight: pixelH,
                 ReferenceCount: refCount,
                 Sessions: sessionRefs,
-                FileExistsOnDisk: existsOnDisk));
+                FileExistsOnDisk: existsOnDisk,
+                IsStandalone: a.IsStandalone));
         }
 
         return new MediaLibraryOverviewDto(
@@ -516,7 +527,8 @@ public sealed class SqliteUploadVaultStore(
                 findCmd.CommandText = """
                     SELECT v.Sha256, v.Extension, v.ByteLength
                     FROM VaultAssets v
-                    WHERE NOT EXISTS (SELECT 1 FROM SessionAssetLinks l WHERE l.Sha256 = v.Sha256);
+                    WHERE v.IsStandalone = 0
+                      AND NOT EXISTS (SELECT 1 FROM SessionAssetLinks l WHERE l.Sha256 = v.Sha256);
                     """;
                 await using var r = await findCmd.ExecuteReaderAsync(cancellationToken);
                 while (await r.ReadAsync(cancellationToken))
@@ -697,12 +709,13 @@ public sealed class SqliteUploadVaultStore(
             {
                 insCmd.Transaction = tx;
                 insCmd.CommandText = """
-                    INSERT INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey)
-                    VALUES ($sha, $ext, $kind, $len, $ts, $cache)
+                    INSERT INTO VaultAssets (Sha256, Extension, MediaKind, ByteLength, CreatedAtUtc, PdfCacheKey, IsStandalone)
+                    VALUES ($sha, $ext, $kind, $len, $ts, $cache, $standalone)
                     ON CONFLICT(Sha256) DO UPDATE SET
                         Extension = excluded.Extension,
                         ByteLength = excluded.ByteLength,
-                        PdfCacheKey = COALESCE(VaultAssets.PdfCacheKey, excluded.PdfCacheKey);
+                        PdfCacheKey = COALESCE(VaultAssets.PdfCacheKey, excluded.PdfCacheKey),
+                        IsStandalone = CASE WHEN excluded.IsStandalone = 1 THEN 1 ELSE VaultAssets.IsStandalone END;
                     """;
                 insCmd.Parameters.AddWithValue("$sha", newSha);
                 insCmd.Parameters.AddWithValue("$ext", normExt);
@@ -710,6 +723,7 @@ public sealed class SqliteUploadVaultStore(
                 insCmd.Parameters.AddWithValue("$len", info.Length);
                 insCmd.Parameters.AddWithValue("$ts", nowIso);
                 insCmd.Parameters.AddWithValue("$cache", (object?)existing.PdfCacheKey ?? DBNull.Value);
+                insCmd.Parameters.AddWithValue("$standalone", existing.IsStandalone ? 1 : 0);
                 await insCmd.ExecuteNonQueryAsync(cancellationToken);
             }
 
@@ -795,7 +809,7 @@ public sealed class SqliteUploadVaultStore(
             DeleteThumbnailsForSha(normOld);
         }
 
-        return new VaultAssetRecord(newSha, normExt, existing.MediaKind, info.Length, DateTimeOffset.UtcNow, existing.PdfCacheKey);
+        return new VaultAssetRecord(newSha, normExt, existing.MediaKind, info.Length, DateTimeOffset.UtcNow, existing.PdfCacheKey, existing.IsStandalone);
     }
 
     private static async Task<Result<(string Sha256, string Extension, string MediaKind, long ByteLength)>> InspectAndHashAsync(
@@ -863,7 +877,8 @@ public sealed class SqliteUploadVaultStore(
         MediaKind: r.GetString(2),
         ByteLength: r.GetInt64(3),
         CreatedAtUtc: ParseTimestamp(r.GetString(4)),
-        PdfCacheKey: r.IsDBNull(5) ? null : r.GetString(5));
+        PdfCacheKey: r.IsDBNull(5) ? null : r.GetString(5),
+        IsStandalone: r.FieldCount > 6 && !r.IsDBNull(6) && r.GetInt32(6) != 0);
 
     private static DateTimeOffset ParseTimestamp(string raw) =>
         DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto)

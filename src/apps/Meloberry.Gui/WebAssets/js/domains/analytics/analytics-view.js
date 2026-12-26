@@ -1,6 +1,7 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { copyToClipboard } from "../../core/utils.js";
 import { hydrateIcons } from "../../core/icons.js";
+import { mountCustomSelect } from "../../core/dropdown.js";
 import { getEffectiveExportDirectory } from "../../core/state.js";
 import {
   formatDurationMs,
@@ -39,7 +40,10 @@ export function createAnalyticsController(
   let active = false;
   let loading = false;
   let errorMessage = "";
+  let subjectFilter = "";
+  let topicFilter = "";
   let workspaceFilter = "";
+  let drillSubject = ""; // For Mastery panel Subject -> Topic drill-down
   let windowDays = 30;
   let activeTab = "weak";
   let leechesOnly = false;
@@ -49,6 +53,21 @@ export function createAnalyticsController(
   let dashboard = null;
   let insights = null;
   let reqSeq = 0;
+  let examTargetWsId = "";
+  let mountedSelects = [];
+
+  const destroySelects = () => {
+    for (const s of mountedSelects) {
+      try { s?.destroy?.(); } catch { /* ignore */ }
+    }
+    mountedSelects = [];
+  };
+
+  const getScopeParams = () => ({
+    subject: subjectFilter || undefined,
+    topic: topicFilter || undefined,
+    workspaceId: workspaceFilter || undefined
+  });
 
   const loadData = async (autoSyncFolder = false) => {
     if (!rpc.isAvailable) return;
@@ -72,14 +91,15 @@ export function createAnalyticsController(
         }
       }
 
+      const scope = getScopeParams();
       const [dashRes, insRes] = await Promise.all([
         rpc.call("analytics.dashboard", {
-          workspaceId: workspaceFilter || undefined,
+          ...scope,
           windowDays: windowDays ?? undefined,
           leechThreshold
         }),
         rpc.call("analytics.insights", {
-          workspaceId: workspaceFilter || undefined,
+          ...scope,
           top: 40,
           leechesOnly
         })
@@ -201,7 +221,7 @@ export function createAnalyticsController(
       if (!picked?.path) return;
       const res = await rpc.call("review.exportDeck", {
         outputPath: picked.path,
-        workspaceId: workspaceFilter || undefined,
+        ...getScopeParams(),
         limit: 50,
         targetPlatform: "android",
         includeLayout: true,
@@ -223,8 +243,8 @@ export function createAnalyticsController(
       const scanned = Number(res?.scannedWorkspaces ?? 0);
       toast(
         count > 0
-          ? `Repaired ${count} card link(s) across ${scanned} workspace(s).`
-          : `Checked ${scanned} workspace(s) — all card links are already synchronized.`,
+          ? `Repaired ${count} card link(s) across ${scanned} session(s).`
+          : `Checked ${scanned} session(s) — all card links are already synchronized.`,
         "ok"
       );
       onRefreshReviewStatus?.();
@@ -237,77 +257,62 @@ export function createAnalyticsController(
   const buildSingleItemPrompt = (item) => {
     const lines = [
       `# Remediation Request — ${item.questionId}`,
-      `- Workspace: ${item.workspaceTitle} (${item.workspaceId})`,
+      `- Session: ${item.workspaceTitle} (${item.workspaceId})`,
       item.refKey ? `- RefKey: ${item.refKey}` : null,
-      `- Topic: ${item.topicTitle || "General"} · Kind: ${item.questionKind}`,
-      item.pairedArticleTitle ? `- Paired Article: ${item.pairedArticleTitle}` : null,
-      item.sourceFilePath ? `- Source File: ${item.sourceFilePath}` : null,
-      `- Prompt: ${item.promptExcerpt}`,
-      item.explanationExcerpt ? `- Current Explanation: ${item.explanationExcerpt}` : null,
-      `- Telemetry: ${item.lapses} lapses, ${item.reps} reps, multiplier ${Number(item.multiplier || 2).toFixed(2)}, avg solve ${formatDurationMs(item.avgTimeSpentMs)}`,
-      item.topDistractors?.length ? `- Top Wrong Distractors: ${item.topDistractors.join("; ")}` : null,
-      item.topMissedSubItems?.length ? `- Missed Sub-Items: ${item.topMissedSubItems.join("; ")}` : null,
+      item.topicTitle ? `- Topic: ${item.topicTitle}` : null,
+      `- Type: ${item.questionKind} | Lapses: ${item.lapses} | Multiplier: ${Number(item.multiplier).toFixed(2)}x | Avg Time: ${formatDurationMs(item.avgTimeSpentMs)}`,
+      `- Question Prompt: ${item.promptExcerpt}`,
+      item.topDistractors?.length ? `- Frequent Distractors: ${item.topDistractors.join(", ")}` : null,
+      item.topMissedSubItems?.length ? `- Frequently Missed Sub-Items: ${item.topMissedSubItems.join(", ")}` : null,
       "",
-      "Please clarify the question stem/explanation, explicitly contrast the wrong distractors, and add a targeted mnemonic or callout while preserving the existing refKey."
+      "Please strengthen the explanation and add a targeted reinforcement item to resolve this misconception."
     ].filter(Boolean);
     return lines.join("\n");
   };
 
   const renderWeakTab = () => {
     const items = insights?.items || [];
-    const missingCount = Number(insights?.missingSourceCount || 0);
+    const totalReturned = items.length;
+    const missingSource = Number(insights?.missingSourceCount || 0);
+
     return `
       <div class="an-diag-controls" style="justify-content:space-between;padding-bottom:10px;border-bottom:1px solid var(--border);">
         <div class="an-diag-controls">
           <label class="an-inline-check">
             <input type="checkbox" id="anLeechesOnlyChk" ${leechesOnly ? "checked" : ""} />
-            <span>Leeches only (${leechThreshold}+ lapses)</span>
+            <span>Leeches only</span>
           </label>
           <span class="an-threshold-wrap">
             <span>Leech threshold</span>
             <input type="number" id="anLeechThresholdInput" class="an-threshold-input an-tabular" min="1" max="50" value="${leechThreshold}" />
-            <button type="button" class="btn btn-xs btn-ghost" id="btnApplyLeechThreshold">Apply</button>
+            <button type="button" id="btnApplyLeechThreshold" class="btn btn-xs btn-ghost">Apply</button>
           </span>
         </div>
         <div class="an-diag-controls">
-          <button type="button" class="btn btn-h30 btn-ghost" id="btnCopyAllRemediation" ${items.length === 0 ? "disabled" : ""}>Copy Remediation Prompt</button>
-          <button type="button" class="btn btn-h30 btn-primary" id="btnBuildFocusedDrill" ${items.length === 0 ? "disabled" : ""}>Build Focused Drill</button>
+          <button type="button" id="btnAnRepairLinks" class="btn btn-xs btn-ghost" title="Repair tracked card links after editing session drafts">Repair Card Links</button>
+          <button type="button" id="btnCopyAllRemediation" class="btn btn-xs btn-ghost" ${totalReturned === 0 ? "disabled" : ""}>Copy AI Remediation Prompt</button>
+          <button type="button" id="btnBuildFocusedDrill" class="btn btn-xs btn-primary" ${totalReturned === 0 ? "disabled" : ""}>Practice Cram Deck</button>
         </div>
       </div>
-      ${missingCount > 0 ? `
-        <div class="row-between wrap gap-8 mt-8" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);">
-          <span class="an-row-meta">Notice: ${missingCount} tracked item(s) have shifted or missing source links.</span>
-          <button type="button" class="btn btn-xs btn-primary" id="btnAnRepairLinks">Repair Card Links</button>
-        </div>
-      ` : `
-        <div class="row-end mt-6">
-          <button type="button" class="btn btn-xs btn-ghost" id="btnAnRepairLinks" title="Reconcile refKeys if questions were reordered or edited">Repair Card Links</button>
-        </div>
-      `}
-      ${items.length === 0
-        ? `<div class="an-panel-meta" style="padding:18px 0;">${leechesOnly ? "No active leech cards in this scope." : "No weak items recorded in this scope yet."}</div>`
+      ${missingSource > 0 ? `<div class="an-panel-meta" style="margin-top:8px;">${missingSource} item(s) reference moved or deleted sessions.</div>` : ""}
+      ${totalReturned === 0
+        ? `<div class="an-panel-meta" style="padding:18px 0;">${leechesOnly ? "No active leech cards in this scope." : "No weak cards flagged yet — keep studying!"}</div>`
         : `<div class="an-rows">
             ${items.map((it, idx) => {
-              const metaParts = [
-                it.topicTitle || it.workspaceTitle,
-                it.questionKind,
-                `${it.lapses} lapse${it.lapses === 1 ? "" : "s"}`,
-                `avg ${formatDurationMs(it.avgTimeSpentMs)}`,
-                `mult ${Number(it.multiplier || 2).toFixed(2)}`
-              ];
-              if (it.refKey) metaParts.push(`ref:${it.refKey}`);
+              const distText = it.topDistractors?.length ? `Trap: ${it.topDistractors.join(", ")}` : "";
+              const subText = it.topMissedSubItems?.length ? `Missed: ${it.topMissedSubItems.join(", ")}` : "";
+              const trap = [distText, subText].filter(Boolean).join(" · ");
               return `
                 <div class="an-row">
                   <div class="an-row-main">
-                    <div class="an-row-stem">
-                      ${it.isLeech ? `<span class="an-sig-bad">Leech</span> &middot; ` : ""}${esc(it.promptExcerpt)}
+                    <div class="an-row-stem">${esc(it.promptExcerpt || it.questionId)}</div>
+                    <div class="an-row-meta an-tabular">
+                      ${it.isLeech ? `<span class="an-sig-bad">LEECH</span> &middot; ` : ""}${esc(it.questionKind)} &middot; ${it.lapses} lapse${it.lapses === 1 ? "" : "s"} &middot; ${Number(it.multiplier).toFixed(2)}x &middot; avg ${formatDurationMs(it.avgTimeSpentMs)}${it.topicTitle ? ` &middot; ${esc(it.topicTitle)}` : ""}
                     </div>
-                    <div class="an-row-meta an-tabular">${esc(metaParts.join(" · "))}</div>
-                    ${it.topMissedSubItems?.length ? `<div class="an-row-details"><strong>Missed sub-parts:</strong> ${esc(it.topMissedSubItems.join(" · "))}</div>` : ""}
-                    ${it.topDistractors?.length ? `<div class="an-row-details"><strong>Top wrong choices:</strong> ${esc(it.topDistractors.join(" · "))}</div>` : ""}
+                    ${trap ? `<div class="an-row-trap">${esc(trap)}</div>` : ""}
                   </div>
                   <div class="an-row-actions">
-                    <button type="button" class="btn btn-xs btn-ghost" data-copy-item-idx="${idx}">Copy Prompt</button>
+                    <button type="button" class="btn btn-xs btn-ghost" data-copy-item-idx="${idx}">Copy AI Prompt</button>
                   </div>
                 </div>
               `;
@@ -320,20 +325,18 @@ export function createAnalyticsController(
   const renderExamTab = () => {
     const targets = dashboard?.examTargets || [];
     const wsOptions = dashboard?.workspaceOptions || [];
-    const defaultWs = workspaceFilter || wsOptions[0]?.id || "";
+    if (!examTargetWsId || !wsOptions.some((w) => w.id === examTargetWsId)) {
+      examTargetWsId = workspaceFilter || wsOptions[0]?.id || "";
+    }
     const defaultDate = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
     const totalCards = Number(dashboard?.kpis?.totalTrackedCards || 0);
 
     return `
       <form id="anExamForm" class="an-exam-form">
-        <label class="an-field">
-          <span>Workspace</span>
-          <select id="anExamWs" class="an-scope-select" style="min-width:0;max-width:none;width:100%;">
-            ${wsOptions.length === 0
-              ? `<option value="">No workspaces found</option>`
-              : wsOptions.map((w) => `<option value="${esc(w.id)}" ${w.id === defaultWs ? "selected" : ""}>${esc(w.title)}</option>`).join("")}
-          </select>
-        </label>
+        <div class="an-field">
+          <span>Session</span>
+          <div id="anExamWsHost"></div>
+        </div>
         <label class="an-field">
           <span>Exam Name</span>
           <input id="anExamName" type="text" class="input" placeholder="e.g. Pharmacology Midterm" required />
@@ -417,12 +420,13 @@ export function createAnalyticsController(
               const scoreText = s.gradedTotal > 0
                 ? `<span class="${accCls}">${Number(s.gradedAccuracyPercent).toFixed(1)}%</span> (${s.gradedCorrectFinal}/${s.gradedTotal}, first-try ${s.gradedCorrectFirstTry})`
                 : `${s.flashcardTotal} flashcard(s)`;
+              const taxText = s.subject ? `${esc(s.subject)}${s.topic ? ` / ${esc(s.topic)}` : ""} &middot; ` : "";
               return `
                 <div class="an-row">
                   <div class="an-row-main">
                     <div class="an-row-stem">${esc(s.title || s.workspaceId)}</div>
                     <div class="an-row-meta an-tabular">
-                      ${esc(formatShortDateTime(s.completedAtUtc))} &middot; mode: ${esc(s.sessionMode)} &middot; active ${formatDurationMs(s.totalDurationMs)} &middot; ${scoreText}${s.weakItemCount > 0 ? ` &middot; ${s.weakItemCount} weak` : ""}
+                      ${taxText}${esc(formatShortDateTime(s.completedAtUtc))} &middot; mode: ${esc(s.sessionMode)} &middot; active ${formatDurationMs(s.totalDurationMs)} &middot; ${scoreText}${s.weakItemCount > 0 ? ` &middot; ${s.weakItemCount} weak` : ""}
                     </div>
                   </div>
                 </div>
@@ -433,11 +437,181 @@ export function createAnalyticsController(
     `;
   };
 
+  const renderMasteryPanel = () => {
+    const subjectMastery = Array.isArray(dashboard?.subjectMastery) ? dashboard.subjectMastery : [];
+    const activeDrill = subjectFilter || drillSubject;
+    const drilledObj = activeDrill
+      ? subjectMastery.find((s) => String(s.subject || "").toLowerCase() === activeDrill.toLowerCase())
+      : null;
+
+    if (drilledObj) {
+      const topics = Array.isArray(drilledObj.topics) ? drilledObj.topics : [];
+      return `
+        <div class="an-panel-head">
+          <div class="row gap-6 wrap">
+            ${!subjectFilter ? `<button type="button" class="btn btn-xs btn-ghost" id="btnAnMasteryBack">&larr; Subjects</button>` : ""}
+            <h3 class="an-panel-title">${esc(drilledObj.subject)} &rsaquo; Topic Mastery</h3>
+          </div>
+          <span class="an-panel-meta an-tabular">${topics.length} topic(s)</span>
+        </div>
+        ${topics.length === 0
+          ? `<div class="an-panel-meta">No topic telemetry recorded for this subject yet.</div>`
+          : `<div class="an-topic-list">
+              ${topics.map((tm) => {
+                const pct = Math.max(0, Math.min(100, Number(tm.masteryPercent || 0)));
+                const barCls = pct >= 75 ? "" : (pct >= 40 ? "is-warn" : "is-bad");
+                return `
+                  <button type="button" class="an-topic-row an-mastery-btn" data-an-pick-topic="${esc(tm.topic)}" data-an-pick-subject="${esc(drilledObj.subject)}">
+                    <div class="an-topic-top">
+                      <span class="an-topic-name" title="${esc(tm.topic)}">${esc(tm.topic)}</span>
+                      <span class="an-topic-stats an-tabular">
+                        ${pct.toFixed(0)}% &middot; ${tm.masteredCount}/${tm.cardCount} mastered${tm.dueCount > 0 ? ` &middot; ${tm.dueCount} due` : ""}${tm.leechCount > 0 ? ` &middot; <span class="an-sig-bad">${tm.leechCount} leech</span>` : ""}
+                      </span>
+                    </div>
+                    <div class="an-bar-track"><div class="an-bar-fill ${barCls}" style="width:${pct}%"></div></div>
+                  </button>
+                `;
+              }).join("")}
+            </div>`
+        }
+      `;
+    }
+
+    return `
+      <div class="an-panel-head">
+        <h3 class="an-panel-title">Subject Mastery</h3>
+        <span class="an-panel-meta an-tabular">${subjectMastery.length} subject(s)</span>
+      </div>
+      ${subjectMastery.length === 0
+        ? `<div class="an-panel-meta">No mastery telemetry recorded yet.</div>`
+        : `<div class="an-topic-list">
+            ${subjectMastery.map((sm) => {
+              const pct = Math.max(0, Math.min(100, Number(sm.masteryPercent || 0)));
+              const barCls = pct >= 75 ? "" : (pct >= 40 ? "is-warn" : "is-bad");
+              return `
+                <button type="button" class="an-topic-row an-mastery-btn" data-an-drill-subject="${esc(sm.subject)}" title="Click to view Topic Mastery for ${esc(sm.subject)}">
+                  <div class="an-topic-top">
+                    <span class="an-topic-name">${esc(sm.subject)} <span class="muted" style="font-weight:500;font-size:11.5px;">(${sm.topicCount} topic${sm.topicCount === 1 ? "" : "s"})</span></span>
+                    <span class="an-topic-stats an-tabular">
+                      ${pct.toFixed(0)}% &middot; ${sm.masteredCount}/${sm.cardCount} mastered${sm.dueCount > 0 ? ` &middot; ${sm.dueCount} due` : ""}${sm.leechCount > 0 ? ` &middot; <span class="an-sig-bad">${sm.leechCount} leech</span>` : ""}
+                    </span>
+                  </div>
+                  <div class="an-bar-track"><div class="an-bar-fill ${barCls}" style="width:${pct}%"></div></div>
+                </button>
+              `;
+            }).join("")}
+          </div>`
+      }
+    `;
+  };
+
   const bindEvents = () => {
-    containerEl.querySelector("#anScopeSelect")?.addEventListener("change", (e) => {
-      workspaceFilter = e.target.value || "";
-      void loadData(false);
+    const taxonomyOptions = Array.isArray(dashboard?.taxonomyOptions) ? dashboard.taxonomyOptions : [];
+    const wsOptions = Array.isArray(dashboard?.workspaceOptions) ? dashboard.workspaceOptions : [];
+
+    const subjectSelectHost = containerEl.querySelector("#anSubjectScopeHost");
+    if (subjectSelectHost) {
+      mountedSelects.push(mountCustomSelect(subjectSelectHost, {
+        id: "anSubjectScope",
+        value: subjectFilter,
+        options: [
+          { value: "", label: "All Subjects" },
+          ...taxonomyOptions.map((s) => ({ value: s.subject, label: s.subject }))
+        ],
+        ariaLabel: "Filter by Subject",
+        compact: true,
+        onChange: (val) => {
+          subjectFilter = val;
+          topicFilter = "";
+          workspaceFilter = "";
+          drillSubject = val;
+          void loadData(false);
+        }
+      }));
+    }
+
+    const topicSelectHost = containerEl.querySelector("#anTopicScopeHost");
+    if (topicSelectHost) {
+      const selectedSubjObj = taxonomyOptions.find((s) => String(s.subject).toLowerCase() === subjectFilter.toLowerCase());
+      const topicList = selectedSubjObj ? selectedSubjObj.topics : [];
+      mountedSelects.push(mountCustomSelect(topicSelectHost, {
+        id: "anTopicScope",
+        value: topicFilter,
+        options: [
+          { value: "", label: "All Topics" },
+          ...topicList.map((t) => ({ value: t, label: t }))
+        ],
+        ariaLabel: "Filter by Topic",
+        compact: true,
+        disabled: !subjectFilter || topicList.length === 0,
+        onChange: (val) => {
+          topicFilter = val;
+          workspaceFilter = "";
+          void loadData(false);
+        }
+      }));
+    }
+
+    const sessionSelectHost = containerEl.querySelector("#anSessionScopeHost");
+    if (sessionSelectHost) {
+      const filteredWs = wsOptions.filter((w) => {
+        if (subjectFilter && String(w.subject || "").toLowerCase() !== subjectFilter.toLowerCase()) return false;
+        if (topicFilter && String(w.topic || "").toLowerCase() !== topicFilter.toLowerCase()) return false;
+        return true;
+      });
+      mountedSelects.push(mountCustomSelect(sessionSelectHost, {
+        id: "anSessionScope",
+        value: workspaceFilter,
+        options: [
+          { value: "", label: "All Sessions" },
+          ...filteredWs.map((w) => ({ value: w.id, label: w.title }))
+        ],
+        ariaLabel: "Filter by Session",
+        compact: true,
+        onChange: (val) => {
+          workspaceFilter = val;
+          void loadData(false);
+        }
+      }));
+    }
+
+    const examWsHost = containerEl.querySelector("#anExamWsHost");
+    if (examWsHost) {
+      mountedSelects.push(mountCustomSelect(examWsHost, {
+        id: "anExamWs",
+        value: examTargetWsId,
+        options: wsOptions.length > 0
+          ? wsOptions.map((w) => ({ value: w.id, label: w.title }))
+          : [{ value: "", label: "No sessions found", disabled: true }],
+        ariaLabel: "Exam Target Session",
+        compact: true,
+        disabled: wsOptions.length === 0,
+        onChange: (val) => { examTargetWsId = val; }
+      }));
+    }
+
+    containerEl.querySelector("#btnAnMasteryBack")?.addEventListener("click", () => {
+      drillSubject = "";
+      render();
     });
+
+    for (const btn of containerEl.querySelectorAll("[data-an-drill-subject]")) {
+      btn.addEventListener("click", () => {
+        drillSubject = btn.dataset.anDrillSubject || "";
+        render();
+      });
+    }
+
+    for (const btn of containerEl.querySelectorAll("[data-an-pick-topic]")) {
+      btn.addEventListener("click", () => {
+        const subj = btn.dataset.anPickSubject || "";
+        const top = btn.dataset.anPickTopic || "";
+        if (subj && subj !== "Uncategorized") subjectFilter = subj;
+        if (top && top !== "General") topicFilter = top;
+        workspaceFilter = "";
+        void loadData(false);
+      });
+    }
 
     for (const btn of containerEl.querySelectorAll("[data-an-window]")) {
       btn.addEventListener("click", () => {
@@ -448,36 +622,16 @@ export function createAnalyticsController(
     }
 
     containerEl.querySelector("#btnAnStartReview")?.addEventListener("click", () => {
-      onOpenReviewDeck?.({ limit: 30, workspaceId: workspaceFilter || undefined });
+      onOpenReviewDeck?.({ limit: 30, ...getScopeParams() });
     });
 
-    containerEl.querySelector("#btnAnExportReviewPack")?.addEventListener("click", () => {
-      void handleExportReviewPack();
-    });
-
-    containerEl.querySelector("#btnExportReviewPackExam")?.addEventListener("click", () => {
-      void handleExportReviewPack();
-    });
-
-    containerEl.querySelector("#btnAnRepairLinks")?.addEventListener("click", () => {
-      void handleRepairCardLinks();
-    });
-
-    containerEl.querySelector("#btnAnImportReport")?.addEventListener("click", () => {
-      void handleImportFilesPicker();
-    });
-
-    containerEl.querySelector("#btnAnOpenSessionEmpty")?.addEventListener("click", () => {
-      onOpenViewer?.();
-    });
-
-    containerEl.querySelector("#btnAnImportEmpty")?.addEventListener("click", () => {
-      void handleImportFilesPicker();
-    });
-
-    containerEl.querySelector("#btnAnRetry")?.addEventListener("click", () => {
-      void loadData(false);
-    });
+    containerEl.querySelector("#btnAnExportReviewPack")?.addEventListener("click", () => void handleExportReviewPack());
+    containerEl.querySelector("#btnExportReviewPackExam")?.addEventListener("click", () => void handleExportReviewPack());
+    containerEl.querySelector("#btnAnRepairLinks")?.addEventListener("click", () => void handleRepairCardLinks());
+    containerEl.querySelector("#btnAnImportReport")?.addEventListener("click", () => void handleImportFilesPicker());
+    containerEl.querySelector("#btnAnOpenSessionEmpty")?.addEventListener("click", () => onOpenViewer?.());
+    containerEl.querySelector("#btnAnImportEmpty")?.addEventListener("click", () => void handleImportFilesPicker());
+    containerEl.querySelector("#btnAnRetry")?.addEventListener("click", () => void loadData(false));
 
     containerEl.querySelector("#anKpiLeechCard")?.addEventListener("click", () => {
       activeTab = "weak";
@@ -519,11 +673,7 @@ export function createAnalyticsController(
     });
 
     containerEl.querySelector("#btnBuildFocusedDrill")?.addEventListener("click", () => {
-      onOpenCramDeck?.({
-        limit: 30,
-        workspaceId: workspaceFilter || undefined,
-        leechesOnly
-      });
+      onOpenCramDeck?.({ limit: 30, ...getScopeParams(), leechesOnly });
     });
 
     for (const btn of containerEl.querySelectorAll("[data-copy-item-idx]")) {
@@ -538,7 +688,7 @@ export function createAnalyticsController(
 
     containerEl.querySelector("#anExamForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const wsId = containerEl.querySelector("#anExamWs")?.value?.trim();
+      const wsId = examTargetWsId;
       const examName = containerEl.querySelector("#anExamName")?.value?.trim();
       const dateStr = containerEl.querySelector("#anExamDate")?.value?.trim();
       const dailyCap = parseInt(containerEl.querySelector("#anExamCap")?.value || "40", 10) || 40;
@@ -558,7 +708,7 @@ export function createAnalyticsController(
     });
 
     containerEl.querySelector("#btnLaunchCramFromExam")?.addEventListener("click", () => {
-      onOpenCramDeck?.({ limit: 30, workspaceId: workspaceFilter || undefined, leechesOnly: false });
+      onOpenCramDeck?.({ limit: 30, ...getScopeParams(), leechesOnly: false });
     });
 
     for (const btn of containerEl.querySelectorAll("[data-cram-ws]")) {
@@ -579,16 +729,11 @@ export function createAnalyticsController(
       });
     }
 
-    containerEl.querySelector("#btnDropzoneBrowse")?.addEventListener("click", () => {
-      void handleImportFilesPicker();
-    });
+    containerEl.querySelector("#btnDropzoneBrowse")?.addEventListener("click", () => void handleImportFilesPicker());
 
     const dz = containerEl.querySelector("#anDropzone");
     if (dz) {
-      dz.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dz.classList.add("is-dragover");
-      });
+      dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("is-dragover"); });
       dz.addEventListener("dragleave", () => dz.classList.remove("is-dragover"));
       dz.addEventListener("drop", (e) => {
         e.preventDefault();
@@ -597,12 +742,8 @@ export function createAnalyticsController(
       });
     }
 
-    containerEl.querySelector("#btnPickWatchedFolder")?.addEventListener("click", () => {
-      void handleChooseWatchedFolder();
-    });
-    containerEl.querySelector("#btnSyncWatchedNow")?.addEventListener("click", () => {
-      void handleSyncWatchedFolderNow();
-    });
+    containerEl.querySelector("#btnPickWatchedFolder")?.addEventListener("click", () => void handleChooseWatchedFolder());
+    containerEl.querySelector("#btnSyncWatchedNow")?.addEventListener("click", () => void handleSyncWatchedFolderNow());
     containerEl.querySelector("#btnClearWatchedFolder")?.addEventListener("click", () => {
       watchedImportDir = "";
       saveWatchedImportDir("");
@@ -611,6 +752,7 @@ export function createAnalyticsController(
   };
 
   const render = () => {
+    destroySelects();
     if (loading && !dashboard) {
       containerEl.innerHTML = `
         <div class="an-shell">
@@ -651,7 +793,8 @@ export function createAnalyticsController(
       activeLeechCount: 0, totalReviewsInWindow: 0, sessionsInWindow: 0
     };
     const recentSessions = dashboard?.recentSessions || [];
-    const isZeroState = !workspaceFilter && kpis.totalTrackedCards === 0 && recentSessions.length === 0;
+    const hasAnyFilter = Boolean(subjectFilter || topicFilter || workspaceFilter);
+    const isZeroState = !hasAnyFilter && kpis.totalTrackedCards === 0 && recentSessions.length === 0;
 
     if (isZeroState) {
       containerEl.innerHTML = `
@@ -660,7 +803,7 @@ export function createAnalyticsController(
             <span class="an-empty-icon" data-icon="ui/analytics"></span>
             <h2>Study Analytics &amp; Spaced Repetition</h2>
             <p>
-              Complete any lesson in the Viewer or import an offline/Android <code>.analysis.json</code> report to unlock streaks, accuracy trends, 14-day review forecasts, topic mastery maps, leech alerts, and one-click AI remediation prompts.
+              Complete any lesson in the Viewer or import an offline/Android <code>.analysis.json</code> report to unlock streaks, accuracy trends, 14-day review forecasts, Subject &amp; Topic mastery maps, leech alerts, and one-click AI remediation prompts.
             </p>
             <div class="row gap-8 wrap" style="justify-content:center;margin-top:6px;">
               <button type="button" id="btnAnOpenSessionEmpty" class="btn btn-h30 btn-primary">Open a Study Session</button>
@@ -674,8 +817,6 @@ export function createAnalyticsController(
       return;
     }
 
-    const wsOptions = dashboard?.workspaceOptions || [];
-    const topicMastery = dashboard?.topicMastery || [];
     const windowOpts = [
       { id: "7", label: "7d", val: 7 },
       { id: "30", label: "30d", val: 30 },
@@ -699,10 +840,11 @@ export function createAnalyticsController(
       <div class="an-shell">
         <div class="an-header">
           <div class="an-header-left">
-            <select id="anScopeSelect" class="an-scope-select" aria-label="Workspace scope">
-              <option value="">All Workspaces</option>
-              ${wsOptions.map((w) => `<option value="${esc(w.id)}" ${w.id === workspaceFilter ? "selected" : ""}>${esc(w.title)}</option>`).join("")}
-            </select>
+            <div class="an-cascade-bar">
+              <div id="anSubjectScopeHost" class="an-cascade-slot"></div>
+              <div id="anTopicScopeHost" class="an-cascade-slot"></div>
+              <div id="anSessionScopeHost" class="an-cascade-slot"></div>
+            </div>
             <div class="an-seg" role="group" aria-label="Date range">
               ${windowOpts.map((opt) => `
                 <button type="button" class="an-seg-btn ${windowDays === opt.val ? "active" : ""}" data-an-window="${opt.id}">${opt.label}</button>
@@ -760,30 +902,7 @@ export function createAnalyticsController(
           </div>
 
           <div class="an-panel">
-            <div class="an-panel-head">
-              <h3 class="an-panel-title">Knowledge Map (Topic Mastery)</h3>
-              <span class="an-panel-meta an-tabular">${topicMastery.length} topic(s)</span>
-            </div>
-            ${topicMastery.length === 0
-              ? `<div class="an-panel-meta">No topic telemetry recorded yet.</div>`
-              : `<div class="an-topic-list">
-                  ${topicMastery.map((tm) => {
-                    const pct = Math.max(0, Math.min(100, Number(tm.masteryPercent || 0)));
-                    const barCls = pct >= 75 ? "" : (pct >= 40 ? "is-warn" : "is-bad");
-                    return `
-                      <div class="an-topic-row">
-                        <div class="an-topic-top">
-                          <span class="an-topic-name" title="${esc(tm.topicTitle)}">${esc(tm.topicTitle)}</span>
-                          <span class="an-topic-stats an-tabular">
-                            ${pct.toFixed(0)}% &middot; ${tm.masteredCount}/${tm.cardCount} mastered${tm.dueCount > 0 ? ` &middot; ${tm.dueCount} due` : ""}${tm.leechCount > 0 ? ` &middot; <span class="an-sig-bad">${tm.leechCount} leech</span>` : ""}
-                          </span>
-                        </div>
-                        <div class="an-bar-track"><div class="an-bar-fill ${barCls}" style="width:${pct}%"></div></div>
-                      </div>
-                    `;
-                  }).join("")}
-                </div>`
-            }
+            ${renderMasteryPanel()}
           </div>
         </div>
 
@@ -815,6 +934,7 @@ export function createAnalyticsController(
     },
     onDeactivate: () => {
       active = false;
+      destroySelects();
     },
     refresh: () => {
       if (active) void loadData(false);

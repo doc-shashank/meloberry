@@ -112,7 +112,7 @@ public static class AgentsMdRenderer
         sb.AppendLine("### Secondary CLI Tools (discover flags on demand via `mby help <cmd> [subcmd] --json`)");
         sb.AppendLine($"- **Surgical & Batch Draft Edits**: `{cmd} draft --help --json` (`draft patch`, `draft comp`, `draft spec`, `draft batch` for edits without regenerating `session.json`).");
         sb.AppendLine($"- **Media & Upload Vault**: `{cmd} media library --json`, `{cmd} media upload <file> --session <id> --json`, `{cmd} media assets list --unused --json`, `{cmd} media assets prune --json`, `{cmd} media optimize <sha256|file> --json`, `{cmd} media cleanup --json`.");
-        sb.AppendLine($"- **Session Inspection**: `{cmd} session census --json`, `{cmd} session list --json`, `{cmd} session info <sessionId> --json`.");
+        sb.AppendLine($"- **Taxonomy & Session Creation**: Always run `{cmd} taxonomy list --json` first to reuse canonical Subject & Topic names before running `{cmd} session create --subject \"<Subject>\" --topic \"<Topic>\" --title \"<Title>\" --json`. Inspect sessions with `{cmd} session census --json`, `{cmd} session list --json`, `{cmd} session info <sessionId> --json`.");
         sb.AppendLine($"- **Curriculum Presets**: `{cmd} preset list --json`, `{cmd} preset show <id> --json`, `{cmd} preset apply <id> --workspace . --json`.");
         sb.AppendLine($"- **Layout Profiles**: `{cmd} layout get --json` (non-default overrides), `{cmd} layout get mcq --json`, `{cmd} layout set <target> <prop> <val> --json`, `{cmd} layout --help --json`.");
         sb.AppendLine($"- **One-Shot Build & Packages**: `{cmd} build --help --json` (ephemeral/single-file WebApp builds), `{cmd} pkg --help --json` (`.mbypkg` v0 export, course pack, inspect, import, `open-for-edit`).");
@@ -151,7 +151,7 @@ public static class AgentsMdRenderer
         - Inspect and edit the draft using `{{Cmd}} draft get --workspace . --json` and `{{Cmd}} draft sync ./session.json --workspace . --json` (or `{{Cmd}} draft comp` / `{{Cmd}} draft spec`).
         - **Re-export & overwrite the original `.mbypkg`**:
           - `{{Cmd}} draft finalize --workspace . --export-target mbypkg --package-out "{{sourcePackagePath}}" --include-layout --json`
-        - **Export to a new `.mbypkg` + WebApp** (without overwriting the original):
-          - `{{Cmd}} draft finalize --workspace . --export-target both --all-themes --include-layout --json`
+        - **Export to a new WebApp** (without overwriting the original):
+          - `{{Cmd}} draft finalize --workspace . --export-target webApp --all-themes --include-layout --json`
         """;
 }

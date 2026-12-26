@@ -91,9 +91,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Match
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<MatchPayload>(payloadJson, out var mt) &&
             mt is not null &&
             mt.Pairs is { Count: >= 2 } &&

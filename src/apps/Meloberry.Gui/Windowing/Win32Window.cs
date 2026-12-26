@@ -258,6 +258,54 @@ public sealed class Win32Window : IShellWindowBridge, IDisposable
         return false;
     }
 
+    public bool OpenFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path.Trim());
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+            return false;
+
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo(fullPath)
+            {
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1155) // ERROR_NO_ASSOCIATION
+        {
+            try
+            {
+                using var proc = Process.Start(new ProcessStartInfo(fullPath)
+                {
+                    UseShellExecute = true,
+                    Verb = "openas"
+                });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

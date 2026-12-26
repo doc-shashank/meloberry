@@ -66,10 +66,20 @@ public static class ScaffoldGenerator
         {
             var comp = active[i];
             var compTitle = string.IsNullOrWhiteSpace(comp.Title)
-                ? (comp.Kind == BlueprintComponentKind.Quiz ? $"Quiz {i + 1}" : $"Article {i + 1}")
+                ? (comp.Kind switch
+                {
+                    BlueprintComponentKind.Quiz => $"Quiz {i + 1}",
+                    BlueprintComponentKind.CaseStudy => $"Case Study {i + 1}",
+                    _ => $"Article {i + 1}"
+                })
                 : comp.Title.Trim();
             var rawId = !string.IsNullOrWhiteSpace(comp.Id) ? comp.Id.Trim() : compTitle;
-            var fallbackId = comp.Kind == BlueprintComponentKind.Quiz ? $"quiz_{i + 1}" : $"article_{i + 1}";
+            var fallbackId = comp.Kind switch
+            {
+                BlueprintComponentKind.Quiz => $"quiz_{i + 1}",
+                BlueprintComponentKind.CaseStudy => $"case_{i + 1}",
+                _ => $"article_{i + 1}"
+            };
             var compId = RefKeyValidator.GenerateSlug(rawId, fallbackId, usedCompIds);
 
             var specsArray = new JsonArray();
@@ -84,6 +94,8 @@ public static class ScaffoldGenerator
                 };
                 if (!string.IsNullOrWhiteSpace(inst.Subtype))
                     specObj["subtype"] = inst.Subtype.Trim();
+                if (inst.StageIndex > 0)
+                    specObj["stageIndex"] = inst.StageIndex;
 
                 if (DraftReadinessEvaluator.IsSpecFilled(inst))
                 {
@@ -130,7 +142,12 @@ public static class ScaffoldGenerator
             componentsArray.Add(new JsonObject
             {
                 ["id"] = compId,
-                ["kind"] = comp.Kind == BlueprintComponentKind.Quiz ? "quiz" : "article",
+                ["kind"] = comp.Kind switch
+                {
+                    BlueprintComponentKind.Quiz => "quiz",
+                    BlueprintComponentKind.CaseStudy => "caseStudy",
+                    _ => "article"
+                },
                 ["title"] = compTitle,
                 ["specs"] = specsArray
             });
@@ -143,6 +160,10 @@ public static class ScaffoldGenerator
         };
         if (!string.IsNullOrWhiteSpace(description))
             root["description"] = description;
+        if (!string.IsNullOrWhiteSpace(blueprint.Subject))
+            root["subject"] = blueprint.Subject.Trim();
+        if (!string.IsNullOrWhiteSpace(blueprint.Topic))
+            root["topic"] = blueprint.Topic.Trim();
         root["components"] = componentsArray;
 
         var rawJson = root.ToJsonString(JsonOptions);

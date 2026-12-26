@@ -22,11 +22,11 @@ public sealed class SessionIrLoader : ISessionIrLoader
     };
 
     private static readonly HashSet<string> RootKeys = new(StringComparer.Ordinal)
-        { "schemaVersion", "title", "description", "components" };
+        { "schemaVersion", "title", "description", "subject", "topic", "components" };
     private static readonly HashSet<string> ComponentKeys = new(StringComparer.Ordinal)
         { "id", "kind", "title", "quizType", "layoutOverrides", "specs" };
     private static readonly HashSet<string> SpecKeys = new(StringComparer.Ordinal)
-        { "id", "topic", "subtype", "notes", "bodyFile", "data", "layoutOverrides" };
+        { "id", "topic", "subtype", "notes", "bodyFile", "data", "layoutOverrides", "stageIndex" };
 
     private readonly SessionIrSpecParserRegistry _registry;
 
@@ -185,6 +185,8 @@ public sealed class SessionIrLoader : ISessionIrLoader
 
             var title = GetRequiredString(root, "title", "$", issues, null, null, "Session IR requires a non-empty 'title'.");
             var description = GetOptionalString(root, "description", "$", issues, null, null);
+            var subject = GetOptionalString(root, "subject", "$", issues, null, null);
+            var topic = GetOptionalString(root, "topic", "$", issues, null, null);
 
             if (!root.TryGetProperty("components", out var compsEl) || compsEl.ValueKind != JsonValueKind.Array)
             {
@@ -212,7 +214,7 @@ public sealed class SessionIrLoader : ISessionIrLoader
                 CheckAllowedKeys(compEl, compPath, ComponentKeys, issues, null, null);
 
                 var compIdRaw = GetOptionalString(compEl, "id", compPath, issues, null, null);
-                var kindRaw = GetRequiredString(compEl, "kind", compPath, issues, compIdRaw, null, "Component requires explicit 'kind' ('article' or 'quiz').");
+                var kindRaw = GetRequiredString(compEl, "kind", compPath, issues, compIdRaw, null, "Component requires explicit 'kind' ('article', 'quiz', or 'caseStudy').");
                 var compTitle = GetRequiredString(compEl, "title", compPath, issues, compIdRaw, null, "Component requires a non-empty 'title'.");
                 var quizTypeRaw = GetOptionalString(compEl, "quizType", compPath, issues, compIdRaw, null);
                 var compLayoutOverrides = GetOptionalLayoutOverrides(compEl, "layoutOverrides", compPath, issues, compIdRaw, null);
@@ -233,15 +235,17 @@ public sealed class SessionIrLoader : ISessionIrLoader
 
                 bool isArticle = string.Equals(kindRaw, "article", StringComparison.Ordinal);
                 bool isQuiz = string.Equals(kindRaw, "quiz", StringComparison.Ordinal);
-                if (kindRaw is not null && !isArticle && !isQuiz)
-                    issues.Add(new($"{compPath}.kind", "Json.InvalidSpec", $"Invalid component kind '{kindRaw}'. Expected 'article' or 'quiz'.", null, normalizedCompId, null));
+                bool isCaseStudy = string.Equals(kindRaw, "caseStudy", StringComparison.Ordinal) ||
+                                   string.Equals(kindRaw, "case-study", StringComparison.OrdinalIgnoreCase);
+                if (kindRaw is not null && !isArticle && !isQuiz && !isCaseStudy)
+                    issues.Add(new($"{compPath}.kind", "Json.InvalidSpec", $"Invalid component kind '{kindRaw}'. Expected 'article', 'quiz', or 'caseStudy'.", null, normalizedCompId, null));
 
-                if (isArticle && quizTypeRaw is not null)
-                    issues.Add(new($"{compPath}.quizType", "Json.InvalidFieldForType", "Article component cannot specify 'quizType'.", null, normalizedCompId, null));
+                if ((isArticle || isCaseStudy) && quizTypeRaw is not null)
+                    issues.Add(new($"{compPath}.quizType", "Json.InvalidFieldForType", $"{(isCaseStudy ? "CaseStudy" : "Article")} component cannot specify 'quizType'.", null, normalizedCompId, null));
                 if (isQuiz && quizTypeRaw is not null && quizTypeRaw is not ("mcq" or "flashcard" or "mixed"))
                     issues.Add(new($"{compPath}.quizType", "Json.InvalidSpec", $"Invalid quizType '{quizTypeRaw}'. Expected 'mcq', 'flashcard', or 'mixed'.", null, normalizedCompId, null));
 
-                var effectiveCompId = normalizedCompId ?? (isQuiz ? $"q{cIdx + 1}" : $"a{cIdx + 1}");
+                var effectiveCompId = normalizedCompId ?? (isQuiz ? $"q{cIdx + 1}" : (isCaseStudy ? $"case_{cIdx + 1}" : $"a{cIdx + 1}"));
                 usedSessionRefs.Add(effectiveCompId);
 
                 if (!compEl.TryGetProperty("specs", out var specsEl) || specsEl.ValueKind != JsonValueKind.Array)
@@ -278,6 +282,9 @@ public sealed class SessionIrLoader : ISessionIrLoader
                     var notes = GetOptionalString(specEl, "notes", specPath, issues, effectiveCompId, specIdRaw);
                     var bodyFile = GetOptionalString(specEl, "bodyFile", specPath, issues, effectiveCompId, specIdRaw);
                     var specOverrides = GetOptionalLayoutOverrides(specEl, "layoutOverrides", specPath, issues, effectiveCompId, specIdRaw);
+                    int stageIndex = 0;
+                    if (specEl.TryGetProperty("stageIndex", out var stageEl) && stageEl.ValueKind == JsonValueKind.Number && stageEl.TryGetInt32(out var parsedStage))
+                        stageIndex = Math.Max(0, parsedStage);
 
                     JsonElement? dataEl = null;
                     if (specEl.TryGetProperty("data", out var rawDataEl))
@@ -327,13 +334,16 @@ public sealed class SessionIrLoader : ISessionIrLoader
                         if (!ContentTopicCatalog.IsArticleTopic(normTopic))
                         {
                             var hint = ContentTopicCatalog.IsQuizTopic(normTopic)
-                                ? $"Topic '{normTopic}' is quiz-only; place it inside a 'quiz' component."
+                                ? $"Topic '{normTopic}' is quiz-only; place it inside a 'quiz' or 'caseStudy' component."
                                 : $"Valid article topics: {string.Join(", ", ContentTopicCatalog.ArticleTopics)}.";
                             issues.Add(new($"{specPath}.topic", "Draft.InvalidTopic", $"Topic '{normTopic}' is not valid for article component '{effectiveCompId}'.", hint, effectiveCompId, effectiveSpecId));
                         }
                         else
                         {
+                            int prevCount = blocks.Count;
                             await ParseArticleSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specPath, effectiveCompId, effectiveSpecId, blocks, links, issues, ct);
+                            if (stageIndex > 0)
+                                for (int bi = prevCount; bi < blocks.Count; bi++) blocks[bi] = blocks[bi] with { StageIndex = stageIndex };
                         }
                     }
                     else if (isQuiz)
@@ -341,13 +351,40 @@ public sealed class SessionIrLoader : ISessionIrLoader
                         if (!ContentTopicCatalog.IsQuizTopic(normTopic))
                         {
                             var hint = ContentTopicCatalog.IsArticleTopic(normTopic)
-                                ? $"Topic '{normTopic}' is article-only; place it inside an 'article' component."
+                                ? $"Topic '{normTopic}' is article-only; place it inside an 'article' or 'caseStudy' component."
                                 : $"Valid quiz topics: {string.Join(", ", ContentTopicCatalog.QuizTopics)}.";
                             issues.Add(new($"{specPath}.topic", "Draft.InvalidTopic", $"Topic '{normTopic}' is not valid for quiz component '{effectiveCompId}'.", hint, effectiveCompId, effectiveSpecId));
                         }
                         else
                         {
+                            int prevCount = questions.Count;
                             await ParseQuizSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specOverrides, specPath, effectiveCompId, effectiveSpecId, 0, questions, issues, ct);
+                            if (stageIndex > 0)
+                                for (int qi = prevCount; qi < questions.Count; qi++) questions[qi] = questions[qi] with { StageIndex = stageIndex };
+                        }
+                    }
+                    else if (isCaseStudy)
+                    {
+                        if (ContentTopicCatalog.IsArticleTopic(normTopic))
+                        {
+                            if (specOverrides is { Count: > 0 })
+                                issues.Add(new($"{specPath}.layoutOverrides", "Json.InvalidFieldForType", "Case vignette blocks cannot specify 'layoutOverrides'; place layoutOverrides on the caseStudy component.", null, effectiveCompId, effectiveSpecId));
+                            int prevCount = blocks.Count;
+                            await ParseArticleSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specPath, effectiveCompId, effectiveSpecId, blocks, links, issues, ct);
+                            if (stageIndex > 0)
+                                for (int bi = prevCount; bi < blocks.Count; bi++) blocks[bi] = blocks[bi] with { StageIndex = stageIndex };
+                        }
+                        else if (ContentTopicCatalog.IsQuizTopic(normTopic))
+                        {
+                            int prevCount = questions.Count;
+                            await ParseQuizSpecAsync(normTopic, dataEl, bodyFile, baseDir, validatedSpecRef, specOverrides, specPath, effectiveCompId, effectiveSpecId, 0, questions, issues, ct);
+                            if (stageIndex > 0)
+                                for (int qi = prevCount; qi < questions.Count; qi++) questions[qi] = questions[qi] with { StageIndex = stageIndex };
+                        }
+                        else
+                        {
+                            issues.Add(new($"{specPath}.topic", "Draft.InvalidTopic", $"Topic '{normTopic}' is not valid for caseStudy component '{effectiveCompId}'.",
+                                $"Valid caseStudy topics: {string.Join(", ", ContentTopicCatalog.AllTopics)}.", effectiveCompId, effectiveSpecId));
                         }
                     }
 
@@ -377,24 +414,25 @@ public sealed class SessionIrLoader : ISessionIrLoader
                     sIdx++;
                 }
 
-                if (isArticle || isQuiz)
+                if (isArticle || isQuiz || isCaseStudy)
                 {
+                    var canonicalKind = isQuiz ? "quiz" : (isCaseStudy ? "caseStudy" : "article");
                     declComponents.Add(new DeclarativeComponentSpec(
-                        Kind: isQuiz ? "quiz" : "article",
+                        Kind: canonicalKind,
                         Title: compTitle ?? effectiveCompId,
-                        QuizType: isQuiz ? (quizTypeRaw ?? "mixed") : null,
-                        Blocks: isArticle ? blocks : null,
-                        Questions: isQuiz ? questions : null,
+                        QuizType: isQuiz ? (quizTypeRaw ?? "mixed") : (isCaseStudy ? "mixed" : null),
+                        Blocks: (isArticle || isCaseStudy) ? blocks : null,
+                        Questions: (isQuiz || isCaseStudy) ? questions : null,
                         LayoutOverrides: compLayoutOverrides,
                         Ref: normalizedCompId,
                         SourceDirectory: baseDir,
-                        Links: isArticle && links.Count > 0 ? links : null));
+                        Links: (isArticle || isCaseStudy) && links.Count > 0 ? links : null));
 
                     if (workspaceDirForDraft is not null)
                     {
                         docComponents.Add(new SessionIrComponentDocument(
                             Id: effectiveCompId,
-                            Kind: isQuiz ? "quiz" : "article",
+                            Kind: canonicalKind,
                             Title: compTitle ?? effectiveCompId,
                             Specs: docItems));
                     }
@@ -413,14 +451,18 @@ public sealed class SessionIrLoader : ISessionIrLoader
                     Blocks: null,
                     Questions: null,
                     LayoutOverrides: null,
-                    AssetBaseDirectory: baseDir)
+                    AssetBaseDirectory: baseDir,
+                    Subject: subject,
+                    Topic: topic)
                 : null;
 
             SessionIrDocument? irDoc = workspaceDirForDraft is not null
                 ? new SessionIrDocument(
                     Title: title ?? "Study Module",
                     Description: description,
-                    Components: docComponents)
+                    Components: docComponents,
+                    Subject: subject,
+                    Topic: topic)
                 : null;
 
             return new SessionIrLoadResult(applySpec, irDoc, issues);

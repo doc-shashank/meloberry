@@ -13,7 +13,9 @@ public sealed class StudySession
         string? activeComponentId,
         List<SessionComponent> components,
         string? name = null,
-        string? description = null)
+        string? description = null,
+        string? subject = null,
+        string? topic = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
@@ -23,6 +25,8 @@ public sealed class StudySession
         ActiveComponentId = activeComponentId;
         Name = string.IsNullOrWhiteSpace(name) ? id : name.Trim();
         Description = description?.Trim() ?? string.Empty;
+        Subject = subject?.Trim() ?? string.Empty;
+        Topic = topic?.Trim() ?? string.Empty;
         _components = components;
         IndexedListReorderer.SortInPlace(_components);
     }
@@ -32,12 +36,18 @@ public sealed class StudySession
     public string? ActiveComponentId { get; private set; }
     public string Name { get; private set; }
     public string Description { get; private set; }
+    public string Subject { get; private set; }
+    public string Topic { get; private set; }
     public IReadOnlyList<SessionComponent> Components => _components;
 
-    public static Result<StudySession> Create(string id, string workingDirectory) =>
+    public static Result<StudySession> Create(
+        string id,
+        string workingDirectory,
+        string? subject = null,
+        string? topic = null) =>
         string.IsNullOrWhiteSpace(workingDirectory)
             ? SessionErrors.InvalidWorkingDirectory(workingDirectory)
-            : new StudySession(id, workingDirectory, null, [], id, string.Empty);
+            : new StudySession(id, workingDirectory, null, [], id, string.Empty, subject, topic);
 
     public static StudySession Rehydrate(
         string id,
@@ -45,8 +55,10 @@ public sealed class StudySession
         string? activeComponentId,
         IEnumerable<SessionComponent> components,
         string? name = null,
-        string? description = null) =>
-        new(id, workingDirectory, activeComponentId, [.. components], name, description);
+        string? description = null,
+        string? subject = null,
+        string? topic = null) =>
+        new(id, workingDirectory, activeComponentId, [.. components], name, description, subject, topic);
 
     public Result SetName(string name)
     {
@@ -61,6 +73,13 @@ public sealed class StudySession
         return Result.Success();
     }
 
+    public Result SetTaxonomy(string? subject, string? topic)
+    {
+        Subject = (subject ?? string.Empty).Trim();
+        Topic = (topic ?? string.Empty).Trim();
+        return Result.Success();
+    }
+
     public Result<SessionComponent> AddComponent(
         string componentId,
         ComponentKind kind,
@@ -71,6 +90,7 @@ public sealed class StudySession
         {
             ComponentKind.Article => SessionComponent.CreateArticle(componentId, Id, 1),
             ComponentKind.Quiz => SessionComponent.CreateQuiz(componentId, Id, 1, quizType ?? QuizType.Mixed, WorkingDirectory),
+            ComponentKind.CaseStudy => SessionComponent.CreateCaseStudy(componentId, Id, 1, WorkingDirectory),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported component kind.")
         };
 
@@ -100,8 +120,8 @@ public sealed class StudySession
         var dst = FindComponent(targetCompId);
         if (src is null) return ComponentErrors.NotFound(sourceCompId);
         if (dst is null) return ComponentErrors.NotFound(targetCompId);
-        if (src.Kind != ComponentKind.Article) return ComponentErrors.WrongKind(src.Id, "article");
-        if (dst.Kind != ComponentKind.Article) return ComponentErrors.WrongKind(dst.Id, "article");
+        if (!src.SupportsArticleBlocks) return ComponentErrors.WrongKind(src.Id, "article");
+        if (!dst.SupportsArticleBlocks) return ComponentErrors.WrongKind(dst.Id, "article");
 
         if (src.Id == dst.Id)
         {
@@ -130,8 +150,8 @@ public sealed class StudySession
         var dst = FindComponent(targetCompId);
         if (src is null) return ComponentErrors.NotFound(sourceCompId);
         if (dst is null) return ComponentErrors.NotFound(targetCompId);
-        if (src.Kind != ComponentKind.Quiz || src.Quiz is null) return ComponentErrors.WrongKind(src.Id, "quiz");
-        if (dst.Kind != ComponentKind.Quiz || dst.Quiz is null) return ComponentErrors.WrongKind(dst.Id, "quiz");
+        if (!src.SupportsQuestions || src.Quiz is null) return ComponentErrors.WrongKind(src.Id, "quiz");
+        if (!dst.SupportsQuestions || dst.Quiz is null) return ComponentErrors.WrongKind(dst.Id, "quiz");
 
         var existing = src.Quiz.FindQuestion(questionId);
         if (existing is null) return QuestionErrors.NotFound(questionId);

@@ -1002,10 +1002,10 @@ internal static class MbypkgReader
             if (!compRefRes.IsSuccess) return compRefRes.Error!;
 
             Quiz? quiz = null;
-            if (kind == ComponentKind.Quiz)
+            if (kind is ComponentKind.Quiz or ComponentKind.CaseStudy)
             {
                 if (c.Quiz is null)
-                    return new Error("Package.InvalidWorkspace", $"Quiz component '{c.Id}' is missing its quiz payload.", ErrorType.Validation);
+                    return new Error("Package.InvalidWorkspace", $"{kind} component '{c.Id}' is missing its quiz payload.", ErrorType.Validation);
                 if (!IsSafeSingleSegmentId(c.Quiz.Id) || !string.Equals(c.Quiz.Id, c.Id, StringComparison.Ordinal))
                     return new Error("Package.InvalidWorkspace", $"Component quiz ID '{c.Quiz.Id}' must match component ID '{c.Id}'.", ErrorType.Validation);
                 var qRes = RehydrateQuizSafe(c.Quiz, storageDir, usedRefs);
@@ -1048,29 +1048,30 @@ internal static class MbypkgReader
                 if (DomainContentSpecRegistry.TryGetByBlockKind(bKind, out var blockDescriptor) &&
                     !blockDescriptor.IsValidPackagePayload(
                         b.PayloadJson,
-                        path => IsSafeRelativeAssetPath(path, storageDir),
-                        allowCaseGroup: false,
-                        validateCaseSubQuestion: static _ => false))
+                        path => IsSafeRelativeAssetPath(path, storageDir)))
                 {
                     return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for {blockDescriptor.Topic} block '{b.Id}'.", ErrorType.Validation);
                 }
 
                 blocks.Add(ArticleBlock.Rehydrate(b.Id, c.Id, b.Index, bKind, b.TextContent, b.ImagePath,
-                    refKey: blockRefRes.Value, caption: b.Caption, alt: b.Alt, calloutTone: calloutTone, title: b.Title, payloadJson: blockPayloadJson));
+                    refKey: blockRefRes.Value, caption: b.Caption, alt: b.Alt, calloutTone: calloutTone, title: b.Title, payloadJson: blockPayloadJson, stageIndex: b.StageIndex));
             }
 
-            IReadOnlyList<string> compTargets = kind == ComponentKind.Article
-                ? ["article", .. ContentTopicCatalog.ArticleTopics]
-                : quiz?.Type == QuizType.Flashcard
+            IReadOnlyList<string> compTargets = kind switch
+            {
+                ComponentKind.Article => ["article", .. ContentTopicCatalog.ArticleTopics],
+                ComponentKind.CaseStudy => ["case-study", "article", .. ContentTopicCatalog.ArticleTopics, .. ContentTopicCatalog.QuizTopics],
+                _ => quiz?.Type == QuizType.Flashcard
                     ? ["flashcard"]
-                    : ContentTopicCatalog.QuizTopics;
+                    : ContentTopicCatalog.QuizTopics
+            };
             var ovRes = ValidateOverrides(compTargets, c.LayoutOverrides);
             if (!ovRes.IsSuccess) return ovRes.Error!;
 
             List<ArticleLinkCard>? linkCards = null;
             if (c.Links is { Count: > 0 })
             {
-                if (kind != ComponentKind.Article)
+                if (kind is not (ComponentKind.Article or ComponentKind.CaseStudy))
                     return new Error("Package.InvalidWorkspace", $"Non-article component '{c.Id}' cannot contain article links.", ErrorType.Validation);
                 linkCards = new List<ArticleLinkCard>(c.Links.Count);
                 foreach (var lc in c.Links)
@@ -1089,7 +1090,7 @@ internal static class MbypkgReader
             comps.Add(SessionComponent.Rehydrate(c.Id, dto.Id, c.Index, kind, quiz, blocks, ovRes.Value, c.Title, compRefRes.Value, linkCards));
         }
 
-        return StudySession.Rehydrate(dto.Id, storageDir, dto.ActiveComponentId, comps, dto.Name, dto.Description);
+        return StudySession.Rehydrate(dto.Id, storageDir, dto.ActiveComponentId, comps, dto.Name, dto.Description, dto.Subject, dto.Topic);
     }
 
     private static Result<Quiz> RehydrateQuizSafe(QuizPackageDto dto, string storageDir, HashSet<string>? sharedUsedRefs = null)
@@ -1155,49 +1156,34 @@ internal static class MbypkgReader
                     : [specTarget, baseTarget];
                 var ovRes = ValidateOverrides(qTargets, q.LayoutOverrides);
                 if (!ovRes.IsSuccess) return ovRes.Error!;
-                bool validPayload = IsValidPackagePayloadQuestion(parsedQType, q.PayloadJson, storageDir, allowCaseGroup: true);
+                bool validPayload = IsValidPackagePayloadQuestion(parsedQType, q.PayloadJson, storageDir);
                 if (!validPayload)
                     return new Error("Package.InvalidWorkspace", $"Invalid or missing payloadJson for {parsedQType} question '{q.Id}'.", ErrorType.Validation);
 
-                questions.Add(PayloadQuestion.Rehydrate(q.Id, dto.Id, q.Index, parsedQType, q.PayloadJson!, ovRes.Value, qRefRes.Value));
+                var pq = PayloadQuestion.Rehydrate(q.Id, dto.Id, q.Index, parsedQType, q.PayloadJson!, ovRes.Value, qRefRes.Value);
+                if (q.StageIndex > 0) pq.SetStageIndex(q.StageIndex);
+                questions.Add(pq);
             }
             else
             {
                 return new Error("Package.InvalidWorkspace", $"Unsupported question type '{q.QuestionType}'.", ErrorType.Validation);
             }
+
+            if (q.StageIndex > 0 && questions.Count > 0 && questions[^1].Id == q.Id)
+                questions[^1].SetStageIndex(q.StageIndex);
         }
 
         return Quiz.Rehydrate(dto.Id, qType, storageDir, questions, dto.Name, dto.Description);
     }
 
-    private static bool IsValidPackagePayloadQuestion(QuestionType parsedQType, string? payloadJson, string storageDir, bool allowCaseGroup)
+    private static bool IsValidPackagePayloadQuestion(QuestionType parsedQType, string? payloadJson, string storageDir)
     {
         if (!DomainContentSpecRegistry.TryGetByQuestionType(parsedQType, out var descriptor))
             return false;
 
         return descriptor.IsValidPackagePayload(
             payloadJson,
-            path => IsSafeRelativeAssetPath(path, storageDir),
-            allowCaseGroup,
-            sub => IsValidCaseSubQuestion(sub, storageDir));
-    }
-
-    private static bool IsValidCaseSubQuestion(CaseSubQuestion? sub, string storageDir)
-    {
-        if (sub is null || !Quiz.TryParseQuestionType(sub.Type, out var subType) || subType == QuestionType.CaseGroup)
-            return false;
-
-        if (subType == QuestionType.Mcq)
-            return sub.Mcq is not null
-                   && IsSafeRelativeAssetPath(sub.Mcq.ImagePath, storageDir)
-                   && (sub.Mcq.Options ?? []).All(o => o is not null && o.Index >= 1 && IsSafeRelativeAssetPath(o.ImagePath, storageDir));
-
-        if (subType == QuestionType.Flashcard)
-            return sub.Flashcard is not null
-                   && IsSafeRelativeAssetPath(sub.Flashcard.Front.ImagePath, storageDir)
-                   && IsSafeRelativeAssetPath(sub.Flashcard.Back.ImagePath, storageDir);
-
-        return IsValidPackagePayloadQuestion(subType, sub.PayloadJson, storageDir, allowCaseGroup: false);
+            path => IsSafeRelativeAssetPath(path, storageDir));
     }
 
     private static Result<FlashcardSide> RehydrateSideSafe(SidePackageDto? side, string storageDir)

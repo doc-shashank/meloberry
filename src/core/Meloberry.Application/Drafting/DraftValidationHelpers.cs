@@ -197,7 +197,9 @@ internal static class DraftValidationHelpers
             Id: c.Id,
             Kind: string.Equals(c.Kind, "quiz", StringComparison.OrdinalIgnoreCase)
                 ? BlueprintComponentKind.Quiz
-                : BlueprintComponentKind.Article,
+                : (string.Equals(c.Kind, "caseStudy", StringComparison.OrdinalIgnoreCase) || string.Equals(c.Kind, "case-study", StringComparison.OrdinalIgnoreCase)
+                    ? BlueprintComponentKind.CaseStudy
+                    : BlueprintComponentKind.Article),
             Title: c.Title,
             OrderedItems: c.Specs.Select(s =>
             {

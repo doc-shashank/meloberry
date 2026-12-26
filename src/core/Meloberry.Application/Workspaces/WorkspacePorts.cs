@@ -15,13 +15,15 @@ public sealed record WorkspaceListItem(
     int ItemCount,
     string? Title = null,
     string? Description = null,
-    string Status = "Published",
+    string Status = "Ready",
     string? LastError = null,
     int ArticleCount = 0,
     int QuestionCount = 0,
     DateTimeOffset? CreatedAtUtc = null,
     DateTimeOffset? UpdatedAtUtc = null,
-    bool IsActiveInGui = false);
+    bool IsActiveInGui = false,
+    string Subject = "",
+    string Topic = "");
 
 public interface IWorkspaceRepository
 {
@@ -52,6 +54,9 @@ public interface IWorkspaceRepository
         string storageDirectory,
         int articleCount,
         int questionCount,
+        string? subject = null,
+        string? topic = null,
+        bool? forceDraftStatus = null,
         CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
@@ -59,6 +64,8 @@ public interface IWorkspaceRepository
         string sessionId,
         string title,
         string? description = null,
+        string? subject = null,
+        string? topic = null,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Result<WorkspaceListItem>.Failure(SessionErrors.NotFound(sessionId)));
 

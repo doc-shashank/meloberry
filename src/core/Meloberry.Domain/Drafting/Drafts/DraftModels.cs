@@ -5,7 +5,7 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Domain.Drafting.Drafts;
 
 public enum DraftWorkflowMode { Direct, LiveAgent }
-public enum DraftExportTarget { WebApp, Mbypkg, Both }
+public enum DraftExportTarget { LocalOnly, WebApp, Mbypkg }
 
 public sealed record DraftSourceAttachment(
     string Name,
@@ -56,7 +56,9 @@ public sealed record WorkspaceDraftSnapshot(
     bool UsePdfExtraction = false,
     bool AllowPlaceholdersOnFinalize = false,
     bool AgentsMdExists = false,
-    string? PublishedSessionId = null);
+    string? PublishedSessionId = null,
+    string? Subject = null,
+    string? Topic = null);
 
 public sealed record DraftMutationOutcome(
     string Op,
@@ -95,22 +97,28 @@ public static class DraftErrors
                 ? $"{kind} component '{componentId}'"
                 : $"a {kind} component";
 
-        var oppositeKind = kind == BlueprintComponentKind.Article
-            ? BlueprintComponentKind.Quiz
-            : BlueprintComponentKind.Article;
-        var oppositeLabel = oppositeKind.ToString().ToLowerInvariant();
-
         string hint;
-        if (WorkspaceDraft.IsValidTopicForKind(normalized, oppositeKind))
+        if (kind == BlueprintComponentKind.CaseStudy)
         {
-            hint = $"Topic '{normalized}' is a {oppositeLabel}-only topic. Add it to a '{oppositeLabel}' component instead.";
+            hint = $"Valid case-study topics: {string.Join(", ", ContentTopicCatalog.AllTopics)}.";
         }
         else
         {
-            var validTopics = kind == BlueprintComponentKind.Article
-                ? ContentTopicCatalog.ArticleTopics
-                : ContentTopicCatalog.QuizTopics;
-            hint = $"Valid {kind.ToString().ToLowerInvariant()} topics: {string.Join(", ", validTopics)}.";
+            var oppositeKind = kind == BlueprintComponentKind.Article
+                ? BlueprintComponentKind.Quiz
+                : BlueprintComponentKind.Article;
+            var oppositeLabel = oppositeKind.ToString().ToLowerInvariant();
+            if (WorkspaceDraft.IsValidTopicForKind(normalized, oppositeKind))
+            {
+                hint = $"Topic '{normalized}' is a {oppositeLabel}-only topic. Add it to a '{oppositeLabel}' component instead.";
+            }
+            else
+            {
+                var validTopics = kind == BlueprintComponentKind.Article
+                    ? ContentTopicCatalog.ArticleTopics
+                    : ContentTopicCatalog.QuizTopics;
+                hint = $"Valid {kind.ToString().ToLowerInvariant()} topics: {string.Join(", ", validTopics)}.";
+            }
         }
 
         return new("Draft.InvalidTopic", $"Topic '{topic}' is not valid for {compLabel}.", ErrorType.Validation, Hint: hint);

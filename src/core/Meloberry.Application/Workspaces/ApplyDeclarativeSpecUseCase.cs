@@ -165,6 +165,8 @@ public sealed class WorkspaceApplyHandler(
             }
             if (spec.Description is not null)
                 session.SetDescription(spec.Description);
+            if (!string.IsNullOrWhiteSpace(spec.Subject) || !string.IsNullOrWhiteSpace(spec.Topic))
+                session.SetTaxonomy(spec.Subject, spec.Topic);
 
             var usedRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var compsList = spec.Components ?? [];
@@ -260,9 +262,14 @@ public sealed class WorkspaceApplyHandler(
                 quizType = QuizType.Mixed;
             }
         }
+        else if (kindStr is "casestudy" or "case-study" or "case_study")
+        {
+            kind = ComponentKind.CaseStudy;
+            quizType = QuizType.Mixed;
+        }
         else
         {
-            return new Error("Json.InvalidSpec", $"Unsupported component kind '{compSpec.Kind}'. Use 'article' or 'quiz'.", ErrorType.Validation);
+            return new Error("Json.InvalidSpec", $"Unsupported component kind '{compSpec.Kind}'. Use 'article', 'quiz', or 'caseStudy'.", ErrorType.Validation);
         }
 
         var compId = idGenerator.NewComponentId();
@@ -281,8 +288,18 @@ public sealed class WorkspaceApplyHandler(
         {
             var seed = !string.IsNullOrWhiteSpace(compSpec.Title)
                 ? compSpec.Title
-                : (kind == ComponentKind.Article ? "article" : "quiz");
-            var fallback = kind == ComponentKind.Article ? "article" : "quiz";
+                : kind switch
+                {
+                    ComponentKind.Article => "article",
+                    ComponentKind.CaseStudy => "case",
+                    _ => "quiz"
+                };
+            var fallback = kind switch
+            {
+                ComponentKind.Article => "article",
+                ComponentKind.CaseStudy => "case",
+                _ => "quiz"
+            };
             var autoGenAvoid = new HashSet<string>(usedRefs, StringComparer.OrdinalIgnoreCase);
             autoGenAvoid.UnionWith(reservedExplicitRefs);
             var autoRef = RefKeyValidator.GenerateSlug(seed, fallback, autoGenAvoid);
@@ -312,11 +329,13 @@ public sealed class WorkspaceApplyHandler(
             WorkspaceAssetStaging.CopyConfinedImageAsync(
                 rawPath, compAssetDir, storageDir, contentInspector, token, specRootDir, uploadVaultStore, vaultSessionId);
 
-        if (comp.Kind == ComponentKind.Article)
-        {
-            if (compSpec.Questions is { Count: > 0 })
-                return new Error("Json.InvalidFieldForType", "Article component cannot specify 'questions[]'.", ErrorType.Validation);
+        if (comp.Kind == ComponentKind.Article && compSpec.Questions is { Count: > 0 })
+            return new Error("Json.InvalidFieldForType", "Article component cannot specify 'questions[]'.", ErrorType.Validation);
+        if (comp.Kind == ComponentKind.Quiz && (compSpec.Blocks is { Count: > 0 } || compSpec.Links is { Count: > 0 }))
+            return new Error("Json.InvalidFieldForType", "Quiz component cannot specify article 'blocks[]' or 'links[]'.", ErrorType.Validation);
 
+        if (comp.SupportsArticleBlocks)
+        {
             foreach (var b in compSpec.Blocks ?? [])
             {
                 var blockId = idGenerator.NewArticleBlockId();
@@ -325,6 +344,7 @@ public sealed class WorkspaceApplyHandler(
                 if (!blockRes.IsSuccess) return blockRes.Error!;
 
                 var created = blockRes.Value;
+                if (b.StageIndex > 0) created.SetStageIndex(b.StageIndex);
                 var mdBlockAssets = new List<string>();
                 WorkspaceAssetCollector.CollectMarkdownBlockAssets(created, mdBlockAssets);
                 if (mdBlockAssets.Count > 0)
@@ -357,36 +377,35 @@ public sealed class WorkspaceApplyHandler(
                 var addRes = comp.AddOrReplaceLinkCard(new ArticleLinkCard(l.Id, l.Title, l.Text, storedImg));
                 if (!addRes.IsSuccess) return addRes.Error!;
             }
-
-            return Result.Success();
         }
 
-        if (compSpec.Blocks is { Count: > 0 } || compSpec.Links is { Count: > 0 })
-            return new Error("Json.InvalidFieldForType", "Quiz component cannot specify article 'blocks[]' or 'links[]'.", ErrorType.Validation);
-
-        var quiz = comp.Quiz!;
-        foreach (var qSpec in compSpec.Questions ?? [])
+        if (comp.SupportsQuestions && comp.Quiz is not null)
         {
-            var qId = idGenerator.NewQuestionId();
-            var matRes = await SpecMaterializer.MaterializeQuestionAsync(
-                qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, specRootDir, sidecarFileReader, ResolveImageAsync, ct);
-            if (!matRes.IsSuccess) return matRes.Error!;
-
-            var mdQuestionAssets = new List<string>();
-            WorkspaceAssetCollector.CollectMarkdownQuestionAssets(matRes.Value, mdQuestionAssets);
-            if (mdQuestionAssets.Count > 0)
+            var quiz = comp.Quiz;
+            foreach (var qSpec in compSpec.Questions ?? [])
             {
-                var stageRes = await WorkspaceAssetStaging.StageMarkdownReferencedAssetsAsync(
-                    mdQuestionAssets, compAssetDir, storageDir, contentInspector, ct, specRootDir, uploadVaultStore, vaultSessionId);
-                if (!stageRes.IsSuccess) return stageRes.Error!;
+                var qId = idGenerator.NewQuestionId();
+                var matRes = await SpecMaterializer.MaterializeQuestionAsync(
+                    qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, specRootDir, sidecarFileReader, ResolveImageAsync, ct);
+                if (!matRes.IsSuccess) return matRes.Error!;
+                if (qSpec.StageIndex > 0) matRes.Value.SetStageIndex(qSpec.StageIndex);
+
+                var mdQuestionAssets = new List<string>();
+                WorkspaceAssetCollector.CollectMarkdownQuestionAssets(matRes.Value, mdQuestionAssets);
+                if (mdQuestionAssets.Count > 0)
+                {
+                    var stageRes = await WorkspaceAssetStaging.StageMarkdownReferencedAssetsAsync(
+                        mdQuestionAssets, compAssetDir, storageDir, contentInspector, ct, specRootDir, uploadVaultStore, vaultSessionId);
+                    if (!stageRes.IsSuccess) return stageRes.Error!;
+                }
+
+                if (matRes.Value.RefKey is not null && !usedRefs.Add(matRes.Value.RefKey))
+                    return AddressErrors.DuplicateRef(matRes.Value.RefKey);
+
+                var insRes = quiz.InsertQuestion(matRes.Value);
+                if (!insRes.IsSuccess) return insRes.Error!;
+                addedQuestions.Add(qId);
             }
-
-            if (matRes.Value.RefKey is not null && !usedRefs.Add(matRes.Value.RefKey))
-                return AddressErrors.DuplicateRef(matRes.Value.RefKey);
-
-            var insRes = quiz.InsertQuestion(matRes.Value);
-            if (!insRes.IsSuccess) return insRes.Error!;
-            addedQuestions.Add(qId);
         }
 
         return Result.Success();
@@ -427,8 +446,18 @@ public sealed class WorkspaceApplyHandler(
             $"c{c.Index}",
             c.Id,
             c.RefKey,
-            c.Kind == ComponentKind.Article ? "article" : $"quiz:{c.Quiz!.Type.ToString().ToLowerInvariant()}",
-            c.Kind == ComponentKind.Article ? c.ArticleBlocks.Count : c.Quiz?.Questions.Count ?? 0)).ToList();
+            c.Kind switch
+            {
+                ComponentKind.Article => "article",
+                ComponentKind.CaseStudy => "caseStudy",
+                _ => $"quiz:{c.Quiz!.Type.ToString().ToLowerInvariant()}"
+            },
+            c.Kind switch
+            {
+                ComponentKind.Article => c.ArticleBlocks.Count,
+                ComponentKind.CaseStudy => c.ArticleBlocks.Count + (c.Quiz?.Questions.Count ?? 0),
+                _ => c.Quiz?.Questions.Count ?? 0
+            })).ToList();
 
     private static void CleanupDirectory(string storageDir) =>
         TemporaryWorkspaceCleanup.TryDeleteDirectory(storageDir);

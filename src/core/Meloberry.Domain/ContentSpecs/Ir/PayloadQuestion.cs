@@ -62,6 +62,7 @@ public sealed class PayloadQuestion : Question
             CloneLayoutOverrides(),
             newRefKey);
         clone.SetSourceCitation(SourceCitation);
+        clone.SetStageIndex(StageIndex);
         return clone;
     }
 }

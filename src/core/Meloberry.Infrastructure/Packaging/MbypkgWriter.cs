@@ -28,12 +28,13 @@ internal static class MbypkgWriter
                 b.CalloutTone.HasValue ? ArticleBlock.CalloutToneToString(b.CalloutTone.Value) : null,
                 b.Title,
                 b.RefKey,
-                b.PayloadJson)).ToList(),
+                b.PayloadJson,
+                b.StageIndex)).ToList(),
             includeLayouts ? c.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
             c.Title,
             c.RefKey,
             c.LinkCards.Count > 0 ? c.LinkCards.ToList() : null)).ToList(),
-            session.Name, session.Description);
+            session.Name, session.Description, session.Subject, session.Topic);
 
     public static QuizPackageDto MapQuizToDto(
         Quiz quiz,
@@ -49,17 +50,17 @@ internal static class MbypkgWriter
                     m.Options.Select(o => new OptionPackageDto(o.Index, o.Text, o.ImagePath, o.IsCorrect)).ToList(),
                     null, null, includeLayouts ? m.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                     m.ImagePath, m.Explanation, m.RefKey, m.PayloadJson,
-                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey),
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey, m.StageIndex),
                 FlashcardQuestion f => new QuestionPackageDto(f.Id, f.Index, Question.ToWireString(f.Type), null, 0, false, [],
                     new SidePackageDto(f.Front.Text, f.Front.ImagePath, f.Front.Position.ToString(), f.Front.IsPositionExplicit),
                     new SidePackageDto(f.Back.Text, f.Back.ImagePath, f.Back.Position.ToString(), f.Back.IsPositionExplicit),
                     includeLayouts ? f.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                     null, null, f.RefKey, f.PayloadJson,
-                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey),
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey, f.StageIndex),
                 PayloadQuestion p => new QuestionPackageDto(p.Id, p.Index, Question.ToWireString(p.Type), null, 0, false, [],
                     null, null, includeLayouts ? p.LayoutOverrides.ToDictionary(x => x.Key, x => x.Value) : null,
                     null, null, p.RefKey, p.PayloadJson,
-                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey),
+                    origin?.SourceWorkspaceId, origin?.SourceQuestionId, origin?.SourceRefKey, p.StageIndex),
                 _ => throw new InvalidOperationException("Unsupported question type.")
             };
         }).ToList(),
@@ -204,7 +205,7 @@ internal static class MbypkgWriter
 
             int articleCount = session.Components.Count(c => c.Kind == ComponentKind.Article);
             int questionCount = session.Components
-                .Where(c => c.Kind == ComponentKind.Quiz && c.Quiz is not null)
+                .Where(c => c.SupportsQuestions && c.Quiz is not null)
                 .Sum(c => c.Quiz!.Questions.Count);
             totalArticles += articleCount;
             totalQuestions += questionCount;

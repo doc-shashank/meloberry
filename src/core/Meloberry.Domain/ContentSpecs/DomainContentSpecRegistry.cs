@@ -2,7 +2,6 @@ using Meloberry.Domain.ContentSpecs.Contracts;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Specs.AssertionReason;
 using Meloberry.Domain.ContentSpecs.Specs.Callout;
-using Meloberry.Domain.ContentSpecs.Specs.Case;
 using Meloberry.Domain.ContentSpecs.Specs.Classify;
 using Meloberry.Domain.ContentSpecs.Specs.DiagramExplore;
 using Meloberry.Domain.ContentSpecs.Specs.Diff;
@@ -47,8 +46,7 @@ public static class DomainContentSpecRegistry
         RelabelSpecDescriptor.Instance,
         ClassifySpecDescriptor.Instance,
         MatchSpecDescriptor.Instance,
-        NumericSpecDescriptor.Instance,
-        CaseSpecDescriptor.Instance
+        NumericSpecDescriptor.Instance
     ];
 
     private static readonly Dictionary<string, IContentSpecDescriptor> ByTopic =

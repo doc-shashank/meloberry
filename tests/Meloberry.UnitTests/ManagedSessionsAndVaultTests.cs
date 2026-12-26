@@ -25,8 +25,8 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         var vault = scope.ServiceProvider.GetRequiredService<IUploadVaultStore>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
-        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Biology 101"))).Value;
-        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Biology 102"))).Value;
+        var s1 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Biology 101", Subject: "Biology", Topic: "Cell Biology"))).Value;
+        var s2 = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Biology 102", Subject: "Biology", Topic: "Genetics"))).Value;
 
         var srcDir = _fx.SubDir("vault_inputs");
         var fileA = Path.Combine(srcDir, "cell_diagram_v1.png");
@@ -76,7 +76,9 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
 
         var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
             Title: "Stable Session V1",
-            EnsureDefaultComponent: true))).Value;
+            EnsureDefaultComponent: true,
+            Subject: "Physiology",
+            Topic: "Homeostasis"))).Value;
 
         var initialDraft = (await draftRepo.LoadOrCreateDefaultAsync(created.StorageDirectory)).Value;
         Assert.True(initialDraft.AddSpec(initialDraft.Components[0].Id, "text", 1, null, null, null, null).IsSuccess);
@@ -115,7 +117,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         var entry = await repo.GetCatalogEntryAsync(created.SessionId);
         Assert.NotNull(entry);
         Assert.Equal("Stable Session V2", entry!.Title);
-        Assert.Equal("Published", entry.Status);
+        Assert.Equal("Ready", entry.Status);
         Assert.Single(await repo.ListWorkspacesAsync(includeAll: true));
     }
 
@@ -131,7 +133,9 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
 
         var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
             Title: "Tamper Test",
-            EnsureDefaultComponent: true))).Value;
+            EnsureDefaultComponent: true,
+            Subject: "Pathology",
+            Topic: "Diagnostics"))).Value;
 
         var initialDraft = (await draftRepo.LoadOrCreateDefaultAsync(created.StorageDirectory)).Value;
         Assert.True(initialDraft.AddSpec(initialDraft.Components[0].Id, "text", 1, null, null, null, null).IsSuccess);
@@ -176,7 +180,9 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
 
         var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
             Title: "Neuroanatomy",
-            GuiProcessId: Environment.ProcessId))).Value;
+            GuiProcessId: Environment.ProcessId,
+            Subject: "Anatomy",
+            Topic: "Neuroanatomy"))).Value;
 
         var imgPath = Path.Combine(_fx.SubDir("neuro_src"), "brain.png");
         await TestAssets.WritePngAsync(imgPath);

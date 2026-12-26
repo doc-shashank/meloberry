@@ -247,9 +247,7 @@ namespace Meloberry.Domain.ContentSpecs.Specs.Table
 
         public bool IsValidPackagePayload(
             string? payloadJson,
-            Func<string?, bool> isSafeRelativeAssetPath,
-            bool allowCaseGroup,
-            Func<CaseSubQuestion?, bool> validateCaseSubQuestion) =>
+            Func<string?, bool> isSafeRelativeAssetPath) =>
             PayloadCodec.TryDeserialize<TableBlockPayload>(payloadJson, out var parsedTable) &&
             parsedTable is not null &&
             parsedTable.Headers is { Count: > 0 } &&

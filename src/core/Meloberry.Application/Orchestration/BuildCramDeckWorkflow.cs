@@ -12,7 +12,8 @@ public sealed record BuildCramDeckCommand(
     string? OutputDirectory = null,
     bool IncludeAllThemes = true,
     string? ThemeOverride = null,
-    bool PruneOrphans = false);
+    bool PruneOrphans = false,
+    IReadOnlyList<string>? WorkspaceIdsFilter = null);
 
 public sealed record ExportCramDeckCommand(
     string TargetPlatform = "desktop",
@@ -21,7 +22,8 @@ public sealed record ExportCramDeckCommand(
     string? WorkspaceId = null,
     bool LeechesOnly = false,
     bool IncludeLayout = false,
-    bool PruneOrphans = false);
+    bool PruneOrphans = false,
+    IReadOnlyList<string>? WorkspaceIdsFilter = null);
 
 public sealed class BuildCramDeckWorkflow(
     IReviewScheduleStore reviewScheduleStore,
@@ -40,6 +42,7 @@ public sealed class BuildCramDeckWorkflow(
             wsFilter,
             limit: Math.Min(200, Math.Max(command.Limit * 2, 50)),
             leechesOnly: command.LeechesOnly,
+            workspaceIdsFilter: command.WorkspaceIdsFilter,
             cancellationToken: cancellationToken);
 
         var candidates = weakDiagnostics
@@ -81,6 +84,7 @@ public sealed class BuildCramDeckWorkflow(
             wsFilter,
             limit: Math.Min(200, Math.Max(command.Limit * 2, 50)),
             leechesOnly: command.LeechesOnly,
+            workspaceIdsFilter: command.WorkspaceIdsFilter,
             cancellationToken: cancellationToken);
 
         var candidates = weakDiagnostics

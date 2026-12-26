@@ -11,7 +11,7 @@ public static class WorkspaceAssetCollector
         var assets = new List<string>();
         foreach (var comp in session.Components)
         {
-            if (comp.Kind == ComponentKind.Article)
+            if (comp.SupportsArticleBlocks)
             {
                 foreach (var b in comp.ArticleBlocks)
                 {
@@ -26,7 +26,7 @@ public static class WorkspaceAssetCollector
                     MarkdownAssetReferenceExtractor.ExtractAssetPaths(l.Text, assets);
                 }
             }
-            else if (comp.Quiz is not null)
+            if (comp.SupportsQuestions && comp.Quiz is not null)
             {
                 assets.AddRange(CollectQuizAssets(comp.Quiz));
             }

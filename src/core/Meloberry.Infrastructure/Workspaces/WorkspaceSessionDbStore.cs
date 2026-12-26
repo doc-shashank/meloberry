@@ -23,12 +23,14 @@ public sealed class WorkspaceSessionDbStore
         await ExecAsync(
             conn,
             tx,
-            "INSERT INTO WorkspaceMeta (Id, Kind, SubType, ActiveComponentId, Name, Description) VALUES ($id, 'session', 'session', $act, $n, $d);",
+            "INSERT INTO WorkspaceMeta (Id, Kind, SubType, ActiveComponentId, Name, Description, Subject, Topic) VALUES ($id, 'session', 'session', $act, $n, $d, $sub, $top);",
             cancellationToken,
             ("$id", session.Id),
             ("$act", session.ActiveComponentId),
             ("$n", session.Name),
-            ("$d", session.Description));
+            ("$d", session.Description),
+            ("$sub", session.Subject ?? string.Empty),
+            ("$top", session.Topic ?? string.Empty));
 
         await using var compCmd = PrepareInsertComponentCommand(conn, tx);
         await using var blockCmd = PrepareInsertArticleBlockCommand(conn, tx);
@@ -38,12 +40,12 @@ public sealed class WorkspaceSessionDbStore
         {
             await ExecuteInsertComponentAsync(compCmd, comp, cancellationToken);
 
-            if (comp.Kind == ComponentKind.Article)
+            if (comp.SupportsArticleBlocks)
             {
                 foreach (var block in comp.ArticleBlocks)
                     await ExecuteInsertArticleBlockAsync(blockCmd, block, cancellationToken);
             }
-            else if (comp.Quiz is not null)
+            if (comp.SupportsQuestions && comp.Quiz is not null)
             {
                 foreach (var question in comp.Quiz.Questions)
                     await ExecuteInsertQuestionAsync(qCmd, question, cancellationToken);
@@ -58,19 +60,25 @@ public sealed class WorkspaceSessionDbStore
         string sessionId,
         string? name,
         string? description,
+        string? subject = null,
+        string? topic = null,
         CancellationToken cancellationToken = default)
     {
         await using var conn = await OpenConfiguredConnectionAsync(dbPath, cancellationToken);
+        await EnsureColumnExistsAsync(conn, "WorkspaceMeta", "Subject", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+        await EnsureColumnExistsAsync(conn, "WorkspaceMeta", "Topic", "TEXT NOT NULL DEFAULT ''", cancellationToken);
         await ExecAsync(conn, null, "PRAGMA synchronous = NORMAL;", cancellationToken);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken);
         await ExecAsync(
             conn,
             tx,
-            "UPDATE WorkspaceMeta SET Name = $n, Description = $d WHERE Id = $id;",
+            "UPDATE WorkspaceMeta SET Name = $n, Description = $d, Subject = COALESCE($sub, Subject), Topic = COALESCE($top, Topic) WHERE Id = $id;",
             cancellationToken,
             ("$id", sessionId),
             ("$n", name),
-            ("$d", description));
+            ("$d", description),
+            ("$sub", subject),
+            ("$top", topic));
         await tx.CommitAsync(cancellationToken);
     }
 
@@ -83,16 +91,22 @@ public sealed class WorkspaceSessionDbStore
             return null;
 
         await using var conn = await OpenConfiguredConnectionAsync(dbPath, cancellationToken);
+        await EnsureColumnExistsAsync(conn, "WorkspaceMeta", "Subject", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+        await EnsureColumnExistsAsync(conn, "WorkspaceMeta", "Topic", "TEXT NOT NULL DEFAULT ''", cancellationToken);
         await EnsureColumnExistsAsync(conn, "ArticleBlocks", "SourceCitationJson", "TEXT NULL", cancellationToken);
+        await EnsureColumnExistsAsync(conn, "ArticleBlocks", "StageIndex", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnExistsAsync(conn, "Questions", "SourceCitationJson", "TEXT NULL", cancellationToken);
+        await EnsureColumnExistsAsync(conn, "Questions", "StageIndex", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
 
         string sessionId;
         string? activeId;
         string? name;
         string? desc;
+        string subject;
+        string topic;
         await using (var metaCmd = conn.CreateCommand())
         {
-            metaCmd.CommandText = "SELECT Id, ActiveComponentId, Name, Description FROM WorkspaceMeta LIMIT 1;";
+            metaCmd.CommandText = "SELECT Id, ActiveComponentId, Name, Description, Subject, Topic FROM WorkspaceMeta LIMIT 1;";
             await using var r = await metaCmd.ExecuteReaderAsync(cancellationToken);
             if (!await r.ReadAsync(cancellationToken))
                 return null;
@@ -101,6 +115,8 @@ public sealed class WorkspaceSessionDbStore
             activeId = r.IsDBNull(1) ? null : r.GetString(1);
             name = r.IsDBNull(2) ? null : r.GetString(2);
             desc = r.IsDBNull(3) ? null : r.GetString(3);
+            subject = r.IsDBNull(4) ? string.Empty : r.GetString(4);
+            topic = r.IsDBNull(5) ? string.Empty : r.GetString(5);
         }
 
         var blocksByComp = await LoadArticleBlocksAsync(conn, cancellationToken);
@@ -129,11 +145,18 @@ public sealed class WorkspaceSessionDbStore
                     linkCards = parsedLinks;
 
                 Quiz? quiz = null;
-                if (kind == ComponentKind.Quiz && qt is not null)
+                if (kind is ComponentKind.Quiz or ComponentKind.CaseStudy)
                 {
-                    if (!Enum.TryParse<QuizType>(qt, true, out var qType) || !Enum.IsDefined(qType))
-                        throw new InvalidDataException($"Unsupported persisted quizType '{qt}' on component '{cid}'.");
-                    quiz = Quiz.Rehydrate(cid, qType, storageDirectory, questionsByContainer.TryGetValue(cid, out var ql) ? ql : []);
+                    if (qt is not null)
+                    {
+                        if (!Enum.TryParse<QuizType>(qt, true, out var parsedQt) || !Enum.IsDefined(parsedQt))
+                            throw new InvalidDataException($"Unsupported persisted quizType '{qt}' on component '{cid}'.");
+                        quiz = Quiz.Rehydrate(cid, parsedQt, storageDirectory, questionsByContainer.TryGetValue(cid, out var ql) ? ql : []);
+                    }
+                    else if (kind == ComponentKind.CaseStudy)
+                    {
+                        quiz = Quiz.Rehydrate(cid, QuizType.Mixed, storageDirectory, questionsByContainer.TryGetValue(cid, out var ql) ? ql : []);
+                    }
                 }
 
                 components.Add(SessionComponent.Rehydrate(
@@ -150,7 +173,7 @@ public sealed class WorkspaceSessionDbStore
             }
         }
 
-        return StudySession.Rehydrate(sessionId, storageDirectory, activeId, components, name, desc);
+        return StudySession.Rehydrate(sessionId, storageDirectory, activeId, components, name, desc, subject, topic);
     }
 
     private static async Task<SqliteConnection> OpenConfiguredConnectionAsync(string dbPath, CancellationToken ct)
@@ -173,13 +196,17 @@ public sealed class WorkspaceSessionDbStore
     private static async Task EnsureSchemaAsync(SqliteConnection conn, CancellationToken ct)
     {
         await ExecAsync(conn, null, """
-            CREATE TABLE IF NOT EXISTS WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL);
+            CREATE TABLE IF NOT EXISTS WorkspaceMeta (Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, SubType TEXT NOT NULL, ActiveComponentId TEXT NULL, Name TEXT NULL, Description TEXT NULL, Subject TEXT NOT NULL DEFAULT '', Topic TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS Components (Id TEXT PRIMARY KEY, SortIndex INTEGER NOT NULL, Kind TEXT NOT NULL, QuizType TEXT NULL, LayoutOverridesJson TEXT NULL, Title TEXT NULL, RefKey TEXT NULL, LinksJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL, SourceCitationJson TEXT NULL);
-            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL, SourceCitationJson TEXT NULL);
+            CREATE TABLE IF NOT EXISTS ArticleBlocks (Id TEXT PRIMARY KEY, ComponentId TEXT NOT NULL, SortIndex INTEGER NOT NULL, BlockKind TEXT NOT NULL, TextContent TEXT NULL, ImagePath TEXT NULL, RefKey TEXT NULL, Caption TEXT NULL, Alt TEXT NULL, CalloutTone TEXT NULL, Title TEXT NULL, PayloadJson TEXT NULL, SourceCitationJson TEXT NULL, StageIndex INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS Questions (Id TEXT PRIMARY KEY, ContainerId TEXT NOT NULL, SortIndex INTEGER NOT NULL, QuestionType TEXT NOT NULL, LayoutOverridesJson TEXT NULL, RefKey TEXT NULL, PayloadJson TEXT NOT NULL, SourceCitationJson TEXT NULL, StageIndex INTEGER NOT NULL DEFAULT 0);
             """, ct);
+        await EnsureColumnExistsAsync(conn, "WorkspaceMeta", "Subject", "TEXT NOT NULL DEFAULT ''", ct);
+        await EnsureColumnExistsAsync(conn, "WorkspaceMeta", "Topic", "TEXT NOT NULL DEFAULT ''", ct);
         await EnsureColumnExistsAsync(conn, "ArticleBlocks", "SourceCitationJson", "TEXT NULL", ct);
+        await EnsureColumnExistsAsync(conn, "ArticleBlocks", "StageIndex", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "Questions", "SourceCitationJson", "TEXT NULL", ct);
+        await EnsureColumnExistsAsync(conn, "Questions", "StageIndex", "INTEGER NOT NULL DEFAULT 0", ct);
     }
 
     private static async Task EnsureColumnExistsAsync(
@@ -235,7 +262,7 @@ public sealed class WorkspaceSessionDbStore
     {
         var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson, SourceCitationJson) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $title, $pj, $cite);";
+        cmd.CommandText = "INSERT INTO ArticleBlocks (Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson, SourceCitationJson, StageIndex) VALUES ($id, $cid, $idx, $kind, $txt, $img, $ref, $cap, $alt, $tone, $title, $pj, $cite, $stage);";
         cmd.Parameters.Add("$id", SqliteType.Text);
         cmd.Parameters.Add("$cid", SqliteType.Text);
         cmd.Parameters.Add("$idx", SqliteType.Integer);
@@ -249,6 +276,7 @@ public sealed class WorkspaceSessionDbStore
         cmd.Parameters.Add("$title", SqliteType.Text);
         cmd.Parameters.Add("$pj", SqliteType.Text);
         cmd.Parameters.Add("$cite", SqliteType.Text);
+        cmd.Parameters.Add("$stage", SqliteType.Integer);
         return cmd;
     }
 
@@ -269,6 +297,7 @@ public sealed class WorkspaceSessionDbStore
         cmd.Parameters["$title"].Value = (object?)b.Title ?? DBNull.Value;
         cmd.Parameters["$pj"].Value = (object?)b.PayloadJson ?? DBNull.Value;
         cmd.Parameters["$cite"].Value = (object?)citeJson ?? DBNull.Value;
+        cmd.Parameters["$stage"].Value = b.StageIndex;
         return cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -277,8 +306,8 @@ public sealed class WorkspaceSessionDbStore
         var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson, SourceCitationJson)
-            VALUES ($id, $cid, $idx, $qt, $lj, $ref, $pj, $cite);
+            INSERT INTO Questions (Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson, SourceCitationJson, StageIndex)
+            VALUES ($id, $cid, $idx, $qt, $lj, $ref, $pj, $cite, $stage);
             """;
         cmd.Parameters.Add("$id", SqliteType.Text);
         cmd.Parameters.Add("$cid", SqliteType.Text);
@@ -288,6 +317,7 @@ public sealed class WorkspaceSessionDbStore
         cmd.Parameters.Add("$ref", SqliteType.Text);
         cmd.Parameters.Add("$pj", SqliteType.Text);
         cmd.Parameters.Add("$cite", SqliteType.Text);
+        cmd.Parameters.Add("$stage", SqliteType.Integer);
         return cmd;
     }
 
@@ -302,6 +332,7 @@ public sealed class WorkspaceSessionDbStore
         qCmd.Parameters["$ref"].Value = (object?)question.RefKey ?? DBNull.Value;
         qCmd.Parameters["$pj"].Value = SerializeQuestionPayload(question);
         qCmd.Parameters["$cite"].Value = (object?)citeJson ?? DBNull.Value;
+        qCmd.Parameters["$stage"].Value = question.StageIndex;
         return qCmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -325,7 +356,7 @@ public sealed class WorkspaceSessionDbStore
     {
         var map = new Dictionary<string, List<ArticleBlock>>(StringComparer.Ordinal);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson, SourceCitationJson FROM ArticleBlocks ORDER BY SortIndex;";
+        cmd.CommandText = "SELECT Id, ComponentId, SortIndex, BlockKind, TextContent, ImagePath, RefKey, Caption, Alt, CalloutTone, Title, PayloadJson, SourceCitationJson, StageIndex FROM ArticleBlocks ORDER BY SortIndex;";
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
@@ -358,6 +389,7 @@ public sealed class WorkspaceSessionDbStore
                     citation = parsedCite;
             }
 
+            var stageIndex = r.FieldCount > 13 && !r.IsDBNull(13) ? Math.Max(0, r.GetInt32(13)) : 0;
             var block = ArticleBlock.Rehydrate(
                 r.GetString(0),
                 compId,
@@ -371,7 +403,8 @@ public sealed class WorkspaceSessionDbStore
                 calloutTone,
                 r.IsDBNull(10) ? null : r.GetString(10),
                 r.IsDBNull(11) ? null : r.GetString(11),
-                citation);
+                citation,
+                stageIndex);
 
             (map.TryGetValue(compId, out var list) ? list : map[compId] = []).Add(block);
         }
@@ -383,7 +416,7 @@ public sealed class WorkspaceSessionDbStore
     {
         var map = new Dictionary<string, List<Question>>(StringComparer.Ordinal);
         await using var qCmd = conn.CreateCommand();
-        qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson, SourceCitationJson FROM Questions ORDER BY SortIndex;";
+        qCmd.CommandText = "SELECT Id, ContainerId, SortIndex, QuestionType, LayoutOverridesJson, RefKey, PayloadJson, SourceCitationJson, StageIndex FROM Questions ORDER BY SortIndex;";
         await using var r = await qCmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
@@ -415,6 +448,8 @@ public sealed class WorkspaceSessionDbStore
             };
             if (citation is not null)
                 q.SetSourceCitation(citation);
+            if (r.FieldCount > 8 && !r.IsDBNull(8))
+                q.SetStageIndex(r.GetInt32(8));
 
             (map.TryGetValue(cid, out var qList) ? qList : map[cid] = []).Add(q);
         }
