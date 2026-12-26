@@ -145,8 +145,23 @@ public sealed class GetSchemaHandler
 
     public Task<Result<GetSchemaResponse>> HandleAsync(GetSchemaQuery query, CancellationToken cancellationToken = default)
     {
+        if (query.Topics is { Count: > 0 } && query.Topics.Any(string.IsNullOrWhiteSpace))
+        {
+            return Task.FromResult(Result<GetSchemaResponse>.Failure(new Error(
+                "Schema.InvalidTopic",
+                "Spec topic name cannot be empty or whitespace.",
+                ErrorType.Validation)));
+        }
+
+        if (query.Subtype is not null && string.IsNullOrWhiteSpace(query.Subtype))
+        {
+            return Task.FromResult(Result<GetSchemaResponse>.Failure(new Error(
+                "Schema.InvalidSubtype",
+                "Option '--subtype' cannot be empty or whitespace.",
+                ErrorType.Validation)));
+        }
+
         var rawTokens = (query.Topics ?? [])
-            .Where(t => !string.IsNullOrWhiteSpace(t))
             .Select(t => t.Trim().ToLowerInvariant())
             .ToList();
 
@@ -184,6 +199,39 @@ public sealed class GetSchemaHandler
         }
 
         var activeTopics = requested.Count == 0 ? _supportedTopics.ToList() : requested;
+
+        if (!string.IsNullOrWhiteSpace(query.Subtype))
+        {
+            var subtypeTokens = query.Subtype
+                .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var allowedSubtypeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in activeTopics)
+            {
+                if (_specRegistry.TryGetByTopic(t, out var specMod))
+                {
+                    foreach (var grp in specMod.ModeGroups)
+                    {
+                        foreach (var opt in grp.Options)
+                            allowedSubtypeKeys.Add(opt.Key);
+                    }
+                }
+            }
+
+            foreach (var tok in subtypeTokens)
+            {
+                if (!allowedSubtypeKeys.Contains(tok))
+                {
+                    var allowedDesc = allowedSubtypeKeys.Count > 0
+                        ? $"Allowed: {string.Join(", ", allowedSubtypeKeys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}."
+                        : "The requested topic(s) do not define mode/subtype variants.";
+                    return Task.FromResult(Result<GetSchemaResponse>.Failure(new Error(
+                        "Schema.UnknownSubtype",
+                        $"Unknown subtype token '{tok}' for topic(s) [{string.Join(", ", activeTopics)}]. {allowedDesc}",
+                        ErrorType.Validation)));
+                }
+            }
+        }
+
         var schemas = new List<SchemaTopicDefinition>();
         IReadOnlyList<SchemaLayoutPropertySpec>? layoutProps = null;
 

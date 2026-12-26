@@ -78,6 +78,11 @@ public interface IUploadVaultStore
         string role = "source",
         CancellationToken cancellationToken = default);
 
+    Task<Result> ValidateIngestFileAsync(
+        string sourceFilePath,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Success());
+
     Task<string?> ResolveVaultFilePathAsync(
         string sha256,
         CancellationToken cancellationToken = default);

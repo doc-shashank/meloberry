@@ -74,6 +74,7 @@ public sealed class AnalyzeWebAppHandler(
                 new RecordAnalysisToScheduleCommand(savedRes.Value.Report, UpdateScheduleOnCram: command.UpdateScheduleOnCram),
                 cancellationToken);
             if (!rec.IsSuccess) return rec.Error!;
+            return savedRes.Value with { ScheduleResult = rec.Value };
         }
 
         return savedRes;

@@ -156,11 +156,19 @@ internal sealed class HeadlessBrowserProcessHost : IAsyncDisposable
 
 internal static class BrowserExecutableLocator
 {
-    public static string? ResolveBrowserExecutable()
+    public static string? ResolveBrowserExecutable(out string? explicitEnvError)
     {
+        explicitEnvError = null;
         var envPath = Environment.GetEnvironmentVariable("MBY_BROWSER_PATH");
-        if (!string.IsNullOrWhiteSpace(envPath) && File.Exists(envPath.Trim()))
-            return envPath.Trim();
+        if (!string.IsNullOrWhiteSpace(envPath))
+        {
+            var trimmed = envPath.Trim();
+            if (File.Exists(trimmed))
+                return trimmed;
+
+            explicitEnvError = $"Configured MBY_BROWSER_PATH '{trimmed}' does not exist or is not an executable file.";
+            return null;
+        }
 
         var candidates = new List<string>();
         if (OperatingSystem.IsWindows())

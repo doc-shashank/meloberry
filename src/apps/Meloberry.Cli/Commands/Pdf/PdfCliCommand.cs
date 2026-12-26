@@ -55,7 +55,9 @@ public sealed partial class PdfCliCommand : CliCommand
             ["runtime"] = new(
                 "pdf runtime <status|install|uninstall> [options]",
                 "Checks, installs, or uninstalls the pinned ONNX runtime and DocLayout-YOLO weights.",
-                Examples: ["mby pdf runtime status --json", "mby pdf runtime install --json"]),
+                Examples: ["mby pdf runtime status --json", "mby pdf runtime install --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["runtime status"] = new(
                 "pdf runtime status",
                 "Checks PDFium engine, ONNX runtime, active model, and cache status.",
@@ -118,10 +120,10 @@ public sealed partial class PdfCliCommand : CliCommand
                 OptionsHelp:
                 [
                     "--workspace <dir>", "--pattern <sections|pages|single>", "--pages <range|all>", "--heading <query>",
-                    "--split-level <1..6>", "--folder-threshold <1..6>", "--asset-layout <assigned|bulk>",
-                    "--out-subdir <dir>", "--assets-subdir <dir>", "--format <png|jpg>", "--confidence <0..1>",
+                    "--split-level <1..4>", "--folder-threshold <1..4>", "--asset-layout <assigned|bulk>",
+                    "--out-subdir <dir>", "--assets-subdir <dir>", "--format <png|jpg>", "--confidence <0.05..0.99>",
                     "--no-figures", "--include-captions", "--obfuscate-labels", "--offline",
-                    "--table-format <image|markdown|both>", "--coords", "--tight-label-masks", "--mask-padding <0..64>",
+                    "--table-format <image|markdown|both>", "--coords", "--tight-label-masks", "--mask-padding <0..20>",
                     "--split-panels", "--preserve-vectors"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -141,10 +143,10 @@ public sealed partial class PdfCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "overlay", "offline" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "pages", "dpi", "format", "out" }),
             ["outline"] = new(
-                "pdf outline <docId|pdfPath> [--workspace dir] [--no-fallback]",
+                "pdf outline <docId|pdfPath> [--workspace dir] [--no-fallback] [--offline]",
                 "Extracts hierarchical bookmark/heading outline with per-section figure, table, and equation counts.",
-                OptionsHelp: ["--workspace <dir>", "--no-fallback  Return only native PDF bookmarks without heading-based fallback."],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-fallback" },
+                OptionsHelp: ["--workspace <dir>", "--no-fallback  Return only native PDF bookmarks without heading-based fallback.", "--offline      Skip automatic ONNX runtime/model downloads when indexing an unindexed PDF."],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-fallback", "offline" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
             ["ocr"] = new(
                 "pdf ocr <figureId> [--save-masks] [--dpi 200] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]",
@@ -195,11 +197,13 @@ public sealed partial class PdfCliCommand : CliCommand
             ["masks"] = new(
                 "pdf masks <auto|list|add|rm|clear> <figureId> [options]",
                 "Inspects or edits rectangle/polygon label obfuscation masks (in PDF points) on a figure.",
-                Examples: ["mby pdf masks add Fig_... --rect 120,140,80,18 --label \"Atrium\" --json", "mby pdf masks list Fig_... --json"]),
+                Examples: ["mby pdf masks add Fig_... --rect 120,140,80,18 --label \"Atrium\" --json", "mby pdf masks list Fig_... --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["masks auto"] = new(
-                "pdf masks auto <figureId> [--match pattern] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]",
+                "pdf masks auto <figureId> [--match text] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]",
                 "Auto-detects text labels inside a figure and persists them as masks.",
-                OptionsHelp: ["--match <pattern>", "--style <mode>", "--color <#RRGGBB>"],
+                OptionsHelp: ["--match <text>   Comma-separated case-insensitive literal substring filter(s) for detected label text.", "--style <mode>", "--color <#RRGGBB>"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "match", "style", "color" }),
             ["masks list"] = new(
@@ -251,11 +255,66 @@ public sealed partial class PdfCliCommand : CliCommand
             ["model"] = new(
                 "pdf model <info|set|threshold|reset> [args...]",
                 "Inspects or configures the ONNX layout detection model and thresholds.",
+                Examples: ["mby pdf model info --json", "mby pdf model threshold 0.35 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["model info"] = new(
+                "pdf model info",
+                "Shows the active ONNX layout detection model and thresholds.",
+                Examples: ["mby pdf model info --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["model set"] = new(
+                "pdf model set <onnxPath> [--confidence 0.05..0.99] [--iou 0.1..0.95]",
+                "Configures a custom ONNX layout detection model file and optional thresholds.",
+                OptionsHelp: ["--confidence <0.05..0.99>", "--iou <0.1..0.95>"],
+                Examples: ["mby pdf model set ./custom_layout.onnx --confidence 0.35 --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "confidence", "iou" }),
+            ["model threshold"] = new(
+                "pdf model threshold (<0.05..0.99> | --confidence <0.05..0.99>) [--iou <0.1..0.95>]",
+                "Updates confidence and optional IoU detection thresholds for the active model.",
+                OptionsHelp: ["--confidence <0.05..0.99>", "--iou <0.1..0.95>"],
+                Examples: ["mby pdf model threshold 0.35 --iou 0.45 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "confidence", "iou" }),
+            ["model reset"] = new(
+                "pdf model reset",
+                "Resets the ONNX layout model and thresholds to built-in defaults.",
+                Examples: ["mby pdf model reset --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["config"] = new(
                 "pdf config <get|set|reset> [flags/options]",
                 "Reads, updates, or resets persistent PDF extraction defaults.",
+                Examples: ["mby pdf config get --json", "mby pdf config set --dpi 200 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["config get"] = new(
+                "pdf config get",
+                "Reads persistent PDF extraction defaults.",
+                Examples: ["mby pdf config get --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["config set"] = new(
+                "pdf config set [flags/options]",
+                "Updates persistent PDF extraction defaults.",
+                OptionsHelp:
+                [
+                    "--format <png|jpg>", "--dpi <72..600>", "--quality <preset>", "--padding <0..100>",
+                    "--mask-padding <0..20>", "--provider <directml|cpu>",
+                    "--mask-style <solid|blur|pixelate|whiteout>", "--mask-color <#RRGGBB>", "--mask-mode <mode>",
+                    "--table-format <image|markdown|both>", "--text-format <markdown|json>",
+                    "--include-caption / --no-include-caption", "--include-metadata / --no-include-metadata",
+                    "--emit-manifest / --no-emit-manifest", "--tight-bounds / --no-tight-bounds",
+                    "--extract-contour / --no-extract-contour", "--prefer-polygon-masks / --no-prefer-polygon-masks",
+                    "--auto-install / --no-auto-install", "--offline / --no-offline",
+                    "--exclude-headers-footers / --no-exclude-headers-footers",
+                    "--de-hyphenate / --no-de-hyphenate", "--normalize-ligatures / --no-normalize-ligatures",
+                    "--tight-label-masks / --no-tight-label-masks", "--coords / --no-coords",
+                    "--split-panels / --no-split-panels", "--preserve-vectors / --no-preserve-vectors"
+                ],
+                Examples: ["mby pdf config set --dpi 200 --format png --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 {
                     "include-caption", "no-include-caption", "tight-bounds", "no-tight-bounds",
@@ -272,9 +331,29 @@ public sealed partial class PdfCliCommand : CliCommand
                     "format", "dpi", "quality", "padding", "provider", "mask-style", "mask-color", "mask-mode",
                     "table-format", "text-format", "mask-padding"
                 }),
+            ["config reset"] = new(
+                "pdf config reset",
+                "Resets persistent PDF extraction defaults back to factory values.",
+                Examples: ["mby pdf config reset --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["cache"] = new(
                 "pdf cache <status|clear> [--include-projects]",
                 "Inspects or clears the disposable PDF document cache.",
+                Examples: ["mby pdf cache status --json", "mby pdf cache clear --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["cache status"] = new(
+                "pdf cache status",
+                "Shows disposable PDF document cache size and document count.",
+                Examples: ["mby pdf cache status --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["cache clear"] = new(
+                "pdf cache clear [--include-projects]",
+                "Clears the disposable PDF document cache (and optionally project caches).",
+                OptionsHelp: ["--include-projects  Also clear project-associated PDF index entries."],
+                Examples: ["mby pdf cache clear --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "include-projects" },
                 AllowedValueOptions: EmptySet)
         };
@@ -364,12 +443,12 @@ public sealed partial class PdfCliCommand : CliCommand
                 "outline" => await HandleOutlineAsync(context),
                 "ocr" => await HandleOcrAsync(context),
                 "latex" => await HandleLatexAsync(context),
-                "ls" or "list" => await HandleListDocsAsync(context),
+                "ls" => await HandleListDocsAsync(context),
                 "get" => await HandleGetTargetAsync(context),
                 "add" => await HandleAddFigureAsync(context),
                 "patch" => await HandlePatchTargetAsync(context),
-                "rm" or "delete" => await HandleRemoveTargetAsync(context),
-                "check" or "lint" => await HandleCheckDocumentAsync(context),
+                "rm" => await HandleRemoveTargetAsync(context),
+                "check" => await HandleCheckDocumentAsync(context),
                 "apply-spec" => await HandleApplySpecAsync(context),
                 "batch-apply" => await HandleBatchApplyAsync(context),
                 "unpack-draft" => await HandleUnpackDraftAsync(context),

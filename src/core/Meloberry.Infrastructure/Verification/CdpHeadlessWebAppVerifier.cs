@@ -71,14 +71,14 @@ public sealed class CdpHeadlessWebAppVerifier(IKernelDiagnostics? diagnostics = 
         }
 
         // 2. Locate Chromium / Edge binary for headless CDP verification
-        var browserPath = BrowserExecutableLocator.ResolveBrowserExecutable();
+        var browserPath = BrowserExecutableLocator.ResolveBrowserExecutable(out var explicitBrowserError);
         if (string.IsNullOrWhiteSpace(browserPath))
         {
             return new Error(
                 "Verify.BrowserNotFound",
-                "Could not locate Microsoft Edge or Google Chrome for headless verification.",
+                explicitBrowserError ?? "Could not locate Microsoft Edge or Google Chrome for headless verification.",
                 ErrorType.NotFound,
-                Hint: "Set MBY_BROWSER_PATH to msedge.exe/chrome.exe or pass --static-only.");
+                Hint: "Set MBY_BROWSER_PATH to a valid msedge.exe/chrome.exe path, unset it, or pass --static-only.");
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

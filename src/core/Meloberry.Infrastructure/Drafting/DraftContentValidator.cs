@@ -66,12 +66,21 @@ public sealed class DraftContentValidator(
                         "Assign a unique 'id' to each block/question or use component-prefixed IDs."));
                 }
 
-                if (!DraftReadinessEvaluator.IsSpecFilled(spec))
+                var content = spec.Content;
+                if (content is null || content.Mode == BlueprintContentMode.None)
                     continue;
+
+                if (content.Mode == BlueprintContentMode.Data && content.Data is not { ValueKind: JsonValueKind.Object })
+                {
+                    issues.Add(new DraftSpecValidationIssue(
+                        comp.Id, spec.Id,
+                        "Json.InvalidPayload",
+                        "Content mode 'data' requires a JSON object in 'data'."));
+                    continue;
+                }
 
                 hasAnyFilledSpec = true;
                 compFallbackSpec.TryAdd(comp.Id, spec.Id);
-                var content = spec.Content!;
 
                 var parseRes = await sessionIrLoader.ParseSpecDataAsync(
                     spec.Topic,

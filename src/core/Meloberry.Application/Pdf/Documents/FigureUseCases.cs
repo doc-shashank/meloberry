@@ -120,7 +120,7 @@ public sealed class PatchTargetHandler(AddressResolver resolver, IDocumentWorksp
             }
 
             if (command.Title is null)
-                return new Error("Cli.InvalidArgs", "Specify --set title=... or JSON { \"title\": ... } to patch a document.", ErrorType.Validation);
+                return new Error("Cli.InvalidArgs", "Specify --title <text> to patch a document.", ErrorType.Validation);
 
             var lookup = await repository.FindDocumentAsync(parsed.DocumentId!, cancellationToken);
             if (lookup is null) return DocumentErrors.NotFound(parsed.DocumentId!);
@@ -138,7 +138,7 @@ public sealed class PatchTargetHandler(AddressResolver resolver, IDocumentWorksp
         if (command.Category is null && command.BoundingBox is null && command.Caption is null &&
             command.Label is null && command.FigureNumber is null && !command.MoveIndex.HasValue)
         {
-            return new Error("Cli.InvalidArgs", "Specify at least one figure field to patch (--set, --move, or JSON).", ErrorType.Validation);
+            return new Error("Cli.InvalidArgs", "Specify at least one figure field to patch (--box, --category, --number, --label, --caption, or --move).", ErrorType.Validation);
         }
 
         var ownerRes = await resolver.ResolveSingleFigureAsync(command.Address, cancellationToken);

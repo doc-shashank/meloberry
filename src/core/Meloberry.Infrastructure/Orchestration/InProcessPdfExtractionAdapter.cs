@@ -127,6 +127,35 @@ public sealed class InProcessPdfExtractionAdapter(
         string? sourcePdfPath = null,
         CancellationToken ct = default)
     {
+        var resolved = await addressResolver.ResolveTargetAsync(documentId, ct);
+        if (resolved.IsSuccess)
+        {
+            var ctx = resolved.Value.DocumentContext;
+            var doc = ctx.Document;
+            return new PdfDocumentSummaryDto(
+                DocumentId: doc.Id,
+                Title: doc.Title,
+                WorkspaceDirectory: ctx.StorageDirectory,
+                StoredPdfPath: !string.IsNullOrWhiteSpace(sourcePdfPath) ? sourcePdfPath : doc.StoredPdfPath,
+                PageCount: doc.PageCount,
+                FigureCount: doc.Figures.Count,
+                ModelName: doc.ModelName,
+                ConfidenceThreshold: doc.ConfidenceThreshold,
+                InferenceEngine: "cached",
+                Figures: doc.Figures
+                    .OrderBy(f => f.Index)
+                    .Select(f => new PdfDocumentFigureOutlineDto(
+                        Index: f.Index,
+                        FigureId: f.Id,
+                        FigureNumber: f.FigureNumber,
+                        PageNumber: f.PageNumber,
+                        Category: f.Category.ToString().ToLowerInvariant(),
+                        Label: f.Label,
+                        Caption: f.Caption))
+                    .ToList(),
+                Vocab: MapVocab(DocumentVocabularyDto.FromDomain(doc.Vocabulary)));
+        }
+
         var res = await getTargetHandler.HandleAsync(new GetTargetQuery(documentId, ViewMode.Outline), ct);
         if (!res.IsSuccess) return res.Error!;
         var v = res.Value;

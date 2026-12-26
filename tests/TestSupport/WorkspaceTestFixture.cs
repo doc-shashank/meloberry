@@ -111,6 +111,11 @@ public sealed class WorkspaceTestFixture : IDisposable
             integrity
         };
 
+        var preliminaryManifestJson = JsonSerializer.Serialize(manifestObj);
+        var manifestDigest = Meloberry.Infrastructure.Packaging.MbypkgExporter.ComputeCanonicalManifestDigest(preliminaryManifestJson);
+        if (!string.IsNullOrWhiteSpace(manifestDigest))
+            integrity["manifest.json"] = manifestDigest;
+
         using (var w = new StreamWriter(za.CreateEntry("manifest.json").Open()))
             await w.WriteAsync(JsonSerializer.Serialize(manifestObj));
 
@@ -132,6 +137,10 @@ public sealed class WorkspaceTestFixture : IDisposable
         }
 
         var rawManifest = await ReadZipEntryTextAsync(zip, "manifest.json");
+        var manifestDigest = Meloberry.Infrastructure.Packaging.MbypkgExporter.ComputeCanonicalManifestDigest(rawManifest);
+        if (!string.IsNullOrWhiteSpace(manifestDigest))
+            integrity["manifest.json"] = manifestDigest;
+
         var manifestNode = System.Text.Json.Nodes.JsonNode.Parse(rawManifest)!.AsObject();
         var intObj = new System.Text.Json.Nodes.JsonObject();
         foreach (var kv in integrity)

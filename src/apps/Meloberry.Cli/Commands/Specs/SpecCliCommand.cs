@@ -43,8 +43,9 @@ public sealed class SpecCliCommand : CliCommand
         {
             bool includeIcons = context.HasFlag("icons");
             bool includeNested = context.HasFlag("nested");
-            var subtype = context.GetOptionValue("subtype");
-            bool includeTemplates = context.HasFlag("templates") || !string.IsNullOrWhiteSpace(subtype);
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "subtype", out var subtype, out var subtypeErr))
+                return subtypeErr!.Value;
+            bool includeTemplates = context.HasFlag("templates") || subtype is not null;
             bool includeSchema = context.HasFlag("schema");
             bool bareIndex = context.PositionalArgs.Count == 0 &&
                              !includeIcons &&
@@ -60,6 +61,13 @@ public sealed class SpecCliCommand : CliCommand
                                   !includeSchema &&
                                   !context.GlobalOptions.Verbose;
 
+            bool schemaOnly = context.PositionalArgs.Count == 0 &&
+                              includeSchema &&
+                              !includeIcons &&
+                              !includeNested &&
+                              !includeTemplates &&
+                              !context.GlobalOptions.Verbose;
+
             var res = await useCase.HandleAsync(
                 new GetSchemaQuery(
                     context.PositionalArgs,
@@ -71,6 +79,9 @@ public sealed class SpecCliCommand : CliCommand
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            if (includeIcons && !context.GlobalOptions.Json && !context.GlobalOptions.Quiet)
+                context.Console.Error.WriteLine("Note: '--icons' embeds SVG icon markup in '--json' output; human text output omits raw SVG markup.");
 
             if (iconsOnlyIndex)
             {
@@ -121,7 +132,7 @@ public sealed class SpecCliCommand : CliCommand
                 return ExitCodes.Success;
             }
 
-            CliCommandHelpers.WriteOutput(context, res.Value, FormatSpec(res.Value));
+            CliCommandHelpers.WriteOutput(context, res.Value, FormatSpec(res.Value, schemaOnly));
             return ExitCodes.Success;
         }
 
@@ -142,10 +153,10 @@ public sealed class SpecCliCommand : CliCommand
             return sb.ToString().TrimEnd();
         }
 
-        private static string FormatSpec(GetSchemaResponse res)
+        private static string FormatSpec(GetSchemaResponse res, bool schemaOnly)
         {
-            if (res.SessionIrJsonSchema is { ValueKind: JsonValueKind.Object } schemaEl)
-                return JsonSerializer.Serialize(schemaEl, MeloberryJsonOptions.IndentedCamelCase);
+            if (schemaOnly && res.SessionIrJsonSchema is { ValueKind: JsonValueKind.Object } onlySchemaEl)
+                return JsonSerializer.Serialize(onlySchemaEl, MeloberryJsonOptions.IndentedCamelCase);
 
             var sb = new StringBuilder();
             foreach (var s in res.Schemas)
@@ -190,6 +201,13 @@ public sealed class SpecCliCommand : CliCommand
                     var sig = string.Join(", ", fields.Select(f => $"{f.Name}{(f.Required ? "" : "?")}:{f.Type}"));
                     sb.AppendLine($"{typeName}: {{ {sig} }}");
                 }
+            }
+
+            if (res.SessionIrJsonSchema is { ValueKind: JsonValueKind.Object } schemaEl)
+            {
+                sb.AppendLine();
+                sb.AppendLine("// sessionIrJsonSchema (Draft 2020-12)");
+                sb.AppendLine(JsonSerializer.Serialize(schemaEl, MeloberryJsonOptions.IndentedCamelCase));
             }
 
             sb.AppendLine("Canonical IR: session.json (schemaVersion: \"0.0\") | Run 'mby spec --schema --json' for Draft 2020-12 JSON Schema.");

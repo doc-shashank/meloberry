@@ -25,7 +25,8 @@ public sealed class ExportWorkspaceDocsHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IAgentBridgeFileStore fileStore,
     IContentSpecRegistry specRegistry,
-    ICliCommandCatalog? cliCommandCatalog = null)
+    ICliCommandCatalog? cliCommandCatalog = null,
+    GetSchemaHandler? schemaHandler = null)
 {
     public async Task<Result<ExportWorkspaceDocsResponse>> HandleAsync(
         ExportWorkspaceDocsCommand command,
@@ -48,7 +49,7 @@ public sealed class ExportWorkspaceDocsHandler(
 
         var agentsPath = string.IsNullOrWhiteSpace(command.OutputFilePath)
             ? Path.Combine(fullWs, "AGENTS.md")
-            : Path.GetFullPath(command.OutputFilePath);
+            : workingDirectoryProvider.ResolvePath(command.OutputFilePath.Trim());
 
         IReadOnlyList<string> extraSections = command.ExtraSections is { Count: > 0 }
             ? command.ExtraSections
@@ -65,15 +66,27 @@ public sealed class ExportWorkspaceDocsHandler(
             specRegistry);
 
         await fileStore.WriteAllTextAtomicAsync(agentsPath, agentsMd, cancellationToken);
-        exported.Insert(0, "AGENTS.md");
+        string agentsDisplayPath;
+        if (string.IsNullOrWhiteSpace(command.OutputFilePath))
+        {
+            agentsDisplayPath = "AGENTS.md";
+        }
+        else
+        {
+            var relToWs = Path.GetRelativePath(fullWs, agentsPath);
+            agentsDisplayPath = !relToWs.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relToWs)
+                ? relToWs.Replace('\\', '/')
+                : agentsPath;
+        }
+        exported.Insert(0, agentsDisplayPath);
 
         var message = "All specification documentation is exported to active workspace.\n" +
-                      string.Join("\n", exported.Select(p => $"  - ./{p}"));
+                      string.Join("\n", exported.Select(p => Path.IsPathRooted(p) ? $"  - {p}" : $"  - ./{p}"));
 
         return Result<ExportWorkspaceDocsResponse>.Success(new ExportWorkspaceDocsResponse(
             Version: meta.Version,
             Message: message,
-            SpecTopics: GetSchemaHandler.SupportedTopics,
+            SpecTopics: schemaHandler?.GetSupportedTopics() ?? GetSchemaHandler.SupportedTopics,
             ExportedFiles: exported,
             WrittenPath: agentsPath,
             ApproximateTokens: TokenEstimator.EstimateTokens(message),

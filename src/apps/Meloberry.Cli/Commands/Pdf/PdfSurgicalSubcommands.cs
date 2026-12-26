@@ -2,6 +2,7 @@ using System.Globalization;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
 using Meloberry.Cli.Abstractions;
+using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
 
 namespace Meloberry.Cli.Commands;
@@ -12,6 +13,9 @@ public sealed partial class PdfCliCommand
     {
         private async Task<int> HandleListDocsAsync(CliInvocationContext context)
         {
+            if (context.PositionalArgs.Count != 1)
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf ls [--dir path] [--limit 25] [--all]", context.GlobalOptions.Json);
+
             if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 25, out int limit, out var limitErr))
                 return limitErr!.Value;
 
@@ -259,11 +263,27 @@ public sealed partial class PdfCliCommand
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var v = res.Value;
+            if (v.ErrorCount > 0)
+            {
+                if (context.GlobalOptions.Json)
+                {
+                    return Result.Failure(new Error(
+                            "Pdf.LintFailed",
+                            $"PDF integrity check failed for '{v.TargetId}' with {v.ErrorCount} error(s) and {v.WarningCount} warning(s).",
+                            ErrorType.Validation,
+                            Data: v))
+                        .ToExitCode(context.Console, json: true);
+                }
+
+                context.Console.Error.WriteLine($"Checked '{v.TargetId}': clean={v.IsClean}, errors={v.ErrorCount}, warnings={v.WarningCount}.");
+                return ExitCodes.ValidationError;
+            }
+
             CliCommandHelpers.WriteOutput(
                 context,
                 v,
                 $"Checked '{v.TargetId}': clean={v.IsClean}, errors={v.ErrorCount}, warnings={v.WarningCount}.");
-            return v.ErrorCount == 0 ? ExitCodes.Success : ExitCodes.ValidationError;
+            return ExitCodes.Success;
         }
 
         private async Task<int> HandleMasksAsync(CliInvocationContext context)
@@ -282,6 +302,9 @@ public sealed partial class PdfCliCommand
             {
                 case "auto":
                 {
+                    if (context.PositionalArgs.Count != 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf masks auto <figureId> [--match pattern] [--style solid|blur|pixelate|whiteout] [--color #RRGGBB]", context.GlobalOptions.Json);
+
                     var res = await autoMaskFigureLabelsHandler.HandleAsync(
                         new AutoMaskFigureLabelsCommand(
                             figureId,
@@ -293,8 +316,11 @@ public sealed partial class PdfCliCommand
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Auto-added {res.Value.AddedCount} mask(s) to '{figureId}' (total={res.Value.TotalMasks}).");
                     return ExitCodes.Success;
                 }
-                case "list" or "ls":
+                case "list":
                 {
+                    if (context.PositionalArgs.Count != 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf masks list <figureId>", context.GlobalOptions.Json);
+
                     var res = await listFigureMasksHandler.HandleAsync(new ListFigureMasksQuery(figureId), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Figure '{figureId}': {res.Value.SavedMasks.Count} saved mask(s), {res.Value.DetectedLabels.Count} detected label(s).");
@@ -302,20 +328,34 @@ public sealed partial class PdfCliCommand
                 }
                 case "add":
                 {
+                    if (context.PositionalArgs.Count != 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf masks add <figureId> (--rect <x,y,w,h> | --poly <x1,y1;x2,y2;...>) [--label text] [--style mode] [--color #RRGGBB]", context.GlobalOptions.Json);
+
+                    bool hasPoly = context.NamedOptions.ContainsKey("poly");
+                    bool hasRect = context.NamedOptions.ContainsKey("rect") || context.NamedOptions.ContainsKey("box");
+                    if (hasPoly && hasRect)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot combine '--poly' with '--rect'/'--box'. Provide only one mask geometry.", context.GlobalOptions.Json);
+                    if (context.NamedOptions.ContainsKey("rect") && context.NamedOptions.ContainsKey("box"))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot specify both '--rect' and '--box' together.", context.GlobalOptions.Json);
+
                     var rawPoly = context.GetOptionValue("poly");
                     var rawRect = context.GetOptionValue("rect") ?? context.GetOptionValue("box");
                     IReadOnlyList<PdfPoint>? polygon = null;
                     BoundingBox box = new(0, 0, 1, 1);
 
-                    if (!string.IsNullOrWhiteSpace(rawPoly))
+                    if (hasPoly)
                     {
+                        if (string.IsNullOrWhiteSpace(rawPoly))
+                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--poly' cannot be empty.", context.GlobalOptions.Json);
                         if (!TryParsePolygon(rawPoly, out polygon, out var polyErr))
-                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", polyErr!, context.GlobalOptions.Json);
+                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", polyErr ?? "Invalid polygon coordinates.", context.GlobalOptions.Json);
                     }
-                    else if (!string.IsNullOrWhiteSpace(rawRect))
+                    else if (hasRect)
                     {
+                        if (string.IsNullOrWhiteSpace(rawRect))
+                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--rect'/'--box' cannot be empty.", context.GlobalOptions.Json);
                         if (!TryParseBox(rawRect, out box, out var rectErr))
-                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", rectErr!, context.GlobalOptions.Json);
+                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", rectErr ?? "Invalid bounding box coordinates.", context.GlobalOptions.Json);
                     }
                     else
                     {
@@ -338,11 +378,21 @@ public sealed partial class PdfCliCommand
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Added mask #{res.Value.AddedMask.Index} to '{figureId}' (total={res.Value.TotalMasks}).");
                     return ExitCodes.Success;
                 }
-                case "rm" or "remove" or "delete":
+                case "rm":
                 {
+                    if (context.PositionalArgs.Count > 4)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf masks rm <figureId> (<index> | --index <n>)", context.GlobalOptions.Json);
+
+                    if (context.PositionalArgs.Count == 4 && context.NamedOptions.ContainsKey("index"))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify mask index either as a positional argument or via '--index <n>', not both.", context.GlobalOptions.Json);
+
                     int? maskIndex = null;
-                    if (context.PositionalArgs.Count >= 4 && int.TryParse(context.PositionalArgs[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int posIdx))
+                    if (context.PositionalArgs.Count == 4)
+                    {
+                        if (!int.TryParse(context.PositionalArgs[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int posIdx) || posIdx < 1)
+                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid 1-based mask index '{context.PositionalArgs[3]}'.", context.GlobalOptions.Json);
                         maskIndex = posIdx;
+                    }
                     else if (!CliCommandHelpers.TryParseOptionalIntOption(context, "index", 1, 100000, out maskIndex, out var idxErr))
                         return idxErr!.Value;
 
@@ -356,6 +406,9 @@ public sealed partial class PdfCliCommand
                 }
                 case "clear":
                 {
+                    if (context.PositionalArgs.Count != 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf masks clear <figureId>", context.GlobalOptions.Json);
+
                     var res = await clearFigureMasksHandler.HandleAsync(new ClearFigureMasksCommand(figureId), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Cleared {res.Value.ClearedCount} mask(s) from '{figureId}'.");

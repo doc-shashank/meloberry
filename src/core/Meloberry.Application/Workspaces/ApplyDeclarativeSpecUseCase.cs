@@ -325,6 +325,15 @@ public sealed class WorkspaceApplyHandler(
                 if (!blockRes.IsSuccess) return blockRes.Error!;
 
                 var created = blockRes.Value;
+                var mdBlockAssets = new List<string>();
+                WorkspaceAssetCollector.CollectMarkdownBlockAssets(created, mdBlockAssets);
+                if (mdBlockAssets.Count > 0)
+                {
+                    var stageRes = await WorkspaceAssetStaging.StageMarkdownReferencedAssetsAsync(
+                        mdBlockAssets, compAssetDir, storageDir, contentInspector, ct, specRootDir, uploadVaultStore, vaultSessionId);
+                    if (!stageRes.IsSuccess) return stageRes.Error!;
+                }
+
                 if (!string.IsNullOrWhiteSpace(b.Ref))
                 {
                     var refRes = created.SetRefKey(b.Ref);
@@ -362,6 +371,15 @@ public sealed class WorkspaceApplyHandler(
             var matRes = await SpecMaterializer.MaterializeQuestionAsync(
                 qId, quiz.Id, quiz.Questions.Count + 1, qSpec, compAssetDir, specRootDir, sidecarFileReader, ResolveImageAsync, ct);
             if (!matRes.IsSuccess) return matRes.Error!;
+
+            var mdQuestionAssets = new List<string>();
+            WorkspaceAssetCollector.CollectMarkdownQuestionAssets(matRes.Value, mdQuestionAssets);
+            if (mdQuestionAssets.Count > 0)
+            {
+                var stageRes = await WorkspaceAssetStaging.StageMarkdownReferencedAssetsAsync(
+                    mdQuestionAssets, compAssetDir, storageDir, contentInspector, ct, specRootDir, uploadVaultStore, vaultSessionId);
+                if (!stageRes.IsSuccess) return stageRes.Error!;
+            }
 
             if (matRes.Value.RefKey is not null && !usedRefs.Add(matRes.Value.RefKey))
                 return AddressErrors.DuplicateRef(matRes.Value.RefKey);

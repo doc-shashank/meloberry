@@ -21,6 +21,8 @@ internal static class JsonInputLoader
         string resolvedPath;
         if (workingDirectoryProvider is not null)
         {
+            if (workingDirectoryProvider.DirectoryExists(trimmed))
+                return new Error("Cli.InvalidPath", $"Expected a file path, but '{trimmed}' is a directory.", ErrorType.Validation);
             if (!workingDirectoryProvider.FileExists(trimmed))
                 return new Error(missingFileErrorCode, $"File '{trimmed}' was not found.", ErrorType.NotFound);
             resolvedPath = workingDirectoryProvider.ResolvePath(trimmed);
@@ -28,6 +30,8 @@ internal static class JsonInputLoader
         else
         {
             resolvedPath = trimmed;
+            if (Directory.Exists(resolvedPath))
+                return new Error("Cli.InvalidPath", $"Expected a file path, but '{trimmed}' is a directory.", ErrorType.Validation);
         }
 
         if (!File.Exists(resolvedPath))
@@ -52,6 +56,8 @@ internal static class JsonInputLoader
         if (!string.IsNullOrWhiteSpace(inputFilePath))
         {
             var path = inputFilePath.Trim();
+            if (workingDirectoryProvider.DirectoryExists(path))
+                return new Error("Cli.InvalidPath", $"Expected a file path, but '{path}' is a directory.", ErrorType.Validation);
             if (!workingDirectoryProvider.FileExists(path))
                 return new Error("File.NotFound", $"{entityLabel} file '{path}' was not found.", ErrorType.NotFound);
 

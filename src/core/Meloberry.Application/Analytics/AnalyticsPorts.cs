@@ -9,7 +9,11 @@ public sealed record DiscoveredWebAppDto(
     int ReportCount,
     string? LatestCompletedAtUtc);
 
-public sealed record SavedAnalysisFiles(string JsonPath, string MarkdownPath, SessionAnalysisReport Report);
+public sealed record SavedAnalysisFiles(
+    string JsonPath,
+    string MarkdownPath,
+    SessionAnalysisReport Report,
+    RecordAnalysisToScheduleResponse? ScheduleResult = null);
 
 public interface IAnalysisReportStore
 {

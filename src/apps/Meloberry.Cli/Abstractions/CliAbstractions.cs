@@ -93,7 +93,7 @@ public abstract class CliCommand(CommandDescriptor descriptor)
 
 public interface ILocalPreviewHost
 {
-    Task<int> ServeDirectoryAsync(string directoryPath, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default);
+    Task<int> ServeDirectoryAsync(string directoryPath, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default, object? extraMetadata = null);
     Task<int> ServeForLiveAnalysisAsync(string directoryPath, IConsole console, bool noWait, bool json, bool silent = false, CancellationToken cancellationToken = default);
     Task<int> ServeLayoutEditorAsync(string targetType, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default);
 }

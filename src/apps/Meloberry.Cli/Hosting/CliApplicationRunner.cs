@@ -74,16 +74,16 @@ public static class CliApplicationRunner
     public static async Task<int> ExecuteAsync(
         string[] args, IConsole console, string? appDataDirectory = null, CancellationToken cancellationToken = default)
     {
-        var extracted = ExtractAppDataArgs(args);
-        if (extracted.HasConflict)
+        var extracted = ExtractAppDataArgs(args, hasExplicitAppDataOverride: appDataDirectory is not null);
+        if (extracted.ErrorMessage is not null)
         {
             bool jsonMode = args.TakeWhile(a => a != "--").Any(a => string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase)) ||
                             string.Equals(Environment.GetEnvironmentVariable("MBY_AGENT"), "1", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(Environment.GetEnvironmentVariable("MBY_AGENT"), "true", StringComparison.OrdinalIgnoreCase);
             return CliResultExtensions.WriteValidationError(
                 console,
-                "Cli.InvalidArgs",
-                "Options '--app-data' and '--app-data-temp' are mutually exclusive.",
+                extracted.ErrorCode ?? "Cli.InvalidArgs",
+                extracted.ErrorMessage,
                 jsonMode);
         }
 
@@ -104,14 +104,20 @@ public static class CliApplicationRunner
     private static readonly HashSet<string> KnownValueOptions =
         CommandDispatcher.BuildKnownValueOptions(CliServiceRegistration.RegisteredCommands);
 
-    private readonly record struct ExtractedAppData(string? Directory, bool IsTemp, bool HasConflict);
+    private readonly record struct ExtractedAppData(
+        string? Directory,
+        bool IsTemp,
+        string? ErrorCode = null,
+        string? ErrorMessage = null);
 
-    private static ExtractedAppData ExtractAppDataArgs(string[] args)
+    private static ExtractedAppData ExtractAppDataArgs(string[] args, bool hasExplicitAppDataOverride)
     {
         string? fullOverride = null;
         string? tempOverride = null;
         bool sawFull = false;
         bool sawTemp = false;
+        bool fullMissingValue = false;
+        bool tempMissingValue = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -135,6 +141,8 @@ public static class CliApplicationRunner
                     fullOverride = rawOpt[(eqIdx + 1)..];
                 else if (i + 1 < args.Length)
                     fullOverride = args[++i];
+                else
+                    fullMissingValue = true;
             }
             else if (opt == "app-data-temp")
             {
@@ -143,6 +151,8 @@ public static class CliApplicationRunner
                     tempOverride = rawOpt[(eqIdx + 1)..];
                 else if (i + 1 < args.Length)
                     tempOverride = args[++i];
+                else
+                    tempMissingValue = true;
             }
             else if (eqIdx < 0 && KnownValueOptions.Contains(opt))
             {
@@ -151,20 +161,34 @@ public static class CliApplicationRunner
         }
 
         if (sawFull && sawTemp)
-            return new ExtractedAppData(null, false, HasConflict: true);
-        if (!string.IsNullOrWhiteSpace(fullOverride))
-            return new ExtractedAppData(fullOverride, IsTemp: false, HasConflict: false);
-        if (!string.IsNullOrWhiteSpace(tempOverride))
-            return new ExtractedAppData(tempOverride, IsTemp: true, HasConflict: false);
+            return new ExtractedAppData(null, false, "Cli.InvalidArgs", "Options '--app-data' and '--app-data-temp' are mutually exclusive.");
+        if (sawFull && !fullMissingValue)
+        {
+            if (string.IsNullOrWhiteSpace(fullOverride))
+                return new ExtractedAppData(null, false, "Cli.InvalidArgs", "Option '--app-data' cannot be empty or whitespace.");
+            return new ExtractedAppData(fullOverride, IsTemp: false);
+        }
+        if (sawTemp && !tempMissingValue)
+        {
+            if (string.IsNullOrWhiteSpace(tempOverride))
+                return new ExtractedAppData(null, false, "Cli.InvalidArgs", "Option '--app-data-temp' cannot be empty or whitespace.");
+            return new ExtractedAppData(tempOverride, IsTemp: true);
+        }
+
+        if (hasExplicitAppDataOverride || sawFull || sawTemp)
+            return new ExtractedAppData(null, IsTemp: false);
 
         var envFull = Environment.GetEnvironmentVariable("MBY_APP_DATA");
-        if (!string.IsNullOrWhiteSpace(envFull))
-            return new ExtractedAppData(envFull, IsTemp: false, HasConflict: false);
-
         var envTemp = Environment.GetEnvironmentVariable("MBY_APP_DATA_TEMP");
-        if (!string.IsNullOrWhiteSpace(envTemp))
-            return new ExtractedAppData(envTemp, IsTemp: true, HasConflict: false);
+        bool hasEnvFull = !string.IsNullOrWhiteSpace(envFull);
+        bool hasEnvTemp = !string.IsNullOrWhiteSpace(envTemp);
+        if (hasEnvFull && hasEnvTemp)
+            return new ExtractedAppData(null, false, "Cli.InvalidArgs", "Environment variables 'MBY_APP_DATA' and 'MBY_APP_DATA_TEMP' are mutually exclusive. Unset one or pass '--app-data' / '--app-data-temp' explicitly.");
+        if (hasEnvFull)
+            return new ExtractedAppData(envFull, IsTemp: false);
+        if (hasEnvTemp)
+            return new ExtractedAppData(envTemp, IsTemp: true);
 
-        return new ExtractedAppData(null, IsTemp: false, HasConflict: false);
+        return new ExtractedAppData(null, IsTemp: false);
     }
 }

@@ -56,12 +56,47 @@ internal static class CliCommandHelpers
             : humanReadableText);
     }
 
+    public static bool TryGetOptionalNonEmptyOption(
+        CliInvocationContext context,
+        string optionName,
+        out string? value,
+        out int? errorExit)
+    {
+        value = null;
+        errorExit = null;
+        if (!context.NamedOptions.ContainsKey(optionName))
+            return true;
+
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            errorExit = CliResultExtensions.WriteValidationError(
+                context.Console,
+                "Cli.InvalidArgs",
+                $"Option '--{optionName}' cannot be empty or whitespace.",
+                context.GlobalOptions.Json);
+            return false;
+        }
+
+        value = raw.Trim();
+        return true;
+    }
+
+    public static bool RejectExplicitEmptyOption(
+        CliInvocationContext context,
+        string optionName,
+        out int? errorExit) =>
+        TryGetOptionalNonEmptyOption(context, optionName, out _, out errorExit);
+
     public static bool TryParseTimeoutOption(CliInvocationContext context, out int timeout, out int? errorExit)
     {
         timeout = 30;
         errorExit = null;
+        if (!context.NamedOptions.ContainsKey("timeout"))
+            return true;
+
         var rawTimeout = context.GetOptionValue("timeout");
-        if (!string.IsNullOrWhiteSpace(rawTimeout) && (!int.TryParse(rawTimeout, out timeout) || timeout is < 5 or > 180))
+        if (string.IsNullOrWhiteSpace(rawTimeout) || !int.TryParse(rawTimeout, NumberStyles.Integer, CultureInfo.InvariantCulture, out timeout) || timeout is < 5 or > 180)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
@@ -77,11 +112,11 @@ internal static class CliCommandHelpers
     {
         value = null;
         errorExit = null;
-        var raw = context.GetOptionValue(optionName);
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!context.NamedOptions.ContainsKey(optionName))
             return true;
 
-        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 1)
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw) || !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 1)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
@@ -106,11 +141,11 @@ internal static class CliCommandHelpers
     {
         value = defaultValue;
         errorExit = null;
-        var raw = context.GetOptionValue(optionName);
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!context.NamedOptions.ContainsKey(optionName))
             return true;
 
-        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) || value < min || value > max)
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw) || !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) || value < min || value > max)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
@@ -133,11 +168,11 @@ internal static class CliCommandHelpers
     {
         value = null;
         errorExit = null;
-        var raw = context.GetOptionValue(optionName);
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!context.NamedOptions.ContainsKey(optionName))
             return true;
 
-        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < min || parsed > max)
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw) || !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < min || parsed > max)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
@@ -161,11 +196,11 @@ internal static class CliCommandHelpers
     {
         value = null;
         errorExit = null;
-        var raw = context.GetOptionValue(optionName);
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!context.NamedOptions.ContainsKey(optionName))
             return true;
 
-        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || !double.IsFinite(parsed) || parsed < min || parsed > max)
+        var raw = context.GetOptionValue(optionName);
+        if (string.IsNullOrWhiteSpace(raw) || !double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || !double.IsFinite(parsed) || parsed < min || parsed > max)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
@@ -183,16 +218,16 @@ internal static class CliCommandHelpers
     {
         confidence = null;
         errorExit = null;
-        var raw = context.GetOptionValue("confidence");
-        if (string.IsNullOrWhiteSpace(raw))
+        if (!context.NamedOptions.ContainsKey("confidence"))
             return true;
 
-        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || !double.IsFinite(parsed) || parsed < 0 || parsed > 1)
+        var raw = context.GetOptionValue("confidence");
+        if (string.IsNullOrWhiteSpace(raw) || !double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || !double.IsFinite(parsed) || parsed < 0.05 || parsed > 0.99)
         {
             errorExit = CliResultExtensions.WriteValidationError(
                 context.Console,
                 "Cli.InvalidArgs",
-                "Option '--confidence' must be a number between 0 and 1.",
+                "Option '--confidence' must be a number between 0.05 and 0.99.",
                 context.GlobalOptions.Json);
             return false;
         }

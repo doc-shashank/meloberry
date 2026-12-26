@@ -188,6 +188,19 @@ public sealed class HybridOnnxPdfIngestionEngine(
         return new SourcePdfIdentity(canonical, sha256, fi.Length, new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero));
     }
 
+    public async Task<Result> ValidatePdfForAnalysisAsync(
+        string pdfPath,
+        string? password = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(pdfPath))
+            return DocumentErrors.PdfFileNotFound(string.Empty);
+
+        var fullPath = Path.GetFullPath(pdfPath.Trim());
+        var cachedResult = await GetOrBuildCachedDocumentAsync(fullPath, preloadedBytes: null, cancellationToken, password);
+        return cachedResult.IsSuccess ? Result.Success() : cachedResult.Error!;
+    }
+
     public async Task<Result<PdfIngestionAnalysis>> AnalyzePdfAsync(
         string pdfPath,
         OnnxModelProfile modelProfile,

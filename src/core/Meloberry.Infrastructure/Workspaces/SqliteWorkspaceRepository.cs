@@ -37,7 +37,7 @@ public sealed class SqliteWorkspaceRepository(
         await catalogStore.DeleteEntryAsync(sessionId, cancellationToken);
 
         if (uploadVaultStore is not null)
-            await uploadVaultStore.UnlinkSessionAsync(sessionId, pruneOrphans: true, cancellationToken);
+            await uploadVaultStore.UnlinkSessionAsync(sessionId, pruneOrphans: false, cancellationToken);
 
         var dbPath = row?.DbPath ?? Path.Combine(storageDirectory, $"{sessionId}.db");
         SqlitePoolCleaner.ClearPoolForDatabase(dbPath);
@@ -166,11 +166,22 @@ public sealed class SqliteWorkspaceRepository(
         string? description = null,
         CancellationToken cancellationToken = default)
     {
+        var titleRes = SessionTitleValidator.ValidateOptional(title, string.Empty);
+        if (!titleRes.IsSuccess)
+            return titleRes.Error!;
+
         var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
         if (row is null)
             return SessionErrors.NotFound(sessionId);
 
-        string trimmedTitle = title.Trim();
+        if (!Directory.Exists(row.StorageDirectory))
+        {
+            var missingMsg = $"Session '{sessionId}' storage directory '{row.StorageDirectory}' is missing on disk.";
+            await catalogStore.MarkDamagedAsync(sessionId, missingMsg, cancellationToken);
+            return new Error("Session.StorageMissing", missingMsg, ErrorType.NotFound);
+        }
+
+        string trimmedTitle = titleRes.Value;
         string? trimmedDescription = description is null ? row.Description : (string.IsNullOrWhiteSpace(description) ? null : description.Trim());
         string? dbLastWriteUtc = row.DbLastWriteUtc;
 

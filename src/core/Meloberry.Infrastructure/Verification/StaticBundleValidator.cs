@@ -8,7 +8,7 @@ internal sealed record StaticBundleValidationResult(int SlideCount, int ImageCou
 
 internal sealed partial class StaticBundleValidator
 {
-    [GeneratedRegex(@"(?:<link\b[^>]*\bhref|<script\b[^>]*\bsrc)\s*=\s*[""'](?<path>[^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"(?<tag><link\b[^>]*\bhref|<script\b[^>]*\bsrc)\s*=\s*[""'](?<path>[^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex HtmlLocalAssetRegex();
 
     [GeneratedRegex(@"\bconst\s+DATA\s*=\s*", RegexOptions.Compiled)]
@@ -45,8 +45,11 @@ internal sealed partial class StaticBundleValidator
             scriptSource = await File.ReadAllTextAsync(appJsPath, ct);
         }
 
+        bool hasStylesCssLink = false;
+        bool hasAppJsScript = false;
         foreach (Match m in HtmlLocalAssetRegex().Matches(html))
         {
+            var tag = m.Groups["tag"].Value;
             var refPath = m.Groups["path"].Value.Trim();
             if (string.IsNullOrWhiteSpace(refPath) ||
                 refPath.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
@@ -57,12 +60,28 @@ internal sealed partial class StaticBundleValidator
             }
 
             var cleanPath = refPath.Split('?', '#')[0];
+            var normalizedClean = cleanPath.Replace('\\', '/').TrimStart('.', '/');
+            if (tag.StartsWith("<link", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(normalizedClean, "styles.css", StringComparison.OrdinalIgnoreCase))
+                hasStylesCssLink = true;
+            if (tag.StartsWith("<script", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(normalizedClean, "app.js", StringComparison.OrdinalIgnoreCase))
+                hasAppJsScript = true;
+
             if (!PathConfinement.TryResolveInside(fullDir, cleanPath, out var localFile) ||
                 !File.Exists(localFile) ||
                 new FileInfo(localFile).Length == 0)
             {
                 brokenAssets.Add($"Missing or empty asset referenced in index.html: '{refPath}'");
             }
+        }
+
+        if (!isSingleFile)
+        {
+            if (!hasStylesCssLink)
+                brokenAssets.Add("index.html is missing required <link> reference to 'styles.css'.");
+            if (!hasAppJsScript)
+                brokenAssets.Add("index.html is missing required <script> reference to 'app.js'.");
         }
 
         var dataMatch = DataDeclarationRegex().Match(scriptSource);

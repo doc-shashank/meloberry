@@ -122,18 +122,25 @@ public sealed partial class PdfCliCommand
             bool emitBoxesYaml = context.HasFlag("emit-boxes-yaml");
             bool emitBoxesJson = context.HasFlag("emit-boxes-json");
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
-            if (obfuscateLabels && !string.IsNullOrWhiteSpace(explicitFor))
+            if (emitBoxesYaml && emitBoxesJson)
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    $"Option '--obfuscate-labels' cannot be combined with '--for {targetSpec}'. Interactive '{targetSpec}' slides require an unmasked image with client-side occlusion boxes (use '--emit-boxes-json' without '--obfuscate-labels').",
+                    "Options '--emit-boxes-json' and '--emit-boxes-yaml' are mutually exclusive. Choose one format.",
+                    context.GlobalOptions.Json);
+
+            if (obfuscateLabels && (emitBoxesJson || emitBoxesYaml || !string.IsNullOrWhiteSpace(explicitFor)))
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    $"Option '--obfuscate-labels' cannot be combined with '--emit-boxes-json', '--emit-boxes-yaml', or '--for {targetSpec}'. Interactive '{targetSpec}' slides require an unmasked image with client-side occlusion boxes.",
                     context.GlobalOptions.Json);
 
             bool detectLabelsOnly = (emitBoxesYaml || emitBoxesJson) && !obfuscateLabels;
 
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "dpi", 72, 600, out int? dpi, out var dpiErr))
                 return dpiErr!.Value;
-            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 64, out int? maskPaddingPx, out var maskPadErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 20, out int? maskPaddingPx, out var maskPadErr))
                 return maskPadErr!.Value;
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "padding", 0, 100, out int? paddingPx, out var padErr))
                 return padErr!.Value;
@@ -229,7 +236,7 @@ public sealed partial class PdfCliCommand
                         masks = includeRawMasks ? cleanMasks : null,
                         needsReview = capReview || lblReview || maskReview,
                         boxes,
-                        boxesYaml = (!context.GlobalOptions.Json || verbose) ? boxesYaml : null,
+                        boxesYaml,
                         rawBoxesYamlForText = boxesYaml
                     };
                 })
@@ -359,12 +366,15 @@ public sealed partial class PdfCliCommand
                 string? writtenPath = null;
                 if (!string.IsNullOrWhiteSpace(outFile))
                 {
-                    writtenPath = await WriteTextOutputFileAsync(
+                    var writeRes = await WriteTextOutputFileAsync(
                         outFile,
                         string.Equals(rawFormat, "json", StringComparison.OrdinalIgnoreCase)
                             ? JsonSerializer.Serialize(headingItems, MeloberryJsonOptions.IndentedCamelCase) + "\n"
                             : tocMd + "\n",
                         context.CancellationToken);
+                    if (!writeRes.IsSuccess)
+                        return writeRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+                    writtenPath = writeRes.Value;
                 }
 
                 CliCommandHelpers.WriteOutput(
@@ -392,7 +402,10 @@ public sealed partial class PdfCliCommand
                 var fileBody = requestedFormat == "json"
                     ? JsonSerializer.Serialize(v.Blocks ?? [], MeloberryJsonOptions.IndentedCamelCase) + "\n"
                     : (v.Markdown ?? string.Empty);
-                var writtenPath = await WriteTextOutputFileAsync(outFile, fileBody, context.CancellationToken);
+                var writeRes = await WriteTextOutputFileAsync(outFile, fileBody, context.CancellationToken);
+                if (!writeRes.IsSuccess)
+                    return writeRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+                var writtenPath = writeRes.Value;
 
                 CliCommandHelpers.WriteOutput(
                     context,
@@ -452,15 +465,15 @@ public sealed partial class PdfCliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "split-level", 1, 6, 2, out int splitLevel, out var slErr))
+            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "split-level", 1, 4, 2, out int splitLevel, out var slErr))
                 return slErr!.Value;
-            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "folder-threshold", 1, 6, 2, out int folderThreshold, out var ftErr))
+            if (!CliCommandHelpers.TryParseBoundedIntOption(context, "folder-threshold", 1, 4, 2, out int folderThreshold, out var ftErr))
                 return ftErr!.Value;
-            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 64, out int? maskPaddingPx, out var mpErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 20, out int? maskPaddingPx, out var mpErr))
                 return mpErr!.Value;
 
             Action<PdfProgressDto>? onProgress = null;
-            if (!context.GlobalOptions.Quiet)
+            if (!context.GlobalOptions.Quiet && !context.GlobalOptions.Json)
             {
                 string lastLine = string.Empty;
                 int lastPercent = -1;
@@ -551,7 +564,7 @@ public sealed partial class PdfCliCommand
 
         private async Task<int> HandleRenderAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count < 2)
+            if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf render <pdfPath|docId> [--pages 1-3|all] [--dpi 150] [--format png|jpg] [--overlay] [-o dir]", context.GlobalOptions.Json);
 
             var (docId, resolveErr) = await ResolveOrIngestDocumentIdAsync(context, context.PositionalArgs[1].Trim());

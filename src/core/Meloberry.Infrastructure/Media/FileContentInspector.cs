@@ -24,6 +24,9 @@ public sealed class FileContentInspector(ChainTransactionManager? transactionMan
         int headerLen = await MediaFileProbe.ReadHeaderBytesAsync(fs, headerBuf, cancellationToken);
         if (MediaFileProbe.TryDetectRasterImageExtension(headerBuf.AsSpan(0, headerLen), out var rasterExt))
         {
+            if (!MediaFileProbe.TryValidateRasterImageFile(valueOrPath, rasterExt, out _, out _))
+                return new Error("File.InvalidImage", $"File '{valueOrPath}' is a corrupt or truncated {rasterExt} image.", ErrorType.Validation);
+
             var (relativeAsset, alreadyExisted) = await CopyRasterStreamToAssetsAsync(fs, valueOrPath, rasterExt, workspaceStorageDirectory, cancellationToken);
             return new CopiedAssetResult(relativeAsset, alreadyExisted);
         }
@@ -149,8 +152,12 @@ public sealed class FileContentInspector(ChainTransactionManager? transactionMan
         int headerLen = await MediaFileProbe.ReadHeaderBytesAsync(fs, headerBuf, cancellationToken);
         var headerSpan = headerBuf.AsSpan(0, headerLen);
 
-        if (MediaFileProbe.TryDetectRasterImageExtension(headerSpan, out _))
+        if (MediaFileProbe.TryDetectRasterImageExtension(headerSpan, out var rasterExt))
+        {
+            if (!MediaFileProbe.TryValidateRasterImageFile(fullPath, rasterExt, out _, out _))
+                return new Error("Asset.CorruptOrInvalid", $"Image file '{fullPath}' is corrupt or truncated.", ErrorType.Validation);
             return Result.Success();
+        }
 
         if (MediaFileProbe.CouldBeSvgHeader(headerSpan))
         {

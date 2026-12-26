@@ -15,6 +15,27 @@ public sealed class SqliteUploadVaultStore(
     SqliteAppSettingsStore appSettingsStore,
     MeloberryStorageOptions storageOptions) : IUploadVaultStore
 {
+    public async Task<Result> ValidateIngestFileAsync(
+        string sourceFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sourceFilePath))
+            return new Error("Vault.EmptyPath", "Source file path cannot be empty.", ErrorType.Validation);
+
+        var fullSource = Path.GetFullPath(sourceFilePath.Trim());
+        if (Directory.Exists(fullSource))
+            return new Error("Cli.InvalidPath", $"Expected a file path, but '{sourceFilePath}' is a directory.", ErrorType.Validation);
+        if (!File.Exists(fullSource))
+            return new Error("Vault.FileNotFound", $"File '{sourceFilePath}' was not found.", ErrorType.NotFound);
+
+        var info = new FileInfo(fullSource);
+        if (info.Length == 0)
+            return new Error("Vault.EmptyFile", $"File '{fullSource}' is empty.", ErrorType.Validation);
+
+        var probeRes = await InspectAndHashAsync(fullSource, info.Length, cancellationToken);
+        return probeRes.IsSuccess ? Result.Success() : probeRes.Error!;
+    }
+
     public async Task<Result<VaultIngestResult>> IngestFileAsync(
         string sourceFilePath,
         string? sessionId = null,
@@ -23,6 +44,10 @@ public sealed class SqliteUploadVaultStore(
     {
         if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
             return new Error("Vault.FileNotFound", $"File '{sourceFilePath}' was not found.", ErrorType.NotFound);
+
+        var normalizedRole = string.IsNullOrWhiteSpace(role) ? "source" : role.Trim().ToLowerInvariant();
+        if (normalizedRole is not ("source" or "asset"))
+            return new Error("Media.InvalidRole", $"Invalid upload role '{role}'. Allowed values: 'source', 'asset'.", ErrorType.Validation);
 
         var fullSource = Path.GetFullPath(sourceFilePath.Trim());
         var info = new FileInfo(fullSource);
@@ -66,7 +91,6 @@ public sealed class SqliteUploadVaultStore(
         }
 
         var displayName = MediaFileProbe.SanitizeDisplayName(Path.GetFileName(fullSource), canonicalExt, mediaKind);
-        var normalizedRole = string.IsNullOrWhiteSpace(role) ? "source" : role.Trim().ToLowerInvariant();
         var nowIso = DateTimeOffset.UtcNow.ToString("O");
 
         await appSettingsStore.EnsureInitializedAsync(cancellationToken);
@@ -661,6 +685,9 @@ public sealed class SqliteUploadVaultStore(
             TryDeleteFile(replacementFilePath);
 
         var nowIso = DateTimeOffset.UtcNow.ToString("O");
+        bool extensionChanged = !string.Equals(existing.Extension, normExt, StringComparison.OrdinalIgnoreCase);
+        var affectedSessionLinks = new List<(string SessionId, string OldAlias, string NewAlias)>();
+
         await appSettingsStore.EnsureInitializedAsync(cancellationToken);
         await using (var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken))
         {
@@ -686,19 +713,51 @@ public sealed class SqliteUploadVaultStore(
                 await insCmd.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            if (!string.Equals(normOld, newSha, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(normOld, newSha, StringComparison.OrdinalIgnoreCase) || extensionChanged)
             {
-                await using (var updLinks = conn.CreateCommand())
+                var existingLinks = new List<(string SessionId, string AssetAlias, string DisplayName)>();
+                await using (var selLinks = conn.CreateCommand())
                 {
-                    updLinks.Transaction = tx;
-                    updLinks.CommandText = "UPDATE SessionAssetLinks SET Sha256 = $newSha WHERE Sha256 = $oldSha;";
-                    updLinks.Parameters.AddWithValue("$newSha", newSha);
-                    updLinks.Parameters.AddWithValue("$oldSha", normOld);
-                    await updLinks.ExecuteNonQueryAsync(cancellationToken);
+                    selLinks.Transaction = tx;
+                    selLinks.CommandText = "SELECT SessionId, AssetAlias, DisplayName FROM SessionAssetLinks WHERE Sha256 = $oldSha;";
+                    selLinks.Parameters.AddWithValue("$oldSha", normOld);
+                    await using var reader = await selLinks.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
+                        existingLinks.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
                 }
 
-                await using (var delOld = conn.CreateCommand())
+                foreach (var (sid, oldAlias, oldDisplay) in existingLinks)
                 {
+                    string newDisplay = extensionChanged
+                        ? MediaFileProbe.SanitizeDisplayName(oldDisplay, normExt, existing.MediaKind)
+                        : oldDisplay;
+                    string candidateAlias = extensionChanged
+                        ? MediaFileProbe.SanitizeDisplayName(oldAlias, normExt, existing.MediaKind)
+                        : oldAlias;
+                    string newAlias = extensionChanged && !string.Equals(candidateAlias, oldAlias, StringComparison.OrdinalIgnoreCase)
+                        ? await ResolveUniqueAliasAsync(conn, tx, sid, candidateAlias, newSha, cancellationToken)
+                        : oldAlias;
+
+                    await using var updLink = conn.CreateCommand();
+                    updLink.Transaction = tx;
+                    updLink.CommandText = """
+                        UPDATE SessionAssetLinks
+                        SET Sha256 = $newSha, AssetAlias = $newAlias, DisplayName = $newDisplay
+                        WHERE SessionId = $sid AND AssetAlias = $oldAlias;
+                        """;
+                    updLink.Parameters.AddWithValue("$newSha", newSha);
+                    updLink.Parameters.AddWithValue("$newAlias", newAlias);
+                    updLink.Parameters.AddWithValue("$newDisplay", newDisplay);
+                    updLink.Parameters.AddWithValue("$sid", sid);
+                    updLink.Parameters.AddWithValue("$oldAlias", oldAlias);
+                    await updLink.ExecuteNonQueryAsync(cancellationToken);
+
+                    affectedSessionLinks.Add((sid, oldAlias, newAlias));
+                }
+
+                if (!string.Equals(normOld, newSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    await using var delOld = conn.CreateCommand();
                     delOld.Transaction = tx;
                     delOld.CommandText = "DELETE FROM VaultAssets WHERE Sha256 = $oldSha;";
                     delOld.Parameters.AddWithValue("$oldSha", normOld);
@@ -707,6 +766,27 @@ public sealed class SqliteUploadVaultStore(
             }
 
             await tx.CommitAsync(cancellationToken);
+        }
+
+        // Synchronize any copied session storage assets so sessions/<id>/assets/ stays consistent with Vault
+        foreach (var (sid, oldAlias, newAlias) in affectedSessionLinks)
+        {
+            var sessionAssetsDir = Path.Combine(storageOptions.SessionsDirectory, sid, "assets");
+            if (!Directory.Exists(sessionAssetsDir))
+                continue;
+
+            var oldAssetPath = Path.Combine(sessionAssetsDir, oldAlias);
+            var newAssetPath = Path.Combine(sessionAssetsDir, newAlias);
+            if (File.Exists(oldAssetPath) && File.Exists(newVaultPath))
+            {
+                try
+                {
+                    File.Copy(newVaultPath, newAssetPath, overwrite: true);
+                    if (!string.Equals(oldAssetPath, newAssetPath, StringComparison.OrdinalIgnoreCase))
+                        TryDeleteFile(oldAssetPath);
+                }
+                catch { }
+            }
         }
 
         if (!string.Equals(normOld, newSha, StringComparison.OrdinalIgnoreCase))
@@ -736,6 +816,9 @@ public sealed class SqliteUploadVaultStore(
         }
         else if (MediaFileProbe.TryDetectRasterImageExtension(headerSpan, out var rasterExt))
         {
+            if (!MediaFileProbe.TryValidateRasterImageFile(fullPath, rasterExt, out _, out _))
+                return new Error("Vault.UnsupportedFile", $"File '{Path.GetFileName(fullPath)}' is a corrupt or truncated {rasterExt} image.", ErrorType.Validation);
+
             canonicalExt = rasterExt;
             mediaKind = "image";
         }

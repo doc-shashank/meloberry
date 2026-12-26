@@ -82,9 +82,10 @@ public sealed class BatchDraftMutationsHandler(
             var stepRes = ApplyStep(dryClone, fullWs, i, command.Steps[i], dryResults);
             if (!stepRes.IsSuccess)
             {
+                var failedOp = command.Steps[i]?.Op ?? "null";
                 return stepRes.Error! with
                 {
-                    Description = $"[Step {i} ({command.Steps[i].Op})] {stepRes.Error!.Description}"
+                    Description = $"[Step {i} ({failedOp})] {stepRes.Error!.Description}"
                 };
             }
             dryResults.Add(stepRes.Value);
@@ -131,9 +132,12 @@ public sealed class BatchDraftMutationsHandler(
             return new Error("Json.ParseError", $"Batch step at index {stepIndex} cannot be null.", ErrorType.Validation);
 
         var op = (step.Op ?? string.Empty).Trim().ToLowerInvariant();
-        var compId = ResolveRef(step.ComponentId, priorResults);
-        var targetCompId = ResolveRef(step.TargetComponentId, priorResults);
-        var specId = ResolveRef(step.SpecId, priorResults);
+        if (!TryResolveRef(step.ComponentId, priorResults, "componentId", out var compId, out var refErr))
+            return refErr!;
+        if (!TryResolveRef(step.TargetComponentId, priorResults, "targetComponentId", out var targetCompId, out refErr))
+            return refErr!;
+        if (!TryResolveRef(step.SpecId, priorResults, "specId", out var specId, out refErr))
+            return refErr!;
 
         Result<DraftMutationOutcome> outcomeRes;
         switch (op)
@@ -218,7 +222,7 @@ public sealed class BatchDraftMutationsHandler(
 
             case "move-comp":
                 if (string.IsNullOrWhiteSpace(compId) || !step.Index.HasValue)
-                    return DraftErrors.InvalidInput("'move-comp' requires componentId and targetIndex (0-based).");
+                    return DraftErrors.InvalidInput("'move-comp' requires componentId and index (0-based).");
                 return new DraftMutation.MoveComponent(compId, step.Index.Value);
 
             case "add-spec":
@@ -259,7 +263,7 @@ public sealed class BatchDraftMutationsHandler(
 
             case "move-spec":
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || !step.Index.HasValue)
-                    return DraftErrors.InvalidInput("'move-spec' requires componentId, specId, and targetIndex (0-based).");
+                    return DraftErrors.InvalidInput("'move-spec' requires componentId, specId, and index (0-based).");
                 return new DraftMutation.MoveSpec(compId, specId, step.Index.Value);
 
             case "clone-spec":
@@ -269,7 +273,7 @@ public sealed class BatchDraftMutationsHandler(
 
             case "move-spec-to":
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || string.IsNullOrWhiteSpace(targetCompId))
-                    return DraftErrors.InvalidInput("'move-spec-to' requires sourceComponentId, specId, and targetComponentId.");
+                    return DraftErrors.InvalidInput("'move-spec-to' requires componentId, specId, and targetComponentId.");
                 return new DraftMutation.MoveSpecTo(compId, specId, targetCompId, step.Index);
 
             case "set-content":
@@ -298,31 +302,67 @@ public sealed class BatchDraftMutationsHandler(
         return null;
     }
 
-    private static string? ResolveRef(string? raw, IReadOnlyList<BatchDraftStepResult> priorResults)
+    private static bool TryResolveRef(
+        string? raw,
+        IReadOnlyList<BatchDraftStepResult> priorResults,
+        string fieldName,
+        out string? resolved,
+        out Error? error)
     {
+        error = null;
         if (string.IsNullOrWhiteSpace(raw))
-            return raw;
+        {
+            resolved = raw;
+            return true;
+        }
 
         var trimmed = raw.Trim();
         if (!trimmed.StartsWith('$'))
-            return trimmed;
-
-        if (trimmed.Equals("$prev.compId", StringComparison.OrdinalIgnoreCase) && priorResults.Count > 0)
-            return priorResults[^1].TargetComponentId ?? trimmed;
-
-        if (trimmed.Equals("$prev.specId", StringComparison.OrdinalIgnoreCase) && priorResults.Count > 0)
-            return priorResults[^1].TargetSpecId ?? trimmed;
-
-        var dotIdx = trimmed.IndexOf('.');
-        if (dotIdx > 1 && int.TryParse(trimmed[1..dotIdx], out int idx) && idx >= 0 && idx < priorResults.Count)
         {
-            var suffix = trimmed[(dotIdx + 1)..];
-            if (suffix.Equals("compId", StringComparison.OrdinalIgnoreCase))
-                return priorResults[idx].TargetComponentId ?? trimmed;
-            if (suffix.Equals("specId", StringComparison.OrdinalIgnoreCase))
-                return priorResults[idx].TargetSpecId ?? trimmed;
+            resolved = trimmed;
+            return true;
         }
 
-        return trimmed;
+        if (trimmed.Equals("$prev.compId", StringComparison.OrdinalIgnoreCase))
+        {
+            if (priorResults.Count > 0 && !string.IsNullOrWhiteSpace(priorResults[^1].TargetComponentId))
+            {
+                resolved = priorResults[^1].TargetComponentId;
+                return true;
+            }
+        }
+        else if (trimmed.Equals("$prev.specId", StringComparison.OrdinalIgnoreCase))
+        {
+            if (priorResults.Count > 0 && !string.IsNullOrWhiteSpace(priorResults[^1].TargetSpecId))
+            {
+                resolved = priorResults[^1].TargetSpecId;
+                return true;
+            }
+        }
+        else
+        {
+            var dotIdx = trimmed.IndexOf('.');
+            if (dotIdx > 1 && int.TryParse(trimmed[1..dotIdx], out int idx) && idx >= 0 && idx < priorResults.Count)
+            {
+                var suffix = trimmed[(dotIdx + 1)..];
+                if (suffix.Equals("compId", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(priorResults[idx].TargetComponentId))
+                {
+                    resolved = priorResults[idx].TargetComponentId;
+                    return true;
+                }
+                if (suffix.Equals("specId", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(priorResults[idx].TargetSpecId))
+                {
+                    resolved = priorResults[idx].TargetSpecId;
+                    return true;
+                }
+            }
+        }
+
+        resolved = null;
+        error = new Error(
+            "Draft.InvalidBatchReference",
+            $"Could not resolve batch reference '{trimmed}' for '{fieldName}'. Ensure the referenced prior step exists and produced a matching ID.",
+            ErrorType.Validation);
+        return false;
     }
 }

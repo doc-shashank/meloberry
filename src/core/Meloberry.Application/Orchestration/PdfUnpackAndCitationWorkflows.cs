@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -27,7 +28,8 @@ public sealed record UnpackPdfToDraftCommand(
     bool IncludeEquations = true,
     string Format = "png",
     int? Dpi = null,
-    string Source = "gui");
+    string Source = "gui",
+    string? OutputSubdirectory = null);
 
 public sealed record UnpackedSectionSummary(
     string Title,
@@ -69,9 +71,18 @@ public sealed class UnpackPdfToDraftHandler(
         if (string.IsNullOrWhiteSpace(command.Target))
             return new Error("Pdf.MissingTarget", "A PDF document ID or path is required.", ErrorType.Validation);
 
+        if (!command.IncludeText && !command.IncludeFigures && !command.IncludeTables && !command.IncludeEquations)
+            return new Error("Pdf.NothingSelected", "At least one content type (text, figures, tables, or equations) must be enabled.", ErrorType.Validation);
+
         var workspaceDir = string.IsNullOrWhiteSpace(command.WorkspaceDirectory)
             ? workingDirectoryProvider.GetCurrentDirectory()
             : command.WorkspaceDirectory;
+
+        var effectiveOutSubdir = string.IsNullOrWhiteSpace(command.OutputSubdirectory)
+            ? "assets"
+            : command.OutputSubdirectory.Trim();
+        if (!PathConfinement.TryResolveInside(workspaceDir, effectiveOutSubdir, out _))
+            return new Error("Pdf.InvalidOutputPath", $"Output subdirectory '{effectiveOutSubdir}' must stay inside the active workspace.", ErrorType.Validation);
 
         var resolved = await resolver.ResolveTargetAsync(command.Target.Trim(), cancellationToken);
         if (!resolved.IsSuccess) return resolved.Error!;
@@ -83,6 +94,7 @@ public sealed class UnpackPdfToDraftHandler(
             return new Error("Pdf.NoSectionsSelected", "Select at least one chapter or page range to unpack.", ErrorType.Validation);
 
         using var tx = transactionManager.Begin();
+        transactionManager.NotifyWorkspaceMutating(workspaceDir);
 
         var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspaceDir), cancellationToken);
         if (!draftRes.IsSuccess) return draftRes.Error!;
@@ -93,17 +105,25 @@ public sealed class UnpackPdfToDraftHandler(
 
         foreach (var section in sections)
         {
-            var addCompRes = await mutateDraftHandler.HandleAsync(
-                new MutateDraftCommand(
-                    Mutation: new DraftMutation.AddComponent(
-                        Kind: BlueprintComponentKind.Article,
-                        Title: section.Title),
-                    WorkspacePath: workspaceDir),
-                cancellationToken);
-            if (!addCompRes.IsSuccess) return addCompRes.Error!;
+            string? compId = null;
+            async Task<Result<string>> EnsureSectionComponentAsync()
+            {
+                if (compId is not null)
+                    return compId;
 
-            string compId = addCompRes.Value.TargetComponentId!;
-            latestDraft = addCompRes.Value.Draft;
+                var addCompRes = await mutateDraftHandler.HandleAsync(
+                    new MutateDraftCommand(
+                        Mutation: new DraftMutation.AddComponent(
+                            Kind: BlueprintComponentKind.Article,
+                            Title: section.Title),
+                        WorkspacePath: workspaceDir),
+                    cancellationToken);
+                if (!addCompRes.IsSuccess) return addCompRes.Error!;
+                compId = addCompRes.Value.TargetComponentId!;
+                latestDraft = addCompRes.Value.Draft;
+                return compId;
+            }
+
             int textCount = 0;
             int figCount = 0;
             int tableCount = 0;
@@ -134,9 +154,12 @@ public sealed class UnpackPdfToDraftHandler(
                         var md = FormatPageBlocksAsMarkdown(pageGroup);
                         if (string.IsNullOrWhiteSpace(md)) continue;
 
+                        var ensuredComp = await EnsureSectionComponentAsync();
+                        if (!ensuredComp.IsSuccess) return ensuredComp.Error!;
+
                         var addTextRes = await mutateDraftHandler.HandleAsync(
                             new MutateDraftCommand(
-                                Mutation: new DraftMutation.AddSpec(ComponentId: compId, Topic: "text"),
+                                Mutation: new DraftMutation.AddSpec(ComponentId: ensuredComp.Value, Topic: "text"),
                                 WorkspacePath: workspaceDir),
                             cancellationToken);
                         if (!addTextRes.IsSuccess) return addTextRes.Error!;
@@ -151,7 +174,7 @@ public sealed class UnpackPdfToDraftHandler(
                         var saveRes = await mutateDraftHandler.HandleAsync(
                             new MutateDraftCommand(
                                 Mutation: new DraftMutation.SetSpecContent(
-                                    ComponentId: compId,
+                                    ComponentId: ensuredComp.Value,
                                     SpecId: specId,
                                     ContentMode: BlueprintContentMode.Data,
                                     Data: jsonDoc.RootElement.Clone()),
@@ -209,9 +232,12 @@ public sealed class UnpackPdfToDraftHandler(
                     canonicalTopic = "image";
                 }
 
+                var ensuredComp = await EnsureSectionComponentAsync();
+                if (!ensuredComp.IsSuccess) return ensuredComp.Error!;
+
                 var addSpecRes = await mutateDraftHandler.HandleAsync(
                     new MutateDraftCommand(
-                        Mutation: new DraftMutation.AddSpec(ComponentId: compId, Topic: canonicalTopic),
+                        Mutation: new DraftMutation.AddSpec(ComponentId: ensuredComp.Value, Topic: canonicalTopic),
                         WorkspacePath: workspaceDir),
                     cancellationToken);
                 if (!addSpecRes.IsSuccess) return addSpecRes.Error!;
@@ -222,8 +248,9 @@ public sealed class UnpackPdfToDraftHandler(
                         Target: fig.Id,
                         WorkspaceDirectory: workspaceDir,
                         SpecTopic: rawTopic,
-                        ComponentId: compId,
+                        ComponentId: ensuredComp.Value,
                         SpecId: specId,
+                        OutputSubdirectory: effectiveOutSubdir,
                         Format: command.Format,
                         Dpi: command.Dpi,
                         EquationLatex: equationLatex,
@@ -241,8 +268,9 @@ public sealed class UnpackPdfToDraftHandler(
                             Target: fig.Id,
                             WorkspaceDirectory: workspaceDir,
                             SpecTopic: "image",
-                            ComponentId: compId,
+                            ComponentId: ensuredComp.Value,
                             SpecId: specId,
+                            OutputSubdirectory: effectiveOutSubdir,
                             Format: command.Format,
                             Dpi: command.Dpi,
                             SourcePdfPath: doc.SourcePdfPath,
@@ -264,15 +292,18 @@ public sealed class UnpackPdfToDraftHandler(
                 totalSpecs++;
             }
 
-            summaries.Add(new UnpackedSectionSummary(
-                section.Title,
-                section.StartPage,
-                section.EndPage,
-                compId,
-                textCount,
-                figCount,
-                tableCount,
-                eqCount));
+            if (compId is not null)
+            {
+                summaries.Add(new UnpackedSectionSummary(
+                    section.Title,
+                    section.StartPage,
+                    section.EndPage,
+                    compId,
+                    textCount,
+                    figCount,
+                    tableCount,
+                    eqCount));
+            }
         }
 
         tx.Commit();
@@ -384,6 +415,16 @@ public sealed class ResolvePdfCitationTargetHandler(
         if (query.PageNumber < 1)
             return new Error("Pdf.InvalidCitationPage", "Citation pageNumber must be >= 1.", ErrorType.Validation);
 
+        if (query.Region is not null)
+        {
+            if (query.Region.Length != 4 || query.Region.Any(v => !double.IsFinite(v)))
+                return new Error("Pdf.InvalidCitationRegion", "Citation region must contain 4 finite numbers [x, y, w, h].", ErrorType.Validation);
+
+            double rx = query.Region[0], ry = query.Region[1], rw = query.Region[2], rh = query.Region[3];
+            if (rx < 0 || ry < 0 || rw <= 0 || rh <= 0 || rx + rw > 1.0001 || ry + rh > 1.0001)
+                return new Error("Pdf.InvalidCitationRegion", "Citation region must use normalized [0..1] bounds with x >= 0, y >= 0, w > 0, h > 0, x+w <= 1, y+h <= 1.", ErrorType.Validation);
+        }
+
         PdfDocument? doc = null;
         if (!string.IsNullOrWhiteSpace(query.DocumentId))
         {
@@ -393,8 +434,28 @@ public sealed class ResolvePdfCitationTargetHandler(
 
         if (doc is null && !string.IsNullOrWhiteSpace(query.SourcePath))
         {
+            var rawSource = query.SourcePath.Trim();
+            string? sha256 = null;
+            long? fileSize = null;
+            DateTimeOffset? lastWrite = null;
+            string lookupPath = rawSource;
+            try
+            {
+                var fullSource = Path.GetFullPath(rawSource);
+                lookupPath = fullSource;
+                if (File.Exists(fullSource))
+                {
+                    var fi = new FileInfo(fullSource);
+                    fileSize = fi.Length;
+                    lastWrite = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero);
+                    await using var fs = new FileStream(fullSource, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true);
+                    sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs, cancellationToken));
+                }
+            }
+            catch { }
+
             var byPath = await repository.FindDocumentBySourcePdfAsync(
-                query.SourcePath.Trim(), null, null, null, cancellationToken);
+                lookupPath, sha256, fileSize, lastWrite, cancellationToken);
             doc = byPath?.Document;
         }
 

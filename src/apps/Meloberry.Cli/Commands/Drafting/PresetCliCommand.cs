@@ -90,6 +90,9 @@ public sealed class PresetCliCommand : CliCommand
             {
                 case "list":
                 {
+                    if (context.PositionalArgs.Count != 1)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby preset list", context.GlobalOptions.Json);
+
                     var listRes = await listHandler.HandleAsync(context.CancellationToken);
                     if (!listRes.IsSuccess)
                         return listRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -278,7 +281,7 @@ public sealed class PresetCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(
                         context.Console,
                         "Cli.InvalidArgs",
-                        $"Unknown preset subcommand '{sub}'. Use 'list', 'show', 'apply', 'export', 'import', 'save', or 'rm'.",
+                        $"Unknown preset subcommand '{sub}'. Use 'list', 'show', 'apply', 'export', 'import', or 'rm'.",
                         context.GlobalOptions.Json);
             }
         }

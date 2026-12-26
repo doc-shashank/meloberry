@@ -22,7 +22,7 @@ public sealed partial class PdfCliCommand
                 return dpiErr!.Value;
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "padding", 0, 100, out int? pad, out var padErr))
                 return padErr!.Value;
-            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 64, out int? mpad, out var mpadErr))
+            if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 20, out int? mpad, out var mpadErr))
                 return mpadErr!.Value;
 
             var res = await applyPdfToSpecHandler.HandleAsync(
@@ -125,6 +125,9 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Json.ParseError", $"Invalid batch items JSON: {ex.Message}", context.GlobalOptions.Json);
             }
 
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out-subdir", out var outSubdir, out var subErr))
+                return subErr!.Value;
+
             var res = await batchApplyPdfItemsHandler.HandleAsync(
                 new BatchApplyPdfItemsCommand(
                     WorkspaceDirectory: workspace,
@@ -133,7 +136,8 @@ public sealed partial class PdfCliCommand
                     DefaultQuizComponentId: context.GetOptionValue("quiz-comp"),
                     Format: context.GetOptionValue("format") ?? "png",
                     Dpi: dpi,
-                    Source: "cli"),
+                    Source: "cli",
+                    OutputSubdirectory: outSubdir),
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -189,6 +193,9 @@ public sealed partial class PdfCliCommand
                 }
             }
 
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out-subdir", out var outSubdir, out var subErr))
+                return subErr!.Value;
+
             var res = await unpackPdfToDraftHandler.HandleAsync(
                 new UnpackPdfToDraftCommand(
                     Target: docId!,
@@ -200,7 +207,8 @@ public sealed partial class PdfCliCommand
                     IncludeEquations: !context.HasFlag("no-equations"),
                     Format: context.GetOptionValue("format") ?? "png",
                     Dpi: dpi,
-                    Source: "cli"),
+                    Source: "cli",
+                    OutputSubdirectory: outSubdir),
                 context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -226,17 +234,23 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Missing required --page <n> option for 'pdf resolve-citation'.", context.GlobalOptions.Json);
 
             double[]? region = null;
-            var rawRegion = context.GetOptionValue("region");
-            if (!string.IsNullOrWhiteSpace(rawRegion))
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "region", out var rawRegion, out var regEmptyErr))
+                return regEmptyErr!.Value;
+            if (rawRegion is not null)
             {
                 var parts = rawRegion.Split(',', StringSplitOptions.TrimEntries);
                 if (parts.Length != 4 ||
                     !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
                     !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
                     !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double w) ||
-                    !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
+                    !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h) ||
+                    !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(w) || !double.IsFinite(h))
                 {
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --region '{rawRegion}'. Expected four comma-separated numbers: x,y,w,h.", context.GlobalOptions.Json);
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --region '{rawRegion}'. Expected four finite comma-separated numbers: x,y,w,h.", context.GlobalOptions.Json);
+                }
+                if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.0001 || y + h > 1.0001)
+                {
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --region '{rawRegion}'. Expected normalized [0..1] bounds (x >= 0, y >= 0, w > 0, h > 0, x+w <= 1, y+h <= 1).", context.GlobalOptions.Json);
                 }
                 region = [x, y, w, h];
             }

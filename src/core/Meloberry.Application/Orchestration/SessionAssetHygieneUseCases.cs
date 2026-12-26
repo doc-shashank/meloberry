@@ -77,7 +77,7 @@ public sealed class ScanUnusedSessionAssetsHandler(
         var draftRes = await draftRepository.LoadOrCreateDefaultAsync(storageDir, cancellationToken);
         if (draftRes.IsSuccess)
         {
-            CollectDraftReferencedPaths(draftRes.Value, referenced);
+            CollectDraftReferencedPaths(draftRes.Value, storageDir, referenced);
         }
 
         // 2. Collect references from published StudySession DB if present
@@ -250,13 +250,20 @@ public sealed class ScanUnusedSessionAssetsHandler(
             return (autoResolved.Value.SessionId, autoResolved.Value.StorageDirectory);
 
         var cwd = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.GetCurrentDirectory());
-        if (workingDirectoryProvider.DirectoryExists(cwd))
+        if (workingDirectoryProvider.DirectoryExists(cwd) &&
+            workingDirectoryProvider.FileExists(Path.Combine(cwd, ".meloberry", "draft.json")))
+        {
             return (null, cwd);
+        }
 
-        return autoResolved.Error!;
+        return new Error(
+            "Session.TargetRequired",
+            "No target session or workspace could be resolved from the current directory. Pass '--session <id>' or '--workspace <dir>', or run inside a workspace containing '.meloberry/draft.json' or '.meloberry-session'.",
+            ErrorType.Validation,
+            Hint: "Pass '--session <SessionId>' or '--workspace <dir>'.");
     }
 
-    private static void CollectDraftReferencedPaths(WorkspaceDraft draft, HashSet<string> referenced)
+    private static void CollectDraftReferencedPaths(WorkspaceDraft draft, string storageDirectory, HashSet<string> referenced)
     {
         var collected = new List<string>();
         foreach (var comp in draft.Components)
@@ -267,12 +274,28 @@ public sealed class ScanUnusedSessionAssetsHandler(
                 if (content is null) continue;
 
                 if (!string.IsNullOrWhiteSpace(content.BodyFile))
+                {
                     AddNormalizedReference(referenced, content.BodyFile);
+                    if (PathConfinement.TryResolveInside(storageDirectory, content.BodyFile, out var bodyFullPath) &&
+                        File.Exists(bodyFullPath))
+                    {
+                        try
+                        {
+                            var bodyText = File.ReadAllText(bodyFullPath);
+                            collected.Clear();
+                            MarkdownAssetReferenceExtractor.ExtractAssetPaths(bodyText, collected);
+                            foreach (var p in collected)
+                                AddNormalizedReference(referenced, p);
+                        }
+                        catch { }
+                    }
+                }
 
                 if (content.Data is { ValueKind: JsonValueKind.Object } obj)
                 {
                     collected.Clear();
                     ScaffoldGenerator.CollectImagePathsFromElement(obj, collected);
+                    MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonElement(obj, collected);
                     foreach (var p in collected)
                         AddNormalizedReference(referenced, p);
                 }
@@ -348,13 +371,22 @@ public sealed class PruneUnusedSessionAssetsHandler(
 
         if (targets.Count == 0)
         {
+            int orphanCount = 0;
+            long orphanBytes = 0;
+            if (command.PruneVaultOrphans && uploadVaultStore is not null)
+            {
+                var cleanup = await uploadVaultStore.PruneOrphanedAssetsAsync(cancellationToken);
+                orphanCount = cleanup.RemovedAssetCount;
+                orphanBytes = cleanup.ReclaimedBytes;
+            }
+
             return new PruneUnusedSessionAssetsResponse(
                 SessionId: report.SessionId,
                 StorageDirectory: report.StorageDirectory,
                 RemovedFileCount: 0,
                 ReclaimedBytes: 0,
-                VaultOrphansRemoved: 0,
-                VaultReclaimedBytes: 0,
+                VaultOrphansRemoved: orphanCount,
+                VaultReclaimedBytes: orphanBytes,
                 RemovedRelativePaths: []);
         }
 

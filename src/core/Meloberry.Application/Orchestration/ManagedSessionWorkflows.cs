@@ -37,6 +37,24 @@ public sealed class CreateManagedSessionHandler(
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        bool hasTitle = !string.IsNullOrWhiteSpace(command.Title);
+        if (hasTitle)
+        {
+            var titleCheck = SessionTitleValidator.ValidateOptional(command.Title, WorkspaceDraft.DefaultTitle);
+            if (!titleCheck.IsSuccess) return titleCheck.Error!;
+        }
+
+        WorkflowPreset? resolvedPreset = null;
+        if (!string.IsNullOrWhiteSpace(command.PresetId))
+        {
+            resolvedPreset = BuiltInPresetsCatalog.FindById(command.PresetId);
+            if (resolvedPreset is null && presetRepository is not null)
+                resolvedPreset = await presetRepository.FindCustomByIdAsync(command.PresetId.Trim(), cancellationToken);
+
+            if (resolvedPreset is null)
+                return PresetErrors.NotFound(command.PresetId.Trim());
+        }
+
         var sessionId = idGenerator.NewSessionId();
         var sessionDir = Path.Combine(storagePathProvider.SessionsDirectory, sessionId);
         Directory.CreateDirectory(sessionDir);
@@ -46,7 +64,6 @@ public sealed class CreateManagedSessionHandler(
         if (!draftRes.IsSuccess) return draftRes.Error!;
         var draft = draftRes.Value;
 
-        bool hasTitle = !string.IsNullOrWhiteSpace(command.Title);
         bool hasDescription = command.Description is not null;
         if (hasTitle || hasDescription)
         {
@@ -63,17 +80,10 @@ public sealed class CreateManagedSessionHandler(
             if (!patchRes.IsSuccess) return patchRes.Error!;
         }
 
-        if (!string.IsNullOrWhiteSpace(command.PresetId))
+        if (resolvedPreset is not null)
         {
-            var preset = BuiltInPresetsCatalog.FindById(command.PresetId);
-            if (preset is null && presetRepository is not null)
-                preset = await presetRepository.FindCustomByIdAsync(command.PresetId.Trim(), cancellationToken);
-
-            if (preset is null)
-                return PresetErrors.NotFound(command.PresetId.Trim());
-
-            IReadOnlyList<BlueprintComponent> presetComponents = preset.Components is { Count: > 0 }
-                ? preset.Components.ToList()
+            IReadOnlyList<BlueprintComponent> presetComponents = resolvedPreset.Components is { Count: > 0 }
+                ? resolvedPreset.Components.ToList()
                 : [];
             var updatedSnap = draft.ToSnapshot() with
             {
@@ -160,18 +170,10 @@ public sealed class CheckoutAgentWorkbenchHandler(
             return SessionErrors.NotFound(sessionId);
 
         var fullTarget = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(command.TargetDirectory));
-        var sessionsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storagePathProvider.SessionsDirectory));
-        if (string.Equals(fullTarget, sessionsRoot, StringComparison.OrdinalIgnoreCase) ||
-            fullTarget.StartsWith(sessionsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-        {
-            return new Error(
-                "Session.ProtectedStorage",
-                "Cannot checkout an agent workbench inside Meloberry's managed LocalAppData sessions directory.",
-                ErrorType.Validation,
-                Hint: "Choose any disposable folder outside LocalAppData (for example: './agent-workbench').");
-        }
+        var dirCheck = ValidateSafeOutputDirectory(fullTarget, storagePathProvider.SessionsDirectory, "checkout an agent workbench");
+        if (!dirCheck.IsSuccess)
+            return dirCheck.Error!;
 
-        Directory.CreateDirectory(fullTarget);
         var pointerPath = sessionResolver.WritePointerFile(fullTarget, sessionId);
 
         var sessionHeader = BuildManagedSessionAgentSection(sessionId, catalogEntry?.Title);
@@ -220,6 +222,40 @@ public sealed class CheckoutAgentWorkbenchHandler(
             DraftSnapshotPath: draftSnapshotPath);
     }
 
+    internal static Result ValidateSafeOutputDirectory(string fullTarget, string sessionsDirectory, string operationDescription)
+    {
+        if (File.Exists(fullTarget))
+        {
+            return new Error(
+                "Session.InvalidDirectory",
+                $"Output path '{fullTarget}' is an existing file, not a directory.",
+                ErrorType.Validation);
+        }
+
+        if (PathConfinement.IsSameOrInsideDirectory(sessionsDirectory, fullTarget))
+        {
+            return new Error(
+                "Session.ProtectedStorage",
+                $"Cannot {operationDescription} inside Meloberry's managed LocalAppData sessions directory.",
+                ErrorType.Validation,
+                Hint: "Choose any disposable folder outside LocalAppData (for example: './agent-workbench').");
+        }
+
+        try
+        {
+            Directory.CreateDirectory(fullTarget);
+        }
+        catch (IOException ex)
+        {
+            return new Error(
+                "Session.InvalidDirectory",
+                $"Cannot create output directory '{fullTarget}': {ex.Message}",
+                ErrorType.Validation);
+        }
+
+        return Result.Success();
+    }
+
     private static string BuildManagedSessionAgentSection(string sessionId, string? title)
     {
         var label = string.IsNullOrWhiteSpace(title) ? sessionId : $"{title} ({sessionId})";
@@ -248,6 +284,7 @@ public sealed record PullSessionMetadataResponse(
 
 public sealed class PullSessionMetadataHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
+    IStoragePathProvider storagePathProvider,
     ManagedSessionResolver sessionResolver,
     IWorkspaceRepository workspaceRepository,
     IDraftRepository draftRepository,
@@ -275,7 +312,9 @@ public sealed class PullSessionMetadataHandler(
             return SessionErrors.NotFound(sessionId);
 
         var outDir = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(command.OutputDirectory));
-        Directory.CreateDirectory(outDir);
+        var dirCheck = CheckoutAgentWorkbenchHandler.ValidateSafeOutputDirectory(outDir, storagePathProvider.SessionsDirectory, "pull session metadata");
+        if (!dirCheck.IsSuccess)
+            return dirCheck.Error!;
 
         WorkspaceDraftSnapshot? draftSnapshot = null;
         string? draftFilePath = null;
@@ -343,6 +382,22 @@ public sealed class UploadSessionAssetHandler(
     IUploadVaultStore uploadVaultStore,
     IImageProcessor? imageProcessor = null)
 {
+    public async Task<Result> ValidateAttachSourceAsync(
+        string sourceFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sourceFilePath))
+            return new Error("Cli.InvalidArgs", "Option '--attach-source' cannot be empty or whitespace.", ErrorType.Validation);
+
+        var resolved = workingDirectoryProvider.ResolvePath(sourceFilePath.Trim());
+        if (Directory.Exists(resolved))
+            return new Error("Cli.InvalidPath", $"Expected a file path for '--attach-source', but '{sourceFilePath}' is a directory.", ErrorType.Validation);
+        if (!File.Exists(resolved))
+            return new Error("Vault.FileNotFound", $"Attached source file '{sourceFilePath}' was not found.", ErrorType.NotFound);
+
+        return await uploadVaultStore.ValidateIngestFileAsync(resolved, cancellationToken);
+    }
+
     public async Task<Result<VaultIngestResult>> HandleAsync(
         UploadSessionAssetCommand command,
         CancellationToken cancellationToken = default)
@@ -351,6 +406,10 @@ public sealed class UploadSessionAssetHandler(
 
         if (string.IsNullOrWhiteSpace(command.SourceFilePath))
             return new Error("Vault.EmptyPath", "Source file path cannot be empty.", ErrorType.Validation);
+
+        var normalizedRole = (command.Role ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalizedRole is not ("source" or "asset"))
+            return new Error("Media.InvalidRole", $"Invalid upload role '{command.Role}'. Allowed values: 'source', 'asset'.", ErrorType.Validation);
 
         var resolvedRes = await sessionResolver.ResolveTargetSessionAsync(
             explicitSessionId: command.SessionId,

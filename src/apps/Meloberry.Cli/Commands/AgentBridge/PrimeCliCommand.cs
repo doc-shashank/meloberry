@@ -81,10 +81,15 @@ public sealed class PrimeCliCommand : CliCommand
 
             if (sub == "docs")
             {
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "workspace", out var docsWs, out var docsWsErr))
+                    return docsWsErr!.Value;
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out", out var docsOut, out var docsOutErr))
+                    return docsOutErr!.Value;
+
                 var res = await exportDocsHandler.HandleAsync(
                     new ExportWorkspaceDocsCommand(
-                        WorkspacePath: context.GetOptionValue("workspace"),
-                        OutputFilePath: context.GetOptionValue("out")),
+                        WorkspacePath: docsWs,
+                        OutputFilePath: docsOut),
                     context.CancellationToken);
                 if (!res.IsSuccess)
                     return res.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -115,18 +120,29 @@ public sealed class PrimeCliCommand : CliCommand
 
             if (sub == "prompt")
             {
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "workspace", out var promptWs, out var promptWsErr))
+                    return promptWsErr!.Value;
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out", out var promptOut, out var promptOutErr))
+                    return promptOutErr!.Value;
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "role", out var promptRole, out var promptRoleErr))
+                    return promptRoleErr!.Value;
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "blueprint", out _, out var promptBpErr))
+                    return promptBpErr!.Value;
+                if (context.NamedOptions.ContainsKey("mode") && string.IsNullOrWhiteSpace(context.GetOptionValue("mode")))
+                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--mode' cannot be empty or whitespace. Use 'direct' or 'liveAgent'.", context.GlobalOptions.Json);
+
                 var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
                 if (errExit is not null) return errExit.Value;
 
                 var res = await buildPromptHandler.HandleAsync(
                     new BuildAgentPromptQuery(
-                        WorkspacePath: context.GetOptionValue("workspace"),
-                        OutputFilePath: context.GetOptionValue("out"),
+                        WorkspacePath: promptWs,
+                        OutputFilePath: promptOut,
                         BlueprintFilePath: blueprintFile,
                         InlineBlueprintJson: inlineBlueprint,
-                        Mode: context.GetOptionValue("mode"),
+                        Mode: context.NamedOptions.ContainsKey("mode") ? context.GetOptionValue("mode") : null,
                         PlainText: plainText,
-                        EducatorRole: context.GetOptionValue("role")),
+                        EducatorRole: promptRole),
                     context.CancellationToken);
                 if (!res.IsSuccess)
                     return res.ToExitCode(context.Console, context.GlobalOptions.Json);

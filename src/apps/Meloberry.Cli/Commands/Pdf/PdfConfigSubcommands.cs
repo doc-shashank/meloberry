@@ -195,8 +195,11 @@ public sealed partial class PdfCliCommand
 
             switch (action)
             {
-                case "info" or "status":
+                case "info":
                 {
+                    if (context.PositionalArgs.Count > 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model info", context.GlobalOptions.Json);
+
                     var res = await getModelInfoHandler.HandleAsync(new GetModelInfoQuery(), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Active model: {res.Value.ModelName} (conf={res.Value.ConfidenceThreshold}, iou={res.Value.IouThreshold}, engine={res.Value.InferenceEngine}).");
@@ -219,9 +222,19 @@ public sealed partial class PdfCliCommand
                 }
                 case "threshold":
                 {
+                    if (context.PositionalArgs.Count is < 2 or > 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model threshold <0.05..0.99> [--iou <0.1..0.95>]", context.GlobalOptions.Json);
+
+                    if (context.PositionalArgs.Count == 3 && context.NamedOptions.ContainsKey("confidence"))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify confidence either as a positional argument or via '--confidence <0.05..0.99>', not both.", context.GlobalOptions.Json);
+
                     double? conf = null;
-                    if (context.PositionalArgs.Count >= 3 && double.TryParse(context.PositionalArgs[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double posConf))
+                    if (context.PositionalArgs.Count == 3)
+                    {
+                        if (!double.TryParse(context.PositionalArgs[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double posConf) || !double.IsFinite(posConf) || posConf < 0.05 || posConf > 0.99)
+                            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid confidence threshold '{context.PositionalArgs[2]}'. Pass a number between 0.05 and 0.99.", context.GlobalOptions.Json);
                         conf = posConf;
+                    }
                     else if (!CliCommandHelpers.TryParseConfidenceOption(context, out conf, out int? confErr))
                         return confErr!.Value;
 
@@ -238,6 +251,9 @@ public sealed partial class PdfCliCommand
                 }
                 case "reset":
                 {
+                    if (context.PositionalArgs.Count != 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf model reset", context.GlobalOptions.Json);
+
                     var res = await resetModelHandler.HandleAsync(new ResetModelCommand(), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, $"Reset layout model to default ({res.Value.ModelName}).");
@@ -253,8 +269,11 @@ public sealed partial class PdfCliCommand
             var action = context.PositionalArgs.Count >= 2 ? context.PositionalArgs[1].Trim().ToLowerInvariant() : "get";
             switch (action)
             {
-                case "get" or "show":
+                case "get":
                 {
+                    if (context.PositionalArgs.Count > 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf config get", context.GlobalOptions.Json);
+
                     var res = await getPdfDefaultsHandler.HandleAsync(new GetPdfDefaultsQuery(), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, $"PDF defaults: format={res.Value.Format}, dpi={res.Value.Dpi}, maskStyle={res.Value.MaskStyle}, provider={res.Value.DefaultProvider}.");
@@ -262,6 +281,8 @@ public sealed partial class PdfCliCommand
                 }
                 case "set":
                 {
+                    if (context.PositionalArgs.Count != 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf config set [options]", context.GlobalOptions.Json);
                     if (!CliCommandHelpers.TryParseOptionalIntOption(context, "dpi", 72, 600, out int? dpi, out var dpiErr)) return dpiErr!.Value;
                     if (!CliCommandHelpers.TryParseOptionalIntOption(context, "padding", 0, 100, out int? pad, out var padErr)) return padErr!.Value;
                     if (!CliCommandHelpers.TryParseOptionalIntOption(context, "mask-padding", 0, 20, out int? mpad, out var mpadErr)) return mpadErr!.Value;
@@ -317,6 +338,9 @@ public sealed partial class PdfCliCommand
                 }
                 case "reset":
                 {
+                    if (context.PositionalArgs.Count != 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf config reset", context.GlobalOptions.Json);
+
                     var res = await resetPdfDefaultsHandler.HandleAsync(new ResetPdfDefaultsCommand(), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     CliCommandHelpers.WriteOutput(context, res.Value, "Reset PDF extraction defaults.");
@@ -334,6 +358,9 @@ public sealed partial class PdfCliCommand
             {
                 case "status":
                 {
+                    if (context.PositionalArgs.Count > 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf cache status", context.GlobalOptions.Json);
+
                     var res = await getCacheStatusHandler.HandleAsync(new GetCacheStatusQuery(), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     var v = res.Value;
@@ -342,6 +369,9 @@ public sealed partial class PdfCliCommand
                 }
                 case "clear":
                 {
+                    if (context.PositionalArgs.Count != 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf cache clear [--include-projects]", context.GlobalOptions.Json);
+
                     var res = await clearCacheHandler.HandleAsync(new ClearCacheCommand(IncludeProjects: context.HasFlag("include-projects")), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     var v = res.Value;

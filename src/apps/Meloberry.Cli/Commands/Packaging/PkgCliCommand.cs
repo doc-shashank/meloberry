@@ -109,6 +109,16 @@ public sealed class PkgCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: pkg export <wsId...> [--platform desktop|android] [-o outPath] [--title text] [--desc text] [--include-layout]", context.GlobalOptions.Json);
 
                 var sessionIds = context.PositionalArgs.Skip(1).ToList();
+                var seenExportIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var rawSid in sessionIds)
+                {
+                    var trimmedSid = rawSid.Trim();
+                    if (string.IsNullOrWhiteSpace(trimmedSid))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Session ID cannot be empty.", context.GlobalOptions.Json);
+                    if (!seenExportIds.Add(trimmedSid))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Package.DuplicateSessionId", $"Duplicate session ID '{trimmedSid}' cannot be exported multiple times in one package.", context.GlobalOptions.Json);
+                }
+
                 var platform = context.GetOptionValue("platform") ?? "desktop";
                 var outPath = context.GetOptionValue("out");
                 var title = context.GetOptionValue("title");
@@ -172,6 +182,14 @@ public sealed class PkgCliCommand : CliCommand
                         v.IntegrityVerified
                     }
                     : v;
+                if (!v.IntegrityVerified)
+                {
+                    return Meloberry.Domain.Kernel.Result.Failure(new Meloberry.Domain.Kernel.Error(
+                        "Package.IntegrityFailed",
+                        v.IntegrityError ?? "Package SHA-256 integrity verification failed.",
+                        Meloberry.Domain.Kernel.ErrorType.Validation,
+                        Data: payload)).ToExitCode(context.Console, context.GlobalOptions.Json);
+                }
                 CliCommandHelpers.WriteOutput(
                     context,
                     payload,

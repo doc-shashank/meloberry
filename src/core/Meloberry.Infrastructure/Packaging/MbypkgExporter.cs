@@ -95,4 +95,7 @@ public sealed class MbypkgExporter(
             idGenerator,
             transactionManager,
             cancellationToken);
+
+    public static string? ComputeCanonicalManifestDigest(string rawManifestJson) =>
+        MbypkgWriter.TryComputeManifestMetadataSha256FromJson(rawManifestJson);
 }

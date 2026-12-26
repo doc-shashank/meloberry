@@ -277,7 +277,7 @@ internal static class MbypkgWriter
                     TotalContentBytes: totalContentBytes,
                     CoverImagePath: coverImagePath);
 
-                var manifest = new PackageManifest(
+                var manifestWithoutIntegrity = new PackageManifest(
                     CurrentPackageVersion,
                     isCourse ? "course" : "session",
                     packageId,
@@ -286,7 +286,10 @@ internal static class MbypkgWriter
                     normalizedPlatform,
                     preview,
                     sessionEntries,
-                    integrity);
+                    Integrity: null);
+                integrity["manifest.json"] = ComputeManifestMetadataSha256(manifestWithoutIntegrity);
+
+                var manifest = manifestWithoutIntegrity with { Integrity = integrity };
 
                 await WriteJsonEntryAsync(archive, "manifest.json", manifest, cancellationToken);
             }
@@ -350,4 +353,18 @@ internal static class MbypkgWriter
 
     internal static string ComputeSha256Hex(ReadOnlySpan<byte> bytes) =>
         Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    internal static string ComputeManifestMetadataSha256(PackageManifest manifest)
+    {
+        var canonical = manifest with { Integrity = null };
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(canonical, MeloberryJsonOptions.CompactCamelCaseIgnoreNull);
+        return ComputeSha256Hex(bytes);
+    }
+
+    internal static string? TryComputeManifestMetadataSha256FromJson(string rawManifestJson)
+    {
+        var cleaned = rawManifestJson.TrimStart('\uFEFF');
+        var parsed = JsonSerializer.Deserialize<PackageManifest>(cleaned, JsonOptions);
+        return parsed is null ? null : ComputeManifestMetadataSha256(parsed);
+    }
 }

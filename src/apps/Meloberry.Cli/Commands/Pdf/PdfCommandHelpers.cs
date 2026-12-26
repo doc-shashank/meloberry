@@ -26,7 +26,10 @@ public sealed partial class PdfCliCommand
             if (File.Exists(resolvedPdf) || (!AddressResolver.LooksLikeEntityIdAddress(rawTarget) && rawTarget.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
             {
                 var ingestRes = await coreIngestPdfHandler.HandleAsync(
-                    new IngestPdfCommand(TargetPath: Path.GetFullPath(resolvedPdf), RetainDatabase: true),
+                    new IngestPdfCommand(
+                        TargetPath: Path.GetFullPath(resolvedPdf),
+                        RetainDatabase: true,
+                        Offline: context.HasFlag("offline")),
                     context.CancellationToken);
                 if (!ingestRes.IsSuccess)
                     return (null, ingestRes.ToExitCode(context.Console, context.GlobalOptions.Json));
@@ -36,14 +39,24 @@ public sealed partial class PdfCliCommand
             return (resolvedPdf, null);
         }
 
-        private static async Task<string> WriteTextOutputFileAsync(string rawPath, string content, CancellationToken ct)
+        private static async Task<Result<string>> WriteTextOutputFileAsync(string rawPath, string content, CancellationToken ct)
         {
             var fullPath = Path.GetFullPath(rawPath.Trim());
-            var parent = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrWhiteSpace(parent))
-                Directory.CreateDirectory(parent);
-            await File.WriteAllTextAsync(fullPath, content, new UTF8Encoding(false), ct);
-            return fullPath;
+            if (Directory.Exists(fullPath))
+                return new Error("Cli.InvalidPath", $"Expected a file path, but '{rawPath}' is a directory.", ErrorType.Validation);
+
+            try
+            {
+                var parent = Path.GetDirectoryName(fullPath);
+                if (!string.IsNullOrWhiteSpace(parent))
+                    Directory.CreateDirectory(parent);
+                await File.WriteAllTextAsync(fullPath, content, new UTF8Encoding(false), ct);
+                return fullPath;
+            }
+            catch (IOException ex)
+            {
+                return new Error("Cli.InvalidPath", $"Cannot write output file '{rawPath}': {ex.Message}", ErrorType.Validation);
+            }
         }
 
         private async Task<List<string>> CollectRuntimeWarningsAsync(CliInvocationContext context)
@@ -123,15 +136,16 @@ public sealed partial class PdfCliCommand
                 !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
                 !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
                 !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double w) ||
-                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
+                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h) ||
+                !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(w) || !double.IsFinite(h))
             {
-                error = $"Invalid bounding box '{raw}'. Expected four comma-separated numbers: x,y,w,h.";
+                error = $"Invalid bounding box '{raw}'. Expected four finite comma-separated numbers: x,y,w,h.";
                 return false;
             }
 
-            if (x <= 1.0 && y <= 1.0 && w <= 1.0 && h <= 1.0)
+            if ((x <= 1.0 && y <= 1.0 && w <= 1.0 && h <= 1.0) || w < 2.0 || h < 2.0)
             {
-                error = $"Bounding box '{raw}' looks like normalized 0..1 fractions. '--box'/'--rect' require PDF points (e.g. on a 612x792 page: 72,100,400,250).";
+                error = $"Bounding box '{raw}' looks like normalized coordinates or is too small. '--box'/'--rect' require PDF points with width and height >= 2pt (e.g. on a 612x792 page: 72,100,400,250).";
                 return false;
             }
 
@@ -150,12 +164,18 @@ public sealed partial class PdfCliCommand
             points = null;
             error = null;
             var list = new List<PdfPoint>();
-            foreach (var pair in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var pair in raw.Split(';', StringSplitOptions.TrimEntries))
             {
+                if (string.IsNullOrWhiteSpace(pair))
+                {
+                    error = $"Invalid polygon '{raw}': contains an empty vertex segment.";
+                    return false;
+                }
                 var xy = pair.Split(',', StringSplitOptions.TrimEntries);
                 if (xy.Length != 2 ||
                     !double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
-                    !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+                    !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
+                    !double.IsFinite(x) || !double.IsFinite(y))
                 {
                     error = $"Invalid polygon vertex '{pair}'. Expected format: x1,y1;x2,y2;x3,y3...";
                     return false;
@@ -167,6 +187,18 @@ public sealed partial class PdfCliCommand
                 error = "Polygon mask requires at least 3 vertices (x1,y1;x2,y2;x3,y3).";
                 return false;
             }
+            if (list.All(p => p.X >= 0 && p.X <= 1.0 && p.Y >= 0 && p.Y <= 1.0))
+            {
+                error = $"Polygon '{raw}' looks like normalized 0..1 fractions. '--poly' requires PDF points (e.g. 100,120;200,120;150,220).";
+                return false;
+            }
+            double minX = list.Min(p => p.X), maxX = list.Max(p => p.X);
+            double minY = list.Min(p => p.Y), maxY = list.Max(p => p.Y);
+            if (maxX - minX < 2.0 || maxY - minY < 2.0)
+            {
+                error = $"Polygon '{raw}' has bounding dimensions smaller than 2pt. '--poly' requires PDF points.";
+                return false;
+            }
             points = list;
             return true;
         }
@@ -174,8 +206,10 @@ public sealed partial class PdfCliCommand
         private static List<int> ParsePageRange(string raw)
         {
             var pages = new SortedSet<int>();
-            foreach (var seg in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var seg in raw.Split(',', StringSplitOptions.TrimEntries))
             {
+                if (string.IsNullOrWhiteSpace(seg))
+                    return [];
                 var dash = seg.IndexOf('-');
                 if (dash > 0)
                 {

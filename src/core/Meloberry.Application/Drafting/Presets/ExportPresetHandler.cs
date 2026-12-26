@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Drafting.Presets;
@@ -31,9 +32,15 @@ public sealed class ExportPresetHandler(
         if (string.IsNullOrWhiteSpace(command.OutputFilePath))
             return PresetErrors.InvalidInput("Output file path (-o / --out) is required for 'preset export'.");
 
-        var outPath = Path.GetFullPath(command.OutputFilePath.Trim());
-        if (!outPath.EndsWith(".mbypreset", StringComparison.OrdinalIgnoreCase))
-            outPath += ".mbypreset";
+        var rawOutPath = Path.GetFullPath(command.OutputFilePath.Trim());
+        if (Directory.Exists(rawOutPath))
+            return PresetErrors.InvalidInput($"Expected a file path for '-o / --out', but '{command.OutputFilePath}' is a directory.");
+
+        var outPath = rawOutPath.EndsWith(".mbypreset", StringComparison.OrdinalIgnoreCase)
+            ? rawOutPath
+            : rawOutPath + ".mbypreset";
+        if (Directory.Exists(outPath))
+            return PresetErrors.InvalidInput($"Expected a file path for '-o / --out', but '{outPath}' is a directory.");
 
         MbyPresetFile presetFile;
         WorkflowPreset? savedWorkflowPreset = null;
@@ -129,8 +136,58 @@ public sealed class ExportPresetHandler(
         return new ExportPresetResponse(outPath, presetFile.Scope, presetFile.Name, savedWorkflowPreset);
     }
 
-    private static Result<MbyPresetFile> ParseInlineExportInput(string rawJson, string? nameOverride, string? descOverride)
+    internal static Result<MbyPresetFile> ParseInlineExportInput(string rawJson, string? nameOverride, string? descOverride)
     {
+        if (string.IsNullOrWhiteSpace(rawJson))
+            return PresetErrors.InvalidFile("Preset JSON input is empty.");
+
+        bool looksLikeEnvelope;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return PresetErrors.InvalidFile("Preset JSON must be a JSON object.");
+
+            var root = doc.RootElement;
+            looksLikeEnvelope = root.TryGetProperty("workflowPreset", out _) ||
+                                root.TryGetProperty("componentPreset", out _) ||
+                                root.TryGetProperty("scope", out _) ||
+                                root.TryGetProperty("formatVersion", out _);
+        }
+        catch (JsonException ex)
+        {
+            return new Error("Json.ParseError", $"Invalid preset JSON: {ex.Message}", ErrorType.Validation);
+        }
+
+        if (!looksLikeEnvelope)
+        {
+            var rawWfRes = JsonInputLoader.Deserialize<WorkflowPreset>(
+                rawJson,
+                DraftValidationHelpers.JsonOptions,
+                entityLabel: "Workflow preset",
+                emptyErrorCode: "Preset.InvalidFile",
+                nullErrorCode: "Preset.InvalidFile");
+            if (!rawWfRes.IsSuccess) return rawWfRes.Error!;
+
+            var rawWf = rawWfRes.Value;
+            var rawName = !string.IsNullOrWhiteSpace(nameOverride) ? nameOverride.Trim() : rawWf.Name;
+            if (string.IsNullOrWhiteSpace(rawName))
+                return PresetErrors.InvalidFile("Preset requires a non-empty 'name'.");
+
+            var rawDesc = !string.IsNullOrWhiteSpace(descOverride) ? descOverride.Trim() : rawWf.Description;
+            var normalizedRawWf = PresetNormalizationHelpers.NormalizeWorkflowPreset(
+                rawWf with { Name = rawName, Description = rawDesc ?? string.Empty },
+                isBuiltIn: false,
+                stripContent: true);
+            return new MbyPresetFile(
+                FormatVersion: 0,
+                Scope: PresetFileScope.Workflow,
+                Name: normalizedRawWf.Name,
+                Description: string.IsNullOrWhiteSpace(normalizedRawWf.Description) ? null : normalizedRawWf.Description,
+                WorkflowPreset: normalizedRawWf,
+                ComponentPreset: null);
+        }
+
         var fileRes = JsonInputLoader.Deserialize<MbyPresetFile>(
             rawJson,
             DraftValidationHelpers.JsonOptions,

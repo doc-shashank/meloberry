@@ -8,7 +8,7 @@ using Meloberry.Infrastructure.Kernel;
 
 namespace Meloberry.Infrastructure.Drafting;
 
-public sealed class JsonDraftRepository : IDraftRepository
+public sealed class JsonDraftRepository(IChainTransactionManager? transactionManager = null) : IDraftRepository
 {
     public const string DraftRelativePath = ".meloberry/draft.json";
 
@@ -40,7 +40,7 @@ public sealed class JsonDraftRepository : IDraftRepository
                 {
                     var raw = (await File.ReadAllTextAsync(draftPath, cancellationToken)).TrimStart('\uFEFF');
                     if (string.IsNullOrWhiteSpace(raw))
-                        return WorkspaceDraft.CreateDefault(normWs);
+                        return DraftErrors.CorruptFile(draftPath, "Draft file is empty.");
 
                     var snapshot = JsonSerializer.Deserialize<WorkspaceDraftSnapshot>(raw, JsonOptions);
                     if (snapshot is null)
@@ -85,6 +85,8 @@ public sealed class JsonDraftRepository : IDraftRepository
         try
         {
             var targetPath = Path.Combine(normWs, DraftRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            transactionManager?.NotifyWorkspaceMutating(normWs);
+            transactionManager?.BackupFileForRollback(targetPath);
             var snapshot = draft.ToSnapshot() with { WorkingDirectory = normWs };
             var json = JsonSerializer.Serialize(snapshot, JsonOptions);
             await AtomicFileWriter.WriteUtf8Async(targetPath, json, cancellationToken);
