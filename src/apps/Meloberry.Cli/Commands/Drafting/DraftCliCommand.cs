@@ -72,7 +72,35 @@ public sealed class DraftCliCommand : CliCommand
                 OptionsHelp: ["--title <text>  Component title for 'add' or 'rename'."],
                 Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json", "mby draft comp move quiz_1 0 --json"],
                 AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["comp add"] = new(
+                "draft comp add <article|quiz> [--title text] [--workspace dir] [--session id]",
+                "Adds an article or quiz component to the active draft.",
+                OptionsHelp: ["--title <text>  Optional component title.", "--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft comp add quiz --title \"Review Quiz\" --json"],
+                AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "workspace", "session" }),
+            ["comp rename"] = new(
+                "draft comp rename <compId> --title <newTitle> [--workspace dir] [--session id]",
+                "Renames an existing draft component.",
+                OptionsHelp: ["--title <text>  New component title (required).", "--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft comp rename quiz_1 --title \"Final Quiz\" --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "workspace", "session" }),
+            ["comp rm"] = new(
+                "draft comp rm <compId> [--workspace dir] [--session id]",
+                "Removes a component from the active draft.",
+                OptionsHelp: ["--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft comp rm quiz_1 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
+            ["comp move"] = new(
+                "draft comp move <compId> <0-based-index> [--workspace dir] [--session id]",
+                "Moves a component to a new 0-based position in the active draft.",
+                OptionsHelp: ["--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft comp move quiz_1 0 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
             ["spec"] = new(
                 "draft spec <add|update|rm|move|clone|move-to|set-content> [args...] [--workspace dir] [--session id]",
                 "Adds, updates, removes, clones, reorders (0-based), or sets content on specs.",
@@ -91,11 +119,84 @@ public sealed class DraftCliCommand : CliCommand
                     "mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json",
                     "mby draft spec set-content a1 text_1 --body-file content/01_intro.md --json"
                 ],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "clear" },
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
+            ["spec add"] = new(
+                "draft spec add <compId> <topic> [--qty n] [--subtype s] [--modes csv] [--notes s] [--data json|-] [--body-file path] [--workspace dir] [--session id]",
+                "Adds one or more specs to a component.",
+                OptionsHelp:
+                [
+                    "--qty <1..50>          Quantity to add (default 1).",
+                    "--subtype <str>        Spec subtype.",
+                    "--modes <csv>          Comma-separated modes.",
+                    "--notes <str>          Authoring topic notes.",
+                    "--data <json|->        Structured spec JSON object or '-' (stdin).",
+                    "--body-file <relPath>  Workspace-confined plain Markdown file (.md/.markdown).",
+                    "--workspace <dir>      Target workspace directory.",
+                    "--session <id>         Target managed session ID."
+                ],
+                Examples: ["mby draft spec add a1 callout --data '{\"tone\":\"clinical\",\"text\":\"**Pearl:** ...\"}' --json"],
+                AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "qty", "subtype", "modes", "notes", "data", "body-file", "workspace", "session" }),
+            ["spec update"] = new(
+                "draft spec update <compId> <specId> [--subtype s] [--modes csv] [--notes s] [--workspace dir] [--session id]",
+                "Updates metadata (subtype, modes, notes) on an existing spec.",
+                OptionsHelp:
+                [
+                    "--subtype <str>    Updated spec subtype (pass \"\" to clear).",
+                    "--modes <csv>      Updated comma-separated modes (pass \"\" to clear).",
+                    "--notes <str>      Updated topic notes (pass \"\" to clear).",
+                    "--workspace <dir>  Target workspace directory.",
+                    "--session <id>     Target managed session ID."
+                ],
+                Examples: ["mby draft spec update q1 mcq_1 --subtype multi --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subtype", "modes", "notes", "workspace", "session" }),
+            ["spec rm"] = new(
+                "draft spec rm <compId> <specId> [--workspace dir] [--session id]",
+                "Removes a spec from a component.",
+                OptionsHelp: ["--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft spec rm a1 text_1 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
+            ["spec move"] = new(
+                "draft spec move <compId> <specId> <0-based-index> [--workspace dir] [--session id]",
+                "Moves a spec to a new 0-based position within its component.",
+                OptionsHelp: ["--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft spec move a1 text_2 0 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
+            ["spec clone"] = new(
+                "draft spec clone <compId> <specId> [--workspace dir] [--session id]",
+                "Clones an existing spec within its component.",
+                OptionsHelp: ["--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft spec clone q1 mcq_1 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
+            ["spec move-to"] = new(
+                "draft spec move-to <sourceCompId> <specId> <targetCompId> [0-based-index] [--workspace dir] [--session id]",
+                "Moves a spec from one component into another compatible component.",
+                OptionsHelp: ["--workspace <dir>  Target workspace directory.", "--session <id>  Target managed session ID."],
+                Examples: ["mby draft spec move-to a1 text_1 a2 0 --json"],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session" }),
+            ["spec set-content"] = new(
+                "draft spec set-content <compId> <specId> [--clear | --data json|- | --body-file path] [--workspace dir] [--session id]",
+                "Sets or clears content on an existing spec.",
+                OptionsHelp:
+                [
+                    "--data <json|->        Structured spec JSON object or '-' (stdin).",
+                    "--body-file <relPath>  Workspace-confined plain Markdown file (.md/.markdown).",
+                    "--clear                Clear content back to None.",
+                    "--workspace <dir>      Target workspace directory.",
+                    "--session <id>         Target managed session ID."
+                ],
+                Examples: ["mby draft spec set-content a1 text_1 --body-file content/01_intro.md --json"],
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "clear" },
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "data", "body-file", "workspace", "session" }),
             ["batch"] = new(
                 "draft batch <plan.json|-> [--workspace dir] [--session id] [--no-validate]",
-                "Atomically applies a sequence of draft mutations from a JSON array or {\"steps\":[...]} plan. Step schema: {op, componentId?, specId?, kind?, title?, description?, topic?, quantity?, subtype?, modes?, notes?, data?, bodyFile?, contentMode?, targetIndex?, targetComponentId?}. Supported ops: patch-meta, add-comp, rename-comp, rm-comp, move-comp, add-spec, update-spec, rm-spec, move-spec, clone-spec, move-spec-to, set-content. Reference prior step IDs via '$prev.compId' / '$prev.specId'.",
+                "Atomically applies a sequence of draft mutations from a JSON array or {\"steps\":[...]} plan. Step schema: {op, componentId?, targetComponentId?, specId?, kind?, title?, description?, topic?, quantity?, subtype?, modes?, notes?, index?, data?, bodyFile?, clearContent?, replacementDraft?}. Supported ops: patch-meta, add-comp, rename-comp, rm-comp, move-comp, clear-components, add-spec, update-spec, rm-spec, move-spec, clone-spec, move-spec-to, set-content, replace. Reference prior step IDs via '$prev.compId' / '$prev.specId'.",
                 OptionsHelp:
                 [
                     "--no-validate    Skip post-batch content validation (readiness still reports issues).",
@@ -152,8 +253,8 @@ public sealed class DraftCliCommand : CliCommand
                 "--view <outline|full>         Output detail on 'draft get': 'outline' (default, omits inline data blobs) or 'full'.",
                 "--title / --desc <text>       Draft/component title or description (pass \"\" to clear).",
                 "--mode <mode>                 Workflow mode: 'direct' or 'liveAgent'.",
-                "--use-pdf <true|false>        Enable or disable native PDF figure extraction guidance.",
-                "--allow-placeholders <bool>   Persist allowPlaceholdersOnFinalize on 'draft patch'.",
+                "--use-pdf / --no-use-pdf      Enable or disable native PDF figure extraction guidance on 'draft patch'.",
+                "--allow-placeholders / --no-allow-placeholders  Persist allowPlaceholdersOnFinalize on 'draft patch'.",
                 "--source-text <text>          Update or clear (\"\") inline draft source notes.",
                 "--qty <1..50>                 Quantity for 'draft spec add' (default 1).",
                 "--subtype <str>               Spec subtype on 'spec add'/'update' (pass \"\" to clear).",
@@ -207,10 +308,23 @@ public sealed class DraftCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            var workspace = context.GetOptionValue("workspace");
+            if (context.NamedOptions.ContainsKey("session") && context.NamedOptions.ContainsKey("workspace"))
+            {
+                return CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Cli.InvalidArgs",
+                    "Options '--session' and '--workspace' cannot be specified together.",
+                    context.GlobalOptions.Json);
+            }
+
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "workspace", out var workspace, out var wsErr))
+                return wsErr!.Value;
+
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var explicitSession, out var sessErr))
+                return sessErr!.Value;
+
             string? resolvedSessionId = null;
 
-            var explicitSession = context.GetOptionValue("session");
             if (!string.IsNullOrWhiteSpace(explicitSession))
             {
                 var sessionRes = await sessionResolver.ResolveTargetSessionAsync(explicitSession, workingDirectory: null, context.CancellationToken);
@@ -245,10 +359,12 @@ public sealed class DraftCliCommand : CliCommand
                             context.GlobalOptions.Json,
                             hint: $"Did you mean '--workspace {context.PositionalArgs[1]}'?");
 
-                    var rawView = context.GetOptionValue("view");
-                    var view = string.IsNullOrWhiteSpace(rawView)
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "view", out var rawView, out var viewErr))
+                        return viewErr!.Value;
+
+                    var view = rawView is null
                         ? (context.GlobalOptions.Verbose ? "full" : "outline")
-                        : rawView.Trim().ToLowerInvariant();
+                        : rawView.ToLowerInvariant();
                     if (view is not ("outline" or "full"))
                         return CliResultExtensions.WriteValidationError(
                             context.Console,
@@ -339,34 +455,83 @@ public sealed class DraftCliCommand : CliCommand
                     if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                         return timeoutErr!.Value;
 
-                    var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(context.GetOptionValue("export-target"));
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out", out var outDir, out var outErr))
+                        return outErr!.Value;
+
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "out-parent", out var outParent, out var outParentErr))
+                        return outParentErr!.Value;
+
+                    if (outDir is not null && outParent is not null)
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            "Cannot specify both '-o / --out' and '--out-parent' together.",
+                            context.GlobalOptions.Json);
+
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "export-target", out var rawExportTarget, out var expTargetErr))
+                        return expTargetErr!.Value;
+
+                    var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(rawExportTarget);
                     if (!exportTargetRes.IsSuccess)
                         return exportTargetRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
                     var exportTarget = exportTargetRes.Value ?? DraftExportTarget.WebApp;
-                    var targetPlatform = context.GetOptionValue("target-platform");
-                    if (string.IsNullOrWhiteSpace(targetPlatform))
-                        targetPlatform = "desktop";
+
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "package-out", out var packageOut, out var pkgOutErr))
+                        return pkgOutErr!.Value;
+
+                    if (exportTarget == DraftExportTarget.WebApp && packageOut is not null)
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            "Option '--package-out' cannot be used when '--export-target' is 'webApp'. Use '--export-target mbypkg' or 'both'.",
+                            context.GlobalOptions.Json);
+
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "target-platform", out var rawPlatform, out var platErr))
+                        return platErr!.Value;
+
+                    var targetPlatform = (rawPlatform ?? "desktop").ToLowerInvariant();
+                    if (targetPlatform is not ("desktop" or "android"))
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            $"Invalid --target-platform '{rawPlatform}'. Use 'desktop' or 'android'.",
+                            context.GlobalOptions.Json);
+
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "theme", out var rawTheme, out var themeEmptyErr))
+                        return themeEmptyErr!.Value;
+
+                    var themeCheck = ThemeTokens.ValidateOptionalTheme(rawTheme);
+                    if (!themeCheck.IsSuccess)
+                        return themeCheck.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                    var attachSources = context.GetOptionValues("attach-source");
+                    if (attachSources.Any(string.IsNullOrWhiteSpace))
+                        return CliResultExtensions.WriteValidationError(
+                            context.Console,
+                            "Cli.InvalidArgs",
+                            "Option '--attach-source' cannot be empty or whitespace.",
+                            context.GlobalOptions.Json);
 
                     var finRes = await finalizeHandler.HandleAsync(
                         new FinalizeDraftCommand(
                             WorkspacePath: workspace,
                             AllowPlaceholders: context.HasFlag("placeholders"),
-                            OutputDirectory: context.GetOptionValue("out"),
-                            OutputParentDirectory: context.GetOptionValue("out-parent"),
+                            OutputDirectory: outDir,
+                            OutputParentDirectory: outParent,
                             IncludeAllThemes: context.HasFlag("all-themes"),
                             VerifyWeb: context.HasFlag("verify"),
                             StaticVerifyOnly: context.HasFlag("static-only"),
                             VerifyTimeoutSeconds: timeout,
                             ExportTarget: exportTarget,
-                            PackageOutputPath: context.GetOptionValue("package-out"),
+                            PackageOutputPath: packageOut,
                             TargetPlatform: targetPlatform,
                             IncludeLayout: context.HasFlag("include-layout"),
-                            ThemeOverride: context.GetOptionValue("theme"),
+                            ThemeOverride: themeCheck.Value,
                             SessionId: resolvedSessionId,
                             SingleFile: context.HasFlag("single-file"),
                             ForceNewSession: context.HasFlag("new-session"),
-                            AttachSourcePaths: context.GetOptionValues("attach-source")),
+                            AttachSourcePaths: attachSources),
                         context.CancellationToken);
                     if (!finRes.IsSuccess)
                         return finRes.ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -519,7 +684,7 @@ public sealed class DraftCliCommand : CliCommand
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.UnsupportedOption",
-                    "Option '--placeholders' is not supported for 'draft patch'. Use '--allow-placeholders true|false'.",
+                    "Option '--placeholders' is not supported for 'draft patch'. Use '--allow-placeholders' or '--no-allow-placeholders'.",
                     context.GlobalOptions.Json);
 
             DraftWorkflowMode? workflowMode = null;
@@ -647,7 +812,8 @@ public sealed class DraftCliCommand : CliCommand
             {
                 case "add":
                 {
-                    if (context.PositionalArgs.Count < 4)
+                    if (context.PositionalArgs.Count is < 4 or > 5 ||
+                        (context.PositionalArgs.Count == 5 && !string.Equals(context.PositionalArgs[4], "-", StringComparison.Ordinal)))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby draft spec add <compId> <topic> [--qty n] [--subtype s] [--modes csv] [--notes s] [--data json|-] [--body-file path]", context.GlobalOptions.Json);
 
                     var compId = context.PositionalArgs[2];
@@ -660,6 +826,9 @@ public sealed class DraftCliCommand : CliCommand
                     if (contentErr is not null) return contentErr.Value;
 
                     var hasModes = context.NamedOptions.ContainsKey("modes");
+                    var hasSubtype = context.NamedOptions.ContainsKey("subtype");
+                    if (hasModes && hasSubtype)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Cannot specify both '--subtype' and '--modes' together. Use either '--subtype' or '--modes'.", context.GlobalOptions.Json);
                     var modes = hasModes ? ParseModes(context.GetOptionValues("modes")) : null;
 
                     return await FinishMutateAsync(

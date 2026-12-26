@@ -89,4 +89,17 @@ public sealed class SqliteLayoutRepository(SqliteAppSettingsStore appSettingsSto
 
         await tx.CommitAsync(cancellationToken);
     }
+
+    public async Task DeleteProfileAsync(string targetType, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetType))
+            return;
+
+        await appSettingsStore.EnsureInitializedAsync(cancellationToken);
+        await using var conn = await appSettingsStore.OpenConfiguredAppConnectionAsync(cancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM LayoutProfiles WHERE LOWER(TargetType) = LOWER($targetType);";
+        cmd.Parameters.AddWithValue("$targetType", targetType.Trim().ToLowerInvariant());
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
 }

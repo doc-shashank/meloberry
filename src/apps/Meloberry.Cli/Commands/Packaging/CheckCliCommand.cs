@@ -18,9 +18,13 @@ public sealed class CheckCliCommand : CliCommand
         {
             ["session"] = new(
                 Usage: "check session [addr] [--session id]",
-                Description: "Runs mandatory lint validation on a persisted workspace session or sub-entity (exits 2 on errors).",
+                Description: "Runs mandatory lint validation on a persisted workspace session or '#' sub-entity (<id>#c1, <id>#c1.b1, <id>#c1.q1, <id>#<refKey>) (exits 2 on errors).",
                 OptionsHelp: ["--session <id>  Target managed session ID (auto-detected from .meloberry-session if present)."],
-                Examples: ["mby check session Session_2026... --quiet --json"],
+                Examples:
+                [
+                    "mby check session Session_2026... --quiet --json",
+                    "mby check session Session_2026...#c1 --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" }),
             ["draft"] = new(
@@ -66,7 +70,8 @@ public sealed class CheckCliCommand : CliCommand
     public sealed class Handler(
         LintHandler useCase,
         CheckDraftReadinessHandler readinessHandler,
-        ManagedSessionResolver sessionResolver) : ICommandHandler
+        ManagedSessionResolver sessionResolver,
+        IWorkspaceRepository workspaceRepository) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -80,11 +85,36 @@ public sealed class CheckCliCommand : CliCommand
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby check draft [--readiness] [--workspace dir] [--session id] [--blueprint file|-]", context.GlobalOptions.Json);
 
                 bool readinessOnly = context.HasFlag("readiness");
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "workspace", out var targetWorkspace, out var wsEmptyErr))
+                    return wsEmptyErr!.Value;
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var explicitSession, out var sessEmptyErr))
+                    return sessEmptyErr!.Value;
+                if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "blueprint", out var rawBlueprint, out var bpEmptyErr))
+                    return bpEmptyErr!.Value;
+
+                bool hasWorkspace = targetWorkspace is not null;
+                bool hasSession = explicitSession is not null;
+                bool hasBlueprint = rawBlueprint is not null;
+                if ((hasSession && hasWorkspace) || (hasSession && hasBlueprint))
+                {
+                    return CliResultExtensions.WriteValidationError(
+                        context.Console,
+                        "Cli.InvalidArgs",
+                        "Cannot combine '--session' with '--workspace' or '--blueprint'. Specify a single draft target.",
+                        context.GlobalOptions.Json);
+                }
+                if (hasBlueprint && hasWorkspace)
+                {
+                    return CliResultExtensions.WriteValidationError(
+                        context.Console,
+                        "Cli.InvalidArgs",
+                        "Cannot combine '--blueprint' with '--workspace'. Specify either '--blueprint <file|->' or '--workspace <dir>'.",
+                        context.GlobalOptions.Json);
+                }
+
                 var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
                 if (errExit is not null) return errExit.Value;
 
-                var targetWorkspace = context.GetOptionValue("workspace");
-                var explicitSession = context.GetOptionValue("session");
                 if (!string.IsNullOrWhiteSpace(explicitSession))
                 {
                     var resolved = await sessionResolver.ResolveTargetSessionAsync(explicitSession, workingDirectory: null, context.CancellationToken);
@@ -160,7 +190,24 @@ public sealed class CheckCliCommand : CliCommand
             var result = await useCase.HandleAsync(
                 new LintCommand(targetAddr, context.GlobalOptions.Quiet, context.GlobalOptions.Verbose),
                 context.CancellationToken);
-            if (!result.IsSuccess) return result.ToExitCode(context.Console, context.GlobalOptions.Json);
+            if (!result.IsSuccess)
+            {
+                if (result.Error?.Code == "Lint.TargetNotFound")
+                {
+                    var baseSessionId = targetAddr.Split('#')[0].Trim();
+                    var cat = await workspaceRepository.GetCatalogEntryAsync(baseSessionId, context.CancellationToken);
+                    if (cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Result.Failure(new Error(
+                            "Session.NotPublished",
+                            $"Session '{baseSessionId}' is still a draft and has not been finalized yet.",
+                            ErrorType.Validation,
+                            Hint: "Run 'mby draft finalize' first, or use 'mby check draft'."))
+                            .ToExitCode(context.Console, context.GlobalOptions.Json);
+                    }
+                }
+                return result.ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
 
             var report = result.Value;
             var lines = new List<string>

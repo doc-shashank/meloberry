@@ -24,6 +24,9 @@ public static class PathConfinement
             if (string.Equals(candidate, rootFull, comparison) || !candidate.StartsWith(rootPrefix, comparison))
                 return false;
 
+            if (!IsRealPathStrictlyInside(rootFull, candidate, comparison))
+                return false;
+
             fullPath = candidate;
             return true;
         }
@@ -52,6 +55,9 @@ public static class PathConfinement
             var candidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (string.Equals(candidate, rootFull, comparison) || !candidate.StartsWith(rootPrefix, comparison))
+                return false;
+
+            if (!IsRealPathStrictlyInside(rootFull, candidate, comparison))
                 return false;
 
             fullPath = candidate;
@@ -91,7 +97,9 @@ public static class PathConfinement
                 return false;
 
             var candidateFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(baseFull, trimmed.Replace('/', Path.DirectorySeparatorChar))));
-            if (!string.Equals(candidateFull, rootFull, comparison) && candidateFull.StartsWith(rootPrefix, comparison))
+            if (!string.Equals(candidateFull, rootFull, comparison) &&
+                candidateFull.StartsWith(rootPrefix, comparison) &&
+                IsRealPathStrictlyInside(rootFull, candidateFull, comparison))
             {
                 resolvedPath = candidateFull;
                 return true;
@@ -100,6 +108,168 @@ public static class PathConfinement
         }
         catch
         {
+            return false;
+        }
+    }
+
+    public static bool IsSameOrInsideDirectory(string rootDirectory, string? candidatePath)
+    {
+        if (string.IsNullOrWhiteSpace(rootDirectory) || string.IsNullOrWhiteSpace(candidatePath) || candidatePath.Contains('\0'))
+            return false;
+
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory.Trim()));
+            var candidateFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidatePath.Trim()));
+            var rootPrefix = rootFull.EndsWith(Path.DirectorySeparatorChar)
+                ? rootFull
+                : rootFull + Path.DirectorySeparatorChar;
+
+            if (string.Equals(candidateFull, rootFull, comparison) ||
+                candidateFull.StartsWith(rootPrefix, comparison))
+            {
+                return true;
+            }
+
+            if (TryResolveRealPathAllowingMissingTail(rootFull, out var rootReal) &&
+                TryResolveRealPathAllowingMissingTail(candidateFull, out var candidateReal))
+            {
+                var realPrefix = rootReal.EndsWith(Path.DirectorySeparatorChar)
+                    ? rootReal
+                    : rootReal + Path.DirectorySeparatorChar;
+                if (string.Equals(candidateReal, rootReal, comparison) ||
+                    candidateReal.StartsWith(realPrefix, comparison))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool TryResolveRealPathAllowingMissingTail(string path, out string resolvedPath)
+    {
+        resolvedPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
+            return false;
+
+        const int maxReparseHops = 32;
+        try
+        {
+            var current = NormalizeDevicePrefix(Path.GetFullPath(path.Trim()));
+            for (int hop = 0; hop <= maxReparseHops; hop++)
+            {
+                var root = Path.GetPathRoot(current);
+                if (string.IsNullOrEmpty(root))
+                    return false;
+
+                var remainder = current[root.Length..];
+                var segments = remainder.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+                var walked = root;
+                bool redirected = false;
+
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    var next = Path.Combine(walked, segments[i]);
+                    if (!TryGetPathAttributes(next, out var attrs, out var isFatalError))
+                    {
+                        if (isFatalError)
+                            return false;
+
+                        for (int j = i; j < segments.Length; j++)
+                            walked = Path.Combine(walked, segments[j]);
+                        resolvedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(walked));
+                        return true;
+                    }
+
+                    if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    {
+                        FileSystemInfo fsi = (attrs & FileAttributes.Directory) != 0
+                            ? new DirectoryInfo(next)
+                            : new FileInfo(next);
+
+                        if (fsi.LinkTarget is not null)
+                        {
+                            if (hop == maxReparseHops)
+                                return false;
+
+                            var target = fsi.ResolveLinkTarget(returnFinalTarget: true);
+                            if (target is null)
+                                return false;
+
+                            var targetPath = NormalizeDevicePrefix(Path.GetFullPath(target.FullName));
+                            for (int j = i + 1; j < segments.Length; j++)
+                                targetPath = Path.Combine(targetPath, segments[j]);
+                            current = NormalizeDevicePrefix(Path.GetFullPath(targetPath));
+                            redirected = true;
+                            break;
+                        }
+                    }
+
+                    walked = next;
+                }
+
+                if (!redirected)
+                {
+                    resolvedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(walked));
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsRealPathStrictlyInside(string rootFull, string candidateFull, StringComparison comparison)
+    {
+        if (!TryResolveRealPathAllowingMissingTail(rootFull, out var rootReal) ||
+            !TryResolveRealPathAllowingMissingTail(candidateFull, out var candidateReal))
+        {
+            return false;
+        }
+
+        var realRootPrefix = rootReal.EndsWith(Path.DirectorySeparatorChar)
+            ? rootReal
+            : rootReal + Path.DirectorySeparatorChar;
+        return !string.Equals(candidateReal, rootReal, comparison) &&
+               candidateReal.StartsWith(realRootPrefix, comparison);
+    }
+
+    private static string NormalizeDevicePrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path[8..];
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\??\", StringComparison.Ordinal))
+            return path[4..];
+        return path;
+    }
+
+    private static bool TryGetPathAttributes(string path, out FileAttributes attrs, out bool isFatalError)
+    {
+        attrs = default;
+        isFatalError = false;
+        try
+        {
+            attrs = File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or DriveNotFoundException)
+        {
+            return false;
+        }
+        catch
+        {
+            isFatalError = true;
             return false;
         }
     }

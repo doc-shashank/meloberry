@@ -39,6 +39,14 @@ public sealed class ManagedSessionResolver(
         if (!workingDirectoryProvider.FileExists(pointerPath))
             return null;
 
+        return ReadPointerSessionIdFromFile(pointerPath);
+    }
+
+    public static string? ReadPointerSessionIdFromFile(string pointerPath)
+    {
+        if (string.IsNullOrWhiteSpace(pointerPath) || !File.Exists(pointerPath))
+            return null;
+
         try
         {
             var raw = File.ReadAllText(pointerPath).Trim();
@@ -124,7 +132,7 @@ public sealed class ManagedSessionResolver(
             "Session.TargetRequired",
             $"No target session specified. Recent sessions:{Environment.NewLine}  - {recentBlock}",
             ErrorType.Validation,
-            Hint: "Pass '--session <SessionId>' or run 'mby session checkout <SessionId> --dir <folder>' to link a disposable workbench folder.",
+            Hint: "Pass '--session <SessionId>' or run 'mby session checkout <SessionId> -o <folder>' to link a disposable workbench folder.",
             Data: new { recentSessions = recent });
     }
 }

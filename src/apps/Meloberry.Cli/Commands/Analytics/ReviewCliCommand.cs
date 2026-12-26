@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Text;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.Orchestration;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Analytics.SpacedRepetition;
+using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Cli.Commands;
 
@@ -80,7 +82,9 @@ public sealed class ReviewCliCommand : CliCommand
                     "mby review exam list --json",
                     "mby review exam set Session_2026... --name \"Pathology Midterm\" --date 2026-05-15 --daily-cap 50 --json",
                     "mby review exam rm Session_2026... --json"
-                ]),
+                ],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
             ["exam list"] = new(
                 "review exam list [--workspace id]",
                 "Lists configured exam countdown targets.",
@@ -193,6 +197,7 @@ public sealed class ReviewCliCommand : CliCommand
         BuildReviewDeckWorkflow buildReviewDeckWorkflow,
         BuildCramDeckWorkflow buildCramDeckWorkflow,
         HydrateReviewInsightsWorkflow hydrateInsightsWorkflow,
+        IWorkspaceRepository workspaceRepository,
         ILocalPreviewHost previewHost) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -251,7 +256,8 @@ public sealed class ReviewCliCommand : CliCommand
                             v.LeechesOnly,
                             v.TotalReturned,
                             v.LeechCount,
-                            v.MissingSourceCount
+                            v.MissingSourceCount,
+                            remediationPrompt = context.HasFlag("prompt") ? v.RemediationPrompt : null
                         };
                     }
                     else if (includePrompt)
@@ -341,7 +347,22 @@ public sealed class ReviewCliCommand : CliCommand
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review reconcile <wsId>", context.GlobalOptions.Json);
 
                     var wsId = context.PositionalArgs[1].Trim();
-                    int reconciled = await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(wsId, resolvedSession: null, context.CancellationToken);
+                    var foundSession = await workspaceRepository.FindSessionAsync(wsId, context.CancellationToken);
+                    if (foundSession is null)
+                    {
+                        var cat = await workspaceRepository.GetCatalogEntryAsync(wsId, context.CancellationToken);
+                        if (cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return Result.Failure(new Error(
+                                "Session.NotPublished",
+                                $"Session '{wsId}' is still a draft and has not been finalized yet.",
+                                ErrorType.Validation,
+                                Hint: "Finalize the session before reconciling review card keys.")).ToExitCode(context.Console, context.GlobalOptions.Json);
+                        }
+                        return Result.Failure(SessionErrors.NotFound(wsId)).ToExitCode(context.Console, context.GlobalOptions.Json);
+                    }
+
+                    int reconciled = await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(wsId, resolvedSession: foundSession.Session, context.CancellationToken);
                     var payload = new { workspaceId = wsId, reconciledCount = reconciled };
                     CliCommandHelpers.WriteOutput(context, payload, $"Reconciled {reconciled} refKey card identity mapping(s) for '{wsId}'.");
                     return ExitCodes.Success;
@@ -360,10 +381,19 @@ public sealed class ReviewCliCommand : CliCommand
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
 
                     bool cramMode = context.HasFlag("cram");
+                    if (cramMode && !string.IsNullOrWhiteSpace(kindFilter))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--kind' is not supported together with '--cram'.", context.GlobalOptions.Json);
+                    if (!cramMode && leechesOnly)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--leeches-only' requires '--cram' on 'review build'.", context.GlobalOptions.Json);
                     bool preview = context.HasFlag("preview");
                     bool noWait = context.HasFlag("no-wait");
                     bool allThemes = context.HasFlag("all-themes");
-                    var themeOverride = context.GetOptionValue("theme");
+                    if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "theme", out var rawTheme, out var themeEmptyErr))
+                        return themeEmptyErr!.Value;
+                    var themeCheck = ThemeTokens.ValidateOptionalTheme(rawTheme);
+                    if (!themeCheck.IsSuccess)
+                        return themeCheck.ToExitCode(context.Console, context.GlobalOptions.Json);
+                    var themeOverride = themeCheck.Value;
 
                     var buildRes = cramMode
                         ? await buildCramDeckWorkflow.BuildWebAppAsync(
@@ -407,7 +437,8 @@ public sealed class ReviewCliCommand : CliCommand
                         noWait,
                         context.GlobalOptions.Json,
                         context.GlobalOptions.Quiet,
-                        context.CancellationToken);
+                        context.CancellationToken,
+                        extraMetadata: buildRes.Value);
                 }
 
                 case "export":
@@ -420,7 +451,13 @@ public sealed class ReviewCliCommand : CliCommand
 
                     var platform = context.GetOptionValue("platform") ?? "desktop";
                     var outPath = context.GetOptionValue("out");
+                    if (outPath is not null && string.IsNullOrWhiteSpace(outPath))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--out' cannot be empty or whitespace.", context.GlobalOptions.Json);
                     bool cramMode = context.HasFlag("cram");
+                    if (cramMode && !string.IsNullOrWhiteSpace(kindFilter))
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--kind' is not supported together with '--cram'.", context.GlobalOptions.Json);
+                    if (!cramMode && leechesOnly)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Option '--leeches-only' requires '--cram' on 'review export'.", context.GlobalOptions.Json);
                     bool includeLayout = context.HasFlag("include-layout");
 
                     var exportTask = cramMode
@@ -468,8 +505,11 @@ public sealed class ReviewCliCommand : CliCommand
 
             switch (action)
             {
-                case "list" or "ls":
+                case "list":
                 {
+                    if (context.PositionalArgs.Count > 2)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam list [--workspace id]", context.GlobalOptions.Json);
+
                     var res = await examTargetsHandler.ListAsync(workspaceFilter, context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
                     var targets = res.Value;
@@ -483,6 +523,9 @@ public sealed class ReviewCliCommand : CliCommand
 
                 case "set":
                 {
+                    if (context.PositionalArgs.Count > 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40]", context.GlobalOptions.Json);
+
                     var wsId = context.PositionalArgs.Count >= 3 ? context.PositionalArgs[2].Trim() : workspaceFilter;
                     var name = context.GetOptionValue("name");
                     var rawDate = context.GetOptionValue("date");
@@ -491,6 +534,13 @@ public sealed class ReviewCliCommand : CliCommand
 
                     if (!DateTimeOffset.TryParse(rawDate.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsedDate))
                         return CliResultExtensions.WriteValidationError(context.Console, "Analytics.InvalidDate", $"Invalid target exam date '{rawDate}'. Use YYYY-MM-DD or ISO-8601 format.", context.GlobalOptions.Json);
+
+                    if (parsedDate.UtcDateTime.Date < DateTimeOffset.UtcNow.UtcDateTime.Date)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Analytics.PastExamDate", $"Target exam date '{parsedDate:yyyy-MM-dd}' cannot be in the past.", context.GlobalOptions.Json);
+
+                    var sessionEntry = await workspaceRepository.GetCatalogEntryAsync(wsId, context.CancellationToken);
+                    if (sessionEntry is null && await workspaceRepository.FindSessionAsync(wsId, context.CancellationToken) is null)
+                        return Result.Failure(SessionErrors.NotFound(wsId)).ToExitCode(context.Console, context.GlobalOptions.Json);
 
                     if (!CliCommandHelpers.TryParseBoundedIntOption(context, "daily-cap", 1, 500, 40, out int dailyCap, out int? capErr))
                         return capErr!.Value;
@@ -501,17 +551,27 @@ public sealed class ReviewCliCommand : CliCommand
                         t => $"Set exam target '{t.ExamName}' for {t.WorkspaceId} on {t.TargetDateUtc:yyyy-MM-dd} (dailyCap={t.DailyCap}).");
                 }
 
-                case "rm" or "delete":
+                case "rm":
                 {
+                    if (context.PositionalArgs.Count > 3)
+                        return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam rm <wsId>", context.GlobalOptions.Json);
+
                     var wsId = context.PositionalArgs.Count >= 3 ? context.PositionalArgs[2].Trim() : workspaceFilter;
                     if (string.IsNullOrWhiteSpace(wsId))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam rm <wsId>", context.GlobalOptions.Json);
 
                     var res = await examTargetsHandler.DeleteAsync(new DeleteExamTargetCommand(wsId), context.CancellationToken);
                     if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+                    if (!res.Value)
+                    {
+                        return Result.Failure(new Error(
+                            "Analytics.ExamTargetNotFound",
+                            $"No exam target exists for '{wsId}'.",
+                            ErrorType.NotFound)).ToExitCode(context.Console, context.GlobalOptions.Json);
+                    }
 
-                    var payload = new { workspaceId = wsId, deleted = res.Value };
-                    CliCommandHelpers.WriteOutput(context, payload, res.Value ? $"Deleted exam target for '{wsId}'." : $"No exam target existed for '{wsId}'.");
+                    var payload = new { workspaceId = wsId, deleted = true };
+                    CliCommandHelpers.WriteOutput(context, payload, $"Deleted exam target for '{wsId}'.");
                     return ExitCodes.Success;
                 }
 

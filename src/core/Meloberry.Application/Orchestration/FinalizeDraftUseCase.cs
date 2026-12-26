@@ -64,6 +64,37 @@ public sealed class FinalizeDraftHandler(
         FinalizeDraftCommand command,
         CancellationToken cancellationToken = default)
     {
+        var themeRes = ThemeTokens.ValidateOptionalTheme(command.ThemeOverride);
+        if (!themeRes.IsSuccess) return themeRes.Error!;
+        var validatedThemeOverride = themeRes.Value;
+
+        if (!string.IsNullOrWhiteSpace(command.OutputDirectory) && !string.IsNullOrWhiteSpace(command.OutputParentDirectory))
+        {
+            return new Error(
+                "Cli.InvalidArgs",
+                "Cannot specify both '-o / --out' and '--out-parent' together.",
+                ErrorType.Validation);
+        }
+
+        var normalizedPlatform = string.IsNullOrWhiteSpace(command.TargetPlatform)
+            ? "desktop"
+            : command.TargetPlatform.Trim().ToLowerInvariant();
+        if (normalizedPlatform is not ("desktop" or "android"))
+        {
+            return new Error(
+                "Cli.InvalidArgs",
+                $"Invalid '--target-platform' value '{command.TargetPlatform}'. Allowed values: 'desktop', 'android'.",
+                ErrorType.Validation);
+        }
+
+        if (command.ExportTarget == DraftExportTarget.WebApp && !string.IsNullOrWhiteSpace(command.PackageOutputPath))
+        {
+            return new Error(
+                "Cli.InvalidArgs",
+                "Option '--package-out' cannot be used when '--export-target' is 'webApp'. Use '--export-target mbypkg' or 'both'.",
+                ErrorType.Validation);
+        }
+
         string? resolvedExplicitSessionId = string.IsNullOrWhiteSpace(command.SessionId) ? null : command.SessionId.Trim();
         string? rawWorkspacePath = command.WorkspacePath;
 
@@ -81,6 +112,24 @@ public sealed class FinalizeDraftHandler(
         var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, rawWorkspacePath);
         if (!wsRes.IsSuccess) return wsRes.Error!;
         var fullWs = wsRes.Value;
+
+        if (!workingDirectoryProvider.FileExists(Path.Combine(fullWs, ".meloberry", "draft.json")) &&
+            workspaceRepository is not null)
+        {
+            var pointerPath = Path.Combine(fullWs, ManagedSessionResolver.PointerFileName);
+            var ptrId = ManagedSessionResolver.ReadPointerSessionIdFromFile(pointerPath);
+            if (!string.IsNullOrWhiteSpace(ptrId))
+            {
+                var ptrEntry = await workspaceRepository.GetCatalogEntryAsync(ptrId, cancellationToken);
+                if (ptrEntry is not null &&
+                    !string.IsNullOrWhiteSpace(ptrEntry.StorageDirectory) &&
+                    workingDirectoryProvider.DirectoryExists(ptrEntry.StorageDirectory))
+                {
+                    fullWs = ptrEntry.StorageDirectory;
+                    resolvedExplicitSessionId ??= ptrEntry.Id;
+                }
+            }
+        }
 
         var loadedDraftRes = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
         if (!loadedDraftRes.IsSuccess) return loadedDraftRes.Error!;
@@ -126,15 +175,12 @@ public sealed class FinalizeDraftHandler(
 
             if (existingSessionId is null)
             {
-                var pointerPath = Path.Combine(fullWs, ".meloberry-session");
-                if (File.Exists(pointerPath))
+                var pointerPath = Path.Combine(fullWs, ManagedSessionResolver.PointerFileName);
+                var ptrId = ManagedSessionResolver.ReadPointerSessionIdFromFile(pointerPath);
+                if (!string.IsNullOrWhiteSpace(ptrId) && workspaceRepository is not null &&
+                    await workspaceRepository.GetCatalogEntryAsync(ptrId, cancellationToken) is not null)
                 {
-                    var ptrId = (await File.ReadAllTextAsync(pointerPath, cancellationToken)).Trim();
-                    if (!string.IsNullOrWhiteSpace(ptrId) && workspaceRepository is not null &&
-                        await workspaceRepository.GetCatalogEntryAsync(ptrId, cancellationToken) is not null)
-                    {
-                        existingSessionId = ptrId;
-                    }
+                    existingSessionId = ptrId;
                 }
             }
 
@@ -191,6 +237,22 @@ public sealed class FinalizeDraftHandler(
             else
             {
                 resolvedPkgOut = Path.Combine(fullWs, $"{slug}.mbypkg");
+            }
+        }
+
+        // Pre-validate all --attach-source paths BEFORE creating or committing any session (VER-06)
+        var resolvedAttachSources = new List<string>();
+        if (command.AttachSourcePaths is { Count: > 0 })
+        {
+            if (uploadSessionAssetHandler is null)
+                return new Error("Draft.UploadUnavailable", "Media Vault upload handler is not configured for '--attach-source'.", ErrorType.Failure);
+
+            foreach (var rawSrc in command.AttachSourcePaths)
+            {
+                var srcCheck = await uploadSessionAssetHandler.ValidateAttachSourceAsync(rawSrc, cancellationToken);
+                if (!srcCheck.IsSuccess)
+                    return srcCheck.Error!;
+                resolvedAttachSources.Add(workingDirectoryProvider.ResolvePath(rawSrc.Trim()));
             }
         }
 
@@ -280,7 +342,7 @@ public sealed class FinalizeDraftHandler(
                         VerifyTimeoutSeconds: command.VerifyTimeoutSeconds,
                         WorkspaceParentDirectory: fullWs,
                         IncludeAllThemes: command.IncludeAllThemes,
-                        ThemeOverride: command.ThemeOverride,
+                        ThemeOverride: validatedThemeOverride,
                         SingleFile: command.SingleFile),
                     cancellationToken);
 
@@ -296,7 +358,7 @@ public sealed class FinalizeDraftHandler(
                     new ExportPackageCommand(
                         Address: applied.TargetId,
                         OutputPath: resolvedPkgOut,
-                        TargetPlatform: string.IsNullOrWhiteSpace(command.TargetPlatform) ? "desktop" : command.TargetPlatform,
+                        TargetPlatform: normalizedPlatform,
                         IncludeLayout: command.IncludeLayout),
                     cancellationToken);
 
@@ -315,16 +377,12 @@ public sealed class FinalizeDraftHandler(
             }
 
             List<string>? attachedSources = null;
-            if (command.AttachSourcePaths is { Count: > 0 })
+            if (resolvedAttachSources.Count > 0)
             {
-                if (uploadSessionAssetHandler is null)
-                    return new Error("Draft.UploadUnavailable", "Media Vault upload handler is not configured for '--attach-source'.", ErrorType.Failure);
-
                 attachedSources = [];
-                foreach (var rawSrc in command.AttachSourcePaths.Where(s => !string.IsNullOrWhiteSpace(s)))
+                foreach (var resolvedSrc in resolvedAttachSources)
                 {
-                    var resolvedSrc = workingDirectoryProvider.ResolvePath(rawSrc.Trim());
-                    var upRes = await uploadSessionAssetHandler.HandleAsync(
+                    var upRes = await uploadSessionAssetHandler!.HandleAsync(
                         new UploadSessionAssetCommand(applied.TargetId, resolvedSrc, Role: "source"),
                         cancellationToken);
                     if (!upRes.IsSuccess)

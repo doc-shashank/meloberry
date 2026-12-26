@@ -199,24 +199,60 @@ public sealed class ResetLayoutProfileHandler(ILayoutRepository layoutRepository
             await layoutRepository.GetAllProfilesAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);
 
-        LayoutProfile updated;
-        if (command.Keys is not null)
-        {
-            updated = allProfiles.TryGetValue(normalizedType, out var existing)
-                ? existing
-                : GetLayoutBoundsHandler.ResolveEffectiveProfile(allProfiles, normalizedType);
-            allProfiles[normalizedType] = updated;
+        bool isTier2 = !LayoutBoundsCatalog.IsGlobalTarget(normalizedType) &&
+                       !LayoutBoundsCatalog.IsBaseProfileTarget(normalizedType);
 
-            foreach (var canonical in canonicalKeysToReset)
-                updated.SetProperty(canonical, defaults.GetValue(canonical));
+        LayoutProfile inheritedProfile;
+        if (isTier2)
+        {
+            var baseTarget = LayoutBoundsCatalog.GetBaseProfileForTarget(normalizedType);
+            allProfiles.TryGetValue(baseTarget, out var baseProfile);
+            inheritedProfile = LayoutProfile.Rehydrate(normalizedType, new Dictionary<string, string>(), baseProfile);
         }
         else
         {
-            updated = defaults;
-            allProfiles[normalizedType] = updated;
+            inheritedProfile = defaults;
+        }
+
+        if (command.Keys is null)
+        {
+            if (isTier2)
+            {
+                await layoutRepository.DeleteProfileAsync(normalizedType, cancellationToken);
+                return inheritedProfile;
+            }
+
+            await layoutRepository.SaveProfilesAsync([defaults], cancellationToken);
+            return defaults;
+        }
+
+        var updated = allProfiles.TryGetValue(normalizedType, out var existing)
+            ? existing
+            : GetLayoutBoundsHandler.ResolveEffectiveProfile(allProfiles, normalizedType);
+        allProfiles[normalizedType] = updated;
+
+        foreach (var canonical in canonicalKeysToReset)
+            updated.SetProperty(canonical, inheritedProfile.GetValue(canonical));
+
+        if (isTier2 && ProfilesMatch(updated, inheritedProfile))
+        {
+            await layoutRepository.DeleteProfileAsync(normalizedType, cancellationToken);
+            return inheritedProfile;
         }
 
         await layoutRepository.SaveProfilesAsync([updated], cancellationToken);
         return updated;
+    }
+
+    private static bool ProfilesMatch(LayoutProfile a, LayoutProfile b)
+    {
+        if (a.Values.Count != b.Values.Count)
+            return false;
+        foreach (var (key, val) in a.Values)
+        {
+            if (!string.Equals(val, b.GetValue(key), StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 }

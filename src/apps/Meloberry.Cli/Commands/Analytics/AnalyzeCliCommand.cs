@@ -131,13 +131,26 @@ public sealed class AnalyzeCliCommand : CliCommand
                             saved.JsonPath,
                             saved.MarkdownPath,
                             workspaceId = saved.Report.WorkspaceId,
-                            completedAtUtc = saved.Report.CompletedAtUtc
+                            completedAtUtc = saved.Report.CompletedAtUtc,
+                            alreadyIngested = saved.ScheduleResult?.AlreadyIngested ?? false,
+                            cardsUpdated = saved.ScheduleResult?.CardsUpdated ?? 0,
+                            slidesSkipped = saved.ScheduleResult?.SlidesSkipped ?? 0
                         }
-                        : saved;
+                        : new
+                        {
+                            saved.JsonPath,
+                            saved.MarkdownPath,
+                            saved.Report,
+                            alreadyIngested = saved.ScheduleResult?.AlreadyIngested ?? false,
+                            cardsUpdated = saved.ScheduleResult?.CardsUpdated ?? 0,
+                            slidesSkipped = saved.ScheduleResult?.SlidesSkipped ?? 0,
+                            reconciledRefKeys = saved.ScheduleResult?.ReconciledRefKeys ?? 0,
+                            scheduleModified = saved.ScheduleResult?.ScheduleModified ?? false
+                        };
                     CliCommandHelpers.WriteOutput(
                         context,
                         savedPayload,
-                        $"Saved analysis report '{saved.JsonPath}' and summary '{saved.MarkdownPath}'.");
+                        $"Saved analysis report '{saved.JsonPath}' and summary '{saved.MarkdownPath}' (cardsUpdated={saved.ScheduleResult?.CardsUpdated ?? 0}, duplicate={saved.ScheduleResult?.AlreadyIngested ?? false}).");
                     return ExitCodes.Success;
                 }
 
@@ -274,6 +287,15 @@ public sealed class AnalyzeCliCommand : CliCommand
                     failedCount = failed,
                     items
                 };
+
+            if (failed > 0)
+            {
+                return Result.Failure(new Error(
+                    "Analytics.PartialIngestFailure",
+                    $"Folder ingest completed with {failed} failure(s) out of {distinctFiles.Count} file(s).",
+                    ErrorType.Validation,
+                    Data: payload)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
 
             CliCommandHelpers.WriteOutput(
                 context,

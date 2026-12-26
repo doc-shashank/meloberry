@@ -10,6 +10,29 @@ public sealed class LayoutsSchemaTopicContributor : ISchemaTopicContributor
     public string Category => "format";
     public string DisplayName => "Layout Properties";
 
+    public SchemaTopicDefinition BuildSchemaDefinition() =>
+        new(
+            Topic: Topic,
+            CompactSignature: """
+                // Layout bounds and global/tier/spec profiles (see layoutProperties[] for full bounds)
+                // mby layout get [targetType] [--json]
+                // mby layout set <targetType> <property> <value> [--json]
+                // mby layout reset <targetType> [property...] [--json]
+                """,
+            Command: "mby layout <get|set|reset|edit> ...",
+            Summary: "Layout bounds and target property profiles (global, article, quiz, and 19 content specs).",
+            DisallowUnmappedProperties: false,
+            Fields:
+            [
+                new("targetType", "string", true, "Tier-0 'global', Tier-1 ('article'|'quiz'), or Tier-2 content spec topic."),
+                new("property", "string", true, "Layout property name defined in layoutProperties[]."),
+                new("value", "string", true, "Bounded numeric, enum, boolean, or #RRGGBB/theme value.")
+            ],
+            Example: new { getCmd = "mby layout get article --json", setCmd = "mby layout set article blockSpacingPx 24 --json" },
+            Scope: Scope,
+            Category: Category,
+            DisplayName: DisplayName);
+
     public IReadOnlyList<SchemaLayoutPropertySpec> BuildLayoutProperties() =>
         EntityLayoutValidationRegistry.GetAllLayoutPropertyDescriptors()
             .Select(v => new SchemaLayoutPropertySpec(

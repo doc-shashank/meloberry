@@ -1,6 +1,7 @@
 using System.Text;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Kernel;
 
@@ -57,7 +58,9 @@ public sealed class MediaCliCommand : CliCommand
                 [
                     "mby media assets list Session_2026... --unused --json",
                     "mby media assets prune Session_2026... --json"
-                ]),
+                ],
+                AllowedFlagOptions: EmptySet,
+                AllowedValueOptions: EmptySet),
             ["assets list"] = new(
                 Usage: "media assets list [sessionId] [--session id] [--workspace dir] [--unused] [--limit 50] [--all]",
                 Description: "Scans session/workspace assets and optionally filters to unused files (--unused).",
@@ -123,9 +126,8 @@ public sealed class MediaCliCommand : CliCommand
                 "--role <name>       Upload role on 'media upload' (default 'source'; e.g. 'source' or 'asset').",
                 "--kind <type>       Filter 'media library' by media kind ('image', 'pdf', 'markdown', 'text').",
                 "--limit <n>         Maximum items returned on 'media library' (default 25) or 'media assets' (default 50).",
-                "--all               Disable default truncation on 'media library' or 'media assets'.",
-                "--unused            List only unused asset files on 'media assets'.",
-                "--prune             Delete unused session assets (and orphaned Vault files) on 'media assets'.",
+                "--all               Disable default truncation on 'media library' or 'media assets list'.",
+                "--unused            List only unused asset files on 'media assets list'.",
                 "--max-dim <px>      Max pixel dimension for 'media optimize' (default 1920, range 256..8192).",
                 "--quality <40..100> JPEG quality for 'media optimize' (default 85).",
                 "--to-jpeg           Convert opaque PNG/BMP to JPEG during 'media optimize'."
@@ -134,8 +136,8 @@ public sealed class MediaCliCommand : CliCommand
             [
                 "mby media upload ./lecture.pdf --session Session_2026... --json",
                 "mby media library --kind image --json",
-                "mby media assets Session_2026... --unused --json",
-                "mby media assets Session_2026... --prune --json",
+                "mby media assets list --session Session_2026... --unused --json",
+                "mby media assets prune --session Session_2026... --json",
                 "mby media optimize ./huge_photo.png --max-dim 1600 --to-jpeg --json",
                 "mby media cleanup --json"
             ],
@@ -149,7 +151,8 @@ public sealed class MediaCliCommand : CliCommand
         ScanUnusedSessionAssetsHandler scanUnusedAssetsHandler,
         PruneUnusedSessionAssetsHandler pruneUnusedAssetsHandler,
         OptimizeMediaImageHandler optimizeImageHandler,
-        CleanupUploadVaultHandler cleanupHandler) : ICommandHandler
+        CleanupUploadVaultHandler cleanupHandler,
+        IWorkspaceRepository workspaceRepository) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
@@ -181,9 +184,21 @@ public sealed class MediaCliCommand : CliCommand
                     "Usage: media upload <file> [--session id] [--role source|asset]",
                     context.GlobalOptions.Json));
 
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var explicitId, out var sessErr))
+                return Task.FromResult(sessErr!.Value);
+
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "role", out var rawRole, out var roleErr))
+                return Task.FromResult(roleErr!.Value);
+
+            var role = (rawRole ?? "source").ToLowerInvariant();
+            if (role is not ("source" or "asset"))
+                return Task.FromResult(CliResultExtensions.WriteValidationError(
+                    context.Console,
+                    "Media.InvalidRole",
+                    $"Invalid --role '{rawRole}'. Allowed values: 'source', 'asset'.",
+                    context.GlobalOptions.Json));
+
             var sourcePath = context.PositionalArgs[1];
-            var explicitId = context.GetOptionValue("session");
-            var role = context.GetOptionValue("role") ?? "source";
 
             return CliCommandHelpers.FinishAsync(
                 context,
@@ -203,11 +218,34 @@ public sealed class MediaCliCommand : CliCommand
             if (!CliCommandHelpers.TryParseBoundedIntOption(context, "limit", 1, 500, 25, out int limit, out int? limitErr))
                 return limitErr!.Value;
 
-            var kind = context.GetOptionValue("kind");
-            var sessionId = context.GetOptionValue("session");
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "kind", out var kind, out var kindErr))
+                return kindErr!.Value;
+
+            if (kind is not null)
+            {
+                var normKind = kind.ToLowerInvariant();
+                if (normKind is not ("image" or "pdf" or "markdown" or "text"))
+                    return CliResultExtensions.WriteValidationError(
+                        context.Console,
+                        "Cli.InvalidArgs",
+                        $"Invalid --kind '{kind}'. Allowed values: 'image', 'pdf', 'markdown', 'text'.",
+                        context.GlobalOptions.Json);
+                kind = normKind;
+            }
+
+            if (!CliCommandHelpers.TryGetOptionalNonEmptyOption(context, "session", out var sessionId, out var sessionErr))
+                return sessionErr!.Value;
+
+            if (sessionId is not null)
+            {
+                var entry = await workspaceRepository.GetCatalogEntryAsync(sessionId, context.CancellationToken);
+                if (entry is null)
+                    return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
+
             var overview = await mediaLibraryHandler.HandleAsync(new GetMediaLibraryQuery(kind, sessionId), context.CancellationToken);
 
-            bool showAll = context.HasFlag("all") || context.GlobalOptions.Verbose;
+            bool showAll = context.HasFlag("all");
             var sliced = showAll ? overview.Assets : overview.Assets.Take(limit).ToList();
             bool truncated = sliced.Count < overview.Assets.Count;
 
@@ -237,7 +275,18 @@ public sealed class MediaCliCommand : CliCommand
             }
             else if (context.GlobalOptions.Verbose)
             {
-                payload = overview with { Assets = sliced };
+                payload = new
+                {
+                    overview.UniqueAssetCount,
+                    overview.TotalReferenceCount,
+                    overview.UniqueBytes,
+                    overview.LogicalReferencedBytes,
+                    overview.SavedBytes,
+                    overview.OrphanedAssetCount,
+                    returnedCount = sliced.Count,
+                    truncated,
+                    assets = sliced
+                };
             }
             else
             {
@@ -324,7 +373,7 @@ public sealed class MediaCliCommand : CliCommand
 
             var r = scanRes.Value;
             bool unusedOnly = context.HasFlag("unused");
-            bool showAll = context.HasFlag("all") || context.GlobalOptions.Verbose;
+            bool showAll = context.HasFlag("all");
 
             if (unusedOnly)
             {
@@ -468,14 +517,14 @@ public sealed class MediaCliCommand : CliCommand
                 }
                 else
                 {
-                    var overview = await mediaLibraryHandler.HandleAsync(new GetMediaLibraryQuery("image", null), context.CancellationToken);
+                    var overview = await mediaLibraryHandler.HandleAsync(new GetMediaLibraryQuery(MediaKind: null, SessionId: null), context.CancellationToken);
                     var matches = overview.Assets
                         .Where(a => a.Sha256.StartsWith(target, StringComparison.OrdinalIgnoreCase))
                         .ToList();
                     if (matches.Count == 1)
                         resolvedSha = matches[0].Sha256;
                     else if (matches.Count > 1)
-                        return CliResultExtensions.WriteValidationError(context.Console, "Media.AmbiguousShaPrefix", $"SHA-256 prefix '{target}' matched {matches.Count} Vault images. Pass a longer prefix or full hash.", context.GlobalOptions.Json);
+                        return CliResultExtensions.WriteValidationError(context.Console, "Media.AmbiguousShaPrefix", $"SHA-256 prefix '{target}' matched {matches.Count} Vault assets. Pass a longer prefix or full hash.", context.GlobalOptions.Json);
                 }
             }
 

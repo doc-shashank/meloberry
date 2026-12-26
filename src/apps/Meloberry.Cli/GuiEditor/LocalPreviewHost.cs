@@ -19,8 +19,9 @@ public sealed class LocalPreviewHost(
         bool noWait,
         bool json = false,
         bool silent = false,
-        CancellationToken cancellationToken = default) =>
-        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: false, noWait, json, silent, cancellationToken);
+        CancellationToken cancellationToken = default,
+        object? extraMetadata = null) =>
+        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: false, noWait, json, silent, extraMetadata, cancellationToken);
 
     public Task<int> ServeForLiveAnalysisAsync(
         string directoryPath,
@@ -29,7 +30,7 @@ public sealed class LocalPreviewHost(
         bool json,
         bool silent = false,
         CancellationToken cancellationToken = default) =>
-        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: true, noWait, json, silent, cancellationToken);
+        RunWebAppServerAsync(directoryPath, console, exitAfterFirstAnalysis: true, noWait, json, silent, extraMetadata: null, cancellationToken);
 
     private async Task<int> RunWebAppServerAsync(
         string directoryPath,
@@ -38,16 +39,33 @@ public sealed class LocalPreviewHost(
         bool noWait,
         bool jsonOutput,
         bool silent,
+        object? extraMetadata,
         CancellationToken cancellationToken)
     {
-        var fullDir = Path.GetFullPath(directoryPath);
-        if (!Directory.Exists(fullDir) || !File.Exists(Path.Combine(fullDir, "index.html")))
+        var fullInput = Path.GetFullPath(directoryPath);
+        bool isSingleFile = File.Exists(fullInput) &&
+            (fullInput.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+             fullInput.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
+
+        string fullDir;
+        string serveTarget;
+        if (isSingleFile)
         {
-            return CliResultExtensions.WriteNotFoundError(
-                console,
-                "Analysis.TargetNotFound",
-                $"WebApp directory '{directoryPath}' does not exist or is missing index.html.",
-                jsonOutput);
+            fullDir = Path.GetDirectoryName(fullInput)!;
+            serveTarget = fullInput;
+        }
+        else
+        {
+            fullDir = fullInput;
+            serveTarget = fullDir;
+            if (!Directory.Exists(fullDir) || !File.Exists(Path.Combine(fullDir, "index.html")))
+            {
+                return CliResultExtensions.WriteNotFoundError(
+                    console,
+                    "Analytics.TargetNotFound",
+                    $"WebApp directory '{directoryPath}' does not exist or is missing index.html.",
+                    jsonOutput);
+            }
         }
 
         if (noWait)
@@ -55,17 +73,17 @@ public sealed class LocalPreviewHost(
             var noWaitPrefix = localWebHost.ReserveEphemeralPreviewUri().AbsoluteUri;
             if (jsonOutput)
             {
-                WriteJsonEnvelope(console, new
-                {
-                    mode = exitAfterFirstAnalysis ? "live-analysis" : "preview",
-                    url = noWaitPrefix,
-                    root = fullDir
-                });
+                WriteJsonEnvelope(console, MergePreviewMetadata(
+                    extraMetadata,
+                    mode: exitAfterFirstAnalysis ? "live-analysis" : "preview",
+                    url: noWaitPrefix,
+                    root: isSingleFile ? fullInput : fullDir,
+                    running: null));
             }
             else if (!silent)
             {
                 var modeLabel = exitAfterFirstAnalysis ? "Live analysis capture ready" : "Preview ready";
-                console.Out.WriteLine($"{modeLabel} at {noWaitPrefix} (root: '{fullDir}')");
+                console.Out.WriteLine($"{modeLabel} at {noWaitPrefix} (root: '{(isSingleFile ? fullInput : fullDir)}')");
             }
 
             return ExitCodes.Success;
@@ -80,7 +98,7 @@ public sealed class LocalPreviewHost(
             }
             : null;
 
-        var startRes = await localWebHost.StartWebAppPreviewAsync(fullDir, exitAfterFirstAnalysis, onCaptured, cancellationToken);
+        var startRes = await localWebHost.StartWebAppPreviewAsync(serveTarget, exitAfterFirstAnalysis, onCaptured, cancellationToken);
         if (!startRes.IsSuccess)
             return startRes.ToExitCode(console, jsonOutput);
 
@@ -96,13 +114,12 @@ public sealed class LocalPreviewHost(
                 }
                 else
                 {
-                    WriteJsonEnvelope(console, new
-                    {
-                        mode = "preview",
-                        url = handle.BaseUrl.AbsoluteUri,
-                        root = fullDir,
-                        running = true
-                    });
+                    WriteJsonEnvelope(console, MergePreviewMetadata(
+                        extraMetadata,
+                        mode: "preview",
+                        url: handle.BaseUrl.AbsoluteUri,
+                        root: isSingleFile ? fullInput : fullDir,
+                        running: true));
                 }
             }
             else
@@ -118,7 +135,7 @@ public sealed class LocalPreviewHost(
         if (exitAfterFirstAnalysis && !captured)
         {
             return Meloberry.Domain.Kernel.Result.Failure(new Meloberry.Domain.Kernel.Error(
-                "Analysis.Cancelled",
+                "Analytics.Cancelled",
                 "Live analysis was cancelled before results were captured.",
                 Meloberry.Domain.Kernel.ErrorType.Failure))
                 .ToExitCode(console, jsonOutput);
@@ -201,6 +218,26 @@ public sealed class LocalPreviewHost(
         console.Out.WriteLine();
         console.Out.WriteLine($"Saved JSON:     {files.JsonPath}");
         console.Out.WriteLine($"Saved Markdown: {files.MarkdownPath}");
+    }
+
+    private static object MergePreviewMetadata(object? extraMetadata, string mode, string url, string root, bool? running)
+    {
+        var obj = new System.Text.Json.Nodes.JsonObject();
+        if (extraMetadata is not null)
+        {
+            var extraNode = JsonSerializer.SerializeToNode(extraMetadata, MeloberryJsonOptions.CompactCamelCaseIgnoreNull);
+            if (extraNode is System.Text.Json.Nodes.JsonObject extraObj)
+            {
+                foreach (var kv in extraObj)
+                    obj[kv.Key] = kv.Value?.DeepClone();
+            }
+        }
+        obj["mode"] = mode;
+        obj["url"] = url;
+        obj["root"] = root;
+        if (running.HasValue)
+            obj["running"] = running.Value;
+        return obj;
     }
 
     private static void WriteJsonEnvelope(IConsole console, object data) =>

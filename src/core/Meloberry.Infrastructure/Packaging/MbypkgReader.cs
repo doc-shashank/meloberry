@@ -48,6 +48,69 @@ internal static class MbypkgReader
         Dictionary<string, ZipArchiveEntry> EntriesByNormalizedPath,
         long TotalBytesRead);
 
+    private static bool TryOpenPackageArchive(string? packagePath, out ZipArchive? archive, out Error? error)
+    {
+        archive = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(packagePath))
+        {
+            error = new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
+            return false;
+        }
+
+        if (Directory.Exists(packagePath))
+        {
+            error = new Error("Package.Invalid", $"Expected a .mbypkg file path, but '{packagePath}' is a directory.", ErrorType.Validation);
+            return false;
+        }
+
+        if (!File.Exists(packagePath))
+        {
+            error = new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
+            return false;
+        }
+
+        try
+        {
+            archive = ZipFile.OpenRead(packagePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            error = new Error("Package.Invalid", $"Package '{packagePath}' is not a valid .mbypkg archive: {ex.Message}", ErrorType.Validation);
+            return false;
+        }
+    }
+
+    private static bool TryPrepareDestinationDirectory(string directoryPath, out string fullDirectoryPath, out Error? error)
+    {
+        fullDirectoryPath = string.Empty;
+        error = null;
+        if (string.IsNullOrWhiteSpace(directoryPath))
+        {
+            error = new Error("Package.InvalidDestination", "Destination directory cannot be empty.", ErrorType.Validation);
+            return false;
+        }
+
+        fullDirectoryPath = Path.GetFullPath(directoryPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (File.Exists(fullDirectoryPath))
+        {
+            error = new Error("Package.InvalidDestination", $"Destination path '{directoryPath}' is an existing file, not a directory.", ErrorType.Validation);
+            return false;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(fullDirectoryPath);
+            return true;
+        }
+        catch (IOException ex)
+        {
+            error = new Error("Package.InvalidDestination", $"Cannot create destination directory '{directoryPath}': {ex.Message}", ErrorType.Validation);
+            return false;
+        }
+    }
+
     public static async Task<Result<PackageInspectionResult>> InspectPackageAsync(
         string packagePath,
         bool includeCoverThumbnail,
@@ -56,15 +119,14 @@ internal static class MbypkgReader
         IPackageWorkspaceStore workspaceStore,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
-            return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
-
-        using var archive = ZipFile.OpenRead(packagePath);
-        var manifestRes = await ReadAndValidateManifestAsync(archive, cancellationToken);
+        if (!TryOpenPackageArchive(packagePath, out var archive, out var openErr))
+            return openErr!;
+        using var ownedArchive = archive!;
+        var manifestRes = await ReadAndValidateManifestAsync(ownedArchive, cancellationToken);
         if (!manifestRes.IsSuccess) return manifestRes.Error!;
         var vm = manifestRes.Value;
 
-        var integrityRes = await VerifyArchiveIntegrityAsync(archive, vm.Manifest, vm.BytesRead, cancellationToken);
+        var integrityRes = await VerifyArchiveIntegrityAsync(ownedArchive, vm.Manifest, vm.BytesRead, cancellationToken);
         if (!integrityRes.IsSuccess) return integrityRes.Error!;
         var integrity = integrityRes.Value;
 
@@ -124,14 +186,14 @@ internal static class MbypkgReader
         string targetDirectory,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
-            return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
+        if (!TryOpenPackageArchive(packagePath, out var archive, out var openErr))
+            return openErr!;
+        using var ownedArchive = archive!;
 
-        var fullTargetDir = Path.GetFullPath(targetDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        Directory.CreateDirectory(fullTargetDir);
+        if (!TryPrepareDestinationDirectory(targetDirectory, out var fullTargetDir, out var destErr))
+            return destErr!;
 
-        using var archive = ZipFile.OpenRead(packagePath);
-        var payloadRes = await ReadAndVerifyPackagePayloadAsync(archive, cancellationToken);
+        var payloadRes = await ReadAndVerifyPackagePayloadAsync(ownedArchive, cancellationToken);
         if (!payloadRes.IsSuccess) return payloadRes.Error!;
         var payload = payloadRes.Value;
         bool isCourse = string.Equals(payload.Manifest.Kind, "course", StringComparison.OrdinalIgnoreCase);
@@ -214,14 +276,14 @@ internal static class MbypkgReader
         ChainTransactionManager? transactionManager,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
-            return new Error("Package.NotFound", $"Package '{packagePath}' was not found.", ErrorType.NotFound);
+        if (!TryOpenPackageArchive(packagePath, out var archive, out var openErr))
+            return openErr!;
+        using var ownedArchive = archive!;
 
-        var destRootFull = Path.GetFullPath(destinationDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        Directory.CreateDirectory(destRootFull);
+        if (!TryPrepareDestinationDirectory(destinationDirectory, out var destRootFull, out var destErr))
+            return destErr!;
 
-        using var archive = ZipFile.OpenRead(packagePath);
-        var payloadRes = await ReadAndVerifyPackagePayloadAsync(archive, cancellationToken);
+        var payloadRes = await ReadAndVerifyPackagePayloadAsync(ownedArchive, cancellationToken);
         if (!payloadRes.IsSuccess) return payloadRes.Error!;
         var payload = payloadRes.Value;
 
@@ -592,6 +654,38 @@ internal static class MbypkgReader
 
         long totalBytes = initialBytesRead;
         var verifiedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!expectedMap.TryGetValue("manifest.json", out var expectedManifestHash))
+        {
+            return new IntegrityCheckOutcome(
+                Verified: false,
+                Status: "tampered",
+                ErrorMessage: "Package manifest.json is missing required manifest metadata integrity checksum.",
+                BytesRead: totalBytes,
+                EntriesByNormalizedPath: entriesByPath);
+        }
+
+        if (!IsValidSha256Hex(expectedManifestHash))
+        {
+            return new IntegrityCheckOutcome(
+                Verified: false,
+                Status: "tampered",
+                ErrorMessage: "Invalid SHA-256 checksum format for 'manifest.json' metadata in manifest.json.",
+                BytesRead: totalBytes,
+                EntriesByNormalizedPath: entriesByPath);
+        }
+
+        var actualManifestHash = MbypkgWriter.ComputeManifestMetadataSha256(manifest);
+        if (!string.Equals(actualManifestHash, expectedManifestHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return new IntegrityCheckOutcome(
+                Verified: false,
+                Status: "tampered",
+                ErrorMessage: "SHA-256 integrity mismatch for 'manifest.json' metadata: archive may be corrupted or tampered.",
+                BytesRead: totalBytes,
+                EntriesByNormalizedPath: entriesByPath);
+        }
+        verifiedKeys.Add("manifest.json");
 
         foreach (var (normPath, entry) in entriesByPath)
         {

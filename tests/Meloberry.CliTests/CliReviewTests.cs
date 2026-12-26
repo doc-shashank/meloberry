@@ -171,9 +171,10 @@ public sealed class CliReviewTests : IDisposable
             Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("kpis").GetProperty("totalTrackedCards").GetInt32());
         }
 
+        var futureExamDate = DateTimeOffset.UtcNow.AddDays(30).ToString("yyyy-MM-dd");
         var examSetC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["review", "exam", "set", workspaceId, "--name", "Neuro Final", "--date", "2026-06-01", "--daily-cap", "25", "--json"], examSetC, _fx.AppDataDir));
+            ["review", "exam", "set", workspaceId, "--name", "Neuro Final", "--date", futureExamDate, "--daily-cap", "25", "--json"], examSetC, _fx.AppDataDir));
         var examListC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "exam", "list", "--workspace", workspaceId, "--json"], examListC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(examListC.StandardOutput))

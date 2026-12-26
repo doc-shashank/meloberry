@@ -606,7 +606,8 @@ public sealed record BatchApplyPdfItemsCommand(
     string? DefaultQuizComponentId = null,
     string Format = "png",
     int? Dpi = null,
-    string Source = "gui");
+    string Source = "gui",
+    string? OutputSubdirectory = null);
 
 public sealed record BatchAppliedPdfItemResult(
     string FigureId,
@@ -650,6 +651,7 @@ public sealed class BatchApplyPdfItemsHandler(
             : command.WorkspaceDirectory;
 
         using var tx = transactionManager.Begin();
+        transactionManager.NotifyWorkspaceMutating(workspaceDir);
 
         var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspaceDir), cancellationToken);
         if (!draftRes.IsSuccess) return draftRes.Error!;
@@ -662,9 +664,18 @@ public sealed class BatchApplyPdfItemsHandler(
 
         var applied = new List<BatchAppliedPdfItemResult>();
         object? latestDraft = draft;
+        var effectiveOutSubdir = string.IsNullOrWhiteSpace(command.OutputSubdirectory)
+            ? "assets"
+            : command.OutputSubdirectory.Trim();
+        if (!PathConfinement.TryResolveInside(workspaceDir, effectiveOutSubdir, out _))
+            return new Error("Pdf.InvalidOutputPath", $"Output subdirectory '{effectiveOutSubdir}' must stay inside the active workspace.", ErrorType.Validation);
 
-        foreach (var item in command.Items)
+        for (int i = 0; i < command.Items.Count; i++)
         {
+            var item = command.Items[i];
+            if (item is null)
+                return new Error("Json.ParseError", $"Batch PDF item at index {i} cannot be null.", ErrorType.Validation);
+
             var rawTopic = (item.SpecTopic ?? "image").Trim().ToLowerInvariant();
             bool isQuiz = QuizTopics.Contains(rawTopic);
             string? resolvedLatex = item.EquationLatex;
@@ -720,6 +731,7 @@ public sealed class BatchApplyPdfItemsHandler(
                     SpecTopic: rawTopic,
                     ComponentId: targetCompId,
                     SpecId: specId,
+                    OutputSubdirectory: effectiveOutSubdir,
                     Format: command.Format,
                     Dpi: command.Dpi,
                     LabelOverrides: item.LabelOverrides,

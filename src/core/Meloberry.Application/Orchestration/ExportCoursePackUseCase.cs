@@ -52,8 +52,9 @@ public sealed class ExportCoursePackHandler(
             if (string.IsNullOrWhiteSpace(raw))
                 continue;
             var trimmed = raw.Trim();
-            if (seen.Add(trimmed))
-                distinctIds.Add(trimmed);
+            if (!seen.Add(trimmed))
+                return new Error("Package.DuplicateSessionId", $"Duplicate session ID '{trimmed}' cannot be exported multiple times in one course pack.", ErrorType.Validation);
+            distinctIds.Add(trimmed);
         }
 
         if (distinctIds.Count == 0)

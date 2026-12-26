@@ -243,6 +243,23 @@ public sealed class SqliteDocumentWorkspaceRepository(
             }
         }
 
+        // 3. Canonical path fallback when callers do not supply hash or stat metadata
+        if (!string.IsNullOrWhiteSpace(normalizedCanon) &&
+            string.IsNullOrWhiteSpace(sha256Hash) &&
+            (!fileSizeBytes.HasValue || !lastWriteTimeUtc.HasValue))
+        {
+            foreach (var c in candidates)
+            {
+                if (!string.IsNullOrWhiteSpace(c.Canon) &&
+                    string.Equals(PathFileHelpers.ResolveCanonicalFilePath(c.Canon), normalizedCanon, StringComparison.OrdinalIgnoreCase))
+                {
+                    var doc = await SqliteWorkspaceMapper.LoadDocumentAsync(c.DbPath, c.StorageDir, cancellationToken);
+                    if (doc is not null && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
+                        return new DocumentLookupContext(doc, c.StorageDir, c.DbPath);
+                }
+            }
+        }
+
         return null;
     }
 

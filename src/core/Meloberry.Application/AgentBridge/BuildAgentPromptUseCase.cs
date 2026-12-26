@@ -34,7 +34,8 @@ public sealed class BuildAgentPromptHandler(
     IDraftRepository draftRepository,
     IDraftContentValidator contentValidator,
     IAgentBridgeFileStore fileStore,
-    ICliCommandCatalog? cliCommandCatalog = null)
+    ICliCommandCatalog? cliCommandCatalog = null,
+    GetSchemaHandler? schemaHandler = null)
 {
     public async Task<Result<BuildAgentPromptResponse>> HandleAsync(
         BuildAgentPromptQuery query,
@@ -44,9 +45,11 @@ public sealed class BuildAgentPromptHandler(
 
         var meta = metadataProvider.GetMetadata();
         DraftWorkflowMode? modeOverride = null;
-        if (!string.IsNullOrWhiteSpace(query.Mode))
+        if (query.Mode is not null)
         {
-            if (!DraftEnumParser.TryParseWorkflowMode(query.Mode, out var parsedMode))
+            if (string.IsNullOrWhiteSpace(query.Mode) ||
+                !string.Equals(query.Mode, query.Mode.Trim(), StringComparison.Ordinal) ||
+                !DraftEnumParser.TryParseWorkflowMode(query.Mode, out var parsedMode))
             {
                 return Result<BuildAgentPromptResponse>.Failure(new Error(
                     "Cli.InvalidArgs",
@@ -78,9 +81,16 @@ public sealed class BuildAgentPromptHandler(
             if (!snapRes.IsSuccess) return snapRes.Error!;
 
             var snapshot = snapRes.Value;
-            effectiveWorkspace = !string.IsNullOrWhiteSpace(query.WorkspacePath)
-                ? NormalizeDir(query.WorkspacePath)
-                : (!string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? snapshot.WorkingDirectory.Trim() : null);
+            if (!string.IsNullOrWhiteSpace(query.WorkspacePath))
+            {
+                effectiveWorkspace = NormalizeDir(query.WorkspacePath);
+                if (!workingDirectoryProvider.DirectoryExists(effectiveWorkspace))
+                    return DraftErrors.WorkspaceNotFound(effectiveWorkspace);
+            }
+            else
+            {
+                effectiveWorkspace = !string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? snapshot.WorkingDirectory.Trim() : null;
+            }
 
             draft = WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: effectiveWorkspace);
         }
@@ -93,6 +103,15 @@ public sealed class BuildAgentPromptHandler(
             var draftRes = await draftRepository.LoadOrCreateDefaultAsync(effectiveWorkspace, cancellationToken);
             if (!draftRes.IsSuccess) return draftRes.Error!;
             draft = draftRes.Value;
+        }
+
+        var effectiveMode = modeOverride ?? draft.WorkflowMode;
+        if (effectiveMode == DraftWorkflowMode.Direct && !string.IsNullOrWhiteSpace(query.EducatorRole))
+        {
+            return Result<BuildAgentPromptResponse>.Failure(new Error(
+                "Cli.InvalidArgs",
+                "Option '--role' is only supported in 'liveAgent' mode, not 'direct' mode.",
+                ErrorType.Validation));
         }
 
         bool agentsExists = draft.AgentsMdExists;
@@ -113,12 +132,13 @@ public sealed class BuildAgentPromptHandler(
             ModeOverride: modeOverride,
             PdfGuidanceEnabled: query.IncludePdfGuidance,
             PdfRuntimeReady: query.PdfRuntimeReady,
-            EducatorRole: query.EducatorRole));
+            EducatorRole: query.EducatorRole,
+            PlainText: query.PlainText));
 
         string? writtenPath = null;
         if (!string.IsNullOrWhiteSpace(query.OutputFilePath))
         {
-            writtenPath = Path.GetFullPath(query.OutputFilePath);
+            writtenPath = workingDirectoryProvider.ResolvePath(query.OutputFilePath.Trim());
             var outputText = query.PlainText ? rendered.PlainText : rendered.Markdown;
             await fileStore.WriteAllTextAtomicAsync(writtenPath, outputText, cancellationToken);
         }
@@ -127,7 +147,7 @@ public sealed class BuildAgentPromptHandler(
             Version: meta.Version,
             Markdown: rendered.Markdown,
             PlainText: rendered.PlainText,
-            SpecTopics: GetSchemaHandler.SupportedTopics,
+            SpecTopics: schemaHandler?.GetSupportedTopics() ?? GetSchemaHandler.SupportedTopics,
             ApproximateTokens: rendered.ApproximateTokens,
             CharacterCount: rendered.CharacterCount,
             Readiness: rendered.Readiness,

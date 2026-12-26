@@ -183,7 +183,7 @@ public sealed partial class SlidingWebAppGenerator(
             linkCards.Count > 0 ? linkCards : null,
             externalPreviews.Count > 0 ? externalPreviews : null,
             emitPreviewSidecar: !singleFile && slides.Any(s => s.Kind == "article"),
-            includeAllThemes: true,
+            includeAllThemes: includeAllThemes,
             themeOverride,
             singleFile,
             normalizedSessionMode,
@@ -520,8 +520,8 @@ public sealed partial class SlidingWebAppGenerator(
                 toolMeta,
                 features,
                 neededModules,
-                BuildCss(globalTheme, includeAllThemes: true),
-                BuildJs(payloadJson, features, includeAllThemes: true));
+                BuildCss(globalTheme, includeAllThemes),
+                BuildJs(payloadJson, features, includeAllThemes));
 
             await File.WriteAllTextAsync(htmlOutPath, singleHtml, cancellationToken);
             return htmlOutPath;
@@ -597,8 +597,8 @@ public sealed partial class SlidingWebAppGenerator(
 
         var indexPath = Path.Combine(outDir, "index.html");
         await File.WriteAllTextAsync(indexPath, BuildHtml(title, description, globalTheme, toolMeta, features, neededModules), cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "styles.css"), BuildCss(globalTheme, includeAllThemes: true).Trim() + "\n", cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(outDir, "app.js"), BuildJs(payloadJson, features, includeAllThemes: true).Trim() + "\n", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(outDir, "styles.css"), BuildCss(globalTheme, includeAllThemes).Trim() + "\n", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(outDir, "app.js"), BuildJs(payloadJson, features, includeAllThemes).Trim() + "\n", cancellationToken);
 
         var previewJsonPath = Path.Combine(outDir, "preview-index.json");
         var previewJsPath = Path.Combine(outDir, "preview-index.js");

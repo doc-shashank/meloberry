@@ -170,21 +170,64 @@ public sealed class FileContentInspectorTests : IDisposable
             Directory.Delete(_tempDir, recursive: true);
     }
 
+    private static readonly byte[] MinimalValidPng = Meloberry.Domain.Drafting.Scaffolding.ScaffoldGenerator.PlaceholderPngBytes;
+
+    // Minimal valid 1x1 JPEG (SOI + SOF0 1x1 + EOI)
+    private static readonly byte[] MinimalValidJpg =
+    [
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+        0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+        0xFF, 0xD9
+    ];
+
+    // Minimal valid 1x1 GIF89a
+    private static readonly byte[] MinimalValidGif =
+    [
+        (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a',
+        0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x3B
+    ];
+
+    // Minimal valid 1x1 WebP (VP8X header)
+    private static readonly byte[] MinimalValidWebp =
+    [
+        (byte)'R', (byte)'I', (byte)'F', (byte)'F', 0x16, 0x00, 0x00, 0x00,
+        (byte)'W', (byte)'E', (byte)'B', (byte)'P',
+        (byte)'V', (byte)'P', (byte)'8', (byte)'X', 0x0A, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    ];
+
+    // Minimal valid 1x1 BMP (14-byte file header + 12-byte COREHEADER)
+    private static readonly byte[] MinimalValidBmp =
+    [
+        (byte)'B', (byte)'M', 0x1E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1A, 0x00, 0x00, 0x00,
+        0x28, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x18, 0x00
+    ];
+
     [Theory]
-    [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00 }, ".png")]
-    [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 }, ".jpg")]
-    [InlineData(new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 0x01, 0x00 }, ".gif")]
-    [InlineData(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 0, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P' }, ".webp")]
-    [InlineData(new byte[] { (byte)'B', (byte)'M', 0x20, 0x00 }, ".bmp")]
-    public async Task CopyAndVerifyImageAsync_DetectsImagesByMagicBytes_WithoutFileExtension(byte[] headerBytes, string expectedExt)
+    [InlineData("png", ".png")]
+    [InlineData("jpg", ".jpg")]
+    [InlineData("gif", ".gif")]
+    [InlineData("webp", ".webp")]
+    [InlineData("bmp", ".bmp")]
+    public async Task CopyAndVerifyImageAsync_DetectsImagesByMagicBytes_WithoutFileExtension(string kind, string expectedExt)
     {
+        byte[] validBytes = kind switch
+        {
+            "png" => MinimalValidPng,
+            "jpg" => MinimalValidJpg,
+            "gif" => MinimalValidGif,
+            "webp" => MinimalValidWebp,
+            "bmp" => MinimalValidBmp,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
         var fileWithoutExt = Path.Combine(_tempDir, $"upload_{Guid.NewGuid():N}");
-        await File.WriteAllBytesAsync(fileWithoutExt, headerBytes);
+        await File.WriteAllBytesAsync(fileWithoutExt, validBytes);
 
         var workspaceDir = Path.Combine(_tempDir, "ws");
         var res = await _inspector.CopyAndVerifyImageAsync(fileWithoutExt, workspaceDir);
 
-        Assert.True(res.IsSuccess);
+        Assert.True(res.IsSuccess, res.Error?.Description);
         Assert.EndsWith(expectedExt, res.Value, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(workspaceDir, res.Value)));
     }
@@ -227,9 +270,8 @@ public sealed class FileContentInspectorTests : IDisposable
     {
         var largePng = Path.Combine(_tempDir, "large_diagram.png");
         var payload = new byte[256 * 1024];
-        byte[] pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        pngSig.CopyTo(payload, 0);
-        for (int i = 8; i < payload.Length; i++)
+        MinimalValidPng.CopyTo(payload, 0);
+        for (int i = MinimalValidPng.Length; i < payload.Length; i++)
             payload[i] = (byte)(i & 0xFF);
         await File.WriteAllBytesAsync(largePng, payload);
 
@@ -246,8 +288,7 @@ public sealed class FileContentInspectorTests : IDisposable
     public async Task CopyAndVerifyImageAsync_IsIdempotent_ForAlreadyHashedFilename()
     {
         var srcPng = Path.Combine(_tempDir, "fig.png");
-        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03, 0x04];
-        await File.WriteAllBytesAsync(srcPng, pngBytes);
+        await File.WriteAllBytesAsync(srcPng, MinimalValidPng);
 
         var ws1 = Path.Combine(_tempDir, "ws_idem_1");
         var first = await _inspector.CopyAndVerifyImageAsync(srcPng, ws1);

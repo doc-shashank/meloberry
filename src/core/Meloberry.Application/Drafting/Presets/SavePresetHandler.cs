@@ -22,19 +22,12 @@ public sealed class SavePresetHandler(
             cancellationToken: cancellationToken);
         if (!rawRes.IsSuccess) return rawRes.Error!;
 
-        var wrapperRes = JsonInputLoader.Deserialize<MbyPresetFile>(
-            rawRes.Value,
-            DraftValidationHelpers.JsonOptions,
-            entityLabel: "Preset",
-            emptyErrorCode: "Preset.InvalidFile",
-            nullErrorCode: "Preset.InvalidFile");
-        if (!wrapperRes.IsSuccess) return wrapperRes.Error!;
+        var presetRes = ExportPresetHandler.ParseInlineExportInput(rawRes.Value, nameOverride: null, descOverride: null);
+        if (!presetRes.IsSuccess) return presetRes.Error!;
 
-        var wrapper = wrapperRes.Value;
-        if (wrapper.FormatVersion != 0)
-            return PresetErrors.InvalidFile($"Unsupported formatVersion '{wrapper.FormatVersion}'. Expected 0.");
+        var wrapper = presetRes.Value;
         if (wrapper.Scope != PresetFileScope.Workflow || wrapper.WorkflowPreset is null)
-            return PresetErrors.InvalidFile("Expected an '.mbypreset' workflow preset envelope with 'scope: \"workflow\"' and 'workflowPreset'.");
+            return PresetErrors.InvalidFile("Expected an '.mbypreset' workflow preset envelope or raw WorkflowPreset JSON.");
 
         var parsed = wrapper.WorkflowPreset;
         if (string.IsNullOrWhiteSpace(parsed.Name))

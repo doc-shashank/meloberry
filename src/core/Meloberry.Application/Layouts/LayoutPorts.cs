@@ -21,6 +21,7 @@ public interface ILayoutRepository
 {
     Task<IReadOnlyDictionary<string, LayoutProfile>> GetAllProfilesAsync(CancellationToken cancellationToken = default);
     Task SaveProfilesAsync(IReadOnlyCollection<LayoutProfile> profiles, CancellationToken cancellationToken = default);
+    Task DeleteProfileAsync(string targetType, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 public enum LayoutEditorTransportMode { Http, HostBridge }

@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Orchestration;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Domain.Kernel;
 
@@ -29,7 +30,7 @@ public sealed partial class BuildCliCommand : CliCommand
                 "-o, --out <path>     Output WebApp directory (or .html path when --single-file is set).",
                 "--single-file        Compile into a single portable self-contained .html file (inlines CSS, JS, KaTeX, and base64 images).",
                 "--verify             Run automated runtime verification after building (exits 2 on failure).",
-                "--static-only        Check static HTML/JS/CSS/asset integrity without launching a browser.",
+                "--static-only        Run static HTML/JS/CSS/asset integrity verification without launching a browser.",
                 "--save-session       For one-shot builds, persist the compiled session into LocalAppData instead of using an ephemeral workspace.",
                 "--all-themes         Emit all 4 CSS themes (berry, light, dark, paper) and the postMessage theme override bridge.",
                 "--sync-draft         Sync .meloberry/draft.json from the built source/workspace.",
@@ -51,6 +52,7 @@ public sealed partial class BuildCliCommand : CliCommand
         BuildWebAppHandler buildWebHandler,
         ILocalPreviewHost previewHost,
         IWorkingDirectoryProvider workingDirectoryProvider,
+        IWorkspaceRepository? workspaceRepository = null,
         SyncDraftFromSourceHandler? syncDraftHandler = null) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
@@ -70,6 +72,10 @@ public sealed partial class BuildCliCommand : CliCommand
             bool allThemes = context.HasFlag("all-themes");
             bool singleFile = context.HasFlag("single-file");
             bool syncDraft = context.HasFlag("sync-draft");
+            if (!singleFile && outDir is not null && File.Exists(Path.GetFullPath(outDir.Trim())))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidPath", $"Expected a directory path for '-o / --out', but '{outDir}' is an existing file.", context.GlobalOptions.Json);
+            if (singleFile && outDir is not null && Directory.Exists(Path.GetFullPath(outDir.Trim())))
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidPath", $"Expected a file path for '-o / --out' with '--single-file', but '{outDir}' is a directory.", context.GlobalOptions.Json);
             if (!CliCommandHelpers.TryParseTimeoutOption(context, out int timeout, out int? timeoutErr))
                 return timeoutErr!.Value;
 
@@ -79,7 +85,8 @@ public sealed partial class BuildCliCommand : CliCommand
             bool isWorkspaceDbFolder = isExistingDir && IsWorkspaceDatabaseDirectory(target);
             bool isStrictWsId = !isStdin && !isExistingFile && StrictWorkspaceIdRegex().IsMatch(target);
 
-            string webOutDir;
+            string previewTarget;
+            object? previewExtraMetadata;
             if (isStdin || isExistingFile || (isExistingDir && !isWorkspaceDbFolder))
             {
                 var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, target);
@@ -104,18 +111,21 @@ public sealed partial class BuildCliCommand : CliCommand
                     context.CancellationToken);
                 if (!applyRes.IsSuccess) return applyRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-                webOutDir = Path.GetDirectoryName(applyRes.Value.WebOutputPath!)!;
+                var v = applyRes.Value;
+                object payload = context.GlobalOptions.Quiet
+                    ? new
+                    {
+                        v.TargetId,
+                        v.WebOutputPath,
+                        verifyPassed = v.Verify?.Passed
+                    }
+                    : v;
+                previewTarget = singleFile
+                    ? v.WebOutputPath!
+                    : Path.GetDirectoryName(v.WebOutputPath!)!;
+                previewExtraMetadata = payload;
                 if (!preview)
                 {
-                    var v = applyRes.Value;
-                    object payload = context.GlobalOptions.Quiet
-                        ? new
-                        {
-                            v.TargetId,
-                            v.WebOutputPath,
-                            verifyPassed = v.Verify?.Passed
-                        }
-                        : v;
                     CliCommandHelpers.WriteOutput(context, payload, $"Built WebApp at '{v.WebOutputPath}'");
                     return ExitCodes.Success;
                 }
@@ -139,27 +149,34 @@ public sealed partial class BuildCliCommand : CliCommand
 
                 if (syncDraft && syncDraftHandler is not null)
                 {
+                    string syncWorkspaceDir = isWorkspaceDbFolder
+                        ? Path.GetFullPath(trimmedTarget)
+                        : (workspaceRepository is not null
+                            ? (await workspaceRepository.GetCatalogEntryAsync(effectiveWsId, context.CancellationToken))?.StorageDirectory
+                            : null) ?? workingDirectoryProvider.GetCurrentDirectory();
+
                     var syncRes = await syncDraftHandler.HandleAsync(
                         new SyncDraftFromSourceCommand(
                             Target: effectiveWsId,
-                            WorkspacePath: workingDirectoryProvider.GetCurrentDirectory()),
+                            WorkspacePath: syncWorkspaceDir),
                         context.CancellationToken);
                     if (!syncRes.IsSuccess) return syncRes.ToExitCode(context.Console, context.GlobalOptions.Json);
                 }
 
-                webOutDir = buildRes.Value.OutputDirectory;
+                var v = buildRes.Value;
+                object payload = context.GlobalOptions.Quiet
+                    ? new
+                    {
+                        v.TargetId,
+                        v.IndexHtmlPath,
+                        v.SingleFile,
+                        verifyPassed = v.Verify?.Passed
+                    }
+                    : v;
+                previewTarget = v.SingleFile ? v.IndexHtmlPath : v.OutputDirectory;
+                previewExtraMetadata = payload;
                 if (!preview)
                 {
-                    var v = buildRes.Value;
-                    object payload = context.GlobalOptions.Quiet
-                        ? new
-                        {
-                            v.TargetId,
-                            v.IndexHtmlPath,
-                            v.SingleFile,
-                            verifyPassed = v.Verify?.Passed
-                        }
-                        : v;
                     CliCommandHelpers.WriteOutput(context, payload, $"Built WebApp at '{v.IndexHtmlPath}'");
                     return ExitCodes.Success;
                 }
@@ -174,7 +191,7 @@ public sealed partial class BuildCliCommand : CliCommand
                     .ToExitCode(context.Console, context.GlobalOptions.Json);
             }
 
-            return await previewHost.ServeDirectoryAsync(webOutDir, context.Console, noWait, context.GlobalOptions.Json, context.GlobalOptions.Quiet, context.CancellationToken);
+            return await previewHost.ServeDirectoryAsync(previewTarget, context.Console, noWait, context.GlobalOptions.Json, context.GlobalOptions.Quiet, context.CancellationToken, previewExtraMetadata);
         }
 
         private static bool IsWorkspaceDatabaseDirectory(string directoryPath)

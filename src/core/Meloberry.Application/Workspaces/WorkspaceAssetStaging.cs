@@ -70,4 +70,61 @@ internal static class WorkspaceAssetStaging
         var copyRes = await contentInspector.CopyAndVerifyImageAsync(resolvedPath, storageDirectory, cancellationToken);
         return copyRes.IsSuccess ? copyRes.Value : copyRes.Error!;
     }
+
+    /// <summary>
+    /// Stages any relative <c>assets/...</c> images referenced inside Markdown prose so they remain
+    /// intact at their exact relative path under <paramref name="storageDirectory"/> when finalizing
+    /// from an external workbench directory, while enforcing strict path confinement and image verification.
+    /// </summary>
+    public static async Task<Result> StageMarkdownReferencedAssetsAsync(
+        IEnumerable<string> relativeAssetPaths,
+        string componentBaseDirectory,
+        string storageDirectory,
+        IContentInspector contentInspector,
+        CancellationToken cancellationToken,
+        string? specRootDirectory = null,
+        IUploadVaultStore? uploadVaultStore = null,
+        string? sessionId = null)
+    {
+        foreach (var rawPath in relativeAssetPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var norm = PathConfinement.NormalizeRelativeAssetPath(rawPath);
+            if (string.IsNullOrWhiteSpace(norm) || !norm.StartsWith("assets/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var relUnderAssets = norm["assets/".Length..];
+            var dstAssetsRoot = Path.Combine(storageDirectory, "assets");
+            if (!PathConfinement.TryResolveInside(dstAssetsRoot, relUnderAssets, out var dstFullPath))
+                return new Error("Asset.InvalidPath", $"Markdown image path '{rawPath}' escapes the workspace assets directory.", ErrorType.Validation);
+
+            if (File.Exists(dstFullPath))
+            {
+                var verifyStored = await contentInspector.VerifyStoredAssetAsync(storageDirectory, norm, cancellationToken);
+                if (!verifyStored.IsSuccess) return verifyStored.Error!;
+                continue;
+            }
+
+            if (!ConfinedFileResolver.TryResolveConfinedInputFile(norm, componentBaseDirectory, specRootDirectory, out var srcFullPath))
+                return new Error("Asset.InvalidPath", $"Markdown image path '{rawPath}' must stay confined inside the workspace directory.", ErrorType.Validation);
+
+            if (!File.Exists(srcFullPath))
+                continue;
+
+            var srcRoot = PathConfinement.TryResolveInside(componentBaseDirectory, norm, out _)
+                ? componentBaseDirectory
+                : (specRootDirectory ?? componentBaseDirectory);
+            var verifySrc = await contentInspector.VerifyStoredAssetAsync(srcRoot, norm, cancellationToken);
+            if (!verifySrc.IsSuccess) return verifySrc.Error!;
+
+            var dstParent = Path.GetDirectoryName(dstFullPath);
+            if (!string.IsNullOrWhiteSpace(dstParent))
+                Directory.CreateDirectory(dstParent);
+            File.Copy(srcFullPath, dstFullPath, overwrite: true);
+
+            if (uploadVaultStore is not null && !string.IsNullOrWhiteSpace(sessionId))
+                _ = await uploadVaultStore.IngestFileAsync(dstFullPath, sessionId, role: "asset", cancellationToken);
+        }
+
+        return Result.Success();
+    }
 }

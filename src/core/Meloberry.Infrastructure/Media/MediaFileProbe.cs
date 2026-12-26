@@ -174,6 +174,65 @@ internal static partial class MediaFileProbe
     }
 
     /// <summary>
+    /// Validates that a raster image file has both a valid container header/structure and positive
+    /// pixel dimensions, rejecting truncated headers (e.g., 16-byte JPEG or 22-byte PNG stubs).
+    /// </summary>
+    public static bool TryValidateRasterImageFile(string filePath, string expectedExtension, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return false;
+
+        if (!TryProbeRasterDimensions(filePath, out width, out height))
+            return false;
+
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            switch (expectedExtension.Trim().ToLowerInvariant())
+            {
+                case ".png":
+                {
+                    // Minimum valid PNG: 8-byte signature + 25-byte IHDR chunk + at least one trailing chunk
+                    if (fs.Length < 45)
+                        return false;
+                    Span<byte> buf = stackalloc byte[24];
+                    if (fs.Read(buf) < 24)
+                        return false;
+                    int ihdrLen = BinaryPrimitives.ReadInt32BigEndian(buf.Slice(8, 4));
+                    if (ihdrLen != 13 || buf[12] != (byte)'I' || buf[13] != (byte)'H' || buf[14] != (byte)'D' || buf[15] != (byte)'R')
+                        return false;
+                    return true;
+                }
+                case ".jpg":
+                case ".jpeg":
+                    return fs.Length >= 24;
+                case ".gif":
+                    return fs.Length >= 14;
+                case ".bmp":
+                {
+                    if (fs.Length < 26)
+                        return false;
+                    Span<byte> buf = stackalloc byte[18];
+                    if (fs.Read(buf) < 18)
+                        return false;
+                    int dibSize = BinaryPrimitives.ReadInt32LittleEndian(buf.Slice(14, 4));
+                    return dibSize >= 12;
+                }
+                case ".webp":
+                    return fs.Length >= 30;
+                default:
+                    return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Fast, zero-dependency binary header dimension probe supporting PNG, JPEG, GIF, BMP, and WebP.
     /// </summary>
     public static bool TryProbeRasterDimensions(string filePath, out int width, out int height)

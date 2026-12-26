@@ -14,6 +14,7 @@ namespace Meloberry.Infrastructure.Media;
 public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions) : IImageProcessor
 {
     private const int PixelFormatAlphaFlag = 0x00040000;
+    private const int PixelFormat24bppRgb = 0x00021808;
     private const int PixelFormat32bppArgb = 0x0026200A;
     private const int InterpolationModeHighQualityBicubic = 7;
     private const int SmoothingModeHighQuality = 4;
@@ -132,7 +133,7 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
 
                 try
                 {
-                    var saveErr = RenderResizedToFile(srcImg, tw, th, tmpPath, asJpeg: !hasAlpha, jpegQuality: 82);
+                    var saveErr = RenderResizedToFile(srcImg, tw, th, tmpPath, asJpeg: !hasAlpha, jpegQuality: 82, preserveAlpha: hasAlpha);
                     if (saveErr is not null)
                         return saveErr;
 
@@ -172,6 +173,9 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
         var fullSource = Path.GetFullPath(sourceFilePath);
         var fullDestDir = Path.GetFullPath(destinationDirectory);
         var origBytes = new FileInfo(fullSource).Length;
+        if (origBytes == 0)
+            return new Error("Media.InvalidImage", $"Image '{fullSource}' is empty.", ErrorType.Validation);
+
         var srcExt = Path.GetExtension(fullSource).ToLowerInvariant();
 
         if (srcExt == ".svg")
@@ -201,16 +205,10 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
             cancellationToken.ThrowIfCancellationRequested();
             if (!TryLoadGdiImage(fullSource, out nint srcImg))
             {
-                return new ImageOptimizationResult(
-                    OutputFilePath: fullSource,
-                    OutputExtension: srcExt,
-                    OriginalBytes: origBytes,
-                    OptimizedBytes: origBytes,
-                    OriginalWidth: 0,
-                    OriginalHeight: 0,
-                    OptimizedWidth: 0,
-                    OptimizedHeight: 0,
-                    WasModified: false);
+                return new Error(
+                    "Media.InvalidImage",
+                    $"File '{fullSource}' is not a valid decodable raster image.",
+                    ErrorType.Validation);
             }
 
             try
@@ -228,8 +226,9 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
                 bool isBmp = srcExt == ".bmp";
                 bool isPng = srcExt == ".png";
                 bool isJpg = srcExt is ".jpg" or ".jpeg";
+                bool hasAlpha = HasMeaningfulAlpha(srcImg, origW, origH);
                 bool convertToJpeg = isJpg ||
-                    (opts.ConvertLargePngPhotosToJpeg && (isPng || isBmp) && !HasMeaningfulAlpha(srcImg, origW, origH));
+                    (opts.ConvertLargePngPhotosToJpeg && (isPng || isBmp) && !hasAlpha);
 
                 string desiredExt = convertToJpeg ? ".jpg" : (isBmp ? ".png" : srcExt);
                 if (desiredExt is not (".jpg" or ".png"))
@@ -252,12 +251,13 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
                         WasModified: false);
                 }
 
-                var saveErr = RenderResizedToFile(srcImg, targetW, targetH, actualDest, asJpeg: desiredExt == ".jpg", jpegQuality: quality);
+                var saveErr = RenderResizedToFile(srcImg, targetW, targetH, actualDest, asJpeg: desiredExt == ".jpg", jpegQuality: quality, preserveAlpha: hasAlpha);
                 if (saveErr is not null)
                     return saveErr;
 
                 long newBytes = new FileInfo(actualDest).Length;
-                if (!needsResize && newBytes >= origBytes)
+                bool formatConverted = !string.Equals(desiredExt, srcExt, StringComparison.OrdinalIgnoreCase);
+                if (!formatConverted && newBytes >= origBytes)
                 {
                     TryDeleteFile(actualDest);
                     return new ImageOptimizationResult(
@@ -348,9 +348,10 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
         return false;
     }
 
-    private static Error? RenderResizedToFile(nint srcImg, int targetW, int targetH, string destPath, bool asJpeg, int jpegQuality)
+    private static Error? RenderResizedToFile(nint srcImg, int targetW, int targetH, string destPath, bool asJpeg, int jpegQuality, bool preserveAlpha = true)
     {
-        if (GdipCreateBitmapFromScan0(targetW, targetH, 0, PixelFormat32bppArgb, nint.Zero, out nint destBmp) != 0 || destBmp == nint.Zero)
+        int pixelFormat = (!asJpeg && !preserveAlpha) ? PixelFormat24bppRgb : PixelFormat32bppArgb;
+        if (GdipCreateBitmapFromScan0(targetW, targetH, 0, pixelFormat, nint.Zero, out nint destBmp) != 0 || destBmp == nint.Zero)
             return new Error("Media.EncodeFailed", "Failed to allocate destination bitmap.", ErrorType.Failure);
 
         try

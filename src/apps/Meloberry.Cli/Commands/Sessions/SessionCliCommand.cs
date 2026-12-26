@@ -104,9 +104,13 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out", "session" }),
             ["census"] = new(
                 Usage: "session census [sessionId|addr] [--session id]",
-                Description: "Computes structural and content-spec census counts for a persisted study session.",
-                OptionsHelp: ["--session <id>  Explicit managed session ID (overrides .meloberry-session pointer)."],
-                Examples: ["mby session census Session_2026... --json"],
+                Description: "Computes structural and content-spec census counts for a persisted study session or sub-entity (#c1, #c1.b1, #c1.q1, #<refKey>).",
+                OptionsHelp: ["--session <id>  Explicit managed session ID (overrides positional arg and .meloberry-session pointer)."],
+                Examples:
+                [
+                    "mby session census Session_2026... --json",
+                    "mby session census Session_2026...#c1 --json"
+                ],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" })
         };
@@ -128,18 +132,17 @@ public sealed class SessionCliCommand : CliCommand
                 "--title <text>     Session title for 'session create' or 'session rename'.",
                 "--desc <text>      Session description for 'session create' or 'session rename'.",
                 "--preset <id>      Starter preset ID for 'session create'.",
-                "--dir <folder>     Destination disposable workbench directory for 'session checkout'.",
+                "-o, --out <folder> Destination output/workbench directory for 'session checkout' or 'session pull'.",
                 "--no-uploads       Skip copying read-only Vault uploads during 'session checkout'.",
                 "--no-draft         Skip writing session-draft.snapshot.json during 'session checkout'.",
-                "-o, --out <dir>    Destination output directory for 'session pull'.",
                 "--uploads          Also materialize linked Vault uploads into <out>/uploads/ on 'session pull'."
             ],
             Examples:
             [
                 "mby session list --json",
                 "mby session create --title \"Cardiac Cycle\" --json",
-                "mby session checkout Session_2026... --dir ./agent-work --json",
-                "mby session pull Session_2026... --out ./exported_meta --uploads --json",
+                "mby session checkout Session_2026... -o ./agent-work --json",
+                "mby session pull Session_2026... -o ./exported_meta --uploads --json",
                 "mby session census Session_2026... --json",
                 "mby session rm Session_2026... --json"
             ],
@@ -169,7 +172,7 @@ public sealed class SessionCliCommand : CliCommand
                 "create" => await HandleCreateAsync(context),
                 "info" => await HandleInfoAsync(context),
                 "rename" => await HandleRenameAsync(context),
-                "rm" or "delete" => await HandleRemoveAsync(context),
+                "rm" => await HandleRemoveAsync(context),
                 "checkout" => await HandleCheckoutAsync(context),
                 "pull" => await HandlePullAsync(context),
                 "census" => await HandleCensusAsync(context),
@@ -260,7 +263,11 @@ public sealed class SessionCliCommand : CliCommand
                 return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
 
             string? diagnosticError = entry.LastError;
-            if (string.Equals(entry.Status, "Published", StringComparison.OrdinalIgnoreCase))
+            if (!Directory.Exists(entry.StorageDirectory))
+            {
+                diagnosticError = $"Session storage directory '{entry.StorageDirectory}' is missing on disk.";
+            }
+            else if (string.Equals(entry.Status, "Published", StringComparison.OrdinalIgnoreCase))
             {
                 var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(sessionId, context.CancellationToken);
                 if (!diagRes.IsSuccess)
@@ -276,7 +283,7 @@ public sealed class SessionCliCommand : CliCommand
             {
                 payload = new
                 {
-                    id = entry.Id,
+                    sessionId = entry.Id,
                     title = entry.Title,
                     status = entry.Status,
                     entry.ArticleCount,
@@ -289,6 +296,7 @@ public sealed class SessionCliCommand : CliCommand
             {
                 payload = new
                 {
+                    sessionId = entry.Id,
                     session = entry,
                     diagnosticError,
                     uploads
@@ -298,6 +306,7 @@ public sealed class SessionCliCommand : CliCommand
             {
                 payload = new
                 {
+                    sessionId = entry.Id,
                     session = entry,
                     diagnosticError,
                     uploadCount = uploads.Count,
@@ -367,7 +376,12 @@ public sealed class SessionCliCommand : CliCommand
                 }
             }
 
-            CliCommandHelpers.WriteOutput(context, renameRes.Value, $"Renamed {renameRes.Value.Id} -> \"{renameRes.Value.Title}\"");
+            var renamePayload = new
+            {
+                sessionId = renameRes.Value.Id,
+                session = renameRes.Value
+            };
+            CliCommandHelpers.WriteOutput(context, renamePayload, $"Renamed {renameRes.Value.Id} -> \"{renameRes.Value.Title}\"");
             return ExitCodes.Success;
         }
 
@@ -460,7 +474,8 @@ public sealed class SessionCliCommand : CliCommand
             if (context.PositionalArgs.Count > 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session census [sessionId|addr] [--session id]", context.GlobalOptions.Json);
 
-            var targetAddr = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : context.GetOptionValue("session");
+            var targetAddr = context.GetOptionValue("session")
+                ?? (context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : null);
             if (string.IsNullOrWhiteSpace(targetAddr))
             {
                 var resolvedRes = await sessionResolver.ResolveTargetSessionAsync(null, workingDirectory: null, context.CancellationToken);
@@ -471,7 +486,23 @@ public sealed class SessionCliCommand : CliCommand
 
             var res = await censusHandler.HandleAsync(new GetSessionCensusQuery(targetAddr), context.CancellationToken);
             if (!res.IsSuccess)
+            {
+                if (res.Error?.Code == "Census.TargetNotFound")
+                {
+                    var baseSessionId = targetAddr.Split('#')[0].Trim();
+                    var cat = await workspaceRepository.GetCatalogEntryAsync(baseSessionId, context.CancellationToken);
+                    if (cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Result.Failure(new Error(
+                            "Session.NotPublished",
+                            $"Session '{baseSessionId}' is still a draft and has not been finalized yet.",
+                            ErrorType.Validation,
+                            Hint: "Run 'mby draft finalize' first, or use 'mby check draft'."))
+                            .ToExitCode(context.Console, context.GlobalOptions.Json);
+                    }
+                }
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
+            }
 
             var r = res.Value;
             object payload = context.GlobalOptions.Quiet

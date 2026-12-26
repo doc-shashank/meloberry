@@ -161,7 +161,9 @@ public sealed class WorkspaceDraft
 
         if (hasTitle)
         {
-            Title = string.IsNullOrWhiteSpace(title) ? DefaultTitle : title.Trim();
+            var titleRes = SessionTitleValidator.ValidateOptional(title, DefaultTitle);
+            if (!titleRes.IsSuccess) return titleRes.Error!;
+            Title = titleRes.Value;
             changed.Add("title");
         }
 
@@ -345,12 +347,20 @@ public sealed class WorkspaceDraft
         var cleanModes = modes?.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList();
         var cleanNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
 
+        if (cleanSubtype is not null && cleanModes is { Count: > 0 } &&
+            (cleanModes.Count > 1 || !string.Equals(cleanModes[0], cleanSubtype, StringComparison.OrdinalIgnoreCase)))
+            return DraftErrors.InvalidInput("Cannot specify conflicting '--subtype' and '--modes' together.");
+
         string? firstAddedId = null;
         for (int i = 0; i < quantity; i++)
         {
             var effectiveSubtype = cleanSubtype;
             if (effectiveSubtype is null && cleanModes is { Count: > 0 })
-                effectiveSubtype = cleanModes[i % cleanModes.Count];
+            {
+                effectiveSubtype = quantity == 1
+                    ? string.Join(" ", cleanModes)
+                    : cleanModes[i % cleanModes.Count];
+            }
 
             var newId = explicitSpecId ?? GenerateUniqueSpecId(items, normalizedTopic);
             firstAddedId ??= newId;
@@ -391,6 +401,13 @@ public sealed class WorkspaceDraft
         if (specIdx < 0) return DraftErrors.SpecNotFound(componentId, specId);
 
         var target = items[specIdx];
+        if (hasSubtype && hasModes &&
+            !string.IsNullOrWhiteSpace(subtype) &&
+            modes is { Count: > 0 } && modes.Any(m => !string.IsNullOrWhiteSpace(m)))
+        {
+            return DraftErrors.InvalidInput("Cannot specify both '--subtype' and '--modes' together.");
+        }
+
         if (hasSubtype)
         {
             var cleanSub = string.IsNullOrWhiteSpace(subtype) ? null : subtype.Trim();

@@ -85,6 +85,16 @@ public sealed class CheckDraftReadinessHandler(
         var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, query.WorkspacePath);
         if (!wsRes.IsSuccess) return wsRes.Error!;
 
+        var draftFilePath = Path.Combine(wsRes.Value, ".meloberry", "draft.json");
+        if (!workingDirectoryProvider.FileExists(draftFilePath))
+        {
+            return new Error(
+                "Draft.NotFound",
+                $"No draft file found at '{draftFilePath}'.",
+                ErrorType.NotFound,
+                Hint: "Initialize a draft with 'mby draft comp add ...' or pass '--blueprint <file>'.");
+        }
+
         var draftRes = await draftRepository.LoadOrCreateDefaultAsync(wsRes.Value, cancellationToken);
         if (!draftRes.IsSuccess) return draftRes.Error!;
 

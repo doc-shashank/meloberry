@@ -170,7 +170,7 @@ internal static class DraftMutationExecutor
                 if (m.ContentMode.HasValue)
                 {
                     var contentRes = BuildValidatedContent(
-                        workingDirectoryProvider, fullWs, m.ContentMode.Value, m.Data, m.BodyFile);
+                        workingDirectoryProvider, fullWs, m.ContentMode.Value, m.Data, m.BodyFile, topic: m.Topic);
                     if (!contentRes.IsSuccess) return contentRes.Error!;
                     content = contentRes.Value;
                 }
@@ -221,8 +221,15 @@ internal static class DraftMutationExecutor
                 if (string.IsNullOrWhiteSpace(m.ComponentId) || string.IsNullOrWhiteSpace(m.SpecId))
                     return DraftErrors.InvalidInput("'set-content' requires componentId and specId.");
 
+                var targetComp = draft.Components.FirstOrDefault(c => string.Equals(c.Id, m.ComponentId.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (targetComp is null)
+                    return DraftErrors.ComponentNotFound(m.ComponentId);
+                var targetSpec = (targetComp.OrderedItems ?? []).FirstOrDefault(s => string.Equals(s.Id, m.SpecId.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (targetSpec is null)
+                    return DraftErrors.SpecNotFound(m.ComponentId, m.SpecId);
+
                 var contentRes = BuildValidatedContent(
-                    workingDirectoryProvider, fullWs, m.ContentMode, m.Data, m.BodyFile);
+                    workingDirectoryProvider, fullWs, m.ContentMode, m.Data, m.BodyFile, topic: targetSpec.Topic);
                 if (!contentRes.IsSuccess) return contentRes.Error!;
                 return draft.SetSpecContent(m.ComponentId, m.SpecId, contentRes.Value);
             }
@@ -232,13 +239,19 @@ internal static class DraftMutationExecutor
         }
     }
 
+    private static readonly HashSet<string> BodyFileConflictingDataKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "text", "markdown", "body", "bodyFile", "content"
+    };
+
     public static Result<BlueprintContentSource> BuildValidatedContent(
         IWorkingDirectoryProvider workingDirectoryProvider,
         string fullWs,
         BlueprintContentMode mode,
         JsonElement? data,
         string? bodyFile,
-        bool requireFileExists = true)
+        bool requireFileExists = true,
+        string? topic = null)
     {
         switch (mode)
         {
@@ -261,15 +274,30 @@ internal static class DraftMutationExecutor
 
             case BlueprintContentMode.BodyFile:
             {
+                if (!string.IsNullOrWhiteSpace(topic) && !Meloberry.Domain.ContentSpecs.ContentTopicCatalog.SupportsBodyFile(topic))
+                {
+                    return DraftErrors.InvalidInput(
+                        $"Topic '{topic}' does not support '--body-file'. Markdown body files are only supported for: text, callout, table, link, diff.");
+                }
+
                 var mdRes = DraftValidationHelpers.ValidateAndNormalizeWorkspaceFile(
                     workingDirectoryProvider, fullWs, bodyFile, isImage: false, requireExists: requireFileExists);
                 if (!mdRes.IsSuccess) return mdRes.Error!;
 
                 JsonElement? normalizedMeta = null;
-                if (data is { ValueKind: JsonValueKind.Object })
+                if (data is { ValueKind: JsonValueKind.Object } metaObj)
                 {
+                    foreach (var prop in metaObj.EnumerateObject())
+                    {
+                        if (BodyFileConflictingDataKeys.Contains(prop.Name))
+                        {
+                            return DraftErrors.InvalidInput(
+                                $"Cannot combine inline body field '{prop.Name}' in '--data' with '--body-file'. Keep only non-body metadata in '--data' or omit '--body-file'.");
+                        }
+                    }
+
                     var normMetaRes = DraftValidationHelpers.NormalizeDataObjectFilePaths(
-                        workingDirectoryProvider, fullWs, data.Value, requireExists: requireFileExists);
+                        workingDirectoryProvider, fullWs, metaObj, requireExists: requireFileExists);
                     if (!normMetaRes.IsSuccess) return normMetaRes.Error!;
                     normalizedMeta = normMetaRes.Value;
                 }

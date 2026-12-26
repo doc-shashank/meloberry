@@ -51,8 +51,15 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         Assert.True(File.Exists(up1.Value.VaultFilePath));
         Assert.Single(await vault.ListSessionUploadsAsync(s2.SessionId));
 
-        // Deleting second session removes the final reference and prunes the physical Vault file
+        // Deleting second session removes the final reference, leaving an orphan until media cleanup runs (VER-39)
         await repo.DeleteSessionAsync(s2.SessionId);
+        Assert.Empty(await vault.ListSessionUploadsAsync(s2.SessionId));
+        Assert.True(File.Exists(up1.Value.VaultFilePath));
+        var overview = await vault.GetLibraryOverviewAsync();
+        Assert.Equal(1, overview.OrphanedAssetCount);
+
+        var cleanup = await vault.PruneOrphanedAssetsAsync();
+        Assert.Equal(1, cleanup.RemovedAssetCount);
         Assert.False(File.Exists(up1.Value.VaultFilePath));
         Assert.Null(await vault.ResolveVaultFilePathAsync(up1.Value.Sha256));
     }

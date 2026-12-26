@@ -76,7 +76,7 @@ public sealed class OptimizeMediaImageHandler(
             if (string.IsNullOrWhiteSpace(vaultFile) || !File.Exists(vaultFile))
                 return new Error("Vault.MissingFile", $"Physical vault file for '{sha}' is missing.", ErrorType.NotFound);
 
-            var tempDir = Path.Combine(storagePathProvider.UploadsDirectory, ".opt_tmp");
+            var tempDir = Path.Combine(storagePathProvider.UploadsDirectory, $".opt_tmp_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempDir);
             string? createdTemp = null;
             try
@@ -131,6 +131,7 @@ public sealed class OptimizeMediaImageHandler(
                 {
                     try { File.Delete(createdTemp); } catch { }
                 }
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         }
 

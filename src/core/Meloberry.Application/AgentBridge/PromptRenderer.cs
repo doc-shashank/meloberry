@@ -13,7 +13,8 @@ public sealed record PromptRenderInput(
     DraftWorkflowMode? ModeOverride = null,
     bool PdfGuidanceEnabled = true,
     bool PdfRuntimeReady = true,
-    string? EducatorRole = null);
+    string? EducatorRole = null,
+    bool PlainText = false);
 
 public sealed record PromptRenderResult(
     string Markdown,
@@ -56,11 +57,12 @@ public static partial class PromptRenderer
         };
 
         var plain = ToPlainText(markdown);
+        var activeText = input.PlainText ? plain : markdown;
         return new PromptRenderResult(
             Markdown: markdown,
             PlainText: plain,
-            CharacterCount: markdown.Length,
-            ApproximateTokens: TokenEstimator.EstimateTokens(markdown),
+            CharacterCount: activeText.Length,
+            ApproximateTokens: TokenEstimator.EstimateTokens(activeText),
             Readiness: input.Readiness);
     }
 
@@ -86,7 +88,11 @@ public static partial class PromptRenderer
         sb.AppendLine($"# Direct Build Readiness — {title}");
         sb.AppendLine();
         sb.AppendLine($"- **Container**: {SessionContainerLabel}");
-        sb.AppendLine($"- **Readiness**: {(readiness.IsReady ? "Ready to finalize" : $"Incomplete ({readiness.MissingSpecs} missing)")} — {readiness.FilledSpecs}/{readiness.TotalSpecs} spec(s) filled");
+        var incompleteParts = new List<string>();
+        if (readiness.MissingSpecs > 0) incompleteParts.Add($"{readiness.MissingSpecs} missing");
+        if (readiness.InvalidSpecs > 0) incompleteParts.Add($"{readiness.InvalidSpecs} invalid");
+        var incompleteText = incompleteParts.Count > 0 ? string.Join(", ", incompleteParts) : "incomplete";
+        sb.AppendLine($"- **Readiness**: {(readiness.IsReady ? "Ready to finalize" : $"Incomplete ({incompleteText})")} — {readiness.FilledSpecs}/{readiness.TotalSpecs} spec(s) filled");
         if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
         sb.AppendLine();
@@ -101,7 +107,15 @@ public static partial class PromptRenderer
         {
             foreach (var comp in readiness.Components)
             {
-                var status = comp.IsReady ? "READY" : "MISSING CONTENT";
+                bool hasInvalid = comp.Specs.Any(s => !s.IsValid);
+                bool hasMissing = comp.Specs.Count == 0 || comp.Specs.Any(s => !s.IsFilled);
+                var status = comp.IsReady
+                    ? "READY"
+                    : hasInvalid && hasMissing
+                        ? "MISSING & INVALID CONTENT"
+                        : hasInvalid
+                            ? "INVALID CONTENT"
+                            : "MISSING CONTENT";
                 sb.AppendLine($"### {comp.Title} (`{comp.ComponentId}`, {comp.Kind.ToString().ToLowerInvariant()}) — {comp.FilledSpecs}/{comp.TotalSpecs} [{status}]");
                 if (comp.Specs.Count == 0)
                 {
@@ -111,7 +125,7 @@ public static partial class PromptRenderer
                 {
                     foreach (var spec in comp.Specs)
                     {
-                        var mark = spec.IsFilled ? "x" : " ";
+                        var mark = !spec.IsValid ? "!" : spec.IsFilled ? "x" : " ";
                         var sub = string.IsNullOrWhiteSpace(spec.Subtype) ? string.Empty : $" ({spec.Subtype})";
                         var reason = string.IsNullOrWhiteSpace(spec.Reason) ? string.Empty : $" — {spec.Reason}";
                         sb.AppendLine($"- [{mark}] `{spec.SpecId}` `{spec.Topic}`{sub}{reason}");

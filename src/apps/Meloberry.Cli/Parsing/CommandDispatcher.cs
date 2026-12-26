@@ -13,6 +13,7 @@ public sealed class CommandDispatcher(
 {
     private static readonly string[] GlobalValueOptions = ["app-data", "app-data-temp", "out"];
     private static readonly string[] GlobalFlagOptions = ["json", "quiet", "verbose", "help", "version"];
+    private static readonly HashSet<string> GlobalFlagOptionSet = new(GlobalFlagOptions, StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> EmptyOptionSet = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Dictionary<string, CliCommand> _commands =
@@ -68,11 +69,26 @@ public sealed class CommandDispatcher(
 
             jsonMode = globals.Json;
 
+            if (showVersion && (showHelp || string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase)))
+            {
+                return CliResultExtensions.WriteValidationError(
+                    console,
+                    "Cli.InvalidArgs",
+                    "Options '--version' and '--help' are mutually exclusive.",
+                    globals.Json);
+            }
+
             if (showVersion)
             {
-                if (named.Count > 0)
-                    return CliResultExtensions.WriteValidationError(console, "Cli.UnsupportedOption", $"Unknown option '--{named.Keys.First()}' for 'version'.", globals.Json);
-                return await InvokeCommandAsync(_commands["version"], console, globals, positional, named, cancellationToken);
+                var versionPositional = new List<string>();
+                if (!string.IsNullOrWhiteSpace(verb) && !string.Equals(verb, "version", StringComparison.OrdinalIgnoreCase))
+                    versionPositional.Add(verb);
+                versionPositional.AddRange(positional);
+
+                var versionCommand = _commands["version"];
+                if (TryValidateCommandOptions(versionCommand, versionPositional, named, console, globals.Json, out var verOptExit))
+                    return verOptExit;
+                return await InvokeCommandAsync(versionCommand, console, globals, versionPositional, named, cancellationToken);
             }
 
             if (string.Equals(verb, "help", StringComparison.OrdinalIgnoreCase))
@@ -94,20 +110,48 @@ public sealed class CommandDispatcher(
                         globals.Json);
                 }
 
-                var subTarget = positional.Count >= 2 ? positional[1] : null;
-                if (subTarget is not null)
+                if (positional.Count >= 2)
                 {
-                    var key = helpTarget.Descriptor.Subcommands is not null
-                        ? ResolveSubcommandKey(helpTarget.Descriptor.Subcommands, positional.Skip(1).ToList())
-                        : null;
-                    if (key is null || !TryWriteSubcommandHelp(helpTarget, key, console, globals.Json))
+                    var subTokens = positional.Skip(1).ToList();
+                    if (helpTarget.Descriptor.Subcommands is null)
+                    {
+                        return CliResultExtensions.WriteValidationError(
+                            console,
+                            "Cli.InvalidArgs",
+                            $"Command '{helpTarget.Descriptor.Verb}' has no subcommands; unexpected argument '{subTokens[0]}'.",
+                            globals.Json);
+                    }
+
+                    var key = ResolveSubcommandKey(helpTarget.Descriptor.Subcommands, subTokens);
+                    if (key is null)
                     {
                         return CliResultExtensions.WriteValidationError(
                             console,
                             "Cli.UnknownCommand",
-                            $"Unknown subcommand '{subTarget}' for '{helpTarget.Descriptor.Verb}'. Run 'mby help {helpTarget.Descriptor.Verb}' for supported subcommands.",
+                            $"Unknown subcommand '{subTokens[0]}' for '{helpTarget.Descriptor.Verb}'. Run 'mby help {helpTarget.Descriptor.Verb}' for supported subcommands.",
                             globals.Json);
                     }
+
+                    int keyTokenCount = key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                    if (subTokens.Count > keyTokenCount)
+                    {
+                        if (keyTokenCount == 1 && HasNestedSubcommands(helpTarget.Descriptor.Subcommands, key))
+                        {
+                            return CliResultExtensions.WriteValidationError(
+                                console,
+                                "Cli.UnknownCommand",
+                                $"Unknown subcommand '{subTokens[0]} {subTokens[1]}' for '{helpTarget.Descriptor.Verb}'. Run 'mby help {helpTarget.Descriptor.Verb}' for supported subcommands.",
+                                globals.Json);
+                        }
+
+                        return CliResultExtensions.WriteValidationError(
+                            console,
+                            "Cli.InvalidArgs",
+                            $"Unexpected extra argument '{subTokens[keyTokenCount]}' for 'mby help {helpTarget.Descriptor.Verb} {key}'.",
+                            globals.Json);
+                    }
+
+                    TryWriteSubcommandHelp(helpTarget, key, console, globals.Json);
                     return ExitCodes.Success;
                 }
 
@@ -137,7 +181,26 @@ public sealed class CommandDispatcher(
                 if (positional.Count >= 1 && cliCommand.Descriptor.Subcommands is not null)
                 {
                     var key = ResolveSubcommandKey(cliCommand.Descriptor.Subcommands, positional);
-                    if (key is not null && TryWriteSubcommandHelp(cliCommand, key, console, globals.Json))
+                    if (key is null)
+                    {
+                        return CliResultExtensions.WriteValidationError(
+                            console,
+                            "Cli.UnknownCommand",
+                            $"Unknown subcommand '{positional[0]}' for '{cliCommand.Descriptor.Verb}'. Run 'mby help {cliCommand.Descriptor.Verb}' for supported subcommands.",
+                            globals.Json);
+                    }
+
+                    int keyTokenCount = key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                    if (keyTokenCount == 1 && positional.Count >= 2 && HasNestedSubcommands(cliCommand.Descriptor.Subcommands, key))
+                    {
+                        return CliResultExtensions.WriteValidationError(
+                            console,
+                            "Cli.UnknownCommand",
+                            $"Unknown subcommand '{positional[0]} {positional[1]}' for '{cliCommand.Descriptor.Verb}'. Run 'mby help {cliCommand.Descriptor.Verb}' for supported subcommands.",
+                            globals.Json);
+                    }
+
+                    if (TryWriteSubcommandHelp(cliCommand, key, console, globals.Json))
                         return ExitCodes.Success;
                 }
                 WriteCommandHelp(cliCommand, console, globals.Json, globals.Verbose);
@@ -256,6 +319,12 @@ public sealed class CommandDispatcher(
             if (match2 is not null) return match2;
         }
         return subcommands.Keys.FirstOrDefault(k => string.Equals(k, positional[0], StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool HasNestedSubcommands(IReadOnlyDictionary<string, SubcommandHelp> subcommands, string parentKey)
+    {
+        var prefix = parentKey + " ";
+        return subcommands.Keys.Any(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool TryWriteSubcommandHelp(CliCommand command, string subcommand, IConsole console, bool json)
@@ -517,6 +586,8 @@ public sealed class CommandDispatcher(
         bool json = envAgent;
         string? appDataDir = null;
         string? appDataTempDir = null;
+        bool sawAppData = false;
+        bool sawAppDataTemp = false;
         bool quiet = false;
         bool verbose = false;
         bool endOfOptions = false;
@@ -565,11 +636,20 @@ public sealed class CommandDispatcher(
                     var inlineVal = token[(eqIdx + 1)..];
                     if (eqOpt == "app-data")
                     {
+                        sawAppData = true;
                         appDataDir = inlineVal;
                     }
                     else if (eqOpt == "app-data-temp")
                     {
+                        sawAppDataTemp = true;
                         appDataTempDir = inlineVal;
+                    }
+                    else if (GlobalFlagOptionSet.Contains(eqOpt))
+                    {
+                        globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
+                        errorCode = "Cli.ParseError";
+                        errorMessage = $"Flag '--{eqOpt}' does not accept a value.";
+                        return false;
                     }
                     else if (scopedValues.Contains(eqOpt))
                     {
@@ -627,6 +707,7 @@ public sealed class CommandDispatcher(
                             errorMessage = "Option '--app-data' requires a directory path.";
                             return false;
                         }
+                        sawAppData = true;
                         appDataDir = args[++i];
                         break;
                     case "app-data-temp":
@@ -637,6 +718,7 @@ public sealed class CommandDispatcher(
                             errorMessage = "Option '--app-data-temp' requires a directory path.";
                             return false;
                         }
+                        sawAppDataTemp = true;
                         appDataTempDir = args[++i];
                         break;
                     default:
@@ -687,11 +769,35 @@ public sealed class CommandDispatcher(
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(appDataDir) && !string.IsNullOrWhiteSpace(appDataTempDir))
+        if (sawAppData && sawAppDataTemp)
         {
             globals = new GlobalCliOptions(json, appDataDir, quiet, verbose, IsTempAppData: false);
             errorCode = "Cli.InvalidArgs";
             errorMessage = "Options '--app-data' and '--app-data-temp' are mutually exclusive.";
+            return false;
+        }
+
+        if (sawAppData && string.IsNullOrWhiteSpace(appDataDir))
+        {
+            globals = new GlobalCliOptions(json, null, quiet, verbose, IsTempAppData: false);
+            errorCode = "Cli.InvalidArgs";
+            errorMessage = "Option '--app-data' cannot be empty or whitespace.";
+            return false;
+        }
+
+        if (sawAppDataTemp && string.IsNullOrWhiteSpace(appDataTempDir))
+        {
+            globals = new GlobalCliOptions(json, null, quiet, verbose, IsTempAppData: false);
+            errorCode = "Cli.InvalidArgs";
+            errorMessage = "Option '--app-data-temp' cannot be empty or whitespace.";
+            return false;
+        }
+
+        if (quiet && verbose)
+        {
+            globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, IsTempAppData: appDataDir is null && !string.IsNullOrWhiteSpace(appDataTempDir));
+            errorCode = "Cli.InvalidArgs";
+            errorMessage = "Options '--quiet' and '--verbose' are mutually exclusive.";
             return false;
         }
 

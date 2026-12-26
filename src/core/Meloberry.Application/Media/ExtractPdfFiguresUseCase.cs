@@ -1,3 +1,4 @@
+using Meloberry.Application.Kernel;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Media;
@@ -59,7 +60,8 @@ public sealed record ExtractPdfFiguresResult(
 
 public sealed class ExtractPdfFiguresHandler(
     IPdfFigureExtractionPort pdfPort,
-    IUploadVaultStore? uploadVaultStore = null)
+    IUploadVaultStore? uploadVaultStore = null,
+    IChainTransactionManager? transactionManager = null)
 {
     public async Task<Result<ExtractPdfFiguresResult>> HandleAsync(
         ExtractPdfFiguresCommand command,
@@ -104,6 +106,14 @@ public sealed class ExtractPdfFiguresHandler(
 
         if (!string.IsNullOrWhiteSpace(command.PdfPath))
         {
+            if (hasWorkspace)
+                transactionManager?.NotifyWorkspaceMutating(fullWorkspace);
+            if (!string.IsNullOrWhiteSpace(fullOutDir))
+            {
+                var assetsDir = hasWorkspace ? Path.Combine(fullWorkspace, "assets") : null;
+                if (assetsDir is null || !PathConfinement.IsSameOrInsideDirectory(assetsDir, fullOutDir))
+                    transactionManager?.NotifyDirectoryMutating(fullOutDir);
+            }
             Directory.CreateDirectory(fullOutDir);
         }
 

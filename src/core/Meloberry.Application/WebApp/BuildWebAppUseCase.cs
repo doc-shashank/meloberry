@@ -70,11 +70,14 @@ public sealed class CompileWebAppHandler(
         bool forceIncludeLintReport,
         CancellationToken cancellationToken)
     {
+        var themeRes = ThemeTokens.ValidateOptionalTheme(command.ThemeOverride);
+        if (!themeRes.IsSuccess) return themeRes.Error!;
+
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
         var wsId = ws.Session.Id;
         var webRes = await webAppGenerator.GenerateForSessionAsync(
             ws.Session, ws.StorageDirectory, layouts, command.OutputDirectory,
-            includeAllThemes: true, command.ThemeOverride, cancellationToken, command.SlideOrigins,
+            includeAllThemes: command.IncludeAllThemes, themeRes.Value, cancellationToken, command.SlideOrigins,
             singleFile: command.SingleFile,
             sessionMode: command.SessionMode);
 

@@ -125,6 +125,9 @@ public interface IPdfIngestionEngine
 {
     Task<Result<SourcePdfIdentity>> ComputeSourcePdfIdentityAsync(
         string pdfPath, CancellationToken cancellationToken = default);
+    Task<Result> ValidatePdfForAnalysisAsync(
+        string pdfPath, string? password = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Result.Success());
     Task<Result<PdfIngestionAnalysis>> AnalyzePdfAsync(
         string pdfPath, OnnxModelProfile modelProfile, double? confidenceOverride = null, OnnxRuntimeStatus? precomputedRuntimeStatus = null,
         Action<string, string, int?, int?, int?>? onProgress = null, CancellationToken cancellationToken = default,
