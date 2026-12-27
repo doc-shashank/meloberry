@@ -684,7 +684,7 @@ public sealed class CheckSessionReadinessHandler(
                 sourceLabel: string.IsNullOrWhiteSpace(query.Target) ? "session.json" : query.Target.Trim(),
                 cancellationToken);
 
-            return EvaluateSessionIrReadiness(irRes);
+            return EvaluateSessionIrReadiness(irRes, baseDir);
         }
 
         var sessionId = !string.IsNullOrWhiteSpace(query.SessionId)
@@ -729,7 +729,7 @@ public sealed class CheckSessionReadinessHandler(
         return wd.FileExists(resolved) || wd.DirectoryExists(resolved);
     }
 
-    private static Result<SessionReadinessReport> EvaluateSessionIrReadiness(SessionIrLoadResult irRes)
+    private static Result<SessionReadinessReport> EvaluateSessionIrReadiness(SessionIrLoadResult irRes, string? baseDirectory = null)
     {
         if (irRes.Document is null)
         {
@@ -740,10 +740,38 @@ public sealed class CheckSessionReadinessHandler(
                 Data: new SessionIrValidationErrorData(irRes.Issues.Count, irRes.Issues.Take(50).ToList()));
         }
 
+        var allIssues = new List<SessionIrValidationIssue>(irRes.Issues);
+        if (!string.IsNullOrWhiteSpace(baseDirectory))
+            CollectConfinedAssetPathIssues(irRes.Document, baseDirectory, allIssues);
+
         var issueBySpec = new Dictionary<(string CompId, string SpecId), SessionIrValidationIssue>();
-        foreach (var iss in irRes.Issues)
+        var specKeySet = new HashSet<(string CompId, string SpecId)>();
+        foreach (var c in irRes.Document.Components)
         {
-            issueBySpec.TryAdd((iss.ComponentId ?? "$", iss.SpecId ?? iss.Path), iss);
+            foreach (var s in c.Specs)
+                specKeySet.Add((c.Id, s.Id));
+        }
+
+        var unmappedIssues = new List<SessionReadinessIssue>();
+        foreach (var iss in allIssues)
+        {
+            bool matchesSpec = !string.IsNullOrWhiteSpace(iss.ComponentId) &&
+                               !string.IsNullOrWhiteSpace(iss.SpecId) &&
+                               specKeySet.Contains((iss.ComponentId, iss.SpecId));
+            if (matchesSpec)
+            {
+                issueBySpec.TryAdd((iss.ComponentId!, iss.SpecId!), iss);
+            }
+            else
+            {
+                unmappedIssues.Add(new SessionReadinessIssue(
+                    iss.Path,
+                    iss.ErrorCode,
+                    iss.Message,
+                    iss.ComponentId,
+                    iss.SpecId,
+                    iss.Hint));
+            }
         }
 
         var compReports = new List<SessionComponentReadiness>(irRes.Document.Components.Count);
@@ -778,14 +806,108 @@ public sealed class CheckSessionReadinessHandler(
             compReports.Add(new SessionComponentReadiness(c.Id, c.Title, kind, specReports.Count, compFilled, compReady, specReports));
         }
 
-        int unmappedErrors = irRes.Issues.Count(i =>
-            string.IsNullOrWhiteSpace(i.ComponentId) ||
-            !irRes.Document.Components.Any(c => string.Equals(c.Id, i.ComponentId, StringComparison.OrdinalIgnoreCase)));
-        invalidSpecs += unmappedErrors;
+        invalidSpecs += unmappedIssues.Count;
 
-        bool ready = irRes.Issues.Count == 0 && missingSpecs == 0 && invalidSpecs == 0 &&
+        bool ready = allIssues.Count == 0 && missingSpecs == 0 && invalidSpecs == 0 &&
                      compReports.Count > 0 && compReports.All(c => c.IsReady);
-        return new SessionReadinessReport(ready, totalSpecs, filledSpecs, missingSpecs, compReports, invalidSpecs);
+        return new SessionReadinessReport(
+            ready,
+            totalSpecs,
+            filledSpecs,
+            missingSpecs,
+            compReports,
+            invalidSpecs,
+            Issues: unmappedIssues.Count > 0 ? unmappedIssues : null);
+    }
+
+    private static void CollectConfinedAssetPathIssues(
+        SessionIrDocument doc,
+        string baseDirectory,
+        List<SessionIrValidationIssue> issues)
+    {
+        for (int cIdx = 0; cIdx < doc.Components.Count; cIdx++)
+        {
+            var comp = doc.Components[cIdx];
+            for (int sIdx = 0; sIdx < comp.Specs.Count; sIdx++)
+            {
+                var spec = comp.Specs[sIdx];
+                if (spec.Data is not { } dataEl)
+                    continue;
+                ValidateJsonAssetPaths(
+                    dataEl,
+                    baseDirectory,
+                    $"$.components[{cIdx}].specs[{sIdx}].data",
+                    comp.Id,
+                    spec.Id,
+                    issues);
+            }
+        }
+    }
+
+    private static void ValidateJsonAssetPaths(
+        JsonElement el,
+        string baseDirectory,
+        string jsonPath,
+        string compId,
+        string specId,
+        List<SessionIrValidationIssue> issues)
+    {
+        switch (el.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var prop in el.EnumerateObject())
+                {
+                    var childPath = $"{jsonPath}.{prop.Name}";
+                    if (prop.Value.ValueKind == JsonValueKind.String &&
+                        (string.Equals(prop.Name, "imagePath", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(prop.Name, "masksPath", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var raw = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(raw) && !IsConfinedAssetPath(baseDirectory, raw))
+                        {
+                            issues.Add(new SessionIrValidationIssue(
+                                childPath,
+                                "Asset.InvalidPath",
+                                $"Asset path '{raw}' is invalid or escapes workspace confinement.",
+                                "Use a relative path inside the workspace directory (for example: './assets/diagram.png').",
+                                compId,
+                                specId));
+                        }
+                    }
+                    else
+                    {
+                        ValidateJsonAssetPaths(prop.Value, baseDirectory, childPath, compId, specId, issues);
+                    }
+                }
+                break;
+
+            case JsonValueKind.Array:
+                int idx = 0;
+                foreach (var item in el.EnumerateArray())
+                {
+                    ValidateJsonAssetPaths(item, baseDirectory, $"{jsonPath}[{idx}]", compId, specId, issues);
+                    idx++;
+                }
+                break;
+        }
+    }
+
+    private static bool IsConfinedAssetPath(string baseDirectory, string rawPath)
+    {
+        var trimmed = rawPath.Trim();
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+            Path.IsPathRooted(trimmed))
+        {
+            return false;
+        }
+
+        return PathConfinement.TryResolveInside(baseDirectory, trimmed, out _);
     }
 }
 

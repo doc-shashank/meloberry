@@ -3,6 +3,7 @@ using System.Text.Json;
 using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
+using Meloberry.Domain.Kernel;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meloberry.Cli.Parsing;
@@ -215,6 +216,10 @@ public sealed class CommandDispatcher(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return CliResultExtensions.WriteFailureError(console, "Cli.Cancelled", "Operation was cancelled.", jsonMode);
+        }
+        catch (StorageCorruptionException ex)
+        {
+            return CliResultExtensions.WriteFailureError(console, ex.ErrorCode, ex.Message, jsonMode, hint: ex.Hint);
         }
         catch (Exception ex)
         {
@@ -555,7 +560,9 @@ public sealed class CommandDispatcher(
         {
             if (!string.IsNullOrWhiteSpace(globals.AppDataDirectory))
             {
-                var requestedFull = Path.GetFullPath(globals.AppDataDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!CliApplicationRunner.TryValidateAppDataDirectoryPath(globals.AppDataDirectory, out var requestedFull, out var pathErrCode, out var pathErrMsg))
+                    return CliResultExtensions.WriteValidationError(console, pathErrCode, pathErrMsg, globals.Json);
+
                 string? activeFull = null;
                 using (var checkScope = scopeFactory.CreateScope())
                 {
@@ -613,7 +620,7 @@ public sealed class CommandDispatcher(
                 continue;
             }
 
-            if (token.Length > 1 && token[0] == '-')
+            if (token.Length > 1 && token[0] == '-' && !LooksLikeNegativeNumber(token))
                 continue;
 
             if (verb is null)
@@ -789,10 +796,10 @@ public sealed class CommandDispatcher(
                         showVersion = true;
                         break;
                     case "app-data":
-                        if (i + 1 >= args.Length)
+                        if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                         {
                             globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
-                            errorCode = "Cli.ParseError";
+                            errorCode = "Cli.InvalidArgs";
                             errorMessage = "Option '--app-data' requires a directory path.";
                             return false;
                         }
@@ -800,10 +807,10 @@ public sealed class CommandDispatcher(
                         appDataDir = args[++i];
                         break;
                     case "app-data-temp":
-                        if (i + 1 >= args.Length)
+                        if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                         {
                             globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
-                            errorCode = "Cli.ParseError";
+                            errorCode = "Cli.InvalidArgs";
                             errorMessage = "Option '--app-data-temp' requires a directory path.";
                             return false;
                         }
@@ -845,7 +852,7 @@ public sealed class CommandDispatcher(
                         break;
                 }
             }
-            else if (!endOfOptions && token.Length > 1 && token[0] == '-')
+            else if (!endOfOptions && token.Length > 1 && token[0] == '-' && !LooksLikeNegativeNumber(token))
             {
                 globals = new GlobalCliOptions(json, appDataDir ?? appDataTempDir, quiet, verbose, appDataDir is null && appDataTempDir is not null);
                 errorCode = "Cli.ParseError";
@@ -903,6 +910,12 @@ public sealed class CommandDispatcher(
         positional.AddRange(rawPositionals.Skip(1));
         return true;
     }
+
+    private static bool LooksLikeNegativeNumber(string token) =>
+        token.Length > 1 &&
+        token[0] == '-' &&
+        (char.IsAsciiDigit(token[1]) || (token[1] == '.' && token.Length > 2 && char.IsAsciiDigit(token[2]))) &&
+        double.TryParse(token, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     private static void AddNamedValue(Dictionary<string, List<string>> named, string key, string value)
     {

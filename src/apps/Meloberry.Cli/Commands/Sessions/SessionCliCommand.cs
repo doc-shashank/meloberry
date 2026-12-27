@@ -85,28 +85,33 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "attach-source" }),
             ["export-ir"] = new(
-                Usage: "session export-ir [sessionId] [-o, --out <file>]",
+                Usage: "session export-ir [sessionId] [-o, --out <file>] [--force]",
                 Description: "Exports a saved session to session.json (writes to -o file or stdout).",
-                OptionsHelp: ["-o, --out <file>  Destination session.json file path."],
+                OptionsHelp:
+                [
+                    "-o, --out <file>  Destination session.json file path.",
+                    "--force           Overwrite an existing output file."
+                ],
                 Examples: ["mby session export-ir Session_2026... -o ./session.json --json"],
-                AllowedFlagOptions: EmptySet,
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
             ["checkout"] = new(
-                Usage: "session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--metadata-only]",
+                Usage: "session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--metadata-only] [--force]",
                 Description: "Creates an authoring workbench folder linked to a managed session (or exports metadata + session.json only with --metadata-only).",
                 OptionsHelp:
                 [
                     "-o, --out <folder>  Destination workbench or export directory (required).",
                     "--no-uploads        Skip copying attached source files.",
                     "--no-session-json   Skip writing ./session.json during full workbench checkout.",
-                    "--metadata-only     Export session-metadata.json + session.json (and uploads unless --no-uploads) without AGENTS.md/docs."
+                    "--metadata-only     Export session-metadata.json + session.json (and uploads unless --no-uploads) without AGENTS.md/docs.",
+                    "--force             Overwrite existing session.json or AGENTS.md files."
                 ],
                 Examples:
                 [
                     "mby session checkout Session_2026... -o ./agent-work --json",
                     "mby session checkout Session_2026... -o ./exported_meta --metadata-only --json"
                 ],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-uploads", "no-session-json", "metadata-only" },
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "no-uploads", "no-session-json", "metadata-only", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
             ["census"] = new(
                 Usage: "session census [sessionId|addr]",
@@ -460,10 +465,15 @@ public sealed class SessionCliCommand : CliCommand
             if (context.PositionalArgs.Count != 2)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: session rm <sessionId>", context.GlobalOptions.Json);
 
-            var sessionId = context.PositionalArgs[1].Trim();
-            if (string.IsNullOrWhiteSpace(sessionId))
+            var rawSessionId = context.PositionalArgs[1];
+            if (string.IsNullOrWhiteSpace(rawSessionId))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Specify the exact <sessionId> to remove: 'mby session rm <sessionId>'.", context.GlobalOptions.Json);
 
+            var idCheck = SessionIdValidator.Validate(rawSessionId);
+            if (!idCheck.IsSuccess)
+                return Result.Failure(idCheck.Error!).ToExitCode(context.Console, context.GlobalOptions.Json);
+
+            var sessionId = idCheck.Value;
             var existing = await workspaceRepository.GetCatalogEntryAsync(sessionId, context.CancellationToken);
             if (existing is null)
                 return Result.Failure(SessionErrors.NotFound(sessionId)).ToExitCode(context.Console, context.GlobalOptions.Json);
@@ -545,6 +555,15 @@ public sealed class SessionCliCommand : CliCommand
                 if (Directory.Exists(fullOut))
                     return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidPath", $"Expected a file path for '-o / --out', but '{outFile}' is a directory.", context.GlobalOptions.Json);
 
+                if (!context.HasFlag("force") && File.Exists(fullOut))
+                {
+                    return Result.Failure(new Error(
+                        "File.AlreadyExists",
+                        $"Output file '{fullOut}' already exists.",
+                        ErrorType.Validation,
+                        Hint: "Pass '--force' to overwrite existing files.")).ToExitCode(context.Console, context.GlobalOptions.Json);
+                }
+
                 var parent = Path.GetDirectoryName(fullOut);
                 if (!string.IsNullOrWhiteSpace(parent))
                     Directory.CreateDirectory(parent);
@@ -597,6 +616,7 @@ public sealed class SessionCliCommand : CliCommand
 
             var explicitId = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1].Trim() : null;
             bool copyUploads = !context.HasFlag("no-uploads");
+            bool force = context.HasFlag("force");
 
             if (context.HasFlag("metadata-only"))
             {
@@ -606,7 +626,8 @@ public sealed class SessionCliCommand : CliCommand
                         new PullSessionMetadataCommand(
                             SessionId: explicitId,
                             OutputDirectory: targetDir,
-                            IncludeUploads: copyUploads),
+                            IncludeUploads: copyUploads,
+                            Force: force),
                         context.CancellationToken),
                     r => $"Exported {r.SessionId} metadata to {r.OutputDirectory} ({r.CopiedUploadCount} upload(s)).");
             }
@@ -618,7 +639,8 @@ public sealed class SessionCliCommand : CliCommand
                         SessionId: explicitId,
                         TargetDirectory: targetDir,
                         CopyUploads: copyUploads,
-                        CopySessionJson: !context.HasFlag("no-session-json")),
+                        CopySessionJson: !context.HasFlag("no-session-json"),
+                        Force: force),
                     context.CancellationToken),
                 r => $"Checked out {r.SessionId} workbench to {r.TargetDirectory} ({r.ExportedFiles.Count} doc file(s), {r.CopiedUploadCount} upload(s)).");
         }

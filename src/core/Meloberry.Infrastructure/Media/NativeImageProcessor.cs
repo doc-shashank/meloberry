@@ -144,16 +144,10 @@ public sealed class NativeImageProcessor(MeloberryStorageOptions storageOptions)
 
         if (srcExt == ".svg")
         {
-            return new ImageOptimizationResult(
-                OutputFilePath: fullSource,
-                OutputExtension: ".svg",
-                OriginalBytes: origBytes,
-                OptimizedBytes: origBytes,
-                OriginalWidth: 0,
-                OriginalHeight: 0,
-                OptimizedWidth: 0,
-                OptimizedHeight: 0,
-                WasModified: false);
+            return new Error(
+                "Media.UnsupportedFormat",
+                "SVG vector images cannot be raster-optimized; pass a PNG, JPEG, WebP, or BMP image.",
+                ErrorType.Validation);
         }
 
         return await Task.Run<Result<ImageOptimizationResult>>(() =>

@@ -37,10 +37,22 @@ public sealed class ExtractEquationLatexHandler(
         if (singleRes.IsSuccess)
         {
             var owner = singleRes.Value;
+            var region = command.RegionPts ?? owner.Figure.BoundingBox;
+            if (command.RegionPts is not null)
+            {
+                var page = owner.Document.GetPage(owner.Figure.PageNumber);
+                if (page is not null)
+                {
+                    var boundsCheck = command.RegionPts.ValidateWithinPage(page.WidthPts, page.HeightPts);
+                    if (!boundsCheck.IsSuccess)
+                        return boundsCheck.Error!;
+                }
+            }
+
             var res = await equationExtractor.ExtractEquationAsync(
                 owner.Document.StoredPdfPath,
                 owner.Figure.PageNumber,
-                command.RegionPts ?? owner.Figure.BoundingBox,
+                region,
                 cancellationToken);
             if (!res.IsSuccess) return res.Error!;
             var eq = res.Value;
@@ -56,6 +68,14 @@ public sealed class ExtractEquationLatexHandler(
             var doc = docRes.Value.DocumentContext.Document;
             if (command.PageNumber.Value < 1 || command.PageNumber.Value > doc.PageCount)
                 return DocumentErrors.InvalidPageNumber(command.PageNumber.Value, doc.PageCount);
+
+            var page = doc.GetPage(command.PageNumber.Value);
+            if (page is not null)
+            {
+                var boundsCheck = command.RegionPts.ValidateWithinPage(page.WidthPts, page.HeightPts);
+                if (!boundsCheck.IsSuccess)
+                    return boundsCheck.Error!;
+            }
 
             var res = await equationExtractor.ExtractEquationAsync(
                 doc.StoredPdfPath,

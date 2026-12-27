@@ -38,23 +38,136 @@ public sealed partial class SlidingWebAppGenerator(
 
     private static readonly JsonSerializerOptions JsonOptions = MeloberryJsonOptions.CompactCamelCaseIgnoreNull;
 
+    private sealed class MarkdownComplexityException(string message) : Exception(message);
+
+    private const int MaxMarkdownNestingDepth = 64;
+    private const int MaxMarkdownPipesPerLine = 128;
+
+    private static void ValidateMarkdownComplexity(string markdown)
+    {
+        if (string.IsNullOrEmpty(markdown))
+            return;
+
+        int listDepth = 0;
+        int prevListIndent = -1;
+        int lineStart = 0;
+        while (lineStart <= markdown.Length)
+        {
+            int lineEnd = markdown.IndexOf('\n', lineStart);
+            if (lineEnd < 0) lineEnd = markdown.Length;
+            var line = markdown.AsSpan(lineStart, lineEnd - lineStart);
+            lineStart = lineEnd + 1;
+
+            int quoteDepth = 0;
+            int pipesOnLine = 0;
+            int idx = 0;
+            while (idx < line.Length)
+            {
+                char c = line[idx];
+                if (c == '>')
+                {
+                    quoteDepth++;
+                    idx++;
+                }
+                else if (c is ' ' or '\t')
+                {
+                    idx++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+            if (quoteDepth > MaxMarkdownNestingDepth)
+            {
+                throw new MarkdownComplexityException(
+                    $"Markdown blockquote nesting depth ({quoteDepth}) exceeds the maximum supported depth of {MaxMarkdownNestingDepth}.");
+            }
+
+            int indent = 0;
+            while (indent < line.Length && (line[indent] == ' ' || line[indent] == '\t'))
+                indent++;
+
+            if (indent < line.Length && IsListMarker(line[indent..]))
+            {
+                if (prevListIndent < 0)
+                    listDepth = 1;
+                else if (indent > prevListIndent)
+                    listDepth++;
+                else if (indent == 0)
+                    listDepth = 1;
+                prevListIndent = indent;
+
+                if (listDepth > MaxMarkdownNestingDepth || indent > MaxMarkdownNestingDepth * 2)
+                {
+                    throw new MarkdownComplexityException(
+                        $"Markdown list nesting depth exceeds the maximum supported depth of {MaxMarkdownNestingDepth}.");
+                }
+            }
+            else if (line.Trim().IsEmpty)
+            {
+                listDepth = 0;
+                prevListIndent = -1;
+            }
+
+            for (int i = 0; i < line.Length; i++)
+            {
+                if (line[i] == '\\') { i++; continue; }
+                if (line[i] == '|')
+                {
+                    pipesOnLine++;
+                    if (pipesOnLine > MaxMarkdownPipesPerLine)
+                    {
+                        throw new MarkdownComplexityException(
+                            $"Markdown line contains more than {MaxMarkdownPipesPerLine} unescaped '|' delimiters.");
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool IsListMarker(ReadOnlySpan<char> trimmed)
+    {
+        if (trimmed.Length >= 2 && (trimmed[0] is '-' or '*' or '+') && (trimmed[1] is ' ' or '\t'))
+            return true;
+
+        int i = 0;
+        while (i < trimmed.Length && i < 9 && char.IsAsciiDigit(trimmed[i]))
+            i++;
+        return i > 0 && i + 1 < trimmed.Length && (trimmed[i] is '.' or ')') && (trimmed[i + 1] is ' ' or '\t');
+    }
+
     internal static string RenderSafeMarkdownHtml(string markdown, WebRenderContext? renderContext = null)
     {
+        ValidateMarkdownComplexity(markdown);
+        string rawHtml;
+        try
+        {
+            rawHtml = Markdown.ToHtml(markdown, MarkdownPipeline);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or InsufficientExecutionStackException)
+        {
+            throw new MarkdownComplexityException($"Markdown exceeds safe parsing depth or complexity limits: {ex.Message}");
+        }
+
         var rewriter = renderContext?.AssetUrlRewriter;
-        return MarkdownUrlAttributeRegex().Replace(Markdown.ToHtml(markdown, MarkdownPipeline), match =>
+        return MarkdownUrlAttributeRegex().Replace(rawHtml, match =>
         {
             var rawAttr = match.Groups["attr"].Value;
             var q = match.Groups["quote"].Value;
-            var decoded = WebUtility.HtmlDecode(match.Groups["url"].Value);
-            var normalized = new string(decoded.Where(c => !char.IsWhiteSpace(c) && !char.IsControl(c)).ToArray());
-            if (normalized.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith("vbscript:", StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            var rawUrl = match.Groups["url"].Value;
+            bool isHref = rawAttr.TrimStart().StartsWith("href", StringComparison.OrdinalIgnoreCase);
+            bool isSrc = rawAttr.TrimStart().StartsWith("src", StringComparison.OrdinalIgnoreCase);
+
+            if ((isHref && !MarkdownUrlPolicy.IsSafeLinkHref(rawUrl)) ||
+                (isSrc && !MarkdownUrlPolicy.IsSafeImageSrc(rawUrl)))
             {
                 return $"{rawAttr}{q}#{q}";
             }
 
-            if (rawAttr.TrimStart().StartsWith("src", StringComparison.OrdinalIgnoreCase) &&
+            var decoded = WebUtility.HtmlDecode(rawUrl);
+
+            if (isSrc &&
                 rewriter is not null &&
                 !decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -64,7 +177,7 @@ public sealed partial class SlidingWebAppGenerator(
                     return $"{rawAttr}{q}{WebUtility.HtmlEncode(rewritten)}{q}";
             }
 
-            if (rawAttr.TrimStart().StartsWith("href", StringComparison.OrdinalIgnoreCase) &&
+            if (isHref &&
                 ArticleLinkRules.TryParseMbyUri(decoded, out var mbyTarget))
             {
                 if (mbyTarget.Kind == "card")
@@ -108,6 +221,25 @@ public sealed partial class SlidingWebAppGenerator(
         IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins = null,
         bool singleFile = false,
         string sessionMode = "standard")
+    {
+        try
+        {
+            return await GenerateForSessionCoreAsync(
+                session, storageDirectory, layouts, outputDirectory, includeAllThemes, themeOverride,
+                cancellationToken, slideOrigins, singleFile, sessionMode);
+        }
+        catch (MarkdownComplexityException ex)
+        {
+            return new Error("Build.MarkdownTooComplex", ex.Message, ErrorType.Validation);
+        }
+    }
+
+    private async Task<Result<string>> GenerateForSessionCoreAsync(
+        StudySession session, string storageDirectory, IReadOnlyDictionary<string, LayoutProfile> layouts,
+        string? outputDirectory, bool includeAllThemes, string? themeOverride, CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, SlideOriginMetadata>? slideOrigins,
+        bool singleFile,
+        string sessionMode)
     {
         WebRenderContext? renderContext = singleFile
             ? new WebRenderContext(AssetUrlRewriter: BuildInlineDataUriRewriter(storageDirectory))

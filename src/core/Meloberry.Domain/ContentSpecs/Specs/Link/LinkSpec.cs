@@ -216,13 +216,8 @@ namespace Meloberry.Domain.ContentSpecs.Payloads
             return clean.TrimEnd('/');
         }
 
-        private static bool IsUnsafeHref(string href)
-        {
-            var compact = new string(href.Where(c => !char.IsWhiteSpace(c) && !char.IsControl(c)).ToArray());
-            return compact.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) ||
-                   compact.StartsWith("vbscript:", StringComparison.OrdinalIgnoreCase) ||
-                   compact.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
-        }
+        private static bool IsUnsafeHref(string href) =>
+            !MarkdownUrlPolicy.IsSafeLinkHref(href);
 
         private static int FindClosingBracket(string text, int start)
         {

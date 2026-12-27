@@ -4,6 +4,7 @@ using Meloberry.Application.Analytics;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Analytics;
 using Meloberry.Domain.Analytics.SpacedRepetition;
+using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
 using Microsoft.Data.Sqlite;
 
@@ -1230,6 +1231,13 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
 
             _initialized = true;
         }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
+        {
+            throw new StorageCorruptionException(
+                ReviewScheduleDbPath,
+                $"Review schedule database '{ReviewScheduleDbPath}' is corrupted or not a valid SQLite database: {ex.Message}",
+                ex);
+        }
         finally
         {
             _initLock.Release();
@@ -1239,9 +1247,25 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
     private async Task<SqliteConnection> OpenConfiguredConnectionAsync(CancellationToken ct)
     {
         var conn = OpenConnection();
-        await conn.OpenAsync(ct);
-        await ConfigurePragmasAsync(conn, ct);
-        return conn;
+        try
+        {
+            await conn.OpenAsync(ct);
+            await ConfigurePragmasAsync(conn, ct);
+            return conn;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
+        {
+            await conn.DisposeAsync();
+            throw new StorageCorruptionException(
+                ReviewScheduleDbPath,
+                $"Review schedule database '{ReviewScheduleDbPath}' is corrupted or not a valid SQLite database: {ex.Message}",
+                ex);
+        }
+        catch
+        {
+            await conn.DisposeAsync();
+            throw;
+        }
     }
 
     private SqliteConnection OpenConnection() =>
@@ -1254,8 +1278,15 @@ public sealed class SqliteReviewScheduleStore(MeloberryStorageOptions options) :
         await pragma.ExecuteNonQueryAsync(ct);
     }
 
-    private static DateTimeOffset ParseUtc(string raw) =>
-        DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+    private static DateTimeOffset ParseUtc(string raw)
+    {
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return parsed;
+
+        throw new StorageCorruptionException(
+            "review_schedule.db",
+            $"Corrupted timestamp '{raw}' in review_schedule.db.");
+    }
 
     private static ReviewCardState ReadCard(SqliteDataReader reader)
     {

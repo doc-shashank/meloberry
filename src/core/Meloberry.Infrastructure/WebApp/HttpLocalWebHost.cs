@@ -35,6 +35,8 @@ public sealed class HttpLocalWebHost(
         var defaultEntryFile = targetRes.Value.DefaultEntryFile;
 
         var (listener, prefix) = LocalHttpServerLoop.StartHttpListenerWithRetry();
+        var baseUri = new Uri(prefix);
+        var listeningPort = baseUri.Port;
         var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         var loopTask = Task.Run(async () =>
@@ -51,7 +53,7 @@ public sealed class HttpLocalWebHost(
                         if (ctx.Request.HttpMethod == "POST" && string.Equals(path, "/api/analysis", StringComparison.OrdinalIgnoreCase))
                         {
                             return await WebAppAnalysisEndpointHandler.HandlePostAsync(
-                                ctx, fullDir, scopeFactory, exitAfterFirstAnalysis, onAnalysisCaptured, linkedCts.Token);
+                                ctx, fullDir, scopeFactory, listeningPort, exitAfterFirstAnalysis, onAnalysisCaptured, linkedCts.Token);
                         }
 
                         if (!Uri.TryCreate("http://localhost" + path, UriKind.Absolute, out _))
@@ -99,7 +101,7 @@ public sealed class HttpLocalWebHost(
             }
         }, CancellationToken.None);
 
-        ILocalWebServerHandle handle = new LocalHttpServerHandle(new Uri(prefix), listener, linkedCts, loopTask);
+        ILocalWebServerHandle handle = new LocalHttpServerHandle(baseUri, listener, linkedCts, loopTask);
         return Task.FromResult(Result<ILocalWebServerHandle>.Success(handle));
     }
 }

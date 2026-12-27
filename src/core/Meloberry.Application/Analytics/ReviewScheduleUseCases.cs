@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Meloberry.Domain.Analytics;
 using Meloberry.Domain.Analytics.SpacedRepetition;
 using Meloberry.Domain.Kernel;
@@ -22,7 +25,9 @@ public sealed class RecordAnalysisToScheduleHandler(
         var reportWorkspaceId = report.WorkspaceId.Trim();
         var completedKey = !string.IsNullOrWhiteSpace(report.CompletedAtUtc)
             ? report.CompletedAtUtc.Trim()
-            : (command.ReviewedAtUtcOverride ?? DateTimeOffset.UtcNow).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+            : command.ReviewedAtUtcOverride is { } overrideTs
+                ? overrideTs.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)
+                : ComputeDeterministicReportDedupKey(reportWorkspaceId, report);
         var sessionMode = SessionModes.Normalize(report.SessionMode);
         bool modifySchedule = !string.Equals(sessionMode, SessionModes.Cram, StringComparison.Ordinal) || command.UpdateScheduleOnCram;
         int leechThreshold = Math.Max(1, command.LeechThreshold);
@@ -205,6 +210,23 @@ public sealed class RecordAnalysisToScheduleHandler(
             SlidesSkipped: committed ? skipped : (report.Slides?.Count ?? 0),
             ReconciledRefKeys: committed ? rekeyedCards.Count : 0,
             ScheduleModified: committed && modifySchedule);
+    }
+
+    private static string ComputeDeterministicReportDedupKey(string workspaceId, SessionAnalysisReport report)
+    {
+        var canonical = JsonSerializer.Serialize(new
+        {
+            workspaceId,
+            title = report.Title,
+            startedAtUtc = report.StartedAtUtc,
+            totalDurationMs = report.TotalDurationMs,
+            idlePausedMs = report.IdlePausedMs,
+            sessionMode = SessionModes.Normalize(report.SessionMode),
+            summary = report.Summary,
+            slides = report.Slides
+        });
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        return "hash:" + Convert.ToHexStringLower(hash);
     }
 }
 

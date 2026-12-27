@@ -118,18 +118,41 @@ public sealed class WorkspaceApplyHandler(
             return new Error("Json.InvalidFieldForType", "Session JSON cannot place 'blocks' or 'questions' at root; wrap them inside 'components[]'.", ErrorType.Validation);
 
         bool isUpdatingExisting = !string.IsNullOrWhiteSpace(command.ExistingSessionId);
-        var sessionId = isUpdatingExisting
-            ? command.ExistingSessionId!.Trim()
-            : idGenerator.NewSessionId();
+        string sessionId;
+        if (isUpdatingExisting)
+        {
+            var idCheck = SessionIdValidator.Validate(command.ExistingSessionId);
+            if (!idCheck.IsSuccess)
+                return idCheck.Error!;
+            sessionId = idCheck.Value;
+        }
+        else
+        {
+            sessionId = idGenerator.NewSessionId();
+        }
 
         string finalStorageDir;
+        bool alreadyExisted = false;
         if (isUpdatingExisting)
         {
             var existingEntry = await repository.GetCatalogEntryAsync(sessionId, ct);
-            finalStorageDir = existingEntry?.StorageDirectory
-                ?? (!string.IsNullOrWhiteSpace(command.WorkingDirectory)
-                    ? workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory)
-                    : Path.Combine(storagePathProvider.SessionsDirectory, sessionId));
+            if (existingEntry is not null)
+            {
+                finalStorageDir = existingEntry.StorageDirectory;
+                alreadyExisted = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(command.WorkingDirectory))
+            {
+                finalStorageDir = workingDirectoryProvider.NormalizeDirectoryPath(command.WorkingDirectory);
+                alreadyExisted = File.Exists(Path.Combine(finalStorageDir, $"{sessionId}.db"));
+            }
+            else
+            {
+                if (!PathConfinement.TryResolveInside(storagePathProvider.SessionsDirectory, sessionId, out var confinedDir))
+                    return new Error("Session.InvalidId", $"Session ID '{sessionId}' resolves outside the sessions directory.", ErrorType.Validation);
+                finalStorageDir = confinedDir;
+                alreadyExisted = File.Exists(Path.Combine(finalStorageDir, $"{sessionId}.db"));
+            }
         }
         else
         {
@@ -144,7 +167,7 @@ public sealed class WorkspaceApplyHandler(
             : finalStorageDir;
         if (command.DryRun) Directory.CreateDirectory(Path.Combine(storageDir, "assets"));
 
-        bool shouldCleanupOnFailure = command.DryRun || !isUpdatingExisting;
+        bool shouldCleanupOnFailure = command.DryRun || !alreadyExisted;
         var sessionRes = StudySession.Create(sessionId, storageDir);
         if (!sessionRes.IsSuccess)
         {
@@ -165,7 +188,10 @@ public sealed class WorkspaceApplyHandler(
                 if (!nameRes.IsSuccess) { if (shouldCleanupOnFailure) CleanupDirectory(storageDir); return nameRes.Error!; }
             }
             if (spec.Description is not null)
-                session.SetDescription(spec.Description);
+            {
+                var descRes = session.SetDescription(spec.Description);
+                if (!descRes.IsSuccess) { if (shouldCleanupOnFailure) CleanupDirectory(storageDir); return descRes.Error!; }
+            }
             if (!string.IsNullOrWhiteSpace(spec.Subject) || !string.IsNullOrWhiteSpace(spec.Topic))
                 session.SetTaxonomy(spec.Subject, spec.Topic);
 
@@ -212,7 +238,7 @@ public sealed class WorkspaceApplyHandler(
             }
 
             return new ApplyWorkspaceSpecResponse(
-                session.Id, "session", storageDir, CreatedWorkspace: !isUpdatingExisting, DryRun: false,
+                session.Id, "session", storageDir, CreatedWorkspace: !alreadyExisted, DryRun: false,
                 Components: MapComponentSummaries(addedComponents),
                 AddedBlockIds: CompactIds(addedBlocks, command.Quiet, command.Verbose),
                 AddedQuestionIds: CompactIds(addedQuestions, command.Quiet, command.Verbose),

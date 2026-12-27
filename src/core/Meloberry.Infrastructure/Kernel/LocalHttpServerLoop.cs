@@ -64,6 +64,7 @@ internal static class LocalHttpServerLoop
         int maxConcurrentStaticRequests = 16,
         IKernelDiagnostics? diagnostics = null)
     {
+        int listeningPort = ExtractListeningPort(listener);
         using var concurrencyGate = canRunConcurrently is not null
             ? new SemaphoreSlim(Math.Max(1, maxConcurrentStaticRequests), Math.Max(1, maxConcurrentStaticRequests))
             : null;
@@ -87,6 +88,17 @@ internal static class LocalHttpServerLoop
                 catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
                 {
                     break;
+                }
+
+                if (!IsValidLoopbackHost(ctx.Request, listeningPort))
+                {
+                    await TryWriteBytesAsync(
+                        ctx.Response,
+                        403,
+                        "text/plain; charset=utf-8",
+                        "Forbidden: invalid Host header."u8.ToArray(),
+                        cancellationToken);
+                    continue;
                 }
 
                 if (canRunConcurrently is not null && concurrencyGate is not null && inFlight is not null && canRunConcurrently(ctx))
@@ -140,6 +152,98 @@ internal static class LocalHttpServerLoop
                 }
             }
         }
+    }
+
+    public static bool IsValidLoopbackHost(HttpListenerRequest request, int listeningPort)
+    {
+        var rawHost = request.Headers["Host"] ?? request.UserHostName;
+        if (string.IsNullOrWhiteSpace(rawHost))
+            return false;
+
+        var trimmed = rawHost.Trim();
+        string host;
+        string? portPart = null;
+
+        if (trimmed.StartsWith('['))
+        {
+            int closeBracket = trimmed.IndexOf(']');
+            if (closeBracket <= 1)
+                return false;
+            host = trimmed[1..closeBracket];
+            var rest = trimmed[(closeBracket + 1)..];
+            if (rest.Length > 0)
+            {
+                if (rest[0] != ':')
+                    return false;
+                portPart = rest[1..];
+            }
+        }
+        else
+        {
+            int colon = trimmed.IndexOf(':');
+            if (colon >= 0)
+            {
+                if (trimmed.IndexOf(':', colon + 1) >= 0)
+                    return false;
+                host = trimmed[..colon];
+                portPart = trimmed[(colon + 1)..];
+            }
+            else
+            {
+                host = trimmed;
+            }
+        }
+
+        if (!IsLoopbackHostName(host))
+            return false;
+
+        if (portPart is not null)
+        {
+            if (!int.TryParse(portPart, out int parsedPort) || parsedPort <= 0 || parsedPort > 65535)
+                return false;
+            if (listeningPort > 0 && parsedPort != listeningPort)
+                return false;
+        }
+
+        return true;
+    }
+
+    public static bool IsAllowedLoopbackOrigin(string? rawOriginOrReferer, int listeningPort)
+    {
+        if (string.IsNullOrWhiteSpace(rawOriginOrReferer))
+            return false;
+
+        if (!Uri.TryCreate(rawOriginOrReferer.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var host = uri.Host.Trim('[', ']');
+        if (!IsLoopbackHostName(host))
+            return false;
+
+        if (listeningPort > 0 && uri.Port != listeningPort)
+            return false;
+
+        return true;
+    }
+
+    private static bool IsLoopbackHostName(string host) =>
+        string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(host, "::1", StringComparison.OrdinalIgnoreCase);
+
+    private static int ExtractListeningPort(HttpListener listener)
+    {
+        foreach (var prefix in listener.Prefixes)
+        {
+            var normalized = prefix.Replace("://+:", "://127.0.0.1:", StringComparison.Ordinal)
+                .Replace("://*:", "://127.0.0.1:", StringComparison.Ordinal);
+            if (Uri.TryCreate(normalized, UriKind.Absolute, out var uri) && uri.Port > 0)
+                return uri.Port;
+        }
+        return 0;
     }
 
     public static bool IsValidCsrfToken(HttpListenerRequest request, string expectedToken)

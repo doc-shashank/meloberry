@@ -162,7 +162,8 @@ public sealed class ActivateWorkspaceHandler(
                     WorkspacePath: fullWs,
                     OutputFilePath: agentsMdPath,
                     ExtraSections: extraSections,
-                    PdfRuntimeReady: command.PdfRuntimeReady),
+                    PdfRuntimeReady: command.PdfRuntimeReady,
+                    Force: true),
                 cancellationToken);
 
             if (!primeRes.IsSuccess)

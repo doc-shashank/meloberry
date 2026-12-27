@@ -1,4 +1,5 @@
 using Meloberry.Application.Kernel;
+using Meloberry.Domain.Kernel;
 using Microsoft.Data.Sqlite;
 
 namespace Meloberry.Infrastructure.Kernel;
@@ -41,6 +42,15 @@ public sealed class SqliteAppSettingsStore(
 
             _initialized = true;
         }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
+        {
+            diagnostics?.Record(
+                KernelDiagnosticSeverity.Error,
+                nameof(SqliteAppSettingsStore),
+                $"App settings database at '{options.AppSettingsDbPath}' is corrupted or not a valid SQLite database.",
+                ex);
+            throw new StorageCorruptionException(options.AppSettingsDbPath, $"Database '{options.AppSettingsDbPath}' is corrupted or not a valid SQLite database: {ex.Message}", ex);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             diagnostics?.Record(
@@ -59,9 +69,22 @@ public sealed class SqliteAppSettingsStore(
     public async Task<SqliteConnection> OpenConfiguredAppConnectionAsync(CancellationToken ct = default)
     {
         var conn = OpenAppConnection();
-        await conn.OpenAsync(ct);
-        await ConfigureBusyTimeoutAsync(conn, ct);
-        return conn;
+        try
+        {
+            await conn.OpenAsync(ct);
+            await ConfigureBusyTimeoutAsync(conn, ct);
+            return conn;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
+        {
+            await conn.DisposeAsync();
+            throw new StorageCorruptionException(options.AppSettingsDbPath, $"Database '{options.AppSettingsDbPath}' is corrupted or not a valid SQLite database: {ex.Message}", ex);
+        }
+        catch
+        {
+            await conn.DisposeAsync();
+            throw;
+        }
     }
 
     public SqliteConnection OpenAppConnection() => new($"Data Source={options.AppSettingsDbPath};Pooling=False");

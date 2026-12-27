@@ -97,7 +97,8 @@ public sealed class WorkspaceRpcController(
                         new ExportWorkspaceDocsCommand(
                             WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                             OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
-                            PdfRuntimeReady: pdfRuntimeReady),
+                            PdfRuntimeReady: pdfRuntimeReady,
+                            Force: true),
                         cancellationToken);
                     if (!res.IsSuccess) return res.Error!;
                     var r = res.Value;

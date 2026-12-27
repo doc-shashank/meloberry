@@ -25,8 +25,14 @@ public sealed class ManagedSessionResolver(
 
     public string GetSessionDirectory(string sessionId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        return Path.Combine(storagePaths.SessionsDirectory, sessionId.Trim());
+        var idCheck = SessionIdValidator.Validate(sessionId);
+        if (!idCheck.IsSuccess)
+            throw new ArgumentException(idCheck.Error!.Description, nameof(sessionId));
+
+        if (!PathConfinement.TryResolveInside(storagePaths.SessionsDirectory, idCheck.Value, out var fullDir))
+            throw new ArgumentException($"Session ID '{sessionId}' resolves outside the sessions directory.", nameof(sessionId));
+
+        return fullDir;
     }
 
     public string? TryReadPointerSessionId(string? directory = null)
@@ -55,16 +61,24 @@ public sealed class ManagedSessionResolver(
             if (raw.StartsWith("{", StringComparison.Ordinal))
             {
                 var doc = JsonSerializer.Deserialize<SessionPointerDocument>(raw, MeloberryJsonOptions.StrictCamelCase);
-                return string.IsNullOrWhiteSpace(doc?.SessionId) ? null : doc.SessionId.Trim();
+                var candidate = doc?.SessionId?.Trim();
+                return !string.IsNullOrWhiteSpace(candidate) && SessionIdValidator.Validate(candidate).IsSuccess
+                    ? candidate
+                    : null;
             }
 
             foreach (var line in raw.Split('\n'))
             {
                 var trimmed = line.Trim();
-                if (trimmed.StartsWith("Session_", StringComparison.Ordinal))
+                if (trimmed.StartsWith("Session_", StringComparison.Ordinal) &&
+                    SessionIdValidator.Validate(trimmed).IsSuccess)
                     return trimmed;
                 if (trimmed.StartsWith("sessionId=", StringComparison.OrdinalIgnoreCase))
-                    return trimmed["sessionId=".Length..].Trim();
+                {
+                    var candidate = trimmed["sessionId=".Length..].Trim();
+                    if (SessionIdValidator.Validate(candidate).IsSuccess)
+                        return candidate;
+                }
             }
         }
         catch
@@ -78,12 +92,14 @@ public sealed class ManagedSessionResolver(
     public string WritePointerFile(string directory, string sessionId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        var idCheck = SessionIdValidator.Validate(sessionId);
+        if (!idCheck.IsSuccess)
+            throw new ArgumentException(idCheck.Error!.Description, nameof(sessionId));
 
         var fullDir = Path.GetFullPath(directory.Trim());
         Directory.CreateDirectory(fullDir);
         var pointerPath = Path.Combine(fullDir, PointerFileName);
-        var payload = JsonSerializer.Serialize(new SessionPointerDocument(sessionId.Trim()), MeloberryJsonOptions.StrictCamelCase);
+        var payload = JsonSerializer.Serialize(new SessionPointerDocument(idCheck.Value), MeloberryJsonOptions.StrictCamelCase);
         File.WriteAllText(pointerPath, payload + Environment.NewLine);
         return pointerPath;
     }
@@ -123,18 +139,33 @@ public sealed class ManagedSessionResolver(
     {
         if (!string.IsNullOrWhiteSpace(explicitSessionId))
         {
-            var id = explicitSessionId.Trim();
+            var idCheck = SessionIdValidator.Validate(explicitSessionId);
+            if (!idCheck.IsSuccess)
+                return idCheck.Error!;
+
+            var id = idCheck.Value;
+            if (!PathConfinement.TryResolveInside(storagePaths.SessionsDirectory, id, out var defaultStorageDir))
+                return new Error("Session.InvalidId", $"Session ID '{id}' resolves outside the sessions directory.", ErrorType.Validation);
+
             var entry = await workspaceRepository.GetCatalogEntryAsync(id, cancellationToken);
-            var storageDir = entry?.StorageDirectory ?? GetSessionDirectory(id);
+            var storageDir = entry?.StorageDirectory ?? defaultStorageDir;
             return new ResolvedTargetSession(id, storageDir, "explicit");
         }
 
         var pointerId = TryReadPointerSessionId(workingDirectory);
         if (!string.IsNullOrWhiteSpace(pointerId))
         {
-            var entry = await workspaceRepository.GetCatalogEntryAsync(pointerId, cancellationToken);
-            var storageDir = entry?.StorageDirectory ?? GetSessionDirectory(pointerId);
-            return new ResolvedTargetSession(pointerId, storageDir, "pointer");
+            var idCheck = SessionIdValidator.Validate(pointerId);
+            if (!idCheck.IsSuccess)
+                return idCheck.Error!;
+
+            var id = idCheck.Value;
+            if (!PathConfinement.TryResolveInside(storagePaths.SessionsDirectory, id, out var defaultStorageDir))
+                return new Error("Session.InvalidId", $"Session ID '{id}' resolves outside the sessions directory.", ErrorType.Validation);
+
+            var entry = await workspaceRepository.GetCatalogEntryAsync(id, cancellationToken);
+            var storageDir = entry?.StorageDirectory ?? defaultStorageDir;
+            return new ResolvedTargetSession(id, storageDir, "pointer");
         }
 
         var recent = await workspaceRepository.ListRecentSessionsAsync(limit: 10, cancellationToken);

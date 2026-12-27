@@ -18,6 +18,14 @@ public static partial class TaxonomyNameValidator
                 : TaxonomyErrors.TopicRequired();
         }
 
+        if (raw.Any(char.IsControl))
+        {
+            return new Error(
+                "Taxonomy.InvalidName",
+                $"{fieldName} cannot contain control characters or newlines.",
+                ErrorType.Validation);
+        }
+
         var cleaned = MultiSpaceRegex().Replace(raw.Trim(), " ");
         if (cleaned.Length > MaxLength)
         {

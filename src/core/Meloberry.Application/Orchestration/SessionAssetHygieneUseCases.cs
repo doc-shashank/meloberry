@@ -57,6 +57,10 @@ public sealed class ScanUnusedSessionAssetsHandler(
     IWorkspaceRepository workspaceRepository)
 {
     private static readonly string[] CompanionSuffixes = [".meta.json", ".coords.json", ".svg", ".md"];
+    private static readonly HashSet<string> RecognizedAssetExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"
+    };
 
     public async Task<Result<SessionAssetHygieneReportDto>> HandleAsync(
         ScanUnusedSessionAssetsCommand command,
@@ -100,7 +104,7 @@ public sealed class ScanUnusedSessionAssetsHandler(
                 UnusedAssets: []);
         }
 
-        var allFiles = Directory.EnumerateFiles(assetsRoot, "*", SearchOption.AllDirectories)
+        var allFiles = EnumerateConfinedAssetFiles(assetsRoot, storageDir)
             .Select(full =>
             {
                 var rel = PathConfinement.NormalizeRelativeAssetPath(Path.GetRelativePath(storageDir, full))
@@ -108,6 +112,7 @@ public sealed class ScanUnusedSessionAssetsHandler(
                 var info = new FileInfo(full);
                 return (FullPath: Path.GetFullPath(full), RelativePath: rel, Length: info.Length, LastWriteUtc: new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
             })
+            .Where(x => IsManagedAssetOrCompanion(x.RelativePath))
             .OrderBy(x => x.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -300,6 +305,103 @@ public sealed class ScanUnusedSessionAssetsHandler(
             referenced.Add(norm);
     }
 
+    internal static IEnumerable<string> EnumerateConfinedAssetFiles(string assetsRoot, string storageDir)
+    {
+        if (!Directory.Exists(assetsRoot))
+            yield break;
+
+        if (IsReparsePoint(assetsRoot) || !PathConfinement.TryResolveInside(storageDir, "assets", out var confinedAssetsRoot))
+            yield break;
+
+        var pendingDirs = new Stack<string>();
+        pendingDirs.Push(confinedAssetsRoot);
+
+        while (pendingDirs.Count > 0)
+        {
+            var currentDir = pendingDirs.Pop();
+
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(currentDir); }
+            catch { continue; }
+
+            foreach (var file in files)
+            {
+                if (IsReparsePoint(file))
+                    continue;
+                if (!PathConfinement.TryResolveInsideAllowingAbsolute(confinedAssetsRoot, file, out var safeFile))
+                    continue;
+                yield return safeFile;
+            }
+
+            IEnumerable<string> subDirs;
+            try { subDirs = Directory.EnumerateDirectories(currentDir); }
+            catch { continue; }
+
+            foreach (var subDir in subDirs)
+            {
+                if (IsReparsePoint(subDir))
+                    continue;
+                if (!PathConfinement.TryResolveInsideAllowingAbsolute(confinedAssetsRoot, subDir, out var safeSubDir))
+                    continue;
+                pendingDirs.Push(safeSubDir);
+            }
+        }
+    }
+
+    internal static IReadOnlyList<string> EnumerateConfinedSubdirectories(string assetsRoot, string storageDir)
+    {
+        var result = new List<string>();
+        if (!Directory.Exists(assetsRoot))
+            return result;
+
+        if (IsReparsePoint(assetsRoot) || !PathConfinement.TryResolveInside(storageDir, "assets", out var confinedAssetsRoot))
+            return result;
+
+        var pendingDirs = new Stack<string>();
+        pendingDirs.Push(confinedAssetsRoot);
+
+        while (pendingDirs.Count > 0)
+        {
+            var currentDir = pendingDirs.Pop();
+            IEnumerable<string> subDirs;
+            try { subDirs = Directory.EnumerateDirectories(currentDir); }
+            catch { continue; }
+
+            foreach (var subDir in subDirs)
+            {
+                if (IsReparsePoint(subDir))
+                    continue;
+                if (!PathConfinement.TryResolveInsideAllowingAbsolute(confinedAssetsRoot, subDir, out var safeSubDir))
+                    continue;
+                result.Add(safeSubDir);
+                pendingDirs.Push(safeSubDir);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static bool IsManagedAssetOrCompanion(string relativePath)
+    {
+        var ext = Path.GetExtension(relativePath);
+        if (RecognizedAssetExtensions.Contains(ext))
+            return true;
+
+        return TryMatchCompanionStem(relativePath, out _);
+    }
+
     private static bool TryMatchCompanionStem(string relativePath, out string stem)
     {
         foreach (var suffix in CompanionSuffixes)
@@ -412,11 +514,11 @@ public sealed class PruneUnusedSessionAssetsHandler(
             }
         }
 
-        // Remove any empty nested subdirectories under assets/
+        // Remove any empty nested subdirectories under assets/ (skipping reparse points)
         var assetsRoot = Path.Combine(report.StorageDirectory, "assets");
         if (Directory.Exists(assetsRoot))
         {
-            foreach (var subDir in Directory.EnumerateDirectories(assetsRoot, "*", SearchOption.AllDirectories)
+            foreach (var subDir in ScanUnusedSessionAssetsHandler.EnumerateConfinedSubdirectories(assetsRoot, report.StorageDirectory)
                          .OrderByDescending(d => d.Length))
             {
                 try

@@ -68,6 +68,16 @@ public sealed record BoundingBox(double X, double Y, double Width, double Height
 
     public Result ValidateWithinPage(double pageWidthPts, double pageHeightPts)
     {
+        if (!double.IsFinite(X) || !double.IsFinite(Y) ||
+            !double.IsFinite(Width) || !double.IsFinite(Height) ||
+            !double.IsFinite(Right) || !double.IsFinite(Bottom))
+        {
+            return FigureErrors.InvalidBoundingBox("Bounding box coordinates must be finite numbers.");
+        }
+
+        if (Width <= 0 || Height <= 0)
+            return FigureErrors.InvalidBoundingBox("Width and height must be positive.");
+
         const double eps = 0.5;
         return X < -eps || Y < -eps || Right > pageWidthPts + eps || Bottom > pageHeightPts + eps
             ? FigureErrors.BoundingBoxOutOfPageBounds(X, Y, Width, Height, pageWidthPts, pageHeightPts)
