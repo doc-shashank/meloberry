@@ -1,7 +1,6 @@
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Media;
@@ -15,10 +14,10 @@ using Meloberry.Application.Pdf.Models;
 using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
+using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Infrastructure.AgentBridge;
 using Meloberry.Infrastructure.Analytics;
 using Meloberry.Infrastructure.ContentSpecs;
-using Meloberry.Infrastructure.Drafting;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Layouts;
 using Meloberry.Infrastructure.Media;
@@ -33,6 +32,7 @@ using Meloberry.Infrastructure.Pdf.Models;
 using Meloberry.Infrastructure.Verification;
 using Meloberry.Infrastructure.WebApp;
 using Meloberry.Infrastructure.Workspaces;
+using Meloberry.Infrastructure.Workspaces.Presets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -49,7 +49,6 @@ public static class DependencyInjection
             .AddInfrastructureKernel(configure)
             .AddInfrastructureContentSpecsDomain()
             .AddInfrastructureWorkspacesDomain()
-            .AddInfrastructureDraftingDomain()
             .AddInfrastructureLayoutsDomain()
             .AddInfrastructureWebAppDomain()
             .AddInfrastructurePackagingDomain()
@@ -97,15 +96,8 @@ public static class DependencyInjection
         services.AddSingleton<WorkspaceSessionDbStore>();
         services.AddSingleton<SqliteWorkspaceCatalogStore>();
         services.AddSingleton<ITaxonomyRegistryStore, SqliteTaxonomyRegistryStore>();
-        services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
-        return services;
-    }
-
-    public static IServiceCollection AddInfrastructureDraftingDomain(this IServiceCollection services)
-    {
-        services.AddSingleton<IDraftRepository, JsonDraftRepository>();
         services.AddSingleton<IPresetRepository, JsonPresetRepository>();
-        services.AddScoped<IDraftContentValidator, DraftContentValidator>();
+        services.AddScoped<IWorkspaceRepository, SqliteWorkspaceRepository>();
         return services;
     }
 

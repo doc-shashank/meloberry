@@ -73,9 +73,9 @@ public static class AgentsMdRenderer
         sb.AppendLine($"  - **Quiz questions ({questions.Count})**: {string.Join(", ", questions)}.");
         sb.AppendLine("- **Curriculum Design**: Presets (`" + cmd + " preset list --json`) provide structural starters, not full textbook arcs. For large source material, outline your pedagogical modules (paired articles + quizzes) before authoring specs.");
         sb.AppendLine("- **PDF Ligature & OCR Proofreading**: PDF-extracted captions and mask labels may contain font-ligature or OCR glitches (e.g., `fbrin` -> `fibrin`, `fow` -> `flow`). Always proofread and clean extracted text before embedding.");
-        sb.AppendLine("- **Assets**: Any workspace-relative image/mask path (including `.meloberry/sources/<slug>/...` straight from `mby pdf unpack` or `assets/...`) works directly and is magic-byte verified (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`). Do NOT bulk-copy unused figures into `assets/`; `draft finalize` stages and Vault-deduplicates only referenced images.");
-        sb.AppendLine("- **PDF Cache vs Media Vault**: `mby pdf unpack` / `index` stores extraction indexes in `pdf_cache` only (it does not attach the PDF to the session's Media Vault). To attach the source PDF to the published session, pass `--attach-source <pdf>` on `mby draft finalize` or run `mby media upload <pdf> --session <id> --json`.");
-        sb.AppendLine("- **Never block on servers**: pass `--no-wait` on `build --preview` or `layout edit`.");
+        sb.AppendLine("- **Assets**: Any workspace-relative image/mask path (including `.meloberry/sources/<slug>/...` straight from `mby pdf unpack` or `assets/...`) works directly and is magic-byte verified (`.png/.jpg/.jpeg/.gif/.webp/.bmp/.svg`). Do NOT bulk-copy unused figures into `assets/`; `session save` / `build` stages and Vault-deduplicates only referenced images.");
+        sb.AppendLine("- **PDF Cache vs Media Vault**: `mby pdf unpack` / `index` stores extraction indexes in `pdf_cache` only (it does not attach the PDF to the session's Media Vault). To attach the source PDF to the session, pass `--attach-source <pdf>` on `mby session save` or `mby build`, or run `mby media upload <pdf> --session <id> --json`.");
+        sb.AppendLine("- **Never block on servers**: pass `--no-wait` on `build --preview`.");
         sb.AppendLine();
     }
 
@@ -83,15 +83,12 @@ public static class AgentsMdRenderer
     {
         sb.AppendLine("## 3. Canonical Authoring & Validation Workflow");
         sb.AppendLine();
-        sb.AppendLine("- **Target Container**: Study Session (Articles + Quizzes)");
-        sb.AppendLine($"- **Inspect Draft (outline default)**: `{cmd} draft get --workspace . --json` *(pass `--view full` for inline data)*");
+        sb.AppendLine("- **Target Container**: Study Session (Articles, Quizzes, & Case Studies)");
         sb.AppendLine($"- **Refresh Docs / SDK (if missing)**: `{cmd} prime --workspace . --json`");
-        sb.AppendLine($"- **Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit canonical `./session.json` (`schemaVersion: \"0.0\"`).");
-        sb.AppendLine($"- **Pre-Flight Dry-Run (All Errors at Once)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json`");
-        sb.AppendLine($"- **Apply Draft**: `{cmd} draft sync ./session.json --workspace . --json`");
-        sb.AppendLine($"- **Strict Lint Gate & Finalize**: `{cmd} check draft --workspace . --json` *(exits `2` on any missing/invalid spec; use `{cmd} check draft --readiness --workspace . --json` for non-failing status)* -> `{cmd} draft finalize --workspace . --all-themes --verify --json` *(updates the workspace's bound session in place; pass `--new-session` to create a separate copy or `--attach-source <pdf>` to save the source PDF in the Media Vault)*");
-        sb.AppendLine($"- **Headless QA**: `{cmd} verify ./dist_web --json`");
-        sb.AppendLine($"- **Post-Study Remediation Loop**: Inspect `.meloberry/study-summary.json` or run `{cmd} review insights --workspace . --limit 15 --json` to retrieve hydrated weak/leech prompts, recurring distractors, and missed sub-items -> strengthen explanations, callouts, or mnemonics in `build_study.py` / `./content/*.md` (preserving `refKey` values so SRS history reconciles) -> `{cmd} draft sync ./session.json --workspace . --json` -> `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
+        sb.AppendLine($"- **Step 1 — Author via Python SDK**: Write long prose/tables in `./content/*.md`, wire components & questions in `./build_study.py` using `from mby_builder import Session`, and run `python build_study.py` to emit canonical `./session.json` (`schemaVersion: \"0.0\"`).");
+        sb.AppendLine($"- **Step 2 — Validate Session IR**: `{cmd} check ./session.json --json` *(exits `2` on any missing/invalid spec; pass `--readiness` for a non-failing completeness report)*");
+        sb.AppendLine($"- **Step 3 — Save & Build**: `{cmd} session save ./session.json --json` *(persists to `<SessionId>.db`, updating the linked `.meloberry-session` in place)* -> `{cmd} build ./session.json --all-themes --verify --json` *(compiles & runs headless QA in one turn; pass `--skip-invalid` only for opt-in partial builds)*");
+        sb.AppendLine($"- **Post-Study Remediation Loop**: Inspect `.meloberry/study-summary.json` or run `{cmd} review insights --workspace . --limit 15 --json` to retrieve hydrated weak/leech prompts, recurring distractors, and missed sub-items -> strengthen explanations, callouts, or mnemonics in `build_study.py` / `./content/*.md` (preserving `refKey` values so SRS history reconciles) -> `{cmd} session save ./session.json --json` -> `{cmd} build --all-themes --verify --json`.");
         sb.AppendLine();
     }
 
@@ -110,13 +107,12 @@ public static class AgentsMdRenderer
         sb.AppendLine($"- Quick terminal lookup: `{cmd} spec` (compact index), `{cmd} spec mcq relabel --json`, or `{cmd} spec --schema --json` (Draft 2020-12 JSON Schema).");
         sb.AppendLine();
         sb.AppendLine("### Secondary CLI Tools (discover flags on demand via `mby help <cmd> [subcmd] --json`)");
-        sb.AppendLine($"- **Surgical & Batch Draft Edits**: `{cmd} draft --help --json` (`draft patch`, `draft comp`, `draft spec`, `draft batch` for edits without regenerating `session.json`).");
+        sb.AppendLine($"- **Session Management & Taxonomy**: Run `{cmd} session taxonomy list --json` first to reuse canonical Subject & Topic names before running `{cmd} session create --subject \"<Subject>\" --topic \"<Topic>\" --title \"<Title>\" --json`. Inspect/export sessions with `{cmd} session list --json`, `{cmd} session info <sessionId> --json`, `{cmd} session export-ir <sessionId> -o ./session.json --json`, `{cmd} session census --json`.");
         sb.AppendLine($"- **Media & Upload Vault**: `{cmd} media library --json`, `{cmd} media upload <file> --session <id> --json`, `{cmd} media assets list --unused --json`, `{cmd} media assets prune --json`, `{cmd} media optimize <sha256|file> --json`, `{cmd} media cleanup --json`.");
-        sb.AppendLine($"- **Taxonomy & Session Creation**: Always run `{cmd} taxonomy list --json` first to reuse canonical Subject & Topic names before running `{cmd} session create --subject \"<Subject>\" --topic \"<Topic>\" --title \"<Title>\" --json`. Inspect sessions with `{cmd} session census --json`, `{cmd} session list --json`, `{cmd} session info <sessionId> --json`.");
-        sb.AppendLine($"- **Curriculum Presets**: `{cmd} preset list --json`, `{cmd} preset show <id> --json`, `{cmd} preset apply <id> --workspace . --json`.");
-        sb.AppendLine($"- **Layout Profiles**: `{cmd} layout get --json` (non-default overrides), `{cmd} layout get mcq --json`, `{cmd} layout set <target> <prop> <val> --json`, `{cmd} layout --help --json`.");
-        sb.AppendLine($"- **One-Shot Build & Packages**: `{cmd} build --help --json` (ephemeral/single-file WebApp builds), `{cmd} pkg --help --json` (`.mbypkg` v0 export, course pack, inspect, import, `open-for-edit`).");
-        sb.AppendLine($"- **Spaced-Repetition & Diagnostics**: `{cmd} review status --json`, `{cmd} review insights --workspace . --json`, `{cmd} review dashboard --json`, `{cmd} review config --leech-threshold <n> --json`, `{cmd} review exam list --json`, `{cmd} review build --cram --json`, `{cmd} review reconcile <wsId> --json`, `{cmd} review --help --json`.");
+        sb.AppendLine($"- **Curriculum Presets**: `{cmd} preset list --json`, `{cmd} preset show <id> --json`.");
+        sb.AppendLine($"- **Layout Profiles**: `{cmd} layout get --json` (non-default overrides), `{cmd} layout get mcq --json`, `{cmd} layout set <target> <prop> <val> --json`.");
+        sb.AppendLine($"- **WebApp Builds & Packages**: `{cmd} build --help --json` (folder or single-file WebApp builds), `{cmd} pkg --help --json` (`.mbypkg` v0 export, inspect, import, `open-for-edit`), `{cmd} verify <webDir|out.html> --json` (standalone QA).");
+        sb.AppendLine($"- **Spaced-Repetition & Diagnostics**: `{cmd} review status --json`, `{cmd} review insights --workspace . --json`, `{cmd} review dashboard --json`, `{cmd} review config --leech-threshold <n> --json`, `{cmd} review exam list --json`, `{cmd} review build --cram --json`, `{cmd} review reconcile <wsId> --json`.");
         sb.AppendLine();
     }
 
@@ -130,10 +126,9 @@ public static class AgentsMdRenderer
           - **Native PDF Unpack, Text, Figure & Mask Engine (`{Cmd} pdf`)**:
             - `{Cmd} pdf runtime status --json`{installHint}
             - **One-Shot Unpack (recommended for textbook PDFs)**: `{Cmd} pdf unpack <pdf> --workspace . --pattern sections --json` *(extracts structured text + figures into `.meloberry/sources/<slug>/` and returns a compact manifest with section paths & token counts; supports `--pattern sections|pages|single`, `--pages 1-5`, `--no-figures`, `--offline`)*
-            - **Fast Outline / Text to File**: `{Cmd} pdf text <pdf|docId> --headings-only --json` or `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
+            - **Fast Outline / Text to File**: `{Cmd} pdf outline <pdf|docId> --source auto|bookmarks|headings --json` or `{Cmd} pdf text <pdf|docId> --pages 1-5 -o ./source.md --json`
             - **Targeted Figure Extraction**: `{Cmd} pdf index <pdf> --workspace . --json` -> `{Cmd} pdf extract <pdf|docId> [selectors...] --workspace . --emit-boxes-json --for relabel --json`
-            - **Surgical Page Render, Outline, OCR, LaTeX & Mask Editing**: `{Cmd} pdf outline <docId|pdf> --json`, `{Cmd} pdf render <pdf|docId> --pages 1-3 --json`, `{Cmd} pdf ocr <figureId> --json`, `{Cmd} pdf latex <figureId|docId> --json`, `{Cmd} pdf ls --json`, `{Cmd} pdf get <docId|figureId> --view full --json`, `{Cmd} pdf add <docId> --page 1 --box x,y,w,h --json`, `{Cmd} pdf patch <figureId> --box x,y,w,h --json`, `{Cmd} pdf masks <auto|list|add|rm|clear> <figureId> --json`
-            - **PDF-to-Draft Bridge**: `{Cmd} pdf apply-spec <figureId> --topic image --workspace . --json`, `{Cmd} pdf batch-apply <items.json|-> --workspace . --json`, `{Cmd} pdf unpack-draft <docId|pdf> --workspace . --json`, `{Cmd} pdf resolve-citation --page 1 --doc <docId> --json`
+            - **Page Render, OCR, LaTeX & Masking**: `{Cmd} pdf render <pdf|docId> --pages 1-3 --json`, `{Cmd} pdf ocr <figureId> --json`, `{Cmd} pdf latex <figureId|docId> --json`, `{Cmd} pdf ls --json`, `{Cmd} pdf get <docId|figureId> --view full --json`, `{Cmd} pdf masks <auto|list|add|rm|clear> <figureId> --json`
           """;
 
         return $$"""
@@ -147,11 +142,11 @@ public static class AgentsMdRenderer
         ## 6. Editing Existing `.mbypkg` Package
 
         - **Source Package**: `{{sourcePackagePath}}`
-        - This workspace was unpacked from an existing `.mbypkg` archive into `.meloberry/draft.json` and `./assets/`.
-        - Inspect and edit the draft using `{{Cmd}} draft get --workspace . --json` and `{{Cmd}} draft sync ./session.json --workspace . --json` (or `{{Cmd}} draft comp` / `{{Cmd}} draft spec`).
+        - This workspace was unpacked from an existing `.mbypkg` archive into `./session.json` and `./assets/`.
+        - Edit `./session.json`, validate with `{{Cmd}} check ./session.json --json`, and save with `{{Cmd}} session save ./session.json --json`.
         - **Re-export & overwrite the original `.mbypkg`**:
-          - `{{Cmd}} draft finalize --workspace . --export-target mbypkg --package-out "{{sourcePackagePath}}" --include-layout --json`
+          - `{{Cmd}} pkg export <SessionId> -o "{{sourcePackagePath}}" --include-layout --json`
         - **Export to a new WebApp** (without overwriting the original):
-          - `{{Cmd}} draft finalize --workspace . --export-target webApp --all-themes --include-layout --json`
+          - `{{Cmd}} build ./session.json --all-themes --verify --json`
         """;
 }

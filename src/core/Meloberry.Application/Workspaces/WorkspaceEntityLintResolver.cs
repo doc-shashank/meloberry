@@ -35,16 +35,13 @@ public sealed class WorkspaceEntityLintResolver(
         return lookup?.Session;
     }
 
-    public async Task<bool> IsDraftOnlySessionAsync(string address, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<PendingSpecItem>> GetPendingSpecsAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(address))
-            return false;
-
-        var baseSessionId = address.Split('#')[0].Trim();
-        if (string.IsNullOrWhiteSpace(baseSessionId))
-            return false;
-
-        var cat = await workspaceRepository.GetCatalogEntryAsync(baseSessionId, cancellationToken);
-        return cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return Task.FromResult<IReadOnlyList<PendingSpecItem>>([]);
+        var baseSessionId = sessionId.Split('#')[0].Trim();
+        return string.IsNullOrWhiteSpace(baseSessionId)
+            ? Task.FromResult<IReadOnlyList<PendingSpecItem>>([])
+            : workspaceRepository.GetPendingSpecsAsync(baseSessionId, cancellationToken);
     }
 }

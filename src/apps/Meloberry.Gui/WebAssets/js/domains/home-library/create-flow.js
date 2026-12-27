@@ -3,7 +3,7 @@ import { appState, setState, subscribe, ensureSchemaCatalog, isDraftReadyForFina
 import { hydrateIcons } from "../../core/icons.js";
 import { mountCustomSelect, mountTaxonomyCombobox } from "../../core/dropdown.js";
 import { renderOrganizeView } from "../authoring/organize-board.js";
-import { renderFinalizeView } from "../authoring/finalize-view.js";
+import { renderExportView } from "../authoring/export-view.js";
 import { createSlidingPager } from "../../core/nav-transition.js";
 
 const STAGE_ORDER = ["setup", "organize", "finalize"];
@@ -46,30 +46,9 @@ export function createCreateFlowController(
   let cleanupStage = null;
   let setupControls = [];
   let slideDir = null;
-  let autoSyncTimer = null;
   const pager = createSlidingPager(containerEl);
 
-  const canAccessFinalize = () => isDraftReadyForFinalize(appState.draft);
-
-  const triggerAutoLocalSync = (immediate = false) => {
-    if (!rpc.isAvailable || !appState.activeWorkspaceDir) return;
-    if (autoSyncTimer) {
-      clearTimeout(autoSyncTimer);
-      autoSyncTimer = null;
-    }
-    const run = () => {
-      autoSyncTimer = null;
-      const wsDir = appState.activeWorkspaceDir;
-      const sid = appState.activeSessionId;
-      if (!wsDir) return;
-      rpc.call("draft.syncLocal", {
-        workspacePath: wsDir,
-        sessionId: sid || undefined
-      }).catch(() => {});
-    };
-    if (immediate) run();
-    else autoSyncTimer = setTimeout(run, 650);
-  };
+  const canAccessFinalize = () => Boolean(appState.draft && (appState.draft.components || []).length > 0);
 
   const destroySetupControls = () => {
     for (const c of setupControls) {
@@ -91,9 +70,6 @@ export function createCreateFlowController(
       active &&
       (reason === "draft-mutated" || reason === "draft-external" || reason === "preset-applied" || reason === "session-opened")
     ) {
-      if (reason === "draft-mutated" || reason === "preset-applied") {
-        triggerAutoLocalSync(false);
-      }
       if (stage === "finalize" && !canAccessFinalize()) {
         setStage("organize");
       } else {
@@ -108,12 +84,12 @@ export function createCreateFlowController(
     const steps = editingExisting
       ? [
           { id: "organize", label: "Organize", enabled: hasDraft },
-          { id: "finalize", label: "Finalize", enabled: canFinalize }
+          { id: "finalize", label: "Export", enabled: canFinalize }
         ]
       : [
           { id: "setup", label: "New", enabled: true },
           { id: "organize", label: "Organize", enabled: hasDraft },
-          { id: "finalize", label: "Finalize", enabled: canFinalize }
+          { id: "finalize", label: "Export", enabled: canFinalize }
         ];
     return {
       visible: true,
@@ -125,7 +101,7 @@ export function createCreateFlowController(
   const setStage = (nextStage) => {
     if (nextStage === stage) return;
     if (nextStage === "finalize" && !canAccessFinalize()) {
-      toast("Fill all elements (with at least one Article or Quiz) before finalizing.", "warn");
+      toast("Add at least one component before exporting.", "warn");
       return;
     }
     if (stage === "organize") {
@@ -194,7 +170,7 @@ export function createCreateFlowController(
           }
         });
       } else {
-        cleanupStage = renderFinalizeView(pageHost, {
+        cleanupStage = renderExportView(pageHost, {
           defaultTarget: "webApp",
           onBack: () => setStage("organize"),
           onOpenInViewer,
@@ -338,17 +314,18 @@ export function createCreateFlowController(
         toast(`Some files could not be uploaded: ${res.uploadWarnings.join("; ")}`, "warn");
       }
 
+      const editorSnap = res.editor || res.draft || null;
       setState({
         activeSessionId: res.sessionId,
         activeSession: res.session || {
           id: res.sessionId,
-          title: res.draft?.title || titleInput || res.sessionId,
-          subject: res.draft?.subject || subjectInput,
-          topic: res.draft?.topic || topicInput
+          title: editorSnap?.title || titleInput || res.sessionId,
+          subject: editorSnap?.subject || subjectInput,
+          topic: editorSnap?.topic || topicInput
         },
         activeWorkspaceDir: res.storageDirectory,
         agentsContract: { exists: false, path: "" },
-        draft: res.draft,
+        draft: editorSnap,
         activation: null,
         lastEditPackagePath: "",
         pendingExternalDraft: null,
@@ -561,9 +538,6 @@ export function createCreateFlowController(
     startNewSession,
     openExistingSession,
     onDeactivate: () => {
-      if (stage === "organize") {
-        triggerAutoLocalSync(true);
-      }
       active = false;
       renderToken++;
       destroySetupControls();

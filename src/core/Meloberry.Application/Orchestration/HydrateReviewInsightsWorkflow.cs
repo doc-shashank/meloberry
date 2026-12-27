@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using Meloberry.Application.Analytics;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
@@ -53,7 +52,6 @@ public sealed record HydratedReviewInsightsResponse(
 public sealed class HydrateReviewInsightsWorkflow(
     IReviewScheduleStore scheduleStore,
     IWorkspaceRepository workspaceRepository,
-    IDraftRepository? draftRepository = null,
     IWorkingDirectoryProvider? workingDirectoryProvider = null)
 {
     public async Task<Result<HydratedReviewInsightsResponse>> HandleAsync(
@@ -73,7 +71,6 @@ public sealed class HydrateReviewInsightsWorkflow(
             cancellationToken: cancellationToken);
 
         var sessionCache = new Dictionary<string, SessionLookupContext?>(StringComparer.Ordinal);
-        var draftBodyFilesCache = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         var items = new List<HydratedInsightItemDto>(weakCards.Count);
         int missingSourceCount = 0;
 
@@ -147,12 +144,9 @@ public sealed class HydrateReviewInsightsWorkflow(
                 continue;
             }
 
-            var bodyFiles = await GetDraftBodyFileMapAsync(card.WorkspaceId, sessionCtx.StorageDirectory, draftBodyFilesCache, cancellationToken);
-            string? sourceFilePath = null;
-            if (!string.IsNullOrWhiteSpace(matchedQuestion.RefKey) && bodyFiles.TryGetValue(matchedQuestion.RefKey, out var bf))
-                sourceFilePath = bf;
-            else if (!string.IsNullOrWhiteSpace(matchedQuestion.SourceCitation?.SourcePath))
-                sourceFilePath = matchedQuestion.SourceCitation.SourcePath;
+            string? sourceFilePath = !string.IsNullOrWhiteSpace(matchedQuestion.SourceCitation?.SourcePath)
+                ? matchedQuestion.SourceCitation.SourcePath
+                : null;
 
             var (promptExcerpt, explanationExcerpt) = ExtractPromptAndExplanation(matchedQuestion);
             var topicTitle = !string.IsNullOrWhiteSpace(matchedComp?.Title)
@@ -216,25 +210,9 @@ public sealed class HydrateReviewInsightsWorkflow(
             var pointerPath = Path.Combine(resolvedDir, ".meloberry-session");
             if (File.Exists(pointerPath))
             {
-                try
-                {
-                    var ptrId = (await File.ReadAllTextAsync(pointerPath, ct)).Trim();
-                    if (!string.IsNullOrWhiteSpace(ptrId))
-                        return ptrId;
-                }
-                catch { }
-            }
-
-            if (draftRepository is not null &&
-                File.Exists(Path.Combine(resolvedDir, ".meloberry", "draft.json")))
-            {
-                try
-                {
-                    var draftRes = await draftRepository.LoadOrCreateDefaultAsync(resolvedDir, ct);
-                    if (draftRes.IsSuccess && !string.IsNullOrWhiteSpace(draftRes.Value.PublishedSessionId))
-                        return draftRes.Value.PublishedSessionId.Trim();
-                }
-                catch { }
+                var ptrId = ManagedSessionResolver.ReadPointerSessionIdFromFile(pointerPath);
+                if (!string.IsNullOrWhiteSpace(ptrId))
+                    return ptrId;
             }
 
             var all = await workspaceRepository.ListWorkspacesAsync(directoryFilter: null, includeAll: true, ct);
@@ -252,49 +230,6 @@ public sealed class HydrateReviewInsightsWorkflow(
         }
 
         return trimmed;
-    }
-
-    private async Task<Dictionary<string, string>> GetDraftBodyFileMapAsync(
-        string workspaceId,
-        string storageDirectory,
-        Dictionary<string, Dictionary<string, string>> cache,
-        CancellationToken ct)
-    {
-        if (cache.TryGetValue(workspaceId, out var existing))
-            return existing;
-
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (draftRepository is not null &&
-            File.Exists(Path.Combine(storageDirectory, ".meloberry", "draft.json")))
-        {
-            try
-            {
-                var draftRes = await draftRepository.LoadOrCreateDefaultAsync(storageDirectory, ct);
-                if (draftRes.IsSuccess)
-                {
-                    foreach (var comp in draftRes.Value.Components)
-                    {
-                        foreach (var item in comp.OrderedItems ?? [])
-                        {
-                            var bodyFile = item?.Content?.BodyFile;
-                            if (item is not null &&
-                                !string.IsNullOrWhiteSpace(item.Id) &&
-                                !string.IsNullOrWhiteSpace(bodyFile))
-                            {
-                                map[item.Id] = bodyFile;
-                            }
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // Best-effort draft file lookup
-            }
-        }
-
-        cache[workspaceId] = map;
-        return map;
     }
 
     private static (SessionComponent? Component, Question? Question, string? PairedArticleTitle) FindQuestionInSession(
@@ -467,7 +402,7 @@ public sealed class HydrateReviewInsightsWorkflow(
         sb.AppendLine("Use the learner struggle telemetry below to strengthen this Meloberry study module:");
         sb.AppendLine("1. Clarify ambiguous stems and add explicit contrast explanations for recurring wrong distractors.");
         sb.AppendLine("2. For composite questions with missed sub-parts (pins, blanks, pairs, steps), add a concise mnemonic or callout in the paired article.");
-        sb.AppendLine("3. Preserve existing `refKey` identifiers when editing `build_study.py` / `./content/*.md` so spaced-repetition history stays intact across `mby draft sync` and `mby draft finalize`.");
+        sb.AppendLine("3. Preserve existing `refKey` identifiers when editing `build_study.py` / `./content/*.md` so spaced-repetition history stays intact across `mby session save` and `mby build`.");
         sb.AppendLine();
         sb.AppendLine("## Weak & Leech Diagnostics");
         sb.AppendLine();

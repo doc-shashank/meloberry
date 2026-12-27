@@ -1,6 +1,7 @@
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
@@ -17,7 +18,8 @@ public sealed record BuildWebAppCommand(
     string? WorkspaceParentDirectory = null,
     bool IncludeAllThemes = true,
     string? ThemeOverride = null,
-    bool SingleFile = false);
+    bool SingleFile = false,
+    bool SkipInvalid = false);
 
 public sealed record BuildWebAppResponse(
     string TargetId,
@@ -27,7 +29,8 @@ public sealed record BuildWebAppResponse(
     LintReportResponse? LintReport = null,
     WebAppVerificationReport? Verify = null,
     bool SingleFile = false,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<SkippedSessionItem>? SkippedItems = null);
 
 public sealed class BuildWebAppHandler(
     CompileWebAppHandler compileHandler,
@@ -96,7 +99,8 @@ public sealed class BuildWebAppHandler(
             compiled.LintReport,
             verifyReport,
             compiled.SingleFile,
-            compiled.Warnings);
+            compiled.Warnings,
+            compiled.SkippedItems);
     }
 
     private static CompileWebAppCommand ToCompileCommand(BuildWebAppCommand command) =>
@@ -107,5 +111,6 @@ public sealed class BuildWebAppHandler(
             Quiet: command.Quiet,
             IncludeAllThemes: command.IncludeAllThemes,
             ThemeOverride: command.ThemeOverride,
-            SingleFile: command.SingleFile);
+            SingleFile: command.SingleFile,
+            SkipInvalid: command.SkipInvalid);
 }

@@ -1,7 +1,7 @@
 namespace Meloberry.Domain.Kernel;
 
 /// <summary>
-/// Canonical WebApp theme token allowlist shared across Drafting, WebApp, Review, and CLI layers.
+/// Canonical WebApp theme token allowlist shared across Workspaces, WebApp, Review, and CLI layers.
 /// </summary>
 public static class ThemeTokens
 {

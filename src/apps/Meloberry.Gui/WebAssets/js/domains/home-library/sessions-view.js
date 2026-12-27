@@ -18,6 +18,7 @@ export function createSessionsViewController(
   let active = false;
   let loading = false;
   let searchQuery = "";
+  let filterTab = "all"; // "all" | "complete" | "incomplete"
   let selectionMode = false;
   let selectedSessionIds = new Set();
   let editingSessionId = "";
@@ -68,8 +69,11 @@ export function createSessionsViewController(
   const getFilteredSessions = () => {
     const all = Array.isArray(appState.sessionsCatalog) ? appState.sessionsCatalog : [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return all;
     return all.filter((s) => {
+      const pending = Number(s.pendingSpecCount || 0);
+      if (filterTab === "complete" && pending > 0) return false;
+      if (filterTab === "incomplete" && pending === 0) return false;
+      if (!q) return true;
       const hay = `${s.title || ""} ${s.subject || ""} ${s.topic || ""} ${s.description || ""} ${s.id || ""}`.toLowerCase();
       return hay.includes(q);
     });
@@ -307,7 +311,12 @@ export function createSessionsViewController(
           </div>
         </header>
 
-        <div class="sessions-flat-controls">
+        <div class="sessions-flat-controls row-between wrap gap-8">
+          <div class="segmented segmented-inline" role="tablist" aria-label="Filter sessions">
+            <button type="button" class="seg-btn ${filterTab === "all" ? "active" : ""}" data-sess-filter="all" role="tab" aria-selected="${filterTab === "all"}">All</button>
+            <button type="button" class="seg-btn ${filterTab === "complete" ? "active" : ""}" data-sess-filter="complete" role="tab" aria-selected="${filterTab === "complete"}">Complete</button>
+            <button type="button" class="seg-btn ${filterTab === "incomplete" ? "active" : ""}" data-sess-filter="incomplete" role="tab" aria-selected="${filterTab === "incomplete"}">Incomplete</button>
+          </div>
           <input id="sessionsSearchInput" type="search" class="input input-sm home-lib-search" value="${esc(searchQuery)}" placeholder="Search sessions by title, subject, or topic..." aria-label="Search study sessions" />
         </div>
 
@@ -330,9 +339,11 @@ export function createSessionsViewController(
               ` : ""}
             </div>
           ` : filtered.map((s) => {
-            const statusLower = String(s.status || "Draft").toLowerCase();
-            const isDraft = statusLower === "draft";
+            const statusLower = String(s.status || "Active").toLowerCase();
+            const pendingCount = Number(s.pendingSpecCount || 0);
+            const hasIncomplete = pendingCount > 0;
             const isDamaged = statusLower === "damaged";
+            const canStudy = !isDamaged && (Number(s.articleCount || 0) > 0 || Number(s.questionCount || 0) > 0 || Number(s.itemCount || 0) > 0);
             const isSelected = selectedSessionIds.has(s.id);
             const isEditing = editingSessionId === s.id;
             const isMenuOpen = openMenuSessionId === s.id;
@@ -344,7 +355,7 @@ export function createSessionsViewController(
               <article class="sess-row ${isSelected ? "is-selected" : ""} ${isEditing ? "is-editing" : ""}" data-session-id="${esc(s.id)}">
                 <div class="sess-row-left">
                   <label class="sess-check-slot" aria-label="Select ${esc(displayTitle)}">
-                    <input type="checkbox" class="sess-checkbox" data-sess-check="${esc(s.id)}" ${isSelected ? "checked" : ""} ${isDraft || isDamaged ? "disabled title=\"Complete draft before bundling\"" : ""} />
+                    <input type="checkbox" class="sess-checkbox" data-sess-check="${esc(s.id)}" ${isSelected ? "checked" : ""} ${hasIncomplete || isDamaged ? "disabled title=\"Complete all items before bundling\"" : ""} />
                   </label>
                   <div class="sess-title-block">
                     ${isEditing ? `
@@ -358,9 +369,9 @@ export function createSessionsViewController(
                   </div>
                 </div>
                 <div class="sess-row-right">
-                  ${isDraft ? `<span class="pill sess-draft-pill">Draft</span>` : ""}
+                  ${hasIncomplete ? `<span class="pill sess-draft-pill">${pendingCount} incomplete</span>` : ""}
                   ${isDamaged ? `<span class="pill pill-warn">Damaged</span>` : ""}
-                  <button type="button" class="btn btn-h30 btn-primary" data-sess-view="${esc(s.id)}" ${isDamaged ? "disabled" : ""}>View</button>
+                  <button type="button" class="btn btn-h30 btn-primary" data-sess-view="${esc(s.id)}" ${canStudy ? "" : "disabled"}>Study</button>
                   <div class="menu-wrap sess-overflow-wrap">
                     <button type="button" class="btn btn-h30 btn-ghost icon-only-btn sess-overflow-btn" data-sess-menu-toggle="${esc(s.id)}" aria-label="More actions" aria-expanded="${isMenuOpen}">
                       <span class="icon-slot" data-icon="ui/more-vertical"></span>
@@ -410,8 +421,8 @@ export function createSessionsViewController(
   const toggleRowSelection = (session) => {
     if (!session) return;
     const st = String(session.status || "").toLowerCase();
-    if (st === "draft" || st === "damaged") {
-      toast("Complete this draft before bundling it into a Course Pack.", "warn");
+    if (st === "damaged" || Number(session.pendingSpecCount || 0) > 0) {
+      toast("Complete all pending items before bundling this session into a Course Pack.", "warn");
       return;
     }
     if (selectedSessionIds.has(session.id)) {
@@ -433,6 +444,13 @@ export function createSessionsViewController(
     containerEl.querySelector("#sessionsCreateBtn")?.addEventListener("click", () => onCreateNew?.());
     containerEl.querySelector("#sessionsEmptyCreateBtn")?.addEventListener("click", () => onCreateNew?.());
     containerEl.querySelector("#sessionsBundleBtn")?.addEventListener("click", () => openBundleModal());
+
+    for (const tabBtn of containerEl.querySelectorAll("[data-sess-filter]")) {
+      tabBtn.addEventListener("click", () => {
+        filterTab = tabBtn.dataset.sessFilter || "all";
+        render();
+      });
+    }
 
     const searchEl = containerEl.querySelector("#sessionsSearchInput");
     searchEl?.addEventListener("input", (e) => {
@@ -506,8 +524,8 @@ export function createSessionsViewController(
           pressTimer = setTimeout(() => {
             pressTimer = null;
             const st = String(session.status || "").toLowerCase();
-            if (st === "draft" || st === "damaged") {
-              toast("Only ready sessions can be bundled into a Course Pack.", "warn");
+            if (st === "damaged" || Number(session.pendingSpecCount || 0) > 0) {
+              toast("Only complete sessions can be bundled into a Course Pack.", "warn");
               return;
             }
             longPressTriggered = true;

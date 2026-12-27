@@ -1,16 +1,15 @@
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Application.AgentBridge;
 
 public sealed record BuildAgentPromptQuery(
     string? WorkspacePath = null,
+    string? SessionId = null,
     string? OutputFilePath = null,
-    string? BlueprintFilePath = null,
-    string? InlineBlueprintJson = null,
     string? Mode = null,
     bool PlainText = false,
     bool IncludePdfGuidance = true,
@@ -24,15 +23,14 @@ public sealed record BuildAgentPromptResponse(
     IReadOnlyList<string> SpecTopics,
     int ApproximateTokens,
     int CharacterCount,
-    DraftReadinessReport Readiness,
+    SessionReadinessReport Readiness,
     string? WrittenPath = null,
     IReadOnlyList<string>? Commands = null);
 
 public sealed class BuildAgentPromptHandler(
     IHostMetadataProvider metadataProvider,
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IDraftRepository draftRepository,
-    IDraftContentValidator contentValidator,
+    GetSessionEditorHandler getSessionEditorHandler,
     IAgentBridgeFileStore fileStore,
     ICliCommandCatalog? cliCommandCatalog = null,
     GetSchemaHandler? schemaHandler = null)
@@ -44,12 +42,12 @@ public sealed class BuildAgentPromptHandler(
         ArgumentNullException.ThrowIfNull(query);
 
         var meta = metadataProvider.GetMetadata();
-        DraftWorkflowMode? modeOverride = null;
+        SessionWorkflowMode? modeOverride = null;
         if (query.Mode is not null)
         {
             if (string.IsNullOrWhiteSpace(query.Mode) ||
                 !string.Equals(query.Mode, query.Mode.Trim(), StringComparison.Ordinal) ||
-                !DraftEnumParser.TryParseWorkflowMode(query.Mode, out var parsedMode))
+                !SessionEnumParser.TryParseWorkflowMode(query.Mode, out var parsedMode))
             {
                 return Result<BuildAgentPromptResponse>.Failure(new Error(
                     "Cli.InvalidArgs",
@@ -59,54 +57,42 @@ public sealed class BuildAgentPromptHandler(
             modeOverride = parsedMode;
         }
 
-        WorkspaceDraft draft;
-        string? effectiveWorkspace = null;
+        SessionEditorSnapshot snapshot;
+        SessionReadinessReport readiness;
+        string? effectiveWorkspace;
 
-        if (query.InlineBlueprintJson is not null || !string.IsNullOrWhiteSpace(query.BlueprintFilePath))
+        var editorRes = await getSessionEditorHandler.HandleAsync(
+            new GetSessionEditorQuery(query.SessionId, query.WorkspacePath),
+            cancellationToken);
+
+        if (editorRes.IsSuccess)
         {
-            var rawRes = await JsonInputLoader.ReadInlineOrWorkspaceFileAsync(
-                workingDirectoryProvider,
-                query.InlineBlueprintJson,
-                query.BlueprintFilePath,
-                entityLabel: "Blueprint",
-                missingInputErrorCode: "Draft.InvalidInput",
-                missingInputMessage: "Provide a blueprint JSON file path or inline blueprint JSON.",
-                cancellationToken: cancellationToken);
-            if (!rawRes.IsSuccess) return rawRes.Error!;
-
-            var snapRes = JsonInputLoader.Deserialize<WorkspaceDraftSnapshot>(
-                rawRes.Value,
-                DraftValidationHelpers.JsonOptions,
-                entityLabel: "Blueprint");
-            if (!snapRes.IsSuccess) return snapRes.Error!;
-
-            var snapshot = snapRes.Value;
-            if (!string.IsNullOrWhiteSpace(query.WorkspacePath))
-            {
-                effectiveWorkspace = NormalizeDir(query.WorkspacePath);
-                if (!workingDirectoryProvider.DirectoryExists(effectiveWorkspace))
-                    return DraftErrors.WorkspaceNotFound(effectiveWorkspace);
-            }
-            else
-            {
-                effectiveWorkspace = !string.IsNullOrWhiteSpace(snapshot.WorkingDirectory) ? snapshot.WorkingDirectory.Trim() : null;
-            }
-
-            draft = WorkspaceDraft.Rehydrate(snapshot, workingDirectoryOverride: effectiveWorkspace);
+            snapshot = editorRes.Value.Session;
+            readiness = editorRes.Value.Readiness;
+            effectiveWorkspace = editorRes.Value.WorkspacePath;
         }
-        else
+        else if (!string.IsNullOrWhiteSpace(query.WorkspacePath))
         {
             effectiveWorkspace = NormalizeDir(query.WorkspacePath);
             if (!workingDirectoryProvider.DirectoryExists(effectiveWorkspace))
-                return DraftErrors.WorkspaceNotFound(effectiveWorkspace);
+                return SessionAuthoringErrors.WorkspaceNotFound(effectiveWorkspace);
 
-            var draftRes = await draftRepository.LoadOrCreateDefaultAsync(effectiveWorkspace, cancellationToken);
-            if (!draftRes.IsSuccess) return draftRes.Error!;
-            draft = draftRes.Value;
+            bool agentsExists = fileStore.FileExists(Path.Combine(effectiveWorkspace, "AGENTS.md"));
+            snapshot = new SessionEditorSnapshot(
+                SessionId: string.Empty,
+                Title: Path.GetFileName(effectiveWorkspace),
+                WorkingDirectory: effectiveWorkspace,
+                Components: [],
+                AgentsMdExists: agentsExists);
+            readiness = SessionDocumentProjector.EvaluateReadiness(snapshot);
+        }
+        else
+        {
+            return editorRes.Error!;
         }
 
-        var effectiveMode = modeOverride ?? draft.WorkflowMode;
-        if (effectiveMode == DraftWorkflowMode.Direct && !string.IsNullOrWhiteSpace(query.EducatorRole))
+        var effectiveMode = modeOverride ?? snapshot.WorkflowMode;
+        if (effectiveMode == SessionWorkflowMode.Direct && !string.IsNullOrWhiteSpace(query.EducatorRole))
         {
             return Result<BuildAgentPromptResponse>.Failure(new Error(
                 "Cli.InvalidArgs",
@@ -114,20 +100,14 @@ public sealed class BuildAgentPromptHandler(
                 ErrorType.Validation));
         }
 
-        bool agentsExists = draft.AgentsMdExists;
         if (!string.IsNullOrWhiteSpace(effectiveWorkspace))
         {
             var agentsPath = Path.Combine(effectiveWorkspace, "AGENTS.md");
-            agentsExists = fileStore.FileExists(agentsPath) || draft.AgentsMdExists;
+            snapshot = snapshot with { AgentsMdExists = fileStore.FileExists(agentsPath) || snapshot.AgentsMdExists };
         }
 
-        var finalSnapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists);
-        var rawReadiness = draft.EvaluateReadiness();
-        var readiness = await CheckDraftReadinessHandler.EnrichReadinessWithValidationAsync(
-            workingDirectoryProvider, contentValidator, draft, effectiveWorkspace, rawReadiness, cancellationToken);
-
         var rendered = PromptRenderer.Render(new PromptRenderInput(
-            Draft: finalSnapshot,
+            Session: snapshot,
             Readiness: readiness,
             ModeOverride: modeOverride,
             PdfGuidanceEnabled: query.IncludePdfGuidance,

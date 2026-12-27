@@ -1,17 +1,17 @@
-using System.Text;
 using Meloberry.Application.AgentBridge;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Workspaces;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Presets;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Application.Workspaces.Presets;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
+using Meloberry.Domain.Workspaces.Presets;
 
 namespace Meloberry.Application.Orchestration;
 
 public sealed record ActivateWorkspaceCommand(
     string? WorkspacePath = null,
+    string? SessionId = null,
     string? Title = null,
     bool HasTitle = false,
     string? Description = null,
@@ -24,7 +24,7 @@ public sealed record ActivateWorkspaceCommand(
 
 public sealed record ActivateWorkspaceResponse(
     string WorkspacePath,
-    WorkspaceDraftSnapshot Draft,
+    SessionEditorSnapshot? Session,
     string? AgentsMdPath,
     bool CliResolved,
     string? CliPath,
@@ -32,12 +32,11 @@ public sealed record ActivateWorkspaceResponse(
 
 public sealed class ActivateWorkspaceHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IDraftRepository draftRepository,
     ExportWorkspaceDocsHandler exportWorkspaceDocsHandler,
     ICliExecutableResolver? cliExecutableResolver = null,
     IPresetRepository? presetRepository = null,
     IWorkspaceRepository? workspaceRepository = null,
-    IStoragePathProvider? storagePathProvider = null)
+    IIdGenerator? idGenerator = null)
 {
     public async Task<Result<ActivateWorkspaceResponse>> HandleAsync(
         ActivateWorkspaceCommand command,
@@ -50,87 +49,95 @@ public sealed class ActivateWorkspaceHandler(
         {
             fullWs = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(command.WorkspacePath));
             if (string.IsNullOrWhiteSpace(fullWs))
-                return DraftErrors.InvalidPath(command.WorkspacePath ?? string.Empty, "Workspace path cannot be empty.");
+                return SessionAuthoringErrors.InvalidPath(command.WorkspacePath ?? string.Empty, "Workspace path cannot be empty.");
             Directory.CreateDirectory(fullWs);
         }
         catch (Exception ex)
         {
-            return DraftErrors.InvalidPath(command.WorkspacePath ?? string.Empty, ex.Message);
+            return SessionAuthoringErrors.InvalidPath(command.WorkspacePath ?? string.Empty, ex.Message);
         }
 
-        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(fullWs, cancellationToken);
-        if (!draftRes.IsSuccess) return draftRes.Error!;
-        var draft = draftRes.Value;
-
-        bool updateTitle = command.HasTitle || command.Title is not null;
-        bool updateDescription = command.HasDescription || command.Description is not null;
-        if (updateTitle || updateDescription)
+        SessionDocumentContext? doc = null;
+        if (workspaceRepository is not null)
         {
-            var patchRes = draft.PatchMetadata(
-                title: command.Title,
-                hasTitle: updateTitle,
-                description: command.Description,
-                hasDescription: updateDescription,
-                workflowMode: null,
-                usePdfExtraction: null,
-                allowPlaceholdersOnFinalize: null,
-                sourceText: null,
-                hasSourceText: false);
-            if (!patchRes.IsSuccess)
-                return patchRes.Error!;
-        }
+            if (!string.IsNullOrWhiteSpace(command.SessionId))
+                doc = await workspaceRepository.LoadSessionDocumentAsync(command.SessionId.Trim(), cancellationToken);
+            doc ??= await workspaceRepository.LoadSessionDocumentByDirectoryAsync(fullWs, cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(command.PresetId))
-        {
-            var preset = BuiltInPresetsCatalog.FindById(command.PresetId);
-            if (preset is null && presetRepository is not null)
-                preset = await presetRepository.FindCustomByIdAsync(command.PresetId.Trim(), cancellationToken);
-
-            if (preset is null)
-                return PresetErrors.NotFound(command.PresetId.Trim());
-
-            if (draft.Components.Count == 0)
+            if (doc is null && (command.HasTitle || command.HasDescription || !string.IsNullOrWhiteSpace(command.PresetId) || command.EnsureDefaultComponent))
             {
-                IReadOnlyList<BlueprintComponent> presetComponents = preset.Components is { Count: > 0 }
-                    ? preset.Components.ToList()
-                    : [];
+                var dirName = Path.GetFileName(fullWs);
+                var sessionId = !string.IsNullOrWhiteSpace(command.SessionId)
+                    ? command.SessionId.Trim()
+                    : (dirName.StartsWith("Session_", StringComparison.Ordinal) ? dirName : (idGenerator?.NewSessionId() ?? $"Session_{Guid.NewGuid():N}"));
 
-                var updatedSnap = draft.ToSnapshot() with
+                var components = new List<SessionComponent>();
+                var pendingSpecs = new List<PendingSpecItem>();
+
+                if (!string.IsNullOrWhiteSpace(command.PresetId))
                 {
-                    Components = presetComponents,
-                    WorkingDirectory = fullWs
-                };
-                draft = WorkspaceDraft.Rehydrate(updatedSnap, workingDirectoryOverride: fullWs);
+                    var preset = BuiltInPresetsCatalog.FindById(command.PresetId);
+                    if (preset is null && presetRepository is not null)
+                        preset = await presetRepository.FindCustomByIdAsync(command.PresetId.Trim(), cancellationToken);
+                    if (preset is null)
+                        return PresetErrors.NotFound(command.PresetId.Trim());
+                    ApplyPresetHandler.BuildPresetComponents(sessionId, fullWs, preset.Components ?? [], components, pendingSpecs);
+                }
+                else if (command.EnsureDefaultComponent)
+                {
+                    var art = SessionComponent.CreateArticle("a1", sessionId, 1);
+                    art.SetTitle("Article 1");
+                    components.Add(art);
+                }
+
+                var title = !string.IsNullOrWhiteSpace(command.Title) ? command.Title.Trim() : SessionAuthoringErrors.DefaultTitle;
+                var session = StudySession.Rehydrate(sessionId, fullWs, components.FirstOrDefault()?.Id, components, title, command.Description);
+                var studioMeta = new SessionStudioMetadata();
+                await workspaceRepository.SaveSessionDocumentAsync(session, pendingSpecs, studioMeta, cancellationToken);
+                doc = new SessionDocumentContext(session, pendingSpecs, studioMeta, fullWs);
             }
-        }
-        else if (command.EnsureDefaultComponent && draft.Components.Count == 0)
-        {
-            var addRes = draft.AddComponent(BlueprintComponentKind.Article, "Article 1");
-            if (!addRes.IsSuccess)
-                return addRes.Error!;
-        }
-
-        await draftRepository.SaveAsync(fullWs, draft, cancellationToken);
-
-        if (workspaceRepository is not null && storagePathProvider is not null)
-        {
-            var dirName = Path.GetFileName(fullWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            var sessionsRoot = Path.GetFullPath(storagePathProvider.SessionsDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (dirName.StartsWith("Session_", StringComparison.Ordinal) &&
-                fullWs.StartsWith(sessionsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            else if (doc is not null)
             {
-                int articleCount = draft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
-                int questionCount = draft.Components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
-                await workspaceRepository.UpsertDraftSessionCatalogAsync(
-                    dirName,
-                    draft.Title,
-                    draft.Description,
-                    fullWs,
-                    articleCount,
-                    questionCount,
-                    subject: draft.Subject,
-                    topic: draft.Topic,
-                    cancellationToken: cancellationToken);
+                bool dirty = false;
+                if ((command.HasTitle || command.Title is not null) && !string.IsNullOrWhiteSpace(command.Title))
+                {
+                    doc.Session.SetName(command.Title);
+                    dirty = true;
+                }
+                if (command.HasDescription || command.Description is not null)
+                {
+                    doc.Session.SetDescription(command.Description ?? string.Empty);
+                    dirty = true;
+                }
+
+                var pending = doc.PendingSpecs.ToList();
+                var session = doc.Session;
+                if (!string.IsNullOrWhiteSpace(command.PresetId) && session.Components.Count == 0)
+                {
+                    var preset = BuiltInPresetsCatalog.FindById(command.PresetId);
+                    if (preset is null && presetRepository is not null)
+                        preset = await presetRepository.FindCustomByIdAsync(command.PresetId.Trim(), cancellationToken);
+                    if (preset is null)
+                        return PresetErrors.NotFound(command.PresetId.Trim());
+                    var comps = new List<SessionComponent>();
+                    var newPending = new List<PendingSpecItem>();
+                    ApplyPresetHandler.BuildPresetComponents(session.Id, fullWs, preset.Components ?? [], comps, newPending);
+                    session = StudySession.Rehydrate(session.Id, fullWs, comps.FirstOrDefault()?.Id, comps, session.Name, session.Description, session.Subject, session.Topic);
+                    pending = newPending;
+                    dirty = true;
+                }
+                else if (command.EnsureDefaultComponent && session.Components.Count == 0)
+                {
+                    var addRes = session.AddComponent("a1", ComponentKind.Article);
+                    if (addRes.IsSuccess) addRes.Value.SetTitle("Article 1");
+                    dirty = true;
+                }
+
+                if (dirty)
+                {
+                    await workspaceRepository.SaveSessionDocumentAsync(session, pending, doc.StudioMeta, cancellationToken);
+                    doc = new SessionDocumentContext(session, pending, doc.StudioMeta, fullWs);
+                }
             }
         }
 
@@ -173,11 +180,11 @@ public sealed class ActivateWorkspaceHandler(
         }
 
         var resolvedCli = cliExecutableResolver?.ResolveCliExecutablePath();
+        var snapshot = doc is not null ? SessionDocumentProjector.ProjectSnapshot(doc, agentsExists) : null;
 
-        var snapshot = draft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = fullWs };
         return new ActivateWorkspaceResponse(
             WorkspacePath: fullWs,
-            Draft: snapshot,
+            Session: snapshot,
             AgentsMdPath: writtenAgentsPath,
             CliResolved: !string.IsNullOrWhiteSpace(resolvedCli),
             CliPath: resolvedCli,

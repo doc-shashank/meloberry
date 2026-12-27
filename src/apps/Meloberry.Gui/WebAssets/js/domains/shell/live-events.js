@@ -9,8 +9,8 @@ export function bindLiveEvents({ controllers, notifyWorkspaceSwitched, openPdfWo
     if (!nextDir) return;
     let nextDraft = null;
     try {
-      const draftRes = await rpc.call("draft.get", { workspacePath: nextDir });
-      nextDraft = draftRes?.draft || null;
+      const editorRes = await rpc.call("session.editor.get", { workspacePath: nextDir });
+      nextDraft = editorRes?.session || null;
     } catch {
       nextDraft = null;
     }

@@ -1,11 +1,10 @@
-using Meloberry.Application.Drafting;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Application.Orchestration;
 
@@ -19,8 +18,9 @@ public sealed record OpenPackageForEditingResponse(
     string WorkspacePath,
     string ImportedWorkspaceId,
     string ImportedKind,
-    WorkspaceDraftSnapshot Draft,
+    SessionEditorSnapshot Session,
     int CopiedAssetCount,
+    string? SessionJsonPath = null,
     string? AgentsMdPath = null,
     bool CliResolved = false,
     string? CliPath = null);
@@ -29,7 +29,6 @@ public sealed class OpenPackageForEditingHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IPackageExporter packageExporter,
     IWorkspaceRepository workspaceRepository,
-    IDraftRepository draftRepository,
     ActivateWorkspaceHandler? activateWorkspaceHandler = null,
     IStoragePathProvider? storagePathProvider = null,
     IIdGenerator? idGenerator = null)
@@ -79,7 +78,7 @@ public sealed class OpenPackageForEditingHandler(
         }
         catch (Exception ex)
         {
-            return DraftErrors.InvalidPath(command.WorkingDirectory ?? string.Empty, ex.Message);
+            return SessionAuthoringErrors.InvalidPath(command.WorkingDirectory ?? string.Empty, ex.Message);
         }
 
         var unpackRes = await packageExporter.UnpackPackageAsync(
@@ -91,35 +90,42 @@ public sealed class OpenPackageForEditingHandler(
             return unpackRes.Error!;
 
         var unpacked = unpackRes.Value;
-        var projectedDraft = WorkspaceToDraftProjector.ProjectSession(unpacked.Session, workDir);
-        await draftRepository.SaveAsync(workDir, projectedDraft, cancellationToken);
+        var targetSessionId = managedSessionId ?? unpacked.Session.Id;
+        var targetSession = StudySession.Rehydrate(
+            targetSessionId,
+            workDir,
+            unpacked.Session.ActiveComponentId,
+            unpacked.Session.Components,
+            unpacked.Session.Name,
+            unpacked.Session.Description,
+            unpacked.Session.Subject,
+            unpacked.Session.Topic);
 
+        string? sessionJsonPath = null;
         if (managedSessionId is not null)
         {
-            int articleCount = projectedDraft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
-            int questionCount = projectedDraft.Components.Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
-            await workspaceRepository.UpsertDraftSessionCatalogAsync(
-                managedSessionId,
-                projectedDraft.Title,
-                projectedDraft.Description,
-                workDir,
-                articleCount,
-                questionCount,
-                subject: projectedDraft.Subject,
-                topic: projectedDraft.Topic,
-                cancellationToken: cancellationToken);
+            await workspaceRepository.SaveSessionAsync(targetSession, cancellationToken);
+        }
+        else
+        {
+            sessionJsonPath = Path.Combine(workDir, "session.json");
+            await File.WriteAllTextAsync(
+                sessionJsonPath,
+                WorkspaceIrProjector.ProjectSessionToIrJson(targetSession),
+                cancellationToken);
         }
 
         string? agentsMdPath = null;
         bool cliResolved = false;
         string? cliPath = null;
-        WorkspaceDraftSnapshot finalSnapshot;
+        bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(workDir, "AGENTS.md"));
 
         if (command.ActivateAgentBridge && activateWorkspaceHandler is not null)
         {
             var actRes = await activateWorkspaceHandler.HandleAsync(
                 new ActivateWorkspaceCommand(
                     WorkspacePath: workDir,
+                    SessionId: managedSessionId,
                     EnsureDefaultComponent: false,
                     WriteAgentsMd: true,
                     PdfRuntimeReady: command.PdfRuntimeReady,
@@ -131,20 +137,20 @@ public sealed class OpenPackageForEditingHandler(
             agentsMdPath = actRes.Value.AgentsMdPath;
             cliResolved = actRes.Value.CliResolved;
             cliPath = actRes.Value.CliPath;
-            finalSnapshot = actRes.Value.Draft;
+            agentsExists = true;
         }
-        else
-        {
-            bool agentsExists = workingDirectoryProvider.FileExists(Path.Combine(workDir, "AGENTS.md"));
-            finalSnapshot = projectedDraft.ToSnapshot(agentsMdExistsOverride: agentsExists) with { WorkingDirectory = workDir };
-        }
+
+        var finalSnapshot = SessionDocumentProjector.ProjectSnapshot(
+            new SessionDocumentContext(targetSession, [], new SessionStudioMetadata(), workDir),
+            agentsMdExists: agentsExists);
 
         return new OpenPackageForEditingResponse(
             WorkspacePath: workDir,
-            ImportedWorkspaceId: unpacked.Session.Id,
+            ImportedWorkspaceId: targetSessionId,
             ImportedKind: "session",
-            Draft: finalSnapshot,
+            Session: finalSnapshot,
             CopiedAssetCount: unpacked.ExtractedAssetCount,
+            SessionJsonPath: sessionJsonPath,
             AgentsMdPath: agentsMdPath,
             CliResolved: cliResolved,
             CliPath: cliPath);

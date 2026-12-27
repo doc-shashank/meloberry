@@ -247,7 +247,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       return;
     }
     batchApplying = true;
-    busyMessage = `Adding ${batchQueue.size} PDF item(s) to study draft...`;
+    busyMessage = `Adding ${batchQueue.size} PDF item(s) to study session...`;
     render();
     try {
       const items = [];
@@ -266,11 +266,12 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         format: extractOpts.format,
         dpi: extractOpts.dpi
       });
-      if (res?.draft) {
-        setState({ draft: res.draft }, "pdf-workbench-batch-applied");
+      const updated = res?.session || res?.draft;
+      if (updated) {
+        setState({ draft: updated }, "pdf-workbench-batch-applied");
       }
       batchQueue.clear();
-      toast(`Added ${res?.addedCount ?? items.length} item(s) to the active study draft.`, "ok");
+      toast(`Added ${res?.addedCount ?? items.length} item(s) to the active study session.`, "ok");
     } catch (err) {
       toast(err?.message || "Batch import failed.", "error");
     } finally {
@@ -299,10 +300,10 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
     collectNodes(outlineState?.nodes || []);
 
     unpacking = true;
-    busyMessage = flatNodes.length > 0 ? `Unpacking ${flatNodes.length} section(s)...` : "Unpacking document into draft...";
+    busyMessage = flatNodes.length > 0 ? `Unpacking ${flatNodes.length} section(s)...` : "Unpacking document into session...";
     render();
     try {
-      const res = await rpc.call("pdf.workbench.unpackToDraft", {
+      const res = await rpc.call("pdf.workbench.unpackToSession", {
         documentId: docState.documentId,
         workspacePath: appState.activeWorkspaceDir,
         sections: flatNodes.length > 0 ? flatNodes : undefined,
@@ -313,8 +314,9 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
         format: extractOpts.format,
         dpi: extractOpts.dpi
       });
-      if (res?.draft) {
-        setState({ draft: res.draft }, "pdf-workbench-unpacked");
+      const updated = res?.session || res?.draft;
+      if (updated) {
+        setState({ draft: updated }, "pdf-workbench-unpacked");
       }
       toast(`Unpacked ${res?.sectionsCreated ?? 1} section(s) (${res?.specsCreated ?? 0} spec(s)) with page citations.`, "ok");
     } catch (err) {

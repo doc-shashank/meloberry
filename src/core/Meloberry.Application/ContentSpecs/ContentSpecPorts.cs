@@ -157,5 +157,6 @@ public interface IWorkspaceEntityLintResolver
 {
     Task<Result<ResolvedLintEntity>> ResolveEntityAsync(string address, CancellationToken cancellationToken = default);
     Task<StudySession?> FindSessionAsync(string sessionId, CancellationToken cancellationToken = default);
-    Task<bool> IsDraftOnlySessionAsync(string address, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    Task<IReadOnlyList<PendingSpecItem>> GetPendingSpecsAsync(string sessionId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<PendingSpecItem>>([]);
 }

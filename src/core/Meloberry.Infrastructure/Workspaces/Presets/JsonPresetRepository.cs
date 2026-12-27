@@ -1,13 +1,13 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.Drafting.Presets;
+using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces.Presets;
 using Meloberry.Infrastructure.Kernel;
 
-namespace Meloberry.Infrastructure.Drafting;
+namespace Meloberry.Infrastructure.Workspaces.Presets;
 
 public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPresetRepository
 {
@@ -59,7 +59,6 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
             if (!Directory.Exists(PresetsDirectory))
                 return null;
 
-            // Fast-path: check deterministic sanitized filename first before scanning directory
             var candidatePath = GetDefaultFilePath(targetId);
             if (File.Exists(candidatePath))
             {
@@ -73,7 +72,6 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
                 }
             }
 
-            // Fallback scan for manually renamed preset files
             var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             foreach (var file in Directory.EnumerateFiles(PresetsDirectory, "*.mbypreset", SearchOption.TopDirectoryOnly)
                          .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
@@ -116,7 +114,6 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
                 ? Path.GetFullPath(explicitTargetFilePath.Trim())
                 : GetDefaultFilePath(cleanPreset.Id);
 
-            // Remove any existing library file with the same preset ID (prevents duplicates on rename or explicit-path save)
             if (Directory.Exists(PresetsDirectory))
             {
                 var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -167,7 +164,6 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
             var targetId = presetId.Trim();
             var candidatePath = GetDefaultFilePath(targetId);
 
-            // Fast-path: check deterministic sanitized filename first
             if (File.Exists(candidatePath))
             {
                 var fastRead = await ReadPresetFileCoreAsync(candidatePath, cancellationToken);
@@ -181,7 +177,6 @@ public sealed class JsonPresetRepository(MeloberryStorageOptions options) : IPre
                 }
             }
 
-            // Fallback scan only if fast-path didn't find/delete it
             if (!deletedAny)
             {
                 var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

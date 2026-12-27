@@ -1,7 +1,6 @@
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Media;
@@ -15,6 +14,7 @@ using Meloberry.Application.Pdf.Models;
 using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
+using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Domain.Analytics.SpacedRepetition;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
@@ -31,7 +31,6 @@ public static class DependencyInjection
             .AddKernel()
             .AddContentSpecsDomain()
             .AddWorkspacesDomain()
-            .AddDraftingDomain()
             .AddLayoutsDomain()
             .AddWebAppDomain()
             .AddPackagingDomain()
@@ -77,12 +76,15 @@ public static class DependencyInjection
                 "session.list",
                 "session.create",
                 "session.info",
-                "session.rename",
+                "session.update",
+                "session.save",
+                "session.exportIr",
                 "session.rm",
                 "session.checkout",
-                "session.pull",
-                "taxonomy.list",
-                "taxonomy.prune"));
+                "session.taxonomy",
+                "preset",
+                "preset.mbypreset",
+                "check.readiness"));
         services.AddScoped<ManagedSessionResolver>();
         services.AddScoped<ListTaxonomyHandler>();
         services.AddScoped<PruneOrphanTaxonomyHandler>();
@@ -92,24 +94,9 @@ public static class DependencyInjection
         services.AddScoped<IWorkspaceEntityLintResolver, WorkspaceEntityLintResolver>();
         services.AddScoped<ListWorkspacesHandler>();
         services.AddScoped<WorkspaceApplyHandler>();
-        return services;
-    }
-
-    public static IServiceCollection AddDraftingDomain(this IServiceCollection services)
-    {
-        services.AddSingleton<IEngineCapabilityContributor>(_ =>
-            new StaticEngineCapabilityContributor(
-                "draft",
-                "draft.batch",
-                "preset",
-                "preset.mbypreset",
-                "check.readiness"));
-        services.AddScoped<GenerateScaffoldHandler>();
-        services.AddScoped<GetDraftHandler>();
-        services.AddScoped<ReplaceDraftHandler>();
-        services.AddScoped<MutateDraftHandler>();
-        services.AddScoped<BatchDraftMutationsHandler>();
-        services.AddScoped<CheckDraftReadinessHandler>();
+        services.AddScoped<GetSessionEditorHandler>();
+        services.AddScoped<MutateSessionAuthoringHandler>();
+        services.AddScoped<CheckSessionReadinessHandler>();
         services.AddScoped<ListPresetsHandler>();
         services.AddScoped<SavePresetHandler>();
         services.AddScoped<DeletePresetHandler>();
@@ -285,15 +272,14 @@ public static class DependencyInjection
     {
         services.AddScoped<ApplyPdfToSpecHandler>();
         services.AddScoped<BatchApplyPdfItemsHandler>();
-        services.AddScoped<UnpackPdfToDraftHandler>();
+        services.AddScoped<UnpackPdfToSessionHandler>();
         services.AddScoped<ResolvePdfCitationTargetHandler>();
         services.AddSingleton<IEngineCapabilityContributor>(_ =>
             new StaticEngineCapabilityContributor(
                 "batch.atomic",
-                "draft.sync",
                 "pdf.applySpec",
                 "pdf.batchApply",
-                "pdf.unpackDraft",
+                "pdf.unpackSession",
                 "pdf.resolveCitation",
                 "review.reconcile"));
         services.AddSingleton<ISchemaTopicContributor, AnalyzeSchemaTopicContributor>();
@@ -304,10 +290,8 @@ public static class DependencyInjection
         services.AddScoped<IStudySidecarObserver, WorkspaceStudySidecarObserver>();
         services.AddScoped<ApplySpecHandler>();
         services.AddScoped<BuildWebAppHandler>();
-        services.AddScoped<GetDraftCanvasHtmlHandler>();
+        services.AddScoped<GetSessionCanvasHtmlHandler>();
         services.AddScoped<OpenViewerTargetHandler>();
-        services.AddScoped<SyncDraftFromSourceHandler>();
-        services.AddScoped<FinalizeDraftHandler>();
         services.AddScoped<ActivateWorkspaceHandler>();
         services.AddScoped<OpenPackageForEditingHandler>();
         services.AddScoped<ExportCoursePackHandler>();

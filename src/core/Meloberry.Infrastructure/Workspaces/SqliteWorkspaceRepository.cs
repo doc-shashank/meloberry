@@ -4,6 +4,7 @@ using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 using Meloberry.Infrastructure.Kernel;
 using Microsoft.Data.Sqlite;
 
@@ -21,7 +22,14 @@ public sealed class SqliteWorkspaceRepository(
     public Task CreateSessionAsync(StudySession session, CancellationToken cancellationToken = default) =>
         SaveSessionAsync(session, cancellationToken);
 
-    public async Task SaveSessionAsync(StudySession session, CancellationToken cancellationToken = default)
+    public Task SaveSessionAsync(StudySession session, CancellationToken cancellationToken = default) =>
+        SaveSessionDocumentAsync(session, pendingSpecs: [], studioMeta: null, cancellationToken);
+
+    public async Task SaveSessionDocumentAsync(
+        StudySession session,
+        IReadOnlyList<PendingSpecItem> pendingSpecs,
+        SessionStudioMetadata? studioMeta = null,
+        CancellationToken cancellationToken = default)
     {
         if (taxonomyRegistryStore is not null &&
             !string.IsNullOrWhiteSpace(session.Subject) &&
@@ -33,9 +41,9 @@ public sealed class SqliteWorkspaceRepository(
         }
 
         transactionManager.NotifyWorkspaceMutating(session.WorkingDirectory);
-        await sessionDbStore.SaveSessionAsync(session, cancellationToken);
+        await sessionDbStore.SaveSessionDocumentAsync(session, pendingSpecs, studioMeta, cancellationToken);
         var dbPath = Path.Combine(session.WorkingDirectory, $"{session.Id}.db");
-        await catalogStore.UpsertPublishedSessionAsync(session, dbPath, cancellationToken);
+        await catalogStore.UpsertSessionAsync(session, dbPath, pendingSpecs.Count, cancellationToken);
 
         if (taxonomyRegistryStore is not null)
             await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
@@ -73,6 +81,58 @@ public sealed class SqliteWorkspaceRepository(
         return session is null ? null : new SessionLookupContext(session, row.StorageDirectory);
     }
 
+    public async Task<SessionDocumentContext?> LoadSessionDocumentAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        var dbPath = row?.DbPath ?? Path.Combine(storageOptions.SessionsDirectory, sessionId, $"{sessionId}.db");
+        var storageDir = row?.StorageDirectory ?? Path.Combine(storageOptions.SessionsDirectory, sessionId);
+        if (!File.Exists(dbPath))
+            return null;
+
+        var loaded = await sessionDbStore.LoadSessionWithPendingAsync(dbPath, storageDir, cancellationToken);
+        return loaded is null
+            ? null
+            : new SessionDocumentContext(loaded.Value.Session, loaded.Value.PendingSpecs, loaded.Value.StudioMeta, storageDir);
+    }
+
+    public async Task<SessionDocumentContext?> LoadSessionDocumentByDirectoryAsync(string storageDirectory, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(storageDirectory))
+            return null;
+
+        var fullDir = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(storageDirectory));
+        if (!Directory.Exists(fullDir))
+            return null;
+
+        var dirName = Path.GetFileName(fullDir);
+        var directDb = Path.Combine(fullDir, $"{dirName}.db");
+        if (File.Exists(directDb))
+        {
+            var loaded = await sessionDbStore.LoadSessionWithPendingAsync(directDb, fullDir, cancellationToken);
+            if (loaded is not null)
+                return new SessionDocumentContext(loaded.Value.Session, loaded.Value.PendingSpecs, loaded.Value.StudioMeta, fullDir);
+        }
+
+        var candidateDb = Directory.EnumerateFiles(fullDir, "Session_*.db", SearchOption.TopDirectoryOnly).FirstOrDefault();
+        if (candidateDb is not null)
+        {
+            var loaded = await sessionDbStore.LoadSessionWithPendingAsync(candidateDb, fullDir, cancellationToken);
+            if (loaded is not null)
+                return new SessionDocumentContext(loaded.Value.Session, loaded.Value.PendingSpecs, loaded.Value.StudioMeta, fullDir);
+        }
+
+        return null;
+    }
+
+    public async Task<IReadOnlyList<PendingSpecItem>> GetPendingSpecsAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
+        if (row is null || !File.Exists(row.DbPath))
+            return [];
+
+        return await sessionDbStore.LoadPendingSpecsAsync(row.DbPath, cancellationToken);
+    }
+
     public async Task<Result<SessionLookupContext>> FindSessionWithDiagnosticsAsync(
         string sessionId,
         CancellationToken cancellationToken = default)
@@ -80,14 +140,6 @@ public sealed class SqliteWorkspaceRepository(
         var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
         if (row is null)
             return SessionErrors.NotFound(sessionId);
-
-        if (string.Equals(row.Status, "Draft", StringComparison.OrdinalIgnoreCase) && !File.Exists(row.DbPath))
-        {
-            return new Error(
-                "Session.NotPublished",
-                $"Session '{sessionId}' is currently a draft and has not been built yet.",
-                ErrorType.Validation);
-        }
 
         if (!File.Exists(row.DbPath))
         {
@@ -166,59 +218,23 @@ public sealed class SqliteWorkspaceRepository(
         return SqliteWorkspaceCatalogStore.ToListItem(row, liveGuiSessionId);
     }
 
-    public async Task UpsertDraftSessionCatalogAsync(
+    public async Task<Result<WorkspaceListItem>> UpdateSessionMetadataAsync(
         string sessionId,
-        string? title,
-        string? description,
-        string storageDirectory,
-        int articleCount,
-        int questionCount,
-        string? subject = null,
-        string? topic = null,
-        bool? forceDraftStatus = null,
-        CancellationToken cancellationToken = default)
-    {
-        string? resolvedSubject = subject;
-        string? resolvedTopic = topic;
-        if (taxonomyRegistryStore is not null &&
-            !string.IsNullOrWhiteSpace(subject) &&
-            !string.IsNullOrWhiteSpace(topic))
-        {
-            var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(subject, topic, cancellationToken);
-            if (taxRes.IsSuccess)
-            {
-                resolvedSubject = taxRes.Value.SubjectName;
-                resolvedTopic = taxRes.Value.TopicName;
-            }
-        }
-
-        await catalogStore.UpsertDraftSessionAsync(
-            sessionId,
-            title,
-            description,
-            storageDirectory,
-            articleCount,
-            questionCount,
-            subject: resolvedSubject,
-            topic: resolvedTopic,
-            forceDraftStatus: forceDraftStatus,
-            cancellationToken: cancellationToken);
-
-        if (taxonomyRegistryStore is not null)
-            await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
-    }
-
-    public async Task<Result<WorkspaceListItem>> RenameSessionAsync(
-        string sessionId,
-        string title,
+        string? title = null,
         string? description = null,
+        bool hasDescription = false,
         string? subject = null,
         string? topic = null,
         CancellationToken cancellationToken = default)
     {
-        var titleRes = SessionTitleValidator.ValidateOptional(title, string.Empty);
-        if (!titleRes.IsSuccess)
-            return titleRes.Error!;
+        string? trimmedTitle = null;
+        if (title is not null)
+        {
+            var titleRes = SessionTitleValidator.ValidateOptional(title, string.Empty);
+            if (!titleRes.IsSuccess)
+                return titleRes.Error!;
+            trimmedTitle = titleRes.Value;
+        }
 
         var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
         if (row is null)
@@ -231,8 +247,9 @@ public sealed class SqliteWorkspaceRepository(
             return new Error("Session.StorageMissing", missingMsg, ErrorType.NotFound);
         }
 
-        string trimmedTitle = titleRes.Value;
-        string? trimmedDescription = description is null ? row.Description : (string.IsNullOrWhiteSpace(description) ? null : description.Trim());
+        string? trimmedDescription = hasDescription
+            ? (string.IsNullOrWhiteSpace(description) ? null : description.Trim())
+            : row.Description;
         string? updatedSubject = null;
         string? updatedTopic = null;
         if (subject is not null || topic is not null)
@@ -270,6 +287,7 @@ public sealed class SqliteWorkspaceRepository(
                     sessionId,
                     trimmedTitle,
                     trimmedDescription,
+                    hasDescription,
                     updatedSubject,
                     updatedTopic,
                     cancellationToken);
@@ -277,7 +295,7 @@ public sealed class SqliteWorkspaceRepository(
             }
             catch (Exception ex) when (ex is SqliteException or InvalidDataException)
             {
-                var damagedMessage = $"Session '{sessionId}' metadata is damaged and could not be renamed: {ex.Message}";
+                var damagedMessage = $"Session '{sessionId}' metadata is damaged and could not be updated: {ex.Message}";
                 await catalogStore.MarkDamagedAsync(sessionId, damagedMessage, cancellationToken);
                 return new Error("Session.MetadataDamaged", damagedMessage, ErrorType.Failure);
             }
@@ -287,6 +305,7 @@ public sealed class SqliteWorkspaceRepository(
             sessionId,
             trimmedTitle,
             trimmedDescription,
+            hasDescription,
             dbLastWriteUtc,
             subject: updatedSubject,
             topic: updatedTopic,

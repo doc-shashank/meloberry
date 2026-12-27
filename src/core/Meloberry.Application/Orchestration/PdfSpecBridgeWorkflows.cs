@@ -1,11 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
 using Meloberry.Domain.Pdf.Extraction;
@@ -170,8 +171,8 @@ public sealed record ApplyPdfToSpecResponse(
 public sealed class ApplyPdfToSpecHandler(
     GetTargetHandler getTargetHandler,
     ExtractPdfFiguresHandler extractFiguresHandler,
-    GetDraftHandler getDraftHandler,
-    MutateDraftHandler mutateDraftHandler,
+    GetSessionEditorHandler getSessionEditorHandler,
+    MutateSessionAuthoringHandler mutateSessionHandler,
     IWorkingDirectoryProvider workingDirectoryProvider)
 {
     public async Task<Result<ApplyPdfToSpecResponse>> HandleAsync(
@@ -288,9 +289,9 @@ public sealed class ApplyPdfToSpecHandler(
         }
         else if (!string.IsNullOrWhiteSpace(command.ComponentId) && !string.IsNullOrWhiteSpace(command.SpecId))
         {
-            var curDraftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspaceDir), cancellationToken);
-            var existingSpec = curDraftRes.IsSuccess
-                ? (curDraftRes.Value.Draft.Components ?? [])
+            var curSessionRes = await getSessionEditorHandler.HandleAsync(new GetSessionEditorQuery(WorkspacePath: workspaceDir), cancellationToken);
+            var existingSpec = curSessionRes.IsSuccess
+                ? (curSessionRes.Value.Session.Components ?? [])
                     .FirstOrDefault(c => string.Equals(c.Id, command.ComponentId, StringComparison.Ordinal))
                     ?.OrderedItems?.FirstOrDefault(s => string.Equals(s.Id, command.SpecId, StringComparison.Ordinal))
                 : null;
@@ -340,21 +341,21 @@ public sealed class ApplyPdfToSpecHandler(
         using var docJson = JsonDocument.Parse(dataObj.ToJsonString());
         JsonElement shapedData = docJson.RootElement.Clone();
 
-        object? mutatedDraft = null;
+        object? mutatedSession = null;
         if (!string.IsNullOrWhiteSpace(command.ComponentId) && !string.IsNullOrWhiteSpace(command.SpecId))
         {
-            var mutRes = await mutateDraftHandler.HandleAsync(
-                new MutateDraftCommand(
-                    Mutation: new DraftMutation.SetSpecContent(
+            var mutRes = await mutateSessionHandler.HandleAsync(
+                new MutateSessionAuthoringCommand(
+                    Mutation: new SessionMutation.SetSpecContent(
                         ComponentId: command.ComponentId.Trim(),
                         SpecId: command.SpecId.Trim(),
-                        ContentMode: BlueprintContentMode.Data,
+                        ContentMode: SpecContentMode.Data,
                         Data: shapedData,
                         BodyFile: null),
                     WorkspacePath: workspaceDir),
                 cancellationToken);
             if (!mutRes.IsSuccess) return mutRes.Error!;
-            mutatedDraft = mutRes.Value.Draft;
+            mutatedSession = mutRes.Value.Session;
         }
 
         return Result<ApplyPdfToSpecResponse>.Success(new ApplyPdfToSpecResponse(
@@ -365,9 +366,9 @@ public sealed class ApplyPdfToSpecHandler(
             ImagePath: relImagePath,
             RawImagePath: rawArtifact.ImagePath,
             SpecData: shapedData,
-            Draft: mutatedDraft,
+            Draft: mutatedSession,
             Artifact: artifact,
-            AppliedToDraft: mutatedDraft is not null));
+            AppliedToDraft: mutatedSession is not null));
     }
 
     private static bool IsSupportedApplySpecTopic(string normalizedTopic) =>
@@ -628,8 +629,8 @@ public sealed record BatchApplyPdfItemsResponse(
 public sealed class BatchApplyPdfItemsHandler(
     ApplyPdfToSpecHandler applyPdfToSpecHandler,
     ExtractEquationLatexHandler extractEquationLatexHandler,
-    GetDraftHandler getDraftHandler,
-    MutateDraftHandler mutateDraftHandler,
+    GetSessionEditorHandler getSessionEditorHandler,
+    MutateSessionAuthoringHandler mutateSessionHandler,
     IChainTransactionManager transactionManager,
     IWorkingDirectoryProvider workingDirectoryProvider)
 {
@@ -653,17 +654,17 @@ public sealed class BatchApplyPdfItemsHandler(
         using var tx = transactionManager.Begin();
         transactionManager.NotifyWorkspaceMutating(workspaceDir);
 
-        var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspaceDir), cancellationToken);
-        if (!draftRes.IsSuccess) return draftRes.Error!;
+        var sessionRes = await getSessionEditorHandler.HandleAsync(new GetSessionEditorQuery(WorkspacePath: workspaceDir), cancellationToken);
+        if (!sessionRes.IsSuccess) return sessionRes.Error!;
 
-        var draft = draftRes.Value.Draft;
+        var snapshot = sessionRes.Value.Session;
         string? articleCompId = command.DefaultArticleComponentId
-            ?? (draft.Components ?? []).FirstOrDefault(c => c.Kind == BlueprintComponentKind.Article)?.Id;
+            ?? (snapshot.Components ?? []).FirstOrDefault(c => c.Kind == ComponentKind.Article)?.Id;
         string? quizCompId = command.DefaultQuizComponentId
-            ?? (draft.Components ?? []).FirstOrDefault(c => c.Kind == BlueprintComponentKind.Quiz)?.Id;
+            ?? (snapshot.Components ?? []).FirstOrDefault(c => c.Kind == ComponentKind.Quiz)?.Id;
 
         var applied = new List<BatchAppliedPdfItemResult>();
-        object? latestDraft = draft;
+        object? latestSession = snapshot;
         var effectiveOutSubdir = string.IsNullOrWhiteSpace(command.OutputSubdirectory)
             ? "assets"
             : command.OutputSubdirectory.Trim();
@@ -702,10 +703,10 @@ public sealed class BatchApplyPdfItemsHandler(
             string? targetCompId = item.TargetComponentId ?? (isQuiz ? quizCompId : articleCompId);
             if (string.IsNullOrWhiteSpace(targetCompId))
             {
-                var addCompRes = await mutateDraftHandler.HandleAsync(
-                    new MutateDraftCommand(
-                        Mutation: new DraftMutation.AddComponent(
-                            Kind: isQuiz ? BlueprintComponentKind.Quiz : BlueprintComponentKind.Article,
+                var addCompRes = await mutateSessionHandler.HandleAsync(
+                    new MutateSessionAuthoringCommand(
+                        Mutation: new SessionMutation.AddComponent(
+                            Kind: isQuiz ? ComponentKind.Quiz : ComponentKind.Article,
                             Title: isQuiz ? "PDF Review Questions" : "PDF Study Notes"),
                         WorkspacePath: workspaceDir),
                     cancellationToken);
@@ -714,9 +715,9 @@ public sealed class BatchApplyPdfItemsHandler(
                 if (isQuiz) quizCompId = targetCompId; else articleCompId = targetCompId;
             }
 
-            var addSpecRes = await mutateDraftHandler.HandleAsync(
-                new MutateDraftCommand(
-                    Mutation: new DraftMutation.AddSpec(
+            var addSpecRes = await mutateSessionHandler.HandleAsync(
+                new MutateSessionAuthoringCommand(
+                    Mutation: new SessionMutation.AddSpec(
                         ComponentId: targetCompId!,
                         Topic: canonicalTopic),
                     WorkspacePath: workspaceDir),
@@ -741,7 +742,7 @@ public sealed class BatchApplyPdfItemsHandler(
                 cancellationToken);
             if (!applyRes.IsSuccess) return applyRes.Error!;
 
-            latestDraft = applyRes.Value.Draft;
+            latestSession = applyRes.Value.Draft;
             applied.Add(new BatchAppliedPdfItemResult(
                 FigureId: item.FigureId,
                 SpecTopic: canonicalTopic,
@@ -751,6 +752,6 @@ public sealed class BatchApplyPdfItemsHandler(
         }
 
         tx.Commit();
-        return Result<BatchApplyPdfItemsResponse>.Success(new BatchApplyPdfItemsResponse(applied.Count, applied, latestDraft));
+        return Result<BatchApplyPdfItemsResponse>.Success(new BatchApplyPdfItemsResponse(applied.Count, applied, latestSession));
     }
 }

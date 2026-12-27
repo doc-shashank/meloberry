@@ -118,9 +118,8 @@ public sealed class WorkspaceRpcController(
                     var res = await buildAgentPromptHandler.HandleAsync(
                         new BuildAgentPromptQuery(
                             WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
+                            SessionId: RpcParams.GetString(parameters, "sessionId"),
                             OutputFilePath: RpcParams.GetString(parameters, "outputFilePath"),
-                            BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),
-                            InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"),
                             Mode: RpcParams.GetString(parameters, "mode"),
                             PlainText: RpcParams.GetBool(parameters, "plainText"),
                             IncludePdfGuidance: true,

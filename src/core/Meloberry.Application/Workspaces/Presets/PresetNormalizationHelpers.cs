@@ -1,12 +1,11 @@
-using Meloberry.Domain.Drafting.Presets;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces.Presets;
 
-namespace Meloberry.Application.Drafting;
+namespace Meloberry.Application.Workspaces.Presets;
 
 internal static class PresetNormalizationHelpers
 {
-    public static WorkflowPreset NormalizeWorkflowPreset(WorkflowPreset preset, bool isBuiltIn, bool stripContent = false)
+    public static WorkflowPreset NormalizeWorkflowPreset(WorkflowPreset preset, bool isBuiltIn)
     {
         var id = string.IsNullOrWhiteSpace(preset.Id)
             ? $"custom-{RefKeyValidator.Slugify(preset.Name, "preset")}-{Guid.NewGuid().ToString("N")[..6]}"
@@ -14,8 +13,8 @@ internal static class PresetNormalizationHelpers
         var name = string.IsNullOrWhiteSpace(preset.Name) ? "Untitled Preset" : preset.Name.Trim();
         var desc = (preset.Description ?? string.Empty).Trim();
 
-        IReadOnlyList<BlueprintComponent> comps = preset.Components is { Count: > 0 }
-            ? preset.Components.Select(c => stripContent ? StripContent(NormalizeComponent(c)) : NormalizeComponent(c)).ToList()
+        IReadOnlyList<PresetComponent> comps = preset.Components is { Count: > 0 }
+            ? preset.Components.Select(NormalizeComponent).ToList()
             : [];
 
         return new WorkflowPreset(
@@ -26,16 +25,8 @@ internal static class PresetNormalizationHelpers
             IsBuiltIn: isBuiltIn);
     }
 
-    public static BlueprintComponent NormalizeComponent(BlueprintComponent comp) =>
+    public static PresetComponent NormalizeComponent(PresetComponent comp) =>
         comp with { OrderedItems = (comp.OrderedItems ?? []).ToList() };
-
-    public static BlueprintComponent StripContent(BlueprintComponent comp) =>
-        comp with
-        {
-            OrderedItems = (comp.OrderedItems ?? [])
-                .Select(i => i with { Content = null })
-                .ToList()
-        };
 
     public static bool IsSameDirectory(string filePath, string targetDirectory)
     {

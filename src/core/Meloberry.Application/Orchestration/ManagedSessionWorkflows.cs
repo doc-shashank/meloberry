@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
-using Meloberry.Application.Drafting;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Presets;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Application.Workspaces.Presets;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
+using Meloberry.Domain.Workspaces.Presets;
 
 namespace Meloberry.Application.Orchestration;
 
@@ -23,13 +24,12 @@ public sealed record CreateManagedSessionCommand(
 public sealed record CreateManagedSessionResponse(
     string SessionId,
     string StorageDirectory,
-    WorkspaceDraftSnapshot Draft,
+    SessionEditorSnapshot Session,
     WorkspaceListItem? CatalogEntry);
 
 public sealed class CreateManagedSessionHandler(
     IIdGenerator idGenerator,
     IStoragePathProvider storagePathProvider,
-    IDraftRepository draftRepository,
     IWorkspaceRepository workspaceRepository,
     IPresetRepository? presetRepository = null,
     ITaxonomyRegistryStore? taxonomyRegistryStore = null)
@@ -55,11 +55,12 @@ public sealed class CreateManagedSessionHandler(
             canonicalTopic = taxRes.Value.TopicName;
         }
 
-        bool hasTitle = !string.IsNullOrWhiteSpace(command.Title);
-        if (hasTitle)
+        string sessionTitle = SessionAuthoringErrors.DefaultTitle;
+        if (!string.IsNullOrWhiteSpace(command.Title))
         {
-            var titleCheck = SessionTitleValidator.ValidateOptional(command.Title, WorkspaceDraft.DefaultTitle);
+            var titleCheck = SessionTitleValidator.ValidateOptional(command.Title, SessionAuthoringErrors.DefaultTitle);
             if (!titleCheck.IsSuccess) return titleCheck.Error!;
+            sessionTitle = titleCheck.Value;
         }
 
         WorkflowPreset? resolvedPreset = null;
@@ -78,68 +79,45 @@ public sealed class CreateManagedSessionHandler(
         Directory.CreateDirectory(sessionDir);
         Directory.CreateDirectory(Path.Combine(sessionDir, "assets"));
 
-        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(sessionDir, cancellationToken);
-        if (!draftRes.IsSuccess) return draftRes.Error!;
-        var draft = draftRes.Value;
-
-        bool hasDescription = command.Description is not null;
-        var patchRes = draft.PatchMetadata(
-            title: command.Title,
-            hasTitle: hasTitle,
-            description: command.Description,
-            hasDescription: hasDescription,
-            workflowMode: null,
-            usePdfExtraction: null,
-            allowPlaceholdersOnFinalize: null,
-            sourceText: null,
-            hasSourceText: false,
-            subject: canonicalSubject,
-            hasSubject: true,
-            topic: canonicalTopic,
-            hasTopic: true);
-        if (!patchRes.IsSuccess) return patchRes.Error!;
+        var components = new List<SessionComponent>();
+        var pendingSpecs = new List<PendingSpecItem>();
 
         if (resolvedPreset is not null)
         {
-            IReadOnlyList<BlueprintComponent> presetComponents = resolvedPreset.Components is { Count: > 0 }
-                ? resolvedPreset.Components.ToList()
-                : [];
-            var updatedSnap = draft.ToSnapshot() with
-            {
-                Components = presetComponents,
-                WorkingDirectory = sessionDir
-            };
-            draft = WorkspaceDraft.Rehydrate(updatedSnap, workingDirectoryOverride: sessionDir);
+            ApplyPresetHandler.BuildPresetComponents(
+                sessionId,
+                sessionDir,
+                resolvedPreset.Components ?? [],
+                components,
+                pendingSpecs);
         }
-        else if (command.EnsureDefaultComponent && draft.Components.Count == 0)
+        else if (command.EnsureDefaultComponent)
         {
-            var addRes = draft.AddComponent(BlueprintComponentKind.Article, "Article 1");
-            if (!addRes.IsSuccess) return addRes.Error!;
+            var defaultArticle = SessionComponent.CreateArticle("a1", sessionId, 1);
+            defaultArticle.SetTitle("Article 1");
+            components.Add(defaultArticle);
         }
 
-        await draftRepository.SaveAsync(sessionDir, draft, cancellationToken);
-
-        int articleCount = draft.Components.Count(c => c.Kind == BlueprintComponentKind.Article);
-        int questionCount = draft.Components
-            .Where(c => c.Kind == BlueprintComponentKind.Quiz)
-            .Sum(c => c.OrderedItems?.Count ?? 0);
-
-        await workspaceRepository.UpsertDraftSessionCatalogAsync(
+        var session = StudySession.Rehydrate(
             sessionId,
-            draft.Title,
-            draft.Description,
             sessionDir,
-            articleCount,
-            questionCount,
-            subject: canonicalSubject,
-            topic: canonicalTopic,
-            cancellationToken: cancellationToken);
+            components.FirstOrDefault()?.Id,
+            components,
+            sessionTitle,
+            command.Description,
+            canonicalSubject,
+            canonicalTopic);
+
+        var studioMeta = new SessionStudioMetadata();
+        await workspaceRepository.SaveSessionDocumentAsync(session, pendingSpecs, studioMeta, cancellationToken);
 
         if (command.GuiProcessId.HasValue)
             await workspaceRepository.SetGuiActiveSessionHintAsync(sessionId, command.GuiProcessId.Value, cancellationToken);
 
         var entry = await workspaceRepository.GetCatalogEntryAsync(sessionId, cancellationToken);
-        var snapshot = draft.ToSnapshot() with { WorkingDirectory = sessionDir };
+        var snapshot = SessionDocumentProjector.ProjectSnapshot(
+            new SessionDocumentContext(session, pendingSpecs, studioMeta, sessionDir),
+            agentsMdExists: false);
         return new CreateManagedSessionResponse(sessionId, sessionDir, snapshot, entry);
     }
 }
@@ -148,7 +126,7 @@ public sealed record CheckoutAgentWorkbenchCommand(
     string? SessionId,
     string TargetDirectory,
     bool CopyUploads = true,
-    bool CopyDraftSnapshot = true,
+    bool CopySessionJson = true,
     bool PdfRuntimeReady = true);
 
 public sealed record CheckoutAgentWorkbenchResponse(
@@ -158,14 +136,13 @@ public sealed record CheckoutAgentWorkbenchResponse(
     string AgentsMdPath,
     IReadOnlyList<string> ExportedFiles,
     int CopiedUploadCount,
-    string? DraftSnapshotPath);
+    string? SessionJsonPath);
 
 public sealed class CheckoutAgentWorkbenchHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     IStoragePathProvider storagePathProvider,
     ManagedSessionResolver sessionResolver,
     IWorkspaceRepository workspaceRepository,
-    IDraftRepository draftRepository,
     ExportWorkspaceDocsHandler exportWorkspaceDocsHandler,
     IUploadVaultStore? uploadVaultStore = null)
 {
@@ -221,15 +198,15 @@ public sealed class CheckoutAgentWorkbenchHandler(
             copiedUploads = await uploadVaultStore.MaterializeSessionUploadsToDirectoryAsync(sessionId, uploadsOutDir, cancellationToken);
         }
 
-        string? draftSnapshotPath = null;
-        if (command.CopyDraftSnapshot && Directory.Exists(resolvedRes.Value.StorageDirectory))
+        string? sessionJsonPath = null;
+        if (command.CopySessionJson)
         {
-            var draftRes = await draftRepository.LoadOrCreateDefaultAsync(resolvedRes.Value.StorageDirectory, cancellationToken);
-            if (draftRes.IsSuccess)
+            var doc = await workspaceRepository.LoadSessionDocumentAsync(sessionId, cancellationToken);
+            if (doc is not null)
             {
-                draftSnapshotPath = Path.Combine(fullTarget, "session-draft.snapshot.json");
-                var json = JsonSerializer.Serialize(draftRes.Value.ToSnapshot(), MeloberryJsonOptions.LenientCamelCase);
-                await File.WriteAllTextAsync(draftSnapshotPath, json, cancellationToken);
+                sessionJsonPath = Path.Combine(fullTarget, "session.json");
+                var json = WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session);
+                await File.WriteAllTextAsync(sessionJsonPath, json, cancellationToken);
             }
         }
 
@@ -240,7 +217,7 @@ public sealed class CheckoutAgentWorkbenchHandler(
             AgentsMdPath: docsRes.Value.WrittenPath,
             ExportedFiles: docsRes.Value.ExportedFiles,
             CopiedUploadCount: copiedUploads,
-            DraftSnapshotPath: draftSnapshotPath);
+            SessionJsonPath: sessionJsonPath);
     }
 
     internal static Result ValidateSafeOutputDirectory(string fullTarget, string sessionsDirectory, string operationDescription)
@@ -285,8 +262,8 @@ public sealed class CheckoutAgentWorkbenchHandler(
 
             This disposable workbench is linked via `.meloberry-session` to managed session **{label}**.
             - Canonical session metadata lives safely inside Meloberry's managed AppData store; **do not edit internal AppData `.db` files directly**.
-            - Run `mby` commands from this folder (the `.meloberry-session` pointer is picked up automatically), or pass `--session {sessionId}` explicitly from anywhere.
-            - Any files inside `./uploads/` or `session-draft.snapshot.json` are read-only copies for inspection. Use `mby draft ...`, `mby media upload <file> --session {sessionId}`, and `mby draft finalize --session {sessionId}` to mutate and rebuild the session in place.
+            - Run `mby` commands from this folder (the `.meloberry-session` pointer is picked up automatically), or pass `{sessionId}` explicitly from anywhere.
+            - Edit `./session.json` (or regenerate it via `python build_study.py`), validate with `mby check ./session.json --json`, save in place via `mby session save ./session.json --session {sessionId} --json`, or compile directly via `mby build ./session.json --session {sessionId} --all-themes --verify --json`.
             """;
     }
 }
@@ -300,7 +277,7 @@ public sealed record PullSessionMetadataResponse(
     string SessionId,
     string OutputDirectory,
     string MetadataFilePath,
-    string? DraftFilePath,
+    string? SessionJsonPath,
     int CopiedUploadCount);
 
 public sealed class PullSessionMetadataHandler(
@@ -308,7 +285,6 @@ public sealed class PullSessionMetadataHandler(
     IStoragePathProvider storagePathProvider,
     ManagedSessionResolver sessionResolver,
     IWorkspaceRepository workspaceRepository,
-    IDraftRepository draftRepository,
     IUploadVaultStore? uploadVaultStore = null)
 {
     public async Task<Result<PullSessionMetadataResponse>> HandleAsync(
@@ -337,20 +313,17 @@ public sealed class PullSessionMetadataHandler(
         if (!dirCheck.IsSuccess)
             return dirCheck.Error!;
 
-        WorkspaceDraftSnapshot? draftSnapshot = null;
-        string? draftFilePath = null;
-        if (Directory.Exists(resolvedRes.Value.StorageDirectory))
+        string? sessionJsonPath = null;
+        SessionEditorSnapshot? editorSnapshot = null;
+        var doc = await workspaceRepository.LoadSessionDocumentAsync(sessionId, cancellationToken);
+        if (doc is not null)
         {
-            var draftRes = await draftRepository.LoadOrCreateDefaultAsync(resolvedRes.Value.StorageDirectory, cancellationToken);
-            if (draftRes.IsSuccess)
-            {
-                draftSnapshot = draftRes.Value.ToSnapshot();
-                draftFilePath = Path.Combine(outDir, "draft.json");
-                await File.WriteAllTextAsync(
-                    draftFilePath,
-                    JsonSerializer.Serialize(draftSnapshot, MeloberryJsonOptions.LenientCamelCase),
-                    cancellationToken);
-            }
+            editorSnapshot = SessionDocumentProjector.ProjectSnapshot(doc);
+            sessionJsonPath = Path.Combine(outDir, "session.json");
+            await File.WriteAllTextAsync(
+                sessionJsonPath,
+                WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session),
+                cancellationToken);
         }
 
         IReadOnlyList<SessionUploadLink> uploads = uploadVaultStore is not null
@@ -372,7 +345,7 @@ public sealed class PullSessionMetadataHandler(
             sessionId,
             catalog = entry,
             uploads,
-            draft = draftSnapshot
+            session = editorSnapshot
         };
         await File.WriteAllTextAsync(
             metadataFilePath,
@@ -383,7 +356,7 @@ public sealed class PullSessionMetadataHandler(
             SessionId: sessionId,
             OutputDirectory: outDir,
             MetadataFilePath: metadataFilePath,
-            DraftFilePath: draftFilePath,
+            SessionJsonPath: sessionJsonPath,
             CopiedUploadCount: copiedUploads);
     }
 }

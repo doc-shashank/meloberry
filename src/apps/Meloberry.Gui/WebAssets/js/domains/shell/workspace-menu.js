@@ -81,7 +81,7 @@ export function bindWorkspaceMenuControls({
             <button type="button" class="dropdown-item dropdown-item-row ${isCurrent ? "active" : ""}" data-switch-session="${esc(s.id)}">
               <div style="display:flex;flex-direction:column;min-width:0;flex:1 1 auto;text-align:left;">
                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s.title || s.id)}</span>
-                <small>${esc(s.status || "Draft")} &middot; ${Number(s.articleCount || 0)} art &middot; ${Number(s.questionCount || 0)} q</small>
+                <small>${esc(s.status || "Active")} &middot; ${Number(s.articleCount || 0)} art &middot; ${Number(s.questionCount || 0)} q</small>
               </div>
             </button>
           `;
@@ -185,19 +185,19 @@ export function bindWorkspaceMenuControls({
     $("btnWorkspaceMenu")?.setAttribute("aria-expanded", "false");
     if (appState.activeSessionId && onOpenSessionForEdit) {
       onOpenSessionForEdit(appState.activeSessionId);
-      toast("Reloaded session draft from disk.", "ok");
+      toast("Reloaded session from disk.", "ok");
       return;
     }
     const dir = appState.activeWorkspaceDir;
     if (!dir) return;
     try {
-      const res = await rpc.call("draft.get", { workspacePath: dir });
-      if (res?.draft) {
-        setState({ draft: res.draft }, "draft-reloaded");
-        toast("Reloaded draft from disk.", "ok");
+      const res = await rpc.call("session.editor.get", { workspacePath: dir });
+      if (res?.session) {
+        setState({ draft: res.session }, "draft-reloaded");
+        toast("Reloaded session from disk.", "ok");
       }
     } catch (err) {
-      toast(err?.message || "Failed to reload draft.", "error");
+      toast(err?.message || "Failed to reload session.", "error");
     }
   });
 

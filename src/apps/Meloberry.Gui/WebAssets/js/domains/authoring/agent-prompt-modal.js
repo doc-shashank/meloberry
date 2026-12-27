@@ -111,7 +111,7 @@ export async function openAgentPromptModal({ workspacePath, sourcePkgPath = "", 
     if (reqId !== activeAgentPromptReqId || modal.classList.contains("hidden")) return;
     const basePrompt = res?.guide || "No prompt content returned.";
     const pkgNote = sourcePkgPath
-      ? `\n\n## Editing Existing .mbypkg Package\n- Source package: \`${sourcePkgPath}\`\n- Re-export & overwrite original package when done:\n  \`mby draft finalize --workspace . --export-target mbypkg --package-out "${sourcePkgPath}" --include-layout --json\`\n`
+      ? `\n\n## Editing Existing .mbypkg Package\n- Source package: \`${sourcePkgPath}\`\n- Re-export & overwrite original package when done:\n  \`mby pkg export <SessionId> -o "${sourcePkgPath}" --include-layout --json\`\n`
       : "";
     codeEl.textContent = basePrompt + pkgNote;
   } catch (err) {

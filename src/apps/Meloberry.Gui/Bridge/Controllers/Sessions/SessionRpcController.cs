@@ -1,19 +1,17 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
-using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
 public sealed class SessionRpcController(
     IWorkspaceRepository workspaceRepository,
-    IDraftRepository draftRepository,
+    GetSessionEditorHandler getSessionEditorHandler,
     IUploadVaultStore uploadVaultStore,
     CreateManagedSessionHandler createManagedSessionHandler,
     CheckoutAgentWorkbenchHandler checkoutAgentWorkbenchHandler,
@@ -26,7 +24,6 @@ public sealed class SessionRpcController(
     GetToolchainStatusHandler toolchainStatusHandler,
     IStoragePathProvider storagePathProvider,
     IMutableWorkingDirectoryProvider activeWorkspaceDirectory,
-    FinalizeDraftHandler? finalizeDraftHandler = null,
     ListTaxonomyHandler? listTaxonomyHandler = null,
     PruneOrphanTaxonomyHandler? pruneOrphanTaxonomyHandler = null) : IRpcController
 {
@@ -98,7 +95,7 @@ public sealed class SessionRpcController(
                 {
                     sessionId = res.Value.SessionId,
                     storageDirectory = res.Value.StorageDirectory,
-                    draft = res.Value.Draft,
+                    editor = res.Value.Session,
                     session = res.Value.CatalogEntry,
                     uploads = uploadedAssets,
                     uploadWarnings
@@ -123,13 +120,6 @@ public sealed class SessionRpcController(
                         Hint: "You can safely delete the damaged session via 'session.delete'.");
                 }
 
-                if (string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase))
-                {
-                    var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(entry.Id, cancellationToken);
-                    if (!diagRes.IsSuccess)
-                        return diagRes.Error!;
-                }
-
                 if (!Directory.Exists(entry.StorageDirectory))
                 {
                     var missingMsg = $"Session '{entry.Id}' storage folder is missing at '{entry.StorageDirectory}'.";
@@ -137,12 +127,15 @@ public sealed class SessionRpcController(
                     return new Error("Session.MetadataDamaged", missingMsg, ErrorType.Failure);
                 }
 
-                var draftRes = await draftRepository.LoadOrCreateDefaultAsync(entry.StorageDirectory, cancellationToken);
-                if (!draftRes.IsSuccess)
-                {
-                    await workspaceRepository.MarkSessionDamagedAsync(entry.Id, draftRes.Error!.Description, cancellationToken);
-                    return new Error("Session.MetadataDamaged", $"Session '{entry.Id}' draft is damaged: {draftRes.Error!.Description}", ErrorType.Failure);
-                }
+                var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(entry.Id, cancellationToken);
+                if (!diagRes.IsSuccess)
+                    return diagRes.Error!;
+
+                var editorRes = await getSessionEditorHandler.HandleAsync(
+                    new GetSessionEditorQuery(SessionId: entry.Id, WorkspacePath: entry.StorageDirectory),
+                    cancellationToken);
+                if (!editorRes.IsSuccess)
+                    return editorRes.Error!;
 
                 await workspaceRepository.SetGuiActiveSessionHintAsync(entry.Id, Environment.ProcessId, cancellationToken);
                 activeWorkspaceDirectory.SetActiveDirectory(entry.StorageDirectory);
@@ -157,7 +150,8 @@ public sealed class SessionRpcController(
                 {
                     sessionId = refreshedEntry.Id,
                     session = refreshedEntry,
-                    draft = draftRes.Value.ToSnapshot() with { WorkingDirectory = entry.StorageDirectory },
+                    editor = editorRes.Value.Session,
+                    readiness = editorRes.Value.Readiness,
                     uploads,
                     agentsContract = new
                     {
@@ -177,50 +171,17 @@ public sealed class SessionRpcController(
                 if (entry is null)
                     return SessionErrors.NotFound(trimmedId);
 
-                // Auto-Ready: compile valid draft in-place if not yet compiled or if draft is newer than DB
-                bool needsAutoCompile = !string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase);
-                if (!needsAutoCompile && Directory.Exists(entry.StorageDirectory))
-                {
-                    var draftPath = Path.Combine(entry.StorageDirectory, ".meloberry", "draft.json");
-                    var dbPath = Path.Combine(entry.StorageDirectory, $"{entry.Id}.db");
-                    if (File.Exists(draftPath) && (!File.Exists(dbPath) || File.GetLastWriteTimeUtc(draftPath) > File.GetLastWriteTimeUtc(dbPath)))
-                        needsAutoCompile = true;
-                }
-
-                if (needsAutoCompile && finalizeDraftHandler is not null && Directory.Exists(entry.StorageDirectory))
-                {
-                    var draftRes = await draftRepository.LoadOrCreateDefaultAsync(entry.StorageDirectory, cancellationToken);
-                    if (draftRes.IsSuccess && draftRes.Value.EvaluateReadiness().IsReady)
-                    {
-                        var autoFin = await finalizeDraftHandler.HandleAsync(
-                            new FinalizeDraftCommand(
-                                WorkspacePath: entry.StorageDirectory,
-                                SessionId: entry.Id,
-                                AllowPlaceholders: false,
-                                ExportTarget: DraftExportTarget.LocalOnly),
-                            cancellationToken);
-                        if (autoFin.IsSuccess)
-                            entry = await workspaceRepository.GetCatalogEntryAsync(trimmedId, cancellationToken) ?? entry;
-                    }
-                }
-
-                if (!string.Equals(entry.Status, "Ready", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(entry.Status, "Damaged", StringComparison.OrdinalIgnoreCase))
                 {
                     return new Error(
-                        "Session.DraftIncomplete",
-                        "This session is still an incomplete draft. Complete all required content before viewing it in the Study Reader.",
-                        ErrorType.Validation,
-                        Hint: "Open the session via Edit and fill any missing blocks or questions.");
+                        "Session.MetadataDamaged",
+                        entry.LastError ?? $"Session '{entry.Id}' metadata is damaged and cannot be viewed.",
+                        ErrorType.Failure);
                 }
 
                 var diagRes = await workspaceRepository.FindSessionWithDiagnosticsAsync(entry.Id, cancellationToken);
                 if (!diagRes.IsSuccess || diagRes.Value is null)
-                {
-                    return diagRes.Error ?? new Error(
-                        "Session.NotPublished",
-                        "Finalize this session before opening it in the Study Reader.",
-                        ErrorType.Validation);
-                }
+                    return diagRes.Error ?? SessionErrors.NotFound(entry.Id);
 
                 var previewWebDir = Path.Combine(storagePathProvider.AppDataDirectory, "session_preview_web", entry.Id);
                 var buildRes = await compileWebAppHandler.HandleAsync(
@@ -228,7 +189,8 @@ public sealed class SessionRpcController(
                         Address: entry.Id,
                         OutputDirectory: previewWebDir,
                         IncludeAllThemes: true,
-                        ThemeOverride: RpcParams.GetString(parameters, "themeOverride")),
+                        ThemeOverride: RpcParams.GetString(parameters, "themeOverride"),
+                        SkipInvalid: true),
                     cancellationToken);
                 if (!buildRes.IsSuccess)
                     return Result<object?>.Failure(buildRes.Error!);
@@ -248,7 +210,8 @@ public sealed class SessionRpcController(
                     targetKind = viewer.TargetKind,
                     sourcePath = viewer.SourcePath,
                     servedRootPath = viewer.ServedRootPath,
-                    isEphemeral = viewer.IsEphemeral
+                    isEphemeral = viewer.IsEphemeral,
+                    skippedItems = buildRes.Value.SkippedItems ?? []
                 });
             }
 
@@ -265,40 +228,17 @@ public sealed class SessionRpcController(
                 var subject = RpcParams.GetString(parameters, "subject");
                 bool hasTopic = RpcParams.TryGetProperty(parameters, "topic", out _);
                 var topic = RpcParams.GetString(parameters, "topic");
-                var renameRes = await workspaceRepository.RenameSessionAsync(
+                var updateRes = await workspaceRepository.UpdateSessionMetadataAsync(
                     sessionId.Trim(),
-                    title,
+                    title: title,
                     description: hasDesc ? desc : null,
+                    hasDescription: hasDesc,
                     subject: hasSubject ? subject : null,
                     topic: hasTopic ? topic : null,
                     cancellationToken: cancellationToken);
-                if (!renameRes.IsSuccess) return renameRes.Error!;
+                if (!updateRes.IsSuccess) return updateRes.Error!;
 
-                if (Directory.Exists(renameRes.Value.StorageDirectory))
-                {
-                    var draftRes = await draftRepository.LoadOrCreateDefaultAsync(renameRes.Value.StorageDirectory, cancellationToken);
-                    if (draftRes.IsSuccess)
-                    {
-                        var patchRes = draftRes.Value.PatchMetadata(
-                            title: title.Trim(),
-                            hasTitle: true,
-                            description: hasDesc ? desc : null,
-                            hasDescription: hasDesc,
-                            workflowMode: null,
-                            usePdfExtraction: null,
-                            allowPlaceholdersOnFinalize: null,
-                            sourceText: null,
-                            hasSourceText: false,
-                            subject: hasSubject ? renameRes.Value.Subject : null,
-                            hasSubject: hasSubject,
-                            topic: hasTopic ? renameRes.Value.Topic : null,
-                            hasTopic: hasTopic);
-                        if (patchRes.IsSuccess)
-                            await draftRepository.SaveAsync(renameRes.Value.StorageDirectory, draftRes.Value, cancellationToken);
-                    }
-                }
-
-                return Result<object?>.Success(renameRes.Value);
+                return Result<object?>.Success(updateRes.Value);
             }
 
             case "session.delete":
@@ -349,7 +289,7 @@ public sealed class SessionRpcController(
                         SessionId: RpcParams.GetString(parameters, "sessionId"),
                         TargetDirectory: targetDirectory,
                         CopyUploads: RpcParams.GetBool(parameters, "copyUploads", defaultValue: true),
-                        CopyDraftSnapshot: RpcParams.GetBool(parameters, "copyDraftSnapshot", defaultValue: true),
+                        CopySessionJson: RpcParams.GetBool(parameters, "copySessionJson", defaultValue: true),
                         PdfRuntimeReady: pdfRuntimeReady),
                     cancellationToken);
                 if (!res.IsSuccess) return res.Error!;
@@ -368,7 +308,7 @@ public sealed class SessionRpcController(
                     agentsMdPath = res.Value.AgentsMdPath,
                     exportedFiles = res.Value.ExportedFiles,
                     copiedUploadCount = res.Value.CopiedUploadCount,
-                    draftSnapshotPath = res.Value.DraftSnapshotPath,
+                    sessionJsonPath = res.Value.SessionJsonPath,
                     storageDirectory = catalogEntry?.StorageDirectory ?? string.Empty
                 });
             }

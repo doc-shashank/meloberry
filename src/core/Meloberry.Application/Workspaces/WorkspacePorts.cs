@@ -1,9 +1,16 @@
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Application.Workspaces;
 
 public sealed record SessionLookupContext(StudySession Session, string StorageDirectory);
+
+public sealed record SessionDocumentContext(
+    StudySession Session,
+    IReadOnlyList<PendingSpecItem> PendingSpecs,
+    SessionStudioMetadata StudioMeta,
+    string StorageDirectory);
 
 public sealed record GuiPresenceHint(string? SessionId, int? ProcessId, DateTimeOffset UpdatedAtUtc);
 
@@ -15,7 +22,7 @@ public sealed record WorkspaceListItem(
     int ItemCount,
     string? Title = null,
     string? Description = null,
-    string Status = "Ready",
+    string Status = "Active",
     string? LastError = null,
     int ArticleCount = 0,
     int QuestionCount = 0,
@@ -23,7 +30,8 @@ public sealed record WorkspaceListItem(
     DateTimeOffset? UpdatedAtUtc = null,
     bool IsActiveInGui = false,
     string Subject = "",
-    string Topic = "");
+    string Topic = "",
+    int PendingSpecCount = 0);
 
 public interface IWorkspaceRepository
 {
@@ -41,29 +49,38 @@ public interface IWorkspaceRepository
             : found;
     }
 
+    async Task<SessionDocumentContext?> LoadSessionDocumentAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        var found = await FindSessionAsync(sessionId, cancellationToken);
+        return found is null
+            ? null
+            : new SessionDocumentContext(found.Session, [], new SessionStudioMetadata(), found.StorageDirectory);
+    }
+
+    Task<SessionDocumentContext?> LoadSessionDocumentByDirectoryAsync(string storageDirectory, CancellationToken cancellationToken = default) =>
+        Task.FromResult<SessionDocumentContext?>(null);
+
+    Task SaveSessionDocumentAsync(
+        StudySession session,
+        IReadOnlyList<PendingSpecItem> pendingSpecs,
+        SessionStudioMetadata? studioMeta = null,
+        CancellationToken cancellationToken = default) =>
+        SaveSessionAsync(session, cancellationToken);
+
+    Task<IReadOnlyList<PendingSpecItem>> GetPendingSpecsAsync(string sessionId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<PendingSpecItem>>([]);
+
     Task<IReadOnlyList<WorkspaceListItem>> ListRecentSessionsAsync(int limit = 10, CancellationToken cancellationToken = default) =>
         ListWorkspacesAsync(directoryFilter: null, includeAll: true, cancellationToken: cancellationToken);
 
     Task<WorkspaceListItem?> GetCatalogEntryAsync(string sessionId, CancellationToken cancellationToken = default) =>
         Task.FromResult<WorkspaceListItem?>(null);
 
-    Task UpsertDraftSessionCatalogAsync(
+    Task<Result<WorkspaceListItem>> UpdateSessionMetadataAsync(
         string sessionId,
-        string? title,
-        string? description,
-        string storageDirectory,
-        int articleCount,
-        int questionCount,
-        string? subject = null,
-        string? topic = null,
-        bool? forceDraftStatus = null,
-        CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
-
-    Task<Result<WorkspaceListItem>> RenameSessionAsync(
-        string sessionId,
-        string title,
+        string? title = null,
         string? description = null,
+        bool hasDescription = false,
         string? subject = null,
         string? topic = null,
         CancellationToken cancellationToken = default) =>

@@ -91,6 +91,7 @@ export function createPresetsMenuController({ getMenuEl, isDisposed, closePopove
       if (!picked?.path) return;
       const res = await rpc.call("preset.export", {
         outputFilePath: picked.path,
+        sessionId: appState.activeSessionId || undefined,
         workspacePath: appState.activeWorkspaceDir || undefined,
         name: currentDraft.title || undefined,
         description: currentDraft.description || undefined
@@ -162,9 +163,11 @@ export function createPresetsMenuController({ getMenuEl, isDisposed, closePopove
         try {
           const res = await rpc.call("preset.apply", {
             presetId: btn.dataset.applyPreset,
+            sessionId: appState.activeSessionId || undefined,
             workspacePath: appState.activeWorkspaceDir || undefined
           });
-          if (res?.draft) setState({ draft: res.draft, lastPulseIds: new Map() }, "preset-applied");
+          const nextSession = res?.session || res?.draft;
+          if (nextSession) setState({ draft: nextSession, lastPulseIds: new Map() }, "preset-applied");
           toast("Preset applied.", "ok");
           if (!isDisposed()) onApplied?.();
         } catch (err) {

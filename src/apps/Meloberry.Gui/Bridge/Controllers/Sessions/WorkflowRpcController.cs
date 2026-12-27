@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.WebApp;
@@ -62,7 +61,7 @@ public sealed class WorkflowRpcController(
                 return Result<object?>.Success(new
                 {
                     workspacePath = res.Value.WorkspacePath,
-                    draft = res.Value.Draft,
+                    session = res.Value.Session,
                     agentsMdPath = res.Value.AgentsMdPath,
                     exportedDocPaths = res.Value.ExportedDocPaths,
                     cliResolved = res.Value.CliResolved,
@@ -102,7 +101,8 @@ public sealed class WorkflowRpcController(
                     workspacePath = res.Value.WorkspacePath,
                     importedWorkspaceId = res.Value.ImportedWorkspaceId,
                     importedKind = res.Value.ImportedKind,
-                    draft = res.Value.Draft,
+                    session = res.Value.Session,
+                    sessionJsonPath = res.Value.SessionJsonPath,
                     copiedAssetCount = res.Value.CopiedAssetCount,
                     agentsMdPath = res.Value.AgentsMdPath,
                     cliResolved = res.Value.CliResolved,

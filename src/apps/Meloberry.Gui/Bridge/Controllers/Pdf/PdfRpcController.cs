@@ -41,7 +41,7 @@ public sealed class PdfRpcController(
     ExtractEquationLatexHandler extractEquationLatexHandler,
     ApplyPdfToSpecHandler applyPdfToSpecHandler,
     BatchApplyPdfItemsHandler batchApplyPdfItemsHandler,
-    UnpackPdfToDraftHandler unpackPdfToDraftHandler,
+    UnpackPdfToSessionHandler unpackPdfToSessionHandler,
     ResolvePdfCitationTargetHandler resolvePdfCitationTargetHandler,
     IAssetPreviewHost? assetPreviewHost = null) : IRpcController
 {
@@ -77,7 +77,7 @@ public sealed class PdfRpcController(
         "pdf.mask.clear",
         "pdf.workbench.applyToSpec",
         "pdf.workbench.batchApplyToSpec",
-        "pdf.workbench.unpackToDraft",
+        "pdf.workbench.unpackToSession",
         "pdf.citation.open"
     ];
 
@@ -315,8 +315,8 @@ public sealed class PdfRpcController(
             case "pdf.workbench.batchapplytospec":
                 return await HandleBatchApplyToSpecAsync(parameters, cancellationToken);
 
-            case "pdf.workbench.unpacktodraft":
-                return await HandleUnpackToDraftAsync(parameters, cancellationToken);
+            case "pdf.workbench.unpacktosession":
+                return await HandleUnpackToSessionAsync(parameters, cancellationToken);
 
             case "pdf.citation.open":
                 return await HandleCitationOpenAsync(parameters, cancellationToken);
@@ -685,7 +685,7 @@ public sealed class PdfRpcController(
             imagePath = val.ImagePath,
             previewUrl,
             specData = val.SpecData,
-            draft = val.Draft,
+            session = val.Draft,
             artifact = val.Artifact
         });
     }
@@ -724,7 +724,7 @@ public sealed class PdfRpcController(
         return RpcParams.Box(res);
     }
 
-    private async Task<Result<object?>> HandleUnpackToDraftAsync(JsonElement? parameters, CancellationToken ct)
+    private async Task<Result<object?>> HandleUnpackToSessionAsync(JsonElement? parameters, CancellationToken ct)
     {
         var target = RpcParams.GetString(parameters, "documentId") ?? RpcParams.GetString(parameters, "target");
         if (string.IsNullOrWhiteSpace(target)) return RpcParams.MissingParam("documentId");
@@ -745,8 +745,8 @@ public sealed class PdfRpcController(
             }
         }
 
-        var res = await unpackPdfToDraftHandler.HandleAsync(
-            new UnpackPdfToDraftCommand(
+        var res = await unpackPdfToSessionHandler.HandleAsync(
+            new UnpackPdfToSessionCommand(
                 Target: target.Trim(),
                 WorkspaceDirectory: workspaceDir,
                 Sections: sections,

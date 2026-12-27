@@ -53,7 +53,7 @@ public static class GuiServiceRegistration
         RegisterController<PackageRpcController>(services, PackageRpcController.SupportedMethods);
         RegisterController<SessionRpcController>(services, SessionRpcController.SupportedMethods);
         RegisterController<WorkspaceRpcController>(services, WorkspaceRpcController.SupportedMethods);
-        RegisterController<DraftRpcController>(services, DraftRpcController.SupportedMethods);
+        RegisterController<AuthoringRpcController>(services, AuthoringRpcController.SupportedMethods);
         RegisterController<LayoutRpcController>(services, LayoutRpcController.SupportedMethods);
         RegisterController<PdfRpcController>(services, PdfRpcController.SupportedMethods);
         RegisterController<MediaRpcController>(services, MediaRpcController.SupportedMethods);
