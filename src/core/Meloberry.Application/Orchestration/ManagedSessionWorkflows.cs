@@ -45,16 +45,6 @@ public sealed class CreateManagedSessionHandler(
         var topicCheck = TaxonomyNameValidator.ValidateRequired(command.Topic, "topic");
         if (!topicCheck.IsSuccess) return topicCheck.Error!;
 
-        string canonicalSubject = subjectCheck.Value;
-        string canonicalTopic = topicCheck.Value;
-        if (taxonomyRegistryStore is not null)
-        {
-            var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(canonicalSubject, canonicalTopic, cancellationToken);
-            if (!taxRes.IsSuccess) return taxRes.Error!;
-            canonicalSubject = taxRes.Value.SubjectName;
-            canonicalTopic = taxRes.Value.TopicName;
-        }
-
         string sessionTitle = SessionAuthoringErrors.DefaultTitle;
         if (!string.IsNullOrWhiteSpace(command.Title))
         {
@@ -62,6 +52,10 @@ public sealed class CreateManagedSessionHandler(
             if (!titleCheck.IsSuccess) return titleCheck.Error!;
             sessionTitle = titleCheck.Value;
         }
+
+        var descCheck = SessionDescriptionValidator.ValidateOptional(command.Description);
+        if (!descCheck.IsSuccess) return descCheck.Error!;
+        string normalizedDescription = descCheck.Value;
 
         WorkflowPreset? resolvedPreset = null;
         if (!string.IsNullOrWhiteSpace(command.PresetId))
@@ -72,6 +66,16 @@ public sealed class CreateManagedSessionHandler(
 
             if (resolvedPreset is null)
                 return PresetErrors.NotFound(command.PresetId.Trim());
+        }
+
+        string canonicalSubject = subjectCheck.Value;
+        string canonicalTopic = topicCheck.Value;
+        if (taxonomyRegistryStore is not null)
+        {
+            var taxRes = await taxonomyRegistryStore.EnsureSubjectAndTopicAsync(canonicalSubject, canonicalTopic, cancellationToken);
+            if (!taxRes.IsSuccess) return taxRes.Error!;
+            canonicalSubject = taxRes.Value.SubjectName;
+            canonicalTopic = taxRes.Value.TopicName;
         }
 
         var sessionId = idGenerator.NewSessionId();
@@ -104,7 +108,7 @@ public sealed class CreateManagedSessionHandler(
             components.FirstOrDefault()?.Id,
             components,
             sessionTitle,
-            command.Description,
+            normalizedDescription,
             canonicalSubject,
             canonicalTopic);
 
@@ -127,7 +131,8 @@ public sealed record CheckoutAgentWorkbenchCommand(
     string TargetDirectory,
     bool CopyUploads = true,
     bool CopySessionJson = true,
-    bool PdfRuntimeReady = true);
+    bool PdfRuntimeReady = true,
+    bool Force = false);
 
 public sealed record CheckoutAgentWorkbenchResponse(
     string SessionId,
@@ -172,7 +177,27 @@ public sealed class CheckoutAgentWorkbenchHandler(
         if (!dirCheck.IsSuccess)
             return dirCheck.Error!;
 
-        var pointerPath = sessionResolver.WritePointerFile(fullTarget, sessionId);
+        var plannedSessionJson = Path.Combine(fullTarget, "session.json");
+        var plannedAgentsMd = Path.Combine(fullTarget, "AGENTS.md");
+        if (!command.Force)
+        {
+            if (command.CopySessionJson && File.Exists(plannedSessionJson))
+            {
+                return new Error(
+                    "File.AlreadyExists",
+                    $"Target file '{plannedSessionJson}' already exists.",
+                    ErrorType.Validation,
+                    Hint: "Pass '--force' to overwrite existing files.");
+            }
+            if (File.Exists(plannedAgentsMd))
+            {
+                return new Error(
+                    "File.AlreadyExists",
+                    $"Target file '{plannedAgentsMd}' already exists.",
+                    ErrorType.Validation,
+                    Hint: "Pass '--force' to overwrite existing files.");
+            }
+        }
 
         var sessionHeader = BuildManagedSessionAgentSection(sessionId, catalogEntry?.Title);
         var extraSections = new List<string>
@@ -184,12 +209,15 @@ public sealed class CheckoutAgentWorkbenchHandler(
         var docsRes = await exportWorkspaceDocsHandler.HandleAsync(
             new ExportWorkspaceDocsCommand(
                 WorkspacePath: fullTarget,
-                OutputFilePath: Path.Combine(fullTarget, "AGENTS.md"),
+                OutputFilePath: plannedAgentsMd,
                 ExtraSections: extraSections,
-                PdfRuntimeReady: command.PdfRuntimeReady),
+                PdfRuntimeReady: command.PdfRuntimeReady,
+                Force: command.Force),
             cancellationToken);
         if (!docsRes.IsSuccess)
             return docsRes.Error!;
+
+        var pointerPath = sessionResolver.WritePointerFile(fullTarget, sessionId);
 
         int copiedUploads = 0;
         if (command.CopyUploads && uploadVaultStore is not null)
@@ -271,7 +299,8 @@ public sealed class CheckoutAgentWorkbenchHandler(
 public sealed record PullSessionMetadataCommand(
     string? SessionId,
     string OutputDirectory,
-    bool IncludeUploads = false);
+    bool IncludeUploads = false,
+    bool Force = false);
 
 public sealed record PullSessionMetadataResponse(
     string SessionId,
@@ -313,13 +342,35 @@ public sealed class PullSessionMetadataHandler(
         if (!dirCheck.IsSuccess)
             return dirCheck.Error!;
 
+        var metadataFilePath = Path.Combine(outDir, "session-metadata.json");
+        var plannedSessionJson = Path.Combine(outDir, "session.json");
+        if (!command.Force)
+        {
+            if (File.Exists(plannedSessionJson))
+            {
+                return new Error(
+                    "File.AlreadyExists",
+                    $"Target file '{plannedSessionJson}' already exists.",
+                    ErrorType.Validation,
+                    Hint: "Pass '--force' to overwrite existing files.");
+            }
+            if (File.Exists(metadataFilePath))
+            {
+                return new Error(
+                    "File.AlreadyExists",
+                    $"Target file '{metadataFilePath}' already exists.",
+                    ErrorType.Validation,
+                    Hint: "Pass '--force' to overwrite existing files.");
+            }
+        }
+
         string? sessionJsonPath = null;
         SessionEditorSnapshot? editorSnapshot = null;
         var doc = await workspaceRepository.LoadSessionDocumentAsync(sessionId, cancellationToken);
         if (doc is not null)
         {
             editorSnapshot = SessionDocumentProjector.ProjectSnapshot(doc);
-            sessionJsonPath = Path.Combine(outDir, "session.json");
+            sessionJsonPath = plannedSessionJson;
             await File.WriteAllTextAsync(
                 sessionJsonPath,
                 WorkspaceIrProjector.ProjectSessionToIrJson(doc.Session),
@@ -339,7 +390,6 @@ public sealed class PullSessionMetadataHandler(
                 cancellationToken);
         }
 
-        var metadataFilePath = Path.Combine(outDir, "session-metadata.json");
         var metadataEnvelope = new
         {
             sessionId,

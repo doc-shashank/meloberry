@@ -50,15 +50,16 @@ public sealed class PkgCliCommand : CliCommand
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "copy", "overwrite" },
                 AllowedValueOptions: EmptySet),
             ["open-for-edit"] = new(
-                "pkg open-for-edit <file.mbypkg> [-o, --out dir] [--activate-bridge]",
+                "pkg open-for-edit <file.mbypkg> [-o, --out dir] [--activate-bridge] [--force]",
                 "Unpacks a .mbypkg archive into a managed session (when -o omitted) or an editable folder with canonical session.json + assets/.",
                 OptionsHelp:
                 [
                     "-o, --out <dir>    Target editable folder (emits canonical session.json + assets/; allocates a managed session if omitted).",
-                    "--activate-bridge  Also generate AGENTS.md, mby_builder.py, and ./docs/ inside the unpacked folder."
+                    "--activate-bridge  Also generate AGENTS.md, mby_builder.py, and ./docs/ inside the unpacked folder.",
+                    "--force            Overwrite an existing session.json in the destination folder."
                 ],
                 Examples: ["mby pkg open-for-edit ./chapter2.mbypkg -o ./edit_ws --activate-bridge --json"],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "activate-bridge" },
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "activate-bridge", "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" })
         };
 
@@ -235,7 +236,8 @@ public sealed class PkgCliCommand : CliCommand
                     new OpenPackageForEditingCommand(
                         PackagePath: pkgPath,
                         WorkingDirectory: context.GetOptionValue("out"),
-                        ActivateAgentBridge: context.HasFlag("activate-bridge")),
+                        ActivateAgentBridge: context.HasFlag("activate-bridge"),
+                        Force: context.HasFlag("force")),
                     context.CancellationToken);
                 if (!res.IsSuccess) return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 

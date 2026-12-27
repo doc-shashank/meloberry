@@ -208,6 +208,7 @@ public sealed class CheckCliCommand : CliCommand
                 report.MissingSpecs,
                 report.InvalidSpecs,
                 warnings = report.Warnings,
+                issues = report.Issues,
                 incompleteComponents
             };
         }
@@ -216,6 +217,11 @@ public sealed class CheckCliCommand : CliCommand
         {
             var sb = new StringBuilder();
             sb.AppendLine($"Session Readiness: {(r.IsReady ? "READY" : "INCOMPLETE")} ({r.FilledSpecs}/{r.TotalSpecs} filled, {r.MissingSpecs} missing, {r.InvalidSpecs} invalid)");
+            if (r.Issues is { Count: > 0 })
+            {
+                foreach (var iss in r.Issues)
+                    sb.AppendLine($"  ! [{iss.Code}] {iss.Path}: {iss.Message}");
+            }
             foreach (var c in r.Components)
             {
                 sb.AppendLine($"  - [{(c.IsReady ? "OK" : "TODO")}] {c.ComponentId} ({c.Title}): {c.FilledSpecs}/{c.TotalSpecs}");

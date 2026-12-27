@@ -31,6 +31,10 @@ public sealed class SqliteWorkspaceRepository(
         SessionStudioMetadata? studioMeta = null,
         CancellationToken cancellationToken = default)
     {
+        var idCheck = SessionIdValidator.Validate(session.Id);
+        if (!idCheck.IsSuccess)
+            throw new ArgumentException(idCheck.Error!.Description, nameof(session));
+
         if (taxonomyRegistryStore is not null &&
             !string.IsNullOrWhiteSpace(session.Subject) &&
             !string.IsNullOrWhiteSpace(session.Topic))
@@ -51,21 +55,49 @@ public sealed class SqliteWorkspaceRepository(
 
     public async Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
-        var storageDirectory = row?.StorageDirectory ?? Path.Combine(storageOptions.SessionsDirectory, sessionId);
+        var idCheck = SessionIdValidator.Validate(sessionId);
+        if (!idCheck.IsSuccess)
+            throw new ArgumentException(idCheck.Error!.Description, nameof(sessionId));
 
-        transactionManager.NotifyWorkspaceDeleting(storageDirectory);
-        await catalogStore.DeleteEntryAsync(sessionId, cancellationToken);
+        if (!PathConfinement.TryResolveInside(storageOptions.SessionsDirectory, idCheck.Value, out var confinedDefaultDir))
+            throw new ArgumentException($"Session ID '{sessionId}' resolves outside the sessions directory.", nameof(sessionId));
+
+        var row = await catalogStore.GetRowAsync(idCheck.Value, cancellationToken);
+        var candidateDir = row?.StorageDirectory ?? confinedDefaultDir;
+        bool dirConfined = PathConfinement.TryResolveInsideAllowingAbsolute(
+            storageOptions.SessionsDirectory,
+            candidateDir,
+            out var safeStorageDir);
+
+        if (dirConfined)
+            transactionManager.NotifyWorkspaceDeleting(safeStorageDir);
+
+        await catalogStore.DeleteEntryAsync(idCheck.Value, cancellationToken);
 
         if (uploadVaultStore is not null)
-            await uploadVaultStore.UnlinkSessionAsync(sessionId, pruneOrphans: false, cancellationToken);
+            await uploadVaultStore.UnlinkSessionAsync(idCheck.Value, pruneOrphans: false, cancellationToken);
 
-        var dbPath = row?.DbPath ?? Path.Combine(storageDirectory, $"{sessionId}.db");
-        SqlitePoolCleaner.ClearPoolForDatabase(dbPath);
-        SqlitePoolCleaner.ClearPoolsInDirectory(storageDirectory);
+        var candidateDbPath = row?.DbPath ?? (dirConfined ? Path.Combine(safeStorageDir, $"{idCheck.Value}.db") : null);
+        string safeDbPath = string.Empty;
+        bool dbConfined = !string.IsNullOrWhiteSpace(candidateDbPath) &&
+            PathConfinement.TryResolveInsideAllowingAbsolute(
+                storageOptions.SessionsDirectory,
+                candidateDbPath,
+                out safeDbPath);
+        if (dbConfined)
+            SqlitePoolCleaner.ClearPoolForDatabase(safeDbPath);
 
-        if (Directory.Exists(storageDirectory))
-            Directory.Delete(storageDirectory, recursive: true);
+        if (dirConfined)
+        {
+            SqlitePoolCleaner.ClearPoolsInDirectory(safeStorageDir);
+            if (Directory.Exists(safeStorageDir))
+                Directory.Delete(safeStorageDir, recursive: true);
+        }
+
+        if (dbConfined && File.Exists(safeDbPath))
+        {
+            try { File.Delete(safeDbPath); } catch { /* Best-effort cleanup of orphaned confined DB */ }
+        }
 
         if (taxonomyRegistryStore is not null)
             await taxonomyRegistryStore.RefreshOrphanStatesAsync(cancellationToken);
@@ -83,9 +115,19 @@ public sealed class SqliteWorkspaceRepository(
 
     public async Task<SessionDocumentContext?> LoadSessionDocumentAsync(string sessionId, CancellationToken cancellationToken = default)
     {
-        var row = await catalogStore.GetRowAsync(sessionId, cancellationToken);
-        var dbPath = row?.DbPath ?? Path.Combine(storageOptions.SessionsDirectory, sessionId, $"{sessionId}.db");
-        var storageDir = row?.StorageDirectory ?? Path.Combine(storageOptions.SessionsDirectory, sessionId);
+        var idCheck = SessionIdValidator.Validate(sessionId);
+        if (!idCheck.IsSuccess)
+            return null;
+
+        var row = await catalogStore.GetRowAsync(idCheck.Value, cancellationToken);
+        string? defaultDir = PathConfinement.TryResolveInside(storageOptions.SessionsDirectory, idCheck.Value, out var confinedDir)
+            ? confinedDir
+            : null;
+        var storageDir = row?.StorageDirectory ?? defaultDir;
+        if (string.IsNullOrWhiteSpace(storageDir))
+            return null;
+
+        var dbPath = row?.DbPath ?? Path.Combine(storageDir, $"{idCheck.Value}.db");
         if (!File.Exists(dbPath))
             return null;
 
@@ -227,6 +269,11 @@ public sealed class SqliteWorkspaceRepository(
         string? topic = null,
         CancellationToken cancellationToken = default)
     {
+        var idCheck = SessionIdValidator.Validate(sessionId);
+        if (!idCheck.IsSuccess)
+            return idCheck.Error!;
+        sessionId = idCheck.Value;
+
         string? trimmedTitle = null;
         if (title is not null)
         {
@@ -247,9 +294,14 @@ public sealed class SqliteWorkspaceRepository(
             return new Error("Session.StorageMissing", missingMsg, ErrorType.NotFound);
         }
 
-        string? trimmedDescription = hasDescription
-            ? (string.IsNullOrWhiteSpace(description) ? null : description.Trim())
-            : row.Description;
+        string? trimmedDescription = row.Description;
+        if (hasDescription)
+        {
+            var descRes = SessionDescriptionValidator.ValidateOptional(description);
+            if (!descRes.IsSuccess)
+                return descRes.Error!;
+            trimmedDescription = string.IsNullOrEmpty(descRes.Value) ? null : descRes.Value;
+        }
         string? updatedSubject = null;
         string? updatedTopic = null;
         if (subject is not null || topic is not null)

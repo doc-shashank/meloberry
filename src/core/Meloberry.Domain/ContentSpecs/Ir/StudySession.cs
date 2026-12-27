@@ -44,10 +44,17 @@ public sealed class StudySession
         string id,
         string workingDirectory,
         string? subject = null,
-        string? topic = null) =>
-        string.IsNullOrWhiteSpace(workingDirectory)
-            ? SessionErrors.InvalidWorkingDirectory(workingDirectory)
-            : new StudySession(id, workingDirectory, null, [], id, string.Empty, subject, topic);
+        string? topic = null)
+    {
+        var idCheck = SessionIdValidator.Validate(id);
+        if (!idCheck.IsSuccess)
+            return idCheck.Error!;
+
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+            return SessionErrors.InvalidWorkingDirectory(workingDirectory);
+
+        return new StudySession(idCheck.Value, workingDirectory, null, [], idCheck.Value, string.Empty, subject, topic);
+    }
 
     public static StudySession Rehydrate(
         string id,
@@ -69,7 +76,11 @@ public sealed class StudySession
 
     public Result SetDescription(string description)
     {
-        Description = (description ?? string.Empty).Trim();
+        var descCheck = SessionDescriptionValidator.ValidateOptional(description);
+        if (!descCheck.IsSuccess)
+            return descCheck.Error!;
+
+        Description = descCheck.Value;
         return Result.Success();
     }
 

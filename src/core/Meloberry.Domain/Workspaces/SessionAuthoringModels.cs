@@ -76,6 +76,14 @@ public sealed record SessionComponentReadiness(
     bool IsReady,
     IReadOnlyList<SessionSpecReadinessItem> Specs);
 
+public sealed record SessionReadinessIssue(
+    string Path,
+    string Code,
+    string Message,
+    string? ComponentId = null,
+    string? SpecId = null,
+    string? Hint = null);
+
 public sealed record SessionReadinessReport(
     bool IsReady,
     int TotalSpecs,
@@ -83,7 +91,8 @@ public sealed record SessionReadinessReport(
     int MissingSpecs,
     IReadOnlyList<SessionComponentReadiness> Components,
     int InvalidSpecs = 0,
-    IReadOnlyList<DiagnosticWarning>? Warnings = null);
+    IReadOnlyList<DiagnosticWarning>? Warnings = null,
+    IReadOnlyList<SessionReadinessIssue>? Issues = null);
 
 public sealed record SessionMutationOutcome(
     string Op,

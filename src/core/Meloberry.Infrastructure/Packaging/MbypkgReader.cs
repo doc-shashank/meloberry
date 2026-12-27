@@ -19,6 +19,7 @@ internal static class MbypkgReader
     private const long MaxEntryBytes = 50L * 1024 * 1024;
     private const long MaxTotalBytes = 250L * 1024 * 1024;
     private const long MaxCoverThumbnailBytes = 2L * 1024 * 1024;
+    private const int MaxArchiveEntries = 1000;
     private const string SupportedImportPackageVersion = "0.0";
 
     private sealed record ValidatedPackageManifest(
@@ -628,6 +629,14 @@ internal static class MbypkgReader
         long initialBytesRead,
         CancellationToken cancellationToken)
     {
+        if (archive.Entries.Count > MaxArchiveEntries)
+        {
+            return new Error(
+                "Package.TooManyEntries",
+                $"Archive contains {archive.Entries.Count} entries, exceeding the maximum allowed limit of {MaxArchiveEntries}.",
+                ErrorType.Validation);
+        }
+
         var entriesByPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in archive.Entries)
@@ -889,8 +898,8 @@ internal static class MbypkgReader
             return false;
         if (normPath.StartsWith('/') || normPath.Contains(':'))
             return false;
-        var segments = normPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length > 0 && !segments.Any(s => s is "." or "..");
+        var segments = normPath.Split('/');
+        return segments.Length > 0 && segments.All(WindowsPathSegmentValidator.IsSafeSegment);
     }
 
     private static bool IsValidSha256Hex(string? value)
@@ -949,12 +958,7 @@ internal static class MbypkgReader
     }
 
     private static bool IsSafeSingleSegmentId(string? id) =>
-        !string.IsNullOrWhiteSpace(id) &&
-        id is not ("." or "..") &&
-        !Path.IsPathRooted(id) &&
-        !id.Contains('/') && !id.Contains('\\') &&
-        !id.Contains("..", StringComparison.Ordinal) &&
-        id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+        SessionIdValidator.Validate(id).IsSuccess;
 
     private static bool IsSafeRelativeAssetPath(string? path, string storageDir) =>
         string.IsNullOrWhiteSpace(path) ||

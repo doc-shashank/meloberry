@@ -8,7 +8,8 @@ public sealed record ExportWorkspaceDocsCommand(
     string? WorkspacePath = null,
     string? OutputFilePath = null,
     IReadOnlyList<string>? ExtraSections = null,
-    bool PdfRuntimeReady = true);
+    bool PdfRuntimeReady = true,
+    bool Force = false);
 
 public sealed record ExportWorkspaceDocsResponse(
     string Version,
@@ -38,18 +39,65 @@ public sealed class ExportWorkspaceDocsHandler(
         var fullWs = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(command.WorkspacePath));
 
         var docFiles = WorkspaceDocsRenderer.RenderAll(specRegistry);
-        var exported = new List<string>(docFiles.Count + 1);
-
+        var resolvedDocTargets = new List<(string RelPath, string TargetFile, string Content)>(docFiles.Count);
         foreach (var (relPath, content) in docFiles)
         {
-            var targetFile = Path.Combine(fullWs, relPath.Replace('/', Path.DirectorySeparatorChar));
+            if (!PathConfinement.TryResolveInside(fullWs, relPath, out var targetFile))
+            {
+                return new Error(
+                    "Session.InvalidPath",
+                    $"Documentation export target '{relPath}' escapes workspace directory '{fullWs}' or traverses a symlink/junction.",
+                    ErrorType.Validation);
+            }
+            resolvedDocTargets.Add((relPath, targetFile, content));
+        }
+
+        string agentsPath;
+        if (string.IsNullOrWhiteSpace(command.OutputFilePath))
+        {
+            if (!PathConfinement.TryResolveInside(fullWs, "AGENTS.md", out agentsPath))
+            {
+                return new Error(
+                    "Session.InvalidPath",
+                    $"Documentation export target 'AGENTS.md' escapes workspace directory '{fullWs}' or traverses a symlink/junction.",
+                    ErrorType.Validation);
+            }
+        }
+        else
+        {
+            agentsPath = workingDirectoryProvider.ResolvePath(command.OutputFilePath.Trim());
+        }
+
+        if (!command.Force)
+        {
+            if (workingDirectoryProvider.FileExists(agentsPath))
+            {
+                return new Error(
+                    "File.AlreadyExists",
+                    $"Target file '{agentsPath}' already exists.",
+                    ErrorType.Validation,
+                    Hint: "Pass '--force' to overwrite existing files.");
+            }
+
+            foreach (var (_, targetFile, _) in resolvedDocTargets)
+            {
+                if (workingDirectoryProvider.FileExists(targetFile))
+                {
+                    return new Error(
+                        "File.AlreadyExists",
+                        $"Target file '{targetFile}' already exists.",
+                        ErrorType.Validation,
+                        Hint: "Pass '--force' to overwrite existing files.");
+                }
+            }
+        }
+
+        var exported = new List<string>(resolvedDocTargets.Count + 1);
+        foreach (var (relPath, targetFile, content) in resolvedDocTargets)
+        {
             await fileStore.WriteAllTextAtomicAsync(targetFile, content, cancellationToken);
             exported.Add(relPath);
         }
-
-        var agentsPath = string.IsNullOrWhiteSpace(command.OutputFilePath)
-            ? Path.Combine(fullWs, "AGENTS.md")
-            : workingDirectoryProvider.ResolvePath(command.OutputFilePath.Trim());
 
         IReadOnlyList<string> extraSections = command.ExtraSections is { Count: > 0 }
             ? command.ExtraSections

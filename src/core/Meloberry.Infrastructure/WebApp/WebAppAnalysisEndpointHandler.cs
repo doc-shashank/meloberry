@@ -14,10 +14,60 @@ internal static class WebAppAnalysisEndpointHandler
         HttpListenerContext ctx,
         string fullDir,
         IServiceScopeFactory scopeFactory,
+        int listeningPort,
         bool exitAfterFirstAnalysis,
         Action<LiveAnalysisCapturedEvent>? onAnalysisCaptured,
         CancellationToken cancellationToken)
     {
+        var rawContentType = ctx.Request.ContentType ?? string.Empty;
+        var mediaType = rawContentType.Split(';', 2)[0].Trim();
+        if (!string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            await LocalHttpServerLoop.TryWriteJsonAsync(
+                ctx.Response,
+                415,
+                new { saved = false, error = "Unsupported Media Type: Content-Type must be application/json." },
+                cancellationToken);
+            return false;
+        }
+
+        var origin = ctx.Request.Headers["Origin"];
+        if (!string.IsNullOrWhiteSpace(origin) && !LocalHttpServerLoop.IsAllowedLoopbackOrigin(origin, listeningPort))
+        {
+            await LocalHttpServerLoop.TryWriteJsonAsync(
+                ctx.Response,
+                403,
+                new { saved = false, error = "Forbidden: cross-origin requests are not allowed." },
+                cancellationToken);
+            return false;
+        }
+
+        var secFetchSite = ctx.Request.Headers["Sec-Fetch-Site"]?.Trim();
+        if (!string.IsNullOrWhiteSpace(secFetchSite) &&
+            !string.Equals(secFetchSite, "same-origin", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(secFetchSite, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            await LocalHttpServerLoop.TryWriteJsonAsync(
+                ctx.Response,
+                403,
+                new { saved = false, error = "Forbidden: cross-site requests are not allowed." },
+                cancellationToken);
+            return false;
+        }
+
+        var referer = ctx.Request.Headers["Referer"];
+        if (string.IsNullOrWhiteSpace(origin) &&
+            !string.IsNullOrWhiteSpace(referer) &&
+            !LocalHttpServerLoop.IsAllowedLoopbackOrigin(referer, listeningPort))
+        {
+            await LocalHttpServerLoop.TryWriteJsonAsync(
+                ctx.Response,
+                403,
+                new { saved = false, error = "Forbidden: cross-origin referer is not allowed." },
+                cancellationToken);
+            return false;
+        }
+
         var (tooLarge, body) = await LocalHttpServerLoop.ReadRequestBodyBoundedAsync(
             ctx.Request, MaxAnalysisRequestBodyBytes, cancellationToken);
         if (tooLarge)

@@ -12,7 +12,7 @@ namespace Meloberry.Cli.Commands;
 public sealed partial class PdfCliCommand : CliCommand
 {
     private const string UsageText =
-        "pdf <runtime|unpack|outline|text|index|extract|render|ocr|latex|masks|ls|get|cache> [args...] [--workspace dir] [--json]";
+        "pdf <runtime|unpack|outline|text|index|extract|render|ocr|latex|masks|ls|get|cache> [args...] [options]";
 
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> ClearablePdfTextFields = new(StringComparer.OrdinalIgnoreCase) { "label" };

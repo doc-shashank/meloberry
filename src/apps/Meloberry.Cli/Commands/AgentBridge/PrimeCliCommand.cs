@@ -11,15 +11,16 @@ public sealed class PrimeCliCommand : CliCommand
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
         {
             ["docs"] = new(
-                Usage: "prime [docs] [--workspace dir] [-o file]",
+                Usage: "prime [docs] [--workspace dir] [-o file] [--force]",
                 Description: "Exports full specification docs + mby_builder.py + AGENTS.md to the active workspace (default when subcommand is omitted).",
                 OptionsHelp:
                 [
                     "--workspace <dir>  Optional workspace path recorded in AGENTS.md.",
-                    "-o, --out <file>   Optional output file path for generated AGENTS.md."
+                    "-o, --out <file>   Optional output file path for generated AGENTS.md.",
+                    "--force            Overwrite existing AGENTS.md or documentation files."
                 ],
                 Examples: ["mby prime", "mby prime docs --workspace ./my_ws --json"],
-                AllowedFlagOptions: EmptySet,
+                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "force" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" }),
             ["prompt"] = new(
                 Usage: "prime prompt [--workspace dir] [--session id] [--mode direct|liveAgent] [--role text] [--plain-text] [-o file]",
@@ -48,7 +49,7 @@ public sealed class PrimeCliCommand : CliCommand
             Usage: "prime [docs|prompt] [options]",
             Description: "Exports full specification docs + mby_builder.py + AGENTS.md ('prime docs', default) or renders a compact agent prompt ('prime prompt').",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: EmptySet,
+            AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "force" },
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" },
             Prerequisites: "Defaults to 'prime docs' when invoked bare. Use 'prime prompt' for compact session-aware prompts.",
             Examples:
@@ -89,7 +90,8 @@ public sealed class PrimeCliCommand : CliCommand
                     new ExportWorkspaceDocsCommand(
                         WorkspacePath: context.GetTrimmedOptionValue("workspace"),
                         OutputFilePath: context.GetTrimmedOptionValue("out"),
-                        PdfRuntimeReady: pdfRuntimeReady),
+                        PdfRuntimeReady: pdfRuntimeReady,
+                        Force: context.HasFlag("force")),
                     context.CancellationToken);
                 if (!res.IsSuccess)
                     return res.ToExitCode(context.Console, context.GlobalOptions.Json);

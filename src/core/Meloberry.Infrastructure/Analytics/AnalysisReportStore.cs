@@ -185,6 +185,8 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
         }
     }
 
+    private const int MaxFlashcardRatingCount = 1_000_000;
+
     private static bool IsValidReport(SessionAnalysisReport? r, out string reason)
     {
         if (r is null ||
@@ -199,12 +201,74 @@ public sealed class AnalysisReportStore(IWorkingDirectoryProvider workingDirecto
             return false;
         }
 
+        var wsIdCheck = SessionIdValidator.Validate(r.WorkspaceId.Trim());
+        if (!wsIdCheck.IsSuccess)
+        {
+            reason = $"Invalid workspaceId '{r.WorkspaceId}': {wsIdCheck.Error!.Description}";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(r.CompletedAtUtc) &&
+            !DateTimeOffset.TryParse(r.CompletedAtUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out _))
+        {
+            reason = $"Invalid completedAtUtc timestamp '{r.CompletedAtUtc}'. Expected an ISO-8601 UTC timestamp.";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(r.StartedAtUtc) &&
+            !DateTimeOffset.TryParse(r.StartedAtUtc.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out _))
+        {
+            reason = $"Invalid startedAtUtc timestamp '{r.StartedAtUtc}'. Expected an ISO-8601 UTC timestamp.";
+            return false;
+        }
+
+        if (r.TotalDurationMs < 0 || r.IdlePausedMs < 0)
+        {
+            reason = "totalDurationMs and idlePausedMs must be non-negative.";
+            return false;
+        }
+
+        var sum = r.Summary;
+        if (sum.TotalSlides < 0 || sum.GradedTotal < 0 ||
+            sum.GradedCorrectFirstTry < 0 || sum.GradedCorrectFinal < 0 ||
+            sum.FlashcardTotal < 0 || sum.ArticleSlidesViewed < 0 ||
+            !double.IsFinite(sum.GradedAccuracyPercent) ||
+            sum.GradedAccuracyPercent is < 0 or > 100)
+        {
+            reason = "summary contains negative counts or an out-of-range gradedAccuracyPercent (must be 0..100).";
+            return false;
+        }
+
+        var fr = sum.FlashcardRatings;
+        if (fr.Again is < 0 or > MaxFlashcardRatingCount ||
+            fr.Hard is < 0 or > MaxFlashcardRatingCount ||
+            fr.Good is < 0 or > MaxFlashcardRatingCount ||
+            fr.Easy is < 0 or > MaxFlashcardRatingCount)
+        {
+            reason = $"summary.flashcardRatings values must be within [0..{MaxFlashcardRatingCount}].";
+            return false;
+        }
+
         for (int i = 0; i < r.Slides.Count; i++)
         {
             var slide = r.Slides[i];
             if (slide is null)
             {
                 reason = $"slides[{i}] cannot be null.";
+                return false;
+            }
+
+            if (slide.SlideIndex < 0 || slide.ActiveTimeSpentMs < 0 || slide.VisitedCount < 0 || slide.IdlePausedMs < 0 ||
+                slide.CheckAttempts is < 0 || slide.FlipCount is < 0)
+            {
+                reason = $"slides[{i}] contains negative index, timing, or attempt counts.";
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(slide.SourceWorkspaceId) &&
+                !SessionIdValidator.Validate(slide.SourceWorkspaceId.Trim()).IsSuccess)
+            {
+                reason = $"slides[{i}].sourceWorkspaceId '{slide.SourceWorkspaceId}' is not a valid session ID.";
                 return false;
             }
 

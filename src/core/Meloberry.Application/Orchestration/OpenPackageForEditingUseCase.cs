@@ -12,7 +12,8 @@ public sealed record OpenPackageForEditingCommand(
     string PackagePath,
     string? WorkingDirectory = null,
     bool ActivateAgentBridge = false,
-    bool PdfRuntimeReady = true);
+    bool PdfRuntimeReady = true,
+    bool Force = false);
 
 public sealed record OpenPackageForEditingResponse(
     string WorkspacePath,
@@ -79,6 +80,19 @@ public sealed class OpenPackageForEditingHandler(
         catch (Exception ex)
         {
             return SessionAuthoringErrors.InvalidPath(command.WorkingDirectory ?? string.Empty, ex.Message);
+        }
+
+        if (managedSessionId is null && !command.Force)
+        {
+            var existingSessionJson = Path.Combine(workDir, "session.json");
+            if (workingDirectoryProvider.FileExists(existingSessionJson))
+            {
+                return new Error(
+                    "File.AlreadyExists",
+                    $"Target file '{existingSessionJson}' already exists.",
+                    ErrorType.Validation,
+                    Hint: "Pass '--force' to overwrite existing files.");
+            }
         }
 
         var unpackRes = await packageExporter.UnpackPackageAsync(

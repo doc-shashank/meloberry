@@ -17,6 +17,7 @@ public sealed record FigureLabelMask(
     PolygonRegion? Polygon = null)
 {
     public const string DefaultSolidColorHex = "#1E293B";
+    public const int MaxLabelLength = 200;
 
     public static Result<FigureLabelMask> Create(
         int index,
@@ -32,6 +33,20 @@ public sealed record FigureLabelMask(
         var boundsCheck = boundingBox.ValidateWithinPage(page.WidthPts, page.HeightPts);
         if (!boundsCheck.IsSuccess) return boundsCheck.Error!;
 
+        string? normalizedLabel = null;
+        if (labelText is not null)
+        {
+            if (labelText.Any(char.IsControl))
+                return FigureErrors.InvalidMaskLabel("Label cannot contain control characters or newlines.");
+
+            var trimmedLabel = labelText.Trim();
+            if (trimmedLabel.Length > MaxLabelLength)
+                return FigureErrors.InvalidMaskLabel($"Label cannot exceed {MaxLabelLength} characters (got {trimmedLabel.Length}).");
+
+            if (trimmedLabel.Length > 0)
+                normalizedLabel = trimmedLabel;
+        }
+
         string? normalizedColor = null;
         if (!string.IsNullOrWhiteSpace(colorHex))
         {
@@ -44,7 +59,7 @@ public sealed record FigureLabelMask(
             normalizedColor = DefaultSolidColorHex;
         }
 
-        return new FigureLabelMask(index, boundingBox, string.IsNullOrWhiteSpace(labelText) ? null : labelText.Trim(), style, normalizedColor);
+        return new FigureLabelMask(index, boundingBox, normalizedLabel, style, normalizedColor);
     }
 
     public static Result<FigureLabelMask> Create(
