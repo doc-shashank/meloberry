@@ -1,46 +1,46 @@
-using Meloberry.Application.Drafting;
-using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.WebApp;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Application.Orchestration;
 
-public sealed record GetDraftCanvasHtmlQuery(
+public sealed record GetSessionCanvasHtmlQuery(
+    string? SessionId = null,
     string? WorkspacePath = null,
     string? ComponentId = null,
     string? QuestionSpecId = null,
     string? AppTheme = null);
 
-public sealed record GetDraftCanvasHtmlResult(
+public sealed record GetSessionCanvasHtmlResult(
     string Html,
     string ActiveComponentId,
     string? ActiveQuestionSpecId);
 
-public sealed class GetDraftCanvasHtmlHandler(
-    IDraftRepository draftRepository,
+public sealed class GetSessionCanvasHtmlHandler(
+    GetSessionEditorHandler getSessionEditorHandler,
     ILayoutRepository layoutRepository,
-    IWorkingDirectoryProvider workingDirectoryProvider,
     IDraftCanvasPageBuilder canvasPageBuilder,
     IAssetUrlResolver? assetUrlResolver = null)
 {
-    public async Task<Result<GetDraftCanvasHtmlResult>> HandleAsync(
-        GetDraftCanvasHtmlQuery query,
+    public async Task<Result<GetSessionCanvasHtmlResult>> HandleAsync(
+        GetSessionCanvasHtmlQuery query,
         CancellationToken cancellationToken = default)
     {
-        var workspaceDir = string.IsNullOrWhiteSpace(query.WorkspacePath)
-            ? workingDirectoryProvider.GetCurrentDirectory()
-            : query.WorkspacePath.Trim();
+        var editorRes = await getSessionEditorHandler.HandleAsync(
+            new GetSessionEditorQuery(query.SessionId, query.WorkspacePath),
+            cancellationToken);
+        if (!editorRes.IsSuccess) return editorRes.Error!;
 
-        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(workspaceDir, cancellationToken);
-        if (!draftRes.IsSuccess) return draftRes.Error!;
-        var draft = draftRes.Value;
+        var snapshot = editorRes.Value.Session;
+        var workspaceDir = editorRes.Value.WorkspacePath;
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
 
-        var activeComponents = draft.Components;
-        BlueprintComponent? activeComp = null;
+        var activeComponents = snapshot.Components ?? [];
+        SessionEditorComponent? activeComp = null;
         if (!string.IsNullOrWhiteSpace(query.ComponentId))
         {
             activeComp = activeComponents.FirstOrDefault(c =>
@@ -51,7 +51,7 @@ public sealed class GetDraftCanvasHtmlHandler(
         string activeCompId = activeComp?.Id ?? string.Empty;
         string? activeQuestionSpecId = null;
 
-        if (activeComp is { Kind: BlueprintComponentKind.Quiz, OrderedItems.Count: > 0 })
+        if (activeComp is { Kind: ComponentKind.Quiz, OrderedItems.Count: > 0 })
         {
             if (!string.IsNullOrWhiteSpace(query.QuestionSpecId))
             {
@@ -62,7 +62,7 @@ public sealed class GetDraftCanvasHtmlHandler(
             activeQuestionSpecId ??= activeComp.OrderedItems[0].Id;
         }
 
-        var canvasModel = ToCanvasDraftModel(draft, activeComponents);
+        var canvasModel = ToCanvasDraftModel(workspaceDir, activeComponents);
         var html = await canvasPageBuilder.BuildHtmlAsync(
             canvasModel,
             workspaceDir,
@@ -72,18 +72,18 @@ public sealed class GetDraftCanvasHtmlHandler(
             query.AppTheme,
             assetUrlResolver,
             cancellationToken);
-        return Result<GetDraftCanvasHtmlResult>.Success(
-            new GetDraftCanvasHtmlResult(html, activeCompId, activeQuestionSpecId));
+        return Result<GetSessionCanvasHtmlResult>.Success(
+            new GetSessionCanvasHtmlResult(html, activeCompId, activeQuestionSpecId));
     }
 
     private static CanvasDraftModel ToCanvasDraftModel(
-        WorkspaceDraft draft,
-        IReadOnlyList<BlueprintComponent> activeComponents) =>
+        string workspaceDirectory,
+        IReadOnlyList<SessionEditorComponent> activeComponents) =>
         new(
-            draft.WorkingDirectory,
+            workspaceDirectory,
             activeComponents.Select(c => new CanvasComponentModel(
                 c.Id,
-                c.Kind == BlueprintComponentKind.Quiz,
+                c.Kind == ComponentKind.Quiz,
                 c.Title,
                 (c.OrderedItems ?? []).Select(s => new CanvasSpecModel(
                     s.Id,
@@ -94,8 +94,8 @@ public sealed class GetDraftCanvasHtmlHandler(
                         : new CanvasSpecContentModel(
                             Mode: s.Content.Mode switch
                             {
-                                BlueprintContentMode.Data => CanvasContentMode.Data,
-                                BlueprintContentMode.BodyFile => CanvasContentMode.BodyFile,
+                                SpecContentMode.Data => CanvasContentMode.Data,
+                                SpecContentMode.BodyFile => CanvasContentMode.BodyFile,
                                 _ => CanvasContentMode.None
                             },
                             Data: s.Content.Data,

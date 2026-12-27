@@ -2,7 +2,7 @@ import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState, addNotification, getEffectiveExportDirectory } from "../../core/state.js";
 import { mountCustomSelect } from "../../core/dropdown.js";
 
-function openReadinessBlockingModal(issues, { onJumpToSpec } = {}) {
+function openReadinessBlockingModal(issues, { onJumpToSpec, onForceExport } = {}) {
   const existing = document.getElementById("finReadinessModalOverlay");
   if (existing) existing.remove();
 
@@ -24,13 +24,13 @@ function openReadinessBlockingModal(issues, { onJumpToSpec } = {}) {
   window.addEventListener("keydown", onKey, true);
 
   overlay.innerHTML = `
-    <div class="modal-card" style="max-width:540px;">
+    <div class="modal-card" style="max-width:560px;">
       <div class="modal-head">
-        <h3>Fix Incomplete Items Before Export</h3>
+        <h3>Incomplete Items Detected</h3>
         <button type="button" class="btn btn-xs btn-ghost" id="finBlockClose">Close</button>
       </div>
       <div class="modal-body" style="gap:8px;">
-        <p class="muted" style="margin:0;">${issues.length} item${issues.length === 1 ? "" : "s"} must be completed or fixed before exporting:</p>
+        <p class="muted" style="margin:0;">${issues.length} item${issues.length === 1 ? "" : "s"} ${issues.length === 1 ? "is" : "are"} incomplete or invalid. Fix them below, or force export to omit incomplete items:</p>
         <div class="fin-block-list">
           ${issues.map((it) => `
             <div class="fin-block-row">
@@ -43,8 +43,9 @@ function openReadinessBlockingModal(issues, { onJumpToSpec } = {}) {
           `).join("")}
         </div>
       </div>
-      <div class="modal-foot">
-        <button type="button" class="btn btn-h30 btn-ghost" id="finBlockDone">Close</button>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <button type="button" class="btn btn-h30 btn-ghost" id="finBlockDone">Cancel</button>
+        ${onForceExport ? `<button type="button" class="btn btn-h30 btn-primary" id="finBlockForceExport">Force Export (Skip Incomplete)</button>` : ""}
       </div>
     </div>
   `;
@@ -53,6 +54,10 @@ function openReadinessBlockingModal(issues, { onJumpToSpec } = {}) {
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
   overlay.querySelector("#finBlockClose")?.addEventListener("click", close);
   overlay.querySelector("#finBlockDone")?.addEventListener("click", close);
+  overlay.querySelector("#finBlockForceExport")?.addEventListener("click", () => {
+    close();
+    onForceExport?.();
+  });
   for (const btn of overlay.querySelectorAll("[data-block-fix-comp]")) {
     btn.addEventListener("click", () => {
       const compId = btn.dataset.blockFixComp;
@@ -63,7 +68,7 @@ function openReadinessBlockingModal(issues, { onJumpToSpec } = {}) {
   }
 }
 
-export function renderFinalizeView(hostEl, options = {}) {
+export function renderExportView(hostEl, options = {}) {
   const { defaultTarget = "webApp", onOpenInViewer, onJumpToSpec } = options;
   let disposed = false;
   let exportTarget = defaultTarget === "mbypkg" ? "mbypkg" : "webApp";
@@ -113,62 +118,76 @@ export function renderFinalizeView(hostEl, options = {}) {
     return issues;
   };
 
-  const runExport = async () => {
+  const executeExportRpc = async (skipInvalid) => {
+    const defaultExportDir = getEffectiveExportDirectory();
+    const chosenDir = (exportTarget === "webApp" ? webOutDir : pkgOutDir).trim();
+    const result = await rpc.call("session.export", {
+      sessionId: appState.activeSessionId || undefined,
+      workspacePath: appState.activeWorkspaceDir || undefined,
+      exportTarget,
+      skipInvalid: Boolean(skipInvalid),
+      outputParentDirectory: chosenDir || undefined,
+      defaultExportDirectory: chosenDir ? undefined : (defaultExportDir || undefined),
+      themeOverride: exportTarget === "webApp" ? (defaultTheme || undefined) : undefined,
+      includeAllThemes,
+      singleFile,
+      verifyWeb,
+      targetPlatform,
+      includeLayout
+    });
+
+    const viewerTarget = exportTarget === "mbypkg"
+      ? (result?.packagePath || "")
+      : (result?.webAppDirectory || result?.indexHtmlPath || "");
+
+    const skippedCount = Array.isArray(result?.skippedItems) ? result.skippedItems.length : 0;
+    const skipSuffix = skippedCount > 0 ? ` (${skippedCount} incomplete item${skippedCount === 1 ? "" : "s"} skipped)` : "";
+    const toastMsg = exportTarget === "mbypkg"
+      ? `Meloberry package exported successfully${skipSuffix}.`
+      : `WebApp exported successfully${skipSuffix}.`;
+
+    toast(toastMsg, "ok", {
+      durationMs: 5000,
+      actionLabel: viewerTarget && onOpenInViewer ? "View" : undefined,
+      onAction: viewerTarget && onOpenInViewer ? () => onOpenInViewer(viewerTarget) : undefined
+    });
+    addNotification({
+      title: exportTarget === "mbypkg" ? "Package Exported" : "WebApp Exported",
+      message: `${viewerTarget || "Export finished."}${skipSuffix}`,
+      kind: "ok"
+    });
+  };
+
+  const runExport = async (forceSkipInvalid = false) => {
     captureFormValues();
     busy = true;
     paint();
     try {
-      const readiness = await rpc.call("draft.readiness", {
-        workspacePath: appState.activeWorkspaceDir || undefined
-      });
-      if (disposed) return;
+      if (!forceSkipInvalid) {
+        const editorRes = await rpc.call("session.editor.get", {
+          sessionId: appState.activeSessionId || undefined,
+          workspacePath: appState.activeWorkspaceDir || undefined
+        });
+        if (disposed) return;
 
-      const issues = collectReadinessIssues(readiness);
-      if (readiness && (!readiness.isReady || issues.length > 0)) {
-        busy = false;
-        paint();
-        if (issues.length > 0) {
-          openReadinessBlockingModal(issues, { onJumpToSpec });
-        } else {
-          toast("Session has incomplete components. Add at least one filled Article or Quiz.", "warn");
+        const readiness = editorRes?.readiness;
+        const issues = collectReadinessIssues(readiness);
+        if (readiness && (!readiness.isReady || issues.length > 0)) {
+          busy = false;
+          paint();
+          if (issues.length > 0) {
+            openReadinessBlockingModal(issues, {
+              onJumpToSpec,
+              onForceExport: () => void runExport(true)
+            });
+          } else {
+            toast("Session has incomplete components. Add at least one valid Article, Quiz, or Case Study.", "warn");
+          }
+          return;
         }
-        return;
       }
 
-      const defaultExportDir = getEffectiveExportDirectory();
-      const chosenDir = (exportTarget === "webApp" ? webOutDir : pkgOutDir).trim();
-      const result = await rpc.call("draft.finalize", {
-        workspacePath: appState.activeWorkspaceDir || undefined,
-        allowPlaceholders: false,
-        exportTarget,
-        outputParentDirectory: chosenDir || undefined,
-        defaultExportDirectory: chosenDir ? undefined : (defaultExportDir || undefined),
-        themeOverride: exportTarget === "webApp" ? (defaultTheme || undefined) : undefined,
-        includeAllThemes,
-        singleFile,
-        verifyWeb,
-        targetPlatform,
-        includeLayout
-      });
-
-      const viewerTarget = exportTarget === "mbypkg"
-        ? (result?.packagePath || "")
-        : (result?.webAppDirectory || result?.indexHtmlPath || "");
-
-      const toastMsg = exportTarget === "mbypkg"
-        ? "Meloberry package was exported successfully."
-        : "WebApp exported successfully.";
-
-      toast(toastMsg, "ok", {
-        durationMs: 5000,
-        actionLabel: viewerTarget && onOpenInViewer ? "View" : undefined,
-        onAction: viewerTarget && onOpenInViewer ? () => onOpenInViewer(viewerTarget) : undefined
-      });
-      addNotification({
-        title: exportTarget === "mbypkg" ? "Package Exported" : "WebApp Exported",
-        message: viewerTarget || "Export finished.",
-        kind: "ok"
-      });
+      await executeExportRpc(forceSkipInvalid);
     } catch (err) {
       toast(err?.message || "Export failed.", "error");
       addNotification({ title: "Export Failed", message: err?.message || "Export failed.", kind: "err" });
@@ -189,7 +208,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       <div class="step-centered-grid review-grid">
         <div class="step-hero-row">
           <header class="step-hero">
-            <h1 class="step-hero-title">Finalize &amp; Export</h1>
+            <h1 class="step-hero-title">Export Session</h1>
             <p class="step-hero-sub">Export your study session as an offline WebApp or portable <code>.mbypkg</code> archive.</p>
           </header>
         </div>
@@ -295,7 +314,7 @@ export function renderFinalizeView(hostEl, options = {}) {
       }
     });
 
-    hostEl.querySelector("#fin-run")?.addEventListener("click", () => void runExport());
+    hostEl.querySelector("#fin-run")?.addEventListener("click", () => void runExport(false));
   };
 
   paint();

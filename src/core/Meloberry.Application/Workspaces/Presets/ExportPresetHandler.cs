@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
+using Meloberry.Domain.Workspaces.Presets;
 
-namespace Meloberry.Application.Drafting;
+namespace Meloberry.Application.Workspaces.Presets;
 
 public sealed record ExportPresetCommand(
     string OutputFilePath,
+    string? SessionId = null,
     string? WorkspacePath = null,
     string? ComponentId = null,
     string? InputFilePath = null,
@@ -24,7 +25,7 @@ public sealed record ExportPresetResponse(
 
 public sealed class ExportPresetHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
-    IDraftRepository draftRepository,
+    GetSessionEditorHandler getSessionEditorHandler,
     IPresetRepository presetRepository)
 {
     public async Task<Result<ExportPresetResponse>> HandleAsync(ExportPresetCommand command, CancellationToken cancellationToken = default)
@@ -63,40 +64,39 @@ public sealed class ExportPresetHandler(
         }
         else
         {
-            var wsRes = DraftValidationHelpers.ResolveExistingWorkspace(workingDirectoryProvider, command.WorkspacePath);
-            if (!wsRes.IsSuccess) return wsRes.Error!;
+            var editorRes = await getSessionEditorHandler.HandleAsync(
+                new GetSessionEditorQuery(command.SessionId, command.WorkspacePath),
+                cancellationToken);
+            if (!editorRes.IsSuccess) return editorRes.Error!;
 
-            var draftRes = await draftRepository.LoadOrCreateDefaultAsync(wsRes.Value, cancellationToken);
-            if (!draftRes.IsSuccess) return draftRes.Error!;
-
-            var snapshot = draftRes.Value.ToSnapshot();
+            var snapshot = editorRes.Value.Session;
 
             if (!string.IsNullOrWhiteSpace(command.ComponentId))
             {
                 var comp = (snapshot.Components ?? [])
                     .FirstOrDefault(c => string.Equals(c.Id, command.ComponentId.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (comp is null)
-                    return DraftErrors.ComponentNotFound(command.ComponentId);
+                    return SessionAuthoringErrors.ComponentNotFound(command.ComponentId);
 
                 var compName = !string.IsNullOrWhiteSpace(command.Name) ? command.Name.Trim() : comp.Title;
-                var strippedComp = PresetNormalizationHelpers.StripContent(PresetNormalizationHelpers.NormalizeComponent(comp));
+                var presetComp = ToPresetComponent(comp);
                 presetFile = new MbyPresetFile(
                     FormatVersion: 0,
                     Scope: PresetFileScope.Component,
                     Name: compName,
                     Description: string.IsNullOrWhiteSpace(command.Description) ? null : command.Description.Trim(),
                     WorkflowPreset: null,
-                    ComponentPreset: strippedComp);
+                    ComponentPreset: presetComp);
             }
             else
             {
                 var wfName = !string.IsNullOrWhiteSpace(command.Name) ? command.Name.Trim() : (snapshot.Title ?? "Custom Preset");
                 var wfDesc = !string.IsNullOrWhiteSpace(command.Description) ? command.Description.Trim() : (snapshot.Description ?? string.Empty);
+                var presetComps = (snapshot.Components ?? []).Select(ToPresetComponent).ToList();
 
                 var wfPreset = PresetNormalizationHelpers.NormalizeWorkflowPreset(
-                    new WorkflowPreset(string.Empty, wfName, wfDesc, snapshot.Components, false),
-                    isBuiltIn: false,
-                    stripContent: true);
+                    new WorkflowPreset(string.Empty, wfName, wfDesc, presetComps, false),
+                    isBuiltIn: false);
 
                 presetFile = new MbyPresetFile(
                     FormatVersion: 0,
@@ -113,7 +113,7 @@ public sealed class ExportPresetHandler(
             if (BuiltInPresetsCatalog.IsBuiltInId(presetFile.WorkflowPreset.Id))
                 return PresetErrors.BuiltInProtected(presetFile.WorkflowPreset.Id);
 
-            var normalizedWf = PresetNormalizationHelpers.NormalizeWorkflowPreset(presetFile.WorkflowPreset, isBuiltIn: false, stripContent: true);
+            var normalizedWf = PresetNormalizationHelpers.NormalizeWorkflowPreset(presetFile.WorkflowPreset, isBuiltIn: false);
             presetFile = presetFile with { WorkflowPreset = normalizedWf, Name = normalizedWf.Name };
 
             if (PresetNormalizationHelpers.IsSameDirectory(outPath, presetRepository.PresetsDirectory))
@@ -135,6 +135,15 @@ public sealed class ExportPresetHandler(
 
         return new ExportPresetResponse(outPath, presetFile.Scope, presetFile.Name, savedWorkflowPreset);
     }
+
+    private static PresetComponent ToPresetComponent(SessionEditorComponent comp) =>
+        new(
+            comp.Id,
+            comp.Kind,
+            comp.Title,
+            (comp.OrderedItems ?? [])
+                .Select(i => new PresetSpecItem(i.Id, i.Topic, i.InstanceNumber, i.Subtype, i.Notes, i.StageIndex))
+                .ToList());
 
     internal static Result<MbyPresetFile> ParseInlineExportInput(string rawJson, string? nameOverride, string? descOverride)
     {
@@ -163,7 +172,7 @@ public sealed class ExportPresetHandler(
         {
             var rawWfRes = JsonInputLoader.Deserialize<WorkflowPreset>(
                 rawJson,
-                DraftValidationHelpers.JsonOptions,
+                MeloberryJsonOptions.StrictCamelCase,
                 entityLabel: "Workflow preset",
                 emptyErrorCode: "Preset.InvalidFile",
                 nullErrorCode: "Preset.InvalidFile");
@@ -177,8 +186,7 @@ public sealed class ExportPresetHandler(
             var rawDesc = !string.IsNullOrWhiteSpace(descOverride) ? descOverride.Trim() : rawWf.Description;
             var normalizedRawWf = PresetNormalizationHelpers.NormalizeWorkflowPreset(
                 rawWf with { Name = rawName, Description = rawDesc ?? string.Empty },
-                isBuiltIn: false,
-                stripContent: true);
+                isBuiltIn: false);
             return new MbyPresetFile(
                 FormatVersion: 0,
                 Scope: PresetFileScope.Workflow,
@@ -190,7 +198,7 @@ public sealed class ExportPresetHandler(
 
         var fileRes = JsonInputLoader.Deserialize<MbyPresetFile>(
             rawJson,
-            DraftValidationHelpers.JsonOptions,
+            MeloberryJsonOptions.StrictCamelCase,
             entityLabel: "Preset input",
             emptyErrorCode: "Preset.InvalidFile",
             nullErrorCode: "Preset.InvalidFile");
@@ -210,8 +218,8 @@ public sealed class ExportPresetHandler(
         {
             if (file.ComponentPreset is null)
                 return PresetErrors.InvalidFile("Component preset requires 'componentPreset'.");
-            var strippedComp = PresetNormalizationHelpers.StripContent(PresetNormalizationHelpers.NormalizeComponent(file.ComponentPreset));
-            return new MbyPresetFile(0, PresetFileScope.Component, name, desc, null, strippedComp);
+            var normalizedComp = PresetNormalizationHelpers.NormalizeComponent(file.ComponentPreset);
+            return new MbyPresetFile(0, PresetFileScope.Component, name, desc, null, normalizedComp);
         }
 
         if (file.WorkflowPreset is null)
@@ -219,8 +227,7 @@ public sealed class ExportPresetHandler(
 
         var wf = PresetNormalizationHelpers.NormalizeWorkflowPreset(
             file.WorkflowPreset with { Name = name, Description = desc ?? file.WorkflowPreset.Description },
-            isBuiltIn: false,
-            stripContent: true);
+            isBuiltIn: false);
         return new MbyPresetFile(0, PresetFileScope.Workflow, wf.Name, string.IsNullOrWhiteSpace(wf.Description) ? null : wf.Description, wf, null);
     }
 }

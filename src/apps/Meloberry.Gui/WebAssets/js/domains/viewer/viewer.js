@@ -10,6 +10,7 @@ export function createViewerController(containerEl) {
   let busy = false;
   let menuOpen = false;
   let helpOpen = false;
+  let skippedBannerDismissed = false;
 
   let discoveredReqId = 0;
   let openReqId = 0;
@@ -82,8 +83,14 @@ export function createViewerController(containerEl) {
       });
       if (reqId !== openReqId) return;
       session = nextSession;
+      skippedBannerDismissed = false;
       sessionChanged = true;
-      toast(`Opened '${session.title}'.`, "ok");
+      const skippedCount = Array.isArray(session?.skippedItems) ? session.skippedItems.length : 0;
+      if (skippedCount > 0) {
+        toast(`Opened '${session.title}' (${skippedCount} incomplete item${skippedCount === 1 ? "" : "s"} omitted).`, "warn");
+      } else {
+        toast(`Opened '${session.title}'.`, "ok");
+      }
     } catch (err) {
       if (reqId !== openReqId) return;
       toast(err.message, "error");
@@ -311,12 +318,21 @@ export function createViewerController(containerEl) {
   };
 
   const renderIntoPage = (pageHost) => {
+    const skippedItems = Array.isArray(session?.skippedItems) ? session.skippedItems : [];
+    const showSkippedPill = Boolean(session && skippedItems.length > 0 && !skippedBannerDismissed);
     pageHost.innerHTML = `
       <div class="viewer-full">
         <div id="vw-loading-overlay" class="viewer-loading-overlay ${busy ? "" : "hidden"}">
           <div class="viewer-spinner"></div>
           <span class="muted">Loading reader...</span>
         </div>
+
+        ${showSkippedPill ? `
+          <div id="vw-skipped-pill" class="pill pill-warn" style="position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:20;display:inline-flex;align-items:center;gap:8px;padding:6px 12px;box-shadow:0 4px 14px rgba(0,0,0,0.22);">
+            <span>${skippedItems.length} incomplete item${skippedItems.length === 1 ? "" : "s"} omitted from preview</span>
+            <button type="button" id="vw-dismiss-skipped" class="btn btn-xs btn-ghost" style="padding:0 4px;line-height:1;" aria-label="Dismiss">&times;</button>
+          </div>
+        ` : ""}
 
         ${session ? `
           <iframe class="webapp-frame" id="vw-frame" data-session-url="${esc(session.url)}" src="${esc(session.url)}" title="${esc(session.title)}"></iframe>
@@ -387,6 +403,10 @@ export function createViewerController(containerEl) {
     renderDiscoveredSubmenu(pageHost);
     pageHost.querySelector("#vw-frame")?.addEventListener("load", () => {
       postThemeToFrame(pageHost);
+    });
+    pageHost.querySelector("#vw-dismiss-skipped")?.addEventListener("click", () => {
+      skippedBannerDismissed = true;
+      pageHost.querySelector("#vw-skipped-pill")?.remove();
     });
 
     const pickFolder = async () => {

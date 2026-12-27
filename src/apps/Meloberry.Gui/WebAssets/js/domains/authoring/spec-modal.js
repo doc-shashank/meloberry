@@ -186,7 +186,7 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     const reqId = ++validateReqId;
     try {
-      const res = await rpc.call("draft.spec.validate", {
+      const res = await rpc.call("session.spec.validate", {
         topic: spec.topic,
         data: parsed.data || undefined,
         bodyFile: bodyFile || undefined,

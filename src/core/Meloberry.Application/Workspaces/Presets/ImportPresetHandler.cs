@@ -1,8 +1,8 @@
 using Meloberry.Application.Kernel;
-using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces.Presets;
 
-namespace Meloberry.Application.Drafting;
+namespace Meloberry.Application.Workspaces.Presets;
 
 public sealed record ImportPresetCommand(string FilePath);
 
@@ -32,7 +32,7 @@ public sealed class ImportPresetHandler(
             Description = string.IsNullOrWhiteSpace(file.WorkflowPreset.Description) ? (file.Description ?? string.Empty) : file.WorkflowPreset.Description
         };
 
-        var normalized = PresetNormalizationHelpers.NormalizeWorkflowPreset(candidate, isBuiltIn: false, stripContent: true);
+        var normalized = PresetNormalizationHelpers.NormalizeWorkflowPreset(candidate, isBuiltIn: false);
         return await presetRepository.SaveCustomPresetAsync(normalized, explicitTargetFilePath: null, cancellationToken);
     }
 }

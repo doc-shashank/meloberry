@@ -1,16 +1,15 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Application.AgentBridge;
 
 public sealed record PromptRenderInput(
-    WorkspaceDraftSnapshot Draft,
-    DraftReadinessReport Readiness,
-    DraftWorkflowMode? ModeOverride = null,
+    SessionEditorSnapshot Session,
+    SessionReadinessReport Readiness,
+    SessionWorkflowMode? ModeOverride = null,
     bool PdfGuidanceEnabled = true,
     bool PdfRuntimeReady = true,
     string? EducatorRole = null,
@@ -21,7 +20,7 @@ public sealed record PromptRenderResult(
     string PlainText,
     int CharacterCount,
     int ApproximateTokens,
-    DraftReadinessReport Readiness);
+    SessionReadinessReport Readiness);
 
 public static partial class PromptRenderer
 {
@@ -46,14 +45,14 @@ public static partial class PromptRenderer
     {
         ArgumentNullException.ThrowIfNull(input);
 
-        var draft = input.Draft;
-        var mode = input.ModeOverride ?? draft.WorkflowMode;
+        var session = input.Session;
+        var mode = input.ModeOverride ?? session.WorkflowMode;
         const string cmd = "mby";
 
         var markdown = mode switch
         {
-            DraftWorkflowMode.Direct => RenderDirect(draft, input.Readiness, cmd),
-            _ => RenderLiveAgent(draft, input.Readiness, cmd, input.PdfGuidanceEnabled, input.PdfRuntimeReady, input.EducatorRole)
+            SessionWorkflowMode.Direct => RenderDirect(session, input.Readiness, cmd),
+            _ => RenderLiveAgent(session, input.Readiness, cmd, input.PdfGuidanceEnabled, input.PdfRuntimeReady, input.EducatorRole)
         };
 
         var plain = ToPlainText(markdown);
@@ -80,10 +79,10 @@ public static partial class PromptRenderer
         return text.Trim() + "\n";
     }
 
-    private static string RenderDirect(WorkspaceDraftSnapshot draft, DraftReadinessReport readiness, string cmd)
+    private static string RenderDirect(SessionEditorSnapshot session, SessionReadinessReport readiness, string cmd)
     {
         var sb = new StringBuilder();
-        var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
+        var title = string.IsNullOrWhiteSpace(session.Title) ? "Study Module" : session.Title.Trim();
 
         sb.AppendLine($"# Direct Build Readiness — {title}");
         sb.AppendLine();
@@ -92,9 +91,9 @@ public static partial class PromptRenderer
         if (readiness.MissingSpecs > 0) incompleteParts.Add($"{readiness.MissingSpecs} missing");
         if (readiness.InvalidSpecs > 0) incompleteParts.Add($"{readiness.InvalidSpecs} invalid");
         var incompleteText = incompleteParts.Count > 0 ? string.Join(", ", incompleteParts) : "incomplete";
-        sb.AppendLine($"- **Readiness**: {(readiness.IsReady ? "Ready to finalize" : $"Incomplete ({incompleteText})")} — {readiness.FilledSpecs}/{readiness.TotalSpecs} spec(s) filled");
-        if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
-            sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
+        sb.AppendLine($"- **Readiness**: {(readiness.IsReady ? "Ready to build" : $"Incomplete ({incompleteText})")} — {readiness.FilledSpecs}/{readiness.TotalSpecs} spec(s) filled");
+        if (!string.IsNullOrWhiteSpace(session.WorkingDirectory))
+            sb.AppendLine($"- **Workspace**: `{session.WorkingDirectory}`");
         sb.AppendLine();
 
         sb.AppendLine("## Component Checklist");
@@ -135,31 +134,30 @@ public static partial class PromptRenderer
             }
         }
 
-        sb.AppendLine("## Finalize Command");
+        sb.AppendLine("## Build Command");
         sb.AppendLine();
-        var wsArg = string.IsNullOrWhiteSpace(draft.WorkingDirectory) ? "." : draft.WorkingDirectory;
-        var phFlag = draft.AllowPlaceholdersOnFinalize ? " --placeholders" : string.Empty;
+        var targetArg = !string.IsNullOrWhiteSpace(session.SessionId) ? session.SessionId : "./session.json";
         sb.AppendLine("```bash");
-        sb.AppendLine($"{cmd} draft finalize --workspace \"{wsArg}\"{phFlag} --all-themes --verify --json");
+        sb.AppendLine($"{cmd} build \"{targetArg}\" --all-themes --verify --json");
         sb.AppendLine("```");
 
         return sb.ToString().TrimEnd() + "\n";
     }
 
     private static string RenderLiveAgent(
-        WorkspaceDraftSnapshot draft,
-        DraftReadinessReport readiness,
+        SessionEditorSnapshot session,
+        SessionReadinessReport readiness,
         string cmd,
         bool pdfGuidanceEnabled,
         bool pdfRuntimeReady,
         string? educatorRole)
     {
         var sb = new StringBuilder();
-        var title = string.IsNullOrWhiteSpace(draft.Title) ? "Study Module" : draft.Title.Trim();
+        var title = string.IsNullOrWhiteSpace(session.Title) ? "Study Module" : session.Title.Trim();
         var roleLine = string.IsNullOrWhiteSpace(educatorRole)
             ? DefaultEducatorRole
             : $"Role: {educatorRole.Trim()}. Ground every fact, mechanism, and question in the workspace source material below.";
-        var activeComponents = WorkspaceDraft.Rehydrate(draft).Components;
+        var activeComponents = session.Components ?? [];
 
         sb.AppendLine($"# Meloberry Live Agent Task — {title}");
         sb.AppendLine();
@@ -167,11 +165,13 @@ public static partial class PromptRenderer
         sb.AppendLine();
         sb.AppendLine("## Workspace Context");
         sb.AppendLine($"- **Container**: {SessionContainerLabel}");
-        if (!string.IsNullOrWhiteSpace(draft.Description))
-            sb.AppendLine($"- **Description**: {draft.Description.Trim()}");
-        if (!string.IsNullOrWhiteSpace(draft.WorkingDirectory))
-            sb.AppendLine($"- **Workspace**: `{draft.WorkingDirectory}`");
-        sb.AppendLine($"- **Primary Tool**: `{cmd}` (workspace-scoped CLI)");
+        if (!string.IsNullOrWhiteSpace(session.SessionId))
+            sb.AppendLine($"- **Session ID**: `{session.SessionId}`");
+        if (!string.IsNullOrWhiteSpace(session.Description))
+            sb.AppendLine($"- **Description**: {session.Description.Trim()}");
+        if (!string.IsNullOrWhiteSpace(session.WorkingDirectory))
+            sb.AppendLine($"- **Workspace**: `{session.WorkingDirectory}`");
+        sb.AppendLine($"- **Primary Tool**: `{cmd}` (streamlined 14-verb CLI)");
         sb.AppendLine($"- **Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing, {readiness.InvalidSpecs} invalid)");
         sb.AppendLine();
 
@@ -179,36 +179,30 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
-        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then validate and sync atomically into the workspace draft.");
+        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then validate and save/build directly into the unified session store.");
         sb.AppendLine();
-        sb.AppendLine($"1. **Inspect workspace & docs**: Run `{cmd} draft get --workspace . --json` and read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
-        if (pdfGuidanceEnabled && draft.UsePdfExtraction)
+        sb.AppendLine($"1. **Inspect docs & session**: Read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
+        int step = 2;
+        if (pdfGuidanceEnabled && session.UsePdfExtraction)
         {
             var runtimeNote = pdfRuntimeReady
                 ? string.Empty
                 : $" *(Run `{cmd} pdf runtime install` first if the ONNX runtime/model has not been downloaded yet.)*";
-            sb.AppendLine($"2. **Unpack PDF sources & figures (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/` with a compact manifest (or `{cmd} pdf index <pdf>` -> `{cmd} pdf extract <pdf|docId> [selectors...] --workspace . --emit-boxes-json --for relabel --json` for targeted figures; always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
-            sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
-            sb.AppendLine($"4. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.json --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.json --workspace . --json`.");
+            sb.AppendLine($"{step++}. **Unpack PDF sources & figures (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/` with a compact manifest (always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
         }
-        else
-        {
-            sb.AppendLine($"2. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
-            sb.AppendLine($"3. **Pre-flight dry-run & sync**: Run `{cmd} draft sync ./session.json --dry-run --workspace . --json` (checks all specs at once), then `{cmd} draft sync ./session.json --workspace . --json`.");
-        }
-        var checkStep = pdfGuidanceEnabled && draft.UsePdfExtraction ? 5 : 4;
-        var finalizeStep = checkStep + 1;
-        sb.AppendLine($"{checkStep}. **Verify lint & readiness**: Run `{cmd} check draft --workspace . --json` (exits `2` on missing/invalid specs; use `{cmd} check draft --readiness --workspace . --json` for non-failing inspection).");
-        sb.AppendLine($"{finalizeStep}. **Finalize & verify**: Run `{cmd} draft finalize --workspace . --all-themes --verify --json`.");
+        sb.AppendLine($"{step++}. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
+        sb.AppendLine($"{step++}. **Validate Session IR**: Run `{cmd} check ./session.json --json` (exits `2` on any missing/invalid spec).");
+        var sessFlag = !string.IsNullOrWhiteSpace(session.SessionId) ? $" --session {session.SessionId}" : string.Empty;
+        sb.AppendLine($"{step++}. **Save & Build**: Run `{cmd} session save ./session.json{sessFlag} --json` (to persist into the Studio library) or `{cmd} build ./session.json{sessFlag} --all-themes --verify --json` (to compile and verify the offline WebApp).");
         sb.AppendLine();
 
-        AppendSourceMaterial(sb, draft, cmd, includePdfHint: pdfGuidanceEnabled && draft.UsePdfExtraction, pdfRuntimeReady: pdfRuntimeReady);
+        AppendSourceMaterial(sb, session, cmd, includePdfHint: pdfGuidanceEnabled && session.UsePdfExtraction, pdfRuntimeReady: pdfRuntimeReady);
         AppendComponentBlueprint(sb, activeComponents);
 
         return sb.ToString().TrimEnd() + "\n";
     }
 
-    private static void AppendQualityAndStructureRules(StringBuilder sb, IReadOnlyList<BlueprintComponent> activeComponents)
+    private static void AppendQualityAndStructureRules(StringBuilder sb, IReadOnlyList<SessionEditorComponent> activeComponents)
     {
         bool hasExplicitSpecs = activeComponents.Any(c => c.OrderedItems is { Count: > 0 });
 
@@ -227,36 +221,14 @@ public static partial class PromptRenderer
         sb.AppendLine();
     }
 
-    private static void AppendSourceMaterial(StringBuilder sb, WorkspaceDraftSnapshot draft, string cmd, bool includePdfHint, bool pdfRuntimeReady)
+    private static void AppendSourceMaterial(StringBuilder sb, SessionEditorSnapshot session, string cmd, bool includePdfHint, bool pdfRuntimeReady)
     {
-        bool hasText = !string.IsNullOrWhiteSpace(draft.SourceText);
-        bool hasAttachments = draft.Attachments is { Count: > 0 };
-        bool hasFolders = draft.CopiedFolders is { Count: > 0 };
-
-        if (!hasText && !hasAttachments && !hasFolders && !includePdfHint)
+        bool hasText = !string.IsNullOrWhiteSpace(session.SourceText);
+        if (!hasText && !includePdfHint)
             return;
 
         sb.AppendLine("## Source Material");
         sb.AppendLine();
-
-        if (hasAttachments)
-        {
-            sb.AppendLine("### Attached Files");
-            foreach (var att in draft.Attachments!)
-            {
-                var path = string.IsNullOrWhiteSpace(att.RelativePath) ? att.Name : att.RelativePath;
-                sb.AppendLine($"- `{path}`");
-            }
-            sb.AppendLine();
-        }
-
-        if (hasFolders)
-        {
-            sb.AppendLine("### Workspace Reference Folders");
-            foreach (var folder in draft.CopiedFolders!)
-                sb.AppendLine($"- `{folder}`");
-            sb.AppendLine();
-        }
 
         if (includePdfHint)
         {
@@ -273,16 +245,16 @@ public static partial class PromptRenderer
 
         if (hasText)
         {
-            var fence = MakeCodeFence(draft.SourceText);
+            var fence = MakeCodeFence(session.SourceText);
             sb.AppendLine("### Inline Notes");
             sb.AppendLine($"{fence}markdown");
-            sb.AppendLine(draft.SourceText!.Trim());
+            sb.AppendLine(session.SourceText!.Trim());
             sb.AppendLine(fence);
             sb.AppendLine();
         }
     }
 
-    private static void AppendComponentBlueprint(StringBuilder sb, IReadOnlyList<BlueprintComponent> active)
+    private static void AppendComponentBlueprint(StringBuilder sb, IReadOnlyList<SessionEditorComponent> active)
     {
         sb.AppendLine("## Target Structure");
         sb.AppendLine();
@@ -302,14 +274,10 @@ public static partial class PromptRenderer
 
             if (items.Count == 0)
             {
-                if (comp.Kind == BlueprintComponentKind.Quiz)
-                {
+                if (comp.Kind == ComponentKind.Quiz)
                     sb.AppendLine("- Fallback: author **5 `mcq`** questions (default when no quiz specs are selected).");
-                }
                 else
-                {
                     sb.AppendLine("- _No specs selected._");
-                }
                 sb.AppendLine();
                 continue;
             }

@@ -19,7 +19,11 @@ public sealed record LintReportResponse(
     StudySessionCensus? Census = null);
 public sealed record ApplyLintSummary(bool IsClean, int Errors, int Warnings);
 
-internal sealed record ResolvedWorkspaceLint(StudySession Session, string StorageDirectory, LintReportResponse Report);
+internal sealed record ResolvedWorkspaceLint(
+    StudySession Session,
+    string StorageDirectory,
+    LintReportResponse Report,
+    IReadOnlyList<SkippedSessionItem>? SkippedItems = null);
 
 public sealed class LintHandler(
     IWorkspaceEntityLintResolver entityResolver,
@@ -31,18 +35,7 @@ public sealed class LintHandler(
     {
         var resolved = await entityResolver.ResolveEntityAsync(command.Address, cancellationToken);
         if (!resolved.IsSuccess)
-        {
-            if (await entityResolver.IsDraftOnlySessionAsync(command.Address, cancellationToken))
-            {
-                var baseSessionId = command.Address.Split('#')[0].Trim();
-                return new Error(
-                    "Session.NotPublished",
-                    $"Session '{baseSessionId}' is still a draft and has not been finalized yet.",
-                    ErrorType.Validation,
-                    Hint: "Run 'mby draft finalize' first, or use 'mby check draft'.");
-            }
             return new Error("Lint.TargetNotFound", $"Target '{command.Address}' was not found.", ErrorType.NotFound);
-        }
 
         var entity = resolved.Value;
         var issues = new List<LintIssue>();
@@ -52,6 +45,15 @@ public sealed class LintHandler(
         {
             case "session":
                 await LintSessionAsync(entity.Session!, entity.StorageDirectory, issues, verifiedAssets, cancellationToken);
+                var pendingSpecs = await entityResolver.GetPendingSpecsAsync(entity.Session!.Id, cancellationToken);
+                foreach (var p in pendingSpecs)
+                {
+                    issues.Add(new LintIssue(
+                        "Error",
+                        p.ValidationErrorCode ?? "Spec.Pending",
+                        p.Id,
+                        p.ValidationError ?? $"Spec '{p.Id}' ({p.Topic}) in component '{p.ComponentId}' is incomplete or pending validation."));
+                }
                 break;
             case "component":
                 CheckAssetDirectory(entity.StorageDirectory, entity.Component!.Id, issues);
@@ -83,26 +85,54 @@ public sealed class LintHandler(
     }
 
     internal async Task<Result<ResolvedWorkspaceLint>> LintAndResolveWorkspaceAsync(
-        string address, string notFoundCode, string notFoundMessage, CancellationToken cancellationToken)
+        string address,
+        string notFoundCode,
+        string notFoundMessage,
+        CancellationToken cancellationToken,
+        bool skipInvalid = false)
     {
         var resolved = await entityResolver.ResolveEntityAsync(address, cancellationToken);
         if (!resolved.IsSuccess)
             return new Error(notFoundCode, notFoundMessage, ErrorType.NotFound);
 
         var entity = resolved.Value;
-        var issues = new List<LintIssue>();
-        var verifiedAssets = new Dictionary<string, Result>(StringComparer.OrdinalIgnoreCase);
+        if (entity.EntityKind != "session" || entity.Session is null)
+            return new Error(notFoundCode, notFoundMessage, ErrorType.NotFound);
 
-        if (entity.EntityKind == "session" && entity.Session is not null)
+        var pendingSpecs = await entityResolver.GetPendingSpecsAsync(entity.Session.Id, cancellationToken);
+
+        if (skipInvalid)
         {
-            await LintSessionAsync(entity.Session, entity.StorageDirectory, issues, verifiedAssets, cancellationToken);
-            var report = BuildReport(entity.Session.Id, issues, StudySessionCensusCalculator.Compute(entity.Session));
-            return report.ErrorCount > 0
-                ? FailLint(entity.Session.Id, report)
-                : new ResolvedWorkspaceLint(entity.Session, entity.StorageDirectory, report);
+            var sanitized = await SessionRenderSanitizer.SanitizeAsync(
+                entity.Session,
+                pendingSpecs,
+                entity.StorageDirectory,
+                this,
+                cancellationToken);
+            if (!sanitized.IsSuccess)
+                return sanitized.Error!;
+            return new ResolvedWorkspaceLint(
+                sanitized.Value.SanitizedSession,
+                entity.StorageDirectory,
+                sanitized.Value.LintReport,
+                sanitized.Value.SkippedItems.Count > 0 ? sanitized.Value.SkippedItems : null);
         }
 
-        return new Error(notFoundCode, notFoundMessage, ErrorType.NotFound);
+        var issues = new List<LintIssue>();
+        var verifiedAssets = new Dictionary<string, Result>(StringComparer.OrdinalIgnoreCase);
+        await LintSessionAsync(entity.Session, entity.StorageDirectory, issues, verifiedAssets, cancellationToken);
+        foreach (var p in pendingSpecs)
+        {
+            issues.Add(new LintIssue(
+                "Error",
+                p.ValidationErrorCode ?? "Spec.Pending",
+                p.Id,
+                p.ValidationError ?? $"Spec '{p.Id}' ({p.Topic}) in component '{p.ComponentId}' is incomplete or pending validation."));
+        }
+        var report = BuildReport(entity.Session.Id, issues, StudySessionCensusCalculator.Compute(entity.Session));
+        return report.ErrorCount > 0
+            ? FailLint(entity.Session.Id, report)
+            : new ResolvedWorkspaceLint(entity.Session, entity.StorageDirectory, report);
     }
 
     public async Task<LintReportResponse> LintSessionInMemoryAsync(

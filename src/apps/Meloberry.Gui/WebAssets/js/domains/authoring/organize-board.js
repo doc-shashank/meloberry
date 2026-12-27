@@ -54,17 +54,36 @@ export function renderOrganizeView(hostEl, options = {}) {
   let pendingFlipRects = null;
   let readinessState = null;
   let readinessReqSeq = 0;
+  let autoSaveBadgeTimer = null;
+  let autoSavedVisible = false;
+
+  const flashAutoSaved = () => {
+    autoSavedVisible = true;
+    const badge = stripRightEl?.querySelector("#orgAutoSavePill");
+    if (badge) {
+      badge.textContent = "Saved";
+      badge.classList.remove("hidden");
+    }
+    if (autoSaveBadgeTimer) clearTimeout(autoSaveBadgeTimer);
+    autoSaveBadgeTimer = setTimeout(() => {
+      autoSavedVisible = false;
+      stripRightEl?.querySelector("#orgAutoSavePill")?.classList.add("hidden");
+    }, 2200);
+  };
 
   const refreshReadinessBadge = async () => {
-    if (!appState.activeWorkspaceDir || !rpc.isAvailable) return;
+    if ((!appState.activeSessionId && !appState.activeWorkspaceDir) || !rpc.isAvailable) return;
     const seq = ++readinessReqSeq;
     try {
-      const res = await rpc.call("draft.readiness", {
-        workspacePath: appState.activeWorkspaceDir
+      const res = await rpc.call("session.editor.get", {
+        sessionId: appState.activeSessionId || undefined,
+        workspacePath: appState.activeWorkspaceDir || undefined
       });
       if (disposed || seq !== readinessReqSeq) return;
-      readinessState = res;
-      updateReadinessPill();
+      if (res?.readiness) {
+        readinessState = res.readiness;
+        updateReadinessPill();
+      }
     } catch {
       // Ignore transient readiness errors
     }
@@ -178,19 +197,23 @@ export function renderOrganizeView(hostEl, options = {}) {
       pendingFlipRects = snapshotBoardRects();
     }
     try {
-      const res = await rpc.call("draft.mutate", {
+      const res = await rpc.call("session.mutate", {
+        sessionId: appState.activeSessionId || undefined,
         workspacePath: appState.activeWorkspaceDir || undefined,
         ...params
       });
-      if (res?.draft) {
+      const updatedSession = res?.session || res?.draft || null;
+      if (updatedSession) {
         if (params.op === "add-comp" || params.op === "add-spec" || params.op === "clone-spec") {
-          diffNewIds(prevDraft, res.draft);
+          diffNewIds(prevDraft, updatedSession);
         }
         appState.pendingExternalDraft = null;
-        setState({ draft: res.draft, lastPulseIds: new Map() }, "draft-mutated");
+        if (res?.readiness) readinessState = res.readiness;
+        setState({ draft: updatedSession, lastPulseIds: new Map() }, "draft-mutated");
+        flashAutoSaved();
       }
       if (!disposed) {
-        const canFinalize = isDraftReadyForFinalize(appState.draft);
+        const canFinalize = (appState.draft?.components || []).length > 0;
         if (closeActiveModal) {
           pendingPaintAfterModal = true;
         } else if (organizeMode === "canvas" && canvasController?.refresh) {
@@ -498,11 +521,13 @@ export function renderOrganizeView(hostEl, options = {}) {
         </div>
       ` : ""}
 
-      <button type="button" id="orgReadinessPill" class="pill" style="cursor:pointer;border:none;" title="Draft readiness check">Checking...</button>
+      <span id="orgAutoSavePill" class="pill pill-ok ${autoSavedVisible ? "" : "hidden"}" style="pointer-events:none;">Saved</span>
 
-      <button class="strip-expand-btn btn-primary" type="button" id="org-next-finalize" ${canFinalize ? "" : "disabled"} title="${canFinalize ? "Proceed to Finalize" : "Fill all elements (with at least one Article or Quiz) before finalizing"}" aria-label="Finalize">
+      <button type="button" id="orgReadinessPill" class="pill" style="cursor:pointer;border:none;" title="Session readiness check">Checking...</button>
+
+      <button class="strip-expand-btn btn-primary" type="button" id="org-next-finalize" ${(appState.draft?.components || []).length > 0 ? "" : "disabled"} title="${(appState.draft?.components || []).length > 0 ? "Proceed to Export" : "Add at least one component before exporting"}" aria-label="Export">
         <span class="icon-slot" data-icon="ui/arrow-right"></span>
-        <span class="strip-expand-label"><span>Finalize</span></span>
+        <span class="strip-expand-label"><span>Export</span></span>
       </button>
     `;
 

@@ -1,10 +1,9 @@
 using System.Text.Json;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
-using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Orchestration;
@@ -48,15 +47,14 @@ public sealed record PruneUnusedSessionAssetsResponse(
 
 /// <summary>
 /// Cross-domain session asset hygiene scanner that compares files under <c>&lt;session&gt;/assets/</c>
-/// against all asset paths referenced by both <c>.meloberry/draft.json</c> and the published
-/// <see cref="Meloberry.Domain.ContentSpecs.Ir.StudySession"/> database, preserving companion
+/// against all asset paths referenced by <see cref="Meloberry.Domain.ContentSpecs.Ir.StudySession"/>
+/// and its <see cref="PendingSpecItem"/> rows inside <c>&lt;SessionId&gt;.db</c>, preserving companion
 /// sidecar files (<c>.meta.json</c>, <c>.coords.json</c>, <c>.svg</c>, <c>.md</c>) of active images.
 /// </summary>
 public sealed class ScanUnusedSessionAssetsHandler(
     IWorkingDirectoryProvider workingDirectoryProvider,
     ManagedSessionResolver sessionResolver,
-    IWorkspaceRepository workspaceRepository,
-    IDraftRepository draftRepository)
+    IWorkspaceRepository workspaceRepository)
 {
     private static readonly string[] CompanionSuffixes = [".meta.json", ".coords.json", ".svg", ".md"];
 
@@ -72,25 +70,20 @@ public sealed class ScanUnusedSessionAssetsHandler(
 
         var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Collect references from draft.json if present
-        var draftRes = await draftRepository.LoadOrCreateDefaultAsync(storageDir, cancellationToken);
-        if (draftRes.IsSuccess)
+        // 1. Collect references from unified <SessionId>.db (StudySession + PendingSpecs)
+        SessionDocumentContext? doc = !string.IsNullOrWhiteSpace(sessionId)
+            ? await workspaceRepository.LoadSessionDocumentAsync(sessionId, cancellationToken)
+            : await workspaceRepository.LoadSessionDocumentByDirectoryAsync(storageDir, cancellationToken);
+
+        if (doc is not null)
         {
-            CollectDraftReferencedPaths(draftRes.Value, storageDir, referenced);
+            foreach (var p in WorkspaceAssetCollector.CollectSessionAssets(doc.Session))
+                AddNormalizedReference(referenced, p);
+
+            CollectPendingReferencedPaths(doc.PendingSpecs, storageDir, referenced);
         }
 
-        // 2. Collect references from published StudySession DB if present
-        if (!string.IsNullOrWhiteSpace(sessionId))
-        {
-            var foundSession = await workspaceRepository.FindSessionAsync(sessionId, cancellationToken);
-            if (foundSession is not null)
-            {
-                foreach (var p in WorkspaceAssetCollector.CollectSessionAssets(foundSession.Session))
-                    AddNormalizedReference(referenced, p);
-            }
-        }
-
-        // 3. Always protect placeholder.png if present
+        // 2. Always protect placeholder.png if present
         referenced.Add("assets/placeholder.png");
 
         var assetsRoot = Path.Combine(storageDir, "assets");
@@ -232,7 +225,7 @@ public sealed class ScanUnusedSessionAssetsHandler(
         {
             var fullWs = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(workspaceDirectory));
             if (!workingDirectoryProvider.DirectoryExists(fullWs))
-                return new Error("Draft.WorkspaceNotFound", $"Workspace '{fullWs}' does not exist.", ErrorType.NotFound);
+                return new Error("Session.WorkspaceNotFound", $"Workspace '{fullWs}' does not exist.", ErrorType.NotFound);
 
             var dirName = Path.GetFileName(fullWs);
             string? inferredSessionId = null;
@@ -248,55 +241,53 @@ public sealed class ScanUnusedSessionAssetsHandler(
         if (autoResolved.IsSuccess)
             return (autoResolved.Value.SessionId, autoResolved.Value.StorageDirectory);
 
-        var cwd = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.GetCurrentDirectory());
-        if (workingDirectoryProvider.DirectoryExists(cwd) &&
-            workingDirectoryProvider.FileExists(Path.Combine(cwd, ".meloberry", "draft.json")))
-        {
-            return (null, cwd);
-        }
-
         return new Error(
             "Session.TargetRequired",
-            "No target session or workspace could be resolved from the current directory. Pass '--session <id>' or '--workspace <dir>', or run inside a workspace containing '.meloberry/draft.json' or '.meloberry-session'.",
+            "No target session or workspace could be resolved from the current directory. Pass a Session ID or run inside a linked workbench containing '.meloberry-session'.",
             ErrorType.Validation,
-            Hint: "Pass '--session <SessionId>' or '--workspace <dir>'.");
+            Hint: "Pass '<SessionId>' or '--workspace <dir>'.");
     }
 
-    private static void CollectDraftReferencedPaths(WorkspaceDraft draft, string storageDirectory, HashSet<string> referenced)
+    private static void CollectPendingReferencedPaths(
+        IReadOnlyList<PendingSpecItem> pendingSpecs,
+        string storageDirectory,
+        HashSet<string> referenced)
     {
         var collected = new List<string>();
-        foreach (var comp in draft.Components)
+        foreach (var spec in pendingSpecs)
         {
-            foreach (var spec in comp.OrderedItems ?? [])
+            if (!string.IsNullOrWhiteSpace(spec.BodyFile))
             {
-                var content = spec.Content;
-                if (content is null) continue;
-
-                if (!string.IsNullOrWhiteSpace(content.BodyFile))
+                AddNormalizedReference(referenced, spec.BodyFile);
+                if (PathConfinement.TryResolveInside(storageDirectory, spec.BodyFile, out var bodyFullPath) &&
+                    File.Exists(bodyFullPath))
                 {
-                    AddNormalizedReference(referenced, content.BodyFile);
-                    if (PathConfinement.TryResolveInside(storageDirectory, content.BodyFile, out var bodyFullPath) &&
-                        File.Exists(bodyFullPath))
+                    try
                     {
-                        try
-                        {
-                            var bodyText = File.ReadAllText(bodyFullPath);
-                            collected.Clear();
-                            MarkdownAssetReferenceExtractor.ExtractAssetPaths(bodyText, collected);
-                            foreach (var p in collected)
-                                AddNormalizedReference(referenced, p);
-                        }
-                        catch { }
+                        var bodyText = File.ReadAllText(bodyFullPath);
+                        collected.Clear();
+                        MarkdownAssetReferenceExtractor.ExtractAssetPaths(bodyText, collected);
+                        foreach (var p in collected)
+                            AddNormalizedReference(referenced, p);
+                    }
+                    catch { }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(spec.RawDataJson))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(spec.RawDataJson);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        collected.Clear();
+                        MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonElement(doc.RootElement, collected, includeUnprefixedImageFields: true);
+                        foreach (var p in collected)
+                            AddNormalizedReference(referenced, p);
                     }
                 }
-
-                if (content.Data is { ValueKind: JsonValueKind.Object } obj)
-                {
-                    collected.Clear();
-                    MarkdownAssetReferenceExtractor.ExtractAssetPathsFromJsonElement(obj, collected, includeUnprefixedImageFields: true);
-                    foreach (var p in collected)
-                        AddNormalizedReference(referenced, p);
-                }
+                catch { }
             }
         }
     }

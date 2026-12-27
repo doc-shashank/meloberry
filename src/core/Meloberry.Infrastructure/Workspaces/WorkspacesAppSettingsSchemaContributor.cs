@@ -15,6 +15,7 @@ public sealed class WorkspacesAppSettingsSchemaContributor : IAppSettingsSchemaC
             bool tableExists = false;
             bool hasSubject = false;
             bool hasTopic = false;
+            bool hasPendingSpecCount = false;
             while (await r.ReadAsync(cancellationToken))
             {
                 tableExists = true;
@@ -23,8 +24,10 @@ public sealed class WorkspacesAppSettingsSchemaContributor : IAppSettingsSchemaC
                     hasSubject = true;
                 else if (string.Equals(col, "Topic", StringComparison.OrdinalIgnoreCase))
                     hasTopic = true;
+                else if (string.Equals(col, "PendingSpecCount", StringComparison.OrdinalIgnoreCase))
+                    hasPendingSpecCount = true;
             }
-            if (tableExists && (!hasSubject || !hasTopic))
+            if (tableExists && (!hasSubject || !hasTopic || !hasPendingSpecCount))
                 needsReset = true;
         }
 
@@ -43,7 +46,7 @@ public sealed class WorkspacesAppSettingsSchemaContributor : IAppSettingsSchemaC
                 Description TEXT NULL,
                 Subject TEXT NOT NULL DEFAULT '',
                 Topic TEXT NOT NULL DEFAULT '',
-                Status TEXT NOT NULL DEFAULT 'Ready',
+                Status TEXT NOT NULL DEFAULT 'Active',
                 LastError TEXT NULL,
                 DbPath TEXT NOT NULL,
                 StorageDirectory TEXT NOT NULL,
@@ -52,6 +55,7 @@ public sealed class WorkspacesAppSettingsSchemaContributor : IAppSettingsSchemaC
                 ArticleCount INTEGER NOT NULL DEFAULT 0,
                 QuestionCount INTEGER NOT NULL DEFAULT 0,
                 ItemCount INTEGER NOT NULL DEFAULT 0,
+                PendingSpecCount INTEGER NOT NULL DEFAULT 0,
                 DbLastWriteUtc TEXT NULL
             );
             CREATE INDEX IF NOT EXISTS IX_WorkspaceRegistry_UpdatedAtUtc ON WorkspaceRegistry(UpdatedAtUtc DESC);

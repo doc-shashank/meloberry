@@ -1,40 +1,37 @@
 using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
-using Meloberry.Application.WebApp;
+using Meloberry.Application.Packaging;
 using Meloberry.Application.Workspaces;
+using Meloberry.Application.Workspaces.Presets;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Gui.Bridge.Controllers;
 
-public sealed class DraftRpcController(
-    GetDraftHandler getDraftHandler,
-    GetDraftCanvasHtmlHandler getDraftCanvasHtmlHandler,
-    MutateDraftHandler mutateDraftHandler,
-    CheckDraftReadinessHandler checkDraftReadinessHandler,
-    FinalizeDraftHandler finalizeDraftHandler,
+public sealed class AuthoringRpcController(
+    GetSessionEditorHandler getSessionEditorHandler,
+    GetSessionCanvasHtmlHandler getSessionCanvasHtmlHandler,
+    MutateSessionAuthoringHandler mutateSessionHandler,
+    BuildWebAppHandler buildWebAppHandler,
+    ExportPackageHandler exportPackageHandler,
     ListPresetsHandler listPresetsHandler,
     SavePresetHandler savePresetHandler,
     DeletePresetHandler deletePresetHandler,
     ApplyPresetHandler applyPresetHandler,
     ImportPresetHandler importPresetHandler,
     ExportPresetHandler exportPresetHandler,
-    ISessionIrLoader sessionIrLoader,
-    IWorkspaceRepository? workspaceRepository = null) : IRpcController
+    ISessionIrLoader sessionIrLoader) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
-        "draft.get",
-        "draft.canvas.html",
-        "draft.mutate",
-        "draft.spec.validate",
-        "draft.readiness",
-        "draft.syncLocal",
-        "draft.finalize",
+        "session.editor.get",
+        "session.canvas.html",
+        "session.mutate",
+        "session.spec.validate",
+        "session.export",
         "preset.list",
         "preset.save",
         "preset.delete",
@@ -47,21 +44,24 @@ public sealed class DraftRpcController(
     {
         switch (method.ToLowerInvariant())
         {
-            case "draft.get":
-                return RpcParams.Box(await getDraftHandler.HandleAsync(
-                    new GetDraftQuery(RpcParams.GetString(parameters, "workspacePath")),
+            case "session.editor.get":
+                return RpcParams.Box(await getSessionEditorHandler.HandleAsync(
+                    new GetSessionEditorQuery(
+                        SessionId: RpcParams.GetString(parameters, "sessionId"),
+                        WorkspacePath: RpcParams.GetString(parameters, "workspacePath")),
                     cancellationToken));
 
-            case "draft.canvas.html":
-                return RpcParams.Box(await getDraftCanvasHtmlHandler.HandleAsync(
-                    new GetDraftCanvasHtmlQuery(
+            case "session.canvas.html":
+                return RpcParams.Box(await getSessionCanvasHtmlHandler.HandleAsync(
+                    new GetSessionCanvasHtmlQuery(
+                        SessionId: RpcParams.GetString(parameters, "sessionId"),
                         WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                         ComponentId: RpcParams.GetString(parameters, "componentId"),
                         QuestionSpecId: RpcParams.GetString(parameters, "questionSpecId"),
                         AppTheme: RpcParams.GetString(parameters, "appTheme")),
                     cancellationToken));
 
-            case "draft.mutate":
+            case "session.mutate":
             {
                 var op = RpcParams.GetString(parameters, "op");
                 if (string.IsNullOrWhiteSpace(op)) return RpcParams.MissingParam("op");
@@ -69,13 +69,14 @@ public sealed class DraftRpcController(
                 var mutationRes = TryBuildRpcMutation(op, parameters);
                 if (!mutationRes.IsSuccess) return mutationRes.Error!;
 
-                var command = new MutateDraftCommand(
+                var command = new MutateSessionAuthoringCommand(
                     Mutation: mutationRes.Value,
+                    SessionId: RpcParams.GetString(parameters, "sessionId"),
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"));
-                return RpcParams.Box(await mutateDraftHandler.HandleAsync(command, cancellationToken));
+                return RpcParams.Box(await mutateSessionHandler.HandleAsync(command, cancellationToken));
             }
 
-            case "draft.spec.validate":
+            case "session.spec.validate":
             {
                 var topic = RpcParams.GetString(parameters, "topic");
                 if (string.IsNullOrWhiteSpace(topic))
@@ -107,117 +108,8 @@ public sealed class DraftRpcController(
                     });
             }
 
-            case "draft.readiness":
-            {
-                var query = new CheckDraftReadinessQuery(
-                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    BlueprintFilePath: RpcParams.GetString(parameters, "blueprintFilePath"),
-                    InlineBlueprintJson: RpcParams.GetRawJsonOrString(parameters, "blueprint"));
-                return RpcParams.Box(await checkDraftReadinessHandler.HandleAsync(query, cancellationToken));
-            }
-
-            case "draft.synclocal":
-            {
-                var wsPath = RpcParams.GetString(parameters, "workspacePath");
-                var sessionId = RpcParams.GetString(parameters, "sessionId");
-                var readinessRes = await checkDraftReadinessHandler.HandleAsync(
-                    new CheckDraftReadinessQuery(WorkspacePath: wsPath),
-                    cancellationToken);
-                if (!readinessRes.IsSuccess) return readinessRes.Error!;
-
-                if (readinessRes.Value.IsReady)
-                {
-                    var finRes = await finalizeDraftHandler.HandleAsync(
-                        new FinalizeDraftCommand(
-                            WorkspacePath: wsPath,
-                            SessionId: sessionId,
-                            AllowPlaceholders: false,
-                            ExportTarget: DraftExportTarget.LocalOnly),
-                        cancellationToken);
-                    if (finRes.IsSuccess)
-                    {
-                        return Result<object?>.Success(new
-                        {
-                            synced = true,
-                            ready = true,
-                            status = "Ready",
-                            sessionId = finRes.Value.TargetId,
-                            readiness = readinessRes.Value
-                        });
-                    }
-
-                    await MarkSessionDraftIfTrackedAsync(wsPath, sessionId, cancellationToken);
-                    return Result<object?>.Success(new
-                    {
-                        synced = false,
-                        ready = false,
-                        status = "Draft",
-                        sessionId,
-                        readiness = readinessRes.Value,
-                        error = finRes.Error!.Description
-                    });
-                }
-
-                await MarkSessionDraftIfTrackedAsync(wsPath, sessionId, cancellationToken);
-                return Result<object?>.Success(new
-                {
-                    synced = false,
-                    ready = false,
-                    status = "Draft",
-                    sessionId,
-                    readiness = readinessRes.Value
-                });
-            }
-
-            case "draft.finalize":
-            {
-                var exportTargetRes = DraftEnumParser.ParseOptionalExportTarget(RpcParams.GetString(parameters, "exportTarget"));
-                if (!exportTargetRes.IsSuccess) return exportTargetRes.Error!;
-
-                var target = exportTargetRes.Value ?? Domain.Drafting.Drafts.DraftExportTarget.WebApp;
-                var explicitOutDir = RpcParams.GetString(parameters, "outputDirectory");
-                var explicitOutParent = RpcParams.GetString(parameters, "outputParentDirectory");
-                var explicitPkgPath = RpcParams.GetString(parameters, "packageOutputPath");
-                var defaultExportDir = RpcParams.GetString(parameters, "defaultExportDirectory");
-
-                if (!string.IsNullOrWhiteSpace(defaultExportDir))
-                {
-                    var fullExportDir = Path.GetFullPath(defaultExportDir.Trim());
-                    Directory.CreateDirectory(fullExportDir);
-                    if (string.IsNullOrWhiteSpace(explicitOutDir) && string.IsNullOrWhiteSpace(explicitOutParent) &&
-                        target == Domain.Drafting.Drafts.DraftExportTarget.WebApp)
-                    {
-                        explicitOutParent = fullExportDir;
-                    }
-                    if (string.IsNullOrWhiteSpace(explicitPkgPath) &&
-                        target == Domain.Drafting.Drafts.DraftExportTarget.Mbypkg)
-                    {
-                        var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(RpcParams.GetString(parameters, "workspacePath")), cancellationToken);
-                        var rawTitle = draftRes.IsSuccess ? draftRes.Value.Draft?.Title : null;
-                        var slug = string.IsNullOrWhiteSpace(rawTitle)
-                            ? "study"
-                            : string.Concat(rawTitle.Trim().Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? char.ToLowerInvariant(ch) : '-')).Trim('-');
-                        if (string.IsNullOrWhiteSpace(slug)) slug = "study";
-                        explicitPkgPath = Path.Combine(fullExportDir, $"{slug}.mbypkg");
-                    }
-                }
-
-                var command = new FinalizeDraftCommand(
-                    WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
-                    AllowPlaceholders: RpcParams.GetBool(parameters, "allowPlaceholders"),
-                    OutputDirectory: explicitOutDir,
-                    OutputParentDirectory: explicitOutParent,
-                    IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes", defaultValue: true),
-                    VerifyWeb: RpcParams.GetBool(parameters, "verifyWeb"),
-                    StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
-                    ExportTarget: target,
-                    PackageOutputPath: explicitPkgPath,
-                    TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
-                    IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),
-                    ThemeOverride: RpcParams.GetString(parameters, "themeOverride"),
-                    SingleFile: RpcParams.GetBool(parameters, "singleFile"));
-                return RpcParams.Box(await finalizeDraftHandler.HandleAsync(command, cancellationToken));
-            }
+            case "session.export":
+                return await HandleExportAsync(parameters, cancellationToken);
 
             case "preset.list":
                 return RpcParams.Box(await listPresetsHandler.HandleAsync(cancellationToken));
@@ -246,6 +138,7 @@ public sealed class DraftRpcController(
                 var command = new ApplyPresetCommand(
                     PresetId: presetId,
                     FilePath: filePath,
+                    SessionId: RpcParams.GetString(parameters, "sessionId"),
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     TargetComponentId: RpcParams.GetString(parameters, "targetComponentId"));
                 return RpcParams.Box(await applyPresetHandler.HandleAsync(command, cancellationToken));
@@ -264,6 +157,7 @@ public sealed class DraftRpcController(
                 if (string.IsNullOrWhiteSpace(outputFilePath)) return RpcParams.MissingParam("outputFilePath");
                 var command = new ExportPresetCommand(
                     OutputFilePath: outputFilePath,
+                    SessionId: RpcParams.GetString(parameters, "sessionId"),
                     WorkspacePath: RpcParams.GetString(parameters, "workspacePath"),
                     ComponentId: RpcParams.GetString(parameters, "componentId"),
                     InputFilePath: RpcParams.GetString(parameters, "inputFilePath"),
@@ -275,66 +169,129 @@ public sealed class DraftRpcController(
             }
 
             default:
-                return new Error("Rpc.MethodNotFound", $"Unsupported draft/preset method '{method}'.", ErrorType.NotFound);
+                return new Error("Rpc.MethodNotFound", $"Unsupported authoring/preset method '{method}'.", ErrorType.NotFound);
         }
     }
 
-    private async Task MarkSessionDraftIfTrackedAsync(string? workspacePath, string? sessionId, CancellationToken cancellationToken)
+    private async Task<Result<object?>> HandleExportAsync(JsonElement? parameters, CancellationToken cancellationToken)
     {
-        if (workspaceRepository is null)
-            return;
+        var sessionId = RpcParams.GetString(parameters, "sessionId");
+        var workspacePath = RpcParams.GetString(parameters, "workspacePath");
+        var editorRes = await getSessionEditorHandler.HandleAsync(
+            new GetSessionEditorQuery(sessionId, workspacePath),
+            cancellationToken);
+        if (!editorRes.IsSuccess) return editorRes.Error!;
 
-        var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspacePath), cancellationToken);
-        if (!draftRes.IsSuccess)
-            return;
+        var resolvedSessionId = editorRes.Value.SessionId;
+        var rawTitle = editorRes.Value.Session.Title;
+        var slug = BuildSafeSlug(rawTitle);
 
-        var snap = draftRes.Value.Draft;
-        var resolvedWs = draftRes.Value.WorkspacePath;
-        var sid = !string.IsNullOrWhiteSpace(sessionId)
-            ? sessionId.Trim()
-            : !string.IsNullOrWhiteSpace(snap.PublishedSessionId)
-                ? snap.PublishedSessionId.Trim()
-                : Path.GetFileName(resolvedWs.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var rawTarget = (RpcParams.GetString(parameters, "exportTarget") ?? "webApp").Trim().ToLowerInvariant();
+        if (rawTarget is not ("webapp" or "mbypkg"))
+            return new Error("Export.InvalidTarget", $"Invalid exportTarget '{rawTarget}'. Use 'webApp' or 'mbypkg'.", ErrorType.Validation);
 
-        if (string.IsNullOrWhiteSpace(sid) || !sid.StartsWith("Session_", StringComparison.Ordinal))
-            return;
+        bool skipInvalid = RpcParams.GetBool(parameters, "skipInvalid", defaultValue: false);
+        var explicitOutDir = RpcParams.GetString(parameters, "outputDirectory");
+        var explicitOutParent = RpcParams.GetString(parameters, "outputParentDirectory");
+        var explicitPkgPath = RpcParams.GetString(parameters, "packageOutputPath");
+        var defaultExportDir = RpcParams.GetString(parameters, "defaultExportDirectory");
 
-        var entry = await workspaceRepository.GetCatalogEntryAsync(sid, cancellationToken);
-        if (entry is null)
-            return;
+        string? baseExportDir = !string.IsNullOrWhiteSpace(explicitOutParent)
+            ? Path.GetFullPath(explicitOutParent.Trim())
+            : !string.IsNullOrWhiteSpace(defaultExportDir)
+                ? Path.GetFullPath(defaultExportDir.Trim())
+                : null;
+        if (!string.IsNullOrWhiteSpace(baseExportDir))
+            Directory.CreateDirectory(baseExportDir);
 
-        int articleCount = (snap.Components ?? []).Count(c => c.Kind == BlueprintComponentKind.Article);
-        int questionCount = (snap.Components ?? []).Where(c => c.Kind == BlueprintComponentKind.Quiz).Sum(c => c.OrderedItems?.Count ?? 0);
-        await workspaceRepository.UpsertDraftSessionCatalogAsync(
-            sid,
-            snap.Title,
-            snap.Description,
-            resolvedWs,
-            articleCount,
-            questionCount,
-            subject: snap.Subject,
-            topic: snap.Topic,
-            forceDraftStatus: true,
-            cancellationToken: cancellationToken);
+        if (rawTarget == "mbypkg")
+        {
+            var pkgOut = explicitPkgPath;
+            if (string.IsNullOrWhiteSpace(pkgOut) && !string.IsNullOrWhiteSpace(baseExportDir))
+                pkgOut = Path.Combine(baseExportDir, $"{slug}.mbypkg");
+
+            var expRes = await exportPackageHandler.HandleAsync(
+                new ExportPackageCommand(
+                    Address: resolvedSessionId,
+                    OutputPath: pkgOut,
+                    TargetPlatform: RpcParams.GetString(parameters, "targetPlatform") ?? "desktop",
+                    IncludeLayout: RpcParams.GetBool(parameters, "includeLayout"),
+                    SkipInvalid: skipInvalid),
+                cancellationToken);
+            if (!expRes.IsSuccess) return expRes.Error!;
+
+            return Result<object?>.Success(new
+            {
+                targetId = expRes.Value.TargetId,
+                exportTarget = "mbypkg",
+                packagePath = expRes.Value.PackagePath,
+                targetPlatform = expRes.Value.TargetPlatform,
+                includedLayout = expRes.Value.IncludedLayout,
+                lint = expRes.Value.LintReport,
+                warnings = expRes.Value.Warnings,
+                skippedItems = expRes.Value.SkippedItems ?? []
+            });
+        }
+
+        bool singleFile = RpcParams.GetBool(parameters, "singleFile");
+        string? webOut = explicitOutDir;
+        if (string.IsNullOrWhiteSpace(webOut) && !string.IsNullOrWhiteSpace(baseExportDir))
+        {
+            webOut = singleFile
+                ? Path.Combine(baseExportDir, $"{slug}.html")
+                : Path.Combine(baseExportDir, $"{slug}_web");
+        }
+
+        var buildRes = await buildWebAppHandler.HandleAsync(
+            new BuildWebAppCommand(
+                Address: resolvedSessionId,
+                OutputDirectory: webOut,
+                Verify: RpcParams.GetBool(parameters, "verifyWeb"),
+                StaticVerifyOnly: RpcParams.GetBool(parameters, "staticVerifyOnly"),
+                IncludeAllThemes: RpcParams.GetBool(parameters, "includeAllThemes", defaultValue: true),
+                ThemeOverride: RpcParams.GetString(parameters, "themeOverride"),
+                SingleFile: singleFile,
+                SkipInvalid: skipInvalid),
+            cancellationToken);
+        if (!buildRes.IsSuccess) return buildRes.Error!;
+
+        return Result<object?>.Success(new
+        {
+            targetId = buildRes.Value.TargetId,
+            exportTarget = "webApp",
+            webAppDirectory = buildRes.Value.OutputDirectory,
+            indexHtmlPath = buildRes.Value.IndexHtmlPath,
+            singleFile = buildRes.Value.SingleFile,
+            lint = buildRes.Value.Lint,
+            verify = buildRes.Value.Verify,
+            warnings = buildRes.Value.Warnings,
+            skippedItems = buildRes.Value.SkippedItems ?? []
+        });
     }
 
-    private static Result<DraftMutation> TryBuildRpcMutation(string rawOp, JsonElement? parameters)
+    private static string BuildSafeSlug(string? rawTitle)
+    {
+        if (string.IsNullOrWhiteSpace(rawTitle)) return "study";
+        var slug = string.Concat(rawTitle.Trim().Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? char.ToLowerInvariant(ch) : '-')).Trim('-');
+        return string.IsNullOrWhiteSpace(slug) ? "study" : slug;
+    }
+
+    private static Result<SessionMutation> TryBuildRpcMutation(string rawOp, JsonElement? parameters)
     {
         var op = rawOp.Trim().ToLowerInvariant();
         switch (op)
         {
             case "patch-meta":
             {
-                var workflowModeRes = DraftEnumParser.ParseOptionalWorkflowMode(RpcParams.GetString(parameters, "workflowMode"));
+                var workflowModeRes = SessionEnumParser.ParseOptionalWorkflowMode(RpcParams.GetString(parameters, "workflowMode"));
                 if (!workflowModeRes.IsSuccess) return workflowModeRes.Error!;
-                return new DraftMutation.PatchMeta(
+                return new SessionMutation.PatchMeta(
                     Title: RpcParams.GetString(parameters, "title"),
                     HasTitle: RpcParams.TryGetProperty(parameters, "title", out _),
                     Description: RpcParams.GetString(parameters, "description"),
                     HasDescription: RpcParams.TryGetProperty(parameters, "description", out _),
                     WorkflowMode: workflowModeRes.Value,
                     UsePdfExtraction: RpcParams.GetNullableBool(parameters, "usePdfExtraction"),
-                    AllowPlaceholdersOnFinalize: RpcParams.GetNullableBool(parameters, "allowPlaceholdersOnFinalize"),
                     SourceText: RpcParams.GetString(parameters, "sourceText"),
                     HasSourceText: RpcParams.TryGetProperty(parameters, "sourceText", out _),
                     Subject: RpcParams.GetString(parameters, "subject"),
@@ -345,10 +302,10 @@ public sealed class DraftRpcController(
 
             case "add-comp":
             {
-                var kindRes = DraftEnumParser.ParseOptionalComponentKind(RpcParams.GetString(parameters, "componentKind"));
+                var kindRes = SessionEnumParser.ParseOptionalComponentKind(RpcParams.GetString(parameters, "componentKind"));
                 if (!kindRes.IsSuccess) return kindRes.Error!;
-                return new DraftMutation.AddComponent(
-                    Kind: kindRes.Value ?? Domain.Drafting.Scaffolding.BlueprintComponentKind.Article,
+                return new SessionMutation.AddComponent(
+                    Kind: kindRes.Value ?? ComponentKind.Article,
                     Title: RpcParams.GetString(parameters, "title"));
             }
 
@@ -357,16 +314,16 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var title = RpcParams.GetString(parameters, "title");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(title))
-                    return DraftErrors.InvalidInput("'rename-comp' requires componentId and a non-empty title.");
-                return new DraftMutation.RenameComponent(compId, title);
+                    return SessionAuthoringErrors.InvalidInput("'rename-comp' requires componentId and a non-empty title.");
+                return new SessionMutation.RenameComponent(compId, title);
             }
 
             case "rm-comp":
             {
                 var compId = RpcParams.GetString(parameters, "componentId");
                 if (string.IsNullOrWhiteSpace(compId))
-                    return DraftErrors.InvalidInput("'rm-comp' requires componentId.");
-                return new DraftMutation.RemoveComponent(compId);
+                    return SessionAuthoringErrors.InvalidInput("'rm-comp' requires componentId.");
+                return new SessionMutation.RemoveComponent(compId);
             }
 
             case "move-comp":
@@ -374,8 +331,8 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var targetIndex = RpcParams.GetNullableInt(parameters, "targetIndex");
                 if (string.IsNullOrWhiteSpace(compId) || !targetIndex.HasValue)
-                    return DraftErrors.InvalidInput("'move-comp' requires componentId and targetIndex (0-based).");
-                return new DraftMutation.MoveComponent(compId, targetIndex.Value);
+                    return SessionAuthoringErrors.InvalidInput("'move-comp' requires componentId and targetIndex (0-based).");
+                return new SessionMutation.MoveComponent(compId, targetIndex.Value);
             }
 
             case "add-spec":
@@ -383,13 +340,13 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var topic = RpcParams.GetString(parameters, "topic");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(topic))
-                    return DraftErrors.InvalidInput("'add-spec' requires componentId and topic.");
-                var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
+                    return SessionAuthoringErrors.InvalidInput("'add-spec' requires componentId and topic.");
+                var contentModeRes = SessionEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
                 if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
                 JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
                     ? dataEl.Clone()
                     : null;
-                return new DraftMutation.AddSpec(
+                return new SessionMutation.AddSpec(
                     ComponentId: compId,
                     Topic: topic,
                     Quantity: RpcParams.GetNullableInt(parameters, "quantity") ?? 1,
@@ -407,8 +364,8 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var specId = RpcParams.GetString(parameters, "specId");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return DraftErrors.InvalidInput("'update-spec' requires componentId and specId.");
-                return new DraftMutation.UpdateSpec(
+                    return SessionAuthoringErrors.InvalidInput("'update-spec' requires componentId and specId.");
+                return new SessionMutation.UpdateSpec(
                     ComponentId: compId,
                     SpecId: specId,
                     Subtype: RpcParams.GetString(parameters, "subtype"),
@@ -424,8 +381,8 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var specId = RpcParams.GetString(parameters, "specId");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return DraftErrors.InvalidInput("'rm-spec' requires componentId and specId.");
-                return new DraftMutation.RemoveSpec(compId, specId);
+                    return SessionAuthoringErrors.InvalidInput("'rm-spec' requires componentId and specId.");
+                return new SessionMutation.RemoveSpec(compId, specId);
             }
 
             case "move-spec":
@@ -434,8 +391,8 @@ public sealed class DraftRpcController(
                 var specId = RpcParams.GetString(parameters, "specId");
                 var targetIndex = RpcParams.GetNullableInt(parameters, "targetIndex");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || !targetIndex.HasValue)
-                    return DraftErrors.InvalidInput("'move-spec' requires componentId, specId, and targetIndex (0-based).");
-                return new DraftMutation.MoveSpec(compId, specId, targetIndex.Value);
+                    return SessionAuthoringErrors.InvalidInput("'move-spec' requires componentId, specId, and targetIndex (0-based).");
+                return new SessionMutation.MoveSpec(compId, specId, targetIndex.Value);
             }
 
             case "clone-spec":
@@ -443,8 +400,8 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var specId = RpcParams.GetString(parameters, "specId");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return DraftErrors.InvalidInput("'clone-spec' requires componentId and specId.");
-                return new DraftMutation.CloneSpec(compId, specId);
+                    return SessionAuthoringErrors.InvalidInput("'clone-spec' requires componentId and specId.");
+                return new SessionMutation.CloneSpec(compId, specId);
             }
 
             case "move-spec-to":
@@ -453,8 +410,8 @@ public sealed class DraftRpcController(
                 var specId = RpcParams.GetString(parameters, "specId");
                 var targetCompId = RpcParams.GetString(parameters, "targetComponentId");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId) || string.IsNullOrWhiteSpace(targetCompId))
-                    return DraftErrors.InvalidInput("'move-spec-to' requires sourceComponentId, specId, and targetComponentId.");
-                return new DraftMutation.MoveSpecTo(compId, specId, targetCompId, RpcParams.GetNullableInt(parameters, "targetIndex"));
+                    return SessionAuthoringErrors.InvalidInput("'move-spec-to' requires sourceComponentId, specId, and targetComponentId.");
+                return new SessionMutation.MoveSpecTo(compId, specId, targetCompId, RpcParams.GetNullableInt(parameters, "targetIndex"));
             }
 
             case "set-content":
@@ -462,22 +419,22 @@ public sealed class DraftRpcController(
                 var compId = RpcParams.GetString(parameters, "componentId");
                 var specId = RpcParams.GetString(parameters, "specId");
                 if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(specId))
-                    return DraftErrors.InvalidInput("'set-content' requires componentId and specId.");
-                var contentModeRes = DraftEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
+                    return SessionAuthoringErrors.InvalidInput("'set-content' requires componentId and specId.");
+                var contentModeRes = SessionEnumParser.ParseOptionalContentMode(RpcParams.GetString(parameters, "contentMode"));
                 if (!contentModeRes.IsSuccess) return contentModeRes.Error!;
                 JsonElement? data = RpcParams.TryGetProperty(parameters, "data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object
                     ? dataEl.Clone()
                     : null;
-                return new DraftMutation.SetSpecContent(
+                return new SessionMutation.SetSpecContent(
                     ComponentId: compId,
                     SpecId: specId,
-                    ContentMode: contentModeRes.Value ?? Domain.Drafting.Scaffolding.BlueprintContentMode.None,
+                    ContentMode: contentModeRes.Value ?? SpecContentMode.None,
                     Data: data,
                     BodyFile: RpcParams.GetString(parameters, "bodyFile"));
             }
 
             default:
-                return DraftErrors.InvalidOp(rawOp);
+                return SessionAuthoringErrors.InvalidOp(rawOp);
         }
     }
 }

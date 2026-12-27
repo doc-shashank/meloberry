@@ -1,6 +1,7 @@
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
@@ -12,8 +13,16 @@ public sealed record ExportPackageCommand(
     string? OutputPath = null,
     string TargetPlatform = "desktop",
     bool IncludeLayout = false,
-    IReadOnlyDictionary<string, QuestionOriginMetadata>? QuestionOrigins = null);
-public sealed record ExportPackageResponse(string TargetId, string PackagePath, LintReportResponse LintReport, string TargetPlatform = "desktop", bool IncludedLayout = false, IReadOnlyList<string>? Warnings = null);
+    IReadOnlyDictionary<string, QuestionOriginMetadata>? QuestionOrigins = null,
+    bool SkipInvalid = false);
+public sealed record ExportPackageResponse(
+    string TargetId,
+    string PackagePath,
+    LintReportResponse LintReport,
+    string TargetPlatform = "desktop",
+    bool IncludedLayout = false,
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<SkippedSessionItem>? SkippedItems = null);
 
 public sealed record InspectPackageQuery(
     string PackagePath,
@@ -49,7 +58,11 @@ public sealed class ExportPackageHandler(
             return new Error("Export.InvalidPlatform", $"Invalid export target platform '{command.TargetPlatform}'. Use 'desktop' or 'android'.", ErrorType.Validation);
 
         var resolved = await lintHandler.LintAndResolveWorkspaceAsync(
-            command.Address, "Export.TargetNotFound", $"Export target '{command.Address}' must be a valid Session ID.", cancellationToken);
+            command.Address,
+            "Export.TargetNotFound",
+            $"Export target '{command.Address}' must be a valid Session ID.",
+            cancellationToken,
+            skipInvalid: command.SkipInvalid);
         if (!resolved.IsSuccess) return resolved.Error!;
 
         return await ExportResolvedCoreAsync(resolved.Value, command, platform, cancellationToken);
@@ -68,6 +81,21 @@ public sealed class ExportPackageHandler(
 
         if (session is null)
             return new Error("Export.TargetNotFound", $"Export target '{command.Address}' must be a valid Session ID.", ErrorType.NotFound);
+
+        if (command.SkipInvalid)
+        {
+            var sanitized = await SessionRenderSanitizer.SanitizeAsync(session, [], storageDirectory, lintHandler, cancellationToken);
+            if (!sanitized.IsSuccess) return sanitized.Error!;
+            return await ExportResolvedCoreAsync(
+                new ResolvedWorkspaceLint(
+                    sanitized.Value.SanitizedSession,
+                    storageDirectory,
+                    sanitized.Value.LintReport,
+                    sanitized.Value.SkippedItems.Count > 0 ? sanitized.Value.SkippedItems : null),
+                command,
+                platform,
+                cancellationToken);
+        }
 
         var report = precomputedLintReport ?? await lintHandler.LintSessionInMemoryAsync(session, storageDirectory, cancellationToken);
         if (report.ErrorCount > 0)
@@ -95,7 +123,7 @@ public sealed class ExportPackageHandler(
             ws.Session, ws.StorageDirectory, layouts, command.OutputPath, platform, command.IncludeLayout, cancellationToken, command.QuestionOrigins);
 
         return exportRes.IsSuccess
-            ? new ExportPackageResponse(wsId, exportRes.Value, ws.Report, platform, command.IncludeLayout, warnings)
+            ? new ExportPackageResponse(wsId, exportRes.Value, ws.Report, platform, command.IncludeLayout, warnings, ws.SkippedItems)
             : exportRes.Error!;
     }
 

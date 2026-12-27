@@ -1,13 +1,14 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Pdf;
 using Meloberry.Application.Pdf.Analysis;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.Pdf.Extraction;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
 
@@ -18,7 +19,7 @@ public sealed record UnpackSectionSelection(
     int StartPage,
     int EndPage);
 
-public sealed record UnpackPdfToDraftCommand(
+public sealed record UnpackPdfToSessionCommand(
     string Target,
     string WorkspaceDirectory,
     IReadOnlyList<UnpackSectionSelection>? Sections = null,
@@ -41,31 +42,31 @@ public sealed record UnpackedSectionSummary(
     int TableCount,
     int EquationCount);
 
-public sealed record UnpackPdfToDraftResponse(
+public sealed record UnpackPdfToSessionResponse(
     string DocumentId,
     string DocumentTitle,
     int SectionsCreated,
     int SpecsCreated,
     IReadOnlyList<UnpackedSectionSummary> Sections,
-    object? Draft);
+    object? Session);
 
 /// <summary>
 /// Unpacks selected chapters/sections of an indexed PDF into Article components and specs
-/// inside the active workspace draft, stamping page-level <c>sourceCitation</c> metadata
+/// inside the active session database, stamping page-level <c>sourceCitation</c> metadata
 /// onto every generated text, figure, table, and KaTeX equation spec.
 /// </summary>
-public sealed class UnpackPdfToDraftHandler(
+public sealed class UnpackPdfToSessionHandler(
     AddressResolver resolver,
     ExtractTextHandler extractTextHandler,
     ExtractEquationLatexHandler extractEquationLatexHandler,
     ApplyPdfToSpecHandler applyPdfToSpecHandler,
-    GetDraftHandler getDraftHandler,
-    MutateDraftHandler mutateDraftHandler,
+    GetSessionEditorHandler getSessionEditorHandler,
+    MutateSessionAuthoringHandler mutateSessionHandler,
     IChainTransactionManager transactionManager,
     IWorkingDirectoryProvider workingDirectoryProvider)
 {
-    public async Task<Result<UnpackPdfToDraftResponse>> HandleAsync(
-        UnpackPdfToDraftCommand command,
+    public async Task<Result<UnpackPdfToSessionResponse>> HandleAsync(
+        UnpackPdfToSessionCommand command,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(command.Target))
@@ -96,9 +97,9 @@ public sealed class UnpackPdfToDraftHandler(
         using var tx = transactionManager.Begin();
         transactionManager.NotifyWorkspaceMutating(workspaceDir);
 
-        var draftRes = await getDraftHandler.HandleAsync(new GetDraftQuery(workspaceDir), cancellationToken);
-        if (!draftRes.IsSuccess) return draftRes.Error!;
-        object? latestDraft = draftRes.Value.Draft;
+        var sessionRes = await getSessionEditorHandler.HandleAsync(new GetSessionEditorQuery(WorkspacePath: workspaceDir), cancellationToken);
+        if (!sessionRes.IsSuccess) return sessionRes.Error!;
+        object? latestSession = sessionRes.Value.Session;
 
         var summaries = new List<UnpackedSectionSummary>();
         int totalSpecs = 0;
@@ -111,16 +112,16 @@ public sealed class UnpackPdfToDraftHandler(
                 if (compId is not null)
                     return compId;
 
-                var addCompRes = await mutateDraftHandler.HandleAsync(
-                    new MutateDraftCommand(
-                        Mutation: new DraftMutation.AddComponent(
-                            Kind: BlueprintComponentKind.Article,
+                var addCompRes = await mutateSessionHandler.HandleAsync(
+                    new MutateSessionAuthoringCommand(
+                        Mutation: new SessionMutation.AddComponent(
+                            Kind: ComponentKind.Article,
                             Title: section.Title),
                         WorkspacePath: workspaceDir),
                     cancellationToken);
                 if (!addCompRes.IsSuccess) return addCompRes.Error!;
                 compId = addCompRes.Value.TargetComponentId!;
-                latestDraft = addCompRes.Value.Draft;
+                latestSession = addCompRes.Value.Session;
                 return compId;
             }
 
@@ -157,9 +158,9 @@ public sealed class UnpackPdfToDraftHandler(
                         var ensuredComp = await EnsureSectionComponentAsync();
                         if (!ensuredComp.IsSuccess) return ensuredComp.Error!;
 
-                        var addTextRes = await mutateDraftHandler.HandleAsync(
-                            new MutateDraftCommand(
-                                Mutation: new DraftMutation.AddSpec(ComponentId: ensuredComp.Value, Topic: "text"),
+                        var addTextRes = await mutateSessionHandler.HandleAsync(
+                            new MutateSessionAuthoringCommand(
+                                Mutation: new SessionMutation.AddSpec(ComponentId: ensuredComp.Value, Topic: "text"),
                                 WorkspacePath: workspaceDir),
                             cancellationToken);
                         if (!addTextRes.IsSuccess) return addTextRes.Error!;
@@ -171,17 +172,17 @@ public sealed class UnpackPdfToDraftHandler(
                             ["sourceCitation"] = BuildCitationNode(doc, pageGroup.Key, null, null)
                         };
                         using var jsonDoc = JsonDocument.Parse(dataObj.ToJsonString());
-                        var saveRes = await mutateDraftHandler.HandleAsync(
-                            new MutateDraftCommand(
-                                Mutation: new DraftMutation.SetSpecContent(
+                        var saveRes = await mutateSessionHandler.HandleAsync(
+                            new MutateSessionAuthoringCommand(
+                                Mutation: new SessionMutation.SetSpecContent(
                                     ComponentId: ensuredComp.Value,
                                     SpecId: specId,
-                                    ContentMode: BlueprintContentMode.Data,
+                                    ContentMode: SpecContentMode.Data,
                                     Data: jsonDoc.RootElement.Clone()),
                                 WorkspacePath: workspaceDir),
                             cancellationToken);
                         if (!saveRes.IsSuccess) return saveRes.Error!;
-                        latestDraft = saveRes.Value.Draft;
+                        latestSession = saveRes.Value.Session;
                         textCount++;
                         totalSpecs++;
                     }
@@ -235,9 +236,9 @@ public sealed class UnpackPdfToDraftHandler(
                 var ensuredComp = await EnsureSectionComponentAsync();
                 if (!ensuredComp.IsSuccess) return ensuredComp.Error!;
 
-                var addSpecRes = await mutateDraftHandler.HandleAsync(
-                    new MutateDraftCommand(
-                        Mutation: new DraftMutation.AddSpec(ComponentId: ensuredComp.Value, Topic: canonicalTopic),
+                var addSpecRes = await mutateSessionHandler.HandleAsync(
+                    new MutateSessionAuthoringCommand(
+                        Mutation: new SessionMutation.AddSpec(ComponentId: ensuredComp.Value, Topic: canonicalTopic),
                         WorkspacePath: workspaceDir),
                     cancellationToken);
                 if (!addSpecRes.IsSuccess) return addSpecRes.Error!;
@@ -260,7 +261,6 @@ public sealed class UnpackPdfToDraftHandler(
                         Source: command.Source),
                     cancellationToken);
 
-                // If a table fails GFM parsing cleanly, fall back to image block rather than aborting the whole chapter unpack
                 if (!applyRes.IsSuccess && fig.Category == FigureCategory.Table)
                 {
                     var fallbackRes = await applyPdfToSpecHandler.HandleAsync(
@@ -278,14 +278,14 @@ public sealed class UnpackPdfToDraftHandler(
                             Source: command.Source),
                         cancellationToken);
                     if (!fallbackRes.IsSuccess) return fallbackRes.Error!;
-                    latestDraft = fallbackRes.Value.Draft;
+                    latestSession = fallbackRes.Value.Draft;
                     figCount++;
                     totalSpecs++;
                     continue;
                 }
                 if (!applyRes.IsSuccess) return applyRes.Error!;
 
-                latestDraft = applyRes.Value.Draft;
+                latestSession = applyRes.Value.Draft;
                 if (fig.Category == FigureCategory.Table) tableCount++;
                 else if (fig.Category == FigureCategory.Formula) eqCount++;
                 else figCount++;
@@ -307,13 +307,13 @@ public sealed class UnpackPdfToDraftHandler(
         }
 
         tx.Commit();
-        return Result<UnpackPdfToDraftResponse>.Success(new UnpackPdfToDraftResponse(
+        return Result<UnpackPdfToSessionResponse>.Success(new UnpackPdfToSessionResponse(
             DocumentId: doc.Id,
             DocumentTitle: doc.Title,
             SectionsCreated: summaries.Count,
             SpecsCreated: totalSpecs,
             Sections: summaries,
-            Draft: latestDraft));
+            Session: latestSession));
     }
 
     private static List<UnpackSectionSelection> NormalizeSections(

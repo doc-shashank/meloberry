@@ -1,5 +1,6 @@
 using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Layouts;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
@@ -14,7 +15,8 @@ public sealed record CompileWebAppCommand(
     string? ThemeOverride = null,
     IReadOnlyDictionary<string, SlideOriginMetadata>? SlideOrigins = null,
     bool SingleFile = false,
-    string SessionMode = "standard");
+    string SessionMode = "standard",
+    bool SkipInvalid = false);
 
 public sealed record CompileWebAppResponse(
     string TargetId,
@@ -23,7 +25,8 @@ public sealed record CompileWebAppResponse(
     ApplyLintSummary Lint,
     LintReportResponse? LintReport = null,
     bool SingleFile = false,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<SkippedSessionItem>? SkippedItems = null);
 
 public sealed class CompileWebAppHandler(
     ILayoutRepository layoutRepository,
@@ -35,7 +38,11 @@ public sealed class CompileWebAppHandler(
         CancellationToken cancellationToken = default)
     {
         var resolved = await lintHandler.LintAndResolveWorkspaceAsync(
-            command.Address, "BuildWeb.TargetNotFound", $"Target '{command.Address}' must be a valid Session ID.", cancellationToken);
+            command.Address,
+            "BuildWeb.TargetNotFound",
+            $"Target '{command.Address}' must be a valid Session ID.",
+            cancellationToken,
+            skipInvalid: command.SkipInvalid);
         if (!resolved.IsSuccess) return resolved.Error!;
 
         return await CompileResolvedCoreAsync(resolved.Value, command, forceIncludeLintReport: false, cancellationToken);
@@ -50,6 +57,21 @@ public sealed class CompileWebAppHandler(
     {
         if (session is null)
             return new Error("BuildWeb.TargetNotFound", $"Target '{command.Address}' must be a valid Session ID.", ErrorType.NotFound);
+
+        if (command.SkipInvalid)
+        {
+            var sanitized = await SessionRenderSanitizer.SanitizeAsync(session, [], storageDirectory, lintHandler, cancellationToken);
+            if (!sanitized.IsSuccess) return sanitized.Error!;
+            return await CompileResolvedCoreAsync(
+                new ResolvedWorkspaceLint(
+                    sanitized.Value.SanitizedSession,
+                    storageDirectory,
+                    sanitized.Value.LintReport,
+                    sanitized.Value.SkippedItems.Count > 0 ? sanitized.Value.SkippedItems : null),
+                command,
+                includeLintReport,
+                cancellationToken);
+        }
 
         var report = await lintHandler.LintSessionInMemoryAsync(session, storageDirectory, cancellationToken);
         if (report.ErrorCount > 0)
@@ -97,6 +119,6 @@ public sealed class CompileWebAppHandler(
             }
         }
 
-        return new CompileWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, command.SingleFile, warnings);
+        return new CompileWebAppResponse(wsId, webDir, webRes.Value, lintSummary, detailedLint, command.SingleFile, warnings, ws.SkippedItems);
     }
 }

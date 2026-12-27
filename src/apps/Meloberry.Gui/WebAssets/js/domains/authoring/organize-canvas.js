@@ -718,7 +718,8 @@ export function createOrganizeCanvasController(hostEl, {
     const mySeq = ++loadSeq;
     resolveActive();
     try {
-      const res = await rpc.call("draft.canvas.html", {
+      const res = await rpc.call("session.canvas.html", {
+        sessionId: appState.activeSessionId || undefined,
         workspacePath: appState.activeWorkspaceDir || undefined,
         componentId: activeComponentId || undefined,
         questionSpecId: activeQuestionSpecId || undefined,

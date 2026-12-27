@@ -17,8 +17,8 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
                 // Compile Study WebApp from Workspace ID or Canonical session.json (or '-' stdin)
                 // mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--timeout 30] [--preview] [--no-wait]
                 """,
-            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--all-themes] [--sync-draft] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
-            Summary: "Lints workspace, compiles standalone offline HTML/CSS/JS (folder bundle or --single-file portable HTML) with 4-theme reader controls, offline progress resume, and printable worksheet/answer-key modes.",
+            Command: "mby build <addr|session.json|-> [-o webDir|out.html] [--single-file] [--verify] [--static-only] [--save-session] [--session <id>] [--all-themes] [--theme <t>] [--skip-invalid] [--timeout 30] [--preview] [--no-wait] [--quiet|--verbose]",
+            Summary: "Lints session, compiles standalone offline HTML/CSS/JS (folder bundle or --single-file portable HTML) with 4-theme reader controls, offline progress resume, and printable worksheet/answer-key modes.",
             DisallowUnmappedProperties: false,
             Fields:
             [
@@ -28,8 +28,10 @@ public sealed class WebAppSchemaTopicContributor : ISchemaTopicContributor
                 new("--verify", "boolean", false, "Run headless browser verification immediately after building (exits 2 on failure)."),
                 new("--static-only", "boolean", false, "Run static HTML/JS/CSS/DATA/asset verification without launching a browser."),
                 new("--save-session", "boolean", false, "For one-shot builds, persist the compiled session into LocalAppData instead of using an ephemeral workspace."),
+                new("--session", "string", false, "Update an existing managed Session_* in place when building from session.json."),
                 new("--all-themes", "boolean", false, "Emit all 4 CSS themes (berry, light, dark, paper) and postMessage theme bridge."),
-                new("--sync-draft", "boolean", false, "Sync .meloberry/draft.json from the built source/workspace."),
+                new("--theme", "string", false, "Default WebApp theme override (berry, light, dark, paper)."),
+                new("--skip-invalid", "boolean", false, "Opt-in partial build: omit incomplete or lint-failing items and report skippedItems[]."),
                 new("--timeout", "integer", false, "Headless browser verification timeout in seconds (default 30).", null, null, null, 5, 180),
                 new("--preview", "boolean", false, "Open interactive local preview server."),
                 new("--no-wait", "boolean", false, "Exit immediately after printing preview URL (with --preview).")

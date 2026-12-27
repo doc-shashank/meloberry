@@ -1,7 +1,7 @@
-using Meloberry.Domain.Drafting.Presets;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces.Presets;
 
-namespace Meloberry.Application.Drafting;
+namespace Meloberry.Application.Workspaces.Presets;
 
 public sealed record ListPresetsResponse(IReadOnlyList<WorkflowPreset> Presets);
 

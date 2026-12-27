@@ -1,15 +1,33 @@
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 
-namespace Meloberry.Domain.Drafting.Presets;
+namespace Meloberry.Domain.Workspaces.Presets;
 
-public enum PresetFileScope { Workflow, Component }
+public enum PresetFileScope
+{
+    Workflow,
+    Component
+}
+
+public sealed record PresetSpecItem(
+    string Id,
+    string Topic,
+    int InstanceNumber,
+    string? Subtype = null,
+    string? Notes = null,
+    int StageIndex = 0);
+
+public sealed record PresetComponent(
+    string Id,
+    ComponentKind Kind,
+    string Title,
+    IReadOnlyList<PresetSpecItem>? OrderedItems = null);
 
 public sealed record WorkflowPreset(
     string Id,
     string Name,
     string Description,
-    IReadOnlyList<BlueprintComponent>? Components = null,
+    IReadOnlyList<PresetComponent>? Components = null,
     bool IsBuiltIn = false);
 
 public sealed record MbyPresetFile(
@@ -18,7 +36,7 @@ public sealed record MbyPresetFile(
     string Name,
     string? Description = null,
     WorkflowPreset? WorkflowPreset = null,
-    BlueprintComponent? ComponentPreset = null);
+    PresetComponent? ComponentPreset = null);
 
 public static class PresetErrors
 {
@@ -37,7 +55,7 @@ public static class PresetErrors
     public static Error ScopeMismatch(string reason) =>
         new("Preset.ScopeMismatch", reason, ErrorType.Validation);
 
-    public static Error ComponentKindMismatch(string componentId, BlueprintComponentKind expected, BlueprintComponentKind actual) =>
+    public static Error ComponentKindMismatch(string componentId, ComponentKind expected, ComponentKind actual) =>
         new("Preset.ComponentKindMismatch",
             $"Component '{componentId}' is a {expected} component and cannot accept a {actual} component preset.",
             ErrorType.Validation);

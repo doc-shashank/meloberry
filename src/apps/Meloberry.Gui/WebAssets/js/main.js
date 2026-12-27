@@ -57,13 +57,14 @@ async function openManagedSessionForEdit(sessionId) {
     await ensureSchemaCatalog();
     const res = await rpc.call("session.open", { sessionId });
     const session = res?.session || null;
-    const storageDir = session?.storageDirectory || res?.draft?.workingDirectory || "";
+    const editorSnap = res?.editor || res?.draft || null;
+    const storageDir = session?.storageDirectory || editorSnap?.workingDirectory || "";
     setState({
       activeSessionId: res?.sessionId || session?.id || sessionId,
       activeSession: session,
       activeWorkspaceDir: storageDir,
       agentsContract: res?.agentsContract || { exists: false, path: "" },
-      draft: res?.draft || null,
+      draft: editorSnap,
       activation: null,
       lastEditPackagePath: "",
       pendingExternalDraft: null,
@@ -507,8 +508,8 @@ async function boot() {
       if (hostInfo?.workspaceSpecifiedByCli && initialWorkspaceDir) {
         let initialDraft = null;
         try {
-          const draftRes = await rpc.call("draft.get", { workspacePath: initialWorkspaceDir });
-          initialDraft = draftRes?.draft || null;
+          const editorRes = await rpc.call("session.editor.get", { workspacePath: initialWorkspaceDir });
+          initialDraft = editorRes?.session || null;
         } catch {
           initialDraft = null;
         }
