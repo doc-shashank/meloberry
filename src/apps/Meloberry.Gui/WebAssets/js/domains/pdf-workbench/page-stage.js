@@ -1,5 +1,5 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
-import { CATEGORIES, renderLatexPreviewHtml } from "./spec-presets.js";
+import { CATEGORIES, disallowsBakedObfuscation, renderLatexPreviewHtml } from "./spec-presets.js";
 
 export function renderPageStageHtml({ pageFigs, renderedPage, currentPage, selectedFigureId, pageDrawMode, citationHighlight }) {
   const pw = renderedPage?.pageWidthPts || 612;
@@ -122,7 +122,7 @@ export function renderPageInspectorHtml({ selFig, preset, context, batchQueue, e
           </select>
         </label>
       </div>
-      <label class="check-label"><input type="checkbox" id="wbOptMask" ${extractOpts.obfuscateLabels ? "checked" : ""} /> Mask detected labels in image</label>
+      <label class="check-label" ${disallowsBakedObfuscation(context?.specTopic) ? 'title="Interactive relabel and diagram-explore specs require an unmasked image with client-side overlays."' : ""}><input type="checkbox" id="wbOptMask" ${!disallowsBakedObfuscation(context?.specTopic) && extractOpts.obfuscateLabels ? "checked" : ""} ${disallowsBakedObfuscation(context?.specTopic) ? "disabled" : ""} /> Mask detected labels in image${disallowsBakedObfuscation(context?.specTopic) ? ' <span class="muted">(client-side overlay)</span>' : ""}</label>
       <label class="check-label"><input type="checkbox" id="wbOptCoords" ${extractOpts.emitCoords ? "checked" : ""} /> Pre-load label coordinates</label>
       <label class="check-label"><input type="checkbox" id="wbOptCaption" ${extractOpts.includeCaption ? "checked" : ""} /> Bake caption into bitmap</label>
       <label class="check-label"><input type="checkbox" id="wbOptSplit" ${extractOpts.splitPanels ? "checked" : ""} /> Split multi-panel subfigures (A, B, C)</label>

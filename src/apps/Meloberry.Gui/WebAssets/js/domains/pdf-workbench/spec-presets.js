@@ -5,8 +5,8 @@ export const CATEGORIES = ["figure", "diagram", "chart", "table", "formula", "bo
 export const SPEC_PRESETS = {
   relabel: {
     label: "Relabel Preset",
-    summary: "Mask Labels ON · Pre-load Coords ON → imagePath + boxes[]",
-    obfuscateLabels: true,
+    summary: "Unmasked Image · Pre-load Coords ON → imagePath + boxes[]",
+    obfuscateLabels: false,
     emitCoords: true,
     includeCaption: false,
     tableFormat: "image"
@@ -59,6 +59,11 @@ export function getSpecPdfPreset(specTopic) {
   if (key === "diagram_explore") return SPEC_PRESETS["diagram-explore"];
   if (key === "formula") return SPEC_PRESETS.equation;
   return SPEC_PRESETS[key] || SPEC_PRESETS.default;
+}
+
+export function disallowsBakedObfuscation(specTopic) {
+  const key = String(specTopic || "").trim().toLowerCase();
+  return key === "relabel" || key === "question-relabel" || key === "diagram-explore" || key === "diagram_explore";
 }
 
 export function defaultSpecTopicForCategory(cat) {

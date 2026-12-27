@@ -20,7 +20,7 @@ internal static class LayoutEditorHttpRouter
         {
             return new Error(
                 "Layout.InvalidTargetType",
-                $"Invalid target '{rawTarget}'. Use one of the 19 content specs ('text', 'image', 'callout', 'table', 'diagram-explore', 'reveal', 'link', 'mcq', 'flashcard', 'fill-blank', 'assertion-reason', 'spot-error', 'diff', 'mechanism', 'relabel', 'classify', 'match', 'numeric', 'case') or base profiles ('article', 'mcq', 'flashcard').",
+                $"Invalid target '{rawTarget}'. Use one of the 18 content specs ('text', 'image', 'callout', 'table', 'diagram-explore', 'reveal', 'link', 'mcq', 'flashcard', 'fill-blank', 'assertion-reason', 'spot-error', 'diff', 'mechanism', 'relabel', 'classify', 'match', 'numeric') or base profiles ('article', 'mcq', 'flashcard', 'case-study').",
                 ErrorType.Validation);
         }
 
@@ -376,6 +376,10 @@ internal static class LayoutEditorHttpRouter
 
         switch (normalized)
         {
+            case "case-study":
+                initialComponent = "case-study";
+                defaultProfile = "case-study";
+                return true;
             case "article":
             case "article-text":
                 initialComponent = "text";

@@ -29,10 +29,10 @@ public sealed class LayoutCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "layout",
             Usage: "layout <get [target] | set <target> <prop> <val> | reset [target] [prop...]>",
-            Description: "Reads layout bounds, updates or resets 'global', base ('article', 'mcq', 'flashcard'), or per-spec (19 content specs) profile properties.",
+            Description: "Reads layout bounds, updates or resets 'global', base ('article', 'mcq', 'flashcard', 'case-study'), or per-spec (18 content specs) profile properties.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: EmptySet,
-            Prerequisites: "Layout profiles persist in <app-data>/app_settings.db. Deck-global settings ('themeMode', 'slideTransitionMs') live on the 'global' target. Tier-1 base profiles ('article', 'mcq', 'flashcard') provide defaults inherited by Tier-2 per-spec profiles ('text'..'case').",
+            Prerequisites: "Layout profiles persist in <app-data>/app_settings.db. Deck-global settings ('themeMode', 'slideTransitionMs') live on the 'global' target. Tier-1 base profiles ('article', 'mcq', 'flashcard', 'case-study') provide defaults inherited by Tier-2 per-spec profiles (all 18 content specs).",
             Examples:
             [
                 "mby layout get mcq --json",

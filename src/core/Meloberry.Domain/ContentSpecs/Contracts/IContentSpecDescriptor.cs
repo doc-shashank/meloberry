@@ -7,7 +7,7 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Domain.ContentSpecs.Contracts;
 
 /// <summary>
-/// Canonical Domain-layer descriptor for one of Meloberry's 19 content specs.
+/// Canonical Domain-layer descriptor for one of Meloberry's 18 content specs.
 /// Owns identity, asset extraction, markdown text enumeration, starter templates,
 /// JSON IR projection, draft readiness/subtype rules, and package payload validation.
 /// </summary>

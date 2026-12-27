@@ -153,7 +153,23 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
     }
   };
 
+  const stripBodyFileConflictingKeys = (topic, dataObj) => {
+    if (!dataObj || typeof dataObj !== "object" || Array.isArray(dataObj)) return null;
+    const t = String(topic || "").toLowerCase();
+    const cleaned = { ...dataObj };
+    if (t === "text" || t === "callout" || t === "link") {
+      delete cleaned.text;
+    } else if (t === "table" || t === "diff") {
+      delete cleaned.headers;
+      delete cleaned.rows;
+      delete cleaned.alignments;
+    }
+    return Object.keys(cleaned).length > 0 ? cleaned : null;
+  };
+
   const applyImagePathToJsonEditor = (newImgPath) => {
+    const { spec } = getContext();
+    if (String(spec?.topic || "").toLowerCase() === "flashcard") return;
     const parsed = parseJsonEditorData();
     const base = (parsed.ok && parsed.data) ? parsed.data : {};
     const next = { ...base };
@@ -184,11 +200,15 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
       return { valid: true };
     }
 
+    const effectiveData = currentMode === "bodyFile"
+      ? stripBodyFileConflictingKeys(spec.topic, parsed.data)
+      : parsed.data;
+
     const reqId = ++validateReqId;
     try {
       const res = await rpc.call("session.spec.validate", {
         topic: spec.topic,
-        data: parsed.data || undefined,
+        data: effectiveData || undefined,
         bodyFile: bodyFile || undefined,
         workspacePath: appState.activeWorkspaceDir || undefined
       });
@@ -227,7 +247,9 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
         renderSpecGuidedForm(formPane, topicLower, parsed.data, (dataObj) => {
           const ta = modal.querySelector("#specContentRawInput");
           if (ta) ta.value = JSON.stringify(dataObj, null, 2);
-          if (topicLower === "image") {
+          const def = getTopicDefinition(topicLower);
+          const syncsTopLevelImage = topicLower !== "flashcard" && (topicLower === "image" || Boolean(def?.supportsImage));
+          if (syncsTopLevelImage) {
             const imgInput = modal.querySelector("#specContentImagePath");
             if (imgInput) imgInput.value = dataObj.imagePath || "";
             void syncImagePreview();
@@ -263,7 +285,7 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
     const { spec } = getContext();
     const def = getTopicDefinition(spec?.topic);
     const topicLower = String(spec?.topic || "").toLowerCase();
-    const supportsImg = topicLower === "image" || Boolean(def?.supportsImage);
+    const supportsTopLevelImg = topicLower !== "flashcard" && (topicLower === "image" || Boolean(def?.supportsImage));
     const supportsBodyFile = Boolean(def?.supportsBodyFile);
 
     if (!supportsBodyFile && currentMode === "bodyFile") {
@@ -281,23 +303,24 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
     mountGuidedFormIfAvailable();
 
     const showForm = formAvailable && currentMode === "data" && editorView === "form";
+    const showMetadataJsonInBodyFile = currentMode === "bodyFile" && ["callout", "table", "link", "diff"].includes(topicLower);
 
     for (const btn of modal.querySelectorAll("#specEditorViewTabs .seg-btn")) {
       btn.classList.toggle("active", btn.dataset.specEditorView === editorView);
     }
 
-    const supportsPdfPicker = supportsImg || topicLower === "table";
+    const supportsPdfPicker = supportsTopLevelImg || topicLower === "flashcard" || topicLower === "table";
     modal.querySelector("#specContentFormPane")?.classList.toggle("hidden", !showForm);
-    modal.querySelector("#specContentRawPane").classList.toggle("hidden", showForm || currentMode !== "data");
+    modal.querySelector("#specContentRawPane").classList.toggle("hidden", !showMetadataJsonInBodyFile && (showForm || currentMode !== "data"));
     modal.querySelector("#specContentFilePane").classList.toggle("hidden", currentMode !== "bodyFile");
-    modal.querySelector("#specContentImagePane").classList.toggle("hidden", !supportsImg || currentMode !== "data");
+    modal.querySelector("#specContentImagePane").classList.toggle("hidden", !supportsTopLevelImg || currentMode !== "data");
     modal.querySelector("#specContentImageMetaFields")?.classList.add("hidden");
 
     const pdfBanner = modal.querySelector("#specPdfWorkbenchBanner");
     if (pdfBanner) {
       pdfBanner.classList.toggle("hidden", !supportsPdfPicker || currentMode !== "data");
       const browseLocalBtn = modal.querySelector("#btnSpecPdfBrowseLocalImg");
-      if (browseLocalBtn) browseLocalBtn.classList.toggle("hidden", !supportsImg);
+      if (browseLocalBtn) browseLocalBtn.classList.toggle("hidden", !supportsTopLevelImg);
     }
   };
 
@@ -440,10 +463,12 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
 
     modal.querySelector("#specContentRawInput").value = dataInit ? JSON.stringify(dataInit, null, 2) : "";
     modal.querySelector("#specContentFilePath").value = spec?.content?.bodyFile || "";
-    modal.querySelector("#specContentImagePath").value = dataInit?.imagePath || "";
+    modal.querySelector("#specContentImagePath").value = String(spec.topic || "").toLowerCase() === "flashcard"
+      ? ""
+      : (dataInit?.imagePath || "");
 
     const preset = getSpecPdfPreset(spec.topic);
-    const hasExistingImg = Boolean(dataInit?.imagePath);
+    const hasExistingImg = Boolean(dataInit?.imagePath || dataInit?.front?.imagePath || dataInit?.back?.imagePath);
     const pillEl = modal.querySelector("#specPdfCtaPresetPill");
     if (pillEl) pillEl.textContent = preset.label;
     const descEl = modal.querySelector("#specPdfCtaDesc");
@@ -546,12 +571,16 @@ export function openSpecContentModal(compId, specId, mutate, onClosed) {
         }
       }
 
+      const effectiveData = effectiveMode === "bodyFile"
+        ? stripBodyFileConflictingKeys(spec.topic, parsed.data)
+        : parsed.data;
+
       return await mutate({
         op: "set-content",
         componentId: activeCompId,
         specId: activeSpecId,
         contentMode: effectiveMode,
-        data: parsed.data || undefined,
+        data: effectiveData || undefined,
         bodyFile: effectiveMode === "bodyFile" ? bodyFile : undefined
       });
     } finally {

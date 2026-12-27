@@ -24,7 +24,6 @@ internal sealed record QuizSpecParseContext(
     string DataPath,
     string CompId,
     string SpecId,
-    int CaseDepth,
     List<JsonQuestionSpec> Questions,
     List<SessionIrValidationIssue> Issues,
     SessionIrSpecParserRegistry Registry);

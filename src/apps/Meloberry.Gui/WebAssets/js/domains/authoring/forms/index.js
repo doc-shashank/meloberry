@@ -39,18 +39,28 @@ export function parseSpecToForm(topic, dataOrJson, subtype = "") {
   if (!coerced.ok) return { ok: false };
   const obj = coerced.obj;
 
-  if (BLOCK_TOPICS.has(t)) return parseBlockForm(t, obj, subtype);
-  if (SIMPLE_QUIZ_TOPICS.has(t)) return parseSimpleQuizForm(t, obj, subtype);
-  if (INTERACTIVE_QUIZ_TOPICS.has(t)) return parseInteractiveQuizForm(t, obj, subtype);
-  return { ok: false };
+  let res = { ok: false };
+  if (BLOCK_TOPICS.has(t)) res = parseBlockForm(t, obj, subtype);
+  else if (SIMPLE_QUIZ_TOPICS.has(t)) res = parseSimpleQuizForm(t, obj, subtype);
+  else if (INTERACTIVE_QUIZ_TOPICS.has(t)) res = parseInteractiveQuizForm(t, obj, subtype);
+
+  if (res.ok && res.data && obj.sourceCitation && typeof obj.sourceCitation === "object" && !Array.isArray(obj.sourceCitation)) {
+    res.data._sourceCitation = structuredClone(obj.sourceCitation);
+  }
+  return res;
 }
 
 export function serializeFormToSpec(topic, data) {
   const t = String(topic || "").toLowerCase();
-  if (BLOCK_TOPICS.has(t)) return serializeBlockForm(t, data);
-  if (SIMPLE_QUIZ_TOPICS.has(t)) return serializeSimpleQuizForm(t, data);
-  if (INTERACTIVE_QUIZ_TOPICS.has(t)) return serializeInteractiveQuizForm(t, data);
-  return {};
+  let out = {};
+  if (BLOCK_TOPICS.has(t)) out = serializeBlockForm(t, data);
+  else if (SIMPLE_QUIZ_TOPICS.has(t)) out = serializeSimpleQuizForm(t, data);
+  else if (INTERACTIVE_QUIZ_TOPICS.has(t)) out = serializeInteractiveQuizForm(t, data);
+
+  if (data?._sourceCitation && typeof data._sourceCitation === "object" && !Array.isArray(data._sourceCitation)) {
+    out.sourceCitation = structuredClone(data._sourceCitation);
+  }
+  return out;
 }
 
 export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
@@ -67,9 +77,6 @@ export function renderSpecGuidedForm(hostEl, topic, data, onChange) {
     return;
   }
   if (INTERACTIVE_QUIZ_TOPICS.has(t)) {
-    renderInteractiveQuizForm(hostEl, t, state, emit, {
-      parseSubForm: parseSpecToForm,
-      renderSubForm: renderSpecGuidedForm
-    });
+    renderInteractiveQuizForm(hostEl, t, state, emit);
   }
 }

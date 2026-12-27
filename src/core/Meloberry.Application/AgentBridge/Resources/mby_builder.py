@@ -16,7 +16,7 @@ import subprocess
 import sys
 from typing import Any, Iterator, Sequence
 
-__all__ = ["Session", "Article", "Quiz", "CaseBuilder", "blank", "error"]
+__all__ = ["Session", "Article", "Quiz", "CaseStudy", "blank", "error"]
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _CARD_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -30,6 +30,10 @@ _DIFF_MODES = {"fill", "spot-wrong", "rearrange"}
 _RELABEL_MODES = {"reveal", "bank", "recall"}
 _RELABEL_STYLES = {"solid", "blur", "pixelate", "whiteout"}
 _TOLERANCE_MODES = {"absolute", "percent"}
+_QUIZ_TOPICS = {
+    "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error",
+    "diff", "mechanism", "relabel", "classify", "match", "numeric",
+}
 
 
 def blank(answer: str, aliases: Sequence[str] | None = None) -> str:
@@ -396,177 +400,11 @@ class Article(_ComponentBase):
         return sid
 
 
-class CaseBuilder:
-    """Fluent builder for nested sub-questions inside a case spec (all 11 non-case quiz types)."""
-
-    def __init__(self, spec_id: str, comp_id: str, stem: str, title: str | None, image: str | None, caption: str | None, explanation: str | None) -> None:
-        self.spec_id = spec_id
-        self.comp_id = comp_id
-        self.stem = stem
-        self.title = title
-        self.image = image
-        self.caption = caption
-        self.explanation = explanation
-        self._sub_quiz = Quiz(title or spec_id, comp_id)
-        self.errors: list[str] = []
-
-    def add_mcq(self, prompt: str, options: Sequence[tuple[str, bool]], *, explanation: str | None = None, multi: bool = False, image: str | None = None) -> CaseBuilder:
-        self._sub_quiz.mcq(prompt, options, explanation=explanation, multi=multi, image=image)
-        return self
-
-    def add_flashcard(self, front: str, back: str, *, front_image: str | None = None, back_image: str | None = None) -> CaseBuilder:
-        self._sub_quiz.flashcard(front, back, front_image=front_image, back_image=back_image)
-        return self
-
-    def add_fill_blank(self, text: str, *, fuzzy: bool = True, case_sensitive: bool = False, placeholder: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        self._sub_quiz.fill_blank(text, fuzzy=fuzzy, case_sensitive=case_sensitive, placeholder=placeholder, explanation=explanation)
-        return self
-
-    def add_assertion_reason(self, assertion: str, reason: str, answer: str, *, scheme: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        self._sub_quiz.assertion_reason(assertion, reason, answer, scheme=scheme, explanation=explanation)
-        return self
-
-    def add_spot_error(self, text: str, *, require_fix: bool = False, allow_no_error: bool = False, no_error: bool = False, image: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        self._sub_quiz.spot_error(text, require_fix=require_fix, allow_no_error=allow_no_error, no_error=no_error, image=image, explanation=explanation)
-        return self
-
-    def add_diff(
-        self,
-        table_markdown: str | None = None,
-        *,
-        headers: Sequence[str] | None = None,
-        rows: Sequence[Sequence[str]] | None = None,
-        alignments: Sequence[str] | None = None,
-        mode: str = "fill",
-        title: str | None = None,
-        bank: bool = False,
-        fuzzy: bool = True,
-        case_sensitive: bool = False,
-        allow_no_error: bool = False,
-        placeholder: str | None = None,
-        explanation: str | None = None,
-    ) -> CaseBuilder:
-        self._sub_quiz.diff(
-            table_markdown,
-            headers=headers,
-            rows=rows,
-            alignments=alignments,
-            mode=mode,
-            title=title,
-            bank=bank,
-            fuzzy=fuzzy,
-            case_sensitive=case_sensitive,
-            allow_no_error=allow_no_error,
-            placeholder=placeholder,
-            explanation=explanation,
-        )
-        return self
-
-    def add_mechanism(self, steps: Sequence[str], *, distractors: Sequence[str] | None = None, title: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        self._sub_quiz.mechanism(steps, distractors=distractors, title=title, explanation=explanation)
-        return self
-
-    def add_relabel(
-        self,
-        image: str,
-        *,
-        masks: str | None = None,
-        boxes: Sequence[dict[str, Any]] | None = None,
-        include: Sequence[str] | None = None,
-        distractors: Sequence[str] | None = None,
-        prompt: str | None = None,
-        mode: str = "bank",
-        style: str = "blur",
-        fuzzy: bool = True,
-        case_sensitive: bool = False,
-        explanation: str | None = None,
-    ) -> CaseBuilder:
-        self._sub_quiz.relabel(
-            image,
-            masks=masks,
-            boxes=boxes,
-            include=include,
-            distractors=distractors,
-            prompt=prompt,
-            mode=mode,
-            style=style,
-            fuzzy=fuzzy,
-            case_sensitive=case_sensitive,
-            explanation=explanation,
-        )
-        return self
-
-    def add_classify(self, buckets: dict[str, Sequence[str]], *, title: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        self._sub_quiz.classify(buckets, title=title, explanation=explanation)
-        return self
-
-    def add_match(self, pairs: Sequence[tuple[str, str]], *, distractors: Sequence[str] | None = None, title: str | None = None, explanation: str | None = None) -> CaseBuilder:
-        self._sub_quiz.match(pairs, distractors=distractors, title=title, explanation=explanation)
-        return self
-
-    def add_numeric(
-        self,
-        prompt: str,
-        answer: int | float,
-        *,
-        tolerance: int | float = 0,
-        tolerance_mode: str = "absolute",
-        unit: str | None = None,
-        placeholder: str | None = None,
-        image: str | None = None,
-        explanation: str | None = None,
-    ) -> CaseBuilder:
-        self._sub_quiz.numeric(
-            prompt,
-            answer,
-            tolerance=tolerance,
-            tolerance_mode=tolerance_mode,
-            unit=unit,
-            placeholder=placeholder,
-            image=image,
-            explanation=explanation,
-        )
-        return self
-
-    def render(self) -> tuple[dict[str, Any], list[str], list[str]]:
-        errs = list(self.errors)
-        assets: list[str] = [self.image.strip()] if self.image and self.image.strip() else []
-        sub_questions: list[dict[str, Any]] = []
-        for sp in self._sub_quiz.specs:
-            for e in sp.raw_errors:
-                errs.append(f"{self.comp_id}.{self.spec_id} sub-{sp.topic}: {e}")
-            assets.extend(sp.asset_paths)
-            sub_questions.append({"topic": sp.topic, "data": sp.data})
-        if len(sub_questions) < 2:
-            errs.append(f"{self.comp_id}.{self.spec_id}: case() requires at least 2 sub-questions (non-case quiz types).")
-        d: dict[str, Any] = {
-            "stem": self.stem.strip(),
-            "questions": sub_questions,
-        }
-        if self.title:
-            d["title"] = self.title
-        if self.image:
-            d["imagePath"] = self.image.strip()
-        if self.caption:
-            d["caption"] = self.caption
-        if self.explanation:
-            d["explanation"] = self.explanation.strip()
-        return d, errs, assets
-
-
 class Quiz(_ComponentBase):
-    """Quiz component builder (exposes only the 12 valid quiz question specs)."""
+    """Quiz component builder (exposes only the 11 valid quiz question specs)."""
 
     def __init__(self, title: str, comp_id: str) -> None:
         super().__init__("quiz", title, comp_id)
-        self._cases: list[tuple[int, CaseBuilder]] = []
-
-    def _finalize_cases(self) -> None:
-        for idx, cb in self._cases:
-            data, errs, assets = cb.render()
-            self.specs[idx].data = data
-            self.specs[idx].raw_errors = list(errs)
-            self.specs[idx].asset_paths = list(assets)
 
     def mcq(
         self,
@@ -884,22 +722,6 @@ class Quiz(_ComponentBase):
         self.specs.append(_SpecEntry(sid, "relabel", subtype=m, data=data, asset_paths=assets, raw_errors=errs))
         return sid
 
-    def case(
-        self,
-        stem: str,
-        *,
-        title: str | None = None,
-        image: str | None = None,
-        caption: str | None = None,
-        explanation: str | None = None,
-        id: str | None = None,
-    ) -> CaseBuilder:
-        sid = self._next_id("case", id)
-        cb = CaseBuilder(sid, self.id, stem, title, image, caption, explanation)
-        self._cases.append((len(self.specs), cb))
-        self.specs.append(_SpecEntry(sid, "case"))
-        return cb
-
     def classify(
         self,
         buckets: dict[str, Sequence[str]],
@@ -997,6 +819,33 @@ class Quiz(_ComponentBase):
         return sid
 
 
+class CaseStudy(_ComponentBase):
+    """First-class Case Study component builder (combines all 7 article blocks and all 11 quiz question specs)."""
+
+    def __init__(self, title: str, comp_id: str) -> None:
+        super().__init__("caseStudy", title, comp_id)
+
+    text = Article.text
+    image = Article.image
+    callout = Article.callout
+    table = Article.table
+    diagram_explore = Article.diagram_explore
+    reveal = Article.reveal
+    link = Article.link
+
+    mcq = Quiz.mcq
+    flashcard = Quiz.flashcard
+    fill_blank = Quiz.fill_blank
+    assertion_reason = Quiz.assertion_reason
+    spot_error = Quiz.spot_error
+    diff = Quiz.diff
+    mechanism = Quiz.mechanism
+    relabel = Quiz.relabel
+    classify = Quiz.classify
+    match = Quiz.match
+    numeric = Quiz.numeric
+
+
 class Session:
     """Root Meloberry Study Session builder (emits canonical Session IR v0.0 JSON)."""
 
@@ -1008,6 +857,7 @@ class Session:
         self.warnings: list[str] = []
         self._a_seq = 0
         self._q_seq = 0
+        self._cs_seq = 0
 
     def article(self, title: str, *, id: str | None = None) -> Article:
         self._a_seq += 1
@@ -1020,6 +870,13 @@ class Session:
         self._q_seq += 1
         cid = id.strip().lower() if id and id.strip() else f"quiz_{self._q_seq}"
         comp = Quiz(title, cid)
+        self.components.append(comp)
+        return comp
+
+    def case_study(self, title: str, *, id: str | None = None) -> CaseStudy:
+        self._cs_seq += 1
+        cid = id.strip().lower() if id and id.strip() else f"case_{self._cs_seq}"
+        comp = CaseStudy(title, cid)
         self.components.append(comp)
         return comp
 
@@ -1042,7 +899,7 @@ class Session:
         errors: list[str] = []
         warnings: list[str] = []
         if not self.components:
-            errors.append("Session must contain at least one article or quiz component.")
+            errors.append("Session must contain at least one article, quiz, or caseStudy component.")
         seen_comps: set[str] = set()
         seen_refs: set[str] = set()
         card_owners: dict[str, tuple[str, str]] = {}
@@ -1050,8 +907,6 @@ class Session:
         pending_card_refs: list[tuple[str, str]] = []
 
         for comp in self.components:
-            if isinstance(comp, Quiz):
-                comp._finalize_cases()
             _validate_slug(comp.id, f"Component '{comp.title}'", errors)
             comp_key = comp.id.lower()
             if comp_key in seen_comps:
@@ -1061,6 +916,8 @@ class Session:
                 seen_refs.add(comp_key)
             if not comp.specs:
                 errors.append(f"Component '{comp.id}' ('{comp.title}') has no specs.")
+            elif isinstance(comp, CaseStudy) and not any(sp.topic in _QUIZ_TOPICS for sp in comp.specs):
+                errors.append(f"Component '{comp.id}' ('{comp.title}'): case_study() requires at least 1 quiz question.")
             seen_specs: set[str] = set()
             for sp in comp.specs:
                 _validate_slug(sp.spec_id, f"{comp.id}.{sp.spec_id}", errors)

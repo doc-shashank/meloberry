@@ -1,7 +1,7 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { appState, setState } from "../../core/state.js";
 import { hydrateIcons } from "../../core/icons.js";
-import { getSpecPdfPreset, defaultSpecTopicForCategory, renderLatexPreviewHtml } from "./spec-presets.js";
+import { getSpecPdfPreset, disallowsBakedObfuscation, defaultSpecTopicForCategory, renderLatexPreviewHtml } from "./spec-presets.js";
 import { renderOutlineRailHtml } from "./outline-panel.js";
 import { renderBatchTrayHtml } from "./batch-queue.js";
 import { renderPageStageHtml, renderPageInspectorHtml, bindPageBoxInteractions } from "./page-stage.js";
@@ -80,7 +80,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
     extractOpts = {
       dpi: Number(defaults?.dpi) || 220,
       format: defaults?.format || "png",
-      obfuscateLabels: preset.obfuscateLabels,
+      obfuscateLabels: disallowsBakedObfuscation(context?.specTopic) ? false : preset.obfuscateLabels,
       emitCoords: preset.emitCoords,
       includeCaption: preset.includeCaption,
       splitPanels: Boolean(defaults?.splitPanels),
@@ -763,7 +763,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
             <aside class="pdf-wb-inspector">
               ${stage === "page"
                 ? renderPageInspectorHtml({ selFig, preset, context, batchQueue, equationByFig, loadingEquation, extractOpts })
-                : renderMaskInspectorHtml({ figureDetail, extractOpts, activeMaskIndex, labelOverrides })}
+                : renderMaskInspectorHtml({ figureDetail, context, extractOpts, activeMaskIndex, labelOverrides })}
             </aside>
           </div>
           ${batchQueue.size > 0 ? renderBatchTrayHtml({ batchQueue, batchApplying }) : ""}
@@ -1005,7 +1005,7 @@ export function createPdfWorkbenchController(containerEl, { onReturn }) {
       extractOpts.format = e.target.value || "png";
     });
     containerEl.querySelector("#wbOptMask")?.addEventListener("change", (e) => {
-      extractOpts.obfuscateLabels = e.target.checked;
+      extractOpts.obfuscateLabels = disallowsBakedObfuscation(context?.specTopic) ? false : e.target.checked;
       if (stage === "masks") render();
     });
     containerEl.querySelector("#wbOptCoords")?.addEventListener("change", (e) => {

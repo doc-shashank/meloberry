@@ -42,11 +42,20 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
           { text: "", imagePath: "", isCorrect: false },
           { text: "", imagePath: "", isCorrect: false }
         ];
+    const correctCount = options.filter((o) => o.isCorrect).length;
+    const isMultiCorrect = obj.isMultiCorrect !== undefined
+      ? Boolean(obj.isMultiCorrect)
+      : (String(subtype || "").toLowerCase().includes("multi") || correctCount > 1);
+    const maxOptions = Number.isInteger(obj.maxOptions) && obj.maxOptions >= 2 && obj.maxOptions <= 26
+      ? String(obj.maxOptions)
+      : "";
     return {
       ok: true,
       data: {
         text: typeof obj.text === "string" ? obj.text : "",
         imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
+        isMultiCorrect,
+        maxOptions,
         options,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
@@ -63,6 +72,7 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         tolerance: obj.tolerance !== undefined && obj.tolerance !== null ? String(obj.tolerance) : "0",
         toleranceMode: tolMode,
         unit: typeof obj.unit === "string" ? obj.unit : "",
+        placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
         imagePath: typeof obj.imagePath === "string" ? obj.imagePath : "",
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
@@ -72,12 +82,18 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
   if (t === "assertion-reason") {
     const rawAns = String(obj.answer || "both-explain").toLowerCase();
     const answer = AR_ANSWERS.has(rawAns) ? rawAns : "both-explain";
+    const rawScheme = String(obj.scheme || "").toLowerCase();
+    const subLower = String(subtype || "").toLowerCase();
+    const scheme = answer === "both-false"
+      ? "5opt"
+      : (rawScheme === "5opt" || rawScheme === "4opt" ? rawScheme : (subLower.includes("5opt") ? "5opt" : "4opt"));
     return {
       ok: true,
       data: {
         assertion: typeof obj.assertion === "string" ? obj.assertion : "",
         reason: typeof obj.reason === "string" ? obj.reason : "",
         answer,
+        scheme,
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -90,6 +106,7 @@ export function parseSimpleQuizForm(t, obj, subtype = "") {
         text: typeof obj.text === "string" ? obj.text : "",
         fuzzy: obj.fuzzy !== false,
         caseSensitive: Boolean(obj.caseSensitive),
+        placeholder: typeof obj.placeholder === "string" ? obj.placeholder : "",
         explanation: typeof obj.explanation === "string" ? obj.explanation : ""
       }
     };
@@ -140,12 +157,20 @@ export function serializeSimpleQuizForm(t, data) {
       if (o.imagePath?.trim()) item.imagePath = o.imagePath.trim();
       return item;
     });
-    const correctCount = opts.filter((o) => o.isCorrect).length;
     const out = {
-      text: String(data.text || ""),
-      isMultiCorrect: correctCount > 1,
+      isMultiCorrect: Boolean(data.isMultiCorrect),
       options: opts
     };
+    if (String(data.text || "").trim() || !data.imagePath?.trim()) {
+      out.text = String(data.text || "");
+    }
+    const rawMax = String(data.maxOptions ?? "").trim();
+    if (rawMax !== "") {
+      const parsedMax = parseInt(rawMax, 10);
+      if (Number.isInteger(parsedMax) && parsedMax >= 2 && parsedMax <= 26) {
+        out.maxOptions = parsedMax;
+      }
+    }
     if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
@@ -161,6 +186,7 @@ export function serializeSimpleQuizForm(t, data) {
       toleranceMode: data.toleranceMode === "percent" ? "percent" : "absolute"
     };
     if (data.unit?.trim()) out.unit = data.unit.trim();
+    if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
     if (data.imagePath?.trim()) out.imagePath = data.imagePath.trim();
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
@@ -168,11 +194,14 @@ export function serializeSimpleQuizForm(t, data) {
 
   if (t === "assertion-reason") {
     const answer = AR_ANSWERS.has(data.answer) ? data.answer : "both-explain";
+    const scheme = answer === "both-false"
+      ? "5opt"
+      : (data.scheme === "5opt" ? "5opt" : "4opt");
     const out = {
       assertion: String(data.assertion || ""),
       reason: String(data.reason || ""),
       answer,
-      scheme: answer === "both-false" ? "5opt" : "4opt"
+      scheme
     };
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
@@ -184,6 +213,7 @@ export function serializeSimpleQuizForm(t, data) {
       fuzzy: data.fuzzy !== false,
       caseSensitive: Boolean(data.caseSensitive)
     };
+    if (data.placeholder?.trim()) out.placeholder = data.placeholder.trim();
     if (data.explanation?.trim()) out.explanation = data.explanation.trim();
     return out;
   }
@@ -261,6 +291,13 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
           <span>Stem Image Path (optional)</span>
           <input class="input input-sm" type="text" id="sf-mcq-img" value="${esc(state.imagePath || "")}" placeholder="assets/stem.png" />
         </label>
+        <div class="row-between wrap gap-8 mt-8">
+          <label class="check-label"><input type="checkbox" id="sf-mcq-multi" ${state.isMultiCorrect ? "checked" : ""} /> Multi-correct (allow multiple answers)</label>
+          <label class="row gap-6 muted" style="font-size:12px;">
+            <span>Max options (2–26)</span>
+            <input class="input input-sm" style="width:74px;" type="number" min="2" max="26" id="sf-mcq-max" value="${esc(state.maxOptions ?? "")}" placeholder="Auto" />
+          </label>
+        </div>
         <div class="field mt-8">
           <div class="row-between">
             <span>Options (check correct answer; optional image per option)</span>
@@ -284,6 +321,8 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
       `;
       hostEl.querySelector("#sf-mcq-prompt").oninput = (e) => { state.text = e.target.value; emit(); };
       hostEl.querySelector("#sf-mcq-img").oninput = (e) => { state.imagePath = e.target.value; emit(); };
+      hostEl.querySelector("#sf-mcq-multi").onchange = (e) => { state.isMultiCorrect = e.target.checked; emit(); };
+      hostEl.querySelector("#sf-mcq-max").oninput = (e) => { state.maxOptions = e.target.value; emit(); };
       hostEl.querySelector("#sf-mcq-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
       hostEl.querySelector("#sf-mcq-add-opt").onclick = () => {
         state.options.push({ text: "", imagePath: "", isCorrect: false });
@@ -291,7 +330,15 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
         emit();
       };
       for (const cb of hostEl.querySelectorAll("[data-sf-opt-correct]")) {
-        cb.onchange = () => { state.options[Number(cb.dataset.sfOptCorrect)].isCorrect = cb.checked; emit(); };
+        cb.onchange = () => {
+          state.options[Number(cb.dataset.sfOptCorrect)].isCorrect = cb.checked;
+          if (state.options.filter((o) => o.isCorrect).length > 1 && !state.isMultiCorrect) {
+            state.isMultiCorrect = true;
+            const multiCb = hostEl.querySelector("#sf-mcq-multi");
+            if (multiCb) multiCb.checked = true;
+          }
+          emit();
+        };
       }
       for (const inp of hostEl.querySelectorAll("[data-sf-opt-text]")) {
         inp.oninput = () => { state.options[Number(inp.dataset.sfOptText)].text = inp.value; emit(); };
@@ -337,6 +384,14 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
           <span>Unit (optional)</span>
           <input class="input" type="text" id="sf-num-unit" value="${esc(state.unit || "")}" placeholder="e.g. mmHg" />
         </label>
+        <label class="field">
+          <span>Input Placeholder (optional)</span>
+          <input class="input" type="text" id="sf-num-placeholder" value="${esc(state.placeholder || "")}" placeholder="e.g. Enter value..." />
+        </label>
+        <label class="field">
+          <span>Optional Image Path</span>
+          <input class="input" type="text" id="sf-num-img" value="${esc(state.imagePath || "")}" placeholder="assets/chart.png" />
+        </label>
       </div>
       <label class="field mt-8">
         <span>Explanation (optional)</span>
@@ -348,6 +403,8 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
     hostEl.querySelector("#sf-num-tol").oninput = (e) => { state.tolerance = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-tol-mode").onchange = (e) => { state.toleranceMode = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-unit").oninput = (e) => { state.unit = e.target.value; emit(); };
+    hostEl.querySelector("#sf-num-placeholder").oninput = (e) => { state.placeholder = e.target.value; emit(); };
+    hostEl.querySelector("#sf-num-img").oninput = (e) => { state.imagePath = e.target.value; emit(); };
     hostEl.querySelector("#sf-num-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
     return;
   }
@@ -362,24 +419,50 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
         <span>Reason (R)</span>
         <textarea class="textarea" id="sf-ar-r" rows="2" placeholder="Statement R...">${esc(state.reason || "")}</textarea>
       </label>
-      <label class="field mt-8">
-        <span>Correct Choice</span>
-        <select class="select select-h30 full-width" id="sf-ar-answer">
-          <option value="both-explain" ${state.answer === "both-explain" ? "selected" : ""}>Both true, R explains A</option>
-          <option value="both-no-explain" ${state.answer === "both-no-explain" ? "selected" : ""}>Both true, R does not explain A</option>
-          <option value="a-true-r-false" ${state.answer === "a-true-r-false" ? "selected" : ""}>A is true, R is false</option>
-          <option value="a-false-r-true" ${state.answer === "a-false-r-true" ? "selected" : ""}>A is false, R is true</option>
-          <option value="both-false" ${state.answer === "both-false" ? "selected" : ""}>Both false (5-option scheme)</option>
-        </select>
-      </label>
+      <div class="form-grid mt-8">
+        <label class="field">
+          <span>Choice Scheme</span>
+          <select class="select select-h30 full-width" id="sf-ar-scheme">
+            <option value="4opt" ${state.scheme !== "5opt" ? "selected" : ""}>4 Options (A–D)</option>
+            <option value="5opt" ${state.scheme === "5opt" ? "selected" : ""}>5 Options (A–E, includes Both false)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Correct Choice</span>
+          <select class="select select-h30 full-width" id="sf-ar-answer">
+            <option value="both-explain" ${state.answer === "both-explain" ? "selected" : ""}>Both true, R explains A</option>
+            <option value="both-no-explain" ${state.answer === "both-no-explain" ? "selected" : ""}>Both true, R does not explain A</option>
+            <option value="a-true-r-false" ${state.answer === "a-true-r-false" ? "selected" : ""}>A is true, R is false</option>
+            <option value="a-false-r-true" ${state.answer === "a-false-r-true" ? "selected" : ""}>A is false, R is true</option>
+            <option value="both-false" ${state.answer === "both-false" ? "selected" : ""}>Both false (requires 5-option scheme)</option>
+          </select>
+        </label>
+      </div>
       <label class="field mt-8">
         <span>Explanation (optional)</span>
         <textarea class="textarea" id="sf-ar-exp" rows="2">${esc(state.explanation || "")}</textarea>
       </label>
     `;
+    const schemeSel = hostEl.querySelector("#sf-ar-scheme");
+    const answerSel = hostEl.querySelector("#sf-ar-answer");
     hostEl.querySelector("#sf-ar-a").oninput = (e) => { state.assertion = e.target.value; emit(); };
     hostEl.querySelector("#sf-ar-r").oninput = (e) => { state.reason = e.target.value; emit(); };
-    hostEl.querySelector("#sf-ar-answer").onchange = (e) => { state.answer = e.target.value; emit(); };
+    schemeSel.onchange = (e) => {
+      state.scheme = e.target.value === "5opt" ? "5opt" : "4opt";
+      if (state.scheme === "4opt" && state.answer === "both-false") {
+        state.answer = "both-explain";
+        answerSel.value = "both-explain";
+      }
+      emit();
+    };
+    answerSel.onchange = (e) => {
+      state.answer = e.target.value;
+      if (state.answer === "both-false" && state.scheme !== "5opt") {
+        state.scheme = "5opt";
+        schemeSel.value = "5opt";
+      }
+      emit();
+    };
     hostEl.querySelector("#sf-ar-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
     return;
   }
@@ -395,6 +478,10 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
         <label class="row gap-6"><input type="checkbox" id="sf-fb-cs" ${state.caseSensitive ? "checked" : ""} /> <span>Case-sensitive</span></label>
       </div>
       <label class="field mt-8">
+        <span>Blank Input Placeholder (optional)</span>
+        <input class="input input-sm" type="text" id="sf-fb-placeholder" value="${esc(state.placeholder || "")}" placeholder="e.g. Type answer..." />
+      </label>
+      <label class="field mt-8">
         <span>Explanation (optional)</span>
         <textarea class="textarea" id="sf-fb-exp" rows="2">${esc(state.explanation || "")}</textarea>
       </label>
@@ -402,6 +489,7 @@ export function renderSimpleQuizForm(hostEl, t, state, emit) {
     hostEl.querySelector("#sf-fb-prompt").oninput = (e) => { state.text = e.target.value; emit(); };
     hostEl.querySelector("#sf-fb-fuzzy").onchange = (e) => { state.fuzzy = e.target.checked; emit(); };
     hostEl.querySelector("#sf-fb-cs").onchange = (e) => { state.caseSensitive = e.target.checked; emit(); };
+    hostEl.querySelector("#sf-fb-placeholder").oninput = (e) => { state.placeholder = e.target.value; emit(); };
     hostEl.querySelector("#sf-fb-exp").oninput = (e) => { state.explanation = e.target.value; emit(); };
     return;
   }

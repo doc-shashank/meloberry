@@ -1,7 +1,7 @@
 namespace Meloberry.Domain.ContentSpecs;
 
 /// <summary>
-/// Canonical catalog of Meloberry's 19 content topics and shared relative asset path normalization.
+/// Canonical catalog of Meloberry's 18 content topics and shared relative asset path normalization.
 /// </summary>
 public static class ContentTopicCatalog
 {
