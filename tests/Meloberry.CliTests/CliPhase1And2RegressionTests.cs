@@ -88,20 +88,20 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             ["session", "create", "--subject", "Security", "--topic", "Path Guards", "--title", "Phase1 CLI Test", "--json"], createC, _fx.AppDataDir));
         var sessionId = JsonDocument.Parse(createC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
 
-        // VER-04: session pull into managed sessions dir -> rc=2 Session.ProtectedStorage
+        // VER-04: session checkout --metadata-only into managed sessions dir -> rc=2 Session.ProtectedStorage
         var protectedTarget = Path.Combine(_fx.AppDataDir, "sessions", "pull_inside_protected");
         var pullProtectedC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["session", "pull", sessionId, "-o", protectedTarget, "--json"], pullProtectedC, _fx.AppDataDir));
+            ["session", "checkout", sessionId, "-o", protectedTarget, "--metadata-only", "--json"], pullProtectedC, _fx.AppDataDir));
         Assert.Contains("Session.ProtectedStorage", pullProtectedC.StandardError);
 
-        // VER-40: session pull & checkout into existing regular file -> rc=2 Session.InvalidDirectory
+        // VER-40: session checkout (metadata-only and full) into existing regular file -> rc=2 Session.InvalidDirectory
         var regularFile = Path.Combine(_fx.SubDir("file_targets"), "existing.txt");
         await File.WriteAllTextAsync(regularFile, "not a directory");
 
         var pullFileC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["session", "pull", sessionId, "-o", regularFile, "--json"], pullFileC, _fx.AppDataDir));
+            ["session", "checkout", sessionId, "-o", regularFile, "--metadata-only", "--json"], pullFileC, _fx.AppDataDir));
         Assert.Contains("Session.InvalidDirectory", pullFileC.StandardError);
 
         var checkoutFileC = new TestConsole();
@@ -109,19 +109,12 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             ["session", "checkout", sessionId, "-o", regularFile, "--json"], checkoutFileC, _fx.AppDataDir));
         Assert.Contains("Session.InvalidDirectory", checkoutFileC.StandardError);
 
-        // VER-30: prime prompt --blueprint <dir> -> rc=2 Cli.InvalidPath
-        var existingDir = _fx.SubDir("blueprint_dir");
-        var primeDirC = new TestConsole();
+        // VER-30: session save <dir> -> rc=2 (directory rejected as file path)
+        var existingDir = _fx.SubDir("dir_as_session_json");
+        var saveDirC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--blueprint", existingDir, "--json"], primeDirC, _fx.AppDataDir));
-        Assert.Contains("Cli.InvalidPath", primeDirC.StandardError);
-
-        // VER-74: preset export -o <dir> -> rc=2 Preset.InvalidInput (and no <dir>.mbypreset created)
-        var presetOutDir = _fx.SubDir("preset_out_dir");
-        var presetDirC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["preset", "export", "-o", presetOutDir, "--workspace", _fx.SubDir("ws_for_preset"), "--json"], presetDirC, _fx.AppDataDir));
-        Assert.False(File.Exists(presetOutDir + ".mbypreset"));
+            ["session", "save", existingDir, "--json"], saveDirC, _fx.AppDataDir));
+        Assert.Contains("Json.Invalid", saveDirC.StandardError);
 
         // VER-80: pkg inspect 0-byte archive -> rc=2 Package.Invalid
         var emptyPkg = Path.Combine(_fx.SubDir("bad_pkgs"), "empty.mbypkg");
@@ -187,10 +180,12 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
     [Fact]
     public async Task Phase2_LegacyAliasesRemoved_PerActionOptionScoping_PositionalArity_And_EmptyNumericOptions()
     {
-        // VER-38, VER-82, VER-86: removed legacy aliases are rejected
+        // VER-38, VER-82, VER-86: removed legacy aliases & GUI-only subcommands are rejected
         foreach (var argv in new[]
         {
             new[] { "session", "delete", "Session_000", "--json" },
+            new[] { "session", "rename", "Session_000", "--title", "X", "--json" },
+            new[] { "session", "pull", "Session_000", "-o", _fx.SubDir("p"), "--json" },
             new[] { "review", "exam", "ls", "--json" },
             new[] { "review", "exam", "delete", "Session_000", "--json" },
             new[] { "pdf", "list", "--json" },
@@ -199,25 +194,21 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             new[] { "pdf", "masks", "ls", "Fig_000", "--json" },
             new[] { "pdf", "masks", "remove", "Fig_000", "1", "--json" },
             new[] { "pdf", "masks", "delete", "Fig_000", "1", "--json" },
-            new[] { "pdf", "config", "show", "--json" },
-            new[] { "pdf", "model", "status", "--json" }
+            new[] { "pdf", "config", "get", "--json" },
+            new[] { "pdf", "model", "info", "--json" },
+            new[] { "pdf", "cache", "status", "--json" }
         })
         {
             var c = new TestConsole();
             Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir));
         }
 
-        // VER-76, VER-86: per-action SubcommandDocs reject inapplicable options on multi-level subcommands
+        // VER-76, VER-86: per-action SubcommandDocs reject cross-subcommand options with Cli.UnsupportedOption
         foreach (var argv in new[]
         {
-            new[] { "draft", "comp", "rm", "a1", "--title", "ignored", "--json" },
-            new[] { "draft", "spec", "rm", "a1", "s1", "--qty", "2", "--json" },
-            new[] { "draft", "spec", "clone", "a1", "s1", "--clear", "--json" },
-            new[] { "pdf", "model", "info", "--confidence", "0.5", "--json" },
-            new[] { "pdf", "model", "reset", "--iou", "0.4", "--json" },
-            new[] { "pdf", "config", "get", "--dpi", "200", "--json" },
-            new[] { "pdf", "config", "reset", "--dpi", "200", "--json" },
-            new[] { "pdf", "cache", "status", "--include-projects", "--json" }
+            new[] { "session", "rm", "Session_000", "--title", "ignored", "--json" },
+            new[] { "session", "update", "Session_000", "--all", "--json" },
+            new[] { "pdf", "runtime", "status", "--provider", "cpu", "--json" }
         })
         {
             var c = new TestConsole();
@@ -225,20 +216,26 @@ public sealed class CliPhase1And2RegressionTests : IDisposable
             Assert.Contains("Cli.UnsupportedOption", c.StandardError);
         }
 
-        // VER-47, VER-75, VER-82, VER-86: strict positional arity checks
-        var ws = _fx.SubDir("arity_ws");
+        // Deleted aliases/options fail cleanly with ValidationError
         foreach (var argv in new[]
         {
-            new[] { "draft", "spec", "add", "a1", "text", "extra_arg", "--workspace", ws, "--json" },
+            new[] { "pdf", "masks", "rm", "Fig_000", "1", "--index", "1", "--json" },
+            new[] { "pdf", "masks", "add", "Fig_000", "--rect", "10,10,50,50", "--json" },
+            new[] { "pdf", "ocr", "Fig_000", "--save-masks", "--json" },
+            new[] { "review", "exam", "rm", "Session_000", "--workspace", "Session_000", "--json" }
+        })
+        {
+            var c = new TestConsole();
+            Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir));
+        }
+
+        // VER-47, VER-75, VER-82, VER-86: strict positional arity checks
+        foreach (var argv in new[]
+        {
             new[] { "preset", "list", "extra_arg", "--json" },
             new[] { "review", "exam", "list", "extra_arg", "--json" },
             new[] { "review", "exam", "rm", "Session_000", "extra_arg", "--json" },
             new[] { "pdf", "ls", "extra_arg", "--json" },
-            new[] { "pdf", "model", "info", "extra_arg", "--json" },
-            new[] { "pdf", "model", "reset", "extra_arg", "--json" },
-            new[] { "pdf", "config", "get", "extra_arg", "--json" },
-            new[] { "pdf", "config", "reset", "extra_arg", "--json" },
-            new[] { "pdf", "cache", "status", "extra_arg", "--json" },
             new[] { "pdf", "cache", "clear", "extra_arg", "--json" },
             new[] { "pdf", "masks", "list", "Fig_000", "extra_arg", "--json" },
             new[] { "pdf", "masks", "clear", "Fig_000", "extra_arg", "--json" },

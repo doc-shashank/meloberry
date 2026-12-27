@@ -23,7 +23,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
         Assert.Contains("Cli.UnsupportedOption", c1.StandardError);
 
         var c2 = new TestConsole();
-        var exit2 = await CliApplicationRunner.ExecuteAsync(["draft", "get", "--single-file", "--json"], c2, _fx.AppDataDir);
+        var exit2 = await CliApplicationRunner.ExecuteAsync(["session", "list", "--single-file", "--json"], c2, _fx.AppDataDir);
         Assert.Equal(ExitCodes.ValidationError, exit2);
         Assert.Contains("Cli.UnsupportedOption", c2.StandardError);
 
@@ -35,7 +35,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task CheckDraft_SupportsCanonicalSessionJsonBlueprint_And_CanonicalErrorExitCodes()
+    public async Task CheckAndSessionSave_SupportCanonicalSessionJson_And_CanonicalErrorExitCodes()
     {
         var ws = _fx.SubDir("bp_ws");
         var irPath = Path.Combine(ws, "session.json");
@@ -58,7 +58,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
 
         var cBp = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--blueprint", irPath, "--json"], cBp, _fx.AppDataDir));
+            ["check", irPath, "--json"], cBp, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(cBp.StandardOutput))
         {
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("isReady").GetBoolean());
@@ -67,7 +67,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
         // Missing file -> Exit 3 (File.NotFound)
         var cMissing = new TestConsole();
         Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", Path.Combine(ws, "missing.json"), "--workspace", ws, "--json"], cMissing, _fx.AppDataDir));
+            ["session", "save", Path.Combine(ws, "missing.json"), "--json"], cMissing, _fx.AppDataDir));
         Assert.Contains("File.NotFound", cMissing.StandardError);
 
         // Missing image -> Exit 3 (Asset.NotFound)
@@ -81,7 +81,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
             """);
         var cImg = new TestConsole();
         Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", badImgPath, "--dry-run", "--workspace", ws, "--json"], cImg, _fx.AppDataDir));
+            ["session", "save", badImgPath, "--json"], cImg, _fx.AppDataDir));
         Assert.Contains("Asset.NotFound", cImg.StandardError);
 
         // Path traversal -> Exit 2 (Asset.InvalidPath)
@@ -95,25 +95,14 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
             """);
         var cTrav = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", travPath, "--dry-run", "--workspace", ws, "--json"], cTrav, _fx.AppDataDir));
+            ["session", "save", travPath, "--json"], cTrav, _fx.AppDataDir));
         Assert.Contains("Asset.InvalidPath", cTrav.StandardError);
     }
 
     [Fact]
-    public async Task DraftPatch_PairedFlags_SpecIconsCompact_PresetImportStdin_And_ReviewConfigWork()
+    public async Task SpecIconsCompact_And_ReviewConfigWork()
     {
-        var ws = _fx.SubDir("grammar_ws");
-
-        // 1. draft patch --use-pdf / --no-allow-placeholders + conflict rejection
-        var pOk = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "patch", "--title", "Patched", "--use-pdf", "--no-allow-placeholders", "--workspace", ws, "--json"], pOk, _fx.AppDataDir));
-
-        var pConflict = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "patch", "--use-pdf", "--no-use-pdf", "--workspace", ws, "--json"], pConflict, _fx.AppDataDir));
-
-        // 2. spec --icons --json emits compact mode=icons without bloating all 27 schemas
+        // 1. spec --icons --json emits compact mode=icons without bloating all 27 schemas
         var sIcons = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "--icons", "--json"], sIcons, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(sIcons.StandardOutput))
@@ -124,13 +113,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
             Assert.True(data.TryGetProperty("icons", out _));
         }
 
-        // 3. preset import - reads MbyPresetFile JSON from stdin
-        var presetStdin = """{"formatVersion":0,"scope":"workflow","name":"Stdin Preset","description":"From stdin","workflowPreset":{"id":"custom-stdin-preset","name":"Stdin Preset","description":"From stdin","components":[{"id":"a1","kind":"article","title":"Intro","orderedItems":[{"id":"t1","topic":"text","instanceNumber":1}]}]}}""";
-        var pImp = new TestConsole(presetStdin);
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["preset", "import", "-", "--json"], pImp, _fx.AppDataDir));
-        Assert.Contains("Stdin Preset", pImp.StandardOutput);
-
-        // 4. review config --leech-threshold
+        // 2. review config --leech-threshold
         var rCfg = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "config", "--leech-threshold", "5", "--json"], rCfg, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(rCfg.StandardOutput))
@@ -175,7 +158,7 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task ReviewInsights_ResolvesWorkspaceDraft_ExcludesMasteredCards_And_PairsGroupedArticles()
+    public async Task ReviewInsights_ResolvesSessionWorkbench_ExcludesMasteredCards_And_PairsGroupedArticles()
     {
         var ws = _fx.SubDir("insights_ws");
         var irPath = Path.Combine(ws, "session.json");
@@ -197,10 +180,12 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
             }
             """);
 
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "sync", irPath, "--workspace", ws, "--json"], new TestConsole(), _fx.AppDataDir));
-        var finC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "web"), "--json"], finC, _fx.AppDataDir));
-        var sid = JsonDocument.Parse(finC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+        var saveC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "save", irPath, "--json"], saveC, _fx.AppDataDir));
+        var sid = JsonDocument.Parse(saveC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+
+        var checkedOutDir = _fx.SubDir("insights_workbench");
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "checkout", sid, "-o", checkedOutDir, "--json"], new TestConsole(), _fx.AppDataDir));
 
         var now = DateTimeOffset.UtcNow;
         var report = new SessionAnalysisReport(
@@ -218,9 +203,9 @@ public sealed class CliQaRemediationRegressionTests : IDisposable
         await File.WriteAllTextAsync(repPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["analyze", "ingest", repPath, "--json"], new TestConsole(), _fx.AppDataDir));
 
-        // Resolve via workspace directory path (via .meloberry/draft.json publishedSessionId!)
+        // Resolve via checked-out workbench pointer (.meloberry-session)
         var insC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "insights", "--workspace", ws, "--json"], insC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["review", "insights", "--workspace", checkedOutDir, "--json"], insC, _fx.AppDataDir));
         using var doc = JsonDocument.Parse(insC.StandardOutput);
         var data = doc.RootElement.GetProperty("data");
         Assert.Equal(sid, data.GetProperty("workspaceFilter").GetString());

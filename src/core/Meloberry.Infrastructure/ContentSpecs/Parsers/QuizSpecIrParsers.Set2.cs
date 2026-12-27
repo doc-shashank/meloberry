@@ -215,18 +215,20 @@ internal sealed class NumericSpecIrParser : IQuizSpecIrParser
         var d = ctx.Data;
         CheckAllowedKeys(d, ctx.DataPath, AllowedKeys, ctx.Issues, ctx.CompId, ctx.SpecId);
         var prompt = GetRequiredString(d, "prompt", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Numeric requires 'prompt'.") ?? string.Empty;
-        var answer = GetRequiredDouble(d, "answer", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Numeric requires a finite numeric 'answer'.") ?? double.NaN;
+        var answer = GetRequiredDouble(d, "answer", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId, "Numeric requires a finite numeric 'answer'.") ?? 0.0;
         var tol = GetOptionalDouble(d, "tolerance", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId) ?? 0.0;
         var tolModeRaw = GetOptionalString(d, "toleranceMode", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         if (!PayloadRules.IsValidToleranceMode(tolModeRaw))
             ctx.Issues.Add(new($"{ctx.DataPath}.toleranceMode", "Json.InvalidQuestion", $"Invalid toleranceMode '{tolModeRaw}'. Use 'absolute' or 'percent'.", null, ctx.CompId, ctx.SpecId));
         if (!double.IsFinite(tol) || tol < 0)
             ctx.Issues.Add(new($"{ctx.DataPath}.tolerance", "Json.InvalidQuestion", "Numeric 'tolerance' must be a finite number >= 0.", null, ctx.CompId, ctx.SpecId));
+        var safeAnswer = double.IsFinite(answer) ? answer : 0.0;
+        var safeTol = double.IsFinite(tol) ? tol : 0.0;
         var unit = GetOptionalString(d, "unit", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var ph = GetOptionalString(d, "placeholder", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var imgPath = GetOptionalString(d, "imagePath", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
         var exp = GetOptionalString(d, "explanation", ctx.DataPath, ctx.Issues, ctx.CompId, ctx.SpecId);
-        var payload = new NumericPayload(prompt, answer, tol, PayloadRules.NormalizeToleranceMode(tolModeRaw), unit, ph, exp, imgPath);
+        var payload = new NumericPayload(prompt, safeAnswer, safeTol, PayloadRules.NormalizeToleranceMode(tolModeRaw), unit, ph, exp, imgPath);
         ctx.Questions.Add(new JsonQuestionSpec("numeric", null, null, false, [], null, null, ctx.LayoutOverrides, null, null, ctx.RefKey, PayloadCodec.Serialize(payload)));
     }
 }

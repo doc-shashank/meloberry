@@ -10,8 +10,8 @@
 
 - **19 Content Specs & Study Sessions:** Author **Study Sessions** (`Session_*`, combining Article and Quiz components) across **7 article block specs** (`text`, `image`, `callout`, `table`, `diagram-explore`, `reveal`, `link`) and **12 question specs** (`mcq`, `flashcard`, `fill-blank`, `assertion-reason`, `spot-error`, `diff`, `mechanism`, `relabel`, `case`, `classify`, `match`, `numeric`).
 - **Two Unified Authoring Surfaces (Windows x64):**
-  - **Meloberry CLI (`mby`)** — `.NET 10` 15-verb CLI designed for AI agents and scripts (`--json`, `stdin` via `-`, subcommand-scoped `--help --json`, canonical `session.json` IR + `mby_builder.py`, `AGENTS.md` contract generation, `mby media` Vault & asset hygiene, native `mby pdf` intelligence + OCR/LaTeX/draft bridges, `mby review` SRS analytics/cram, and headless Edge/Chrome CDP `mby verify`).
-  - **Meloberry GUI Studio (`Meloberry.exe`)** — Single-instance Win32 + WebView2 desktop studio for Windows with a streamlined 5-card Landing Page (*Create New*, *Edit Existing*, *Viewer*, *Layout Editor*, *Media Library*), a **Contextual Sliding PDF Figure & Mask Workbench**, an embedded **19-Spec Layout Editor**, 4 themes (*Berry*, *Light*, *Dark*, *Paper*), and live cross-process sync over `.meloberry/events.jsonl`.
+  - **Meloberry CLI (`mby`)** — `.NET 10` 14-verb CLI designed for AI agents and scripts (`--json`, `stdin` via `-`, subcommand-scoped `--help --json`, unified `<SessionId>.db` persistence via `mby session save`, canonical `session.json` IR + `mby_builder.py`, `AGENTS.md` contract generation, `mby media` Vault & asset hygiene, native `mby pdf` intelligence + OCR/LaTeX, `mby review` SRS analytics/cram, and headless Edge/Chrome CDP `mby verify`).
+  - **Meloberry GUI Studio (`Meloberry.exe`)** — Single-instance Win32 + WebView2 desktop studio for Windows with a centered Home screen (*Create new sessions*, *All sessions*, *Analytics & Review*, *Media vault*, *Layout Editor*, *Reader*), lossless auto-save authoring backed directly by `<SessionId>.db` + `PendingSpecs`, partial-view Study Reader, a **Contextual Sliding PDF Figure & Mask Workbench**, an embedded **19-Spec Layout Editor**, 4 themes (*Berry*, *Light*, *Dark*, *Paper*), and live cross-process sync over `.meloberry/events.jsonl`.
 - **Integrated Native PDF Intelligence Engine:** Built-in PDFium rendering, text/table extraction, surgical bounding-box & rectangle/polygon label masking, and on-demand DirectML/CPU ONNX DocLayout-YOLO detection (`mby pdf` + GUI PDF Workbench & Settings Modal) with automatic 2-minute idle GPU VRAM eviction and in-place Vault PDF indexing.
 - **Deterministic Offline WebApps:** Tree-shaken standalone HTML/CSS/JS bundles with KaTeX math subsetting, full-text search index, 4-theme `postMessage` bridge (`--all-themes`), spaced-repetition review decks (`mby review`), and portable `.mbypkg` v0 archives.
 
@@ -22,7 +22,7 @@
 - **Runtime:** [.NET 10 SDK / Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 - **Windows GUI:** [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (pre-installed on Windows 10/11)
 - **Headless Verification (`--verify` / `--headless`):** Microsoft Edge or Google Chrome (or set `MBY_BROWSER_PATH`)
-- **Neural PDF Figure Detection (Optional):** Built-in PDFium extraction works out of the box; run `mby pdf install` (or click **Download DirectML / CPU** inside Studio Settings) once to download the pinned ONNX Runtime and DocLayout-YOLO weights into `%LOCALAPPDATA%\Meloberry\studio\onnx\`.
+- **Neural PDF Figure Detection (Optional):** Built-in PDFium extraction works out of the box; run `mby pdf runtime install` (or click **Download DirectML / CPU** inside Studio Settings) once to download the pinned ONNX Runtime and DocLayout-YOLO weights into `%LOCALAPPDATA%\Meloberry\studio\onnx\`.
 
 ---
 
@@ -70,12 +70,12 @@ A unified Inno Setup 6 installer is built via `scripts/build-installers.ps1` int
 | :--- | :--- | :--- |
 | [docs/README.md](docs/README.md) | Everyone | Documentation hub linking all CLI, GUI, architecture, and release guides |
 | [docs/cli/README.md](docs/cli/README.md) | CLI Users & AI Agents | Addressing, global flags, environment variables, JSON envelopes, exit codes |
-| [docs/cli/COMMANDS.md](docs/cli/COMMANDS.md) | CLI Users & AI Agents | Complete reference for all 15 `mby` commands (`prime` through `version`, including `media`, native `pdf`, `verify`, `analyze`, and `review`) |
+| [docs/cli/COMMANDS.md](docs/cli/COMMANDS.md) | CLI Users & AI Agents | Complete reference for all 14 `mby` commands (`prime` through `version`, including `session`, `media`, native `pdf`, `check`, `build`, `pkg`, `verify`, `analyze`, and `review`) |
 | [docs/cli/JSON_AND_PACKAGES.md](docs/cli/JSON_AND_PACKAGES.md) | CLI Users & AI Agents | Strict JSON/Markdown schemas, `.mbypreset`, `.meloberry/events.jsonl`, `.mbypkg` v0, error codes |
 | [docs/cli/LAYOUTS_LINT_AND_WEBAPP.md](docs/cli/LAYOUTS_LINT_AND_WEBAPP.md) | CLI Users & AI Agents | Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output, CDP verifier & telemetry |
-| [docs/cli/AI_AGENT_PLAYBOOK.md](docs/cli/AI_AGENT_PLAYBOOK.md) | AI Agents | Minimal-token Live Agent & one-shot workflows, `draft sync`, native `mby pdf` |
-| [docs/GUI.md](docs/GUI.md) | Studio Users & Contributors | Win32 + WebView2 Studio guide, CLI flags, Landing Page, Contextual PDF Workbench, Layout Editor, JSON-RPC & live sync |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, 12 vertical domains, DI roots, ports/adapters, SQLite schemas, rollback, test suites |
+| [docs/cli/AI_AGENT_PLAYBOOK.md](docs/cli/AI_AGENT_PLAYBOOK.md) | AI Agents | Minimal-token 3-step workflows (`check` → `session save` → `build`/`pkg export`), native `mby pdf` |
+| [docs/GUI.md](docs/GUI.md) | Studio Users & Contributors | Win32 + WebView2 Studio guide, CLI flags, Auto-save Studio, Partial Study Reader, Contextual PDF Workbench, Layout Editor, JSON-RPC & live sync |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributors | Clean Architecture rules, 11 vertical domains, DI roots, ports/adapters, unified `<SessionId>.db` + `PendingSpecs`, rollback, test suites |
 | [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) | Maintainers | `scripts/` reference, Inno Setup 6 unified installer, and release version-bump checklist |
 | [AGENTS.md](AGENTS.md) | Coding Agents | Monorepo directives, architecture invariants, and verification commands |
 | [ANALYSIS_EXTENSION.md](ANALYSIS_EXTENSION.md) | Contributors | Post-Phase 11 spaced-repetition & AI-agent telemetry extension roadmap |

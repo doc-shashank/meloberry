@@ -87,38 +87,13 @@ public sealed partial class PdfCliCommand
             workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
             if (!workingDirectoryProvider.DirectoryExists(workspace))
             {
-                errorExit = Result.Failure(new Error("Draft.WorkspaceNotFound", $"Workspace '{workspace}' does not exist.", ErrorType.NotFound))
+                errorExit = Result.Failure(new Error("Workspace.NotFound", $"Workspace '{workspace}' does not exist.", ErrorType.NotFound))
                     .ToExitCode(context.Console, context.GlobalOptions.Json);
                 return false;
             }
 
             errorExit = null;
             return true;
-        }
-
-        private static bool TryResolveBoolToggle(
-            CliInvocationContext context,
-            string positiveFlag,
-            string negativeFlag,
-            out bool? value,
-            out int? errorExit)
-        {
-            value = null;
-            errorExit = null;
-            bool pos = context.HasFlag(positiveFlag);
-            bool neg = context.HasFlag(negativeFlag);
-            if (pos && neg)
-            {
-                errorExit = CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    $"Cannot specify both '--{positiveFlag}' and '--{negativeFlag}' together.",
-                    context.GlobalOptions.Json);
-                return true;
-            }
-            if (pos) value = true;
-            else if (neg) value = false;
-            return false;
         }
 
         private static bool TryParseBox(string? raw, out BoundingBox box, out string? error)
@@ -145,7 +120,7 @@ public sealed partial class PdfCliCommand
 
             if ((x <= 1.0 && y <= 1.0 && w <= 1.0 && h <= 1.0) || w < 2.0 || h < 2.0)
             {
-                error = $"Bounding box '{raw}' looks like normalized coordinates or is too small. '--box'/'--rect' require PDF points with width and height >= 2pt (e.g. on a 612x792 page: 72,100,400,250).";
+                error = $"Bounding box '{raw}' looks like normalized coordinates or is too small. '--box' requires PDF points with width and height >= 2pt (e.g. on a 612x792 page: 72,100,400,250).";
                 return false;
             }
 
@@ -250,29 +225,5 @@ public sealed partial class PdfCliCommand
             }
             return list;
         }
-
-        private static string FormatBoxesYaml(IReadOnlyList<NormalizedMaskBoxDto> masks, bool includeNoteStubs)
-        {
-            var sb = new StringBuilder();
-            sb.AppendLine("boxes:");
-            foreach (var m in masks)
-            {
-                var label = EscapeYamlDoubleQuoted(m.LabelText ?? $"Label {m.Index + 1}");
-                sb.AppendLine($"  - label: \"{label}\"");
-                sb.AppendLine(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"    rect: [{m.X:0.####}, {m.Y:0.####}, {m.Width:0.####}, {m.Height:0.####}]"));
-                if (includeNoteStubs)
-                    sb.AppendLine($"    note: \"Describe {label}.\"");
-            }
-            return sb.ToString().TrimEnd();
-        }
-
-        private static string EscapeYamlDoubleQuoted(string raw) =>
-            raw.Replace("\\", "\\\\", StringComparison.Ordinal)
-               .Replace("\"", "\\\"", StringComparison.Ordinal)
-               .Replace("\r", "\\r", StringComparison.Ordinal)
-               .Replace("\n", "\\n", StringComparison.Ordinal)
-               .Replace("\t", "\\t", StringComparison.Ordinal);
     }
 }

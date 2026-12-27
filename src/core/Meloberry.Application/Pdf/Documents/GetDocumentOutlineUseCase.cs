@@ -25,7 +25,9 @@ public sealed record DocumentOutlineResponse(
 
 public sealed record GetDocumentOutlineQuery(
     string Target,
-    bool IncludeHeadingsFallback = true);
+    bool IncludeHeadingsFallback = true,
+    string? Source = null,
+    string? Pages = null);
 
 public sealed class GetDocumentOutlineHandler(
     AddressResolver addressResolver,
@@ -39,33 +41,66 @@ public sealed class GetDocumentOutlineHandler(
         if (string.IsNullOrWhiteSpace(query.Target))
             return DocumentErrors.PdfFileNotFound(string.Empty);
 
+        var source = string.IsNullOrWhiteSpace(query.Source)
+            ? (query.IncludeHeadingsFallback ? "auto" : "bookmarks")
+            : query.Source.Trim().ToLowerInvariant();
+        if (source is not ("auto" or "bookmarks" or "headings"))
+        {
+            return new Error(
+                "Pdf.InvalidOutlineSource",
+                $"Invalid outline source '{query.Source}'. Use 'auto', 'bookmarks', or 'headings'.",
+                ErrorType.Validation);
+        }
+
         var resolvedRes = await addressResolver.ResolveTargetAsync(query.Target.Trim(), cancellationToken);
         if (!resolvedRes.IsSuccess) return resolvedRes.Error!;
 
         var doc = resolvedRes.Value.DocumentContext.Document;
         var pdfPath = doc.StoredPdfPath;
 
+        HashSet<int>? pageFilter = null;
+        if (!string.IsNullOrWhiteSpace(query.Pages) &&
+            !string.Equals(query.Pages.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            pageFilter = ParsePageFilter(query.Pages);
+            if (pageFilter.Count == 0)
+            {
+                return new Error(
+                    "Cli.InvalidArgs",
+                    $"Invalid --pages range '{query.Pages}'. Use e.g. '1', '1-3', '2,4-6', or 'all'.",
+                    ErrorType.Validation);
+            }
+        }
+
         IReadOnlyList<PdfBookmarkNode> bookmarks = [];
-        var bmRes = await outlineExtractor.ExtractBookmarksAsync(pdfPath, cancellationToken);
-        if (bmRes.IsSuccess && bmRes.Value.Count > 0)
-            bookmarks = bmRes.Value;
+        if (source is "auto" or "bookmarks")
+        {
+            var bmRes = await outlineExtractor.ExtractBookmarksAsync(pdfPath, cancellationToken);
+            if (bmRes.IsSuccess && bmRes.Value.Count > 0)
+                bookmarks = bmRes.Value;
+        }
 
         bool hasNativeBookmarks = false;
         List<DocumentOutlineNodeDto> nodes = [];
 
-        if (bookmarks.Count > 0)
+        if (source is "auto" or "bookmarks" && bookmarks.Count > 0)
         {
             int seq = 0;
             nodes = BuildBookmarkNodes(bookmarks, doc, doc.PageCount, ref seq);
             hasNativeBookmarks = nodes.Count > 0;
         }
 
-        if (nodes.Count == 0 && query.IncludeHeadingsFallback)
+        if (source == "headings" || (source == "auto" && nodes.Count == 0 && query.IncludeHeadingsFallback))
         {
-            nodes = await BuildHeadingOutlineAsync(doc, cancellationToken);
+            nodes = await BuildHeadingOutlineAsync(doc, pageFilter?.Order().ToList(), cancellationToken);
         }
 
-        if (nodes.Count == 0 && doc.PageCount > 0)
+        if (pageFilter is not null && nodes.Count > 0)
+        {
+            nodes = FilterNodesByPages(nodes, pageFilter);
+        }
+
+        if (nodes.Count == 0 && doc.PageCount > 0 && pageFilter is null && source == "auto")
         {
             var (figs, tables, eqs) = CountFiguresInRange(doc, 1, doc.PageCount);
             nodes.Add(new DocumentOutlineNodeDto(
@@ -146,6 +181,7 @@ public sealed class GetDocumentOutlineHandler(
 
     private async Task<List<DocumentOutlineNodeDto>> BuildHeadingOutlineAsync(
         PdfDocument doc,
+        IReadOnlyList<int>? pages,
         CancellationToken cancellationToken)
     {
         var textRes = await textExtractor.ExtractTextAsync(
@@ -153,7 +189,7 @@ public sealed class GetDocumentOutlineHandler(
             doc.Id,
             doc.Figures,
             new DocumentTextExtractionOptions(
-                Pages: null,
+                Pages: pages,
                 Format: "blocks",
                 IncludeCaptions: false,
                 ExcludeHeadersFooters: true,
@@ -236,5 +272,57 @@ public sealed class GetDocumentOutlineHandler(
             else figs++;
         }
         return (figs, tables, eqs);
+    }
+
+    private static List<DocumentOutlineNodeDto> FilterNodesByPages(
+        IReadOnlyList<DocumentOutlineNodeDto> nodes,
+        HashSet<int> pageFilter)
+    {
+        var result = new List<DocumentOutlineNodeDto>();
+        foreach (var n in nodes)
+        {
+            var filteredChildren = n.Children.Count > 0
+                ? FilterNodesByPages(n.Children, pageFilter)
+                : [];
+            bool overlaps = false;
+            for (int p = n.StartPage; p <= n.EndPage; p++)
+            {
+                if (pageFilter.Contains(p))
+                {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps || filteredChildren.Count > 0)
+                result.Add(n with { Children = filteredChildren });
+        }
+        return result;
+    }
+
+    private static HashSet<int> ParsePageFilter(string raw)
+    {
+        var pages = new HashSet<int>();
+        foreach (var seg in raw.Split(',', StringSplitOptions.TrimEntries))
+        {
+            if (string.IsNullOrWhiteSpace(seg))
+                return [];
+            var dash = seg.IndexOf('-');
+            if (dash > 0)
+            {
+                if (int.TryParse(seg[..dash], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int a) &&
+                    int.TryParse(seg[(dash + 1)..], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int b) &&
+                    a >= 1 && b >= a && b - a < 2000)
+                {
+                    for (int p = a; p <= b; p++) pages.Add(p);
+                }
+                else return [];
+            }
+            else if (int.TryParse(seg, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int single) && single >= 1)
+            {
+                pages.Add(single);
+            }
+            else return [];
+        }
+        return pages;
     }
 }

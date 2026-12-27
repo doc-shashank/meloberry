@@ -2,8 +2,7 @@ using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Packaging;
-using Meloberry.Application.Workspaces;
-using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
 
 namespace Meloberry.Application.Orchestration;
@@ -14,7 +13,8 @@ public sealed record ExportCoursePackCommand(
     string? Description = null,
     string? OutputPath = null,
     string TargetPlatform = "desktop",
-    bool IncludeLayout = false);
+    bool IncludeLayout = false,
+    bool SkipInvalid = false);
 
 public sealed record ExportCoursePackResponse(
     string CourseId,
@@ -23,10 +23,10 @@ public sealed record ExportCoursePackResponse(
     IReadOnlyList<string> SessionIds,
     string TargetPlatform = "desktop",
     bool IncludedLayout = false,
-    IReadOnlyList<string>? Warnings = null);
+    IReadOnlyList<string>? Warnings = null,
+    IReadOnlyList<SkippedSessionItem>? SkippedItems = null);
 
 public sealed class ExportCoursePackHandler(
-    IWorkspaceRepository workspaceRepository,
     ILayoutRepository layoutRepository,
     LintHandler lintHandler,
     IPackageExporter packageExporter,
@@ -61,17 +61,22 @@ public sealed class ExportCoursePackHandler(
             return new Error("Export.EmptyCourse", "Course pack export requires at least one valid session ID.", ErrorType.Validation);
 
         var sources = new List<CoursePackSessionSource>(distinctIds.Count);
+        var allSkipped = new List<SkippedSessionItem>();
         foreach (var sessionId in distinctIds)
         {
-            var found = await workspaceRepository.FindSessionAsync(sessionId, cancellationToken);
-            if (found is null)
-                return new Error("Export.TargetNotFound", $"Session '{sessionId}' was not found.", ErrorType.NotFound);
+            var resolved = await lintHandler.LintAndResolveWorkspaceAsync(
+                sessionId,
+                "Export.TargetNotFound",
+                $"Session '{sessionId}' was not found.",
+                cancellationToken,
+                skipInvalid: command.SkipInvalid);
+            if (!resolved.IsSuccess)
+                return resolved.Error!;
 
-            var lintReport = await lintHandler.LintSessionInMemoryAsync(found.Session, found.StorageDirectory, cancellationToken);
-            if (lintReport.ErrorCount > 0)
-                return LintHandler.FailLint(found.Session.Id, lintReport);
+            if (resolved.Value.SkippedItems is { Count: > 0 })
+                allSkipped.AddRange(resolved.Value.SkippedItems);
 
-            sources.Add(new CoursePackSessionSource(found.Session, found.StorageDirectory));
+            sources.Add(new CoursePackSessionSource(resolved.Value.Session, resolved.Value.StorageDirectory));
         }
 
         var layouts = await layoutRepository.GetAllProfilesAsync(cancellationToken);
@@ -115,7 +120,8 @@ public sealed class ExportCoursePackHandler(
                 sources.Select(s => s.Session.Id).ToList(),
                 platform,
                 command.IncludeLayout,
-                warnings)
+                warnings,
+                allSkipped.Count > 0 ? allSkipped : null)
             : exportRes.Error!;
     }
 }

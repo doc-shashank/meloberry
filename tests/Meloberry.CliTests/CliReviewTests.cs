@@ -202,12 +202,12 @@ public sealed class CliReviewTests : IDisposable
             Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("duplicateCount").GetInt32());
         }
 
-        // 8c. pkg open-for-edit unpacks exported review package into editable draft workspace
+        // 8c. pkg open-for-edit unpacks exported review package into editable folder with canonical session.json
         var editWs = _fx.SubDir("edit_review_pkg_ws");
         var openEditC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "open-for-edit", reviewPkgPath, "--workspace", editWs, "--json"], openEditC, _fx.AppDataDir));
-        Assert.True(File.Exists(Path.Combine(editWs, ".meloberry", "draft.json")));
+            ["pkg", "open-for-edit", reviewPkgPath, "-o", editWs, "--json"], openEditC, _fx.AppDataDir));
+        Assert.True(File.Exists(Path.Combine(editWs, "session.json")));
 
         // 9. mby review build --cram --workspace <id> -o <cramDir> --json
         var cramWebDir = _fx.SubDir("cli_cram_web");

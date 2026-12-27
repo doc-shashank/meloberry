@@ -89,12 +89,12 @@ public static class WorkspaceDocsRenderer
         sb.AppendLine();
         sb.AppendLine("## End-to-End Authoring Workflow");
         sb.AppendLine();
-        sb.AppendLine($"1. **Inspect draft / presets**: `{cmd} draft get --workspace . --json` (outline default; pass `--view full` for inline data) or `{cmd} preset list --json` for starter scaffolds.");
+        sb.AppendLine($"1. **Inspect sessions / presets**: `{cmd} session list --json` (or `{cmd} session info --json` inside a checked-out workbench) and `{cmd} preset list --json` for starter scaffolds.");
         sb.AppendLine($"2. **Unpack or extract PDF sources (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/<slug>/` with a compact manifest. For targeted figures, run `{cmd} pdf index <pdf> --workspace . --json` -> `{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json` (add `--emit-boxes-json --for relabel` for interactive diagram specs; run `{cmd} pdf masks list <figureId>` for mask inspection).");
         sb.AppendLine($"3. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, emitting `./session.json`.");
-        sb.AppendLine($"4. **Pre-flight dry-run (Full Lint + Validation)**: `{cmd} draft sync ./session.json --dry-run --workspace . --json` (runs strict JSON schema, cross-spec link, and full content lint checks in one pass).");
-        sb.AppendLine($"5. **Apply & live Studio sync**: `{cmd} draft sync ./session.json --workspace . --json` (replaces the draft's components/specs atomically while preserving workspace preferences, and animates Meloberry Studio live).");
-        sb.AppendLine($"6. **Verify & Finalize**: `{cmd} check draft --workspace . --json` (strict exit-2 gate) -> `{cmd} draft finalize --workspace . -o ./dist_web --all-themes --verify --json` (headless verify also captures `diagram-explore`/`relabel` overlay screenshots in `./dist_web/reports/overlays/`).");
+        sb.AppendLine($"4. **Validate (`check`)**: `{cmd} check ./session.json --json` (strict exit-2 gate covering JSON schema, cross-spec links, and full content lint).");
+        sb.AppendLine($"5. **Persist (`session save`)**: `{cmd} session save ./session.json --json` (persists into `<SessionId>.db`, updating in place if `--session <id>` or `.meloberry-session` is present).");
+        sb.AppendLine($"6. **Build & Package**: `{cmd} build <sessionId> -o ./dist_web --all-themes --verify --json` (headless verify also captures `diagram-explore`/`relabel` overlay screenshots in `./dist_web/reports/overlays/`) and `{cmd} pkg export <sessionId> -o ./study.mbypkg --include-layout --json`.");
         sb.AppendLine();
         sb.AppendLine("## Modes & External Content Mapping");
         sb.AppendLine();
@@ -137,7 +137,7 @@ public static class WorkspaceDocsRenderer
             if (ContentTopicCatalog.SupportsBodyFile(def.Topic))
                 sb.AppendLine("- **`bodyFile`**: Supported (mutually exclusive with inline body content).");
             if (module.SupportsImage)
-                sb.AppendLine("- **Assets**: Supports any workspace-relative image path (`assets/...` or `.meloberry/sources/<slug>/...` straight from `mby pdf unpack`, magic-byte verified; `draft finalize` stages only referenced images).");
+                sb.AppendLine("- **Assets**: Supports any workspace-relative image path (`assets/...` or `.meloberry/sources/<slug>/...` straight from `mby pdf unpack`, magic-byte verified; `mby session save` / `mby build` stages only referenced images).");
 
             var dataFields = def.Fields
                 .Where(f => !string.Equals(f.Name, "topic", StringComparison.OrdinalIgnoreCase) &&
@@ -251,8 +251,7 @@ public static class WorkspaceDocsRenderer
         - Put long article prose and plain GFM pipe tables in `./content/*.md` and reference them via `file="content/..."` on supported top-level specs.
         - Use explicit `id=` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) so spec IDs stay stable when reordering.
         - Prefer `masks="assets/fig.meta.json"` on `relabel()` / `diagram_explore()` instead of manually copying box coordinates. When authoring manual `boxes=`, `rect` is **normalized `0.0–1.0` image fractions `[x, y, w, h]`** (`0 <= x,y < 1`, `w,h > 0`, `x+w <= 1`, `y+h <= 1` — never pixel coordinates).
-        - Note that `{{cmd}} draft sync ./session.json` performs a full declarative replace of components/specs (preserving workspace preferences), and `{{cmd}} draft finalize -o ./dist_web` gives a deterministic output directory.
-        - Always run `{{cmd}} draft sync ./session.json --dry-run --workspace . --json` (runs full content lint) before committing.
+        - Always run `{{cmd}} check ./session.json --json` before saving, then `{{cmd}} session save ./session.json --json` to persist to `<SessionId>.db`, and `{{cmd}} build <sessionId> -o ./dist_web --all-themes --verify --json` to compile and verify the WebApp.
 
         ## Pitfalls to Avoid
         - Do not use reserved positional IDs (`c1`, `q1`, `c2`, `q2`) as explicit `id=` values.
@@ -261,8 +260,8 @@ public static class WorkspaceDocsRenderer
         - `case()` requires at least 2 sub-questions.
         - Always proofread PDF-extracted captions and mask labels (check `needsReview: true`) before embedding.
         - **Hover Link Cards (`a.link`)**: Defining `a.link("vwf", ...)` creates a hover card definition that only renders when referenced inline via `[vWF](mby://card/vwf)` in prose, callouts, tables, or quizzes. Unreferenced cards emit a non-blocking `Lint.UnusedLinkCard` warning; referencing a missing `mby://card/<id>` fails validation with `Lint.MissingLinkCard` (Exit 2).
-        - **Direct PDF Figure Referencing**: You do NOT need to copy figures from `.meloberry/sources/<slug>/...` into `assets/`. Pass the `.meloberry/sources/...` path from `manifest.json` directly to `a.image(...)` / `q.relabel(...)`; `draft finalize` automatically copies & Vault-deduplicates only the referenced images.
-        - **Session Persistence**: `mby draft finalize` automatically binds the workspace to one persistent session and updates it in place (pass `--new-session` to create a separate copy, or `--attach-source <pdf>` to store the source PDF in the Media Vault). One-shot `mby build ./session.json` is ephemeral by default (pass `--save-session` to persist).
+        - **Direct PDF Figure Referencing**: You do NOT need to copy figures from `.meloberry/sources/<slug>/...` into `assets/`. Pass the `.meloberry/sources/...` path from `manifest.json` directly to `a.image(...)` / `q.relabel(...)`; `session save` / `build` automatically copies & Vault-deduplicates only the referenced images.
+        - **Session Persistence**: `{{cmd}} session save ./session.json` automatically updates the linked session in place when `--session <id>` or `.meloberry-session` is present (pass `--attach-source <pdf>` to store the source PDF in the Media Vault). One-shot `{{cmd}} build ./session.json` is ephemeral by default (pass `--save-session` or `--session <id>` to persist).
         """;
     }
 }

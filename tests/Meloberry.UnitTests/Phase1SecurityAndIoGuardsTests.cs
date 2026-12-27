@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using Meloberry.Application.AgentBridge;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
+using Meloberry.Application.Workspaces;
+using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Domain.Kernel;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,14 +69,12 @@ public sealed class Phase1SecurityAndIoGuardsTests : IDisposable
 
         var existingDir = _fx.SubDir("dir_as_file");
 
-        // VER-30: JsonInputLoader rejects existing directory with Cli.InvalidPath (Validation)
-        var promptHandler = scope.ServiceProvider.GetRequiredService<BuildAgentPromptHandler>();
-        var promptRes = await promptHandler.HandleAsync(new BuildAgentPromptQuery(
-            WorkspacePath: _fx.SubDir("ws_prompt"),
-            BlueprintFilePath: existingDir));
-        Assert.False(promptRes.IsSuccess);
-        Assert.Equal("Cli.InvalidPath", promptRes.Error!.Code);
-        Assert.Equal(ErrorType.Validation, promptRes.Error.Type);
+        // VER-30: JsonInputLoader (via CheckSessionReadinessHandler) rejects existing directory with Cli.InvalidPath (Validation)
+        var readiness = scope.ServiceProvider.GetRequiredService<CheckSessionReadinessHandler>();
+        var readRes = await readiness.HandleAsync(new CheckSessionReadinessQuery(Target: existingDir));
+        Assert.False(readRes.IsSuccess);
+        Assert.Equal("Cli.InvalidPath", readRes.Error!.Code);
+        Assert.Equal(ErrorType.Validation, readRes.Error.Type);
 
         // VER-74: ExportPresetHandler rejects existing directory without writing <dir>.mbypreset
         var exportHandler = scope.ServiceProvider.GetRequiredService<ExportPresetHandler>();

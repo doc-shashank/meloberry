@@ -20,7 +20,6 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("media")]
     [InlineData("preset")]
     [InlineData("pdf")]
-    [InlineData("draft")]
     [InlineData("check")]
     [InlineData("build")]
     [InlineData("pkg")]
@@ -29,7 +28,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     [InlineData("analyze")]
     [InlineData("review")]
     [InlineData("version")]
-    public async Task Retained15Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
+    public async Task Retained14Verbs_RenderSubcommandHelp_InTextAndJson(string verb)
     {
         var textC = new TestConsole();
         var textExit = await CliApplicationRunner.ExecuteAsync([verb, "--help"], textC, _fx.AppDataDir);
@@ -54,6 +53,15 @@ public sealed class CliContractAndHelpTests : IDisposable
         using var doc = JsonDocument.Parse(rawErr);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("Cli.UnknownCommand", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+
+        // Deleted legacy verbs ('draft' and 'taxonomy') must return Cli.UnknownCommand
+        foreach (var removedVerb in new[] { "draft", "taxonomy" })
+        {
+            var remC = new TestConsole();
+            var remExit = await CliApplicationRunner.ExecuteAsync([removedVerb, "--json"], remC, _fx.AppDataDir);
+            Assert.Equal(ExitCodes.ValidationError, remExit);
+            Assert.Contains("Cli.UnknownCommand", remC.StandardError);
+        }
     }
 
     [Fact]
@@ -68,7 +76,7 @@ public sealed class CliContractAndHelpTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
             var data = doc.RootElement.GetProperty("data");
             Assert.Contains("All specification documentation is exported to active workspace.", data.GetProperty("guide").GetString());
-            Assert.Equal(16, data.GetProperty("commands").GetArrayLength());
+            Assert.Equal(14, data.GetProperty("commands").GetArrayLength());
             Assert.True(data.GetProperty("exportedFiles").GetArrayLength() >= 6);
         }
 
@@ -87,7 +95,7 @@ public sealed class CliContractAndHelpTests : IDisposable
     }
 
     [Fact]
-    public async Task Version_And_PdfEmitBoxesYamlHelp_Work()
+    public async Task Version_And_PdfEmitBoxesJsonHelp_Work()
     {
         var verC = new TestConsole();
         var verExit = await CliApplicationRunner.ExecuteAsync(["version", "--json"], verC, _fx.AppDataDir);
@@ -98,16 +106,17 @@ public sealed class CliContractAndHelpTests : IDisposable
         var pdfC = new TestConsole();
         var pdfExit = await CliApplicationRunner.ExecuteAsync(["pdf", "extract", "--help"], pdfC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, pdfExit);
-        Assert.Contains("--emit-boxes-yaml", pdfC.StandardOutput);
+        Assert.Contains("--emit-boxes-json", pdfC.StandardOutput);
+        Assert.DoesNotContain("--emit-boxes-yaml", pdfC.StandardOutput);
         Assert.Contains("--for", pdfC.StandardOutput);
 
-        // Subcommand-scoped --help --json returns compact subcommand list on top-level and scoped options on subcommand
+        // Subcommand-scoped --help --json returns compact trimmed subcommand list on top-level and scoped options on subcommand
         var pdfJsonC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "--help", "--json"], pdfJsonC, _fx.AppDataDir));
         using (var pdfDoc = JsonDocument.Parse(pdfJsonC.StandardOutput))
         {
             var data = pdfDoc.RootElement.GetProperty("data");
-            Assert.True(data.GetProperty("subcommands").GetArrayLength() >= 20);
+            Assert.True(data.GetProperty("subcommands").GetArrayLength() >= 13);
             Assert.False(data.TryGetProperty("options", out _), "Compact top-level --help --json should omit flat options unless --verbose.");
         }
 
@@ -135,7 +144,7 @@ public sealed class CliContractAndHelpTests : IDisposable
                 var c = new TestConsole();
                 var exit = await CliApplicationRunner.ExecuteAsync(argv, c, _fx.AppDataDir);
                 Assert.Equal(ExitCodes.Success, exit);
-                Assert.Contains("Cmds (16):", c.StandardOutput);
+                Assert.Contains("Cmds (14):", c.StandardOutput);
                 Assert.False(File.Exists(Path.Combine(cleanDir, "AGENTS.md")), $"Help invocation wrote AGENTS.md for args: {string.Join(' ', argv)}");
                 Assert.False(File.Exists(Path.Combine(cleanDir, "mby_builder.py")));
                 Assert.False(Directory.Exists(Path.Combine(cleanDir, "docs")));
@@ -186,9 +195,10 @@ public sealed class CliContractAndHelpTests : IDisposable
         var pullDir = _fx.SubDir("cli_pull");
         var pullC = new TestConsole();
         var pullExit = await CliApplicationRunner.ExecuteAsync(
-            ["session", "pull", sessionId, "--out", pullDir, "--uploads", "--json"], pullC, _fx.AppDataDir);
+            ["session", "checkout", sessionId, "--out", pullDir, "--metadata-only", "--json"], pullC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.Success, pullExit);
         Assert.True(File.Exists(Path.Combine(pullDir, "session-metadata.json")));
+        Assert.True(File.Exists(Path.Combine(pullDir, "session.json")));
 
         var rmC = new TestConsole();
         var rmExit = await CliApplicationRunner.ExecuteAsync(["session", "rm", sessionId, "--json"], rmC, _fx.AppDataDir);

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Meloberry.Application.Drafting;
+using Meloberry.Application.ContentSpecs;
 using Meloberry.Application.Kernel;
 using Meloberry.Domain.Kernel;
 
@@ -135,7 +135,6 @@ public interface ILocalPreviewHost
 {
     Task<int> ServeDirectoryAsync(string directoryPath, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default, object? extraMetadata = null);
     Task<int> ServeForLiveAnalysisAsync(string directoryPath, IConsole console, bool noWait, bool json, bool silent = false, CancellationToken cancellationToken = default);
-    Task<int> ServeLayoutEditorAsync(string targetType, IConsole console, bool noWait, bool json = false, bool silent = false, CancellationToken cancellationToken = default);
 }
 
 public static class ExitCodes
@@ -170,15 +169,18 @@ public static class CliResultExtensions
             console.Error.WriteLine($"Error [{error.Code}]: {error.Description}");
             if (!string.IsNullOrWhiteSpace(error.Hint))
                 console.Error.WriteLine($"Hint: {error.Hint}");
-            if (error.Data is DraftValidationErrorData vData && vData.Issues.Count > 0)
+            if (error.Data is SessionIrValidationErrorData vData && vData.Issues.Count > 0)
             {
                 foreach (var issue in vData.Issues)
                 {
                     var suffix = string.IsNullOrWhiteSpace(issue.Hint) ? string.Empty : $" (Hint: {issue.Hint})";
-                    console.Error.WriteLine($"  - {issue.ComponentId}.{issue.SpecId} [{issue.ErrorCode}]: {issue.Message}{suffix}");
+                    var target = !string.IsNullOrWhiteSpace(issue.ComponentId) && !string.IsNullOrWhiteSpace(issue.SpecId)
+                        ? $"{issue.ComponentId}.{issue.SpecId}"
+                        : issue.Path;
+                    console.Error.WriteLine($"  - {target} [{issue.ErrorCode}]: {issue.Message}{suffix}");
                 }
-                if (vData.IssueCount > vData.Issues.Count)
-                    console.Error.WriteLine($"  ... and {vData.IssueCount - vData.Issues.Count} more issue(s).");
+                if (vData.TotalIssues > vData.Issues.Count)
+                    console.Error.WriteLine($"  ... and {vData.TotalIssues - vData.Issues.Count} more issue(s).");
             }
         }
 

@@ -59,7 +59,14 @@ public sealed class ListFigureMasksHandler(
     }
 }
 
-public sealed record AutoMaskFigureLabelsCommand(string Address, string? MatchPatterns = null, string? Style = null, string? ColorHex = null, bool UseOcrFallback = true);
+public sealed record AutoMaskFigureLabelsCommand(
+    string Address,
+    string? MatchPatterns = null,
+    string? Style = null,
+    string? ColorHex = null,
+    bool UseOcrFallback = true,
+    bool ForceOcr = false,
+    int Dpi = 200);
 
 public sealed record AutoMaskFigureLabelsResponse(string FigureId, int AddedCount, int TotalMasks, IReadOnlyList<FigureMaskDto> AddedMasks);
 
@@ -91,42 +98,72 @@ public sealed class AutoMaskFigureLabelsHandler(
 
         if (!workingDirectoryProvider.FileExists(doc.StoredPdfPath)) return DocumentErrors.PdfFileNotFound(doc.StoredPdfPath);
 
-        var labelsRes = await labelDetector.DetectLabelsInRegionAsync(doc.StoredPdfPath, fig.PageNumber, fig.BoundingBox, cancellationToken);
-        if (!labelsRes.IsSuccess) return labelsRes.Error!;
-
-        IReadOnlyList<DetectedTextLabel> detectedLabels = labelsRes.Value;
-        if (detectedLabels.Count == 0 && command.UseOcrFallback && pageRenderer is not null && ocrEngine is { IsAvailable: true })
+        int effectiveDpi = Math.Clamp(command.Dpi, 100, 360);
+        IReadOnlyList<DetectedTextLabel> detectedLabels = [];
+        if (!command.ForceOcr)
         {
-            var sessRes = await pageRenderer.OpenSessionAsync(doc.StoredPdfPath, cancellationToken);
-            if (sessRes.IsSuccess)
+            var labelsRes = await labelDetector.DetectLabelsInRegionAsync(doc.StoredPdfPath, fig.PageNumber, fig.BoundingBox, cancellationToken);
+            if (!labelsRes.IsSuccess) return labelsRes.Error!;
+            detectedLabels = labelsRes.Value;
+        }
+
+        if (command.ForceOcr || (detectedLabels.Count == 0 && command.UseOcrFallback))
+        {
+            if (pageRenderer is null || ocrEngine is not { IsAvailable: true })
             {
-                await using (sessRes.Value)
+                if (command.ForceOcr)
                 {
-                    var bmpRes = await sessRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi: 200, paddingPx: 4, cancellationToken);
-                    if (bmpRes.IsSuccess)
+                    return new Error(
+                        "Pdf.OcrUnavailable",
+                        "Local OCR engine is not available on this host.",
+                        ErrorType.Failure);
+                }
+            }
+            else
+            {
+                var sessRes = await pageRenderer.OpenSessionAsync(doc.StoredPdfPath, cancellationToken);
+                if (sessRes.IsSuccess)
+                {
+                    await using (sessRes.Value)
                     {
-                        var ocrRes = await ocrEngine.RecognizeBitmapAsync(bmpRes.Value, cancellationToken);
-                        if (ocrRes.IsSuccess && ocrRes.Value.Lines.Count > 0)
+                        var bmpRes = await sessRes.Value.RenderRegionAsync(fig.PageNumber, page, fig.BoundingBox, dpi: effectiveDpi, paddingPx: 4, cancellationToken);
+                        if (bmpRes.IsSuccess)
                         {
-                            double sx = fig.BoundingBox.Width / Math.Max(1.0, bmpRes.Value.Width);
-                            double sy = fig.BoundingBox.Height / Math.Max(1.0, bmpRes.Value.Height);
-                            var ocrLabels = new List<DetectedTextLabel>();
-                            foreach (var line in ocrRes.Value.Lines)
+                            var ocrRes = await ocrEngine.RecognizeBitmapAsync(bmpRes.Value, cancellationToken);
+                            if (ocrRes.IsSuccess && ocrRes.Value.Lines.Count > 0)
                             {
-                                foreach (var word in line.Words)
+                                double sx = fig.BoundingBox.Width / Math.Max(1.0, bmpRes.Value.Width);
+                                double sy = fig.BoundingBox.Height / Math.Max(1.0, bmpRes.Value.Height);
+                                var ocrLabels = new List<DetectedTextLabel>();
+                                foreach (var line in ocrRes.Value.Lines)
                                 {
-                                    if (string.IsNullOrWhiteSpace(word.Text)) continue;
-                                    var box = new BoundingBox(
-                                        fig.BoundingBox.X + word.PixelBounds.X * sx,
-                                        fig.BoundingBox.Y + word.PixelBounds.Y * sy,
-                                        Math.Max(1.0, word.PixelBounds.Width * sx),
-                                        Math.Max(1.0, word.PixelBounds.Height * sy));
-                                    ocrLabels.Add(new DetectedTextLabel(box, word.Text.Trim(), Math.Max(6.0, box.Height * 0.85)));
+                                    foreach (var word in line.Words)
+                                    {
+                                        if (string.IsNullOrWhiteSpace(word.Text)) continue;
+                                        var box = new BoundingBox(
+                                            fig.BoundingBox.X + word.PixelBounds.X * sx,
+                                            fig.BoundingBox.Y + word.PixelBounds.Y * sy,
+                                            Math.Max(1.0, word.PixelBounds.Width * sx),
+                                            Math.Max(1.0, word.PixelBounds.Height * sy));
+                                        ocrLabels.Add(new DetectedTextLabel(box, word.Text.Trim(), Math.Max(6.0, box.Height * 0.85)));
+                                    }
                                 }
+                                detectedLabels = ocrLabels;
                             }
-                            detectedLabels = ocrLabels;
+                            else if (command.ForceOcr && !ocrRes.IsSuccess)
+                            {
+                                return ocrRes.Error!;
+                            }
+                        }
+                        else if (command.ForceOcr)
+                        {
+                            return bmpRes.Error!;
                         }
                     }
+                }
+                else if (command.ForceOcr)
+                {
+                    return sessRes.Error!;
                 }
             }
         }

@@ -1,13 +1,10 @@
 using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.ContentSpecs.Payloads;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -154,44 +151,15 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
     }
 
     [Fact]
-    public async Task GenerateScaffoldHandler_EmitsValidCanonicalSessionJson_ForAll19Specs()
+    public async Task ContentSpecStarterFactory_ProducesValidStarterDataForAll19Topics()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var scaffold = scope.ServiceProvider.GetRequiredService<GenerateScaffoldHandler>();
         var irLoader = scope.ServiceProvider.GetRequiredService<ISessionIrLoader>();
 
-        var ws = _fx.SubDir("scaffold_19");
-        var components = new List<BlueprintComponent>
-        {
-            new("art_1", BlueprintComponentKind.Article, "All Article Specs",
-                ContentTopicCatalog.ArticleTopics.Select((t, i) => new BlueprintSpecInstance($"a_{i + 1}", t, i + 1)).ToList()),
-            new("quiz_1", BlueprintComponentKind.Quiz, "All Quiz Specs",
-                ContentTopicCatalog.QuizTopics.Select((t, i) => new BlueprintSpecInstance($"q_{i + 1}", t, i + 1)).ToList())
-        };
-        var draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
-            Title: "Scaffold 19",
-            Description: "Desc",
-            WorkingDirectory: ws,
-            Components: components), ws);
+        var ws = _fx.SubDir("starters_19_ws");
+        await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "placeholder.png"));
 
-        var outPath = Path.Combine(_fx.SubDir("scaffold_out"), "session.json");
-        var genRes = await scaffold.HandleAsync(new GenerateScaffoldCommand(
-            InlineJson: JsonSerializer.Serialize(draft.ToSnapshot(), Meloberry.Application.Kernel.MeloberryJsonOptions.StrictCamelCase),
-            OutputPath: outPath,
-            AllowPlaceholders: true,
-            BaseDirectoryOverride: ws));
-        Assert.True(genRes.IsSuccess, genRes.Error?.Description);
-        Assert.True(File.Exists(outPath));
-
-        var loaded = await irLoader.LoadFileAsync(outPath);
-        Assert.True(loaded.IsSuccess, string.Join("; ", loaded.Issues.Select(i => $"{i.Path}: {i.Message}")));
-        Assert.Equal(2, loaded.Spec!.Components!.Count);
-    }
-
-    [Fact]
-    public void ContentSpecStarterFactory_ProducesValidStarterDataForAll19Topics()
-    {
         foreach (var topic in ContentTopicCatalog.AllTopics)
         {
             bool reqPh = false;
@@ -200,9 +168,8 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
             Assert.True(node.Count > 0, $"Starter for '{topic}' was empty.");
 
             var el = WorkspaceIrProjector.ToJsonElement(node);
-            var (isFilled, reason) = DraftReadinessEvaluator.EvaluateSpecContent(
-                new BlueprintSpecInstance($"{topic}_1", topic, 1, Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: el)));
-            Assert.True(isFilled, $"Starter for '{topic}' failed draft readiness: {reason}");
+            var parsed = await irLoader.ParseSpecDataAsync(topic, el, null, ws);
+            Assert.True(parsed.IsSuccess, $"Starter for '{topic}' failed IR parsing: {parsed.Error?.Description}");
         }
 
         // Relabel default style is aligned to 'solid' across starter, parser, and schema
@@ -212,27 +179,33 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
     }
 
     [Fact]
-    public void DraftReadinessEvaluator_ValidatesCoreFieldsAcrossAll19Specs()
+    public async Task SessionIrLoader_RejectsHollowDataAcrossAll19Specs()
     {
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var irLoader = scope.ServiceProvider.GetRequiredService<ISessionIrLoader>();
         var hollowObj = JsonSerializer.SerializeToElement(new { title = "Placeholder title only" });
         foreach (var topic in ContentTopicCatalog.AllTopics)
         {
-            var (isFilled, reason) = DraftReadinessEvaluator.EvaluateSpecContent(
-                new BlueprintSpecInstance($"{topic}_1", topic, 1, Content: new BlueprintContentSource(BlueprintContentMode.Data, Data: hollowObj)));
-            Assert.False(isFilled, $"Topic '{topic}' should reject hollow data lacking core fields.");
-            Assert.False(string.IsNullOrWhiteSpace(reason));
+            var res = await irLoader.ParseSpecDataAsync(topic, hollowObj, null, _fx.WorkDir);
+            Assert.False(res.IsSuccess, $"Topic '{topic}' should reject hollow data lacking core fields.");
         }
     }
 
     [Fact]
-    public async Task DraftContentValidator_ResolvesMasksPathInsideNestedCaseRelabel_AndLabelsDiagramSidecarErrors()
+    public async Task SessionAuthoring_ResolvesMasksPathInsideCaseStudyRelabel_AndLabelsDiagramSidecarErrors()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var validator = scope.ServiceProvider.GetRequiredService<IDraftContentValidator>();
+        var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
         var sidecarReader = scope.ServiceProvider.GetRequiredService<ISidecarFileReader>();
 
-        var ws = _fx.SubDir("case_relabel_ws");
+        var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
+            Title: "Case Relabel Sidecar",
+            Subject: "Renal",
+            Topic: "Nephron"))).Value;
+        var ws = created.StorageDirectory;
         var assetsDir = Path.Combine(ws, "assets");
         Directory.CreateDirectory(assetsDir);
         await TestAssets.WritePngAsync(Path.Combine(assetsDir, "nephron.png"));
@@ -246,39 +219,32 @@ public sealed class ContentSpecsAndMarkdownTests : IDisposable
             }
             """);
 
-        var draft = WorkspaceDraft.Rehydrate(new WorkspaceDraftSnapshot(
-            Title: "Case Relabel Sidecar",
-            WorkingDirectory: ws,
-            Components:
-            [
-                new BlueprintComponent("case_1", BlueprintComponentKind.CaseStudy, "Renal Case",
-                [
-                    new BlueprintSpecInstance("v1", "text", 1, Content: new BlueprintContentSource(
-                        BlueprintContentMode.Data,
-                        Data: JsonSerializer.SerializeToElement(new { text = "Patient presents with proteinuria." }))),
-                    new BlueprintSpecInstance("r1", "relabel", 1, Content: new BlueprintContentSource(
-                        BlueprintContentMode.Data,
-                        Data: JsonSerializer.SerializeToElement(new
-                        {
-                            imagePath = "assets/nephron.png",
-                            mode = "bank",
-                            style = "solid",
-                            masksPath = "assets/nephron.meta.json"
-                        }))),
-                    new BlueprintSpecInstance("n1", "numeric", 1, Content: new BlueprintContentSource(
-                        BlueprintContentMode.Data,
-                        Data: JsonSerializer.SerializeToElement(new
-                        {
-                            prompt = "Normal GFR (mL/min)?",
-                            answer = 120,
-                            tolerance = 10,
-                            toleranceMode = "percent"
-                        })))
-                ])
-            ]), ws);
-
-        var issues = await validator.ValidateDraftAsync(draft, ws);
-        Assert.Empty(issues);
+        var addComp = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.CaseStudy, "Renal Case"), created.SessionId));
+        var cid = addComp.Value.TargetComponentId!;
+        Assert.True((await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(cid, "text", 1, ContentMode: SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "Patient presents with proteinuria." })), created.SessionId))).IsSuccess);
+        Assert.True((await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(cid, "relabel", 1, ContentMode: SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new
+                {
+                    imagePath = "assets/nephron.png",
+                    mode = "bank",
+                    style = "solid",
+                    masksPath = "assets/nephron.meta.json"
+                })), created.SessionId))).IsSuccess);
+        var lastMut = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(cid, "numeric", 1, ContentMode: SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new
+                {
+                    prompt = "Normal GFR (mL/min)?",
+                    answer = 120,
+                    tolerance = 10,
+                    toleranceMode = "percent"
+                })), created.SessionId));
+        Assert.True(lastMut.IsSuccess, lastMut.Error?.Description);
+        Assert.True(lastMut.Value.Readiness.IsReady);
 
         // Diagram-explore sidecar error reports 'Diagram-explore' (not 'Relabel')
         var missingDiagSidecar = await SpecMaterializer.ResolveDiagramHotspotsFromSidecarAsync(

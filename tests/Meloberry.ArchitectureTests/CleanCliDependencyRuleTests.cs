@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using Meloberry.Application;
 using Meloberry.Cli.Commands;
-using Meloberry.Domain.Drafting.Drafts;
+using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Configuration;
 using Meloberry.Domain.Pdf.Documents;
@@ -100,7 +100,7 @@ public sealed class CleanCliDependencyRuleTests
     [Fact]
     public void CliCommands_DoNotDependOnInfrastructureOrSqliteOrSystemConsoleDirectly()
     {
-        var cliAssembly = typeof(DraftCliCommand).Assembly;
+        var cliAssembly = typeof(BuildCliCommand).Assembly;
         var commandTypes = cliAssembly.GetTypes()
             .Where(t => string.Equals(t.Namespace, "Meloberry.Cli.Commands", StringComparison.Ordinal) ||
                         (t.DeclaringType?.Namespace == "Meloberry.Cli.Commands"))
@@ -138,7 +138,7 @@ public sealed class CleanCliDependencyRuleTests
     [Fact]
     public void CliOutsideHosting_DoesNotReferenceInfrastructure()
     {
-        var cliAssembly = typeof(DraftCliCommand).Assembly;
+        var cliAssembly = typeof(BuildCliCommand).Assembly;
         var infraAssembly = typeof(MeloberryStorageOptions).Assembly;
         var violations = new List<string>();
 
@@ -209,7 +209,7 @@ public sealed class CleanCliDependencyRuleTests
             typeof(Result).Assembly,
             typeof(Meloberry.Application.DependencyInjection).Assembly,
             typeof(MeloberryStorageOptions).Assembly,
-            typeof(DraftCliCommand).Assembly,
+            typeof(BuildCliCommand).Assembly,
             typeof(Meloberry.Gui.Bridge.RpcRouter).Assembly
         ];
 
@@ -333,7 +333,7 @@ public sealed class CleanCliDependencyRuleTests
             .Where(t => t.IsClass && !t.IsAbstract && t.IsSealed &&
                         t.Namespace?.StartsWith("Meloberry.Domain.ContentSpecs.Ir", StringComparison.Ordinal) == true)
             .Where(t => !t.IsNested && !typeof(Delegate).IsAssignableFrom(t))
-            .Append(typeof(WorkspaceDraft))
+            .Append(typeof(PendingSpecItem))
             .Append(typeof(PdfDocument))
             .Append(typeof(DocumentFigure))
             .Append(typeof(OnnxModelProfile))
@@ -341,7 +341,7 @@ public sealed class CleanCliDependencyRuleTests
             .Distinct()
             .ToList();
 
-        Assert.True(entityTypes.Count >= 13, $"Expected at least 13 domain entities (IR + WorkspaceDraft + Pdf entities), found {entityTypes.Count}.");
+        Assert.True(entityTypes.Count >= 13, $"Expected at least 13 domain entities (IR + PendingSpecItem + Pdf entities), found {entityTypes.Count}.");
 
         foreach (var entity in entityTypes)
         {
@@ -364,7 +364,6 @@ public sealed class CleanCliDependencyRuleTests
         "Kernel",
         "ContentSpecs",
         "Workspaces",
-        "Drafting",
         "Layouts",
         "WebApp",
         "Packaging",
@@ -380,7 +379,6 @@ public sealed class CleanCliDependencyRuleTests
         ["Kernel"] = ["Kernel"],
         ["ContentSpecs"] = ["Kernel", "ContentSpecs"],
         ["Workspaces"] = ["Kernel", "ContentSpecs", "Workspaces", "Media"],
-        ["Drafting"] = ["Kernel", "ContentSpecs", "Drafting", "Media"],
         ["Layouts"] = ["Kernel", "ContentSpecs", "Layouts"],
         ["WebApp"] = ["Kernel", "ContentSpecs", "Layouts", "WebApp"],
         ["Packaging"] = ["Kernel", "ContentSpecs", "Layouts", "Media", "Packaging"],
@@ -388,7 +386,7 @@ public sealed class CleanCliDependencyRuleTests
         ["Media"] = ["Kernel", "Media"],
         ["Analytics"] = ["Kernel", "Analytics"],
         ["Verification"] = ["Kernel", "Verification"],
-        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Drafting", "Media", "AgentBridge"]
+        ["AgentBridge"] = ["Kernel", "ContentSpecs", "Workspaces", "Media", "AgentBridge"]
     };
 
     [Fact]

@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using Meloberry.Application;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
+using Meloberry.Application.Workspaces;
 using Meloberry.Domain.ContentSpecs.Ir;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure;
@@ -51,8 +51,8 @@ public sealed class KernelHardeningTests : IDisposable
         var subInB = Path.Combine(dirB, "nested");
         Directory.CreateDirectory(subInB);
 
-        var draftInB = Path.Combine(dirB, "draft.json");
-        await File.WriteAllTextAsync(draftInB, """{"title":"FromDirB","components":[]}""");
+        var sessionInB = Path.Combine(dirB, "session.json");
+        await File.WriteAllTextAsync(sessionInB, """{"schemaVersion":"0.0","title":"FromDirB","components":[{"id":"a1","kind":"article","title":"Intro","specs":[{"id":"t1","topic":"text","data":{"text":"Hello"}}]}]}""");
 
         var services = new ServiceCollection();
         services.AddApplication();
@@ -61,23 +61,24 @@ public sealed class KernelHardeningTests : IDisposable
 
         using var sp = services.BuildServiceProvider();
         var provider = sp.GetRequiredService<IMutableWorkingDirectoryProvider>();
-        Assert.False(provider.FileExists("draft.json"));
+        Assert.False(provider.FileExists("session.json"));
         Assert.False(provider.DirectoryExists("nested"));
 
         var switched = provider.SetActiveDirectory(dirB);
         Assert.True(switched.IsSuccess);
-        Assert.True(provider.FileExists("draft.json"));
+        Assert.True(provider.FileExists("session.json"));
         Assert.True(provider.DirectoryExists("nested"));
-        Assert.Equal(Path.GetFullPath(draftInB), provider.ResolvePath("draft.json"));
+        Assert.Equal(Path.GetFullPath(sessionInB), provider.ResolvePath("session.json"));
 
         // Invalid path characters must return false without throwing
         Assert.False(provider.FileExists("bad\0file.json"));
         Assert.False(provider.DirectoryExists("bad\0dir"));
 
         using var scope = sp.CreateScope();
-        var readiness = scope.ServiceProvider.GetRequiredService<CheckDraftReadinessHandler>();
-        var wsLoaded = await readiness.HandleAsync(new CheckDraftReadinessQuery(BlueprintFilePath: "draft.json"));
+        var readiness = scope.ServiceProvider.GetRequiredService<CheckSessionReadinessHandler>();
+        var wsLoaded = await readiness.HandleAsync(new CheckSessionReadinessQuery(Target: "session.json"));
         Assert.True(wsLoaded.IsSuccess, wsLoaded.Error?.Description);
+        Assert.True(wsLoaded.Value.IsReady);
     }
 
     [Fact]
@@ -273,7 +274,7 @@ public sealed class KernelHardeningTests : IDisposable
         Assert.Equal(caps.OrderBy(c => c, StringComparer.Ordinal).ToArray(), caps);
         Assert.Equal(caps.Distinct(StringComparer.Ordinal).Count(), caps.Count);
 
-        Assert.Contains("draft.sync", caps);
+        Assert.Contains("session.save", caps);
         Assert.Contains("batch.atomic", caps);
         Assert.Contains("analyze.ingest", caps);
         Assert.Contains("pdf.index", caps);

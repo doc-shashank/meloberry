@@ -138,17 +138,10 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             Assert.True(data.TryGetProperty("blocks", out var b) && b.GetArrayLength() > 0);
         }
 
-        // 3. pdf text --headings-only returns compact TOC
-        var tocC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteWithProviderAsync(
-            ["pdf", "text", pdfPath, "--headings-only", "--workspace", ws, "--json"], tocC, sp));
-        using (var doc = JsonDocument.Parse(tocC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("headings", data.GetProperty("format").GetString());
-            Assert.Equal(2, data.GetProperty("headingCount").GetInt32());
-            Assert.Equal("Primary Hemostasis", data.GetProperty("headings")[0].GetProperty("text").GetString());
-        }
+        // 3. pdf text --headings-only was removed (folded into pdf outline --source headings)
+        var removedHeadingsFlagC = new TestConsole();
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteWithProviderAsync(
+            ["pdf", "text", pdfPath, "--headings-only", "--workspace", ws, "--json"], removedHeadingsFlagC, sp));
 
         // 4. pdf text -o writes file and returns metadata without inline markdown/blocks
         var textOut = Path.Combine(ws, "extracted_text.md");
@@ -189,49 +182,7 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
         Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await File.WriteAllTextAsync(Path.Combine(ws, "content", "intro.md"), "## Intro\n\nBody.");
 
-        // 1. draft comp/spec mutations return compact summary by default, full draft on --verbose
-        var addCompC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "comp", "add", "quiz", "--title", "Drill", "--workspace", ws, "--json"], addCompC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(addCompC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("add-comp", data.GetProperty("op").GetString());
-            Assert.False(data.TryGetProperty("draft", out _), "Mutation should omit full draft by default.");
-        }
-
-        var addSpecVerboseC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", "quiz_1", "mcq", "--data", """{"text":"Q1?","options":[{"text":"Yes","isCorrect":true},{"text":"No","isCorrect":false}]}""", "--workspace", ws, "--verbose", "--json"],
-            addSpecVerboseC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(addSpecVerboseC.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("data").TryGetProperty("draft", out _));
-        }
-
-        // 2. draft get defaults to --view outline (omits inline data blob); --view full includes it
-        var getOutlineC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "get", "--workspace", ws, "--json"], getOutlineC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(getOutlineC.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal("outline", data.GetProperty("view").GetString());
-            var spec0 = data.GetProperty("draft").GetProperty("components")[0].GetProperty("specs")[0];
-            Assert.True(spec0.GetProperty("hasData").GetBoolean());
-            Assert.False(spec0.TryGetProperty("content", out _));
-        }
-
-        var getFullC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "get", "--view", "full", "--workspace", ws, "--json"], getFullC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(getFullC.StandardOutput))
-        {
-            var item0 = doc.RootElement.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("orderedItems")[0];
-            Assert.Equal("Q1?", item0.GetProperty("content").GetProperty("data").GetProperty("text").GetString());
-        }
-
-        // 3. draft sync returns compact summary by default, full draft on --verbose
+        // 1. session save returns compact summary on --quiet and full details by default
         var sessionPath = Path.Combine(ws, "session.json");
         await File.WriteAllTextAsync(sessionPath, """
             {
@@ -244,43 +195,36 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
             }
             """);
 
-        var syncC = new TestConsole();
-        var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", sessionPath, "--dry-run", "--workspace", ws, "--json"], syncC, _fx.AppDataDir);
-        Assert.True(syncExit == ExitCodes.Success, $"draft sync --dry-run failed: {syncC.StandardOutput}\n{syncC.StandardError}");
-        using (var doc = JsonDocument.Parse(syncC.StandardOutput))
+        var saveQuietC = new TestConsole();
+        var saveExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "save", sessionPath, "--quiet", "--json"], saveQuietC, _fx.AppDataDir);
+        Assert.True(saveExit == ExitCodes.Success, $"session save --quiet failed: {saveQuietC.StandardOutput}\n{saveQuietC.StandardError}");
+        string savedSessionId;
+        using (var doc = JsonDocument.Parse(saveQuietC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
-            Assert.True(data.GetProperty("dryRun").GetBoolean());
+            savedSessionId = data.GetProperty("sessionId").GetString()!;
             Assert.Equal(2, data.GetProperty("componentCount").GetInt32());
-            Assert.False(data.TryGetProperty("draft", out _));
         }
 
-        var syncVerboseC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", sessionPath, "--dry-run", "--workspace", ws, "--verbose", "--json"], syncVerboseC, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(syncVerboseC.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("data").TryGetProperty("draft", out _));
-        }
-
-        // 4. check draft --readiness omits ready components by default; --verbose includes all
+        // 2. check <sessionId> --readiness omits ready components by default; --verbose includes all
         var checkDefaultC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--readiness", "--workspace", ws, "--json"], checkDefaultC, _fx.AppDataDir));
+            ["check", savedSessionId, "--readiness", "--json"], checkDefaultC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(checkDefaultC.StandardOutput))
         {
             var data = doc.RootElement.GetProperty("data");
             Assert.True(data.GetProperty("isReady").GetBoolean());
-            Assert.Equal(0, data.GetProperty("components").GetArrayLength());
+            Assert.Equal(0, data.GetProperty("incompleteComponents").GetArrayLength());
+            Assert.False(data.TryGetProperty("components", out _));
         }
 
         var checkVerboseC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--readiness", "--workspace", ws, "--verbose", "--json"], checkVerboseC, _fx.AppDataDir));
+            ["check", savedSessionId, "--readiness", "--verbose", "--json"], checkVerboseC, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(checkVerboseC.StandardOutput))
         {
-            Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength());
+            Assert.Equal(2, doc.RootElement.GetProperty("data").GetProperty("components").GetArrayLength());
         }
 
         // 5. preset list returns compact summary; preset show returns full components
@@ -346,20 +290,17 @@ public sealed class CliPdfUnpackAndCompactJsonTests : IDisposable
     public void AgentsMd_IncludesUnpackLintGateAndSecondaryToolsWithoutDuplicatingWorkflow()
     {
         var live = AgentsMdRenderer.BuildLiveCliWorkflowSection(pdfRuntimeReady: true);
-        var md = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.4.0", ".", [live]), ContentSpecRegistry.Default);
+        var md = AgentsMdRenderer.Render(new AgentsMdRenderInput("mby", "0.5.0", ".", [live]), ContentSpecRegistry.Default);
 
-        Assert.Contains("mby check draft", md);
+        Assert.Contains("mby check ./session.json", md);
+        Assert.Contains("mby session save ./session.json", md);
         Assert.Contains("mby pdf unpack", md);
         Assert.Contains("mby pdf text", md);
         Assert.Contains("--emit-boxes-json", md);
         Assert.Contains("Secondary CLI Tools", md);
         Assert.Contains("mby layout get", md);
         Assert.Contains("mby review status", md);
-
-        // Section 5 should not duplicate the canonical draft sync workflow from Section 3
-        int firstSync = md.IndexOf("mby draft sync ./session.json --dry-run", StringComparison.Ordinal);
-        int lastSync = md.LastIndexOf("mby draft sync ./session.json --dry-run", StringComparison.Ordinal);
-        Assert.True(firstSync > 0 && firstSync == lastSync, "Expected draft sync --dry-run to appear once (no Section 3/5 duplication).");
+        Assert.DoesNotContain("mby draft ", md);
     }
 
     [Fact]

@@ -92,7 +92,7 @@ public sealed partial class PdfCliCommand
         private async Task<int> HandleExtractAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json|--emit-boxes-yaml] [--for relabel|diagram-explore]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf extract <pdfPath|docId> [selectors...] [--workspace dir] [--out-subdir assets] [--format png|jpg] [--include-caption] [--obfuscate-labels] [--emit-boxes-json] [--for relabel|diagram-explore]", context.GlobalOptions.Json);
 
             if (!TryResolveExistingWorkspace(context, out var workspace, out var wsErr))
                 return wsErr!.Value;
@@ -119,24 +119,17 @@ public sealed partial class PdfCliCommand
             if (!CliCommandHelpers.TryParseConfidenceOption(context, out double? confidence, out int? confErr))
                 return confErr!.Value;
 
-            bool emitBoxesYaml = context.HasFlag("emit-boxes-yaml");
             bool emitBoxesJson = context.HasFlag("emit-boxes-json");
             bool obfuscateLabels = context.HasFlag("obfuscate-labels");
-            if (emitBoxesYaml && emitBoxesJson)
+
+            if (obfuscateLabels && (emitBoxesJson || !string.IsNullOrWhiteSpace(explicitFor)))
                 return CliResultExtensions.WriteValidationError(
                     context.Console,
                     "Cli.InvalidArgs",
-                    "Options '--emit-boxes-json' and '--emit-boxes-yaml' are mutually exclusive. Choose one format.",
+                    $"Option '--obfuscate-labels' cannot be combined with '--emit-boxes-json' or '--for {targetSpec}'. Interactive '{targetSpec}' slides require an unmasked image with client-side occlusion boxes.",
                     context.GlobalOptions.Json);
 
-            if (obfuscateLabels && (emitBoxesJson || emitBoxesYaml || !string.IsNullOrWhiteSpace(explicitFor)))
-                return CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    $"Option '--obfuscate-labels' cannot be combined with '--emit-boxes-json', '--emit-boxes-yaml', or '--for {targetSpec}'. Interactive '{targetSpec}' slides require an unmasked image with client-side occlusion boxes.",
-                    context.GlobalOptions.Json);
-
-            bool detectLabelsOnly = (emitBoxesYaml || emitBoxesJson) && !obfuscateLabels;
+            bool detectLabelsOnly = emitBoxesJson && !obfuscateLabels;
 
             if (!CliCommandHelpers.TryParseOptionalIntOption(context, "dpi", 72, 600, out int? dpi, out var dpiErr))
                 return dpiErr!.Value;
@@ -154,8 +147,8 @@ public sealed partial class PdfCliCommand
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --table-format '{tableFormat}'. Use 'image', 'markdown', or 'both'.", context.GlobalOptions.Json);
             }
 
-            var obfuscateStyle = context.GetOptionValue("style") ?? context.GetOptionValue("mask-style");
-            var obfuscateColorHex = context.GetOptionValue("color") ?? context.GetOptionValue("mask-color");
+            var obfuscateStyle = context.GetOptionValue("mask-style");
+            var obfuscateColorHex = context.GetOptionValue("mask-color");
 
             var extractRes = await extractFiguresHandler.HandleAsync(
                 new ExtractPdfFiguresCommand(
@@ -205,15 +198,12 @@ public sealed partial class PdfCliCommand
                         })
                         .ToList();
                     bool maskReview = fig.Masks?.Any(m => PdfTextNormalizer.NormalizeLigaturesAndCheckReview(m.LabelText).NeedsReview) == true;
-                    string? boxesYaml = emitBoxesYaml && cleanMasks is { Count: > 0 }
-                        ? FormatBoxesYaml(cleanMasks, includeNoteStubs: includeNotes)
-                        : null;
                     IReadOnlyList<object>? boxes = emitBoxesJson && cleanMasks is { Count: > 0 }
                         ? FormatBoxesJson(cleanMasks, includeNoteStubs: includeNotes)
                         : null;
 
                     bool includeRawMasks = verbose ||
-                        (!emitBoxesJson && !emitBoxesYaml && string.IsNullOrWhiteSpace(fig.MasksPath) && cleanMasks is { Count: > 0 });
+                        (!emitBoxesJson && string.IsNullOrWhiteSpace(fig.MasksPath) && cleanMasks is { Count: > 0 });
 
                     return new
                     {
@@ -235,29 +225,18 @@ public sealed partial class PdfCliCommand
                         maskCount = cleanMasks?.Count ?? 0,
                         masks = includeRawMasks ? cleanMasks : null,
                         needsReview = capReview || lblReview || maskReview,
-                        boxes,
-                        boxesYaml,
-                        rawBoxesYamlForText = boxesYaml
+                        boxes
                     };
                 })
                 .ToList();
 
             if (artifacts.Any(a => a.needsReview))
                 warnings.Add("Extracted caption or mask label text may contain PDF ligature/OCR glitches (needsReview: true). Proofread before embedding.");
-            if ((emitBoxesYaml || emitBoxesJson) && artifacts.Any(a => a.maskCount == 0))
+            if (emitBoxesJson && artifacts.Any(a => a.maskCount == 0))
                 warnings.Add("No vector PDF text labels were detected inside one or more extracted figures (likely rasterized bitmap images). Author normalized [0..1] boxes manually using rect: [x, y, w, h].");
 
             var textSummary = $"Extracted {artifacts.Count} figure(s) into '{outSubdir}'.";
-            if (emitBoxesYaml)
-            {
-                var yamlBlocks = artifacts
-                    .Where(a => !string.IsNullOrWhiteSpace(a.rawBoxesYamlForText))
-                    .Select(a => $"# {a.ImagePath}\n{a.rawBoxesYamlForText}");
-                var joinedYaml = string.Join("\n", yamlBlocks);
-                if (!string.IsNullOrWhiteSpace(joinedYaml))
-                    textSummary = $"{textSummary}\n\n{joinedYaml}";
-            }
-            else if (emitBoxesJson)
+            if (emitBoxesJson)
             {
                 var jsonBlocks = artifacts
                     .Where(a => a.boxes is { Count: > 0 })
@@ -266,30 +245,6 @@ public sealed partial class PdfCliCommand
                 if (!string.IsNullOrWhiteSpace(joinedJson))
                     textSummary = $"{textSummary}\n\n{joinedJson}";
             }
-
-            var jsonArtifacts = artifacts.Select(a => new
-            {
-                a.FigureId,
-                a.PageNumber,
-                a.ImagePath,
-                a.MasksPath,
-                a.Category,
-                a.OutputMarkdownPath,
-                a.CoordsJsonPath,
-                a.VectorSvgPath,
-                a.ParentFigureId,
-                a.PanelLabel,
-                a.PixelWidth,
-                a.PixelHeight,
-                a.caption,
-                a.label,
-                a.FigureNumber,
-                a.maskCount,
-                a.masks,
-                a.needsReview,
-                a.boxes,
-                a.boxesYaml
-            }).ToList();
 
             object payload = context.GlobalOptions.Quiet
                 ? new
@@ -303,7 +258,7 @@ public sealed partial class PdfCliCommand
                     workspacePath = extracted.WorkspaceDirectory,
                     extractedCount = artifacts.Count,
                     changedAssets = verbose ? extracted.ChangedRelativePaths : null,
-                    artifacts = jsonArtifacts,
+                    artifacts,
                     warnings = warnings.Count > 0 ? warnings : null
                 };
 
@@ -314,7 +269,7 @@ public sealed partial class PdfCliCommand
         private async Task<int> HandleTextAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count != 2)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf text <pdfPath|docId> [--pages 1-5|all] [--format markdown|json] [--headings-only] [--include-captions] [-o file]", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby pdf text <pdfPath|docId> [--pages 1-5|all] [--format markdown|json] [--heading query] [--include-captions] [-o file]", context.GlobalOptions.Json);
 
             var rawTarget = context.PositionalArgs[1].Trim();
             var workspace = Path.TrimEndingDirectorySeparator(workingDirectoryProvider.NormalizeDirectoryPath(context.GetOptionValue("workspace")));
@@ -325,7 +280,6 @@ public sealed partial class PdfCliCommand
                     : rawTarget);
 
             var pages = context.GetOptionValue("pages");
-            bool headingsOnly = context.HasFlag("headings-only");
             bool includeCaptions = context.HasFlag("include-captions");
             var outFile = context.GetOptionValue("out");
             var rawFormat = context.GetOptionValue("format");
@@ -333,69 +287,13 @@ public sealed partial class PdfCliCommand
             if (requestedFormat is not ("markdown" or "json"))
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Invalid --format '{requestedFormat}'. Use 'markdown' or 'json'.", context.GlobalOptions.Json);
 
-            var pdfFormat = headingsOnly ? "json" : requestedFormat;
             var headingQuery = context.GetOptionValue("heading");
-            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, pdfFormat, includeCaptions, headingQuery: headingQuery, ct: context.CancellationToken);
+            var res = await pdfExtraction.ExtractTextAsync(resolvedTarget, pages, requestedFormat, includeCaptions, headingQuery: headingQuery, ct: context.CancellationToken);
             if (!res.IsSuccess)
                 return res.ToExitCode(context.Console, context.GlobalOptions.Json);
 
             var warnings = await CollectRuntimeWarningsAsync(context);
-
             var v = res.Value;
-            if (headingsOnly)
-            {
-                var headingItems = (v.Blocks ?? [])
-                    .Where(b => string.Equals(b.Kind, "heading", StringComparison.OrdinalIgnoreCase) || b.HeadingLevel.HasValue)
-                    .Select(b =>
-                    {
-                        var (clean, _) = PdfTextNormalizer.NormalizeLigaturesAndCheckReview(b.Text);
-                        return new
-                        {
-                            pageNumber = b.PageNumber,
-                            level = b.HeadingLevel ?? 1,
-                            text = (clean ?? string.Empty).Trim()
-                        };
-                    })
-                    .Where(h => !string.IsNullOrWhiteSpace(h.text))
-                    .ToList();
-
-                var tocMd = headingItems.Count > 0
-                    ? string.Join('\n', headingItems.Select(h => $"{new string('#', Math.Clamp(h.level, 1, 6))} {h.text} (p.{h.pageNumber})"))
-                    : "No headings detected.";
-
-                string? writtenPath = null;
-                if (!string.IsNullOrWhiteSpace(outFile))
-                {
-                    var writeRes = await WriteTextOutputFileAsync(
-                        outFile,
-                        string.Equals(rawFormat, "json", StringComparison.OrdinalIgnoreCase)
-                            ? JsonSerializer.Serialize(headingItems, MeloberryJsonOptions.IndentedCamelCase) + "\n"
-                            : tocMd + "\n",
-                        context.CancellationToken);
-                    if (!writeRes.IsSuccess)
-                        return writeRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-                    writtenPath = writeRes.Value;
-                }
-
-                CliCommandHelpers.WriteOutput(
-                    context,
-                    new
-                    {
-                        v.DocumentId,
-                        v.SourcePdfPath,
-                        v.PageCount,
-                        format = "headings",
-                        headingCount = headingItems.Count,
-                        v.FromCache,
-                        outputPath = writtenPath,
-                        headings = writtenPath is null ? headingItems : null,
-                        warnings = warnings.Count > 0 ? warnings : null
-                    },
-                    writtenPath is not null
-                        ? $"Wrote {headingItems.Count} heading(s) to '{writtenPath}'."
-                        : tocMd);
-                return ExitCodes.Success;
-            }
 
             if (!string.IsNullOrWhiteSpace(outFile))
             {
@@ -607,25 +505,25 @@ public sealed partial class PdfCliCommand
                 allArtifacts.AddRange(res.Value.Artifacts);
             }
 
-            var combined = lastResp! with { RenderedCount = allArtifacts.Count, Artifacts = allArtifacts };
+            var combined = lastResp! with
+            {
+                RenderedCount = allArtifacts.Count,
+                Artifacts = allArtifacts
+            };
+
             CliCommandHelpers.WriteOutput(context, combined, $"Rendered {combined.RenderedCount} page(s) of '{docId}' into '{combined.OutputDirectory}'.");
             return ExitCodes.Success;
         }
 
-        private static string FormatUnpackSummary(UnpackPdfResponse r)
+        private static string FormatUnpackSummary(UnpackPdfResponse v)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"Unpacked '{r.Title}' ({r.DocumentId}) using pattern '{r.Pattern}': {r.SectionCount} section(s), {r.FigureCount} figure(s), ~{r.ApproximateTokens} tokens.");
-            sb.AppendLine($"  Index:    {r.IndexPath}");
-            sb.AppendLine($"  Manifest: {r.ManifestPath}");
-            if (!string.IsNullOrWhiteSpace(r.AssetsDirectory))
-                sb.AppendLine($"  Assets:   {r.AssetsDirectory}");
-            foreach (var s in r.Sections)
-            {
-                var pages = s.PageStart == s.PageEnd ? $"p.{s.PageStart}" : $"pp.{s.PageStart}-{s.PageEnd}";
-                var figCount = s.Figures?.Count ?? 0;
-                sb.AppendLine($"  - [{s.Index:D2}] ({pages}, ~{s.ApproximateTokens} tok, {figCount} fig) {s.Title} -> {s.FilePath}");
-            }
+            sb.AppendLine($"Unpacked '{v.Title}' ({v.DocumentId}, {v.PageCount} page(s), pattern={v.Pattern}): {v.SectionCount} section(s), {v.FigureCount} figure(s), ~{v.ApproximateTokens} tokens.");
+            sb.AppendLine($"  Manifest: {v.ManifestPath}");
+            sb.AppendLine($"  Index:    {v.IndexPath}");
+            sb.AppendLine($"  Sources:  {v.SourcesDirectory}");
+            if (!string.IsNullOrWhiteSpace(v.AssetsDirectory))
+                sb.AppendLine($"  Assets:   {v.AssetsDirectory}");
             return sb.ToString().TrimEnd();
         }
     }

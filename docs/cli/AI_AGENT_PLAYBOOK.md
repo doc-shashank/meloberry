@@ -1,12 +1,12 @@
 # AI Agent Playbook
 
-Minimal-token recipes for AI coding agents authoring study WebApps with `mby` and the workspace Python Builder SDK (`mby_builder.py`).
+Minimal-token recipes for AI coding agents authoring study WebApps with the 14-verb `mby` CLI and the workspace Python Builder SDK (`mby_builder.py`).
 
 ---
 
 ## 1. Bootstrap Workspace Docs & Python SDK
 
-When Meloberry Studio activates a workspace (or when you run `mby prime`), Meloberry exports a lean `AGENTS.md`, exhaustive `<workspace>/docs/`, and the zero-dependency `./mby_builder.py` SDK:
+When Meloberry Studio checks out an AI Workbench (or when you run `mby prime`), Meloberry exports a lean `AGENTS.md`, exhaustive `<workspace>/docs/`, and the zero-dependency `./mby_builder.py` SDK:
 
 ```bash
 mby prime --workspace . --json
@@ -21,37 +21,34 @@ Discover flags on demand without dumping giant help blobs:
 
 ```bash
 mby help pdf masks --json
-mby draft batch --help --json
+mby session save --help --json
 ```
 
 ---
 
-## 2. Canonical Live Agent Workflow (Studio-Synced)
+## 2. Canonical 3-Step Authoring Workflow (Unified `<SessionId>.db`)
 
 ```bash
-# 1. Inspect current draft (outline default) or list starter presets
-mby draft get --workspace . --json
+# 1. Inspect existing sessions, taxonomy, or starter presets
+mby session list --json
+mby session taxonomy list --json
 mby preset list --json
 
 # 2. Write long prose/tables in ./content/*.md and wire components in ./build_study.py
 python build_study.py   # emits ./session.json (canonical JSON Session IR)
 
-# 3. Pre-flight dry-run (collects ALL structural + content errors in one pass)
-mby draft sync ./session.json --dry-run --workspace . --json
-
-# 4. Apply & save to workspace draft (.meloberry/draft.json)
-mby draft sync ./session.json --workspace . --json
-
-# 5. Verify full lint & compile WebApp + all 4 themes + headless CDP verification
-mby check draft --workspace . --json
-mby draft finalize --workspace . -o ./dist_web --all-themes --verify --json
+# 3. Validate -> Persist -> Build & Verify (or export .mbypkg)
+mby check ./session.json --json
+mby session save ./session.json --json
+mby build <sessionId> -o ./dist_web --all-themes --verify --json
+mby pkg export <sessionId> -o ./study.mbypkg --include-layout --json
 ```
 
-For surgical multi-step draft edits without regenerating `session.json`, pass an atomic step plan via `mby draft batch <plan.json|-> --workspace . --json`.
+Inside a checked-out workbench (containing `.meloberry-session`), `mby session save ./session.json --json` automatically updates the linked `<SessionId>.db` in place. Use `mby session export-ir <sessionId> -o ./session.json --json` to project an existing session back to canonical IR.
 
 ---
 
-## 3. Low-Token PDF Unpack, OCR, LaTeX & Draft Bridges (`mby pdf`)
+## 3. Low-Token PDF Unpack, Outline, OCR, LaTeX & Masking (`mby pdf`)
 
 ```bash
 # 1. Check native PDF engine & ONNX runtime status
@@ -60,23 +57,18 @@ mby pdf runtime status --json
 # 2. One-shot unpack: extract text + figures arranged by heading into .meloberry/sources/<slug>/
 mby pdf unpack ./chapter4.pdf --workspace . --pattern sections --json
 
-# 3. Fast heading outline, document bookmark tree, or page-range text saved to file (zero stdout bloat)
-mby pdf outline <docId> --json
-mby pdf text ./chapter4.pdf --headings-only --json
+# 3. Fast bookmark/heading outline or page-range text saved to file (zero stdout bloat)
+mby pdf outline ./chapter4.pdf --source headings --pages 1-20 -o ./toc.md --json
 mby pdf text ./chapter4.pdf --pages 1-5 -o ./chapter4_p1_5.md --json
 
-# 4. Targeted figure extraction, OCR, KaTeX equations & surgical box/mask refinement
+# 4. Targeted figure extraction, OCR, KaTeX equations & surgical mask refinement
 mby pdf index ./chapter4.pdf --workspace . --json
 mby pdf render <docId> --pages 1-3 --json
-mby pdf ocr <figureId> --save-masks --json
+mby pdf ocr <figureId> --json
 mby pdf latex <figureId> --json
-mby pdf add <docId> --page 1 --box 40,80,420,260 --category diagram --json
-mby pdf masks add <figureId> --rect 120,140,80,18 --label "Atrium" --json
+mby pdf masks auto <figureId> --ocr --dpi 240 --json
+mby pdf masks add <figureId> --box 120,140,80,18 --label "Atrium" --mask-style solid --json
 mby pdf extract ./chapter4.pdf "Figure 4.1" --workspace . --emit-boxes-json --for relabel --json
-
-# 5. Direct PDF-to-draft bridges (with page-level sourceCitation metadata)
-mby pdf apply-spec <figureId> --topic relabel --workspace . --json
-mby pdf unpack-draft <docId> --workspace . --json
 ```
 
 Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabel(image=..., masks=...)` or `a.diagram_explore(image=..., masks=...)`. Always proofread extracted captions/labels for PDF ligature/OCR glitches (`fbrin` → `fibrin`, `fow` → `flow`).
@@ -88,7 +80,8 @@ Use the generated `assets/*.png` and `.meta.json` sidecars directly in `q.relabe
 ```bash
 mby build ./session.json -o ./dist_web --all-themes --verify --json
 mby media library --kind image --limit 10 --json
-mby media assets list --session Session_2026... --unused --json
+mby media assets list Session_2026... --unused --json
+mby media assets prune Session_2026... --json
 ```
 
 ---

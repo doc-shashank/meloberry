@@ -38,7 +38,8 @@ public sealed record ApplyWorkspaceSpecResponse(
     IReadOnlyList<string>? AddedBlockIds = null,
     IReadOnlyList<string>? AddedQuestionIds = null,
     ApplyLintSummary? Lint = null,
-    [property: JsonIgnore] StudySession? InMemorySession = null);
+    [property: JsonIgnore] StudySession? InMemorySession = null,
+    [property: JsonIgnore] LintReportResponse? LintReport = null);
 
 public sealed class WorkspaceApplyHandler(
     IIdGenerator idGenerator,
@@ -193,7 +194,8 @@ public sealed class WorkspaceApplyHandler(
                     Components: MapComponentSummaries(addedComponents),
                     AddedBlockIds: CompactIds(addedBlocks, command.Quiet, command.Verbose),
                     AddedQuestionIds: CompactIds(addedQuestions, command.Quiet, command.Verbose),
-                    Lint: new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount));
+                    Lint: new ApplyLintSummary(report.IsClean, report.ErrorCount, report.WarningCount),
+                    LintReport: report);
             }
 
             if (isUpdatingExisting)
@@ -202,9 +204,10 @@ public sealed class WorkspaceApplyHandler(
                 await repository.CreateSessionAsync(session, ct);
 
             ApplyLintSummary? lintSummary = null;
+            LintReportResponse? createdReport = null;
             if (!skipPostPersistLint)
             {
-                var createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
+                createdReport = await lintHandler.LintSessionInMemoryAsync(session, storageDir, ct);
                 lintSummary = new ApplyLintSummary(createdReport.IsClean, createdReport.ErrorCount, createdReport.WarningCount);
             }
 
@@ -214,7 +217,8 @@ public sealed class WorkspaceApplyHandler(
                 AddedBlockIds: CompactIds(addedBlocks, command.Quiet, command.Verbose),
                 AddedQuestionIds: CompactIds(addedQuestions, command.Quiet, command.Verbose),
                 Lint: lintSummary,
-                InMemorySession: session);
+                InMemorySession: session,
+                LintReport: createdReport);
         }
         catch
         {

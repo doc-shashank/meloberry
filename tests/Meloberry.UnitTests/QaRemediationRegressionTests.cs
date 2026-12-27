@@ -1,13 +1,13 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
+using Meloberry.Application.Orchestration;
 using Meloberry.Application.Pdf.Analysis;
 using Meloberry.Application.Pdf.Documents;
 using Meloberry.Application.WebApp;
+using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Pdf.Documents;
 using Meloberry.Infrastructure.Analytics;
@@ -27,10 +27,15 @@ public sealed class QaRemediationRegressionTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public void WorkspaceDraft_DefaultQuizId_AvoidsReservedPositionalSlug()
+    public async Task SessionAuthoring_DefaultQuizId_AvoidsReservedPositionalSlug()
     {
-        var draft = WorkspaceDraft.CreateDefault(_fx.WorkDir);
-        var addRes = draft.AddComponent(BlueprintComponentKind.Quiz, "Quick Check");
+        using var sp = _fx.CreateProvider();
+        using var scope = sp.CreateScope();
+        var create = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
+        var created = (await create.HandleAsync(new CreateManagedSessionCommand(Title: "Slug Test", Subject: "General", Topic: "Slugs"))).Value;
+        var addRes = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.Quiz, "Quick Check"), created.SessionId));
         Assert.True(addRes.IsSuccess, addRes.Error?.Description);
         Assert.Equal("quiz_1", addRes.Value.TargetComponentId);
         Assert.True(RefKeyValidator.ValidateAndNormalize(addRes.Value.TargetComponentId).IsSuccess);

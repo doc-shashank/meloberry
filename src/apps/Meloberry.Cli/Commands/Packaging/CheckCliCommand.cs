@@ -1,164 +1,122 @@
 using System.Text;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
-using Meloberry.Domain.Drafting.Drafts;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 
 namespace Meloberry.Cli.Commands;
 
 public sealed class CheckCliCommand : CliCommand
 {
-    private const string UsageText = "check <session|draft> [args...]";
+    private const string UsageText = "check [sessionId[#addr]|session.json|-] [--readiness]";
+    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "readiness" };
     private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
-        new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["session"] = new(
-                Usage: "check session [addr] [--session id]",
-                Description: "Runs mandatory lint validation on a persisted workspace session or '#' sub-entity (<id>#c1, <id>#c1.b1, <id>#c1.q1, <id>#<refKey>) (exits 2 on errors).",
-                OptionsHelp: ["--session <id>  Target managed session ID (auto-detected from .meloberry-session if present)."],
-                Examples:
-                [
-                    "mby check session Session_2026... --quiet --json",
-                    "mby check session Session_2026...#c1 --json"
-                ],
-                AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session" },
-                MaxArgs: 1),
-            ["draft"] = new(
-                Usage: "check draft [--readiness] [--workspace dir] [--session id] [--blueprint file|-]",
-                Description: "Runs full completeness + content lint gate on a workspace draft or canonical session.json (exits 2 on errors unless --readiness is passed).",
-                OptionsHelp:
-                [
-                    "--readiness           Always exit 0 with the structured readiness report instead of failing with exit 2.",
-                    "--workspace <dir>     Target workspace directory (defaults to CWD or .meloberry-session pointer).",
-                    "--session <id>        Target managed session ID.",
-                    "--blueprint <file|->  Draft blueprint or canonical session.json file path, or '-' (stdin)."
-                ],
-                Examples:
-                [
-                    "mby check draft --workspace ./my_ws --json",
-                    "mby check draft --readiness --workspace ./my_ws --json",
-                    "mby check draft --blueprint ./session.json --json"
-                ],
-                AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "readiness" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "blueprint" },
-                MaxArgs: 0,
-                MutuallyExclusiveOptions:
-                [
-                    new("session", "workspace", "Cannot combine '--session' with '--workspace' or '--blueprint'. Specify a single draft target."),
-                    new("session", "blueprint", "Cannot combine '--session' with '--workspace' or '--blueprint'. Specify a single draft target."),
-                    new("blueprint", "workspace", "Cannot combine '--blueprint' with '--workspace'. Specify either '--blueprint <file|->' or '--workspace <dir>'.")
-                ])
-        };
 
     public CheckCliCommand()
         : base(new CommandDescriptor(
             Verb: "check",
             Usage: UsageText,
-            Description: "Runs lint validation on a persisted session ('check session') or evaluates & lints a workspace draft / session.json ('check draft').",
+            Description: "Validates a managed session (or #sub-entity) or canonical session.json / stdin. Fails with exit 2 on any pending/invalid spec or lint error unless --readiness is passed.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
-            AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
-            Prerequisites: "Use 'check session <addr>' to lint a persisted session, or 'check draft [--readiness]' to lint a workspace draft or session.json.",
+            AllowedFlagOptions: AllowedFlags,
+            AllowedValueOptions: EmptySet,
+            Prerequisites: "Omit [target] inside a checked-out workbench (.meloberry-session pointer) to check the linked session.",
+            OptionsHelp:
+            [
+                "--readiness  Always exit 0 with the structured completeness/readiness report instead of failing with exit 2."
+            ],
             Examples:
             [
-                "mby check session Session_2026... --quiet --json",
-                "mby check draft --workspace ./my_ws --json",
-                "mby check draft --readiness --workspace ./my_ws --json",
-                "mby check draft --blueprint ./session.json --json"
+                "mby check ./session.json --json",
+                "mby check Session_2026... --quiet --json",
+                "mby check Session_2026...#c1 --json",
+                "mby check Session_2026... --readiness --json"
             ],
-            Subcommands: SubcommandDocs))
+            MaxArgs: 1))
     {
     }
 
     public sealed class Handler(
-        LintHandler useCase,
-        CheckDraftReadinessHandler readinessHandler,
+        LintHandler lintHandler,
+        CheckSessionReadinessHandler readinessHandler,
         ManagedSessionResolver sessionResolver) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
-            if (context.PositionalArgs.Count < 1)
+            if (context.PositionalArgs.Count > 1)
                 return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Usage: {UsageText}", context.GlobalOptions.Json);
 
-            var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            if (sub == "draft")
-            {
-                bool readinessOnly = context.HasFlag("readiness");
-                var targetWorkspace = context.GetTrimmedOptionValue("workspace");
-                var explicitSession = context.GetTrimmedOptionValue("session");
+            bool readinessOnly = context.HasFlag("readiness");
+            string? rawTarget = context.PositionalArgs.Count == 1 ? context.PositionalArgs[0].Trim() : null;
 
-                var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
+            bool isStdin = string.Equals(rawTarget, "-", StringComparison.Ordinal);
+            bool isSessionAddr = !string.IsNullOrWhiteSpace(rawTarget) &&
+                                 rawTarget.StartsWith("Session_", StringComparison.Ordinal);
+            bool hasSubAddress = isSessionAddr && rawTarget!.Contains('#', StringComparison.Ordinal);
+            bool isJsonFileTarget = !string.IsNullOrWhiteSpace(rawTarget) &&
+                                    !isSessionAddr &&
+                                    (isStdin || rawTarget.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || File.Exists(rawTarget));
+
+            if (isJsonFileTarget)
+            {
+                var (filePath, inlineJson, errExit) = await CliCommandHelpers.ReadJsonInputAsync(context, rawTarget!);
                 if (errExit is not null) return errExit.Value;
 
-                var draftTargetRes = await sessionResolver.ResolveDraftWorkspaceAsync(
-                    explicitSession,
-                    targetWorkspace,
-                    allowPointerFallback: string.IsNullOrWhiteSpace(blueprintFile) && inlineBlueprint is null,
-                    context.CancellationToken);
-                if (!draftTargetRes.IsSuccess)
-                    return draftTargetRes.ToExitCode(context.Console, context.GlobalOptions.Json);
-                targetWorkspace = draftTargetRes.Value.WorkspacePath;
-
                 var readinessRes = await readinessHandler.HandleAsync(
-                    new CheckDraftReadinessQuery(targetWorkspace, blueprintFile, inlineBlueprint),
+                    new CheckSessionReadinessQuery(
+                        Target: filePath,
+                        InlineSessionJson: inlineJson),
                     context.CancellationToken);
                 if (!readinessRes.IsSuccess)
                     return readinessRes.ToExitCode(context.Console, context.GlobalOptions.Json);
 
-                var reportVal = readinessRes.Value;
-                var jsonReport = BuildReadinessJsonPayload(reportVal, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet);
-                if (!readinessOnly && !reportVal.IsReady)
-                {
-                    if (context.GlobalOptions.Json)
-                    {
-                        return Result.Failure(new Error(
-                            "Lint.Failed",
-                            $"Draft lint failed: {reportVal.MissingSpecs} missing spec(s), {reportVal.InvalidSpecs} invalid spec(s).",
-                            ErrorType.Validation,
-                            Data: jsonReport)).ToExitCode(context.Console, json: true);
-                    }
-                    context.Console.Error.WriteLine(FormatReadiness(reportVal));
-                    return ExitCodes.ValidationError;
-                }
-
-                CliCommandHelpers.WriteOutput(context, jsonReport, FormatReadiness(reportVal));
-                return ExitCodes.Success;
+                return FinishReadinessReport(context, readinessRes.Value, readinessOnly);
             }
 
-            if (sub != "session")
+            if (rawTarget is not null && !isSessionAddr)
             {
-                return CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.InvalidArgs",
-                    $"Unknown check subcommand '{sub}'. Use 'session' or 'draft'.",
-                    context.GlobalOptions.Json);
+                return Result.Failure(new Error(
+                    "Json.FileNotFound",
+                    $"Target '{rawTarget}' is neither an existing session.json file nor a valid Session_* ID.",
+                    ErrorType.NotFound,
+                    Hint: "Pass a Session_* ID (with optional #c1/#refKey sub-address), a path to session.json, or '-' for stdin.")).ToExitCode(context.Console, context.GlobalOptions.Json);
             }
 
             string targetAddr;
-            if (context.PositionalArgs.Count == 2)
+            if (!string.IsNullOrWhiteSpace(rawTarget))
             {
-                targetAddr = context.PositionalArgs[1];
+                targetAddr = rawTarget;
             }
-            else if (context.PositionalArgs.Count == 1 &&
-                     (!string.IsNullOrWhiteSpace(context.GetOptionValue("session")) ||
-                      !string.IsNullOrWhiteSpace(sessionResolver.TryReadPointerSessionId())))
+            else
             {
-                var resolved = await sessionResolver.ResolveTargetSessionAsync(context.GetOptionValue("session"), workingDirectory: null, context.CancellationToken);
+                var resolved = await sessionResolver.ResolveTargetSessionAsync(null, workingDirectory: null, context.CancellationToken);
                 if (!resolved.IsSuccess)
                     return resolved.ToExitCode(context.Console, context.GlobalOptions.Json);
                 targetAddr = resolved.Value.SessionId;
             }
-            else
+
+            if (readinessOnly)
             {
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: mby check session [addr] [--session id]", context.GlobalOptions.Json);
+                if (hasSubAddress)
+                {
+                    return CliResultExtensions.WriteValidationError(
+                        context.Console,
+                        "Cli.InvalidArgs",
+                        "Option '--readiness' operates on a full session or session.json, not a '#' sub-entity address.",
+                        context.GlobalOptions.Json);
+                }
+
+                var readinessRes = await readinessHandler.HandleAsync(
+                    new CheckSessionReadinessQuery(SessionId: targetAddr),
+                    context.CancellationToken);
+                if (!readinessRes.IsSuccess)
+                    return readinessRes.ToExitCode(context.Console, context.GlobalOptions.Json);
+
+                return FinishReadinessReport(context, readinessRes.Value, readinessOnly: true);
             }
 
-            var result = await useCase.HandleAsync(
+            var result = await lintHandler.HandleAsync(
                 new LintCommand(targetAddr, context.GlobalOptions.Quiet, context.GlobalOptions.Verbose),
                 context.CancellationToken);
             if (!result.IsSuccess)
@@ -189,7 +147,28 @@ public sealed class CheckCliCommand : CliCommand
             return ExitCodes.Success;
         }
 
-        private static object BuildReadinessJsonPayload(DraftReadinessReport report, bool verbose, bool quiet)
+        private static int FinishReadinessReport(CliInvocationContext context, SessionReadinessReport reportVal, bool readinessOnly)
+        {
+            var jsonReport = BuildReadinessJsonPayload(reportVal, context.GlobalOptions.Verbose, context.GlobalOptions.Quiet);
+            if (!readinessOnly && !reportVal.IsReady)
+            {
+                if (context.GlobalOptions.Json)
+                {
+                    return Result.Failure(new Error(
+                        "Lint.Failed",
+                        $"Session check failed: {reportVal.MissingSpecs} missing spec(s), {reportVal.InvalidSpecs} invalid spec(s).",
+                        ErrorType.Validation,
+                        Data: jsonReport)).ToExitCode(context.Console, json: true);
+                }
+                context.Console.Error.WriteLine(FormatReadiness(reportVal));
+                return ExitCodes.ValidationError;
+            }
+
+            CliCommandHelpers.WriteOutput(context, jsonReport, FormatReadiness(reportVal));
+            return ExitCodes.Success;
+        }
+
+        private static object BuildReadinessJsonPayload(SessionReadinessReport report, bool verbose, bool quiet)
         {
             if (verbose)
                 return report;
@@ -228,29 +207,20 @@ public sealed class CheckCliCommand : CliCommand
                 report.FilledSpecs,
                 report.MissingSpecs,
                 report.InvalidSpecs,
-                warningCount = report.Warnings?.Count ?? 0,
                 warnings = report.Warnings,
-                components = incompleteComponents
+                incompleteComponents
             };
         }
 
-        private static string FormatReadiness(DraftReadinessReport report)
+        private static string FormatReadiness(SessionReadinessReport r)
         {
             var sb = new StringBuilder();
-            int warnCount = report.Warnings?.Count ?? 0;
-            sb.AppendLine($"Readiness: {(report.IsReady ? "READY" : "INCOMPLETE")} ({report.FilledSpecs}/{report.TotalSpecs} filled, {report.MissingSpecs} missing, {report.InvalidSpecs} invalid, {warnCount} warning(s))");
-            foreach (var comp in report.Components)
+            sb.AppendLine($"Session Readiness: {(r.IsReady ? "READY" : "INCOMPLETE")} ({r.FilledSpecs}/{r.TotalSpecs} filled, {r.MissingSpecs} missing, {r.InvalidSpecs} invalid)");
+            foreach (var c in r.Components)
             {
-                sb.AppendLine($"  {comp.Title} [{comp.ComponentId}]: {comp.FilledSpecs}/{comp.TotalSpecs} {(comp.IsReady ? "ready" : "incomplete")}");
-                foreach (var spec in comp.Specs.Where(s => !s.IsFilled))
-                    sb.AppendLine($"    - missing {spec.SpecId} ({spec.Topic}): {spec.Reason}");
-                foreach (var spec in comp.Specs.Where(s => s.IsFilled && !s.IsValid))
-                    sb.AppendLine($"    - [INVALID] {spec.SpecId} ({spec.Topic}) [{spec.ValidationErrorCode}]: {spec.Reason}");
-            }
-            if (report.Warnings is { Count: > 0 })
-            {
-                foreach (var w in report.Warnings)
-                    sb.AppendLine($"  [Warning] {w.Code} ({w.ComponentId}.{w.SpecId}): {w.Message}");
+                sb.AppendLine($"  - [{(c.IsReady ? "OK" : "TODO")}] {c.ComponentId} ({c.Title}): {c.FilledSpecs}/{c.TotalSpecs}");
+                foreach (var s in c.Specs.Where(x => !x.IsFilled || !x.IsValid))
+                    sb.AppendLine($"      * {s.SpecId} ({s.Topic}): {s.Reason ?? s.ValidationErrorCode ?? "incomplete"}");
             }
             return sb.ToString().TrimEnd();
         }

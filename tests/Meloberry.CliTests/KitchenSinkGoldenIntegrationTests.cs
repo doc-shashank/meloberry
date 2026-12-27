@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Orchestration;
@@ -38,19 +37,13 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
         var ws = _fx.SubDir("kitchen_ws");
         await SeedKitchenSinkWorkspaceAsync(ws);
 
-        // 1. Sync declarative session.json covering all 19 content specs (7 article + 12 quiz) + KaTeX + hover links + images
+        // 1. Validate & save declarative session.json covering all 19 content specs (7 article + 12 quiz) + KaTeX + hover links + images
         var manifestPath = Path.Combine(ws, "session.json");
-        var syncC = new TestConsole();
-        var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", manifestPath, "--workspace", ws, "--json"],
-            syncC, _fx.AppDataDir);
-        Assert.True(syncExit == ExitCodes.Success, $"draft sync failed ({syncExit}): {syncC.StandardOutput}\n{syncC.StandardError}");
-
         var readyC = new TestConsole();
         var readyExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--readiness", "--workspace", ws, "--json"],
+            ["check", manifestPath, "--readiness", "--json"],
             readyC, _fx.AppDataDir);
-        Assert.True(readyExit == ExitCodes.Success, $"check draft --readiness failed: {readyC.StandardOutput}\n{readyC.StandardError}");
+        Assert.True(readyExit == ExitCodes.Success, $"check --readiness failed: {readyC.StandardOutput}\n{readyC.StandardError}");
         using (var readyDoc = JsonDocument.Parse(readyC.StandardOutput))
         {
             var data = readyDoc.RootElement.GetProperty("data");
@@ -62,25 +55,28 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
 
         var lintC = new TestConsole();
         var lintExit = await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--workspace", ws, "--json"],
+            ["check", manifestPath, "--json"],
             lintC, _fx.AppDataDir);
-        Assert.True(lintExit == ExitCodes.Success, $"check draft failed: {lintC.StandardOutput}\n{lintC.StandardError}");
+        Assert.True(lintExit == ExitCodes.Success, $"check failed: {lintC.StandardOutput}\n{lintC.StandardError}");
 
-        // 2. Finalize into workspace + build WebApp with --all-themes --verify --static-only
+        var saveC = new TestConsole();
+        var saveExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "save", manifestPath, "--json"],
+            saveC, _fx.AppDataDir);
+        Assert.True(saveExit == ExitCodes.Success, $"session save failed ({saveExit}): {saveC.StandardOutput}\n{saveC.StandardError}");
+        var sessionId = JsonDocument.Parse(saveC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+        Assert.StartsWith("Session_", sessionId, StringComparison.Ordinal);
+
+        // 2. Build WebApp with --all-themes --verify --static-only
         var webOut1 = Path.Combine(_fx.TempRoot, "dist_web_1");
-        var finC = new TestConsole();
-        var finExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "-o", webOut1, "--all-themes", "--verify", "--static-only", "--json"],
-            finC, _fx.AppDataDir);
-        Assert.True(finExit == ExitCodes.Success, $"draft finalize failed ({finExit}): {finC.StandardOutput}\n{finC.StandardError}");
-
-        string sessionId;
-        using (var finDoc = JsonDocument.Parse(finC.StandardOutput))
+        var build1C = new TestConsole();
+        var build1Exit = await CliApplicationRunner.ExecuteAsync(
+            ["build", sessionId, "-o", webOut1, "--all-themes", "--verify", "--static-only", "--json"],
+            build1C, _fx.AppDataDir);
+        Assert.True(build1Exit == ExitCodes.Success, $"build 1 failed ({build1Exit}): {build1C.StandardOutput}\n{build1C.StandardError}");
+        using (var build1Doc = JsonDocument.Parse(build1C.StandardOutput))
         {
-            var data = finDoc.RootElement.GetProperty("data");
-            sessionId = data.GetProperty("targetId").GetString()!;
-            Assert.StartsWith("Session_", sessionId, StringComparison.Ordinal);
-            Assert.True(data.GetProperty("verify").GetProperty("passed").GetBoolean());
+            Assert.True(build1Doc.RootElement.GetProperty("data").GetProperty("verify").GetProperty("passed").GetBoolean());
         }
 
         var workspaceStorageDir = Path.Combine(_fx.AppDataDir, "sessions", sessionId);
@@ -200,21 +196,23 @@ public sealed partial class KitchenSinkGoldenIntegrationTests : IDisposable
             Assert.Contains("mby-layout-dirty", bridgeHtml);
             Assert.Contains("data-app-theme=\"dark\"", bridgeHtml);
 
-            var canvasHandler = scope.ServiceProvider.GetRequiredService<GetDraftCanvasHtmlHandler>();
-            var artCanvas = await canvasHandler.HandleAsync(new GetDraftCanvasHtmlQuery(ws, ComponentId: "art_ks", AppTheme: "paper"));
+            var getEditor = await scope.ServiceProvider.GetRequiredService<GetSessionEditorHandler>().HandleAsync(new GetSessionEditorQuery(SessionId: sessionId));
+            Assert.True(getEditor.IsSuccess, getEditor.Error?.Description);
+            var artComp = getEditor.Value.Session.Components!.Single(c => c.Kind == ComponentKind.Article);
+            var quizComp = getEditor.Value.Session.Components!.Single(c => c.Kind == ComponentKind.Quiz);
+
+            var canvasHandler = scope.ServiceProvider.GetRequiredService<GetSessionCanvasHtmlHandler>();
+            var artCanvas = await canvasHandler.HandleAsync(new GetSessionCanvasHtmlQuery(SessionId: sessionId, ComponentId: artComp.Id, AppTheme: "paper"));
             Assert.True(artCanvas.IsSuccess, artCanvas.Error?.Description);
             Assert.Contains("data-app-theme=\"paper\"", artCanvas.Value.Html);
             Assert.Contains("vwf_card", artCanvas.Value.Html);
             Assert.Contains("data-canvas-spec-id", artCanvas.Value.Html);
 
-            var getDraft = await scope.ServiceProvider.GetRequiredService<GetDraftHandler>().HandleAsync(new GetDraftQuery(ws));
-            Assert.True(getDraft.IsSuccess);
-            var quizComp = getDraft.Value.Draft.Components!.Single(c => c.Id == "quiz_ks");
             Assert.Equal(11, quizComp.OrderedItems!.Count);
 
             foreach (var qSpec in quizComp.OrderedItems)
             {
-                var qCanvas = await canvasHandler.HandleAsync(new GetDraftCanvasHtmlQuery(ws, ComponentId: "quiz_ks", QuestionSpecId: qSpec.Id, AppTheme: "berry"));
+                var qCanvas = await canvasHandler.HandleAsync(new GetSessionCanvasHtmlQuery(SessionId: sessionId, ComponentId: quizComp.Id, QuestionSpecId: qSpec.Id, AppTheme: "berry"));
                 Assert.True(qCanvas.IsSuccess, $"Canvas build failed for quiz spec '{qSpec.Id}' ({qSpec.Topic}): {qCanvas.Error?.Description}");
                 Assert.Contains($"\"specId\":\"{qSpec.Id}\"", qCanvas.Value.Html);
             }
