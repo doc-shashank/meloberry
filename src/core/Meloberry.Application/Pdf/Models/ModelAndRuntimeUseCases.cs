@@ -7,10 +7,15 @@ namespace Meloberry.Application.Pdf.Models;
 
 internal static class ModelResolutionHelper
 {
-    public static Result<OnnxModelProfile> CreateCustomFromMetadata(OnnxModelMetadata meta, double confidenceThreshold, double iouThreshold) =>
+    public static Result<OnnxModelProfile> CreateCustomFromMetadata(
+        OnnxModelMetadata meta,
+        double confidenceThreshold,
+        double iouThreshold,
+        string? catalogModelId = null) =>
         OnnxModelProfile.CreateCustom(
             meta.ModelName, meta.ModelPath, confidenceThreshold, iouThreshold,
-            meta.InputWidth, meta.InputHeight, meta.OpsetVersion, meta.IrVersion, meta.SupportedClasses);
+            meta.InputWidth, meta.InputHeight, meta.OpsetVersion, meta.IrVersion, meta.SupportedClasses,
+            catalogModelId);
 
     public static async Task<Result<OnnxModelProfile>> ResolveEffectiveModelAsync(
         string? explicitModelPath, double? confidenceOverride, IModelSettingsRepository modelSettings,
@@ -31,7 +36,7 @@ internal static class ModelResolutionHelper
         var clone = OnnxModelProfile.Rehydrate(
             activeProfile.ModelName, activeProfile.ModelPath, activeProfile.IsBuiltIn, activeProfile.ConfidenceThreshold,
             activeProfile.IouThreshold, activeProfile.InputWidth, activeProfile.InputHeight,
-            activeProfile.OpsetVersion, activeProfile.IrVersion, activeProfile.SupportedClasses);
+            activeProfile.OpsetVersion, activeProfile.IrVersion, activeProfile.SupportedClasses, activeProfile.CatalogModelId);
         var thresholdCheck = clone.SetThresholds(confidenceOverride.Value, null);
         return thresholdCheck.IsSuccess ? clone : thresholdCheck.Error!;
     }
@@ -50,11 +55,17 @@ internal static class RuntimeModelActivationHelper
 
         var current = await modelSettings.GetActiveModelProfileAsync(cancellationToken);
         if (!current.IsBuiltIn) return;
+        if (string.Equals(current.CatalogModelId, OnnxModelProfile.BuiltInCatalogId, StringComparison.OrdinalIgnoreCase))
+            return;
 
         var inspected = await modelInspector.InspectAndValidateModelAsync(status.PretrainedModelPath, cancellationToken);
         if (!inspected.IsSuccess) return;
 
-        var profileResult = ModelResolutionHelper.CreateCustomFromMetadata(inspected.Value, current.ConfidenceThreshold, current.IouThreshold);
+        var profileResult = ModelResolutionHelper.CreateCustomFromMetadata(
+            inspected.Value,
+            current.ConfidenceThreshold,
+            current.IouThreshold,
+            OnnxModelProfile.DocStructBenchCatalogId);
         if (profileResult.IsSuccess)
             await modelSettings.SaveModelProfileAsync(profileResult.Value, cancellationToken);
     }
@@ -83,7 +94,7 @@ public sealed record GetModelInfoQuery();
 public sealed record ModelInfoResponse(
     string ModelName, string ModelPath, bool IsBuiltIn, double ConfidenceThreshold, double IouThreshold,
     int InputWidth, int InputHeight, int OpsetVersion, long IrVersion, IReadOnlyList<string> SupportedClasses,
-    bool RuntimeInstalled = false, string InferenceEngine = "managed-fallback");
+    bool RuntimeInstalled = false, string InferenceEngine = "managed-fallback", string? CatalogModelId = null);
 
 public sealed class GetModelInfoHandler(
     IModelSettingsRepository settingsRepository,
@@ -100,7 +111,8 @@ public sealed class GetModelInfoHandler(
     internal static ModelInfoResponse ToResponse(
         OnnxModelProfile profile,
         IWorkingDirectoryProvider workingDirectoryProvider,
-        OnnxRuntimeStatus? status = null)
+        OnnxRuntimeStatus? status = null,
+        string? inferredCatalogModelId = null)
     {
         bool rtInstalled = status?.IsInstalled ?? false;
         bool hasNeuralModel = rtInstalled &&
@@ -108,10 +120,19 @@ public sealed class GetModelInfoHandler(
                               !string.IsNullOrWhiteSpace(profile.ModelPath) &&
                               workingDirectoryProvider.FileExists(profile.ModelPath);
         string engine = hasNeuralModel ? status!.ActiveInferenceEngine : "managed-fallback";
+        string? effectiveCatalogId = !string.IsNullOrWhiteSpace(profile.CatalogModelId)
+            ? profile.CatalogModelId
+            : (!string.IsNullOrWhiteSpace(inferredCatalogModelId)
+                ? inferredCatalogModelId
+                : (profile.IsBuiltIn
+                    ? OnnxModelProfile.BuiltInCatalogId
+                    : (string.Equals(profile.ModelName, OnnxModelProfile.PretrainedModelName, StringComparison.OrdinalIgnoreCase)
+                        ? OnnxModelProfile.DocStructBenchCatalogId
+                        : null)));
         return new ModelInfoResponse(
             profile.ModelName, profile.ModelPath, profile.IsBuiltIn, profile.ConfidenceThreshold, profile.IouThreshold,
             profile.InputWidth, profile.InputHeight, profile.OpsetVersion, profile.IrVersion, profile.SupportedClasses,
-            rtInstalled, engine);
+            rtInstalled, engine, effectiveCatalogId);
     }
 }
 
@@ -165,8 +186,86 @@ public sealed class ResetModelHandler(
 {
     public async Task<Result<ModelInfoResponse>> HandleAsync(ResetModelCommand command, CancellationToken cancellationToken = default)
     {
-        var profile = await settingsRepository.ResetModelProfileAsync(cancellationToken);
+        var profile = OnnxModelProfile.CreateBuiltInExplicit();
+        await settingsRepository.SaveModelProfileAsync(profile, cancellationToken);
         return GetModelInfoHandler.ToResponse(profile, workingDirectoryProvider, await runtimeManager.GetStatusAsync(cancellationToken));
+    }
+}
+
+public sealed record GetModelCatalogQuery();
+
+public sealed class GetModelCatalogHandler(
+    ILayoutModelCatalogService catalogService,
+    IModelSettingsRepository settingsRepository,
+    IOnnxRuntimeManager runtimeManager,
+    IWorkingDirectoryProvider workingDirectoryProvider)
+{
+    public async Task<Result<ModelCatalogResponse>> HandleAsync(GetModelCatalogQuery query, CancellationToken cancellationToken = default)
+    {
+        var profile = await settingsRepository.GetActiveModelProfileAsync(cancellationToken);
+        var status = await runtimeManager.GetStatusAsync(cancellationToken);
+        var entries = await catalogService.ListCatalogEntriesAsync(profile, cancellationToken);
+        var inferredId = catalogService.InferCatalogModelId(profile);
+        var activeInfo = GetModelInfoHandler.ToResponse(profile, workingDirectoryProvider, status, inferredId);
+        return Result<ModelCatalogResponse>.Success(
+            new ModelCatalogResponse(entries, activeInfo, status.IsInstalled, activeInfo.CatalogModelId));
+    }
+}
+
+public sealed record SelectCatalogModelCommand(string CatalogModelId);
+
+public sealed class SelectCatalogModelHandler(
+    ILayoutModelCatalogService catalogService,
+    IModelSettingsRepository settingsRepository,
+    IOnnxModelInspector modelInspector,
+    IOnnxRuntimeManager runtimeManager,
+    IWorkingDirectoryProvider workingDirectoryProvider)
+{
+    public async Task<Result<ModelInfoResponse>> HandleAsync(
+        SelectCatalogModelCommand command,
+        Action<string>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(command.CatalogModelId))
+            return ModelErrors.CatalogModelNotFound(string.Empty);
+
+        string normalizedId = command.CatalogModelId.Trim().ToLowerInvariant();
+        var current = await settingsRepository.GetActiveModelProfileAsync(cancellationToken);
+
+        if (string.Equals(normalizedId, OnnxModelProfile.BuiltInCatalogId, StringComparison.OrdinalIgnoreCase))
+        {
+            var builtIn = OnnxModelProfile.CreateBuiltInExplicit(current.ConfidenceThreshold, current.IouThreshold);
+            await settingsRepository.SaveModelProfileAsync(builtIn, cancellationToken);
+            return GetModelInfoHandler.ToResponse(builtIn, workingDirectoryProvider, await runtimeManager.GetStatusAsync(cancellationToken));
+        }
+
+        var descriptor = catalogService.GetDescriptors()
+            .FirstOrDefault(d => string.Equals(d.Id, normalizedId, StringComparison.OrdinalIgnoreCase));
+        if (descriptor is null)
+            return ModelErrors.CatalogModelNotFound(command.CatalogModelId);
+
+        var installedPathRes = await catalogService.EnsureCatalogModelInstalledAsync(descriptor.Id, onProgress, cancellationToken);
+        if (!installedPathRes.IsSuccess)
+            return installedPathRes.Error!;
+
+        var inspected = await modelInspector.InspectAndValidateModelAsync(installedPathRes.Value, cancellationToken);
+        if (!inspected.IsSuccess)
+            return inspected.Error!;
+
+        var customRes = ModelResolutionHelper.CreateCustomFromMetadata(
+            inspected.Value,
+            current.ConfidenceThreshold,
+            current.IouThreshold,
+            descriptor.Id);
+        if (!customRes.IsSuccess)
+            return customRes.Error!;
+
+        await settingsRepository.SaveModelProfileAsync(customRes.Value, cancellationToken);
+        return GetModelInfoHandler.ToResponse(
+            customRes.Value,
+            workingDirectoryProvider,
+            await runtimeManager.GetStatusAsync(cancellationToken),
+            descriptor.Id);
     }
 }
 

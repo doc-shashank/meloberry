@@ -196,13 +196,13 @@ internal static class YoloLayoutDecoder
             return;
         }
 
-        if (lower is "title" or "section_header" or "heading")
+        if (lower is "title" or "section_header" or "section-header" or "heading")
         {
             textRegions.Add((normBox, score, IsTitle: true));
             return;
         }
 
-        if (lower is "plain text" or "text" or "paragraph" or "list_item" or "table_footnote" or "abandon")
+        if (lower is "plain text" or "text" or "paragraph" or "list_item" or "list-item" or "table_footnote" or "footnote" or "page_header" or "page-header" or "page_footer" or "page-footer" or "abandon")
         {
             textRegions.Add((normBox, score, IsTitle: false));
             return;

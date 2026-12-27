@@ -77,12 +77,14 @@ internal static partial class OnnxProtobufCodec
                 return ModelErrors.InvalidModelFormat(fullPath, "ModelProto missing computation graph inputs or outputs.");
 
             IReadOnlyList<string>? embeddedClasses = melomgClasses ?? namesClasses;
+            if (embeddedClasses is not { Count: > 0 } && !string.IsNullOrWhiteSpace(fullPath))
+            {
+                embeddedClasses = TryLoadSiblingNamesJson(fullPath);
+            }
             IReadOnlyList<string> classes = embeddedClasses is { Count: > 0 } ? embeddedClasses : [.. DefaultClasses];
 
-            int fallbackSize = InferInputSizeFromFileName(fileName)
-                ?? (string.Equals(fileName, OnnxModelProfile.PretrainedModelName, StringComparison.OrdinalIgnoreCase)
-                    ? OnnxModelProfile.PretrainedInputSize
-                    : OnnxModelProfile.DefaultInputSize);
+            int fallbackSize = RoundToMultipleOf32(
+                InferInputSizeFromFileName(fileName) ?? OnnxModelProfile.PretrainedInputSize);
             int resolvedW = inputW > 0 ? inputW : fallbackSize;
             int resolvedH = inputH > 0 ? inputH : fallbackSize;
 
@@ -209,6 +211,91 @@ internal static partial class OnnxProtobufCodec
         if (match.Success && int.TryParse(match.Groups[1].Value, out int size) && size >= 32 && size <= 8192)
             return size;
         return null;
+    }
+
+    internal static int RoundToMultipleOf32(int value)
+    {
+        int clamped = Math.Clamp(value <= 0 ? OnnxModelProfile.PretrainedInputSize : value, 32, 8192);
+        return Math.Max(32, ((clamped + 16) / 32) * 32);
+    }
+
+    internal static IReadOnlyList<string>? TryLoadSiblingNamesJson(string modelPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(modelPath)) return null;
+            string? dir = Path.GetDirectoryName(modelPath);
+            string stem = Path.GetFileNameWithoutExtension(modelPath);
+            if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(stem)) return null;
+            string siblingPath = Path.Combine(dir, $"{stem}.names.json");
+            if (!File.Exists(siblingPath)) return null;
+            return TryParseNamesJsonFile(siblingPath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static IReadOnlyList<string>? TryParseNamesJsonFile(string jsonPath)
+    {
+        try
+        {
+            if (!File.Exists(jsonPath)) return null;
+            return TryParseNamesJson(File.ReadAllText(jsonPath));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static IReadOnlyList<string>? TryParseNamesJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                var list = new List<string>();
+                foreach (var el in root.EnumerateArray())
+                {
+                    if (el.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+                    list.Add(el.GetString()?.Trim() ?? string.Empty);
+                }
+                return list.Count > 0 && list.Any(s => !string.IsNullOrWhiteSpace(s)) ? list : null;
+            }
+
+            if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                var map = new Dictionary<int, string>();
+                int maxIdx = -1;
+                foreach (var prop in root.EnumerateObject())
+                {
+                    if (!int.TryParse(prop.Name.Trim(), out int idx) || idx < 0 || idx > 4096) continue;
+                    if (prop.Value.ValueKind != System.Text.Json.JsonValueKind.String) continue;
+                    string val = prop.Value.GetString()?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        map[idx] = val;
+                        if (idx > maxIdx) maxIdx = idx;
+                    }
+                }
+                if (map.Count == 0 || maxIdx < 0) return null;
+                var result = new string[maxIdx + 1];
+                Array.Fill(result, string.Empty);
+                foreach (var (k, v) in map) result[k] = v;
+                return result;
+            }
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     [GeneratedRegex(@"imgsz(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]

@@ -1,9 +1,15 @@
 import { rpc, toast, esc } from "../../core/rpc.js";
 import { CATEGORIES, disallowsBakedObfuscation, renderLatexPreviewHtml } from "./spec-presets.js";
 
-export function renderPageStageHtml({ pageFigs, renderedPage, currentPage, selectedFigureId, pageDrawMode, citationHighlight }) {
+export function renderPageStageHtml({ pageFigs, renderedPage, currentPage, selectedFigureId, pageDrawMode, citationHighlight, pageZoomPct = "fit" }) {
   const pw = renderedPage?.pageWidthPts || 612;
   const ph = renderedPage?.pageHeightPts || 792;
+  const isFit = pageZoomPct === "fit";
+  const baseW = renderedPage?.pixelWidth || 760;
+  const frameStyle = isFit
+    ? ""
+    : `style="width:${Math.round(baseW * (Number(pageZoomPct) / 100))}px;max-width:none;"`;
+  const zoomLabel = isFit ? "Fit" : `${pageZoomPct}%`;
   return `
     <div class="pdf-wb-canvas-toolbar">
       <div class="row gap-6 wrap">
@@ -20,8 +26,8 @@ export function renderPageStageHtml({ pageFigs, renderedPage, currentPage, selec
     </div>
     <div class="pdf-wb-canvas-viewport" id="wbPageViewport">
       ${renderedPage?.previewUrl ? `
-        <div class="pdf-wb-page-frame ${pageDrawMode ? "mode-draw" : ""}" id="wbPageFrame" data-pw="${pw}" data-ph="${ph}">
-          <img class="pdf-wb-page-img" src="${esc(renderedPage.previewUrl)}" alt="PDF Page ${currentPage}" draggable="false" />
+        <div class="pdf-wb-page-frame ${pageDrawMode ? "mode-draw" : ""}" id="wbPageFrame" data-pw="${pw}" data-ph="${ph}" ${frameStyle}>
+          <img class="pdf-wb-page-img" ${isFit ? "" : 'style="width:100%;max-width:none;"'} src="${esc(renderedPage.previewUrl)}" alt="PDF Page ${currentPage}" draggable="false" />
           <div class="pdf-wb-overlay-layer ${pageDrawMode ? "interactive" : ""}" id="wbPageOverlay">
             ${pageFigs.map((f) => {
               const b = f.boundingBoxPts;
@@ -51,14 +57,22 @@ export function renderPageStageHtml({ pageFigs, renderedPage, currentPage, selec
         </div>
       ` : `<div class="muted" style="margin:auto;">Rendering page preview...</div>`}
     </div>
+    ${renderedPage?.previewUrl ? `
+      <div class="pdf-wb-zoom-float" aria-label="Zoom controls">
+        <button type="button" class="btn btn-xs btn-ghost" id="wbPageZoomOut" title="Zoom out">&minus;</button>
+        <span class="pdf-wb-zoom-label" id="wbPageZoomLabel">${esc(zoomLabel)}</span>
+        <button type="button" class="btn btn-xs btn-ghost" id="wbPageZoomIn" title="Zoom in">+</button>
+        <button type="button" class="btn btn-xs ${isFit ? "btn-primary" : "btn-ghost"}" id="wbPageZoomFit" title="Fit page to viewport">Fit</button>
+      </div>
+    ` : ""}
   `;
 }
 
-export function renderPageInspectorHtml({ selFig, preset, context, batchQueue, equationByFig, loadingEquation, extractOpts }) {
+export function renderPageInspectorHtml({ selFig, context, batchQueue, equationByFig, loadingEquation }) {
   return `
     <div style="display:flex;flex-direction:column;gap:10px;">
       <strong style="font-size:13px;">Figure Properties</strong>
-      ${!selFig ? `<div class="muted" style="font-size:12px;">Click a bounding box on the page or draw a new one.</div>` : `
+      ${!selFig ? `<div class="muted" style="font-size:12px;line-height:1.45;">Click a bounding box on the page or draw a new one to inspect and edit its metadata.</div>` : `
         <label class="field">
           <span>Category</span>
           <select id="wbFigCat" class="select select-h30">
@@ -102,31 +116,6 @@ export function renderPageInspectorHtml({ selFig, preset, context, batchQueue, e
           `;
         })() : ""}
       `}
-    </div>
-
-    <div class="menu-divider"></div>
-
-    <div style="display:flex;flex-direction:column;gap:8px;">
-      <strong style="font-size:13px;">Extraction Preset &amp; Options</strong>
-      <div class="muted" style="font-size:11.5px;line-height:1.4;">${esc(preset.summary)}</div>
-      <div class="row gap-8">
-        <label class="field" style="flex:1 1 0;">
-          <span>DPI</span>
-          <input id="wbOptDpi" type="number" class="input input-sm" min="72" max="600" value="${extractOpts.dpi}" />
-        </label>
-        <label class="field" style="flex:1 1 0;">
-          <span>Format</span>
-          <select id="wbOptFormat" class="select select-h30">
-            <option value="png" ${extractOpts.format === "png" ? "selected" : ""}>PNG</option>
-            <option value="jpg" ${extractOpts.format === "jpg" ? "selected" : ""}>JPG</option>
-          </select>
-        </label>
-      </div>
-      <label class="check-label" ${disallowsBakedObfuscation(context?.specTopic) ? 'title="Interactive relabel and diagram-explore specs require an unmasked image with client-side overlays."' : ""}><input type="checkbox" id="wbOptMask" ${!disallowsBakedObfuscation(context?.specTopic) && extractOpts.obfuscateLabels ? "checked" : ""} ${disallowsBakedObfuscation(context?.specTopic) ? "disabled" : ""} /> Mask detected labels in image${disallowsBakedObfuscation(context?.specTopic) ? ' <span class="muted">(client-side overlay)</span>' : ""}</label>
-      <label class="check-label"><input type="checkbox" id="wbOptCoords" ${extractOpts.emitCoords ? "checked" : ""} /> Pre-load label coordinates</label>
-      <label class="check-label"><input type="checkbox" id="wbOptCaption" ${extractOpts.includeCaption ? "checked" : ""} /> Bake caption into bitmap</label>
-      <label class="check-label"><input type="checkbox" id="wbOptSplit" ${extractOpts.splitPanels ? "checked" : ""} /> Split multi-panel subfigures (A, B, C)</label>
-      <label class="check-label"><input type="checkbox" id="wbOptVectors" ${extractOpts.preserveVectors ? "checked" : ""} /> Preserve crisp vector SVG</label>
     </div>
   `;
 }

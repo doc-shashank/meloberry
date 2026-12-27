@@ -19,6 +19,8 @@ public sealed class PdfRpcController(
     ExtractPdfFiguresHandler extractFiguresHandler,
     UninstallRuntimeHandler uninstallRuntimeHandler,
     GetModelInfoHandler getModelInfoHandler,
+    GetModelCatalogHandler getModelCatalogHandler,
+    SelectCatalogModelHandler selectCatalogModelHandler,
     SetModelHandler setModelHandler,
     SetModelThresholdHandler setModelThresholdHandler,
     ResetModelHandler resetModelHandler,
@@ -51,6 +53,8 @@ public sealed class PdfRpcController(
         "pdf.runtime.install",
         "pdf.runtime.uninstall",
         "pdf.model.info",
+        "pdf.model.catalog",
+        "pdf.model.selectCatalog",
         "pdf.model.set",
         "pdf.model.threshold",
         "pdf.model.reset",
@@ -116,6 +120,20 @@ public sealed class PdfRpcController(
 
             case "pdf.model.info":
                 return RpcParams.Box(await getModelInfoHandler.HandleAsync(new GetModelInfoQuery(), cancellationToken));
+
+            case "pdf.model.catalog":
+                return RpcParams.Box(await getModelCatalogHandler.HandleAsync(new GetModelCatalogQuery(), cancellationToken));
+
+            case "pdf.model.selectcatalog":
+            {
+                var catalogModelId = RpcParams.GetString(parameters, "catalogModelId") ?? RpcParams.GetString(parameters, "id");
+                if (string.IsNullOrWhiteSpace(catalogModelId)) return RpcParams.MissingParam("catalogModelId");
+                var res = await selectCatalogModelHandler.HandleAsync(
+                    new SelectCatalogModelCommand(catalogModelId.Trim()),
+                    msg => transport.PostEvent("pdf.progress", new { stage = "model.download", message = msg }),
+                    cancellationToken);
+                return RpcParams.Box(res);
+            }
 
             case "pdf.model.set":
             {
@@ -702,12 +720,25 @@ public sealed class PdfRpcController(
             if (itemEl.ValueKind != JsonValueKind.Object) continue;
             var figId = RpcParams.GetString(itemEl, "figureId") ?? RpcParams.GetString(itemEl, "target");
             if (string.IsNullOrWhiteSpace(figId)) continue;
+
+            Dictionary<int, string>? itemOverrides = null;
+            if (RpcParams.TryGetProperty(itemEl, "labelOverrides", out var ovEl) && ovEl.ValueKind == JsonValueKind.Object)
+            {
+                itemOverrides = new Dictionary<int, string>();
+                foreach (var prop in ovEl.EnumerateObject())
+                {
+                    if (int.TryParse(prop.Name, out int idx) && prop.Value.ValueKind == JsonValueKind.String)
+                        itemOverrides[idx] = prop.Value.GetString() ?? string.Empty;
+                }
+            }
+
             items.Add(new BatchPdfQueueItem(
                 FigureId: figId.Trim(),
                 SpecTopic: RpcParams.GetString(itemEl, "specTopic") ?? "image",
                 TargetComponentId: RpcParams.GetString(itemEl, "componentId"),
                 EquationLatex: RpcParams.GetString(itemEl, "equationLatex"),
-                PreferEquationImage: RpcParams.GetBool(itemEl, "preferEquationImage")));
+                PreferEquationImage: RpcParams.GetBool(itemEl, "preferEquationImage"),
+                LabelOverrides: itemOverrides));
         }
 
         var res = await batchApplyPdfItemsHandler.HandleAsync(
@@ -718,7 +749,18 @@ public sealed class PdfRpcController(
                 DefaultQuizComponentId: RpcParams.GetString(parameters, "defaultQuizComponentId"),
                 Format: RpcParams.GetString(parameters, "format") ?? "png",
                 Dpi: RpcParams.GetNullableInt(parameters, "dpi"),
-                Source: "gui"),
+                Source: "gui",
+                OutputSubdirectory: RpcParams.GetString(parameters, "outputSubdirectory"),
+                ObfuscateLabels: RpcParams.GetNullableBool(parameters, "obfuscateLabels"),
+                EmitCoords: RpcParams.GetNullableBool(parameters, "emitCoords"),
+                IncludeCaption: RpcParams.GetNullableBool(parameters, "includeCaption"),
+                TightLabelMasks: RpcParams.GetBool(parameters, "tightLabelMasks"),
+                MaskPaddingPx: RpcParams.GetNullableInt(parameters, "maskPaddingPx"),
+                MaskStyle: RpcParams.GetString(parameters, "maskStyle"),
+                MaskColorHex: RpcParams.GetString(parameters, "maskColorHex"),
+                SplitPanels: RpcParams.GetBool(parameters, "splitPanels"),
+                PreserveVectors: RpcParams.GetBool(parameters, "preserveVectors"),
+                TableFormat: RpcParams.GetString(parameters, "tableFormat")),
             ct);
 
         return RpcParams.Box(res);

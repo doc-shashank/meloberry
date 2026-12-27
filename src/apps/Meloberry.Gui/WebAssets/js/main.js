@@ -432,7 +432,13 @@ async function boot() {
       switchView("create");
     },
     onOpenAllSessions: () => switchView("sessions"),
-    onSelectWorkflow: (wfId) => switchView(wfId)
+    onSelectWorkflow: (wfId) => {
+      if (wfId === "pdf-workbench") {
+        openPdfWorkbench({ returnView: "landing" });
+      } else {
+        switchView(wfId);
+      }
+    }
   });
   controllers.sessions = createSessionsViewController($("view-sessions"), {
     onCreateNew: () => {
@@ -464,7 +470,8 @@ async function boot() {
   controllers["pdf-workbench"] = createPdfWorkbenchController($("view-pdf-workbench"), {
     onReturn: (targetView, afterReturn) => {
       switchView(targetView || "landing", afterReturn);
-    }
+    },
+    onOpenSessionForEdit: (id) => void openManagedSessionForEdit(id)
   });
 
   subscribe(updateChrome);

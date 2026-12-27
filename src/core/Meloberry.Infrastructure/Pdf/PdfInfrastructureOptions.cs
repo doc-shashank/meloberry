@@ -11,6 +11,12 @@ public sealed class PdfInfrastructureOptions
     public const string PinnedOnnxRuntimeVersion = "1.20.1";
     public const string PinnedDirectMlVersion = "1.15.2";
     public const string PretrainedModelName = "doclayout_yolo_docstructbench_imgsz1024.onnx";
+    public const string DocLayNetModelName = "doclayout_yolo_doclaynet_imgsz1024.onnx";
+    public const string DocLayNetDataName = "doclayout_yolo_doclaynet_imgsz1024.onnx.data";
+    public const string DocLayNetNamesFileName = "doclayout_yolo_doclaynet_imgsz1024.names.json";
+    public const string DynamicAspectModelName = "doclayout_yolo_dynamic.onnx";
+    public const string DynamicAspectDataName = "doclayout_yolo_dynamic.onnx.data";
+    public const string DynamicAspectNamesFileName = "doclayout_yolo_dynamic.names.json";
 
     public string AppDataDirectory { get; set; } = MeloberryStorageOptions.ResolveDefaultAppDataDirectory();
     public string? OnnxBaseDirectory { get; set; }
@@ -48,6 +54,20 @@ public sealed class PdfInfrastructureOptions
     public string PretrainedModelDownloadUrl { get; set; } =
         "https://huggingface.co/wybxc/DocLayout-YOLO-DocStructBench-onnx/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_docstructbench_imgsz1024.onnx";
 
+    public string DocLayNetModelDownloadUrl { get; set; } =
+        "https://huggingface.co/juliozhao/DocLayout-YOLO-DocLayNet/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_doclaynet_imgsz1024.onnx";
+    public string DocLayNetDataDownloadUrl { get; set; } =
+        "https://huggingface.co/juliozhao/DocLayout-YOLO-DocLayNet/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_doclaynet_imgsz1024.onnx.data";
+    public string DocLayNetNamesDownloadUrl { get; set; } =
+        "https://huggingface.co/juliozhao/DocLayout-YOLO-DocLayNet/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_doclaynet_imgsz1024.names.json";
+
+    public string DynamicAspectModelDownloadUrl { get; set; } =
+        "https://huggingface.co/juliozhao/DocLayout-YOLO-Dynamic/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_dynamic.onnx";
+    public string DynamicAspectDataDownloadUrl { get; set; } =
+        "https://huggingface.co/juliozhao/DocLayout-YOLO-Dynamic/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_dynamic.onnx.data";
+    public string DynamicAspectNamesDownloadUrl { get; set; } =
+        "https://huggingface.co/juliozhao/DocLayout-YOLO-Dynamic/resolve/8ab23ff0b208d773c3791e38348c40c96aed3c90/doclayout_yolo_dynamic.names.json";
+
     public string? ExpectedDirectMlRuntimeSha256 { get; set; } =
         "6763468507b7cfc777b1334b3e174c11a540ddacb7bd4354bc2e0ec89e56eec2";
     public string? ExpectedDirectMlRedistSha256 { get; set; } =
@@ -56,6 +76,12 @@ public sealed class PdfInfrastructureOptions
         "9c32108e9a1c78b090a95c2a219f244dd5f067d4caf68fb0f967103f3f20839c";
     public string? ExpectedPretrainedModelSha256 { get; set; } =
         "fece9af02f618b603ff7921ccec6861d13e7e1f9830e091dfb7e8ad9311e5b21";
+    public string? ExpectedDocLayNetModelSha256 { get; set; }
+    public string? ExpectedDocLayNetDataSha256 { get; set; }
+    public string? ExpectedDocLayNetNamesSha256 { get; set; }
+    public string? ExpectedDynamicAspectModelSha256 { get; set; }
+    public string? ExpectedDynamicAspectDataSha256 { get; set; }
+    public string? ExpectedDynamicAspectNamesSha256 { get; set; }
     public bool RequirePinnedSha256 { get; set; } = true;
 
     public TimeSpan AutoInstallConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);

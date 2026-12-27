@@ -49,6 +49,9 @@ export const appState = {
   pdfEngineAvailable: true,
   pdfRuntimeReady: false,
   pdfStatus: null,
+  pdfModelCatalog: null,
+  pdfModelInfo: null,
+  pdfProgress: null,
   pdfWorkbenchContext: null,
   openPdfWorkbench: null,
   toolchain: {

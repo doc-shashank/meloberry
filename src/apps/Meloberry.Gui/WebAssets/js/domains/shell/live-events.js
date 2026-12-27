@@ -30,6 +30,7 @@ export function bindLiveEvents({ controllers, notifyWorkspaceSwitched, openPdfWo
   });
 
   rpc.on("pdf.progress", (payload) => {
+    setState({ pdfProgress: payload || null }, "pdf-progress");
     controllers["pdf-workbench"]?.setProgress?.(payload);
   });
 

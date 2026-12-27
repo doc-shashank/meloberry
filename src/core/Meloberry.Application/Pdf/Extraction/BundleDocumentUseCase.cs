@@ -223,9 +223,12 @@ public sealed class BundleDocumentHandler(
                     var idRes = await pdfEngine.ComputeSourcePdfIdentityAsync(fullPdfPath, cancellationToken);
                     if (idRes.IsSuccess)
                     {
+                        var activeProfile = await modelSettings.GetActiveModelProfileAsync(cancellationToken);
                         var existing = await repository.FindDocumentBySourcePdfAsync(
-                            idRes.Value.CanonicalPath, idRes.Value.Sha256, idRes.Value.FileSizeBytes, idRes.Value.LastWriteTimeUtc, cancellationToken);
-                        if (existing is not null && workingDirectoryProvider.FileExists(existing.Document.StoredPdfPath))
+                            idRes.Value.CanonicalPath, idRes.Value.Sha256, idRes.Value.FileSizeBytes, idRes.Value.LastWriteTimeUtc, activeProfile.ModelName, cancellationToken);
+                        if (existing is not null &&
+                            workingDirectoryProvider.FileExists(existing.Document.StoredPdfPath) &&
+                            string.Equals(existing.Document.ModelName, activeProfile.ModelName, StringComparison.OrdinalIgnoreCase))
                             reused = existing;
                     }
                 }

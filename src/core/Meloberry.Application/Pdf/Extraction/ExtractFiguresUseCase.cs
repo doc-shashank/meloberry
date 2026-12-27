@@ -191,11 +191,13 @@ public sealed class ExtractFiguresHandler(
                 return identityRes.Error!;
 
             var identity = identityRes.Value;
+            var activeProfile = await modelSettings.GetActiveModelProfileAsync(cancellationToken);
             var existingMatch = await repository.FindDocumentBySourcePdfAsync(
                 identity.CanonicalPath,
                 identity.Sha256,
                 identity.FileSizeBytes,
                 identity.LastWriteTimeUtc,
+                activeProfile.ModelName,
                 cancellationToken);
 
             if (existingMatch is not null &&
@@ -203,7 +205,6 @@ public sealed class ExtractFiguresHandler(
                 (!command.ConfidenceThreshold.HasValue ||
                  Math.Abs(existingMatch.Document.ConfidenceThreshold - command.ConfidenceThreshold.Value) < 0.0001))
             {
-                var activeProfile = await modelSettings.GetActiveModelProfileAsync(cancellationToken);
                 bool modelMatches = string.Equals(existingMatch.Document.ModelName, activeProfile.ModelName, StringComparison.OrdinalIgnoreCase);
                 bool integrityOk = modelMatches;
                 if (integrityOk && !string.Equals(

@@ -14,7 +14,7 @@ public sealed class PdfAppSettingsSchemaContributor : IAppSettingsSchemaContribu
         await DropTableIfMissingColumnsAsync(
             conn,
             "PdfModelConfig",
-            ["Id", "ModelName", "ModelPath", "IsBuiltIn", "ConfidenceThreshold", "IouThreshold", "InputWidth", "InputHeight", "OpsetVersion", "IrVersion", "SupportedClassesJson", "UpdatedAtUtc"],
+            ["Id", "ModelName", "ModelPath", "IsBuiltIn", "ConfidenceThreshold", "IouThreshold", "InputWidth", "InputHeight", "OpsetVersion", "IrVersion", "SupportedClassesJson", "CatalogModelId", "UpdatedAtUtc"],
             cancellationToken);
 
         await DropTableIfMissingColumnsAsync(
@@ -38,6 +38,7 @@ public sealed class PdfAppSettingsSchemaContributor : IAppSettingsSchemaContribu
                 OpsetVersion INTEGER NOT NULL DEFAULT 17,
                 IrVersion INTEGER NOT NULL DEFAULT 9,
                 SupportedClassesJson TEXT NULL,
+                CatalogModelId TEXT NULL,
                 UpdatedAtUtc TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS PdfDefaultSettings (

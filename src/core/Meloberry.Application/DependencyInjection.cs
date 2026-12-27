@@ -185,6 +185,8 @@ public static class DependencyInjection
         services.AddScoped<ClearCacheHandler>();
 
         services.AddScoped<GetModelInfoHandler>();
+        services.AddScoped<GetModelCatalogHandler>();
+        services.AddScoped<SelectCatalogModelHandler>();
         services.AddScoped<SetModelHandler>();
         services.AddScoped<SetModelThresholdHandler>();
         services.AddScoped<ResetModelHandler>();

@@ -307,6 +307,9 @@ public interface IPdfFigureExtractionPort
             "PdfExtraction.Unavailable",
             "PDF document bundling is not available in this host.",
             ErrorType.Failure)));
+
+    Task<string?> GetActiveModelNameAsync(CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
 }
 
 public sealed class NullPdfFigureExtractionPort : IPdfFigureExtractionPort
