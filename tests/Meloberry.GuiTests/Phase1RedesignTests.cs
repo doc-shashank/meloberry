@@ -150,20 +150,20 @@ public sealed partial class Phase1RedesignTests
             Assert.Equal(1, tax1.GetProperty("data").GetProperty("subjectCount").GetInt32());
             Assert.Equal("Active", tax1.GetProperty("data").GetProperty("subjects")[0].GetProperty("status").GetString());
 
-            // 2. Auto-Ready: add valid content and call session.study WITHOUT external export
-            var addComp = await CallRpcAsync(router, "draft.mutate", new
+            // 2. Auto-Save: add valid content and call session.study WITHOUT external export
+            var addComp = await CallRpcAsync(router, "session.mutate", new
             {
-                workspacePath = wsDir1,
+                sessionId = sid1,
                 op = "add-comp",
                 componentKind = "quiz",
                 title = "Hemodynamics Quiz"
             });
             Assert.True(addComp.GetProperty("ok").GetBoolean(), addComp.GetRawText());
-            var compId = addComp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+            var compId = addComp.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString()!;
 
-            var addSpec = await CallRpcAsync(router, "draft.mutate", new
+            var addSpec = await CallRpcAsync(router, "session.mutate", new
             {
-                workspacePath = wsDir1,
+                sessionId = sid1,
                 op = "add-spec",
                 componentId = compId,
                 topic = "mcq",
@@ -180,15 +180,16 @@ public sealed partial class Phase1RedesignTests
                 }
             });
             Assert.True(addSpec.GetProperty("ok").GetBoolean(), addSpec.GetRawText());
+            Assert.True(addSpec.GetProperty("data").GetProperty("readiness").GetProperty("isReady").GetBoolean());
 
-            var syncLocal = await CallRpcAsync(router, "draft.syncLocal", new { workspacePath = wsDir1, sessionId = sid1 });
-            Assert.True(syncLocal.GetProperty("ok").GetBoolean(), syncLocal.GetRawText());
-            Assert.True(syncLocal.GetProperty("data").GetProperty("ready").GetBoolean());
-            Assert.Equal("Ready", syncLocal.GetProperty("data").GetProperty("status").GetString());
+            var editorGet = await CallRpcAsync(router, "session.editor.get", new { sessionId = sid1 });
+            Assert.True(editorGet.GetProperty("ok").GetBoolean(), editorGet.GetRawText());
+            Assert.True(editorGet.GetProperty("data").GetProperty("readiness").GetProperty("isReady").GetBoolean());
 
             var studyRes = await CallRpcAsync(router, "session.study", new { sessionId = sid1 });
             Assert.True(studyRes.GetProperty("ok").GetBoolean(), studyRes.GetRawText());
             Assert.False(string.IsNullOrWhiteSpace(studyRes.GetProperty("data").GetProperty("url").GetString()));
+            Assert.Equal(0, studyRes.GetProperty("data").GetProperty("skippedItems").GetArrayLength());
 
             // 3. Standalone Media Library upload is protected from Clean Up Orphans + shell.openFile works
             var standaloneImg = Path.Combine(fixture.SubDir("standalone_in"), "ecg_wave.png");
@@ -261,8 +262,8 @@ public sealed partial class Phase1RedesignTests
                 topic = "hemodynamics"
             });
             Assert.True(create2.GetProperty("ok").GetBoolean(), create2.GetRawText());
-            Assert.Equal("Cardiology", create2.GetProperty("data").GetProperty("draft").GetProperty("subject").GetString());
-            Assert.Equal("Hemodynamics", create2.GetProperty("data").GetProperty("draft").GetProperty("topic").GetString());
+            Assert.Equal("Cardiology", create2.GetProperty("data").GetProperty("editor").GetProperty("subject").GetString());
+            Assert.Equal("Hemodynamics", create2.GetProperty("data").GetProperty("editor").GetProperty("topic").GetString());
 
             var taxReactivated = await CallRpcAsync(router, "taxonomy.list", new { status = "active" });
             Assert.Equal(1, taxReactivated.GetProperty("data").GetProperty("subjectCount").GetInt32());

@@ -45,7 +45,8 @@ public sealed record ApplySpecResponse(
     WebAppVerificationReport? Verify = null,
     [property: JsonIgnore] StudySession? InMemorySession = null,
     IReadOnlyList<DiagnosticWarning>? Warnings = null,
-    IReadOnlyList<SkippedSessionItem>? SkippedItems = null);
+    IReadOnlyList<SkippedSessionItem>? SkippedItems = null,
+    IReadOnlyList<string>? AttachedSources = null);
 
 public sealed class ApplySpecHandler(
     IWorkspaceRepository repository,
@@ -104,9 +105,10 @@ public sealed class ApplySpecHandler(
         {
             string? webOut = null;
             ApplyLintSummary? lintSummary = res.Lint;
-            LintReportResponse? cachedLintReport = null;
+            LintReportResponse? cachedLintReport = res.LintReport;
             WebAppVerificationReport? verifyReport = null;
             IReadOnlyList<SkippedSessionItem>? skippedItems = null;
+            List<string>? attachedSources = null;
             var warningList = new List<DiagnosticWarning>();
             var seenWarnings = new HashSet<string>(StringComparer.Ordinal);
             void AddWarning(DiagnosticWarning w)
@@ -125,12 +127,14 @@ public sealed class ApplySpecHandler(
 
                 if (command.AttachSourcePaths is { Count: > 0 } && uploadSessionAssetHandler is not null)
                 {
+                    attachedSources = [];
                     foreach (var attachPath in command.AttachSourcePaths)
                     {
                         var upRes = await uploadSessionAssetHandler.HandleAsync(
                             new UploadSessionAssetCommand(ownerWorkspaceId, attachPath, Role: "source"),
                             cancellationToken);
                         if (!upRes.IsSuccess) return upRes.Error!;
+                        attachedSources.Add(upRes.Value.DisplayName);
                     }
                 }
             }
@@ -168,13 +172,14 @@ public sealed class ApplySpecHandler(
                     foreach (var w in buildRes.Value.Warnings)
                         AddWarning(new DiagnosticWarning("Build.Warning", w));
                 }
-                if (cachedLintReport?.Issues is { Count: > 0 })
+            }
+
+            if (cachedLintReport?.Issues is { Count: > 0 })
+            {
+                foreach (var li in cachedLintReport.Issues)
                 {
-                    foreach (var li in cachedLintReport.Issues)
-                    {
-                        if (string.Equals(li.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
-                            AddWarning(new DiagnosticWarning(li.Code, li.Message, "Warning", TargetId: li.TargetId));
-                    }
+                    if (string.Equals(li.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                        AddWarning(new DiagnosticWarning(li.Code, li.Message, "Warning", TargetId: li.TargetId));
                 }
             }
 
@@ -192,7 +197,8 @@ public sealed class ApplySpecHandler(
                 Verify: verifyReport,
                 InMemorySession: null,
                 Warnings: warningList.Count > 0 ? warningList : null,
-                SkippedItems: skippedItems);
+                SkippedItems: skippedItems,
+                AttachedSources: attachedSources is { Count: > 0 } ? attachedSources : null);
         }
         finally
         {

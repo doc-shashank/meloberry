@@ -1,16 +1,14 @@
 using System.Text.Json;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
+using Meloberry.Application.Workspaces.Presets;
 using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Presets;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces.Presets;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Media;
 using Meloberry.TestSupport;
@@ -42,13 +40,18 @@ public sealed class Phase3To5RegressionTests : IDisposable
         Assert.Contains("assets/html_img.png", extracted);
         Assert.DoesNotContain("assets/in_code_block.png", extracted);
 
-        // End-to-end hygiene test: Markdown-referenced image in draft inline data & bodyFile survives prune
+        // End-to-end hygiene test: Markdown-referenced image in inline data & bodyFile survives prune
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var draftRepo = scope.ServiceProvider.GetRequiredService<IDraftRepository>();
+        var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
         var pruneHandler = scope.ServiceProvider.GetRequiredService<PruneUnusedSessionAssetsHandler>();
 
-        var ws = _fx.SubDir("md_prune_ws");
+        var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
+            Title: "MD Prune",
+            Subject: "Media",
+            Topic: "Markdown"))).Value;
+        var ws = created.StorageDirectory;
         var assetsDir = Path.Combine(ws, "assets");
         Directory.CreateDirectory(assetsDir);
         var refInline = Path.Combine(assetsDir, "ref_inline.png");
@@ -61,16 +64,15 @@ public sealed class Phase3To5RegressionTests : IDisposable
         var bodyPath = Path.Combine(ws, "notes.md");
         await File.WriteAllTextAsync(bodyPath, "See ![body diagram](assets/ref_body.png)");
 
-        var draft = WorkspaceDraft.CreateDefault(ws);
-        var compId = draft.AddComponent(BlueprintComponentKind.Article, "Notes").Value.TargetComponentId!;
+        var compId = (await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.Article, "Notes"), created.SessionId))).Value.TargetComponentId!;
         using var inlineDoc = JsonDocument.Parse("""{"text":"Look at ![inline](assets/ref_inline.png)"}""");
-        Assert.True(draft.AddSpec(compId, "text", 1, null, null, null,
-            new BlueprintContentSource(BlueprintContentMode.Data, Data: inlineDoc.RootElement.Clone())).IsSuccess);
-        Assert.True(draft.AddSpec(compId, "text", 1, null, null, null,
-            new BlueprintContentSource(BlueprintContentMode.BodyFile, BodyFile: "notes.md")).IsSuccess);
-        await draftRepo.SaveAsync(ws, draft);
+        Assert.True((await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(compId, "text", 1, ContentMode: SpecContentMode.Data, Data: inlineDoc.RootElement.Clone()), created.SessionId))).IsSuccess);
+        Assert.True((await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(compId, "text", 1, ContentMode: SpecContentMode.BodyFile, BodyFile: "notes.md"), created.SessionId))).IsSuccess);
 
-        var pruneRes = await pruneHandler.HandleAsync(new PruneUnusedSessionAssetsCommand(WorkspaceDirectory: ws));
+        var pruneRes = await pruneHandler.HandleAsync(new PruneUnusedSessionAssetsCommand(SessionId: created.SessionId));
         Assert.True(pruneRes.IsSuccess, pruneRes.Error?.Description);
         Assert.True(File.Exists(refInline), "Inline Markdown image must be protected.");
         Assert.True(File.Exists(refBody), "BodyFile Markdown image must be protected.");
@@ -182,91 +184,40 @@ public sealed class Phase3To5RegressionTests : IDisposable
         await upload.HandleAsync(new UploadSessionAssetCommand(s2.SessionId, orphanPdf, "source"));
         await repo.DeleteSessionAsync(s2.SessionId);
 
-        var emptyWs = _fx.SubDir("empty_ws_for_prune");
-        Directory.CreateDirectory(Path.Combine(emptyWs, ".meloberry"));
-        await File.WriteAllTextAsync(Path.Combine(emptyWs, ".meloberry", "draft.json"),
-            JsonSerializer.Serialize(WorkspaceDraft.CreateDefault(emptyWs).ToSnapshot(), MeloberryJsonOptions.StrictCamelCase));
-
-        var pruneRes = await pruneHandler.HandleAsync(new PruneUnusedSessionAssetsCommand(WorkspaceDirectory: emptyWs, PruneVaultOrphans: true));
+        var emptySession = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Empty Prune", Subject: "Media", Topic: "Cleanup"))).Value;
+        var pruneRes = await pruneHandler.HandleAsync(new PruneUnusedSessionAssetsCommand(SessionId: emptySession.SessionId, PruneVaultOrphans: true));
         Assert.True(pruneRes.IsSuccess, pruneRes.Error?.Description);
         Assert.Equal(0, pruneRes.Value.RemovedFileCount);
         Assert.Equal(1, pruneRes.Value.VaultOrphansRemoved);
     }
 
     [Fact]
-    public async Task Phase4_DraftBatchNullAndBadRef_AttachSourceAtomicity_Pointer_ZeroByte_And_LayoutInheritance()
+    public async Task Phase4_AttachSourceAtomicity_LayoutInheritance_RawPresetSave_And_ThemeGuard()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var batchHandler = scope.ServiceProvider.GetRequiredService<BatchDraftMutationsHandler>();
-        var draftRepo = scope.ServiceProvider.GetRequiredService<IDraftRepository>();
-        var finalizeHandler = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
+        var applyHandler = scope.ServiceProvider.GetRequiredService<ApplySpecHandler>();
         var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
-        var sessionResolver = scope.ServiceProvider.GetRequiredService<ManagedSessionResolver>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
         var setLayout = scope.ServiceProvider.GetRequiredService<SetLayoutPropertyHandler>();
         var resetLayout = scope.ServiceProvider.GetRequiredService<ResetLayoutProfileHandler>();
         var getLayout = scope.ServiceProvider.GetRequiredService<GetLayoutBoundsHandler>();
         var savePreset = scope.ServiceProvider.GetRequiredService<SavePresetHandler>();
 
-        // VER-05: null batch step returns Json.ParseError (not NullReferenceException)
-        var wsBatch = _fx.SubDir("batch_ws");
-        var nullRes = await batchHandler.HandleAsync(new BatchDraftMutationsCommand(wsBatch, [null!]));
-        Assert.False(nullRes.IsSuccess);
-        Assert.Equal("Json.ParseError", nullRes.Error!.Code);
-        Assert.Equal(ErrorType.Validation, nullRes.Error.Type);
-
-        // VER-79: unresolved $prev.compId returns Draft.InvalidBatchReference (Validation)
-        var badRefRes = await batchHandler.HandleAsync(new BatchDraftMutationsCommand(wsBatch, [new DraftBatchStep("rm-comp", ComponentId: "$prev.compId")]));
-        Assert.False(badRefRes.IsSuccess);
-        Assert.Equal("Draft.InvalidBatchReference", badRefRes.Error!.Code);
-        Assert.Equal(ErrorType.Validation, badRefRes.Error.Type);
-
-        // VER-49: batch with empty mcq data fails validation gate
-        using var emptyMcqDoc = JsonDocument.Parse("""{"text":"","options":[]}""");
-        var badMcqRes = await batchHandler.HandleAsync(new BatchDraftMutationsCommand(wsBatch,
-        [
-            new DraftBatchStep("add-comp", Kind: "quiz", Title: "Q"),
-            new DraftBatchStep("add-spec", ComponentId: "$prev.compId", Topic: "mcq", Data: emptyMcqDoc.RootElement.Clone())
-        ], ValidateContent: true));
-        Assert.False(badMcqRes.IsSuccess);
-        Assert.Equal(ErrorType.Validation, badMcqRes.Error!.Type);
-
-        // VER-42: 0-byte draft.json fails with Draft.CorruptFile
-        var zeroWs = _fx.SubDir("zero_draft_ws");
-        Directory.CreateDirectory(Path.Combine(zeroWs, ".meloberry"));
-        await File.WriteAllBytesAsync(Path.Combine(zeroWs, ".meloberry", "draft.json"), []);
-        var zeroLoad = await draftRepo.LoadOrCreateDefaultAsync(zeroWs);
-        Assert.False(zeroLoad.IsSuccess);
-        Assert.Equal("Draft.CorruptFile", zeroLoad.Error!.Code);
-
-        // VER-06: finalize with missing --attach-source fails before creating any orphan session
-        var orphanWs = _fx.SubDir("orphan_finalize_ws");
-        var validDraft = WorkspaceDraft.CreateDefault(orphanWs);
-        var cid = validDraft.AddComponent(BlueprintComponentKind.Article, "A").Value.TargetComponentId!;
-        using var txtDoc = JsonDocument.Parse("""{"text":"Hello world"}""");
-        validDraft.AddSpec(cid, "text", 1, null, null, null, new BlueprintContentSource(BlueprintContentMode.Data, Data: txtDoc.RootElement.Clone()));
-        await draftRepo.SaveAsync(orphanWs, validDraft);
-
+        // VER-06: save with missing --attach-source fails before creating any orphan session
+        var orphanWs = _fx.SubDir("orphan_save_ws");
+        var irJson = """{"schemaVersion":"0.0","title":"A","components":[{"id":"a1","kind":"article","title":"A","specs":[{"id":"t1","topic":"text","data":{"text":"Hello world"}}]}]}""";
         var beforeSessions = await repo.ListRecentSessionsAsync(100);
-        var badAttachFin = await finalizeHandler.HandleAsync(new FinalizeDraftCommand(
-            WorkspacePath: orphanWs,
+        var badAttach = await applyHandler.HandleAsync(new ApplySpecCommand(
+            JsonFilePath: null,
+            InlineJson: irJson,
+            WorkingDirectory: orphanWs,
             AttachSourcePaths: [Path.Combine(orphanWs, "does_not_exist.pdf")]));
-        Assert.False(badAttachFin.IsSuccess);
-        Assert.Equal(ErrorType.NotFound, badAttachFin.Error!.Type);
+        Assert.False(badAttach.IsSuccess);
+        Assert.Equal(ErrorType.NotFound, badAttach.Error!.Type);
         var afterSessions = await repo.ListRecentSessionsAsync(100);
         Assert.Equal(beforeSessions.Count, afterSessions.Count);
-
-        // VER-15: finalize --workspace <wb> resolves JSON .meloberry-session pointer
-        var managed = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Pointer Bound", Subject: "General", Topic: "Pointers"))).Value;
-        var wbDir = _fx.SubDir("pointer_wb");
-        sessionResolver.WritePointerFile(wbDir, managed.SessionId);
-        await draftRepo.SaveAsync(wbDir, validDraft);
-        var ptrFin = await finalizeHandler.HandleAsync(new FinalizeDraftCommand(
-            WorkspacePath: wbDir,
-            OutputDirectory: _fx.SubDir("ptr_web")));
-        Assert.True(ptrFin.IsSuccess, ptrFin.Error?.Description);
-        Assert.Equal(managed.SessionId, ptrFin.Value.TargetId);
 
         // VER-18: layout reset on Tier-2 callout preserves Tier-1 article override "36"
         Assert.True((await setLayout.HandleAsync(new SetLayoutPropertyCommand("article", "blockSpacingPx", "36"))).IsSuccess);
@@ -283,21 +234,22 @@ public sealed class Phase3To5RegressionTests : IDisposable
             Id: "custom_raw_test",
             Name: "Custom Raw Preset",
             Description: "From preset show",
-            Components: [new BlueprintComponent("a1", BlueprintComponentKind.Article, "Intro", [])]), MeloberryJsonOptions.StrictCamelCase);
+            Components: [new PresetComponent("a1", ComponentKind.Article, "Intro", [])]), MeloberryJsonOptions.StrictCamelCase);
         var savedPreset = await savePreset.HandleAsync(new SavePresetCommand(InlineJson: rawPresetJson));
         Assert.True(savedPreset.IsSuccess, savedPreset.Error?.Description);
         Assert.Equal("Custom Raw Preset", savedPreset.Value.Name);
 
-        // VER-44, VER-45, VER-46, VER-48: bodyFile topic guard, conflicting body key, theme allowlist, subtype+modes conflict
+        // Theme allowlist + multi-mode subtype joining
         Assert.False(ThemeTokens.ValidateOptionalTheme("neon").IsSuccess);
         Assert.True(ThemeTokens.ValidateOptionalTheme("dark").IsSuccess);
 
-        var draftChecks = WorkspaceDraft.CreateDefault(wsBatch);
-        var qCompId = draftChecks.AddComponent(BlueprintComponentKind.Quiz, "Quiz").Value.TargetComponentId!;
-        Assert.False(draftChecks.AddSpec(qCompId, "mcq", 1, "clinical", ["basic", "hard"], null, null).IsSuccess);
-        var multiModeAdd = draftChecks.AddSpec(qCompId, "mcq", 1, null, ["clinical", "vignette"], null, null);
-        Assert.True(multiModeAdd.IsSuccess);
-        Assert.Equal("clinical vignette", draftChecks.Components[0].OrderedItems![0].Subtype);
+        var sCheck = (await createSession.HandleAsync(new CreateManagedSessionCommand(Title: "Check Modes", Subject: "General", Topic: "Modes"))).Value;
+        var qCompId = (await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.Quiz, "Quiz"), sCheck.SessionId))).Value.TargetComponentId!;
+        var multiModeAdd = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(qCompId, "mcq", 1, Subtype: null, Modes: ["clinical", "vignette"]), sCheck.SessionId));
+        Assert.True(multiModeAdd.IsSuccess, multiModeAdd.Error?.Description);
+        Assert.Equal("clinical vignette", multiModeAdd.Value.Session.Components![0].OrderedItems[0].Subtype);
     }
 
     private static async Task WriteOpaqueRgbPngAsync(string path, int width, int height)

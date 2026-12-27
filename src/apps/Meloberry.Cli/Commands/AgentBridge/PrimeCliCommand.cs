@@ -22,24 +22,24 @@ public sealed class PrimeCliCommand : CliCommand
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" }),
             ["prompt"] = new(
-                Usage: "prime prompt [--workspace dir] [--blueprint file|-] [--mode direct|liveAgent] [--role text] [--plain-text] [-o file]",
-                Description: "Renders a compact agent instruction prompt from --blueprint or the active workspace draft.",
+                Usage: "prime prompt [--workspace dir] [--session id] [--mode direct|liveAgent] [--role text] [--plain-text] [-o file]",
+                Description: "Renders a compact agent instruction prompt from a managed session or active workspace.",
                 OptionsHelp:
                 [
-                    "--workspace <dir>       Workspace path loaded for prompt generation.",
-                    "--blueprint <file|->    Draft blueprint JSON file or '-' (stdin).",
+                    "--workspace <dir>         Workspace path loaded for prompt generation.",
+                    "--session <id>            Managed session ID loaded for prompt generation.",
                     "--mode <direct|liveAgent> Workflow mode override.",
-                    "--role <persona>        Optional educator persona.",
-                    "--plain-text            Output stripped plain text.",
-                    "-o, --out <file>        Optional output file path."
+                    "--role <persona>          Optional educator persona (liveAgent mode only).",
+                    "--plain-text              Output stripped plain text.",
+                    "-o, --out <file>          Optional output file path."
                 ],
                 Examples:
                 [
-                    "mby prime prompt --workspace ./my_ws --mode liveAgent --json",
-                    "mby prime prompt --blueprint - --plain-text"
+                    "mby prime prompt --session Session_2026... --mode liveAgent --json",
+                    "mby prime prompt --workspace ./my_ws --plain-text"
                 ],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "plain-text" },
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "blueprint", "mode", "role", "out" })
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "session", "mode", "role", "out" })
         };
 
     public PrimeCliCommand()
@@ -50,13 +50,13 @@ public sealed class PrimeCliCommand : CliCommand
             HandlerType: typeof(Handler),
             AllowedFlagOptions: EmptySet,
             AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "out" },
-            Prerequisites: "Defaults to 'prime docs' when invoked bare. Use 'prime prompt' for compact draft-aware prompts.",
+            Prerequisites: "Defaults to 'prime docs' when invoked bare. Use 'prime prompt' for compact session-aware prompts.",
             Examples:
             [
                 "mby prime",
                 "mby prime docs --workspace ./my_ws --json",
-                "mby prime prompt --workspace ./my_ws --mode liveAgent --json",
-                "mby prime prompt --blueprint - --plain-text"
+                "mby prime prompt --session Session_2026... --mode liveAgent --json",
+                "mby prime prompt --workspace ./my_ws --plain-text"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -115,15 +115,11 @@ public sealed class PrimeCliCommand : CliCommand
 
             if (sub == "prompt")
             {
-                var (blueprintFile, inlineBlueprint, errExit) = await CliCommandHelpers.ReadOptionalJsonOptionAsync(context, "blueprint");
-                if (errExit is not null) return errExit.Value;
-
                 var res = await buildPromptHandler.HandleAsync(
                     new BuildAgentPromptQuery(
                         WorkspacePath: context.GetTrimmedOptionValue("workspace"),
+                        SessionId: context.GetTrimmedOptionValue("session"),
                         OutputFilePath: context.GetTrimmedOptionValue("out"),
-                        BlueprintFilePath: blueprintFile,
-                        InlineBlueprintJson: inlineBlueprint,
                         Mode: context.GetOptionValue("mode"),
                         PlainText: plainText,
                         EducatorRole: context.GetTrimmedOptionValue("role")),

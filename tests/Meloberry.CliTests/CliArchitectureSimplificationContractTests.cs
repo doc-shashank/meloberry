@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Commands;
@@ -67,7 +66,7 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
 
     [Theory]
     [InlineData("pkg", "export", "Session_dummy", "--platform", "", "--json")]
-    [InlineData("preset", "export", "--name", "", "--json")]
+    [InlineData("session", "update", "Session_dummy", "--title", "", "--json")]
     [InlineData("pdf", "extract", "Doc_dummy", "--format", "", "--json")]
     [InlineData("session", "list", "--limit", "", "--json")]
     public async Task CommandDispatcher_CentrallyRejectsEmptyValueOptions_AcrossCommands(params string[] args)
@@ -144,38 +143,27 @@ public sealed class CliArchitectureSimplificationContractTests : IDisposable
     }
 
     [Fact]
-    public void DraftBatch_HelpSchema_CoversDraftBatchStepPayloadProperties()
+    public void Streamlined14VerbSurface_RegistersUnifiedSessionAndSkipInvalidDescriptors()
     {
         using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
-        var draftCmd = sp.GetServices<CliCommand>().Single(c => string.Equals(c.Descriptor.Verb, "draft", StringComparison.OrdinalIgnoreCase));
-        var batchHelp = draftCmd.Descriptor.Subcommands!["batch"].Description;
+        var commands = sp.GetServices<CliCommand>()
+            .ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
-        var expectedFields = new[]
-        {
-            nameof(DraftBatchStep.Op),
-            nameof(DraftBatchStep.ComponentId),
-            nameof(DraftBatchStep.TargetComponentId),
-            nameof(DraftBatchStep.SpecId),
-            nameof(DraftBatchStep.Kind),
-            nameof(DraftBatchStep.Title),
-            nameof(DraftBatchStep.Description),
-            nameof(DraftBatchStep.Topic),
-            nameof(DraftBatchStep.Quantity),
-            nameof(DraftBatchStep.Subtype),
-            nameof(DraftBatchStep.Modes),
-            nameof(DraftBatchStep.Notes),
-            nameof(DraftBatchStep.Index),
-            nameof(DraftBatchStep.Data),
-            nameof(DraftBatchStep.BodyFile),
-            nameof(DraftBatchStep.ClearContent),
-            nameof(DraftBatchStep.ReplacementDraft)
-        };
+        Assert.Equal(14, commands.Count);
+        Assert.DoesNotContain("draft", commands.Keys);
+        Assert.DoesNotContain("taxonomy", commands.Keys);
 
-        foreach (var prop in expectedFields)
-        {
-            var camel = char.ToLowerInvariant(prop[0]) + prop[1..];
-            Assert.Contains(camel, batchHelp, StringComparison.Ordinal);
-        }
+        var sessionSubs = commands["session"].Descriptor.Subcommands!;
+        foreach (var expected in new[] { "list", "create", "info", "update", "rm", "save", "export-ir", "checkout", "census", "taxonomy" })
+            Assert.Contains(expected, sessionSubs.Keys);
+        Assert.DoesNotContain("rename", sessionSubs.Keys);
+        Assert.DoesNotContain("pull", sessionSubs.Keys);
+
+        Assert.Contains("skip-invalid", commands["build"].Descriptor.AllowedFlagOptions!);
+        Assert.DoesNotContain("sync-draft", commands["build"].Descriptor.AllowedFlagOptions!);
+        Assert.Contains("skip-invalid", commands["pkg"].Descriptor.Subcommands!["export"].AllowedFlagOptions!);
+        Assert.DoesNotContain("edit", commands["layout"].Descriptor.Subcommands!.Keys);
+        Assert.Equal(["list", "show"], commands["preset"].Descriptor.Subcommands!.Keys.OrderBy(k => k).ToArray());
     }
 
     private static void ValidateScopeOptions(

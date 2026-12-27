@@ -1,8 +1,9 @@
-using Meloberry.Application.Drafting;
+using System.Text.Json;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -65,13 +66,13 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
     }
 
     [Fact]
-    public async Task ManagedSession_UpdatesInPlaceWithStableSessionId_AcrossRepeatedFinalizes()
+    public async Task ManagedSession_UpdatesInPlaceWithStableSessionId_AcrossRepeatedBuilds()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
-        var draftRepo = scope.ServiceProvider.GetRequiredService<IDraftRepository>();
-        var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
+        var buildWeb = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
@@ -80,44 +81,34 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
             Subject: "Physiology",
             Topic: "Homeostasis"))).Value;
 
-        var initialDraft = (await draftRepo.LoadOrCreateDefaultAsync(created.StorageDirectory)).Value;
-        Assert.True(initialDraft.AddSpec(initialDraft.Components[0].Id, "text", 1, null, null, null, null).IsSuccess);
-        await draftRepo.SaveAsync(created.StorageDirectory, initialDraft);
+        var compId = created.Session.Components![0].Id;
+        using var txtDoc = JsonDocument.Parse("""{"text":"Homeostasis keeps internal variables stable."}""");
+        var addRes = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(compId, "text", 1, ContentMode: SpecContentMode.Data, Data: txtDoc.RootElement.Clone()),
+            created.SessionId));
+        Assert.True(addRes.IsSuccess, addRes.Error?.Description);
 
         var webOut1 = _fx.SubDir("stable_web_1");
-        var fin1 = await finalize.HandleAsync(new FinalizeDraftCommand(
-            SessionId: created.SessionId,
-            AllowPlaceholders: true,
-            OutputDirectory: webOut1));
-        Assert.True(fin1.IsSuccess, fin1.Error?.Description);
-        Assert.Equal(created.SessionId, fin1.Value.TargetId);
+        var build1 = await buildWeb.HandleAsync(new BuildWebAppCommand(created.SessionId, webOut1));
+        Assert.True(build1.IsSuccess, build1.Error?.Description);
+        Assert.Equal(created.SessionId, build1.Value.TargetId);
 
-        // Edit the draft title and finalize again; the session ID must stay identical
-        var draft = (await draftRepo.LoadOrCreateDefaultAsync(created.StorageDirectory)).Value;
-        Assert.True(draft.PatchMetadata(
-            title: "Stable Session V2",
-            hasTitle: true,
-            description: "Updated in place",
-            hasDescription: true,
-            workflowMode: null,
-            usePdfExtraction: null,
-            allowPlaceholdersOnFinalize: null,
-            sourceText: null,
-            hasSourceText: false).IsSuccess);
-        await draftRepo.SaveAsync(created.StorageDirectory, draft);
+        // Edit the session title in place and rebuild; the session ID must stay identical
+        var patchRes = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.PatchMeta(Title: "Stable Session V2", HasTitle: true, Description: "Updated in place", HasDescription: true),
+            created.SessionId));
+        Assert.True(patchRes.IsSuccess, patchRes.Error?.Description);
 
         var webOut2 = _fx.SubDir("stable_web_2");
-        var fin2 = await finalize.HandleAsync(new FinalizeDraftCommand(
-            SessionId: created.SessionId,
-            AllowPlaceholders: true,
-            OutputDirectory: webOut2));
-        Assert.True(fin2.IsSuccess, fin2.Error?.Description);
-        Assert.Equal(created.SessionId, fin2.Value.TargetId);
+        var build2 = await buildWeb.HandleAsync(new BuildWebAppCommand(created.SessionId, webOut2));
+        Assert.True(build2.IsSuccess, build2.Error?.Description);
+        Assert.Equal(created.SessionId, build2.Value.TargetId);
 
         var entry = await repo.GetCatalogEntryAsync(created.SessionId);
         Assert.NotNull(entry);
         Assert.Equal("Stable Session V2", entry!.Title);
-        Assert.Equal("Ready", entry.Status);
+        Assert.Equal("Active", entry.Status);
+        Assert.Equal(0, entry.PendingSpecCount);
         Assert.Single(await repo.ListWorkspacesAsync(includeAll: true));
     }
 
@@ -127,8 +118,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
         var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
-        var draftRepo = scope.ServiceProvider.GetRequiredService<IDraftRepository>();
-        var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
 
         var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
@@ -137,15 +127,11 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
             Subject: "Pathology",
             Topic: "Diagnostics"))).Value;
 
-        var initialDraft = (await draftRepo.LoadOrCreateDefaultAsync(created.StorageDirectory)).Value;
-        Assert.True(initialDraft.AddSpec(initialDraft.Components[0].Id, "text", 1, null, null, null, null).IsSuccess);
-        await draftRepo.SaveAsync(created.StorageDirectory, initialDraft);
-
-        var fin = await finalize.HandleAsync(new FinalizeDraftCommand(
-            SessionId: created.SessionId,
-            AllowPlaceholders: true,
-            OutputDirectory: _fx.SubDir("tamper_web")));
-        Assert.True(fin.IsSuccess, fin.Error?.Description);
+        using var txtDoc = JsonDocument.Parse("""{"text":"Diagnostics text."}""");
+        var addRes = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(created.Session.Components![0].Id, "text", 1, ContentMode: SpecContentMode.Data, Data: txtDoc.RootElement.Clone()),
+            created.SessionId));
+        Assert.True(addRes.IsSuccess, addRes.Error?.Description);
 
         // Voluntarily corrupt the managed session SQLite file
         var dbPath = Path.Combine(created.StorageDirectory, $"{created.SessionId}.db");
@@ -203,14 +189,14 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         Assert.False(badCheckout.IsSuccess);
         Assert.Equal("Session.ProtectedStorage", badCheckout.Error!.Code);
 
-        // Disposable workbench checkout writes pointer, AGENTS.md, uploads, and draft snapshot
+        // Disposable workbench checkout writes pointer, AGENTS.md, uploads, and canonical session.json
         var workbenchDir = _fx.SubDir("agent_workbench");
         var coRes = await checkout.HandleAsync(new CheckoutAgentWorkbenchCommand(created.SessionId, workbenchDir));
         Assert.True(coRes.IsSuccess, coRes.Error?.Description);
         Assert.True(File.Exists(coRes.Value.PointerFilePath));
         Assert.True(File.Exists(coRes.Value.AgentsMdPath));
         Assert.Equal(1, coRes.Value.CopiedUploadCount);
-        Assert.True(File.Exists(coRes.Value.DraftSnapshotPath!));
+        Assert.True(File.Exists(coRes.Value.SessionJsonPath!));
 
         // Resolver now picks up the .meloberry-session pointer inside the workbench
         var resolvedFromPointer = await resolver.ResolveTargetSessionAsync(explicitSessionId: null, workingDirectory: workbenchDir);
@@ -223,7 +209,7 @@ public sealed class ManagedSessionsAndVaultTests : IDisposable
         var pullRes = await pull.HandleAsync(new PullSessionMetadataCommand(created.SessionId, pullDir, IncludeUploads: true));
         Assert.True(pullRes.IsSuccess, pullRes.Error?.Description);
         Assert.True(File.Exists(pullRes.Value.MetadataFilePath));
-        Assert.True(File.Exists(pullRes.Value.DraftFilePath!));
+        Assert.True(File.Exists(pullRes.Value.SessionJsonPath!));
         Assert.Equal(1, pullRes.Value.CopiedUploadCount);
     }
 }

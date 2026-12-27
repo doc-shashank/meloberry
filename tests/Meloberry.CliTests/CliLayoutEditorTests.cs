@@ -92,23 +92,11 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
     [Fact]
     public async Task CliLayoutContracts_ValidateTargetsFlagsJsonAndReset()
     {
-        // All v2.0 targets work with --no-wait --json
-        foreach (var target in new[] { "callout", "table", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "flashcard" })
-        {
-            var c = new TestConsole();
-            int exit = await CliApplicationRunner.ExecuteAsync(["layout", "edit", target, "--no-wait", "--json"], c, _appDataDir);
-            Assert.Equal(ExitCodes.Success, exit);
-            using var doc = JsonDocument.Parse(c.StandardOutput);
-            Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
-            Assert.Equal(target, doc.RootElement.GetProperty("data").GetProperty("target").GetString());
-        }
-
-        // Extra positional args on layout edit fail
-        var extraArgsConsole = new TestConsole();
+        // layout edit was removed from CLI (GUI Studio owns the embedded Layout Editor)
+        var removedEditConsole = new TestConsole();
         Assert.Equal(
             ExitCodes.ValidationError,
-            await CliApplicationRunner.ExecuteAsync(["layout", "edit", "article", "extra", "--json"], extraArgsConsole, _appDataDir));
-        Assert.Contains("\"code\":\"Cli.InvalidArgs\"", extraArgsConsole.StandardError);
+            await CliApplicationRunner.ExecuteAsync(["layout", "edit", "article", "--json"], removedEditConsole, _appDataDir));
 
         // --no-wait rejected on get, set, reset
         foreach (var args in new[]
@@ -162,128 +150,6 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
     }
 
     [Fact]
-    public async Task LocalPreviewHost_LayoutEditorHttpApi_EnforcesRoutingCsrfAtomicityAndSafeResets()
-    {
-        using var provider = CliApplicationRunner.BuildServiceProvider(_appDataDir);
-        var host = provider.GetRequiredService<ILocalPreviewHost>();
-        var console = new ObservableConsole();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-
-        var serverTask = host.ServeLayoutEditorAsync("relabel", console, noWait: false, json: true, silent: false, cts.Token);
-        try
-        {
-            var firstLine = await console.WaitForFirstLineAsync(TimeSpan.FromSeconds(5));
-            using var startupDoc = JsonDocument.Parse(firstLine);
-            Assert.True(startupDoc.RootElement.GetProperty("success").GetBoolean());
-            var dataEl = startupDoc.RootElement.GetProperty("data");
-            Assert.Equal("relabel", dataEl.GetProperty("target").GetString());
-            Assert.True(dataEl.GetProperty("running").GetBoolean());
-            var baseUrl = dataEl.GetProperty("url").GetString()!;
-
-            using var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
-
-            // Routing checks: 200 /, 200 /index.html, 204 /favicon.ico, 404 /api/bounds, 404 /api/unknown, 405 PUT /api/layout
-            var rootRes = await http.GetAsync("/");
-            Assert.Equal(HttpStatusCode.OK, rootRes.StatusCode);
-            var html = await rootRes.Content.ReadAsStringAsync();
-            Assert.Contains("Meloberry Layout Editor", html);
-
-            var csrfMatch = Regex.Match(html, @"const EDITOR_CSRF_TOKEN = ""([^""]+)"";");
-            Assert.True(csrfMatch.Success, "CSRF token was not embedded in editor HTML.");
-            var csrfToken = csrfMatch.Groups[1].Value;
-
-            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/index.html")).StatusCode);
-            Assert.Equal(HttpStatusCode.NoContent, (await http.GetAsync("/favicon.ico")).StatusCode);
-            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/bounds")).StatusCode);
-            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/unknown")).StatusCode);
-            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await http.PutAsync("/api/layout", new StringContent("{}"))).StatusCode);
-            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await http.DeleteAsync("/api/layout/reset")).StatusCode);
-
-            // CSRF enforcement
-            var noCsrfSave = await http.PostAsync("/api/layout", new StringContent("""{"profiles":{"mcq":{"optionColumns":"2"}}}""", Encoding.UTF8, "application/json"));
-            Assert.Equal(HttpStatusCode.Forbidden, noCsrfSave.StatusCode);
-
-            var noCsrfReset = await http.PostAsync("/api/layout/reset", new StringContent("""{"targetType":"mcq"}""", Encoding.UTF8, "application/json"));
-            Assert.Equal(HttpStatusCode.Forbidden, noCsrfReset.StatusCode);
-
-            // Helper for authenticated POSTs
-            async Task<HttpResponseMessage> PostJsonAsync(string path, string jsonBody)
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Post, path);
-                req.Headers.Add("X-Mby-Editor-Token", csrfToken);
-                req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-                return await http.SendAsync(req);
-            }
-
-            // 413 on oversized > 64KB body
-            var huge = "{\"profiles\":{\"mcq\":{\"optionColumns\":\"" + new string('a', 70 * 1024) + "\"}}}";
-            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await PostJsonAsync("/api/layout", huge)).StatusCode);
-
-            // 400 (NOT 500) on non-string targetType and malformed profiles
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout", """{"targetType":123,"values":{"cardMaxWidthPx":"800"}}""")).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout", """{"profiles":{"mcq":null}}""")).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout", """{"profiles":{}}""")).StatusCode);
-
-            // Atomic validation failure: valid optionColumns + out-of-bounds cardMaxWidthPx must NOT persist optionColumns
-            var partialFail = await PostJsonAsync("/api/layout", """{"profiles":{"mcq":{"optionColumns":"2","cardMaxWidthPx":"99999"}}}""");
-            Assert.Equal(HttpStatusCode.BadRequest, partialFail.StatusCode);
-
-            async Task<Dictionary<string, Dictionary<string, string>>> GetProfilesAsync()
-            {
-                var json = await http.GetStringAsync("/api/layout");
-                using var d = JsonDocument.Parse(json);
-                var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var prof in d.RootElement.GetProperty("profiles").EnumerateObject())
-                {
-                    var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var item in prof.Value.EnumerateArray())
-                        map[item.GetProperty("property").GetString()!] = item.GetProperty("currentValue").GetString()!;
-                    result[prof.Name] = map;
-                }
-                return result;
-            }
-
-            var afterFailProfiles = await GetProfilesAsync();
-            Assert.Equal("1", afterFailProfiles["mcq"]["optionColumns"]);
-
-            // Valid multi-profile save persists atomically across global + component profiles
-            var okSave = await PostJsonAsync("/api/layout", """{"profiles":{"global":{"themeMode":"paper","slideTransitionMs":"375"},"mcq":{"optionColumns":"2"},"article":{"blockSpacingPx":"30"}}}""");
-            Assert.Equal(HttpStatusCode.OK, okSave.StatusCode);
-
-            var afterOkProfiles = await GetProfilesAsync();
-            Assert.Equal("2", afterOkProfiles["mcq"]["optionColumns"]);
-            Assert.Equal("30", afterOkProfiles["article"]["blockSpacingPx"]);
-            Assert.Equal("paper", afterOkProfiles["global"]["themeMode"]);
-            Assert.Equal("375", afterOkProfiles["global"]["slideTransitionMs"]);
-
-            // Reset safety: invalid targetType / empty keys / unknown keys must return 400 and NOT wipe saved profiles
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout/reset", """{"targetType":123}""")).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout/reset", """{"targetType":""}""")).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout/reset", """{"targetType":"mcq","keys":[]}""")).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostJsonAsync("/api/layout/reset", """{"targetType":"mcq","keys":["bogusKey"]}""")).StatusCode);
-
-            var afterBadResets = await GetProfilesAsync();
-            Assert.Equal("2", afterBadResets["mcq"]["optionColumns"]);
-            Assert.Equal("paper", afterBadResets["global"]["themeMode"]);
-            Assert.Equal("30", afterBadResets["article"]["blockSpacingPx"]);
-
-            // Valid scoped key reset resets only optionColumns and preserves paper theme + article blockSpacingPx
-            var okScopedReset = await PostJsonAsync("/api/layout/reset", """{"targetType":"mcq","keys":["optionColumns"]}""");
-            Assert.Equal(HttpStatusCode.OK, okScopedReset.StatusCode);
-
-            var afterScopedReset = await GetProfilesAsync();
-            Assert.Equal("1", afterScopedReset["mcq"]["optionColumns"]);
-            Assert.Equal("paper", afterScopedReset["global"]["themeMode"]);
-            Assert.Equal("30", afterScopedReset["article"]["blockSpacingPx"]);
-        }
-        finally
-        {
-            cts.Cancel();
-            Assert.Equal(ExitCodes.Success, await serverTask);
-        }
-    }
-
-    [Fact]
     public async Task LocalPreviewHost_WebAppServer_StreamsImmutableAssetsAndRejectsOversizedAnalysisPost()
     {
         var webDir = Path.Combine(_tempDir, "preview_web");
@@ -320,7 +186,7 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
     }
 
     [Fact]
-    public async Task CliLayout_And_HttpApi_SupportAll19ContentSpecs()
+    public async Task CliLayout_SupportsAll19ContentSpecs()
     {
         var specsAndProps = new (string Spec, string Prop, string Val)[]
         {
@@ -343,32 +209,6 @@ public sealed class LayoutEditorHostAndCliTests : IDisposable
             using var doc = JsonDocument.Parse(getC.StandardOutput);
             var props = doc.RootElement.GetProperty("data").GetProperty("properties").EnumerateArray().ToList();
             Assert.Contains(props, p => p.GetProperty("property").GetString() == prop && p.GetProperty("currentValue").GetString() == val);
-        }
-
-        using var provider = CliApplicationRunner.BuildServiceProvider(_appDataDir);
-        var host = provider.GetRequiredService<ILocalPreviewHost>();
-        var console = new ObservableConsole();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-
-        var serverTask = host.ServeLayoutEditorAsync("diagram-explore", console, noWait: false, json: false, silent: false, cts.Token);
-        try
-        {
-            var firstLine = await console.WaitForFirstLineAsync(TimeSpan.FromSeconds(5));
-            var urlMatch = Regex.Match(firstLine, @"http://[^\s]+/");
-            Assert.True(urlMatch.Success, $"Could not parse editor URL from: {firstLine}");
-
-            using var http = new HttpClient { BaseAddress = new Uri(urlMatch.Value) };
-            var apiJson = await http.GetStringAsync("/api/layout");
-            using var apiDoc = JsonDocument.Parse(apiJson);
-            Assert.Equal("diagram-explore", apiDoc.RootElement.GetProperty("initialComponent").GetString());
-            var profiles = apiDoc.RootElement.GetProperty("profiles");
-            foreach (var spec in new[] { "text", "image", "callout", "table", "diagram-explore", "reveal", "link", "mcq", "flashcard", "fill-blank", "assertion-reason", "spot-error", "diff", "mechanism", "relabel", "classify", "match", "numeric", "case-study" })
-                Assert.True(profiles.TryGetProperty(spec, out _), $"Missing profile '{spec}' in /api/layout.");
-        }
-        finally
-        {
-            cts.Cancel();
-            Assert.Equal(ExitCodes.Success, await serverTask);
         }
     }
 }

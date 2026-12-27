@@ -1,11 +1,11 @@
-# Meloberry CLI (`mby` v0.4.0)
+# Meloberry CLI (`mby` v0.5.2)
 
-Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents author content via the workspace Python SDK (`mby_builder.py` → `session.json`) or directly as canonical JSON Session IR (`schemaVersion: "0.0"`) with plain `.md` `bodyFile` prose; `mby` owns themes, bounded layout profiles, lint validation, and rendering.
+Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agents author content via the workspace Python SDK (`mby_builder.py` → `session.json`) or directly as canonical JSON Session IR (`schemaVersion: "0.0"`) with plain `.md` `bodyFile` prose; `mby` owns themes, bounded layout profiles, lint validation, unified `<SessionId>.db` persistence, and rendering.
 
 ## Docs
 
-- [COMMANDS.md](COMMANDS.md) — Complete reference for all 15 core `mby` commands (`prime`, `spec`, `session`, `media`, `preset`, `pdf`, `draft`, `check`, `build`, `pkg`, `layout`, `verify`, `analyze`, `review`, `version`)
-- [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `draft sync --dry-run`, `mby pdf`)
+- [COMMANDS.md](COMMANDS.md) — Complete reference for all 14 core `mby` commands (`prime`, `spec`, `session`, `media`, `preset`, `pdf`, `check`, `build`, `pkg`, `layout`, `verify`, `analyze`, `review`, `version`)
+- [AI_AGENT_PLAYBOOK.md](AI_AGENT_PLAYBOOK.md) — Minimal-token agent workflows (`mby prime`, `mby_builder.py`, `mby check`, `mby session save`, `mby pdf`)
 - [JSON_AND_PACKAGES.md](JSON_AND_PACKAGES.md) — Strict JSON/Markdown schemas, `.mbypreset`, `.mbypkg` v0 & error codes
 - [LAYOUTS_LINT_AND_WEBAPP.md](LAYOUTS_LINT_AND_WEBAPP.md) — Two-tier 20-target layout system, all 21 properties, lint codes, WebApp output & CDP verifier
 
@@ -13,16 +13,12 @@ Stateless, AI-agent-first compiler for deterministic study helper WebApps. Agent
 
 | Prefix | Entity | Persistence |
 | :--- | :--- | :--- |
-| `Session_<YYYYMMDD_HHMMSS_fff>` | Study Session | `<dir>/<id>/<id>.db` + `assets/` |
-| `Component_<YYYYMMDD_HHMMSS_fff>` | Session Component (`article` \| `quiz`) | `Components` table (links stored in `Components.LinksJson`) |
+| `Session_<YYYYMMDD_HHMMSS_fff>` | Study Session | `<app-data>/sessions/<id>/<id>.db` + `assets/` |
+| `Component_<YYYYMMDD_HHMMSS_fff>` | Session Component (`article` \| `quiz` \| `case-study`) | `Components` table (links stored in `Components.LinksJson`) |
 | `ArtComp_<YYYYMMDD_HHMMSS_fff>` | Article Block (`text` \| `image` \| `callout` \| `table` \| `diagram-explore` \| `reveal`) | `ArticleBlocks` table |
 | `Q_<YYYYMMDD_HHMMSS_fff>` | Question (`mcq` \| `flashcard` \| `fill-blank` \| `assertion-reason` \| `spot-error` \| `diff` \| `mechanism` \| `relabel` \| `case` \| `classify` \| `match` \| `numeric`) | `Questions` table (`PayloadJson`) |
 
-Unless `-o` is specified, new workspace DB folders default under `.meloberry/workspaces/<id>/`. Component `ref` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) are deterministically auto-generated from `title`/filename if omitted.
-
-### `.meloberry/` Workspace Directory Layout
-- `.meloberry/draft.json` — Active study draft (`mby draft ...`)
-- `.meloberry/workspaces/<id>/` — Persisted SQLite workspace databases (`<id>.db` + `assets/`)
+Every managed session lives as a single source of truth in `<app-data>/sessions/<id>/<id>.db` (with `PendingSpecs` storing work-in-progress GUI items inside the same SQLite database). Checked-out agent workbenches link to a managed session via a `.meloberry-session` pointer file. Component `ref` slugs (`^[a-z0-9][a-z0-9_-]{0,31}$`) are deterministically auto-generated from `title`/filename if omitted.
 
 ### Addressing
 Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg export`) accept either a direct workspace ID or a path/slug:
@@ -46,7 +42,7 @@ Commands that inspect or compile persisted workspaces (`check`, `build`, `pkg ex
 | `MBY_BROWSER_PATH=<path>` | Explicit Edge/Chrome executable path for `--headless` / `--verify` |
 | `MBY_OFFLINE=1` | Disables automatic ONNX runtime/model downloads during `mby pdf` commands |
 
-Command-specific `-o`, `--out <dir|file>` is supported on `prime`, `draft finalize`, `preset export`, `build`, and `review` (`pkg` uses positional `[outPath]` / `[destDir]`).
+Command-specific `-o`, `--out <dir|file>` is supported on `prime`, `session checkout`, `session export-ir`, `pdf text`, `pdf outline`, `pdf render`, `build`, `pkg export`, `pkg open-for-edit`, and `review`.
 
 ## JSON Envelope & Exit Codes
 

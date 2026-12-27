@@ -9,9 +9,7 @@ using Meloberry.Domain.Kernel;
 namespace Meloberry.Cli.GuiEditor;
 
 public sealed class LocalPreviewHost(
-    ILocalWebHost localWebHost,
-    ILayoutEditorHost layoutEditorHost,
-    IHostMetadataProvider metadataProvider) : ILocalPreviewHost
+    ILocalWebHost localWebHost) : ILocalPreviewHost
 {
     public Task<int> ServeDirectoryAsync(
         string directoryPath,
@@ -121,62 +119,6 @@ public sealed class LocalPreviewHost(
                 .ToExitCode(console, jsonOutput);
         }
 
-        return ExitCodes.Success;
-    }
-
-    public async Task<int> ServeLayoutEditorAsync(
-        string targetType,
-        IConsole console,
-        bool noWait,
-        bool json = false,
-        bool silent = false,
-        CancellationToken cancellationToken = default)
-    {
-        var targetRes = layoutEditorHost.ResolveLayoutTarget(targetType);
-        if (!targetRes.IsSuccess)
-            return targetRes.ToExitCode(console, json);
-
-        var (initialComponent, defaultProfile) = targetRes.Value;
-
-        if (noWait)
-        {
-            var noWaitPrefix = layoutEditorHost.ReserveEphemeralPreviewUri().AbsoluteUri;
-            if (json)
-                WriteJsonEnvelope(console, new { target = initialComponent, profile = defaultProfile, url = noWaitPrefix });
-            else if (!silent)
-                console.Out.WriteLine($"Component GUI Layout Editor ready for '{initialComponent}' at {noWaitPrefix}");
-
-            return ExitCodes.Success;
-        }
-
-        var startRes = await layoutEditorHost.StartLayoutEditorAsync(targetType, cancellationToken);
-        if (!startRes.IsSuccess)
-            return startRes.ToExitCode(console, json);
-
-        await using var handle = startRes.Value;
-        var toolMeta = metadataProvider.GetMetadata();
-
-        if (!silent)
-        {
-            if (json)
-            {
-                WriteJsonEnvelope(console, new
-                {
-                    target = initialComponent,
-                    profile = defaultProfile,
-                    url = handle.BaseUrl.AbsoluteUri,
-                    running = true
-                });
-            }
-            else
-            {
-                console.Out.WriteLine(
-                    $"Meloberry ({toolMeta.ExecutableName} v{toolMeta.Version}) Component GUI Layout Editor ({initialComponent}) running at {handle.BaseUrl.AbsoluteUri} — press Ctrl+C to stop.");
-            }
-            console.Out.Flush();
-        }
-
-        await handle.Completion;
         return ExitCodes.Success;
     }
 

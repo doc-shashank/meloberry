@@ -1,8 +1,13 @@
 using System.IO.Compression;
 using System.Text.Json;
+using Meloberry.Application.Workspaces;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
+using Meloberry.Domain.ContentSpecs;
+using Meloberry.Domain.ContentSpecs.Ir;
+using Meloberry.Domain.Workspaces;
 using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.CliTests;
@@ -102,7 +107,7 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         var openCourseWs = Path.Combine(_fx.TempRoot, "should_not_create_course_edit");
         var openCourseC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["pkg", "open-for-edit", coursePkg, "--workspace", openCourseWs, "--json"], openCourseC, _fx.AppDataDir));
+            ["pkg", "open-for-edit", coursePkg, "-o", openCourseWs, "--json"], openCourseC, _fx.AppDataDir));
         Assert.Contains("Package.CoursePackUnsupportedForSingleEdit", openCourseC.StandardError);
         Assert.False(Directory.Exists(openCourseWs));
 
@@ -120,13 +125,11 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             Assert.Equal("preview", data.GetProperty("mode").GetString());
         }
 
-        // VER-53: build <sid> --sync-draft writes draft.json into the session's StorageDirectory, not CWD
+        // Obsolete --sync-draft flag is rejected cleanly
         var syncBuildC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["build", sid1, "-o", _fx.SubDir("web1_sync"), "--sync-draft", "--json"], syncBuildC, _fx.AppDataDir));
-        Assert.False(File.Exists(Path.Combine(Directory.GetCurrentDirectory(), ".meloberry", "draft.json")));
-        var s1Dir = Path.Combine(_fx.AppDataDir, "sessions", sid1);
-        Assert.True(File.Exists(Path.Combine(s1Dir, ".meloberry", "draft.json")));
+        Assert.Contains("Cli.ParseError", syncBuildC.StandardError);
 
         // VER-52: verify --static-only fails on sabotaged index.html stripped of <script>/<link> tags
         var sabWebDir = _fx.SubDir("sabotaged_web");
@@ -168,48 +171,40 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         var afterCount = Directory.Exists(sessionsRoot) ? Directory.GetDirectories(sessionsRoot).Length : 0;
         Assert.Equal(beforeCount, afterCount);
 
-        // VER-70 & VER-71: draft-only session returns Session.NotPublished on census/check session, and missing storage is detected
-        var draftOnlyC = new TestConsole();
+        // VER-70 & VER-71: newly created session immediately has <SessionId>.db; deleting storage is detected by info & update
+        var newSessC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "create", "--subject", "Test", "--topic", "DraftOnly", "--title", "Draft Only", "--json"], draftOnlyC, _fx.AppDataDir));
-        var draftSid = JsonDocument.Parse(draftOnlyC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
+            ["session", "create", "--subject", "Test", "--topic", "EmptySess", "--title", "Empty Session", "--json"], newSessC, _fx.AppDataDir));
+        var emptySid = JsonDocument.Parse(newSessC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
 
-        var censusDraftC = new TestConsole();
+        var censusEmptyC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
+            ["session", "census", emptySid, "--json"], censusEmptyC, _fx.AppDataDir));
+
+        var checkEmptyC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["session", "census", draftSid, "--json"], censusDraftC, _fx.AppDataDir));
-        Assert.Contains("Session.NotPublished", censusDraftC.StandardError);
+            ["check", emptySid, "--json"], checkEmptyC, _fx.AppDataDir));
 
-        var checkDraftSessC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["check", "session", draftSid, "--json"], checkDraftSessC, _fx.AppDataDir));
-        Assert.Contains("Session.NotPublished", checkDraftSessC.StandardError);
-
-        Directory.Delete(Path.Combine(sessionsRoot, draftSid), recursive: true);
+        Directory.Delete(Path.Combine(sessionsRoot, emptySid), recursive: true);
         var infoMissingDirC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["session", "info", draftSid, "--json"], infoMissingDirC, _fx.AppDataDir));
+            ["session", "info", emptySid, "--json"], infoMissingDirC, _fx.AppDataDir));
         using (var infoDoc = JsonDocument.Parse(infoMissingDirC.StandardOutput))
         {
             var data = infoDoc.RootElement.GetProperty("data");
-            Assert.Equal(draftSid, data.GetProperty("sessionId").GetString());
+            Assert.Equal(emptySid, data.GetProperty("sessionId").GetString());
             Assert.Contains("missing on disk", data.GetProperty("diagnosticError").GetString(), StringComparison.OrdinalIgnoreCase);
         }
 
-        var renameMissingDirC = new TestConsole();
+        var updateMissingDirC = new TestConsole();
         Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["session", "rename", draftSid, "--title", "Renamed", "--json"], renameMissingDirC, _fx.AppDataDir));
-        Assert.Contains("Session.StorageMissing", renameMissingDirC.StandardError);
+            ["session", "update", emptySid, "--title", "Renamed", "--json"], updateMissingDirC, _fx.AppDataDir));
+        Assert.Contains("Session.StorageMissing", updateMissingDirC.StandardError);
 
-        // VER-84: check draft rejects conflicting target flags and reports Draft.NotFound when draft.json missing
-        var emptyDir = _fx.SubDir("no_draft_dir");
-        var checkConflictC = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--session", sid1, "--workspace", emptyDir, "--json"], checkConflictC, _fx.AppDataDir));
-
-        var checkMissingDraftC = new TestConsole();
+        // VER-84: check on missing file returns NotFound
+        var checkMissingC = new TestConsole();
         Assert.Equal(ExitCodes.NotFound, await CliApplicationRunner.ExecuteAsync(
-            ["check", "draft", "--workspace", emptyDir, "--json"], checkMissingDraftC, _fx.AppDataDir));
-        Assert.Contains("Draft.NotFound", checkMissingDraftC.StandardError);
+            ["check", Path.Combine(_fx.SubDir("no_file_dir"), "missing.json"), "--json"], checkMissingC, _fx.AppDataDir));
     }
 
     [Fact]
@@ -282,29 +277,39 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
         Assert.Contains("Schema.UnknownSubtype", badSubtypeC.StandardError);
 
         // VER-31, VER-32, VER-57, VER-88: prime prompt mode/role/plain-text/direct-invalid checks
-        var promptWs = _fx.SubDir("prompt_ws");
-        var addCompC = new TestConsole();
+        var promptCreateC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "comp", "add", "quiz", "--title", "Q", "--workspace", promptWs, "--json"], addCompC, _fx.AppDataDir));
-        var qCompId = JsonDocument.Parse(addCompC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetComponentId").GetString()!;
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "spec", "add", qCompId, "mcq", "--workspace", promptWs, "--data", """{"text":"Bad MCQ","options":[{"text":"Only 1","isCorrect":true}]}""", "--json"], new TestConsole(), _fx.AppDataDir));
+            ["session", "create", "--subject", "Prompt", "--topic", "Checks", "--title", "Prompt Check", "--json"], promptCreateC, _fx.AppDataDir));
+        var promptSid = JsonDocument.Parse(promptCreateC.StandardOutput).RootElement.GetProperty("data").GetProperty("sessionId").GetString()!;
+
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
+        {
+            var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
+            var addComp = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+                new SessionMutation.AddComponent(ComponentKind.Quiz, "Q"), promptSid));
+            Assert.True(addComp.IsSuccess, addComp.Error?.Description);
+            using var badMcq = JsonDocument.Parse("""{"text":"Bad MCQ","options":[{"text":"Only 1","isCorrect":true}]}""");
+            var addSpec = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+                new SessionMutation.AddSpec(addComp.Value.TargetComponentId!, "mcq", 1, ContentMode: SpecContentMode.Data, Data: badMcq.RootElement.Clone()), promptSid));
+            Assert.True(addSpec.IsSuccess, addSpec.Error?.Description);
+        }
 
         var emptyModeC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--workspace", promptWs, "--mode", "", "--json"], emptyModeC, _fx.AppDataDir));
+            ["prime", "prompt", "--session", promptSid, "--mode", "", "--json"], emptyModeC, _fx.AppDataDir));
 
         var untrimmedModeC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--workspace", promptWs, "--mode", " direct ", "--json"], untrimmedModeC, _fx.AppDataDir));
+            ["prime", "prompt", "--session", promptSid, "--mode", " direct ", "--json"], untrimmedModeC, _fx.AppDataDir));
 
         var roleDirectC = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--workspace", promptWs, "--mode", "direct", "--role", "Cardiologist", "--json"], roleDirectC, _fx.AppDataDir));
+            ["prime", "prompt", "--session", promptSid, "--mode", "direct", "--role", "Cardiologist", "--json"], roleDirectC, _fx.AppDataDir));
 
         var directInvalidC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["prime", "prompt", "--workspace", promptWs, "--mode", "direct", "--plain-text", "--json"], directInvalidC, _fx.AppDataDir));
+            ["prime", "prompt", "--session", promptSid, "--mode", "direct", "--plain-text", "--json"], directInvalidC, _fx.AppDataDir));
         using (var pDoc = JsonDocument.Parse(directInvalidC.StandardOutput))
         {
             var data = pDoc.RootElement.GetProperty("data");
@@ -359,20 +364,14 @@ public sealed class CliPhase6To8RegressionTests : IDisposable
             Assert.True(qDoc.RootElement.GetProperty("data").TryGetProperty("remediationPrompt", out _));
         }
 
-        // Phase 8 help & error copy checks (VER-14, VER-63, VER-64, VER-65, VER-73, VER-77)
-        var draftHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "draft", "--json", "--verbose"], draftHelpC, _fx.AppDataDir));
-        Assert.DoesNotContain("--use-pdf <true|false>", draftHelpC.StandardOutput);
-        Assert.Contains("--no-use-pdf", draftHelpC.StandardOutput);
-        Assert.DoesNotContain("targetIndex", draftHelpC.StandardOutput);
-
+        // Phase 8 help & error copy checks
         var sessionHelpC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "session", "--json", "--verbose"], sessionHelpC, _fx.AppDataDir));
         Assert.DoesNotContain("--dir <folder>", sessionHelpC.StandardOutput);
         Assert.Contains("#c1", sessionHelpC.StandardOutput);
 
         var checkHelpC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "check", "session", "--json"], checkHelpC, _fx.AppDataDir));
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["help", "check", "--json"], checkHelpC, _fx.AppDataDir));
         Assert.Contains("#c1", checkHelpC.StandardOutput);
 
         var mediaHelpC = new TestConsole();

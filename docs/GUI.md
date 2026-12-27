@@ -10,10 +10,10 @@ Both the C# JSON-RPC controllers (`Bridge/Controllers/<Domain>/`) and frontend E
 
 1. **`shell/`** — Extended 50px titlebar chrome, 4 themes, Settings modal, Notifications, Active Session / AI Workbench menu, and in-process `WorkspaceEventBridge` listeners (`pdf.progress`, `shell.window.stateChanged`, `meloberry.openCitation`, `shell.workspace.switched`).
 2. **`home-library/`** — Centered time-aware Home screen (`home-view.js`), dedicated **Sessions** view (`sessions-view.js`, backed by `session.*` with Refresh & window-focus reload), Library-first Create New (no folder picking), `.mbypkg` SHA-256 inspector & conflict resolution import modal, and multi-session Course Pack bundler.
-3. **`authoring/`** — Drag-and-drop Board & 1:1 19-spec Canvas modes, guided point-and-click forms for **all 19 ContentSpecs** (including image flashcards/MCQs and recursive `case` sub-questions), live `draft.readiness` linting, `.mbypreset` library + import/export, and Finalize & Export.
+3. **`authoring/`** — Drag-and-drop Board & 1:1 19-spec Canvas modes, guided point-and-click forms for **all 19 ContentSpecs** (including image flashcards/MCQs and recursive `case` sub-questions), lossless auto-save directly to `<SessionId>.db` + `PendingSpecs` (`session.mutate`), live readiness diagnostics, `.mbypreset` library + import/export, and Export (`session.export`, supporting strict or opt-in `skipInvalid` export).
 4. **`pdf-workbench/`** — Full-bleed sliding PDF Figure & Mask Workbench (`spec-presets`, `page-stage`, `mask-stage`, `outline-panel`, `batch-queue`, `workbench-controller`).
 5. **`media/`** — Deduplicated SHA-256 Media Library Vault browser with direct **Upload to Vault**, image optimization, orphan cleanup, and active-session asset hygiene.
-6. **`viewer/`** — Embedded local HTTP Study Reader for Managed Library sessions (`session.study`), standalone `.mbypkg` archives / WebApp folders, and spaced-repetition Review/Cram decks.
+6. **`viewer/`** — Embedded local HTTP Study Reader for Managed Library sessions (`session.study` with automatic partial rendering + `skippedItems[]` notice), standalone `.mbypkg` archives / WebApp folders, and spaced-repetition Review/Cram decks.
 7. **`analytics/`** — Spaced-Repetition Dashboard with KPIs, 14-day forecast & accuracy SVGs, Topic Knowledge Map, hydrated leech diagnostics, exam cramming, mobile `.mbypkg` Review Pack export, refKey card link repair, and offline/Android `.analysis.json` sync.
 8. **`layout-editor/`** — Direct-core 19-spec visual layout customizer (`HostBridge` `postMessage`).
 
@@ -46,14 +46,14 @@ WebView2 maps two local virtual origins (never exposing arbitrary host filesyste
 
 1. **Centered Home & Dedicated Sessions View (`domains/home-library/home-view.js` & `sessions-view.js`):**
    - **Home (`#view-landing`):** Displays a time-based greeting (`Good morning!`, `Good afternoon!`, `Good evening!`, `A night's work?`) and rotating prompt above a centered single-column stack of 6 uniform-height action buttons: *Create new sessions*, *All sessions*, *Analytics & Review* (with inline due badge), *Media vault*, *Layout Editor*, and *Reader*.
-   - **Sessions (`#view-sessions`):** Lists all Managed Sessions from `%LOCALAPPDATA%\Meloberry\studio\sessions\` (`session.list`) with live search, status filter (`All` / `Published` / `Drafts`), explicit **Refresh** button + window-focus reload, inline **Study**, **Edit**, **AI Workbench**, **Rename**, and **Delete** actions, plus top-bar **Import `.mbypkg`** (with SHA-256 verification & copy/overwrite conflict resolution) and **Bundle Course Pack** multi-select export.
-2. **Library-First Authoring Studio (`domains/home-library/create-flow.js` & `domains/authoring/`):**
-   - **Create New** requires no raw folder picking: enter a title, description, optional starter preset, and optional source PDFs/images (ingested into the Vault). **Create & Open Studio** launches directly into Manual Studio, while **Checkout AI Workbench...** exports a disposable `AGENTS.md` + `docs/` + `uploads/` folder and opens the AI Handoff Prompt.
-   - **Organize** offers Board & 1:1 19-spec Canvas modes, a direct **Import from PDF** toolbar CTA, **Presets** menu (save/import/export `.mbypreset`), a live **Readiness** status pill (`draft.readiness`), and guided point-and-click forms for all 19 ContentSpecs (plus a raw JSON tab).
-   - **Finalize** runs pre-export `draft.readiness` checks with one-click **Fix** jumps, respects Settings' **Default Export Folder** (`Downloads\Meloberry`), and offers **Study in Reader** immediately on completion.
+   - **Sessions (`#view-sessions`):** Lists all Managed Sessions from `%LOCALAPPDATA%\Meloberry\studio\sessions\` (`session.list`) with live search, completeness filter (`All` / `Complete` / `Incomplete` driven by `pendingSpecCount`), explicit **Refresh** button + window-focus reload, inline **Study** (enabled on any non-damaged session with ≥1 valid component), **Edit**, **AI Workbench**, **Rename**, and **Delete** actions, plus top-bar **Import `.mbypkg`** (with SHA-256 verification & copy/overwrite conflict resolution) and **Bundle Course Pack** multi-select export.
+2. **Library-First Auto-Save Authoring Studio (`domains/home-library/create-flow.js` & `domains/authoring/`):**
+   - **Create New** requires no raw folder picking: enter a title, Subject/Topic taxonomy, description, optional starter preset, and optional source PDFs/images (ingested into the Vault). **Create & Open Studio** initializes `<SessionId>.db` immediately and launches Manual Studio, while **Checkout AI Workbench...** exports a disposable `.meloberry-session` + `AGENTS.md` + `docs/` + `uploads/` + `session.json` folder and opens the AI Handoff Prompt.
+   - **Organize** offers Board & 1:1 19-spec Canvas modes, a direct **Import from PDF** toolbar CTA, **Presets** menu (save/import/export `.mbypreset`), a quiet **"Saved"** auto-save indicator on every `session.mutate` write, live readiness diagnostics, and guided point-and-click forms for all 19 ContentSpecs (plus a raw JSON tab). Incomplete items auto-save to `PendingSpecs` inside `<SessionId>.db` without losing `SortIndex` or SRS `RefKey`.
+   - **Export (`export-view.js`)** runs pre-export readiness checks with one-click **Fix** jumps, offers an opt-in **"Force Export (Skip Incomplete)"** action (`skipInvalid: true`), respects Settings' **Default Export Folder** (`Downloads\Meloberry`), and offers **Study in Reader** immediately on completion.
 3. **Contextual Sliding PDF Figure & Mask Workbench (`domains/pdf-workbench/`):**
    - Pre-configured for the target spec (`relabel`, `diagram-explore`, `table`, `equation`, `image`, or question specs), or opened standalone from Organize / Media Library.
-   - Supports bounding-box editing, rectangle/polygon label masks, local Windows OCR, KaTeX equation reconstruction, bookmark/heading Outline chapter unpacking (`pdf.workbench.unpackToDraft`), and multi-figure Batch Queue import (`pdf.workbench.batchApplyToSpec`).
+   - Supports bounding-box editing, rectangle/polygon label masks, local Windows OCR, KaTeX equation reconstruction, bookmark/heading Outline chapter unpacking (`pdf.workbench.unpackToSession`), and multi-figure Batch Queue import (`pdf.workbench.batchApplyToSpec`).
 4. **Media Library (`domains/media/media-library.js`):** Upload PDFs/images/Markdown directly to the deduplicated Vault (`session.upload`), launch **Open in PDF Workbench**, optimize large images, clean up orphans, and prune unused session assets.
 5. **Analytics & Spaced Repetition (`domains/analytics/`):** KPIs, 14-day review forecast & pass-rate SVGs, Topic Knowledge Map, hydrated leech remediation prompts, exam countdown & non-destructive cram decks, portable **Export Review Pack (`.mbypkg`)**, **Repair Card Links** (`review.reconcile`), and offline/Android `.analysis.json` dropzone + watched folder sync.
 6. **Direct-Core 19-Spec Layout Editor (`domains/layout-editor/layout-editor.js`):** Renders `GetLayoutEditorHtmlHandler` (`LayoutEditorTransportMode.HostBridge`) in `<iframe srcdoc>` bridged over `postMessage`.
@@ -70,13 +70,14 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | :--- | :--- | :--- |
 | `session.list` | `includeAll?`, `limit?` | List managed study sessions in the built-in Study Library. |
 | `session.create` | `title?`, `description?`, `presetId?`, `ensureDefaultComponent?`, `initialUploads?` | Create a managed study session (optionally uploading initial files to the Vault). |
-| `session.open` | `sessionId` | Open a managed session into the Authoring Studio, returning draft, uploads, and `agentsContract`. |
-| `session.study` | `sessionId`, `themeOverride?` | Compile a Published managed session into `session_preview_web` and serve it in the Study Reader. |
-| `session.rename` / `delete` | `sessionId`, `title?`, `description?` | Rename or delete a managed study session. |
+| `session.open` | `sessionId` | Open a managed session into the Authoring Studio, returning `editor`, `readiness`, `uploads`, and `agentsContract`. |
+| `session.study` | `sessionId`, `themeOverride?` | Compile a managed session (skipping incomplete items via `SessionRenderSanitizer`) into `session_preview_web` and serve it in the Study Reader, returning `url` and `skippedItems[]`. |
+| `session.rename` / `delete` | `sessionId`, `title?`, `description?`, `subject?`, `topic?` | Update metadata or delete a managed study session. |
 | `session.upload` / `uploads.list` | `sessionId?`, `sourceFilePath`, `role?` | Upload files into the deduplicated SHA-256 Vault or list a session's linked uploads. |
-| `session.workbench.checkout` | `sessionId?`, `targetDirectory`, `copyUploads?`, `copyDraftSnapshot?` | Export a disposable AI Workbench (`AGENTS.md`, `docs/`, `uploads/`). |
-| `session.pull` | `sessionId?`, `outputDirectory`, `includeUploads?` | Pull raw session metadata & draft JSON into a folder. |
+| `session.workbench.checkout` | `sessionId?`, `targetDirectory`, `copyUploads?`, `copySessionJson?` | Export a disposable AI Workbench (`.meloberry-session`, `AGENTS.md`, `docs/`, `uploads/`, canonical `session.json`). |
+| `session.pull` | `sessionId?`, `outputDirectory`, `includeUploads?` | Pull raw `session-metadata.json` & canonical `session.json` into a folder. |
 | `session.vault.cleanup` | — | Remove unreferenced orphaned Vault files. |
+| `taxonomy.list` / `pruneOrphans` | `subject?`, `status?` | Inspect canonical Subject/Topic hierarchy or prune unused orphaned taxonomy entries. |
 
 ### `PackageRpcController` (`Bridge/Controllers/Sessions/`)
 | Method | Key Parameters | Purpose |
@@ -94,12 +95,12 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | `workspace.assets.add` | `sourceFilePath`, `targetDirectory?`, `kind?` | Copy/hash an image or Markdown file into workspace `assets/` or `notes/`. |
 | `spec.get` / `prime.generate` / `workspace.agents.read` / `workspace.directory.set` | `topics?`, `format?`, `workspacePath?`, `directory` | Load 19-spec schemas & icons, generate AI handoff prompts, read `AGENTS.md`, or retarget watcher. |
 
-### `DraftRpcController` (`Bridge/Controllers/Authoring/`)
+### `AuthoringRpcController` (`Bridge/Controllers/Authoring/`)
 | Method | Key Parameters | Purpose |
 | :--- | :--- | :--- |
-| `draft.get` / `canvas.html` / `mutate` / `spec.validate` / `readiness` | `workspacePath?`, `op`, `topic`, `data?`, ... | Read, render 1:1 canvas, mutate, validate, and run readiness checks on `.meloberry/draft.json`. |
-| `draft.finalize` | `workspacePath?`, `exportTarget?`, `outputDirectory?`, `defaultExportDirectory?`, `packageOutputPath?`, `targetPlatform?`, `includeLayout?`, ... | Compile `.meloberry/draft.json` into a Published session + WebApp or `.mbypkg`. |
-| `preset.list` / `save` / `delete` / `apply` / `import` / `export` | `presetId?`, `filePath?`, `outputFilePath?`, `workspacePath?` | Manage, apply, import, and export `.mbypreset` blueprints. |
+| `session.editor.get` / `canvas.html` / `mutate` / `spec.validate` | `sessionId?`, `workspacePath?`, `op`, `topic`, `data?`, ... | Read, render 1:1 canvas, auto-save mutate (valid rows to `ArticleBlocks`/`Questions`, incomplete items to `PendingSpecs`), and live-validate specs directly against `<SessionId>.db`. |
+| `session.export` | `sessionId?`, `workspacePath?`, `exportTarget?` (`webApp`/`mbypkg`), `skipInvalid?`, `outputDirectory?`, `defaultExportDirectory?`, `packageOutputPath?`, `targetPlatform?`, `includeLayout?`, ... | Export a managed session as a standalone WebApp or `.mbypkg` (strict by default; opt-in `skipInvalid: true` returns `skippedItems[]`). |
+| `preset.list` / `save` / `delete` / `apply` / `import` / `export` | `presetId?`, `filePath?`, `outputFilePath?`, `sessionId?`, `workspacePath?` | Manage, apply (appending preset `PendingSpecs` to `<SessionId>.db`), import, and export `.mbypreset` blueprints. |
 
 ### `MediaRpcController` (`Bridge/Controllers/Media/`)
 | Method | Key Parameters | Purpose |
@@ -134,4 +135,4 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 
 ## Live Cross-Process Sync
 
-When an external agent runs `mby draft`, `mby pdf extract`/`unpack`, or `mby build`, the CLI appends a JSON line to `<workspace>/.meloberry/events.jsonl` (unless `--no-signal` or `MBY_SIGNAL=0` is set). `FileSystemWorkspaceSignalWatcher` tails `.meloberry/events.jsonl` from EOF and watches `assets/`, forwarding events through `WorkspaceEventBridge` to the WebView UI so cards pulse and refresh in real time.
+When an external agent runs `mby session save`, `mby pdf extract`/`unpack`, or `mby build`, the CLI appends a JSON line to `<workspace>/.meloberry/events.jsonl` (unless `--no-signal` or `MBY_SIGNAL=0` is set). `FileSystemWorkspaceSignalWatcher` tails `.meloberry/events.jsonl` from EOF and watches `assets/`, forwarding events through `WorkspaceEventBridge` to the WebView UI so cards pulse and refresh in real time.

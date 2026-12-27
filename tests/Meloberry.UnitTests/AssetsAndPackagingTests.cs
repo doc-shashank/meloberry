@@ -170,7 +170,7 @@ public sealed class FileContentInspectorTests : IDisposable
             Directory.Delete(_tempDir, recursive: true);
     }
 
-    private static readonly byte[] MinimalValidPng = Meloberry.Domain.Drafting.Scaffolding.ScaffoldGenerator.PlaceholderPngBytes;
+    private static readonly byte[] MinimalValidPng = TestAssets.ValidPngBytes;
 
     // Minimal valid 1x1 JPEG (SOI + SOF0 1x1 + EOI)
     private static readonly byte[] MinimalValidJpg =

@@ -1,9 +1,11 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Meloberry.Application.Pdf.Documents;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Meloberry.CliTests.Pdf;
@@ -15,7 +17,7 @@ public sealed class PdfCliContractTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task MbyPdf_StatusConfigModelCacheAndUninstall_WorkEndToEnd()
+    public async Task MbyPdf_RuntimeStatusCacheClearUninstall_AndGuiOnlySubcommandsRejected()
     {
         // 1. mby pdf runtime status --json
         var cStatus = new TestConsole();
@@ -28,97 +30,38 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(data.GetProperty("activeInferenceEngine").GetString()));
         }
 
-        // 2. mby pdf config get / set / reset
-        var cCfgGet = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "config", "get", "--json"], cCfgGet, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cCfgGet.StandardOutput))
-        {
-            Assert.Equal(150, doc.RootElement.GetProperty("data").GetProperty("dpi").GetInt32());
-        }
-
-        var cCfgSet = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "config", "set", "--dpi", "240", "--format", "jpg", "--mask-style", "blur", "--preserve-vectors", "--extract-contour", "--include-metadata", "--no-auto-install", "--json"],
-            cCfgSet, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cCfgSet.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(240, data.GetProperty("dpi").GetInt32());
-            Assert.Equal("jpg", data.GetProperty("format").GetString());
-            Assert.Equal("blur", data.GetProperty("maskStyle").GetString());
-            Assert.True(data.GetProperty("preserveVectors").GetBoolean());
-            Assert.True(data.GetProperty("extractContour").GetBoolean());
-            Assert.True(data.GetProperty("includeMetadata").GetBoolean());
-            Assert.False(data.GetProperty("autoInstallRuntime").GetBoolean());
-        }
-
-        // Toggle booleans back off cleanly via --no-* flags
-        var cCfgUnset = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "config", "set", "--no-preserve-vectors", "--no-extract-contour", "--no-include-metadata", "--auto-install", "--json"],
-            cCfgUnset, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cCfgUnset.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.False(data.GetProperty("preserveVectors").GetBoolean());
-            Assert.False(data.GetProperty("extractContour").GetBoolean());
-            Assert.False(data.GetProperty("includeMetadata").GetBoolean());
-            Assert.True(data.GetProperty("autoInstallRuntime").GetBoolean());
-        }
-
-        // Conflicting positive & negative flags must fail validation
-        var cCfgConflict = new TestConsole();
-        Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "config", "set", "--preserve-vectors", "--no-preserve-vectors", "--json"],
-            cCfgConflict, _fx.AppDataDir));
-
-        var cCfgReset = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "config", "reset", "--json"], cCfgReset, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cCfgReset.StandardOutput))
-        {
-            Assert.Equal(150, doc.RootElement.GetProperty("data").GetProperty("dpi").GetInt32());
-            Assert.Equal("png", doc.RootElement.GetProperty("data").GetProperty("format").GetString());
-        }
-
-        // 3. mby pdf model info / threshold / reset
-        var cModelInfo = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "model", "info", "--json"], cModelInfo, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cModelInfo.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
-            Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("data").GetProperty("modelName").GetString()));
-        }
-
-        var cModelThresh = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "model", "threshold", "0.42", "--iou", "0.55", "--json"], cModelThresh, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cModelThresh.StandardOutput))
-        {
-            var data = doc.RootElement.GetProperty("data");
-            Assert.Equal(0.42, data.GetProperty("confidenceThreshold").GetDouble(), 2);
-            Assert.Equal(0.55, data.GetProperty("iouThreshold").GetDouble(), 2);
-        }
-
-        var cModelReset = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "model", "reset", "--json"], cModelReset, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(cModelReset.StandardOutput).RootElement.GetProperty("success").GetBoolean());
-
-        // 4. mby pdf cache status / clear
-        var cCacheStatus = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "cache", "status", "--json"], cCacheStatus, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(cCacheStatus.StandardOutput).RootElement.GetProperty("success").GetBoolean());
-
+        // 2. mby pdf cache clear --json
         var cCacheClear = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "cache", "clear", "--json"], cCacheClear, _fx.AppDataDir));
         Assert.True(JsonDocument.Parse(cCacheClear.StandardOutput).RootElement.GetProperty("success").GetBoolean());
 
-        // 5. mby pdf runtime uninstall --keep-model --json (succeeds cleanly even when nothing is installed)
+        // 3. mby pdf runtime uninstall --keep-model --json (succeeds cleanly even when nothing is installed)
         var cUninstall = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "runtime", "uninstall", "--keep-model", "--json"], cUninstall, _fx.AppDataDir));
         Assert.True(JsonDocument.Parse(cUninstall.StandardOutput).RootElement.GetProperty("success").GetBoolean());
+
+        // 4. GUI-only PDF subcommands were removed from CLI surface (handlers stay registered for PdfRpcController)
+        foreach (var removed in new[]
+        {
+            new[] { "pdf", "config", "get", "--json" },
+            new[] { "pdf", "model", "info", "--json" },
+            new[] { "pdf", "cache", "status", "--json" },
+            new[] { "pdf", "add", "Doc_000", "--page", "1", "--box", "10,10,50,50", "--json" },
+            new[] { "pdf", "patch", "Fig_000", "--caption", "X", "--json" },
+            new[] { "pdf", "rm", "Doc_000", "--json" },
+            new[] { "pdf", "apply-spec", "Fig_000", "--topic", "image", "--json" },
+            new[] { "pdf", "batch-apply", "-", "--json" },
+            new[] { "pdf", "unpack-draft", "Doc_000", "--json" },
+            new[] { "pdf", "resolve-citation", "--page", "1", "--json" }
+        })
+        {
+            var c = new TestConsole();
+            Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(removed, c, _fx.AppDataDir));
+        }
     }
 
     [Fact]
-    public async Task MbyPdf_IndexRenderLsGetAddPatchMasksExtractTextUnpackAndRm_FullWorkflow()
+    public async Task MbyPdf_IndexRenderLsGetMasksExtractOutlineTextAndUnpack_FullWorkflow()
     {
         var prevOffline = Environment.GetEnvironmentVariable("MBY_OFFLINE");
         Environment.SetEnvironmentVariable("MBY_OFFLINE", "1");
@@ -177,48 +120,29 @@ public sealed class PdfCliContractTests : IDisposable
             ["pdf", "render", "sample_chapter.pdf", "--workspace", ws, "--pages", "1", "--dpi", "96", "-o", renderRelOut, "--json"], cRenderRel, _fx.AppDataDir));
         Assert.Equal(1, JsonDocument.Parse(cRenderRel.StandardOutput).RootElement.GetProperty("data").GetProperty("renderedCount").GetInt32());
 
-        // 4b. mby pdf check <docId>
-        var cCheck = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "check", docId, "--json"], cCheck, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cCheck.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
-            Assert.Equal(docId, doc.RootElement.GetProperty("data").GetProperty("targetId").GetString());
-            Assert.Equal(0, doc.RootElement.GetProperty("data").GetProperty("errorCount").GetInt32());
-        }
-
-        // 5. mby pdf add <docId> --page 1 --box 70,490,240,180 --category diagram --number 2.9 --caption "Custom Diagram"
-        var cAdd = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "add", docId, "--page", "1", "--box", "70,490,240,180", "--category", "diagram", "--number", "2.9", "--caption", "Custom Diagram", "--json"],
-            cAdd, _fx.AppDataDir));
+        // 5. Seed a manual figure via Application handler for masks & extract testing
         string figId;
-        using (var doc = JsonDocument.Parse(cAdd.StandardOutput))
+        using (var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir))
+        using (var scope = sp.CreateScope())
         {
-            var data = doc.RootElement.GetProperty("data");
-            figId = data.GetProperty("figureId").GetString()!;
+            var addFig = scope.ServiceProvider.GetRequiredService<AddManualFigureHandler>();
+            var addRes = await addFig.HandleAsync(new AddManualFigureCommand(
+                docId, 1, 75, 495, 235, 175, Category: "diagram", Caption: "Updated Diagram", FigureNumber: "2.9"));
+            Assert.True(addRes.IsSuccess, addRes.Error?.Description);
+            figId = addRes.Value.FigureId;
             Assert.StartsWith("Fig_", figId, StringComparison.Ordinal);
-            Assert.Equal("diagram", data.GetProperty("category").GetString());
         }
 
-        // 6. mby pdf patch <figId> --box 75,495,235,175 --caption "Updated Diagram"
-        var cPatch = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "patch", figId, "--box", "75,495,235,175", "--caption", "Updated Diagram", "--json"],
-            cPatch, _fx.AppDataDir));
-        Assert.True(JsonDocument.Parse(cPatch.StandardOutput).RootElement.GetProperty("success").GetBoolean());
-
-        // 7. mby pdf masks add|list|rm|clear <figId>
+        // 6. mby pdf masks add|list|rm|clear <figId> using standardized --box / --mask-style / --mask-color
         var cMaskRect = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "masks", "add", figId, "--rect", "105,570,95,20", "--label", "Encoder Block", "--style", "solid", "--color", "#1E293B", "--json"],
+            ["pdf", "masks", "add", figId, "--box", "105,570,95,20", "--label", "Encoder Block", "--mask-style", "solid", "--mask-color", "#1E293B", "--json"],
             cMaskRect, _fx.AppDataDir));
         Assert.Equal(1, JsonDocument.Parse(cMaskRect.StandardOutput).RootElement.GetProperty("data").GetProperty("totalMasks").GetInt32());
 
         var cMaskPoly = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "masks", "add", figId, "--poly", "100,520;180,520;180,550;100,550", "--label", "Polygon Region", "--style", "blur", "--json"],
+            ["pdf", "masks", "add", figId, "--poly", "100,520;180,520;180,550;100,550", "--label", "Polygon Region", "--mask-style", "blur", "--json"],
             cMaskPoly, _fx.AppDataDir));
         Assert.Equal(2, JsonDocument.Parse(cMaskPoly.StandardOutput).RootElement.GetProperty("data").GetProperty("totalMasks").GetInt32());
 
@@ -226,7 +150,7 @@ public sealed class PdfCliContractTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "list", figId, "--json"], cMaskList, _fx.AppDataDir));
         Assert.Equal(2, JsonDocument.Parse(cMaskList.StandardOutput).RootElement.GetProperty("data").GetProperty("savedMasks").GetArrayLength());
 
-        // 8. mby pdf extract <docId> <figId> --workspace <ws> --padding 4 --emit-boxes-json --for relabel (unmasked + boxes)
+        // 7. mby pdf extract <docId> <figId> --workspace <ws> --padding 4 --emit-boxes-json --for relabel (unmasked + boxes)
         var cExtractBad = new TestConsole();
         Assert.Equal(ExitCodes.ValidationError, await CliApplicationRunner.ExecuteAsync(
             ["pdf", "extract", docId, figId, "--workspace", ws, "--obfuscate-labels", "--emit-boxes-json", "--for", "relabel", "--json"],
@@ -255,30 +179,14 @@ public sealed class PdfCliContractTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "masks", "clear", figId, "--json"], cMaskClear, _fx.AppDataDir));
         Assert.Equal(1, JsonDocument.Parse(cMaskClear.StandardOutput).RootElement.GetProperty("data").GetProperty("clearedCount").GetInt32());
 
-        // 9. mby pdf text, outline, apply-spec, resolve-citation & unpack
+        // 8. mby pdf outline, text, and unpack
         var cOutline = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "outline", docId, "--json"], cOutline, _fx.AppDataDir));
+            ["pdf", "outline", docId, "--source", "headings", "--json"], cOutline, _fx.AppDataDir));
         using (var doc = JsonDocument.Parse(cOutline.StandardOutput))
         {
             Assert.Equal(docId, doc.RootElement.GetProperty("data").GetProperty("documentId").GetString());
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("nodes").GetArrayLength() >= 1);
-        }
-
-        var cApply = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "apply-spec", figId, "--topic", "image", "--workspace", ws, "--json"], cApply, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cApply.StandardOutput))
-        {
-            Assert.Equal("image", doc.RootElement.GetProperty("data").GetProperty("specTopic").GetString());
-        }
-
-        var cCite = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["pdf", "resolve-citation", "--page", "1", "--doc", docId, "--figure", figId, "--json"], cCite, _fx.AppDataDir));
-        using (var doc = JsonDocument.Parse(cCite.StandardOutput))
-        {
-            Assert.True(doc.RootElement.GetProperty("data").GetProperty("existsInIndex").GetBoolean());
         }
 
         var cText = new TestConsole();
@@ -294,15 +202,6 @@ public sealed class PdfCliContractTests : IDisposable
             Assert.True(doc.RootElement.GetProperty("success").GetBoolean(), cUnpack.StandardOutput);
             Assert.True(doc.RootElement.GetProperty("data").GetProperty("sectionCount").GetInt32() >= 1);
         }
-
-        // 10. mby pdf rm <figId> & mby pdf rm <docId>
-        var cRmFig = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "rm", figId, "--json"], cRmFig, _fx.AppDataDir));
-        Assert.Equal(figId, JsonDocument.Parse(cRmFig.StandardOutput).RootElement.GetProperty("data").GetProperty("deletedId").GetString());
-
-        var cRmDoc = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["pdf", "rm", docId, "--json"], cRmDoc, _fx.AppDataDir));
-        Assert.Equal(docId, JsonDocument.Parse(cRmDoc.StandardOutput).RootElement.GetProperty("data").GetProperty("deletedId").GetString());
         }
         finally
         {

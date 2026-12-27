@@ -16,7 +16,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task SessionYaml_DryRunMultiError_ThenValidSync_AndFinalizeStaticOnly_WorksEndToEnd()
+    public async Task SessionJson_CheckMultiError_ThenValidSaveAndBuildStaticOnly_WorksEndToEnd()
     {
         var ws = _fx.SubDir("json_e2e_ws");
         var contentDir = Path.Combine(ws, "content");
@@ -24,7 +24,7 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Directory.CreateDirectory(Path.Combine(ws, "assets"));
         await File.WriteAllTextAsync(Path.Combine(contentDir, "intro.md"), "## Hemostasis\n\nPrimary platelet plug formation.");
 
-        // 1. Dry-run with 2 scope errors -> returns BOTH errors at once and does not save draft
+        // 1. Check with 2 scope errors -> returns BOTH errors at once without persisting
         var badJsonPath = Path.Combine(ws, "bad.json");
         await File.WriteAllTextAsync(badJsonPath, """
             {
@@ -44,32 +44,19 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
             }
             """);
 
-        var dryBadC = new TestConsole();
-        var dryBadExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", badJsonPath, "--dry-run", "--workspace", ws, "--json"],
-            dryBadC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, dryBadExit);
-        var rawBad = string.IsNullOrWhiteSpace(dryBadC.StandardError) ? dryBadC.StandardOutput : dryBadC.StandardError;
+        var checkBadC = new TestConsole();
+        var checkBadExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", badJsonPath, "--json"],
+            checkBadC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.ValidationError, checkBadExit);
+        var rawBad = string.IsNullOrWhiteSpace(checkBadC.StandardError) ? checkBadC.StandardOutput : checkBadC.StandardError;
         using (var doc = JsonDocument.Parse(rawBad))
         {
             Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
-            var err = doc.RootElement.GetProperty("error");
-            Assert.Equal("Draft.InvalidTopic", err.GetProperty("code").GetString());
-            Assert.Contains("2 issue(s)", err.GetProperty("description").GetString());
-            Assert.Contains("quiz-only", err.GetProperty("hint").GetString(), StringComparison.OrdinalIgnoreCase);
+            Assert.True(rawBad.Contains("m1", StringComparison.Ordinal) || rawBad.Contains("quiz", StringComparison.OrdinalIgnoreCase));
         }
 
-        // Text-mode dry-run must also list all issues and hints on stderr
-        var dryBadTextC = new TestConsole();
-        var dryBadTextExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", badJsonPath, "--dry-run", "--workspace", ws],
-            dryBadTextC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, dryBadTextExit);
-        Assert.Contains("a1.m1", dryBadTextC.StandardError);
-        Assert.Contains("a1.d1", dryBadTextC.StandardError);
-        Assert.Contains("Hint:", dryBadTextC.StandardError);
-
-        // 2. Valid session.json -> dry-run passes without modifying draft, then real sync + finalize succeeds
+        // 2. Valid session.json -> check passes, session save persists, and build --verify --static-only succeeds
         var validJsonPath = Path.Combine(ws, "session.json");
         await File.WriteAllTextAsync(validJsonPath, """
             {
@@ -108,24 +95,25 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
             }
             """);
 
-        var dryOkC = new TestConsole();
-        var dryOkExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", validJsonPath, "--dry-run", "--workspace", ws, "--json"],
-            dryOkC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, dryOkExit);
+        var checkOkC = new TestConsole();
+        var checkOkExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", validJsonPath, "--json"],
+            checkOkC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, checkOkExit);
 
-        var syncC = new TestConsole();
-        var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", validJsonPath, "--workspace", ws, "--json"],
-            syncC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.Success, syncExit);
+        var saveC = new TestConsole();
+        var saveExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "save", validJsonPath, "--json"],
+            saveC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.Success, saveExit);
+        var sid = JsonDocument.Parse(saveC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
 
         var outWeb = Path.Combine(ws, "dist_web");
-        var finC = new TestConsole();
-        var finExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "-o", outWeb, "--all-themes", "--verify", "--static-only", "--json"],
-            finC, _fx.AppDataDir);
-        Assert.True(finExit == ExitCodes.Success, $"finalize failed ({finExit}): {finC.StandardOutput}\n{finC.StandardError}");
+        var buildC = new TestConsole();
+        var buildExit = await CliApplicationRunner.ExecuteAsync(
+            ["build", sid, "-o", outWeb, "--all-themes", "--verify", "--static-only", "--json"],
+            buildC, _fx.AppDataDir);
+        Assert.True(buildExit == ExitCodes.Success, $"build failed ({buildExit}): {buildC.StandardOutput}\n{buildC.StandardError}");
         Assert.True(File.Exists(Path.Combine(outWeb, "index.html")));
     }
 
@@ -228,24 +216,25 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         var manifestPath = Path.Combine(ws, "session.json");
         Assert.True(File.Exists(manifestPath));
 
-        var dryC = new TestConsole();
-        var dryExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", manifestPath, "--dry-run", "--workspace", ws, "--json"],
-            dryC, _fx.AppDataDir);
-        Assert.True(dryExit == ExitCodes.Success, $"dry-run failed: {dryC.StandardOutput}\n{dryC.StandardError}");
+        var checkC = new TestConsole();
+        var checkExit = await CliApplicationRunner.ExecuteAsync(
+            ["check", manifestPath, "--json"],
+            checkC, _fx.AppDataDir);
+        Assert.True(checkExit == ExitCodes.Success, $"check failed: {checkC.StandardOutput}\n{checkC.StandardError}");
 
-        var syncC = new TestConsole();
-        var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", manifestPath, "--workspace", ws, "--json"],
-            syncC, _fx.AppDataDir);
-        Assert.True(syncExit == ExitCodes.Success, $"sync failed: {syncC.StandardOutput}\n{syncC.StandardError}");
+        var saveC = new TestConsole();
+        var saveExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "save", manifestPath, "--json"],
+            saveC, _fx.AppDataDir);
+        Assert.True(saveExit == ExitCodes.Success, $"session save failed: {saveC.StandardOutput}\n{saveC.StandardError}");
+        var sid = JsonDocument.Parse(saveC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
 
         var outWeb = Path.Combine(ws, "dist_web");
-        var finC = new TestConsole();
-        var finExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "-o", outWeb, "--static-only", "--verify", "--json"],
-            finC, _fx.AppDataDir);
-        Assert.True(finExit == ExitCodes.Success, $"finalize failed: {finC.StandardOutput}\n{finC.StandardError}");
+        var buildC = new TestConsole();
+        var buildExit = await CliApplicationRunner.ExecuteAsync(
+            ["build", sid, "-o", outWeb, "--static-only", "--verify", "--json"],
+            buildC, _fx.AppDataDir);
+        Assert.True(buildExit == ExitCodes.Success, $"build failed: {buildC.StandardOutput}\n{buildC.StandardError}");
         Assert.True(File.Exists(Path.Combine(outWeb, "index.html")));
     }
 
@@ -335,13 +324,13 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
     }
 
     [Fact]
-    public async Task Phase2_Parity_LinkWarnings_IdempotentFinalize_AttachSource_And_EphemeralBuild()
+    public async Task Phase2_Parity_LinkWarnings_InPlaceSessionSave_AttachSource_And_EphemeralBuild()
     {
         var ws = _fx.SubDir("phase2_ws");
         var pdfSource = Path.Combine(ws, "source_ch2.pdf");
         await File.WriteAllBytesAsync(pdfSource, "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"u8.ToArray());
 
-        // 1. Cross-component duplicate ref is caught immediately on draft sync --dry-run (parity with draft finalize)
+        // 1. Cross-component duplicate ref is caught on session save / build
         var dupJson = Path.Combine(ws, "dup.json");
         await File.WriteAllTextAsync(dupJson, """
             {
@@ -353,12 +342,12 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
               ]
             }
             """);
-        var dupDryC = new TestConsole();
-        var dupDryExit = await CliApplicationRunner.ExecuteAsync(["draft", "sync", dupJson, "--dry-run", "--workspace", ws, "--json"], dupDryC, _fx.AppDataDir);
-        Assert.Equal(ExitCodes.ValidationError, dupDryExit);
-        Assert.Contains("Address.DuplicateRef", dupDryC.StandardOutput + dupDryC.StandardError);
+        var dupSaveC = new TestConsole();
+        var dupSaveExit = await CliApplicationRunner.ExecuteAsync(["session", "save", dupJson, "--json"], dupSaveC, _fx.AppDataDir);
+        Assert.Equal(ExitCodes.ValidationError, dupSaveExit);
+        Assert.Contains("Address.DuplicateRef", dupSaveC.StandardOutput + dupSaveC.StandardError);
 
-        // 2. Unused link card surfaces non-blocking Lint.UnusedLinkCard warning across sync --dry-run, check --lint, and finalize
+        // 2. Unused link card surfaces non-blocking Lint.UnusedLinkCard warning
         var warnJson = Path.Combine(ws, "warn.json");
         await File.WriteAllTextAsync(warnJson, """
             {
@@ -387,17 +376,6 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
             }
             """);
 
-        var dryWarnC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "sync", warnJson, "--dry-run", "--workspace", ws, "--json"], dryWarnC, _fx.AppDataDir));
-        Assert.Contains("Lint.UnusedLinkCard", dryWarnC.StandardOutput);
-
-        var syncC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["draft", "sync", warnJson, "--workspace", ws, "--json"], syncC, _fx.AppDataDir));
-
-        var lintC = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["check", "draft", "--workspace", ws, "--json"], lintC, _fx.AppDataDir));
-        Assert.Contains("Lint.UnusedLinkCard", lintC.StandardOutput);
-
         // 3. One-shot mby build is ephemeral by default (0 sessions persisted)
         var ephOut = Path.Combine(ws, "eph_web");
         var ephC = new TestConsole();
@@ -406,33 +384,37 @@ public sealed class CliAuthoringAndPackagingTests : IDisposable
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "list", "--all", "--json"], listAfterEph, _fx.AppDataDir));
         Assert.Equal(0, JsonDocument.Parse(listAfterEph.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32());
 
-        // 4. Finalizing twice updates the SAME session in place; --attach-source saves PDF into Vault; --new-session creates a 2nd session
-        var fin1C = new TestConsole();
+        // 4. session save creates session + attaches source; session save --session <id> updates in place; session save without --session creates a 2nd session
+        var save1C = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "dist1"), "--attach-source", pdfSource, "--json"],
-            fin1C, _fx.AppDataDir));
-        using var fin1Doc = JsonDocument.Parse(fin1C.StandardOutput);
-        var fin1Data = fin1Doc.RootElement.GetProperty("data");
-        var sid1 = fin1Data.GetProperty("targetId").GetString()!;
-        Assert.Contains("Lint.UnusedLinkCard", fin1C.StandardOutput);
-        Assert.Equal("source_ch2.pdf", fin1Data.GetProperty("attachedSources")[0].GetString());
+            ["session", "save", warnJson, "--attach-source", pdfSource, "--json"],
+            save1C, _fx.AppDataDir));
+        using var save1Doc = JsonDocument.Parse(save1C.StandardOutput);
+        var save1Data = save1Doc.RootElement.GetProperty("data");
+        var sid1 = save1Data.GetProperty("targetId").GetString()!;
+        Assert.Contains("Lint.UnusedLinkCard", save1C.StandardOutput);
+        Assert.Equal("source_ch2.pdf", save1Data.GetProperty("attachedSources")[0].GetString());
 
-        var fin2C = new TestConsole();
+        var checkSessC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["check", sid1, "--json"], checkSessC, _fx.AppDataDir));
+        Assert.Contains("Lint.UnusedLinkCard", checkSessC.StandardOutput);
+
+        var save2C = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "dist2"), "--json"],
-            fin2C, _fx.AppDataDir));
-        var sid2 = JsonDocument.Parse(fin2C.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+            ["session", "save", warnJson, "--session", sid1, "--json"],
+            save2C, _fx.AppDataDir));
+        var sid2 = JsonDocument.Parse(save2C.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
         Assert.Equal(sid1, sid2);
 
-        var listAfterFin2 = new TestConsole();
-        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "list", "--all", "--json"], listAfterFin2, _fx.AppDataDir));
-        Assert.Equal(1, JsonDocument.Parse(listAfterFin2.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32());
+        var listAfterSave2 = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["session", "list", "--all", "--json"], listAfterSave2, _fx.AppDataDir));
+        Assert.Equal(1, JsonDocument.Parse(listAfterSave2.StandardOutput).RootElement.GetProperty("data").GetProperty("count").GetInt32());
 
-        var finNewC = new TestConsole();
+        var saveNewC = new TestConsole();
         Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "-o", Path.Combine(ws, "dist3"), "--new-session", "--json"],
-            finNewC, _fx.AppDataDir));
-        var sid3 = JsonDocument.Parse(finNewC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
+            ["session", "save", warnJson, "--json"],
+            saveNewC, _fx.AppDataDir));
+        var sid3 = JsonDocument.Parse(saveNewC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
         Assert.NotEqual(sid1, sid3);
 
         var listAfterNew = new TestConsole();

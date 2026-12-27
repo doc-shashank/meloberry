@@ -725,7 +725,8 @@ public sealed class CheckSessionReadinessHandler(
         if (trimmed == "-") return true;
         if (trimmed.StartsWith("Session_", StringComparison.Ordinal)) return false;
         if (trimmed.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return true;
-        return wd.FileExists(wd.ResolvePath(trimmed));
+        var resolved = wd.ResolvePath(trimmed);
+        return wd.FileExists(resolved) || wd.DirectoryExists(resolved);
     }
 
     private static Result<SessionReadinessReport> EvaluateSessionIrReadiness(SessionIrLoadResult irRes)
@@ -958,8 +959,8 @@ public sealed class MutateSessionAuthoringHandler(
                 {
                     int nextSort = GetNextSortIndex(comp, pendingList);
                     var specId = (i == 0 && !string.IsNullOrWhiteSpace(m.SpecId))
-                        ? EnsureUniqueSpecId(m.SpecId.Trim(), comp, pendingList)
-                        : GenerateSpecId(normTopic, comp, pendingList);
+                        ? EnsureUniqueSpecId(m.SpecId.Trim(), session, pendingList)
+                        : GenerateSpecId(normTopic, session, pendingList);
                     lastSpecId = specId;
 
                     if (validatedContent is not null && validatedContent.Mode != SpecContentMode.None)
@@ -1067,7 +1068,7 @@ public sealed class MutateSessionAuthoringHandler(
                 var comp = FindComponentIgnoreCase(session, m.ComponentId);
                 if (comp is null) return SessionAuthoringErrors.ComponentNotFound(m.ComponentId);
 
-                var clonedId = CloneSpecInComponent(comp, pendingList, m.SpecId);
+                var clonedId = CloneSpecInComponent(session, comp, pendingList, m.SpecId);
                 if (clonedId is null) return SessionAuthoringErrors.SpecNotFound(comp.Id, m.SpecId);
 
                 ReindexComponentSpecs(comp, pendingList);
@@ -1248,10 +1249,12 @@ public sealed class MutateSessionAuthoringHandler(
         if (blocks is { Count: > 0 } && comp.SupportsArticleBlocks)
         {
             var bSpec = blocks[0];
+            var savedBlockIndices = comp.ArticleBlocks.ToDictionary(b => b.Id, b => b.Index, StringComparer.OrdinalIgnoreCase);
             var matRes = await SpecMaterializer.MaterializeArticleBlockAsync(
                 comp, specId, bSpec, fullWs, fullWs, sidecarFileReader, ResolveImgAsync, cancellationToken);
             if (!matRes.IsSuccess)
             {
+                RestoreBlockIndices(comp, savedBlockIndices);
                 pendingList.Add(PendingSpecItem.Create(
                     specId, comp.Id, sortIndex, topic, subtype,
                     content.Mode, rawDataJson, bodyFile, notes, refKey, stageIndex,
@@ -1260,6 +1263,7 @@ public sealed class MutateSessionAuthoringHandler(
                 return;
             }
 
+            RestoreBlockIndices(comp, savedBlockIndices);
             var block = matRes.Value;
             if (!string.IsNullOrWhiteSpace(refKey))
                 block.SetRefKey(refKey);
@@ -1289,9 +1293,11 @@ public sealed class MutateSessionAuthoringHandler(
                 question.SetRefKey(refKey);
             if (stageIndex > 0)
                 question.SetStageIndex(stageIndex);
+            var savedQuestionIndices = comp.Quiz.Questions.ToDictionary(q => q.Id, q => q.Index, StringComparer.OrdinalIgnoreCase);
             var insertRes = comp.Quiz.InsertQuestion(question);
             if (!insertRes.IsSuccess)
             {
+                RestoreQuestionIndices(comp.Quiz, savedQuestionIndices);
                 pendingList.Add(PendingSpecItem.Create(
                     specId, comp.Id, sortIndex, topic, subtype,
                     content.Mode, rawDataJson, bodyFile, notes, refKey, stageIndex,
@@ -1299,6 +1305,7 @@ public sealed class MutateSessionAuthoringHandler(
                     validationError: insertRes.Error!.Description));
                 return;
             }
+            RestoreQuestionIndices(comp.Quiz, savedQuestionIndices);
             ((IIndexedEntity)question).SetIndexInternal(Math.Max(1, sortIndex));
             return;
         }
@@ -1512,11 +1519,21 @@ public sealed class MutateSessionAuthoringHandler(
 
         var block = comp.ArticleBlocks.FirstOrDefault(b => string.Equals(b.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         if (block is not null)
-            return comp.DeleteBlock(block.Id).IsSuccess;
+        {
+            var saved = comp.ArticleBlocks.ToDictionary(b => b.Id, b => b.Index, StringComparer.OrdinalIgnoreCase);
+            var ok = comp.DeleteBlock(block.Id).IsSuccess;
+            RestoreBlockIndices(comp, saved);
+            return ok;
+        }
 
         var question = comp.Quiz?.Questions.FirstOrDefault(q => string.Equals(q.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         if (question is not null && comp.Quiz is not null)
-            return comp.Quiz.DeleteQuestion(question.Id).IsSuccess;
+        {
+            var saved = comp.Quiz.Questions.ToDictionary(q => q.Id, q => q.Index, StringComparer.OrdinalIgnoreCase);
+            var ok = comp.Quiz.DeleteQuestion(question.Id).IsSuccess;
+            RestoreQuestionIndices(comp.Quiz, saved);
+            return ok;
+        }
 
         var cardIdx = comp.LinkCards.ToList().FindIndex(l =>
             string.Equals($"link_{l.Id}", trimmed, StringComparison.OrdinalIgnoreCase) ||
@@ -1561,13 +1578,31 @@ public sealed class MutateSessionAuthoringHandler(
         ApplySortOrder(entries);
     }
 
-    private static string? CloneSpecInComponent(SessionComponent comp, List<PendingSpecItem> pendingList, string specId)
+    private static void RestoreBlockIndices(SessionComponent comp, Dictionary<string, int> savedIndices)
+    {
+        foreach (var b in comp.ArticleBlocks)
+        {
+            if (savedIndices.TryGetValue(b.Id, out var idx))
+                ((IIndexedEntity)b).SetIndexInternal(idx);
+        }
+    }
+
+    private static void RestoreQuestionIndices(Quiz quiz, Dictionary<string, int> savedIndices)
+    {
+        foreach (var q in quiz.Questions)
+        {
+            if (savedIndices.TryGetValue(q.Id, out var idx))
+                ((IIndexedEntity)q).SetIndexInternal(idx);
+        }
+    }
+
+    private static string? CloneSpecInComponent(StudySession session, SessionComponent comp, List<PendingSpecItem> pendingList, string specId)
     {
         var trimmed = specId.Trim();
         var pending = FindPendingSpec(pendingList, comp.Id, trimmed);
         if (pending is not null)
         {
-            var newId = GenerateSpecId(pending.Topic, comp, pendingList);
+            var newId = GenerateSpecId(pending.Topic, session, pendingList);
             pendingList.Add(PendingSpecItem.Create(
                 newId, comp.Id, pending.SortIndex + 1, pending.Topic, pending.Subtype,
                 pending.ContentMode, pending.RawDataJson, pending.BodyFile, pending.Notes,
@@ -1579,9 +1614,11 @@ public sealed class MutateSessionAuthoringHandler(
         var block = comp.ArticleBlocks.FirstOrDefault(b => string.Equals(b.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         if (block is not null)
         {
-            var newId = GenerateSpecId(ArticleBlock.ToWireString(block.Kind), comp, pendingList);
+            var newId = GenerateSpecId(ArticleBlock.ToWireString(block.Kind), session, pendingList);
             var clone = block.CloneWithNewId(newId, comp.Id, newRefKey: null);
+            var saved = comp.ArticleBlocks.ToDictionary(b => b.Id, b => b.Index, StringComparer.OrdinalIgnoreCase);
             comp.InsertBlockAt(clone);
+            RestoreBlockIndices(comp, saved);
             ((IIndexedEntity)clone).SetIndexInternal(block.Index + 1);
             return newId;
         }
@@ -1589,9 +1626,11 @@ public sealed class MutateSessionAuthoringHandler(
         var question = comp.Quiz?.Questions.FirstOrDefault(q => string.Equals(q.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         if (question is not null && comp.Quiz is not null)
         {
-            var newId = GenerateSpecId(Question.ToWireString(question.Type), comp, pendingList);
+            var newId = GenerateSpecId(Question.ToWireString(question.Type), session, pendingList);
             var clone = question.CloneWithNewId(newId, comp.Quiz.Id, newRefKey: null);
+            var saved = comp.Quiz.Questions.ToDictionary(q => q.Id, q => q.Index, StringComparer.OrdinalIgnoreCase);
             comp.Quiz.InsertQuestion(clone);
+            RestoreQuestionIndices(comp.Quiz, saved);
             ((IIndexedEntity)clone).SetIndexInternal(question.Index + 1);
             return newId;
         }
@@ -1661,7 +1700,7 @@ public sealed class MutateSessionAuthoringHandler(
     {
         var prefix = kind switch
         {
-            ComponentKind.Quiz => "q",
+            ComponentKind.Quiz => "quiz_",
             ComponentKind.CaseStudy => "cs",
             _ => "a"
         };
@@ -1674,15 +1713,23 @@ public sealed class MutateSessionAuthoringHandler(
         return idGenerator.NewComponentId();
     }
 
-    private static string GenerateSpecId(string topic, SessionComponent comp, List<PendingSpecItem> pendingList)
+    private static HashSet<string> CollectAllSessionSpecIds(StudySession session, List<PendingSpecItem> pendingList)
     {
         var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var b in comp.ArticleBlocks) existing.Add(b.Id);
-        if (comp.Quiz is not null)
-            foreach (var q in comp.Quiz.Questions) existing.Add(q.Id);
-        foreach (var p in pendingList.Where(p => string.Equals(p.ComponentId, comp.Id, StringComparison.OrdinalIgnoreCase)))
+        foreach (var c in session.Components)
+        {
+            foreach (var b in c.ArticleBlocks) existing.Add(b.Id);
+            if (c.Quiz is not null)
+                foreach (var q in c.Quiz.Questions) existing.Add(q.Id);
+        }
+        foreach (var p in pendingList)
             existing.Add(p.Id);
+        return existing;
+    }
 
+    private static string GenerateSpecId(string topic, StudySession session, List<PendingSpecItem> pendingList)
+    {
+        var existing = CollectAllSessionSpecIds(session, pendingList);
         for (int i = 1; i < 10000; i++)
         {
             var candidate = $"{topic}_{i}";
@@ -1691,15 +1738,9 @@ public sealed class MutateSessionAuthoringHandler(
         return $"{topic}_{Guid.NewGuid().ToString("N")[..6]}";
     }
 
-    private static string EnsureUniqueSpecId(string desiredId, SessionComponent comp, List<PendingSpecItem> pendingList)
+    private static string EnsureUniqueSpecId(string desiredId, StudySession session, List<PendingSpecItem> pendingList)
     {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var b in comp.ArticleBlocks) existing.Add(b.Id);
-        if (comp.Quiz is not null)
-            foreach (var q in comp.Quiz.Questions) existing.Add(q.Id);
-        foreach (var p in pendingList.Where(p => string.Equals(p.ComponentId, comp.Id, StringComparison.OrdinalIgnoreCase)))
-            existing.Add(p.Id);
-
+        var existing = CollectAllSessionSpecIds(session, pendingList);
         if (!existing.Contains(desiredId)) return desiredId;
         for (int i = 2; i < 1000; i++)
         {
@@ -1714,7 +1755,7 @@ public sealed class MutateSessionAuthoringHandler(
         if (modes is { Count: > 0 })
         {
             var clean = modes.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (clean.Count > 0) return string.Join(", ", clean);
+            if (clean.Count > 0) return string.Join(' ', clean);
         }
         return string.IsNullOrWhiteSpace(explicitSubtype) ? null : explicitSubtype.Trim();
     }

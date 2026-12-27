@@ -7,8 +7,7 @@ using Meloberry.Application.Orchestration;
 using Meloberry.Cli.Abstractions;
 using Meloberry.Cli.Hosting;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Domain.Workspaces;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -55,10 +54,8 @@ public sealed partial class CliAgentsContractTests : IDisposable
         }
 
         Assert.True(extracted.Count >= 15, $"Expected at least 15 emitted mby commands across agent docs/prompts, found {extracted.Count}.");
-        Assert.Contains(extracted, x => x.CommandLine.Contains("draft finalize", StringComparison.OrdinalIgnoreCase) &&
-                                        x.CommandLine.Contains("--export-target", StringComparison.OrdinalIgnoreCase) &&
-                                        x.CommandLine.Contains("--package-out", StringComparison.OrdinalIgnoreCase) &&
-                                        x.CommandLine.Contains("--include-layout", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(extracted, x => x.CommandLine.Contains("session save", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(extracted, x => x.CommandLine.Contains("pkg export", StringComparison.OrdinalIgnoreCase));
 
         var violations = new List<string>();
         foreach (var (sourceName, commandLine) in extracted)
@@ -72,9 +69,9 @@ public sealed partial class CliAgentsContractTests : IDisposable
     }
 
     [Fact]
-    public async Task DraftFinalize_ExportTargetMbypkgAndBoth_WithPackageOutAndIncludeLayout_WorkEndToEnd()
+    public async Task SessionSave_BuildAndPkgExport_WithThemeVerifyAndIncludeLayout_WorkEndToEnd()
     {
-        var ws = _fx.SubDir("finalize_pkg_ws");
+        var ws = _fx.SubDir("save_pkg_ws");
         var contentDir = Path.Combine(ws, "content");
         Directory.CreateDirectory(contentDir);
         Directory.CreateDirectory(Path.Combine(ws, "assets"));
@@ -116,19 +113,20 @@ public sealed partial class CliAgentsContractTests : IDisposable
             }
             """);
 
-        var syncC = new TestConsole();
-        var syncExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "sync", jsonPath, "--workspace", ws, "--json"],
-            syncC, _fx.AppDataDir);
-        Assert.True(syncExit == ExitCodes.Success, $"sync failed: {syncC.StandardOutput}\n{syncC.StandardError}");
+        var saveC = new TestConsole();
+        var saveExit = await CliApplicationRunner.ExecuteAsync(
+            ["session", "save", jsonPath, "--json"],
+            saveC, _fx.AppDataDir);
+        Assert.True(saveExit == ExitCodes.Success, $"session save failed: {saveC.StandardOutput}\n{saveC.StandardError}");
+        var sessionId = JsonDocument.Parse(saveC.StandardOutput).RootElement.GetProperty("data").GetProperty("targetId").GetString()!;
 
-        // 1. --export-target mbypkg --package-out <path> --include-layout
+        // 1. mby pkg export <sessionId> -o <path> --include-layout
         var pkgPath = Path.Combine(_fx.TempRoot, "exports", "hemo_custom.mbypkg");
         var pkgC = new TestConsole();
         var pkgExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "--export-target", "mbypkg", "--package-out", pkgPath, "--include-layout", "--json"],
+            ["pkg", "export", sessionId, "-o", pkgPath, "--include-layout", "--json"],
             pkgC, _fx.AppDataDir);
-        Assert.True(pkgExit == ExitCodes.Success, $"finalize mbypkg failed ({pkgExit}): {pkgC.StandardOutput}\n{pkgC.StandardError}");
+        Assert.True(pkgExit == ExitCodes.Success, $"pkg export failed ({pkgExit}): {pkgC.StandardOutput}\n{pkgC.StandardError}");
         Assert.True(File.Exists(pkgPath), $"Expected exported package at '{pkgPath}'.");
 
         using (var doc = JsonDocument.Parse(pkgC.StandardOutput))
@@ -138,27 +136,20 @@ public sealed partial class CliAgentsContractTests : IDisposable
             Assert.Equal(Path.GetFullPath(pkgPath), data.GetProperty("packagePath").GetString());
         }
 
-        // 2. --export-target webApp -o <webDir> --all-themes --include-layout --theme paper --verify --static-only
+        // 2. mby build <sessionId> -o <webDir> --all-themes --theme paper --verify --static-only
         var webOut = Path.Combine(_fx.TempRoot, "exports", "hemo_web");
         var webC = new TestConsole();
         var webExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "--export-target", "webApp", "-o", webOut, "--all-themes", "--include-layout", "--theme", "paper", "--verify", "--static-only", "--json"],
+            ["build", sessionId, "-o", webOut, "--all-themes", "--theme", "paper", "--verify", "--static-only", "--json"],
             webC, _fx.AppDataDir);
-        Assert.True(webExit == ExitCodes.Success, $"finalize webApp failed ({webExit}): {webC.StandardOutput}\n{webC.StandardError}");
+        Assert.True(webExit == ExitCodes.Success, $"build webApp failed ({webExit}): {webC.StandardOutput}\n{webC.StandardError}");
         Assert.True(File.Exists(Path.Combine(webOut, "index.html")));
         Assert.Contains("data-theme=\"paper\"", await File.ReadAllTextAsync(Path.Combine(webOut, "index.html")));
 
-        // 2b. --export-target localOnly compiles in-place without writing external artifacts
-        var localC = new TestConsole();
-        var localExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "--export-target", "localOnly", "--json"],
-            localC, _fx.AppDataDir);
-        Assert.True(localExit == ExitCodes.Success, $"finalize localOnly failed ({localExit}): {localC.StandardOutput}\n{localC.StandardError}");
-
-        // 3. Invalid --export-target returns ValidationError
+        // 3. Invalid --theme returns ValidationError
         var badC = new TestConsole();
         var badExit = await CliApplicationRunner.ExecuteAsync(
-            ["draft", "finalize", "--workspace", ws, "--export-target", "not-a-target", "--json"],
+            ["build", sessionId, "-o", Path.Combine(_fx.TempRoot, "exports", "bad_theme"), "--theme", "neon", "--json"],
             badC, _fx.AppDataDir);
         Assert.Equal(ExitCodes.ValidationError, badExit);
     }
@@ -183,23 +174,23 @@ public sealed partial class CliAgentsContractTests : IDisposable
                 docs.Add(($"WorkspaceDocsRenderer:{relPath}", text));
         }
 
-        var draftSnapshot = new WorkspaceDraftSnapshot(
+        var sessionSnapshot = new SessionEditorSnapshot(
+            SessionId: "Session_20261226_120000_001",
             Title: "Contract Test Module",
-            WorkflowMode: DraftWorkflowMode.LiveAgent,
+            WorkflowMode: SessionWorkflowMode.LiveAgent,
             WorkingDirectory: ".",
-            UsePdfExtraction: true,
-            AllowPlaceholdersOnFinalize: true);
-        var readiness = new DraftReadinessReport(
+            UsePdfExtraction: true);
+        var readiness = new SessionReadinessReport(
             IsReady: false,
             TotalSpecs: 1,
             FilledSpecs: 0,
             MissingSpecs: 1,
             Components: []);
 
-        foreach (var mode in new[] { DraftWorkflowMode.Direct, DraftWorkflowMode.LiveAgent })
+        foreach (var mode in new[] { SessionWorkflowMode.Direct, SessionWorkflowMode.LiveAgent })
         {
             var rendered = PromptRenderer.Render(new PromptRenderInput(
-                Draft: draftSnapshot,
+                Session: sessionSnapshot,
                 Readiness: readiness,
                 ModeOverride: mode,
                 PdfGuidanceEnabled: true,

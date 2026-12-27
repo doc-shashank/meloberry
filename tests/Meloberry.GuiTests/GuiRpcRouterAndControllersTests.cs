@@ -244,36 +244,43 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(specResp.GetProperty("ok").GetBoolean(), specResp.GetRawText());
             Assert.True(specResp.GetProperty("data").GetProperty("schemas").GetArrayLength() >= 1);
 
-            var canvasResp = await CallRpcAsync(router, "draft.canvas.html", new { workspacePath = fixture.WorkDir, appTheme = "paper" });
+            var created = await CallRpcAsync(router, "session.create", new { title = "Canvas & Prime", subject = "General", topic = "Basics" });
+            Assert.True(created.GetProperty("ok").GetBoolean(), created.GetRawText());
+            var sid = created.GetProperty("data").GetProperty("sessionId").GetString()!;
+
+            var canvasResp = await CallRpcAsync(router, "session.canvas.html", new { sessionId = sid, appTheme = "paper" });
             Assert.True(canvasResp.GetProperty("ok").GetBoolean(), canvasResp.GetRawText());
             Assert.Contains("data-app-theme=\"paper\"", canvasResp.GetProperty("data").GetProperty("html").GetString());
 
-            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "prompt", workspacePath = fixture.WorkDir });
+            var primeResp = await CallRpcAsync(router, "prime.generate", new { format = "prompt", sessionId = sid });
             Assert.True(primeResp.GetProperty("ok").GetBoolean(), primeResp.GetRawText());
             Assert.Matches(@"^\d+\.\d+\.\d+", primeResp.GetProperty("data").GetProperty("version").GetString() ?? "");
         }
     }
 
     [Fact]
-    public async Task DraftLayoutAndPresetControllers_RoundTripHeadlessly()
+    public async Task AuthoringLayoutAndPresetControllers_RoundTripHeadlessly()
     {
-        using var fixture = new WorkspaceTestFixture("mby_gui_draft");
+        using var fixture = new WorkspaceTestFixture("mby_gui_authoring");
         var (provider, router, transport, _) = CreateGuiHost(fixture);
         await using (provider)
         {
-            var draftGet = await CallRpcAsync(router, "draft.get");
-            Assert.True(draftGet.GetProperty("ok").GetBoolean(), draftGet.GetRawText());
+            var created = await CallRpcAsync(router, "session.create", new { title = "Initial", subject = "Neuro", topic = "Review" });
+            Assert.True(created.GetProperty("ok").GetBoolean(), created.GetRawText());
+            var sid = created.GetProperty("data").GetProperty("sessionId").GetString()!;
 
-            var mutate = await CallRpcAsync(router, "draft.mutate", new
+            var editorGet = await CallRpcAsync(router, "session.editor.get", new { sessionId = sid });
+            Assert.True(editorGet.GetProperty("ok").GetBoolean(), editorGet.GetRawText());
+            Assert.True(editorGet.GetProperty("data").TryGetProperty("readiness", out _));
+
+            var mutate = await CallRpcAsync(router, "session.mutate", new
             {
+                sessionId = sid,
                 op = "patch-meta",
                 title = "Neuroanatomy Rapid Review"
             });
             Assert.True(mutate.GetProperty("ok").GetBoolean(), mutate.GetRawText());
-            Assert.Equal("Neuroanatomy Rapid Review", mutate.GetProperty("data").GetProperty("draft").GetProperty("title").GetString());
-
-            var readiness = await CallRpcAsync(router, "draft.readiness");
-            Assert.True(readiness.GetProperty("ok").GetBoolean(), readiness.GetRawText());
+            Assert.Equal("Neuroanatomy Rapid Review", mutate.GetProperty("data").GetProperty("session").GetProperty("title").GetString());
 
             var presets = await CallRpcAsync(router, "preset.list");
             Assert.True(presets.GetProperty("ok").GetBoolean());
@@ -327,27 +334,33 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task DraftRpcController_RejectsUnrecognizedEnumTokensWithValidationError()
+    public async Task AuthoringRpcController_RejectsUnrecognizedEnumTokensWithValidationError()
     {
-        using var fixture = new WorkspaceTestFixture("mby_gui_draft_enum_err");
+        using var fixture = new WorkspaceTestFixture("mby_gui_authoring_enum_err");
         var (provider, router, _, _) = CreateGuiHost(fixture);
         await using (provider)
         {
-            var invalidWorkflow = await CallRpcAsync(router, "draft.mutate", new
+            var created = await CallRpcAsync(router, "session.create", new { title = "Enum Test", subject = "General", topic = "Enums" });
+            Assert.True(created.GetProperty("ok").GetBoolean(), created.GetRawText());
+            var sid = created.GetProperty("data").GetProperty("sessionId").GetString()!;
+
+            var invalidWorkflow = await CallRpcAsync(router, "session.mutate", new
             {
+                sessionId = sid,
                 op = "patch-meta",
                 workflowMode = "AgentAssisted"
             });
             Assert.False(invalidWorkflow.GetProperty("ok").GetBoolean());
-            Assert.Equal("Draft.InvalidEnumValue", invalidWorkflow.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("Session.InvalidEnumValue", invalidWorkflow.GetProperty("error").GetProperty("code").GetString());
 
-            var removedClassic = await CallRpcAsync(router, "draft.mutate", new
+            var removedClassic = await CallRpcAsync(router, "session.mutate", new
             {
+                sessionId = sid,
                 op = "patch-meta",
                 workflowMode = "classicPrompt"
             });
             Assert.False(removedClassic.GetProperty("ok").GetBoolean());
-            Assert.Equal("Draft.InvalidEnumValue", removedClassic.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("Session.InvalidEnumValue", removedClassic.GetProperty("error").GetProperty("code").GetString());
         }
     }
 
@@ -441,8 +454,13 @@ public sealed class GuiRpcRouterAndControllersTests
 
         await using (provider)
         {
-            var mutate = await CallRpcAsync(router, "draft.mutate", new
+            var created = await CallRpcAsync(router, "session.create", new { title = "Shell Test", subject = "General", topic = "Shell" });
+            Assert.True(created.GetProperty("ok").GetBoolean(), created.GetRawText());
+            var sid = created.GetProperty("data").GetProperty("sessionId").GetString()!;
+
+            var mutate = await CallRpcAsync(router, "session.mutate", new
             {
+                sessionId = sid,
                 op = "patch-meta",
                 title = "Single Event Check"
             });
@@ -474,7 +492,7 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task Phase4_ActivateWorkspace_ExternalCliMutation_ReorderAndFinalize()
+    public async Task Phase4_ActivateWorkspace_ExternalCliSave_ReorderAndExport()
     {
         var cliExe = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "Meloberry.Cli", "debug_win-x64", "mby.exe"));
@@ -495,62 +513,68 @@ public sealed class GuiRpcRouterAndControllersTests
             var activateResp = await CallRpcAsync(router, "workflow.activate", new
             {
                 workspacePath = projectDir,
-                container = "session",
                 title = "Phase 4 E2E",
-                description = "End-to-end CLI & GUI workflow test"
+                description = "End-to-end CLI & GUI workflow test",
+                ensureDefaultComponent = true
             });
             Assert.True(activateResp.GetProperty("ok").GetBoolean(), activateResp.GetRawText());
             Assert.True(File.Exists(Path.Combine(projectDir, "AGENTS.md")));
+            var sessionId = activateResp.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
 
-            // Invoke standalone CLI externally to add an Article component
-            var addCompExit = await RunExeAsync(projectDir, cliExe, $"draft comp add article --title \"Agent Article\" --workspace \"{projectDir}\" --json");
-            Assert.True(addCompExit.ExitCode == 0, $"CLI failed ({addCompExit.ExitCode}): {addCompExit.StdOut}\n{addCompExit.StdErr}");
+            // Invoke standalone CLI externally to save canonical session.json directly into the managed session
+            var irPath = Path.Combine(projectDir, "session.json");
+            await File.WriteAllTextAsync(irPath, """
+                {
+                  "schemaVersion": "0.0",
+                  "title": "Phase 4 E2E",
+                  "components": [
+                    { "id": "art_first", "kind": "article", "title": "First Article", "specs": [{ "id": "t1", "topic": "text", "data": { "text": "Intro note." } }] },
+                    { "id": "art_agent", "kind": "article", "title": "Agent Article", "specs": [{ "id": "t2", "topic": "text", "data": { "text": "Live agent note." } }] }
+                  ]
+                }
+                """);
+            var saveExit = await RunExeAsync(projectDir, cliExe, $"--app-data \"{fixture.AppDataDir}\" session save \"{irPath}\" --session {sessionId} --json");
+            Assert.True(saveExit.ExitCode == 0, $"CLI session save failed ({saveExit.ExitCode}): {saveExit.StdOut}\n{saveExit.StdErr}");
 
-            // Get latest draft and find the newly added Article component
-            var draftResp = await CallRpcAsync(router, "draft.get", new { workspacePath = projectDir });
-            Assert.True(draftResp.GetProperty("ok").GetBoolean(), draftResp.GetRawText());
-            var components = draftResp.GetProperty("data").GetProperty("draft").GetProperty("components");
+            // Get latest session editor snapshot and find the Agent Article component
+            var editorResp = await CallRpcAsync(router, "session.editor.get", new { sessionId });
+            Assert.True(editorResp.GetProperty("ok").GetBoolean(), editorResp.GetRawText());
+            var components = editorResp.GetProperty("data").GetProperty("session").GetProperty("components");
             var agentComp = components.EnumerateArray().FirstOrDefault(c => c.GetProperty("title").GetString() == "Agent Article");
             Assert.NotEqual(JsonValueKind.Undefined, agentComp.ValueKind);
             var agentCompId = agentComp.GetProperty("id").GetString()!;
 
-            // Invoke standalone CLI externally to add a spec with content
-            var addSpecExit = await RunExeAsync(projectDir, cliExe, $"draft spec add {agentCompId} text --data \"{{\\\"text\\\":\\\"Live agent note.\\\"}} \" --workspace \"{projectDir}\" --json");
-            Assert.True(addSpecExit.ExitCode == 0, $"CLI spec add failed ({addSpecExit.ExitCode}): {addSpecExit.StdOut}\n{addSpecExit.StdErr}");
-
             // Reorder components (move Agent Article to index 0)
-            var moveCompResp = await CallRpcAsync(router, "draft.mutate", new
+            var moveCompResp = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "move-comp",
-                workspacePath = projectDir,
+                sessionId,
                 componentId = agentCompId,
                 targetIndex = 0
             });
             Assert.True(moveCompResp.GetProperty("ok").GetBoolean(), moveCompResp.GetRawText());
-            Assert.Equal(agentCompId, moveCompResp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString());
+            Assert.Equal(agentCompId, moveCompResp.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString());
 
-            // Finalize to WebApp and .mbypkg separately
+            // Export to WebApp and .mbypkg separately
             var webOut = fixture.SubDir("phase4_web");
             var pkgOut = Path.Combine(fixture.WorkDir, "phase4.mbypkg");
-            var finalizeWebResp = await CallRpcAsync(router, "draft.finalize", new
+            var exportWebResp = await CallRpcAsync(router, "session.export", new
             {
-                workspacePath = projectDir,
+                sessionId,
                 exportTarget = "webApp",
                 outputDirectory = webOut,
-                includeAllThemes = true,
-                allowPlaceholders = true
+                includeAllThemes = true
             });
-            Assert.True(finalizeWebResp.GetProperty("ok").GetBoolean(), finalizeWebResp.GetRawText());
+            Assert.True(exportWebResp.GetProperty("ok").GetBoolean(), exportWebResp.GetRawText());
             Assert.True(File.Exists(Path.Combine(webOut, "index.html")));
 
-            var finalizePkgResp = await CallRpcAsync(router, "draft.finalize", new
+            var exportPkgResp = await CallRpcAsync(router, "session.export", new
             {
-                workspacePath = projectDir,
+                sessionId,
                 exportTarget = "mbypkg",
-                packageOutputPath = pkgOut,
-                allowPlaceholders = true
+                packageOutputPath = pkgOut
             });
-            Assert.True(finalizePkgResp.GetProperty("ok").GetBoolean(), finalizePkgResp.GetRawText());
+            Assert.True(exportPkgResp.GetProperty("ok").GetBoolean(), exportPkgResp.GetRawText());
             Assert.True(File.Exists(pkgOut));
         }
     }
@@ -563,35 +587,36 @@ public sealed class GuiRpcRouterAndControllersTests
         await using (provider)
         {
             var projectDir = fixture.SubDir("p5_create");
-            var assetsDir = Path.Combine(projectDir, "assets");
-            Directory.CreateDirectory(assetsDir);
-            var pngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
-            await File.WriteAllBytesAsync(Path.Combine(assetsDir, "diagram.png"), pngBytes);
-
             var actResp = await CallRpcAsync(router, "workflow.activate", new
             {
                 workspacePath = projectDir,
-                container = "session",
                 title = "Phase 5 RoundTrip",
                 ensureDefaultComponent = true
             });
             Assert.True(actResp.GetProperty("ok").GetBoolean(), actResp.GetRawText());
-            var comp1Id = actResp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+            var sid1 = actResp.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
+            var storage1 = actResp.GetProperty("data").GetProperty("session").GetProperty("workingDirectory").GetString()!;
+            var assetsDir = Path.Combine(storage1, "assets");
+            Directory.CreateDirectory(assetsDir);
+            var pngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            await File.WriteAllBytesAsync(Path.Combine(assetsDir, "diagram.png"), pngBytes);
 
-            var addImgSpec = await CallRpcAsync(router, "draft.mutate", new
+            var comp1Id = actResp.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString()!;
+
+            var addImgSpec = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "add-spec",
-                workspacePath = projectDir,
+                sessionId = sid1,
                 componentId = comp1Id,
                 topic = "image"
             });
             Assert.True(addImgSpec.GetProperty("ok").GetBoolean(), addImgSpec.GetRawText());
             var imgSpecId = addImgSpec.GetProperty("data").GetProperty("targetSpecId").GetString()!;
 
-            var setImg = await CallRpcAsync(router, "draft.mutate", new
+            var setImg = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "set-content",
-                workspacePath = projectDir,
+                sessionId = sid1,
                 componentId = comp1Id,
                 specId = imgSpecId,
                 contentMode = "data",
@@ -599,30 +624,30 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(setImg.GetProperty("ok").GetBoolean(), setImg.GetRawText());
 
-            var addComp2 = await CallRpcAsync(router, "draft.mutate", new
+            var addComp2 = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "add-comp",
-                workspacePath = projectDir,
+                sessionId = sid1,
                 componentKind = "article",
                 title = "Article Two"
             });
             Assert.True(addComp2.GetProperty("ok").GetBoolean(), addComp2.GetRawText());
             var comp2Id = addComp2.GetProperty("data").GetProperty("targetComponentId").GetString()!;
 
-            var addTextSpec = await CallRpcAsync(router, "draft.mutate", new
+            var addTextSpec = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "add-spec",
-                workspacePath = projectDir,
+                sessionId = sid1,
                 componentId = comp2Id,
                 topic = "text"
             });
             Assert.True(addTextSpec.GetProperty("ok").GetBoolean(), addTextSpec.GetRawText());
             var textSpecId = addTextSpec.GetProperty("data").GetProperty("targetSpecId").GetString()!;
 
-            var setText = await CallRpcAsync(router, "draft.mutate", new
+            var setText = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "set-content",
-                workspacePath = projectDir,
+                sessionId = sid1,
                 componentId = comp2Id,
                 specId = textSpecId,
                 contentMode = "data",
@@ -631,12 +656,12 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(setText.GetProperty("ok").GetBoolean(), setText.GetRawText());
 
             var originalPkg = Path.Combine(fixture.WorkDir, "original.mbypkg");
-            var fin1 = await CallRpcAsync(router, "draft.finalize", new
+            var fin1 = await CallRpcAsync(router, "session.export", new
             {
-                workspacePath = projectDir,
+                sessionId = sid1,
                 exportTarget = "mbypkg",
                 packageOutputPath = originalPkg,
-                allowPlaceholders = true
+                skipInvalid = true
             });
             Assert.True(fin1.GetProperty("ok").GetBoolean(), fin1.GetRawText());
             var originalBytes = await File.ReadAllBytesAsync(originalPkg);
@@ -659,13 +684,15 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(openEdit.GetProperty("ok").GetBoolean(), openEdit.GetRawText());
             var editData = openEdit.GetProperty("data");
+            var editSessionId = editData.GetProperty("importedWorkspaceId").GetString()!;
             Assert.True(editData.GetProperty("copiedAssetCount").GetInt32() >= 1);
+            Assert.True(File.Exists(Path.Combine(editDir, "session.json")));
             var agentsMdText = await File.ReadAllTextAsync(Path.Combine(editDir, "AGENTS.md"));
             Assert.Contains("Editing Existing `.mbypkg` Package", agentsMdText);
             Assert.Contains(originalPkg, agentsMdText);
-            Assert.Contains("--package-out", agentsMdText);
+            Assert.Contains("mby pkg export", agentsMdText);
 
-            var editComps = editData.GetProperty("draft").GetProperty("components");
+            var editComps = editData.GetProperty("session").GetProperty("components");
             Assert.Equal(2, editComps.GetArrayLength());
             var projectedImgSpec = editComps[0].GetProperty("orderedItems").EnumerateArray()
                 .First(s => s.GetProperty("topic").GetString() == "image");
@@ -677,29 +704,29 @@ public sealed class GuiRpcRouterAndControllersTests
                 .GetProperty("id").GetString()!;
 
             // Move Article Two to index 0 and add a callout spec
-            var moveResp = await CallRpcAsync(router, "draft.mutate", new
+            var moveResp = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "move-comp",
-                workspacePath = editDir,
+                sessionId = editSessionId,
                 componentId = editComp2Id,
                 targetIndex = 0
             });
             Assert.True(moveResp.GetProperty("ok").GetBoolean(), moveResp.GetRawText());
 
-            var addCallout = await CallRpcAsync(router, "draft.mutate", new
+            var addCallout = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "add-spec",
-                workspacePath = editDir,
+                sessionId = editSessionId,
                 componentId = editComp2Id,
                 topic = "callout"
             });
             Assert.True(addCallout.GetProperty("ok").GetBoolean(), addCallout.GetRawText());
             var calloutId = addCallout.GetProperty("data").GetProperty("targetSpecId").GetString()!;
 
-            var setCallout = await CallRpcAsync(router, "draft.mutate", new
+            var setCallout = await CallRpcAsync(router, "session.mutate", new
             {
                 op = "set-content",
-                workspacePath = editDir,
+                sessionId = editSessionId,
                 componentId = editComp2Id,
                 specId = calloutId,
                 contentMode = "data",
@@ -708,12 +735,12 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(setCallout.GetProperty("ok").GetBoolean(), setCallout.GetRawText());
 
             var editedPkg = Path.Combine(fixture.WorkDir, "edited.mbypkg");
-            var fin2 = await CallRpcAsync(router, "draft.finalize", new
+            var fin2 = await CallRpcAsync(router, "session.export", new
             {
-                workspacePath = editDir,
+                sessionId = editSessionId,
                 exportTarget = "mbypkg",
                 packageOutputPath = editedPkg,
-                allowPlaceholders = true
+                skipInvalid = true
             });
             Assert.True(fin2.GetProperty("ok").GetBoolean(), fin2.GetRawText());
             Assert.Equal(originalBytes, await File.ReadAllBytesAsync(originalPkg));
@@ -727,7 +754,7 @@ public sealed class GuiRpcRouterAndControllersTests
                 activateAgentBridge = false
             });
             Assert.True(reopen.GetProperty("ok").GetBoolean(), reopen.GetRawText());
-            var verifyComps = reopen.GetProperty("data").GetProperty("draft").GetProperty("components");
+            var verifyComps = reopen.GetProperty("data").GetProperty("session").GetProperty("components");
             Assert.Equal(2, verifyComps.GetArrayLength());
             Assert.Equal("Article Two", verifyComps[0].GetProperty("title").GetString());
             Assert.Contains(
@@ -766,19 +793,21 @@ public sealed class GuiRpcRouterAndControllersTests
 
             // Create two valid .mbypkg files to verify temp cleanup on switch and close
             var p1Dir = fixture.SubDir("p6_src1");
-            var act1 = await CallRpcAsync(router, "workflow.activate", new { workspacePath = p1Dir, container = "session", title = "Pkg One", ensureDefaultComponent = true });
-            var c1Id = act1.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
-            await CallRpcAsync(router, "draft.mutate", new { workspacePath = p1Dir, op = "add-spec", componentId = c1Id, topic = "text" });
+            var act1 = await CallRpcAsync(router, "workflow.activate", new { workspacePath = p1Dir, title = "Pkg One", ensureDefaultComponent = true });
+            var s1Id = act1.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
+            var c1Id = act1.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString()!;
+            await CallRpcAsync(router, "session.mutate", new { sessionId = s1Id, op = "add-spec", componentId = c1Id, topic = "text", contentMode = "data", data = new { text = "Pkg One content." } });
             var pkg1 = Path.Combine(fixture.WorkDir, "pkg1.mbypkg");
-            var fin1 = await CallRpcAsync(router, "draft.finalize", new { workspacePath = p1Dir, exportTarget = "mbypkg", packageOutputPath = pkg1, allowPlaceholders = true });
+            var fin1 = await CallRpcAsync(router, "session.export", new { sessionId = s1Id, exportTarget = "mbypkg", packageOutputPath = pkg1 });
             Assert.True(fin1.GetProperty("ok").GetBoolean(), fin1.GetRawText());
 
             var p2Dir = fixture.SubDir("p6_src2");
-            var act2 = await CallRpcAsync(router, "workflow.activate", new { workspacePath = p2Dir, container = "session", title = "Pkg Two", ensureDefaultComponent = true });
-            var c2Id = act2.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
-            await CallRpcAsync(router, "draft.mutate", new { workspacePath = p2Dir, op = "add-spec", componentId = c2Id, topic = "text" });
+            var act2 = await CallRpcAsync(router, "workflow.activate", new { workspacePath = p2Dir, title = "Pkg Two", ensureDefaultComponent = true });
+            var s2Id = act2.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
+            var c2Id = act2.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString()!;
+            await CallRpcAsync(router, "session.mutate", new { sessionId = s2Id, op = "add-spec", componentId = c2Id, topic = "text", contentMode = "data", data = new { text = "Pkg Two content." } });
             var pkg2 = Path.Combine(fixture.WorkDir, "pkg2.mbypkg");
-            var fin2 = await CallRpcAsync(router, "draft.finalize", new { workspacePath = p2Dir, exportTarget = "mbypkg", packageOutputPath = pkg2, allowPlaceholders = true });
+            var fin2 = await CallRpcAsync(router, "session.export", new { sessionId = s2Id, exportTarget = "mbypkg", packageOutputPath = pkg2 });
             Assert.True(fin2.GetProperty("ok").GetBoolean(), fin2.GetRawText());
 
             var open1 = await CallRpcAsync(router, "viewer.open", new { targetPath = pkg1 });
@@ -1350,8 +1379,8 @@ public sealed class GuiRpcRouterAndControllersTests
 
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
             var data = actRes.GetProperty("data");
-            Assert.Equal("Neuroanatomy", data.GetProperty("draft").GetProperty("title").GetString());
-            Assert.Equal(2, data.GetProperty("draft").GetProperty("components").GetArrayLength());
+            Assert.Equal("Neuroanatomy", data.GetProperty("session").GetProperty("title").GetString());
+            Assert.Equal(2, data.GetProperty("session").GetProperty("components").GetArrayLength());
             Assert.True(data.GetProperty("exportedDocPaths").GetArrayLength() >= 5);
             Assert.True(File.Exists(Path.Combine(wsDir, "AGENTS.md")));
             Assert.True(File.Exists(Path.Combine(wsDir, "mby_builder.py")));
@@ -1395,12 +1424,13 @@ public sealed class GuiRpcRouterAndControllersTests
             fakePort.NextCaption = "Figure 2.1: Cardiac Chambers";
             fakePort.NextMasks = [new NormalizedMaskBoxDto(0, 0.12, 0.25, 0.18, 0.08, "Aorta", "solid")];
 
-            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", title = "Anatomy", agenticMode = false });
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, title = "Anatomy", agenticMode = false });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+            var sid = actRes.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
 
-            var addQuiz = await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-comp", componentKind = "quiz", title = "Q1" });
+            var addQuiz = await CallRpcAsync(router, "session.mutate", new { sessionId = sid, op = "add-comp", componentKind = "quiz", title = "Q1" });
             var quizId = addQuiz.GetProperty("data").GetProperty("targetComponentId").GetString()!;
-            var addRelabel = await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-spec", componentId = quizId, topic = "relabel" });
+            var addRelabel = await CallRpcAsync(router, "session.mutate", new { sessionId = sid, op = "add-spec", componentId = quizId, topic = "relabel" });
             var relabelSpecId = addRelabel.GetProperty("data").GetProperty("targetSpecId").GetString()!;
 
             var applyRelabel = await CallRpcAsync(router, "pdf.workbench.applyToSpec", new
@@ -1511,18 +1541,10 @@ public sealed class GuiRpcRouterAndControllersTests
     }
 
     [Fact]
-    public async Task DraftCanvasHtml_Renders19SpecModels_ResolvesWorkspaceImages_AndHandlesSyntaxErrors()
+    public async Task SessionCanvasHtml_Renders19SpecModels_ResolvesWorkspaceImages_AndHandlesSyntaxErrors()
     {
         using var fixture = new WorkspaceTestFixture("mby_gui_canvas_19spec");
         var wsDir = fixture.SubDir("ws_canvas");
-        var assetsDir = Path.Combine(wsDir, "assets");
-        var notesDir = Path.Combine(wsDir, "notes");
-        Directory.CreateDirectory(assetsDir);
-        Directory.CreateDirectory(notesDir);
-
-        var imgPath = Path.Combine(assetsDir, "heart.png");
-        await File.WriteAllBytesAsync(imgPath, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
-        await File.WriteAllTextAsync(Path.Combine(notesDir, "pearl.md"), ":::callout{tone=\"clinical\"}\nLinked clinical note.\n:::");
 
         var mockAssets = new MockAssetPreviewHost();
         var (provider, router, _, _) = CreateGuiHost(fixture, services =>
@@ -1533,15 +1555,25 @@ public sealed class GuiRpcRouterAndControllersTests
 
         await using (provider)
         {
-            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", title = "Cardio", agenticMode = false });
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, title = "Cardio", agenticMode = false });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+            var sid = actRes.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
+            var storageDir = actRes.GetProperty("data").GetProperty("session").GetProperty("workingDirectory").GetString()!;
+            var assetsDir = Path.Combine(storageDir, "assets");
+            var notesDir = Path.Combine(storageDir, "notes");
+            Directory.CreateDirectory(assetsDir);
+            Directory.CreateDirectory(notesDir);
 
-            var addArt = await CallRpcAsync(router, "draft.mutate", new { workspacePath = wsDir, op = "add-comp", componentKind = "article", title = "Heart" });
+            var imgPath = Path.Combine(assetsDir, "heart.png");
+            await File.WriteAllBytesAsync(imgPath, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+            await File.WriteAllTextAsync(Path.Combine(notesDir, "pearl.md"), "Linked clinical note.");
+
+            var addArt = await CallRpcAsync(router, "session.mutate", new { sessionId = sid, op = "add-comp", componentKind = "article", title = "Heart" });
             var artId = addArt.GetProperty("data").GetProperty("targetComponentId").GetString()!;
 
-            var addCallout = await CallRpcAsync(router, "draft.mutate", new
+            var addCallout = await CallRpcAsync(router, "session.mutate", new
             {
-                workspacePath = wsDir,
+                sessionId = sid,
                 op = "add-spec",
                 componentId = artId,
                 topic = "callout",
@@ -1551,9 +1583,9 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(addCallout.GetProperty("ok").GetBoolean(), addCallout.GetRawText());
 
-            var addImg = await CallRpcAsync(router, "draft.mutate", new
+            var addImg = await CallRpcAsync(router, "session.mutate", new
             {
-                workspacePath = wsDir,
+                sessionId = sid,
                 op = "add-spec",
                 componentId = artId,
                 topic = "image",
@@ -1562,7 +1594,7 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(addImg.GetProperty("ok").GetBoolean(), addImg.GetRawText());
 
-            var canvasRes = await CallRpcAsync(router, "draft.canvas.html", new { workspacePath = wsDir, componentId = artId, appTheme = "dark" });
+            var canvasRes = await CallRpcAsync(router, "session.canvas.html", new { sessionId = sid, componentId = artId, appTheme = "dark" });
             Assert.True(canvasRes.GetProperty("ok").GetBoolean(), canvasRes.GetRawText());
             var html = canvasRes.GetProperty("data").GetProperty("html").GetString()!;
 
@@ -1789,11 +1821,12 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.Contains("pdf.figure.ocr", PdfRpcController.SupportedMethods);
             Assert.Contains("pdf.equation.extract", PdfRpcController.SupportedMethods);
             Assert.Contains("pdf.workbench.batchApplyToSpec", PdfRpcController.SupportedMethods);
-            Assert.Contains("pdf.workbench.unpackToDraft", PdfRpcController.SupportedMethods);
+            Assert.Contains("pdf.workbench.unpackToSession", PdfRpcController.SupportedMethods);
             Assert.Contains("pdf.citation.open", PdfRpcController.SupportedMethods);
 
-            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, container = "session", agenticMode = false });
+            var actRes = await CallRpcAsync(router, "workflow.activate", new { workspacePath = wsDir, title = "PDF Parity", agenticMode = false, ensureDefaultComponent = true });
             Assert.True(actRes.GetProperty("ok").GetBoolean(), actRes.GetRawText());
+            var sid = actRes.GetProperty("data").GetProperty("session").GetProperty("sessionId").GetString()!;
 
             // 1. pdf.citation.open validates pageNumber and resolves fallback sourcePath cleanly
             var badCite = await CallRpcAsync(router, "pdf.citation.open", new { pageNumber = 0 });
@@ -1816,13 +1849,14 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.False(missingOcr.GetProperty("ok").GetBoolean());
             var missingEq = await CallRpcAsync(router, "pdf.equation.extract", new { });
             Assert.False(missingEq.GetProperty("ok").GetBoolean());
-            var missingUnpack = await CallRpcAsync(router, "pdf.workbench.unpackToDraft", new { });
+            var missingUnpack = await CallRpcAsync(router, "pdf.workbench.unpackToSession", new { });
             Assert.False(missingUnpack.GetProperty("ok").GetBoolean());
 
-            // 3. Atomic batch apply queues multiple items into the active draft
+            // 3. Atomic batch apply queues multiple items into the active session
             await TestAssets.WritePngAsync(Path.Combine(wsDir, "assets", "fig_2.1.png"));
             var batchRes = await CallRpcAsync(router, "pdf.workbench.batchApplyToSpec", new
             {
+                sessionId = sid,
                 workspacePath = wsDir,
                 items = new object[]
                 {
@@ -1870,25 +1904,25 @@ public sealed class GuiRpcRouterAndControllersTests
             var storageDir = created.GetProperty("data").GetProperty("storageDirectory").GetString()!;
             Assert.Equal(1, created.GetProperty("data").GetProperty("uploads").GetArrayLength());
 
-            // 3. session.study returns Session.DraftIncomplete on an empty incomplete Draft
-            var draftStudy = await CallRpcAsync(router, "session.study", new { sessionId });
-            Assert.False(draftStudy.GetProperty("ok").GetBoolean());
-            Assert.Equal("Session.DraftIncomplete", draftStudy.GetProperty("error").GetProperty("code").GetString());
+            // 3. session.study returns Session.NoRenderableContent on an empty session
+            var emptyStudy = await CallRpcAsync(router, "session.study", new { sessionId });
+            Assert.False(emptyStudy.GetProperty("ok").GetBoolean());
+            Assert.Equal("Session.NoRenderableContent", emptyStudy.GetProperty("error").GetProperty("code").GetString());
 
-            // Add a valid quiz question, check draft.readiness, export/import preset, then finalize with defaultExportDirectory
-            var addComp = await CallRpcAsync(router, "draft.mutate", new
+            // Add a valid quiz question + 1 incomplete pending question -> session.study succeeds partially with skippedItems!
+            var addComp = await CallRpcAsync(router, "session.mutate", new
             {
-                workspacePath = storageDir,
+                sessionId,
                 op = "add-comp",
                 componentKind = "quiz",
                 title = "Core Quiz"
             });
             Assert.True(addComp.GetProperty("ok").GetBoolean(), addComp.GetRawText());
-            var compId = addComp.GetProperty("data").GetProperty("draft").GetProperty("components")[0].GetProperty("id").GetString()!;
+            var compId = addComp.GetProperty("data").GetProperty("session").GetProperty("components")[0].GetProperty("id").GetString()!;
 
-            var addSpec = await CallRpcAsync(router, "draft.mutate", new
+            var addSpec = await CallRpcAsync(router, "session.mutate", new
             {
-                workspacePath = storageDir,
+                sessionId,
                 op = "add-spec",
                 componentId = compId,
                 topic = "mcq",
@@ -1906,9 +1940,36 @@ public sealed class GuiRpcRouterAndControllersTests
             });
             Assert.True(addSpec.GetProperty("ok").GetBoolean(), addSpec.GetRawText());
 
-            var readiness = await CallRpcAsync(router, "draft.readiness", new { workspacePath = storageDir });
-            Assert.True(readiness.GetProperty("ok").GetBoolean(), readiness.GetRawText());
-            Assert.True(readiness.GetProperty("data").GetProperty("isReady").GetBoolean());
+            var addPending = await CallRpcAsync(router, "session.mutate", new
+            {
+                sessionId,
+                op = "add-spec",
+                componentId = compId,
+                topic = "mcq"
+            });
+            Assert.True(addPending.GetProperty("ok").GetBoolean(), addPending.GetRawText());
+            var pendingSpecId = addPending.GetProperty("data").GetProperty("targetSpecId").GetString()!;
+
+            // Partial Study Reader works immediately and reports skippedItems[1]
+            var partialStudy = await CallRpcAsync(router, "session.study", new { sessionId });
+            Assert.True(partialStudy.GetProperty("ok").GetBoolean(), partialStudy.GetRawText());
+            Assert.StartsWith("http://127.0.0.1:", partialStudy.GetProperty("data").GetProperty("url").GetString());
+            Assert.Equal(1, partialStudy.GetProperty("data").GetProperty("skippedItems").GetArrayLength());
+            Assert.True((await CallRpcAsync(router, "viewer.close")).GetProperty("ok").GetBoolean());
+
+            // Remove pending spec so session is 100% ready
+            var rmPending = await CallRpcAsync(router, "session.mutate", new
+            {
+                sessionId,
+                op = "rm-spec",
+                componentId = compId,
+                specId = pendingSpecId
+            });
+            Assert.True(rmPending.GetProperty("ok").GetBoolean(), rmPending.GetRawText());
+
+            var editorCheck = await CallRpcAsync(router, "session.editor.get", new { sessionId });
+            Assert.True(editorCheck.GetProperty("ok").GetBoolean(), editorCheck.GetRawText());
+            Assert.True(editorCheck.GetProperty("data").GetProperty("readiness").GetProperty("isReady").GetBoolean());
 
             // 4. preset.export and preset.import round-trip
             var exportDir = fixture.SubDir("exports");
@@ -1916,7 +1977,7 @@ public sealed class GuiRpcRouterAndControllersTests
             var exportedPreset = await CallRpcAsync(router, "preset.export", new
             {
                 outputFilePath = presetFile,
-                workspacePath = storageDir,
+                sessionId,
                 name = "Cardio Quiz Template"
             });
             Assert.True(exportedPreset.GetProperty("ok").GetBoolean(), exportedPreset.GetRawText());
@@ -1926,21 +1987,22 @@ public sealed class GuiRpcRouterAndControllersTests
             Assert.True(importedPreset.GetProperty("ok").GetBoolean(), importedPreset.GetRawText());
             Assert.Equal("Cardio Quiz Template", importedPreset.GetProperty("data").GetProperty("name").GetString());
 
-            // 5. Finalize into defaultExportDirectory and open via session.study
-            var finRes = await CallRpcAsync(router, "draft.finalize", new
+            // 5. Export into defaultExportDirectory and open via session.study
+            var expRes = await CallRpcAsync(router, "session.export", new
             {
-                workspacePath = storageDir,
+                sessionId,
                 exportTarget = "mbypkg",
                 defaultExportDirectory = exportDir
             });
-            Assert.True(finRes.GetProperty("ok").GetBoolean(), finRes.GetRawText());
-            var pkgOut = finRes.GetProperty("data").GetProperty("packagePath").GetString()!;
+            Assert.True(expRes.GetProperty("ok").GetBoolean(), expRes.GetRawText());
+            var pkgOut = expRes.GetProperty("data").GetProperty("packagePath").GetString()!;
             Assert.StartsWith(exportDir, pkgOut, StringComparison.OrdinalIgnoreCase);
             Assert.True(File.Exists(pkgOut));
 
             var studyRes = await CallRpcAsync(router, "session.study", new { sessionId });
             Assert.True(studyRes.GetProperty("ok").GetBoolean(), studyRes.GetRawText());
             Assert.StartsWith("http://127.0.0.1:", studyRes.GetProperty("data").GetProperty("url").GetString());
+            Assert.Equal(0, studyRes.GetProperty("data").GetProperty("skippedItems").GetArrayLength());
             Assert.True((await CallRpcAsync(router, "viewer.close")).GetProperty("ok").GetBoolean());
 
             // 6. review.reconcile works cleanly across workspaces and review.exportDeck exports a due .mbypkg

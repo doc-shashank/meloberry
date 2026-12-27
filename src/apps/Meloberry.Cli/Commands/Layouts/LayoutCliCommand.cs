@@ -6,7 +6,7 @@ namespace Meloberry.Cli.Commands;
 
 public sealed class LayoutCliCommand : CliCommand
 {
-    private static readonly HashSet<string> AllowedFlags = new(StringComparer.OrdinalIgnoreCase) { "no-wait" };
+    private static readonly HashSet<string> EmptySet = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly IReadOnlyDictionary<string, SubcommandHelp> SubcommandDocs =
         new Dictionary<string, SubcommandHelp>(StringComparer.OrdinalIgnoreCase)
@@ -22,32 +22,22 @@ public sealed class LayoutCliCommand : CliCommand
             ["reset"] = new(
                 "layout reset [target] [property...]",
                 "Resets one or all layout profiles (or specific properties) back to defaults.",
-                Examples: ["mby layout reset mcq optionColumns --json", "mby layout reset --json"]),
-            ["edit"] = new(
-                "layout edit [target] [--no-wait]",
-                "Launches the local browser GUI Layout Editor.",
-                OptionsHelp: ["--no-wait  Exit immediately after printing the local GUI editor URL."],
-                Examples: ["mby layout edit fill-blank --no-wait --json"])
+                Examples: ["mby layout reset mcq optionColumns --json", "mby layout reset --json"])
         };
 
     public LayoutCliCommand()
         : base(new CommandDescriptor(
             Verb: "layout",
-            Usage: "layout <get [target] | set <target> <prop> <val> | reset [target] [prop...] | edit [target] [--no-wait]>",
-            Description: "Reads layout bounds, updates or resets 'global', base ('article', 'mcq', 'flashcard'), or per-spec (19 content specs) profile properties, or launches the local GUI layout editor.",
+            Usage: "layout <get [target] | set <target> <prop> <val> | reset [target] [prop...]>",
+            Description: "Reads layout bounds, updates or resets 'global', base ('article', 'mcq', 'flashcard'), or per-spec (19 content specs) profile properties.",
             HandlerType: typeof(Handler),
-            AllowedFlagOptions: AllowedFlags,
+            AllowedFlagOptions: EmptySet,
             Prerequisites: "Layout profiles persist in <app-data>/app_settings.db. Deck-global settings ('themeMode', 'slideTransitionMs') live on the 'global' target. Tier-1 base profiles ('article', 'mcq', 'flashcard') provide defaults inherited by Tier-2 per-spec profiles ('text'..'case').",
-            OptionsHelp:
-            [
-                "--no-wait   Exit immediately after printing the local GUI editor URL (used with 'layout edit')."
-            ],
             Examples:
             [
                 "mby layout get mcq --json",
                 "mby layout set article blockSpacingPx 24 --json",
-                "mby layout reset mcq optionColumns --json",
-                "mby layout edit fill-blank --no-wait --json"
+                "mby layout reset mcq optionColumns --json"
             ],
             Subcommands: SubcommandDocs))
     {
@@ -56,21 +46,14 @@ public sealed class LayoutCliCommand : CliCommand
     public sealed class Handler(
         GetLayoutBoundsHandler boundsHandler,
         SetLayoutPropertyHandler setHandler,
-        ResetLayoutProfileHandler resetHandler,
-        ILocalPreviewHost previewHost) : ICommandHandler
+        ResetLayoutProfileHandler resetHandler) : ICommandHandler
     {
         public async Task<int> InvokeAsync(CliInvocationContext context)
         {
             if (context.PositionalArgs.Count < 1)
-                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout <get|set|reset|edit> ...", context.GlobalOptions.Json);
+                return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout <get|set|reset> ...", context.GlobalOptions.Json);
 
             var sub = context.PositionalArgs[0].Trim().ToLowerInvariant();
-            if (!string.Equals(sub, "edit", StringComparison.Ordinal) && context.HasFlag("no-wait"))
-                return CliResultExtensions.WriteValidationError(
-                    context.Console,
-                    "Cli.UnsupportedOption",
-                    $"Option '--no-wait' is not supported by 'layout {sub}'. Use '--no-wait' only with 'layout edit'.",
-                    context.GlobalOptions.Json);
 
             if (sub == "get")
             {
@@ -170,16 +153,7 @@ public sealed class LayoutCliCommand : CliCommand
                 return ExitCodes.Success;
             }
 
-            if (sub == "edit")
-            {
-                if (context.PositionalArgs.Count > 2)
-                    return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: layout edit [target] [--no-wait]", context.GlobalOptions.Json);
-
-                var targetType = context.PositionalArgs.Count == 2 ? context.PositionalArgs[1] : "text";
-                return await previewHost.ServeLayoutEditorAsync(targetType, context.Console, context.HasFlag("no-wait"), context.GlobalOptions.Json, silent: context.GlobalOptions.Quiet, context.CancellationToken);
-            }
-
-            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown layout subcommand '{sub}'. Use 'get', 'set', 'reset', or 'edit'.", context.GlobalOptions.Json);
+            return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", $"Unknown layout subcommand '{sub}'. Use 'get', 'set', or 'reset'.", context.GlobalOptions.Json);
         }
     }
 }

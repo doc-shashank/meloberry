@@ -1,14 +1,12 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
 using Meloberry.Application.Packaging;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -22,14 +20,14 @@ public sealed class CaseStudyComponentTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public async Task CaseStudy_DraftToSqliteToMbypkgToWebApp_AndSrsReviewDeckVignetteAttachment_WorkEndToEnd()
+    public async Task CaseStudy_UnifiedStoreToMbypkgToWebApp_AndSrsReviewDeckVignetteAttachment_WorkEndToEnd()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
 
         var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
-        var mutate = scope.ServiceProvider.GetRequiredService<MutateDraftHandler>();
-        var finalize = scope.ServiceProvider.GetRequiredService<FinalizeDraftHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
+        var buildWeb = scope.ServiceProvider.GetRequiredService<BuildWebAppHandler>();
         var repo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
         var exportPkg = scope.ServiceProvider.GetRequiredService<ExportPackageHandler>();
         var importPkg = scope.ServiceProvider.GetRequiredService<ImportPackageHandler>();
@@ -46,28 +44,27 @@ public sealed class CaseStudyComponentTests : IDisposable
         await TestAssets.WritePngAsync(ecgPath);
 
         // 1. Add first-class CaseStudy component
-        var addComp = await mutate.HandleAsync(new MutateDraftCommand(
-            new DraftMutation.AddComponent(BlueprintComponentKind.CaseStudy, "Anterior STEMI Case"), ws));
+        var addComp = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.CaseStudy, "Anterior STEMI Case"), created.SessionId));
         Assert.True(addComp.IsSuccess, addComp.Error?.Description);
         var caseCompId = addComp.Value.TargetComponentId!;
 
         // Legacy 'case' question subtype is cleanly rejected
-        var legacyCase = await mutate.HandleAsync(new MutateDraftCommand(
-            new DraftMutation.AddSpec(caseCompId, "case", 1), ws));
+        var legacyCase = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(caseCompId, "case", 1), created.SessionId));
         Assert.False(legacyCase.IsSuccess);
 
         // Add vignette text + image blocks (still incomplete without questions)
         using var textDoc = JsonDocument.Parse("""{"text":"A 58-year-old male presents with crushing substernal chest pain and diaphoresis."}""");
         using var imgDoc = JsonDocument.Parse("""{"imagePath":"assets/ecg_stemi.png","caption":"12-lead ECG showing ST elevation in V1-V4."}""");
-        Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            new DraftMutation.AddSpec(caseCompId, "text", 1, ContentMode: BlueprintContentMode.Data, Data: textDoc.RootElement.Clone()), ws))).IsSuccess);
-        Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            new DraftMutation.AddSpec(caseCompId, "image", 1, ContentMode: BlueprintContentMode.Data, Data: imgDoc.RootElement.Clone()), ws))).IsSuccess);
+        Assert.True((await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(caseCompId, "text", 1, ContentMode: SpecContentMode.Data, Data: textDoc.RootElement.Clone()), created.SessionId))).IsSuccess);
+        var imgAdd = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(caseCompId, "image", 1, ContentMode: SpecContentMode.Data, Data: imgDoc.RootElement.Clone()), created.SessionId));
+        Assert.True(imgAdd.IsSuccess, imgAdd.Error?.Description);
 
         // Readiness must be false until at least 1 question is present
-        var draftRepo = scope.ServiceProvider.GetRequiredService<IDraftRepository>();
-        var halfDraft = (await draftRepo.LoadOrCreateDefaultAsync(ws)).Value;
-        Assert.False(halfDraft.EvaluateReadiness().IsReady);
+        Assert.False(imgAdd.Value.Readiness.IsReady);
 
         // Add native Case Study MCQ question
         using var mcqDoc = JsonDocument.Parse("""
@@ -80,21 +77,18 @@ public sealed class CaseStudyComponentTests : IDisposable
               "explanation": "ST elevations in V1-V4 localize to the anterior wall supplied by the LAD."
             }
             """);
-        Assert.True((await mutate.HandleAsync(new MutateDraftCommand(
-            new DraftMutation.AddSpec(caseCompId, "mcq", 1, ContentMode: BlueprintContentMode.Data, Data: mcqDoc.RootElement.Clone()), ws))).IsSuccess);
+        var mcqAdd = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(caseCompId, "mcq", 1, ContentMode: SpecContentMode.Data, Data: mcqDoc.RootElement.Clone()), created.SessionId));
+        Assert.True(mcqAdd.IsSuccess, mcqAdd.Error?.Description);
+        Assert.True(mcqAdd.Value.Readiness.IsReady);
 
-        var readyDraft = (await draftRepo.LoadOrCreateDefaultAsync(ws)).Value;
-        Assert.True(readyDraft.EvaluateReadiness().IsReady);
-
-        // 2. Finalize WebApp -> verify case-study slide + split-pane player assets
+        // 2. Build WebApp directly from unified <SessionId>.db -> verify case-study slide + split-pane player assets
         var webOut = _fx.SubDir("case_web_out");
-        var finRes = await finalize.HandleAsync(new FinalizeDraftCommand(
-            WorkspacePath: ws,
-            SessionId: created.SessionId,
+        var buildRes = await buildWeb.HandleAsync(new BuildWebAppCommand(
+            Address: created.SessionId,
             OutputDirectory: webOut,
-            ExportTarget: DraftExportTarget.WebApp,
             IncludeAllThemes: true));
-        Assert.True(finRes.IsSuccess, finRes.Error?.Description);
+        Assert.True(buildRes.IsSuccess, buildRes.Error?.Description);
         Assert.True(File.Exists(Path.Combine(webOut, "components", "questions", "case.js")));
         Assert.True(File.Exists(Path.Combine(webOut, "components", "questions", "case.css")));
         var appJs = await File.ReadAllTextAsync(Path.Combine(webOut, "app.js"));

@@ -93,13 +93,13 @@ public sealed class ReviewCliCommand : CliCommand
                 ],
                 Examples: ["mby review exam set Session_2026... --name \"Pathology Midterm\" --date 2026-05-15 --daily-cap 50 --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "name", "date", "daily-cap" }),
+                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "name", "date", "daily-cap" }),
             ["exam rm"] = new(
                 "review exam rm <wsId>",
                 "Removes an exam countdown target.",
                 Examples: ["mby review exam rm Session_2026... --json"],
                 AllowedFlagOptions: EmptySet,
-                AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
+                AllowedValueOptions: EmptySet),
             ["reconcile"] = new(
                 "review reconcile <wsId>",
                 "Reconciles SRS card IDs against stable refKey values for a persisted study session.",
@@ -345,18 +345,7 @@ public sealed class ReviewCliCommand : CliCommand
                     var wsId = context.PositionalArgs[1].Trim();
                     var foundSession = await workspaceRepository.FindSessionAsync(wsId, context.CancellationToken);
                     if (foundSession is null)
-                    {
-                        var cat = await workspaceRepository.GetCatalogEntryAsync(wsId, context.CancellationToken);
-                        if (cat is not null && string.Equals(cat.Status, "Draft", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return Result.Failure(new Error(
-                                "Session.NotPublished",
-                                $"Session '{wsId}' is still a draft and has not been finalized yet.",
-                                ErrorType.Validation,
-                                Hint: "Finalize the session before reconciling review card keys.")).ToExitCode(context.Console, context.GlobalOptions.Json);
-                        }
                         return Result.Failure(SessionErrors.NotFound(wsId)).ToExitCode(context.Console, context.GlobalOptions.Json);
-                    }
 
                     int reconciled = await reconcileRefKeyWorkflow.ReconcileWorkspaceAsync(wsId, resolvedSession: foundSession.Session, context.CancellationToken);
                     var payload = new { workspaceId = wsId, reconciledCount = reconciled };
@@ -498,10 +487,10 @@ public sealed class ReviewCliCommand : CliCommand
 
                 case "set":
                 {
-                    if (context.PositionalArgs.Count > 3)
+                    if (context.PositionalArgs.Count != 3)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam set <wsId> --name <text> --date <yyyy-MM-dd> [--daily-cap 40]", context.GlobalOptions.Json);
 
-                    var wsId = context.PositionalArgs.Count >= 3 ? context.PositionalArgs[2].Trim() : workspaceFilter;
+                    var wsId = context.PositionalArgs[2].Trim();
                     var name = context.GetOptionValue("name");
                     var rawDate = context.GetOptionValue("date");
                     if (string.IsNullOrWhiteSpace(wsId) || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(rawDate))
@@ -528,10 +517,10 @@ public sealed class ReviewCliCommand : CliCommand
 
                 case "rm":
                 {
-                    if (context.PositionalArgs.Count > 3)
+                    if (context.PositionalArgs.Count != 3)
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam rm <wsId>", context.GlobalOptions.Json);
 
-                    var wsId = context.PositionalArgs.Count >= 3 ? context.PositionalArgs[2].Trim() : workspaceFilter;
+                    var wsId = context.PositionalArgs[2].Trim();
                     if (string.IsNullOrWhiteSpace(wsId))
                         return CliResultExtensions.WriteValidationError(context.Console, "Cli.InvalidArgs", "Usage: review exam rm <wsId>", context.GlobalOptions.Json);
 

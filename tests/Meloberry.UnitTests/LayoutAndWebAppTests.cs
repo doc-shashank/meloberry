@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Meloberry.Application.Analytics;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Kernel;
 using Meloberry.Application.Layouts;
 using Meloberry.Application.Orchestration;
@@ -9,8 +8,8 @@ using Meloberry.Application.Verification;
 using Meloberry.Application.WebApp;
 using Meloberry.Application.Workspaces;
 using Meloberry.Domain.Analytics;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
 using Meloberry.Domain.Layouts;
 using Meloberry.Infrastructure.Layouts;
@@ -855,43 +854,47 @@ public sealed class LayoutAndWebAppTests : IDisposable
     }
 
     [Fact]
-    public async Task DraftCanvasPageBuilder_RendersFilledAndEmptySpecsWithThemeAndHitTargets()
+    public async Task SessionCanvasPageBuilder_RendersFilledAndEmptySpecsWithThemeAndHitTargets()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var mutate = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Drafting.MutateDraftHandler>();
-        var canvasHandler = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Orchestration.GetDraftCanvasHtmlHandler>();
+        var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
+        var canvasHandler = scope.ServiceProvider.GetRequiredService<GetSessionCanvasHtmlHandler>();
 
-        var addComp = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            new Meloberry.Application.Drafting.DraftMutation.AddComponent(
-                Meloberry.Domain.Drafting.Scaffolding.BlueprintComponentKind.Article,
-                "Renal Physiology"),
-            WorkspacePath: _fx.WorkDir));
+        var created = (await createSession.HandleAsync(new CreateManagedSessionCommand(
+            Title: "Renal Canvas",
+            Subject: "Physiology",
+            Topic: "Renal"))).Value;
+
+        var addComp = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.Article, "Renal Physiology"),
+            SessionId: created.SessionId));
         Assert.True(addComp.IsSuccess);
         var compId = addComp.Value.TargetComponentId!;
 
-        var addFilled = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            new Meloberry.Application.Drafting.DraftMutation.AddSpec(compId, "text"),
-            WorkspacePath: _fx.WorkDir));
+        var addFilled = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(compId, "text"),
+            SessionId: created.SessionId));
         Assert.True(addFilled.IsSuccess);
         var filledSpecId = addFilled.Value.TargetSpecId!;
 
-        var setFilled = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            new Meloberry.Application.Drafting.DraftMutation.SetSpecContent(
+        var setFilled = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.SetSpecContent(
                 compId,
                 filledSpecId,
-                Meloberry.Domain.Drafting.Scaffolding.BlueprintContentMode.Data,
-                Data: System.Text.Json.JsonSerializer.SerializeToElement(new { text = "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall." })),
-            WorkspacePath: _fx.WorkDir));
+                SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "## Glomerular Filtration\n\nPlasma is filtered across the glomerular capillary wall." })),
+            SessionId: created.SessionId));
         Assert.True(setFilled.IsSuccess);
 
-        var addEmpty = await mutate.HandleAsync(new Meloberry.Application.Drafting.MutateDraftCommand(
-            new Meloberry.Application.Drafting.DraftMutation.AddSpec(compId, "callout"),
-            WorkspacePath: _fx.WorkDir));
+        var addEmpty = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(compId, "callout"),
+            SessionId: created.SessionId));
         Assert.True(addEmpty.IsSuccess);
 
-        var res = await canvasHandler.HandleAsync(new Meloberry.Application.Orchestration.GetDraftCanvasHtmlQuery(
-            WorkspacePath: _fx.WorkDir,
+        var res = await canvasHandler.HandleAsync(new GetSessionCanvasHtmlQuery(
+            SessionId: created.SessionId,
             ComponentId: compId,
             AppTheme: "dark"));
         Assert.True(res.IsSuccess);

@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Meloberry.Application.AgentBridge;
 using Meloberry.Application.ContentSpecs;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Orchestration;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.ContentSpecs.Ir;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
 using Meloberry.Domain.Kernel;
+using Meloberry.Domain.Workspaces;
 using Meloberry.Infrastructure.ContentSpecs;
 using Meloberry.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,10 +21,10 @@ public sealed class SessionManifestAndDocsTests : IDisposable
     public void Dispose() => _fx.Dispose();
 
     [Fact]
-    public void DraftErrors_InvalidTopic_IncludesComponentContextAndOppositeKindHint()
+    public void SessionAuthoringErrors_InvalidTopic_IncludesComponentContextAndOppositeKindHint()
     {
-        var err = DraftErrors.InvalidTopic("mechanism", BlueprintComponentKind.Article, "a2", "Hemostasis");
-        Assert.Equal("Draft.InvalidTopic", err.Code);
+        var err = SessionAuthoringErrors.InvalidTopic("mechanism", ComponentKind.Article, "a2", "Hemostasis");
+        Assert.Equal("Session.InvalidTopic", err.Code);
         Assert.Contains("a2", err.Description);
         Assert.Contains("Hemostasis", err.Description);
         Assert.NotNull(err.Hint);
@@ -160,7 +160,7 @@ public sealed class SessionManifestAndDocsTests : IDisposable
     }
 
     [Fact]
-    public async Task ActivateWorkspace_WithPresetId_PrePopulatesDraftAndEmitsDocsAndSdk()
+    public async Task ActivateWorkspace_WithPresetId_PrePopulatesSessionAndEmitsDocsAndSdk()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
@@ -170,12 +170,14 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         var res = await activate.HandleAsync(new ActivateWorkspaceCommand(
             WorkspacePath: ws,
             Title: "Cardiology",
+            HasTitle: true,
             PresetId: "session-standard-study"));
 
         Assert.True(res.IsSuccess, res.Error?.Description);
-        Assert.Equal("Cardiology", res.Value.Draft.Title);
-        Assert.NotNull(res.Value.Draft.Components);
-        Assert.Equal(2, res.Value.Draft.Components!.Count);
+        Assert.NotNull(res.Value.Session);
+        Assert.Equal("Cardiology", res.Value.Session!.Title);
+        Assert.NotNull(res.Value.Session.Components);
+        Assert.Equal(2, res.Value.Session.Components!.Count);
         Assert.True(File.Exists(Path.Combine(ws, "AGENTS.md")));
         Assert.True(File.Exists(Path.Combine(ws, "mby_builder.py")));
         Assert.True(File.Exists(Path.Combine(ws, "docs", "INDEX.md")));
@@ -183,10 +185,11 @@ public sealed class SessionManifestAndDocsTests : IDisposable
         // Re-activating with a different PresetId must NOT clobber existing components
         var res2 = await activate.HandleAsync(new ActivateWorkspaceCommand(
             WorkspacePath: ws,
+            SessionId: res.Value.Session.SessionId,
             PresetId: "quiz-exam-drill"));
         Assert.True(res2.IsSuccess, res2.Error?.Description);
-        Assert.Equal(2, res2.Value.Draft.Components!.Count);
-        Assert.Equal("Core Concepts", res2.Value.Draft.Components[0].Title);
+        Assert.Equal(2, res2.Value.Session!.Components!.Count);
+        Assert.Equal("Core Concepts", res2.Value.Session.Components[0].Title);
     }
 
     [Fact]
@@ -298,56 +301,51 @@ public sealed class SessionManifestAndDocsTests : IDisposable
     }
 
     [Fact]
-    public async Task DraftContentValidator_RunsFullContentLint_And_OutOfBoundsErrorReportsValuesAndRange()
+    public async Task SessionAuthoring_RunsFullContentLint_And_OutOfBoundsErrorReportsValuesAndRange()
     {
         using var sp = _fx.CreateProvider();
         using var scope = sp.CreateScope();
-        var validator = scope.ServiceProvider.GetRequiredService<Meloberry.Application.Drafting.IDraftContentValidator>();
-        var ws = _fx.SubDir("full_lint_ws");
-        Directory.CreateDirectory(Path.Combine(ws, "assets"));
+        var create = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
+        var created = (await create.HandleAsync(new CreateManagedSessionCommand(Title: "Lint Coverage Check", Subject: "General", Topic: "Lint"))).Value;
+        var ws = created.StorageDirectory;
         await TestAssets.WritePngAsync(Path.Combine(ws, "assets", "fig1.png"));
 
-        var snap = new WorkspaceDraftSnapshot(
-            Title: "Lint Coverage Check",
-            WorkingDirectory: ws,
-            Components:
-            [
-                new BlueprintComponent("a1", BlueprintComponentKind.Article, "Art",
-                [
-                    new BlueprintSpecInstance("s_txt", "text", 1, Content: new BlueprintContentSource(
-                        BlueprintContentMode.Data, Data: JsonSerializer.SerializeToElement(new { text = "See [missing](mby://card/nonexistent_card)." }))),
-                    new BlueprintSpecInstance("s_diag", "diagram-explore", 1, Content: new BlueprintContentSource(
-                        BlueprintContentMode.Data,
-                        Data: JsonSerializer.SerializeToElement(new
-                        {
-                            imagePath = "assets/fig1.png",
-                            hotspots = new[] { new { label = "A", rect = new[] { 120.0, 40.0, 80.0, 30.0 }, note = "Pixel coords" } }
-                        })))
-                ]),
-                new BlueprintComponent("q1", BlueprintComponentKind.Quiz, "Quiz",
-                [
-                    new BlueprintSpecInstance("s_match", "match", 1, Content: new BlueprintContentSource(
-                        BlueprintContentMode.Data,
-                        Data: JsonSerializer.SerializeToElement(new
-                        {
-                            pairs = new[]
-                            {
-                                new { left = "Alpha", right = "Same" },
-                                new { left = "Beta", right = "Same" }
-                            }
-                        })))
-                ])
-            ]);
-        var draft = WorkspaceDraft.Rehydrate(snap, ws);
-        var issues = await validator.ValidateDraftAsync(draft, ws);
+        var aId = (await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.Article, "Art"), created.SessionId))).Value.TargetComponentId!;
+        await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(aId, "text", 1, ContentMode: SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new { text = "See [missing](mby://card/nonexistent_card)." })), created.SessionId));
+        var diagMut = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(aId, "diagram-explore", 1, ContentMode: SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new
+                {
+                    imagePath = "assets/fig1.png",
+                    hotspots = new[] { new { label = "A", rect = new[] { 120.0, 40.0, 80.0, 30.0 }, note = "Pixel coords" } }
+                })), created.SessionId));
+        Assert.True(diagMut.IsSuccess);
 
-        Assert.Contains(issues, i => i.ErrorCode == "Lint.DuplicateMatchItem");
-        Assert.Contains(issues, i => i.ErrorCode == "Lint.MissingLinkCard");
-        var boundsIssue = Assert.Single(issues, i => i.ErrorCode == "Json.InvalidSpec");
-        Assert.Contains("[120, 40, 80, 30]", boundsIssue.Message);
-        Assert.Contains("0..1", boundsIssue.Message);
-        Assert.NotNull(boundsIssue.Hint);
-        Assert.Contains("not pixel", boundsIssue.Hint, StringComparison.OrdinalIgnoreCase);
+        var qId = (await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddComponent(ComponentKind.Quiz, "Quiz"), created.SessionId))).Value.TargetComponentId!;
+        var matchMut = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(qId, "match", 1, ContentMode: SpecContentMode.Data,
+                Data: JsonSerializer.SerializeToElement(new
+                {
+                    pairs = new[]
+                    {
+                        new { left = "Alpha", right = "Same" },
+                        new { left = "Beta", right = "Same" }
+                    }
+                })), created.SessionId));
+        Assert.True(matchMut.IsSuccess);
+
+        var allSpecs = matchMut.Value.Readiness.Components.SelectMany(c => c.Specs).ToList();
+        Assert.Contains(allSpecs, s => s.ValidationErrorCode == "Lint.DuplicateMatchItem");
+        Assert.Contains(allSpecs, s => s.ValidationErrorCode == "Lint.MissingLinkCard");
+        var boundsSpec = Assert.Single(allSpecs, s => s.Topic == "diagram-explore");
+        Assert.False(boundsSpec.IsValid);
+        Assert.Contains("[120, 40, 80, 30]", boundsSpec.Reason ?? string.Empty);
+        Assert.Contains("0..1", boundsSpec.Reason ?? string.Empty);
 
         // N3: Slugify truncates cleanly on word boundary up to 48 chars
         var slug = RefKeyValidator.Slugify("Hemostasis and Thrombosis Coagulation Cascade Clinical Review", "study_module");

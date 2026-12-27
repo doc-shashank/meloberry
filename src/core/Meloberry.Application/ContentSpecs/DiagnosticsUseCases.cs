@@ -286,8 +286,22 @@ public sealed class LintHandler(
         foreach (var comp in sessionArticles)
         {
             var localCardIds = comp.LinkCards.Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var mdText in PayloadRules.EnumerateArticleBlockMarkdownStrings(comp))
-                await CheckLinksInMarkdownAsync(comp.Id, localCardIds, mdText);
+            foreach (var b in comp.ArticleBlocks)
+            {
+                if (DomainContentSpecRegistry.TryGetByBlockKind(b.Kind, out var descriptor))
+                {
+                    foreach (var mdText in descriptor.EnumerateBlockMarkdownStrings(b))
+                        await CheckLinksInMarkdownAsync(b.Id, localCardIds, mdText);
+                }
+            }
+            foreach (var card in comp.LinkCards)
+            {
+                var cardTargetId = $"{comp.Id}:link:{card.Id}";
+                if (!string.IsNullOrWhiteSpace(card.Title))
+                    await CheckLinksInMarkdownAsync(cardTargetId, localCardIds, card.Title);
+                if (!string.IsNullOrWhiteSpace(card.Text))
+                    await CheckLinksInMarkdownAsync(cardTargetId, localCardIds, card.Text);
+            }
         }
 
         foreach (var comp in session.Components.Where(c => c.SupportsQuestions && c.Quiz is not null))

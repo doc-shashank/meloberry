@@ -1,9 +1,8 @@
 using System.Text.Json;
-using Meloberry.Application.Drafting;
 using Meloberry.Application.Media;
 using Meloberry.Application.Orchestration;
-using Meloberry.Domain.Drafting.Drafts;
-using Meloberry.Domain.Drafting.Scaffolding;
+using Meloberry.Application.Workspaces;
+using Meloberry.Domain.ContentSpecs;
 using Meloberry.Domain.Kernel;
 using Meloberry.Infrastructure.Kernel;
 using Meloberry.Infrastructure.Media;
@@ -166,7 +165,7 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         using var scope = sp.CreateScope();
 
         var createSession = scope.ServiceProvider.GetRequiredService<CreateManagedSessionHandler>();
-        var draftRepo = scope.ServiceProvider.GetRequiredService<IDraftRepository>();
+        var mutate = scope.ServiceProvider.GetRequiredService<MutateSessionAuthoringHandler>();
         var scanHandler = scope.ServiceProvider.GetRequiredService<ScanUnusedSessionAssetsHandler>();
         var pruneHandler = scope.ServiceProvider.GetRequiredService<PruneUnusedSessionAssetsHandler>();
 
@@ -187,20 +186,16 @@ public sealed class MediaRefactorAndFeaturesTests : IDisposable
         await TestAssets.WritePngAsync(unusedImg);
         await File.WriteAllTextAsync(unusedSidecar, """{"boxes":[]}""");
 
-        // Reference only used_fig.png inside the draft
-        var draft = (await draftRepo.LoadOrCreateDefaultAsync(created.StorageDirectory)).Value;
-        var specRes = draft.AddSpec(
-            draft.Components[0].Id,
-            "image",
-            1,
-            null,
-            null,
-            null,
-            new BlueprintContentSource(
-                BlueprintContentMode.Data,
-                JsonDocument.Parse("""{"imagePath":"assets/used_fig.png"}""").RootElement.Clone()));
+        // Reference only used_fig.png inside the unified session store
+        var specRes = await mutate.HandleAsync(new MutateSessionAuthoringCommand(
+            new SessionMutation.AddSpec(
+                created.Session.Components![0].Id,
+                "image",
+                1,
+                ContentMode: SpecContentMode.Data,
+                Data: JsonDocument.Parse("""{"imagePath":"assets/used_fig.png"}""").RootElement.Clone()),
+            created.SessionId));
         Assert.True(specRes.IsSuccess, specRes.Error?.Description);
-        await draftRepo.SaveAsync(created.StorageDirectory, draft);
 
         var scanRes = await scanHandler.HandleAsync(new ScanUnusedSessionAssetsCommand(SessionId: created.SessionId));
         Assert.True(scanRes.IsSuccess, scanRes.Error?.Description);
