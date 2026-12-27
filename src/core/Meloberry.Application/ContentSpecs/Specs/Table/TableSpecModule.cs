@@ -27,7 +27,7 @@ public sealed class TableSpecModule : IContentSpecModule
                 // Article spec: table (headers/rows JSON or plain GFM pipe table via bodyFile)
                 { id?:string, topic:"table", bodyFile?:"content/*.md", data:{ title?:string, caption?:string, stickyFirstCol?:bool, hideableCols?:int[], headers?:string[], alignments?:("left"|"center"|"right")[], rows?:string[][], footnote?:string } }
                 """,
-            Command: "Inside article.specs[]",
+            Command: "Inside article or caseStudy specs[]",
             Summary: "First-class interactive study table with column masking, sticky first column, caption, and footnote.",
             DisallowUnmappedProperties: true,
             Fields:

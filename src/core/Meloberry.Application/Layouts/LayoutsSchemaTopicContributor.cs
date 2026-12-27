@@ -14,17 +14,17 @@ public sealed class LayoutsSchemaTopicContributor : ISchemaTopicContributor
         new(
             Topic: Topic,
             CompactSignature: """
-                // Layout bounds and global/tier/spec profiles (see layoutProperties[] for full bounds)
+                // Layout bounds and global/base/per-spec profiles (see layoutProperties[] for full bounds)
                 // mby layout get [targetType] [--json]
                 // mby layout set <targetType> <property> <value> [--json]
-                // mby layout reset <targetType> [property...] [--json]
+                // mby layout reset [targetType] [property...] [--json]
                 """,
-            Command: "mby layout <get|set|reset|edit> ...",
-            Summary: "Layout bounds and target property profiles (global, article, quiz, case-study, and 18 content specs).",
+            Command: "mby layout <get|set|reset> ...",
+            Summary: "Layout bounds and target property profiles (global, article, mcq, flashcard, case-study, and 18 content specs).",
             DisallowUnmappedProperties: false,
             Fields:
             [
-                new("targetType", "string", true, "Tier-0 'global', Tier-1 ('article'|'quiz'), or Tier-2 content spec topic."),
+                new("targetType", "string", true, "'global', a base profile ('article'|'mcq'|'flashcard'|'case-study'), or a content spec topic."),
                 new("property", "string", true, "Layout property name defined in layoutProperties[]."),
                 new("value", "string", true, "Bounded numeric, enum, boolean, or #RRGGBB/theme value.")
             ],

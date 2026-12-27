@@ -27,7 +27,7 @@ public sealed class FillBlankSpecModule : IContentSpecModule
                 // Quiz spec: fill-blank (free recall with {{primary | alias}} slots)
                 { id?:string, topic:"fill-blank", data:{ text:string, fuzzy?:bool, caseSensitive?:bool, placeholder?:string, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Free-recall fill-in-the-blank question with aliases, Greek/fuzzy tolerance, and self-grade override.",
             DisallowUnmappedProperties: true,
             Fields:

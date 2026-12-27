@@ -38,15 +38,15 @@ public sealed partial class BuildCliCommand : CliCommand
             OptionsHelp:
             [
                 "-o, --out <path>       Output WebApp directory (or .html path when --single-file is set).",
-                "--single-file          Compile into a single portable self-contained .html file (inlines CSS, JS, KaTeX, and base64 images).",
-                "--all-themes           Emit all 4 CSS themes (berry, light, dark, paper) and the postMessage theme override bridge.",
+                "--single-file          Compile into a single portable self-contained .html file.",
+                "--all-themes           Emit all 4 CSS themes (berry, light, dark, paper) and enable runtime theme switching.",
                 "--theme <name>         Override default CSS theme: berry, light, dark, or paper.",
                 "--verify               Run automated runtime verification after building (exits 2 on failure).",
                 "--static-only          Run static HTML/JS/CSS/asset integrity verification without launching a browser.",
                 "--timeout <sec>        Headless browser verification timeout in seconds (default 30, range 5..180).",
-                "--save-session         For one-shot session.json builds, persist the compiled session into LocalAppData.",
+                "--save-session         For one-shot session.json builds, save the compiled session to the managed library.",
                 "--session <id>         For session.json builds, update an existing managed session in place.",
-                "--attach-source <file> Attach source file(s) to the Vault for the target session (repeatable).",
+                "--attach-source <file> Attach source file(s) to the target session (repeatable; requires --save-session or --session <id> with session.json).",
                 "--skip-invalid         Opt-in partial build: omit incomplete/lint-failing items and report skippedItems[].",
                 "--preview              Serve built WebApp locally.",
                 "--no-wait              Exit immediately after printing preview URL (useful with --preview)."

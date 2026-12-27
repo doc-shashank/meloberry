@@ -18,7 +18,7 @@ public sealed class VerifySchemaTopicContributor : ISchemaTopicContributor
                 // mby verify <webDir|out.html> [--static-only] [--timeout 30] [--json]
                 """,
             Command: "mby verify <webDir|out.html> [--static-only] [--timeout 30]",
-            Summary: "Verifies compiled WebApp HTML/JS/CSS/DATA assets statically or via headless Edge/Chrome CDP (slides, images, overflow, KaTeX, console errors).",
+            Summary: "Verifies compiled WebApp HTML/JS/CSS/DATA assets statically or via headless browser inspection (slides, images, overflow, KaTeX, console errors).",
             DisallowUnmappedProperties: false,
             Fields:
             [

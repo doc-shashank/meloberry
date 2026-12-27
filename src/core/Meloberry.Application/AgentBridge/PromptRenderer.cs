@@ -171,7 +171,7 @@ public static partial class PromptRenderer
             sb.AppendLine($"- **Description**: {session.Description.Trim()}");
         if (!string.IsNullOrWhiteSpace(session.WorkingDirectory))
             sb.AppendLine($"- **Workspace**: `{session.WorkingDirectory}`");
-        sb.AppendLine($"- **Primary Tool**: `{cmd}` (streamlined 14-verb CLI)");
+        sb.AppendLine($"- **Primary Tool**: `{cmd}` (always pass `--json`)");
         sb.AppendLine($"- **Readiness**: {readiness.FilledSpecs}/{readiness.TotalSpecs} filled ({readiness.MissingSpecs} missing, {readiness.InvalidSpecs} invalid)");
         sb.AppendLine();
 
@@ -179,7 +179,7 @@ public static partial class PromptRenderer
 
         sb.AppendLine($"## CLI-First Execution Workflow (`{cmd}`)");
         sb.AppendLine();
-        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then validate and save/build directly into the unified session store.");
+        sb.AppendLine("Author your study session using the workspace Python SDK (`./mby_builder.py`) -> `./session.json`, then validate and save or build your study session.");
         sb.AppendLine();
         sb.AppendLine($"1. **Inspect docs & session**: Read `./AGENTS.md` + `./docs/python-sdk.md` (run `{cmd} prime --workspace . --json` if `./docs/` is missing).");
         int step = 2;
@@ -187,13 +187,13 @@ public static partial class PromptRenderer
         {
             var runtimeNote = pdfRuntimeReady
                 ? string.Empty
-                : $" *(Run `{cmd} pdf runtime install` first if the ONNX runtime/model has not been downloaded yet.)*";
+                : $" *(Run `{cmd} pdf runtime install` first if optional figure-detection models have not been installed yet.)*";
             sb.AppendLine($"{step++}. **Unpack PDF sources & figures (if needed)**: Run `{cmd} pdf unpack <pdf> --workspace . --pattern sections --json` to extract structured text + figures into `.meloberry/sources/` with a compact manifest (always proofread extracted captions/labels for ligature/OCR glitches).{runtimeNote}");
         }
-        sb.AppendLine($"{step++}. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit canonical `./session.json`.");
-        sb.AppendLine($"{step++}. **Validate Session IR**: Run `{cmd} check ./session.json --json` (exits `2` on any missing/invalid spec).");
+        sb.AppendLine($"{step++}. **Author via Python SDK**: Write long prose/tables in `./content/*.md` and wire components in `./build_study.py` using `from mby_builder import Session`, then run `python build_study.py` to emit `./session.json`.");
+        sb.AppendLine($"{step++}. **Validate Session**: Run `{cmd} check ./session.json --json` (exits `2` on any missing/invalid spec).");
         var sessFlag = !string.IsNullOrWhiteSpace(session.SessionId) ? $" --session {session.SessionId}" : string.Empty;
-        sb.AppendLine($"{step++}. **Save & Build**: Run `{cmd} session save ./session.json{sessFlag} --json` (to persist into the Studio library) or `{cmd} build ./session.json{sessFlag} --all-themes --verify --json` (to compile and verify the offline WebApp).");
+        sb.AppendLine($"{step++}. **Save & Build**: Run `{cmd} session save ./session.json{sessFlag} --json` (to save into the session library) or `{cmd} build ./session.json{sessFlag} --all-themes --verify --json` (to compile and verify the offline WebApp).");
         sb.AppendLine();
 
         AppendSourceMaterial(sb, session, cmd, includePdfHint: pdfGuidanceEnabled && session.UsePdfExtraction, pdfRuntimeReady: pdfRuntimeReady);
@@ -216,8 +216,8 @@ public static partial class PromptRenderer
         {
             sb.AppendLine($"- **Structure Rule**: No fixed spec sequence is locked yet — outline a logical multi-module curriculum (paired articles + quizzes) fitting `{SessionContainerLabel}` before authoring. You can also inspect starter presets via `mby preset list --json`.");
         }
-        sb.AppendLine("- **Canonical Session IR**: Emit strict JSON (`schemaVersion: \"0.0\"`) via `./mby_builder.py` -> `./session.json` (run `mby spec --schema --json` for the machine-readable JSON Schema). Use plain `./content/*.md` files via `bodyFile` for long prose or GFM pipe tables.");
-        sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (`assets/...`).");
+        sb.AppendLine("- **Session Authoring**: Emit `./session.json` via `./mby_builder.py` (run `mby spec --schema --json` for the machine-readable JSON Schema). Use plain `./content/*.md` files via `bodyFile` for long prose or GFM pipe tables.");
+        sb.AppendLine("- **Math & Assets**: Use KaTeX (`$inline$`, `$$block$$`) for equations. All `image` / `masks` paths must be workspace-relative (e.g., `assets/...` or `.meloberry/sources/...`).");
         sb.AppendLine();
     }
 
@@ -235,7 +235,7 @@ public static partial class PromptRenderer
             sb.AppendLine("### PDF Unpack & Figure Extraction (`mby pdf`)");
             sb.AppendLine("Unpack a textbook PDF into organized section Markdown + extracted figures (or extract individual figures into `./assets`):");
             if (!pdfRuntimeReady)
-                sb.AppendLine($"> **Note:** PDF ONNX runtime/model is not downloaded yet — run `{cmd} pdf runtime install` before unpacking/indexing/extracting.");
+                sb.AppendLine($"> **Note:** Optional figure-detection models are not installed yet — run `{cmd} pdf runtime install` for enhanced figure extraction.");
             sb.AppendLine("```bash");
             sb.AppendLine($"{cmd} pdf unpack <pdf> --workspace . --pattern sections --json");
             sb.AppendLine($"{cmd} pdf extract <pdf> \"Figure X.Y\" --workspace . --json");

@@ -31,7 +31,7 @@ public sealed class DiagramExploreSpecModule : IContentSpecModule
                 // Article spec: diagram-explore (interactive hotspot explorer over one unmasked image + mby pdf .meta.json or inline rect)
                 { id?:string, topic:"diagram-explore", data:{ imagePath:string, title?:string, caption?:string, alt?:string, masksPath?:string, hotspots:[{label:string,note:string,rect?:[x,y,w,h]}] } }
                 """,
-            Command: "Inside article.specs[]",
+            Command: "Inside article or caseStudy specs[]",
             Summary: "Interactive anatomical/conceptual diagram with clickable normalized hotspots revealing Markdown/KaTeX annotation cards.",
             DisallowUnmappedProperties: true,
             Fields:

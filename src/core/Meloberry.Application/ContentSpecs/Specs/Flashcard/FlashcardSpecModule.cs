@@ -39,7 +39,7 @@ public sealed class FlashcardSpecModule : IContentSpecModule
                 // Quiz spec: flashcard
                 { id?:string, topic:"flashcard", data:{ front:{text?:string,imagePath?:string,position?:"belowImage"|"aboveImage"}, back:{text?:string,imagePath?:string,position?:"belowImage"|"aboveImage"} }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Two-sided flashcard with text and/or image per face.",
             DisallowUnmappedProperties: true,
             Fields:

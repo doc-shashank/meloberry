@@ -47,7 +47,7 @@ public sealed class RelabelSpecModule : IContentSpecModule
                 // Quiz spec: relabel (single unmasked image + normalized [0..1] overlay boxes via inline rect or mby pdf .meta.json)
                 { id?:string, topic:"relabel", data:{ imagePath:string, prompt?:string, mode?:"reveal"|"bank"|"recall", style?:"solid"|"blur"|"pixelate"|"whiteout", masksPath?:string, include?:string[], boxes?:[{label:string,aliases?:string[],rect:[x,y,w,h]}], distractors?:string[], fuzzy?:bool, caseSensitive?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Interactive image-occlusion and diagram relabeling with reveal, word-bank, and typed recall modes over one unmasked image.",
             DisallowUnmappedProperties: true,
             Fields:

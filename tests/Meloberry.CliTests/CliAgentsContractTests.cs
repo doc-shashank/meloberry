@@ -44,7 +44,7 @@ public sealed partial class CliAgentsContractTests : IDisposable
         var commands = sp.GetServices<CliCommand>()
             .ToDictionary(c => c.Descriptor.Verb, StringComparer.OrdinalIgnoreCase);
 
-        var sources = CollectEmittedAgentDocuments();
+        var sources = CollectEmittedAgentDocuments(sp);
         var extracted = new List<(string Source, string CommandLine)>();
 
         foreach (var (sourceName, content) in sources)
@@ -66,6 +66,145 @@ public sealed partial class CliAgentsContractTests : IDisposable
         Assert.True(violations.Count == 0,
             "Agent-emitted CLI examples drifted from registered CommandDispatcher descriptors:\n" +
             string.Join('\n', violations));
+    }
+
+    [Fact]
+    public async Task EmittedAgentContracts_DoNotLeakInternalImplementationDetails()
+    {
+        var primeDocs = new List<(string Source, string Content)>();
+        var liveReady = ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(pdfRuntimeReady: true);
+        var liveMissing = ActivateWorkspaceHandler.BuildLiveCliWorkflowSection(pdfRuntimeReady: false);
+        var pkgSection = ActivateWorkspaceHandler.BuildEditingExistingPackageSection("C:/exports/demo.mbypkg");
+
+        primeDocs.Add(("AgentsMdRenderer:ready", AgentsMdRenderer.Render(
+            new AgentsMdRenderInput("mby", "0.5.4", ".", [liveReady, pkgSection]), ContentSpecRegistry.Default)));
+        primeDocs.Add(("AgentsMdRenderer:missingRuntime", AgentsMdRenderer.Render(
+            new AgentsMdRenderInput("mby", "0.5.4", ".", [liveMissing]), ContentSpecRegistry.Default)));
+
+        foreach (var (relPath, text) in WorkspaceDocsRenderer.RenderAll(ContentSpecRegistry.Default))
+            primeDocs.Add(($"WorkspaceDocsRenderer:{relPath}", text));
+
+        var sessionSnapshot = new SessionEditorSnapshot(
+            SessionId: "Session_20261226_120000_001",
+            Title: "Contract Test Module",
+            WorkflowMode: SessionWorkflowMode.LiveAgent,
+            WorkingDirectory: ".",
+            UsePdfExtraction: true);
+        var readiness = new SessionReadinessReport(IsReady: false, TotalSpecs: 1, FilledSpecs: 0, MissingSpecs: 1, Components: []);
+
+        foreach (var mode in new[] { SessionWorkflowMode.Direct, SessionWorkflowMode.LiveAgent })
+        {
+            foreach (var runtimeReady in new[] { false, true })
+            {
+                var rendered = PromptRenderer.Render(new PromptRenderInput(
+                    Session: sessionSnapshot,
+                    Readiness: readiness,
+                    ModeOverride: mode,
+                    PdfGuidanceEnabled: true,
+                    PdfRuntimeReady: runtimeReady));
+                primeDocs.Add(($"PromptRenderer:{mode}:{runtimeReady}", rendered.Markdown));
+            }
+        }
+
+        string[] primeBannedTerms =
+        [
+            "deduplicat", "SQLite", ".db", "LocalAppData", "pdf_cache",
+            "DocLayout-YOLO", "ONNX", "PDFium", "magic-byte", "postMessage",
+            "LayoutBoundsCatalog", "draft sync", "/api/analysis", "refKey",
+            "<figcaption>", "Media Vault", "Vault-"
+        ];
+
+        var violations = new List<string>();
+        foreach (var (source, content) in primeDocs)
+        {
+            foreach (var term in primeBannedTerms)
+            {
+                if (content.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    violations.Add($"[{source}] leaked internal term '{term}'");
+            }
+        }
+
+        string[] cliHelpBannedTerms =
+        [
+            "deduplicat", "LocalAppData", "DocLayout-YOLO", "ONNX", "PDFium",
+            "postMessage", "LayoutBoundsCatalog", "draft sync", "/api/analysis",
+            "app_settings.db", "review_schedule.db", "<SessionId>.db", "SHA-256",
+            "<figcaption>"
+        ];
+
+        using var sp = CliApplicationRunner.BuildServiceProvider(_fx.AppDataDir);
+        foreach (var cmd in sp.GetServices<CliCommand>())
+        {
+            var helpC = new TestConsole();
+            Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync([cmd.Descriptor.Verb, "--help", "--verbose"], helpC, _fx.AppDataDir));
+            foreach (var term in cliHelpBannedTerms)
+            {
+                if (helpC.StandardOutput.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    violations.Add($"[mby {cmd.Descriptor.Verb} --help] leaked internal term '{term}'");
+            }
+        }
+
+        var specC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "--verbose"], specC, _fx.AppDataDir));
+        foreach (var term in cliHelpBannedTerms)
+        {
+            if (specC.StandardOutput.Contains(term, StringComparison.OrdinalIgnoreCase))
+                violations.Add($"[mby spec --verbose] leaked internal term '{term}'");
+        }
+
+        Assert.True(violations.Count == 0, "Internal implementation leakage detected in agent contracts:\n" + string.Join('\n', violations));
+    }
+
+    [Fact]
+    public async Task StrictSessionIrJsonSchema_AndSpecMetadata_SupportCaseStudyAndAvoidDrift()
+    {
+        var schemaC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "--schema", "--json"], schemaC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(schemaC.StandardOutput))
+        {
+            var schema = doc.RootElement.GetProperty("data").GetProperty("sessionIrJsonSchema");
+            var compDef = schema.GetProperty("$defs").GetProperty("component");
+            var kinds = compDef.GetProperty("properties").GetProperty("kind").GetProperty("enum")
+                .EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.Contains("article", kinds);
+            Assert.Contains("quiz", kinds);
+            Assert.Contains("caseStudy", kinds);
+
+            var allOf = compDef.GetProperty("allOf").EnumerateArray().ToList();
+            var caseBranch = Assert.Single(allOf, b =>
+                b.GetProperty("if").GetProperty("properties").GetProperty("kind").GetProperty("const").GetString() == "caseStudy");
+            var caseThen = caseBranch.GetProperty("then");
+            Assert.Contains("quizType", caseThen.GetProperty("not").GetProperty("required").EnumerateArray().Select(e => e.GetString()));
+            var allowedCaseTopics = caseThen.GetProperty("properties").GetProperty("specs").GetProperty("items")
+                .GetProperty("properties").GetProperty("topic").GetProperty("enum")
+                .EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.Equal(ContentSpecRegistry.Default.All.Count, allowedCaseTopics.Count);
+            Assert.True(caseThen.GetProperty("properties").GetProperty("specs").TryGetProperty("contains", out _));
+        }
+
+        var quizSpecC = new TestConsole();
+        Assert.Equal(ExitCodes.Success, await CliApplicationRunner.ExecuteAsync(["spec", "quiz", "layouts", "build", "--json"], quizSpecC, _fx.AppDataDir));
+        using (var doc = JsonDocument.Parse(quizSpecC.StandardOutput))
+        {
+            var schemas = doc.RootElement.GetProperty("data").GetProperty("schemas").EnumerateArray().ToList();
+            var quizSig = schemas.Single(s => s.GetProperty("topic").GetString() == "quiz").GetProperty("compactSignature").GetString()!;
+            Assert.DoesNotContain("|case|", quizSig, StringComparison.OrdinalIgnoreCase);
+
+            var layoutsSchema = schemas.Single(s => s.GetProperty("topic").GetString() == "layouts");
+            Assert.DoesNotContain("edit", layoutsSchema.GetProperty("command").GetString()!, StringComparison.OrdinalIgnoreCase);
+            var targetField = layoutsSchema.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "targetType");
+            Assert.Contains("case-study", targetField.GetProperty("description").GetString()!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("'quiz'", targetField.GetProperty("description").GetString()!, StringComparison.OrdinalIgnoreCase);
+
+            var buildSchema = schemas.Single(s => s.GetProperty("topic").GetString() == "build");
+            Assert.Contains(buildSchema.GetProperty("fields").EnumerateArray(), f => f.GetProperty("name").GetString() == "--attach-source");
+        }
+
+        var sdk = WorkspaceDocsRenderer.LoadPythonBuilderSdk();
+        Assert.Contains("def check(", sdk, StringComparison.Ordinal);
+        Assert.Contains("def save(", sdk, StringComparison.Ordinal);
+        Assert.DoesNotContain("def sync(", sdk, StringComparison.Ordinal);
+        Assert.DoesNotContain("draft sync", sdk, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -154,7 +293,7 @@ public sealed partial class CliAgentsContractTests : IDisposable
         Assert.Equal(ExitCodes.ValidationError, badExit);
     }
 
-    private static List<(string Source, string Content)> CollectEmittedAgentDocuments()
+    private static List<(string Source, string Content)> CollectEmittedAgentDocuments(ServiceProvider sp)
     {
         var docs = new List<(string Source, string Content)>();
 
@@ -172,6 +311,27 @@ public sealed partial class CliAgentsContractTests : IDisposable
         {
             if (relPath.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 docs.Add(($"WorkspaceDocsRenderer:{relPath}", text));
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var schemaHandler = scope.ServiceProvider.GetRequiredService<GetSchemaHandler>();
+            var schemaRes = schemaHandler.HandleAsync(new GetSchemaQuery()).GetAwaiter().GetResult();
+            if (schemaRes.IsSuccess)
+            {
+                foreach (var topic in schemaRes.Value.Schemas)
+                {
+                    if (!string.IsNullOrWhiteSpace(topic.Command))
+                    {
+                        var cmdSnippets = topic.Command.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        foreach (var snippet in cmdSnippets)
+                        {
+                            if (snippet.StartsWith("mby ", StringComparison.Ordinal))
+                                docs.Add(($"GetSchema:{topic.Topic}:Command", $"`{snippet}`"));
+                        }
+                    }
+                }
+            }
         }
 
         var sessionSnapshot = new SessionEditorSnapshot(

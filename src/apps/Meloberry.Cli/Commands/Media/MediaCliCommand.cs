@@ -19,10 +19,10 @@ public sealed class MediaCliCommand : CliCommand
         {
             ["upload"] = new(
                 Usage: "media upload <file> [--session id] [--role source|asset]",
-                Description: "Ingests a file into the SHA-256 deduplicated Vault and links it to a managed session.",
+                Description: "Uploads a file into the shared media library and links it to a managed session.",
                 OptionsHelp:
                 [
-                    "--session <id>    Target managed session ID (defaults to .meloberry-session pointer).",
+                    "--session <id>    Target managed session ID (defaults to checked-out session).",
                     "--role <name>     Upload role: 'source' (default) or 'asset'."
                 ],
                 Examples: ["mby media upload ./lecture.pdf --session Session_2026... --json"],
@@ -30,13 +30,13 @@ public sealed class MediaCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "role" }),
             ["library"] = new(
                 Usage: "media library [--kind image|pdf|markdown|text] [--session id] [--limit 25] [--all]",
-                Description: "Inspects deduplicated Vault assets, storage savings, and reference counts.",
+                Description: "Lists uploaded media library assets and session usage.",
                 OptionsHelp:
                 [
                     "--kind <type>     Filter by media kind ('image', 'pdf', 'markdown', 'text').",
                     "--session <id>    Filter to assets linked to a specific session.",
                     "--limit <n>       Maximum assets returned (default 25, range 1..500).",
-                    "--all             Return all matching Vault assets without truncation."
+                    "--all             Return all matching library assets without truncation."
                 ],
                 Examples: ["mby media library --json", "mby media library --kind image --limit 10 --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
@@ -70,7 +70,7 @@ public sealed class MediaCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace", "limit" }),
             ["assets prune"] = new(
                 Usage: "media assets prune [sessionId] [--workspace dir]",
-                Description: "Deletes unused asset files inside a session/workspace directory (use 'mby media cleanup' for global Vault orphans).",
+                Description: "Deletes unused asset files inside a session/workspace directory (use 'mby media cleanup' for unlinked library files).",
                 OptionsHelp:
                 [
                     "--workspace <dir> Target workspace directory."
@@ -80,7 +80,7 @@ public sealed class MediaCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workspace" }),
             ["optimize"] = new(
                 Usage: "media optimize <sha256|shaPrefix|filePath> [--max-dim 1920] [--quality 85] [--to-jpeg]",
-                Description: "Resizes/recompresses a Vault image (by SHA-256 or unique prefix) or standalone image file.",
+                Description: "Resizes or recompresses a media library image (by ID/prefix) or standalone image file.",
                 OptionsHelp:
                 [
                     "--max-dim <px>      Max pixel dimension (default 1920, range 256..8192).",
@@ -92,7 +92,7 @@ public sealed class MediaCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "max-dim", "quality" }),
             ["cleanup"] = new(
                 Usage: "media cleanup",
-                Description: "Deletes orphaned Vault files that are no longer referenced by any session.",
+                Description: "Deletes orphaned media library files that are no longer linked to any session.",
                 Examples: ["mby media cleanup --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet)
@@ -102,14 +102,14 @@ public sealed class MediaCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "media",
             Usage: UsageText,
-            Description: "Manages deduplicated Uploads Vault media, session asset hygiene, image optimization, and orphan cleanup.",
+            Description: "Manages shared media library uploads, session asset hygiene, image optimization, and orphan cleanup.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
-            Prerequisites: "Uploaded materials are SHA-256 deduplicated under <app-data>/uploads/ and reference-counted across managed sessions.",
+            Prerequisites: "Uploaded materials are stored in the shared media library and linked to managed sessions.",
             OptionsHelp:
             [
-                "--session <id>      Explicit managed session ID (overrides .meloberry-session pointer).",
+                "--session <id>      Explicit managed session ID (overrides checked-out session).",
                 "--workspace <dir>   Target workspace directory for 'media assets'.",
                 "--role <name>       Upload role on 'media upload' (default 'source'; e.g. 'source' or 'asset').",
                 "--kind <type>       Filter 'media library' by media kind ('image', 'pdf', 'markdown', 'text').",
@@ -190,8 +190,8 @@ public sealed class MediaCliCommand : CliCommand
                     new UploadSessionAssetCommand(explicitId, sourcePath, role),
                     context.CancellationToken),
                 r => r.Deduplicated
-                    ? $"Linked existing Vault asset {r.AssetAlias} (SHA-256 deduplicated, {r.ByteLength} bytes)."
-                    : $"Uploaded {r.AssetAlias} to Vault ({r.ByteLength} bytes, sha256={r.Sha256[..12]}...).");
+                    ? $"Linked existing library asset {r.AssetAlias} ({r.ByteLength} bytes)."
+                    : $"Uploaded {r.AssetAlias} to media library ({r.ByteLength} bytes).");
         }
 
         private async Task<int> HandleLibraryAsync(CliInvocationContext context)

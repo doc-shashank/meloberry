@@ -39,7 +39,7 @@ public sealed class MechanismSpecModule : IContentSpecModule
                 // Quiz spec: mechanism (pathway/cascade ordering with parallel orderGroup steps & optional distractors)
                 { id?:string, topic:"mechanism", data:{ title?:string, steps:[{orderGroup?:int, text:string, isDistractor?:bool}], explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Pathway and cascade sequencing question supporting parallel/commutative step groups and distractor decoys.",
             DisallowUnmappedProperties: true,
             Fields:

@@ -30,7 +30,7 @@ public sealed class LinkSpecModule : IContentSpecModule
                 // Article spec: link (hover definition card referenced via [label](mby://card/<id>))
                 { id?:string, topic:"link", bodyFile?:"content/*.md", data:{ id:string, title?:string, text?:string, imagePath?:string } }
                 """,
-            Command: "Inside article.specs[]",
+            Command: "Inside article or caseStudy specs[]",
             Summary: "Article hover link card referenced inline via [text](mby://card/<id>).",
             DisallowUnmappedProperties: true,
             Fields:

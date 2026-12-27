@@ -23,7 +23,7 @@ public sealed class SpecCliCommand : CliCommand
                 "--nested             Include machine-readable schemas for nested item types (e.g., mcqOption, relabelBox, linkCard).",
                 "--templates          Include authoringHint and typed JSON starterData templates on content topics.",
                 "--subtype <variant>  Optional variant/mode token(s) for --templates (e.g. 'multi', 'spot-wrong', 'blur recall').",
-                "--schema             Emit strict JSON Schema (Draft 2020-12) for canonical session.json (schemaVersion '0.0')."
+                "--schema             Emit strict JSON Schema for session.json."
             ],
             Examples:
             [
@@ -141,9 +141,9 @@ public sealed class SpecCliCommand : CliCommand
             foreach (var s in res.Schemas)
             {
                 var scopeLabel = string.Equals(s.Category, "block", StringComparison.OrdinalIgnoreCase)
-                    ? "article-only"
+                    ? "article / caseStudy"
                     : string.Equals(s.Category, "question", StringComparison.OrdinalIgnoreCase)
-                        ? "quiz-only"
+                        ? "quiz / caseStudy"
                         : s.Category;
                 sb.AppendLine($"[{s.Topic}] ({scopeLabel}) {s.Summary}");
             }
@@ -161,9 +161,9 @@ public sealed class SpecCliCommand : CliCommand
             foreach (var s in res.Schemas)
             {
                 var scopeLabel = string.Equals(s.Category, "block", StringComparison.OrdinalIgnoreCase)
-                    ? "article-only"
+                    ? "article / caseStudy"
                     : string.Equals(s.Category, "question", StringComparison.OrdinalIgnoreCase)
-                        ? "quiz-only"
+                        ? "quiz / caseStudy"
                         : s.Category;
                 sb.AppendLine($"[{s.Topic}] ({scopeLabel}) {s.Summary}");
                 if (!string.IsNullOrWhiteSpace(s.AuthoringHint))
@@ -177,7 +177,7 @@ public sealed class SpecCliCommand : CliCommand
 
             if (res.LayoutProperties is { Count: > 0 })
             {
-                sb.AppendLine("// layouts (LayoutBoundsCatalog)");
+                sb.AppendLine("// layouts");
                 foreach (var p in res.LayoutProperties)
                 {
                     var bounds = p.AllowedValues is { Count: > 0 }
@@ -205,11 +205,11 @@ public sealed class SpecCliCommand : CliCommand
             if (res.SessionIrJsonSchema is { ValueKind: JsonValueKind.Object } schemaEl)
             {
                 sb.AppendLine();
-                sb.AppendLine("// sessionIrJsonSchema (Draft 2020-12)");
+                sb.AppendLine("// sessionIrJsonSchema");
                 sb.AppendLine(JsonSerializer.Serialize(schemaEl, MeloberryJsonOptions.IndentedCamelCase));
             }
 
-            sb.AppendLine("Canonical IR: session.json (schemaVersion: \"0.0\") | Run 'mby spec --schema --json' for Draft 2020-12 JSON Schema.");
+            sb.AppendLine("Session JSON: ./session.json | Run 'mby spec --schema --json' for the machine-readable JSON Schema.");
             sb.AppendLine("Exhaustive reference (subtypes, enums, good/bad practices): ./docs/python-sdk.md, ./docs/article-blocks.md, ./docs/quiz-questions.md");
             return sb.ToString().TrimEnd();
         }

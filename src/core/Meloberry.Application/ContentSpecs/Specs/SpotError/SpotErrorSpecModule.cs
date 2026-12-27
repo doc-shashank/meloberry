@@ -28,7 +28,7 @@ public sealed class SpotErrorSpecModule : IContentSpecModule
                 // Quiz spec: spot-error (tappable [span] chips with [~~wrong~~ -> correction | alias] error spans)
                 { id?:string, topic:"spot-error", data:{ text:string, imagePath?:string, requireFix?:bool, allowNoError?:bool, noError?:bool, explanation?:string }, layoutOverrides?:Record<string,string> }
                 """,
-            Command: "Inside quiz.specs[]",
+            Command: "Inside quiz or caseStudy specs[]",
             Summary: "Identify incorrect segment(s) in a statement, with optional image, correction input, and 'No error' trap.",
             DisallowUnmappedProperties: true,
             Fields:

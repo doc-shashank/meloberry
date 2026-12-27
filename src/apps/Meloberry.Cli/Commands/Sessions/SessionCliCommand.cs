@@ -21,18 +21,18 @@ public sealed class SessionCliCommand : CliCommand
         {
             ["list"] = new(
                 Usage: "session list [--limit 10] [--all]",
-                Description: "Lists recent (or all) managed LocalAppData study sessions.",
+                Description: "Lists recent (or all) managed study sessions.",
                 OptionsHelp:
                 [
                     "--limit <n>   Maximum recent sessions to return (default 10, range 1..500).",
-                    "--all         List all cataloged sessions instead of only recent ones."
+                    "--all         List all sessions instead of only recent ones."
                 ],
                 Examples: ["mby session list --json", "mby session list --limit 25 --json"],
                 AllowedFlagOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "all" },
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "limit" }),
             ["create"] = new(
                 Usage: "session create --subject <name> --topic <name> [--title text] [--desc text] [--preset id]",
-                Description: "Creates a new managed study session in LocalAppData with required Subject and Topic taxonomy.",
+                Description: "Creates a new managed study session with required Subject and Topic taxonomy.",
                 OptionsHelp:
                 [
                     "--subject <name>  Required Subject name (run 'mby session taxonomy list --json' first to reuse canonical names).",
@@ -46,13 +46,13 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "subject", "topic", "title", "desc", "preset" }),
             ["info"] = new(
                 Usage: "session info [sessionId]",
-                Description: "Inspects session catalog metadata, health diagnostics, pending spec count, and linked uploads.",
+                Description: "Inspects session metadata, health diagnostics, pending spec count, and linked uploads.",
                 Examples: ["mby session info Session_2026... --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["update"] = new(
                 Usage: "session update [sessionId] [--title text] [--desc text] [--subject name] [--topic name]",
-                Description: "Atomically updates a managed session's title, description, or taxonomy in <SessionId>.db and the catalog (at least one option required).",
+                Description: "Updates a managed session's title, description, or taxonomy (at least one option required).",
                 OptionsHelp:
                 [
                     "--title <text>    Updated session title.",
@@ -65,17 +65,17 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "title", "desc", "subject", "topic" }),
             ["rm"] = new(
                 Usage: "session rm <sessionId>",
-                Description: "Deletes a managed session and unlinks its Vault uploads.",
+                Description: "Deletes a managed session and unlinks its attached media.",
                 Examples: ["mby session rm Session_2026... --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: EmptySet),
             ["save"] = new(
                 Usage: "session save <session.json|-> [--session id] [--attach-source <file>...]",
-                Description: "Validates and persists canonical Session IR JSON into a managed <SessionId>.db (updates in place when --session or .meloberry-session is present, or creates a new session).",
+                Description: "Validates and saves session.json into the managed session library (updates in place when --session or a linked workbench is present, or creates a new session).",
                 OptionsHelp:
                 [
-                    "--session <id>         Target managed session ID to overwrite in place (defaults to .meloberry-session pointer if present).",
-                    "--attach-source <file> Attach a source file into the deduplicated Vault for this session (repeatable)."
+                    "--session <id>         Target managed session ID to overwrite in place (defaults to checked-out session if linked).",
+                    "--attach-source <file> Attach a source file to this session (repeatable)."
                 ],
                 Examples:
                 [
@@ -86,20 +86,20 @@ public sealed class SessionCliCommand : CliCommand
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "session", "attach-source" }),
             ["export-ir"] = new(
                 Usage: "session export-ir [sessionId] [-o, --out <file>]",
-                Description: "Projects a managed session's <SessionId>.db into canonical session.json IR (writes to -o file or stdout).",
-                OptionsHelp: ["-o, --out <file>  Destination canonical session.json file path."],
+                Description: "Exports a saved session to session.json (writes to -o file or stdout).",
+                OptionsHelp: ["-o, --out <file>  Destination session.json file path."],
                 Examples: ["mby session export-ir Session_2026... -o ./session.json --json"],
                 AllowedFlagOptions: EmptySet,
                 AllowedValueOptions: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "out" }),
             ["checkout"] = new(
                 Usage: "session checkout [sessionId] -o, --out <folder> [--no-uploads] [--no-session-json] [--metadata-only]",
-                Description: "Creates a disposable agent workbench folder linked via .meloberry-session (or exports metadata + session.json only with --metadata-only).",
+                Description: "Creates an authoring workbench folder linked to a managed session (or exports metadata + session.json only with --metadata-only).",
                 OptionsHelp:
                 [
                     "-o, --out <folder>  Destination workbench or export directory (required).",
-                    "--no-uploads        Skip copying read-only Vault uploads.",
-                    "--no-session-json   Skip writing canonical ./session.json during full workbench checkout.",
-                    "--metadata-only     Export session-metadata.json + session.json (and uploads unless --no-uploads) without pointer/AGENTS.md/docs."
+                    "--no-uploads        Skip copying attached source files.",
+                    "--no-session-json   Skip writing ./session.json during full workbench checkout.",
+                    "--metadata-only     Export session-metadata.json + session.json (and uploads unless --no-uploads) without AGENTS.md/docs."
                 ],
                 Examples:
                 [
@@ -151,27 +151,27 @@ public sealed class SessionCliCommand : CliCommand
         : base(new CommandDescriptor(
             Verb: "session",
             Usage: UsageText,
-            Description: "Manages LocalAppData study sessions, canonical IR persistence/export, agent workbenches, content census, and Subject/Topic taxonomy.",
+            Description: "Manages study sessions, session.json save/export, agent workbenches, content census, and Subject/Topic taxonomy.",
             HandlerType: typeof(Handler),
             AllowedFlagOptions: CommandDescriptor.UnionFlags(SubcommandDocs),
             AllowedValueOptions: CommandDescriptor.UnionValues(SubcommandDocs),
             AllowEmptyValueOptions: ClearableDesc,
-            Prerequisites: "Sessions live in <app-data>/sessions/<sessionId>/<sessionId>.db. Pass positional [sessionId] or omit it inside a checked-out workbench (.meloberry-session pointer).",
+            Prerequisites: "Pass a positional [sessionId], or omit it inside a checked-out workbench folder.",
             OptionsHelp:
             [
                 "--limit <n>            Maximum recent sessions to show on 'session list' (default 10, range 1..500).",
-                "--all                  List all cataloged sessions instead of only recent ones.",
+                "--all                  List all sessions instead of only recent ones.",
                 "--subject <name>       Subject name for 'create', 'update', or 'taxonomy list'.",
                 "--topic <name>         Subject-scoped Topic name for 'create' or 'update'.",
                 "--title <text>         Session title for 'create' or 'update'.",
                 "--desc <text>          Session description for 'create' or 'update'.",
                 "--preset <id>          Starter preset ID for 'create'.",
                 "--session <id>         Target managed session ID for 'save'.",
-                "--attach-source <file> Attach source file(s) to Vault during 'save' (repeatable).",
+                "--attach-source <file> Attach source file(s) to the session during 'save' (repeatable).",
                 "-o, --out <path>       Destination folder ('checkout') or file ('export-ir').",
-                "--no-uploads           Skip copying read-only Vault uploads during 'checkout'.",
-                "--no-session-json      Skip writing canonical ./session.json during 'checkout'.",
-                "--metadata-only        Export metadata + session.json only (no pointer/AGENTS.md/docs) during 'checkout'.",
+                "--no-uploads           Skip copying attached source files during 'checkout'.",
+                "--no-session-json      Skip writing ./session.json during 'checkout'.",
+                "--metadata-only        Export metadata + session.json only (no AGENTS.md/docs) during 'checkout'.",
                 "--status <state>       Filter 'taxonomy list' by 'active' or 'orphaned'."
             ],
             Examples:
