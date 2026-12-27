@@ -2,6 +2,7 @@ import { rpc, toast, esc } from "../../core/rpc.js";
 import { formatBytes, copyToClipboard } from "../../core/utils.js";
 import {
   appState,
+  subscribe,
   setState,
   setTheme,
   setExportDirectory,
@@ -12,6 +13,7 @@ import { formatWorkspaceLabel } from "./chrome.js";
 const $ = (id) => document.getElementById(id);
 
 let settingsReqId = 0;
+let settingsUnsub = null;
 
 export async function refreshToolchainStatus() {
   if (!rpc.isAvailable) return appState.toolchain;
@@ -334,16 +336,30 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
     }
   });
 
-  Promise.allSettled([rpc.call("pdf.config.get"), rpc.call("pdf.model.info")]).then(([cfgRes, modRes]) => {
+  Promise.allSettled([rpc.call("pdf.config.get"), rpc.call("pdf.model.catalog")]).then(([cfgRes, catRes]) => {
     if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
     const host = body.querySelector("#settingsPdfAdvancedHost");
     if (!host) return;
     const cfg = cfgRes.status === "fulfilled" ? cfgRes.value : null;
-    const mod = modRes.status === "fulfilled" ? modRes.value : null;
+    const catalog = catRes.status === "fulfilled" ? catRes.value : null;
+    const mod = catalog?.activeModel || null;
     if (!cfg && !mod) {
       host.textContent = "PDF configuration unavailable.";
       return;
     }
+
+    if (catalog) {
+      setState({ pdfModelCatalog: catalog, pdfModelInfo: mod }, "pdf-catalog-loaded");
+    }
+
+    const catalogModels = Array.isArray(catalog?.models) ? catalog.models : [];
+    const activeCatId = catalog?.activeCatalogModelId || mod?.catalogModelId || "";
+    const isCustomActive = Boolean(mod && !mod.isBuiltIn && !catalogModels.some((m) => m.id === activeCatId));
+    const formatCatalogOptionLabel = (m) => {
+      if (m.isBuiltInFallback) return `${m.displayName} [Built-in]`;
+      const sizeStr = formatBytes(m.isInstalled ? m.installedBytes : m.estimatedBytes);
+      return `${m.displayName} [${m.isInstalled ? "Installed" : "Download"} · ${sizeStr}]`;
+    };
 
     host.innerHTML = `
       <div class="settings-pdf-grid">
@@ -371,16 +387,92 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
         <label class="check-label"><input type="checkbox" id="spdfTightMasks" ${cfg?.tightLabelMasks ? "checked" : ""} /> Tight ink-snapping masks</label>
         <label class="check-label"><input type="checkbox" id="spdfPreserveVectors" ${cfg?.preserveVectors ? "checked" : ""} /> Preserve vector SVG</label>
       </div>
-      <div class="row gap-6 mt-8 wrap">
-        <input id="spdfModelPath" type="text" class="input input-sm" style="flex:1 1 200px;" value="${esc(mod?.modelPath || "")}" placeholder="Built-in / DocLayout-YOLO ONNX path..." readonly />
-        <button id="btnSpdfBrowseModel" class="btn btn-xs btn-ghost" type="button">Custom .onnx...</button>
-        <button id="btnSpdfResetModel" class="btn btn-xs btn-ghost" type="button">Reset Model</button>
+      <div class="settings-model-select-wrap mt-8">
+        <label class="field" style="flex:1 1 260px;">
+          <span>Layout Detection Model</span>
+          <select id="spdfModelSelect" class="select select-h30" style="font-variant-numeric:tabular-nums;">
+            ${catalogModels.map((m) => `
+              <option value="${esc(m.id)}" ${m.id === activeCatId ? "selected" : ""}>
+                ${esc(formatCatalogOptionLabel(m))}
+              </option>
+            `).join("")}
+            ${isCustomActive ? `<option value="__current_custom__" selected>Custom: ${esc(mod.modelName)} (${esc(mod.modelPath)})</option>` : ""}
+            <option value="__browse_custom__">Custom .onnx File...</option>
+          </select>
+        </label>
+        <div class="row gap-6 wrap mt-6">
+          <button id="btnSpdfBrowseModel" class="btn btn-xs btn-ghost" type="button">Custom .onnx...</button>
+          <button id="btnSpdfResetModel" class="btn btn-xs btn-ghost" type="button">Reset to Built-in Geometric</button>
+        </div>
+        <div id="spdfModelProgress" class="settings-model-progress muted" style="font-size:11.5px;margin-top:4px;font-variant-numeric:tabular-nums;">
+          ${mod ? `Active: ${esc(mod.modelName)} (${mod.inputWidth}×${mod.inputHeight} · ${esc(mod.inferenceEngine || "managed-fallback")})` : ""}
+        </div>
       </div>
       <div class="row-between gap-8 mt-8">
         <button id="btnSpdfResetDefaults" class="btn btn-xs btn-ghost" type="button">Reset Defaults</button>
         <button id="btnSpdfSaveDefaults" class="btn btn-xs btn-primary" type="button">Save PDF Defaults</button>
       </div>
     `;
+
+    const setModelBusy = (busy, message = "") => {
+      const sel = host.querySelector("#spdfModelSelect");
+      const browseBtn = host.querySelector("#btnSpdfBrowseModel");
+      const resetBtn = host.querySelector("#btnSpdfResetModel");
+      const progEl = host.querySelector("#spdfModelProgress");
+      if (sel) sel.disabled = busy;
+      if (browseBtn) browseBtn.disabled = busy;
+      if (resetBtn) resetBtn.disabled = busy;
+      if (progEl && message) progEl.textContent = message;
+    };
+
+    const pickCustomModel = async () => {
+      try {
+        const res = await rpc.call("shell.dialog.openFile", {
+          title: "Select Custom Layout ONNX Model",
+          filter: "ONNX Models (*.onnx)|*.onnx"
+        });
+        if (!res?.path) {
+          reopen();
+          return;
+        }
+        setModelBusy(true, "Validating custom ONNX model...");
+        const updated = await rpc.call("pdf.model.set", {
+          modelPath: res.path,
+          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
+          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
+        });
+        setState({ pdfModelInfo: updated }, "pdf-model-changed");
+        await refreshToolchainStatus();
+        toast("Updated layout ONNX model.", "ok");
+        reopen();
+      } catch (err) {
+        toast(err.message, "error");
+        setModelBusy(false);
+        reopen();
+      }
+    };
+
+    host.querySelector("#spdfModelSelect")?.addEventListener("change", async (e) => {
+      const chosen = e.target.value;
+      if (chosen === "__browse_custom__") {
+        await pickCustomModel();
+        return;
+      }
+      if (!chosen || chosen === "__current_custom__") return;
+      setModelBusy(true, "Switching layout model...");
+      try {
+        const updated = await rpc.call("pdf.model.selectCatalog", { catalogModelId: chosen });
+        setState({ pdfModelInfo: updated }, "pdf-model-changed");
+        await refreshToolchainStatus();
+        if (myReqId !== settingsReqId || modal.classList.contains("hidden")) return;
+        toast(`Active layout model: ${updated?.modelName || chosen}.`, "ok");
+        reopen();
+      } catch (err) {
+        toast(err.message || "Failed to activate layout model.", "error");
+        setModelBusy(false);
+        reopen();
+      }
+    });
 
     host.querySelector("#spdfConf")?.addEventListener("input", (e) => {
       const lbl = host.querySelector("#spdfConfVal");
@@ -418,33 +510,36 @@ export function openSettingsModal({ onClearPdfCache } = {}) {
         toast(err.message, "error");
       }
     });
-    host.querySelector("#btnSpdfBrowseModel")?.addEventListener("click", async () => {
-      try {
-        const res = await rpc.call("shell.dialog.openFile", {
-          title: "Select Custom Layout ONNX Model",
-          filter: "ONNX Models (*.onnx)|*.onnx"
-        });
-        if (!res?.path) return;
-        await rpc.call("pdf.model.set", {
-          modelPath: res.path,
-          confidenceThreshold: Number(host.querySelector("#spdfConf")?.value || 0.35),
-          iouThreshold: Number(host.querySelector("#spdfIou")?.value || 0.45)
-        });
-        toast("Updated layout ONNX model.", "ok");
-        reopen();
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
+    host.querySelector("#btnSpdfBrowseModel")?.addEventListener("click", () => void pickCustomModel());
     host.querySelector("#btnSpdfResetModel")?.addEventListener("click", async () => {
+      setModelBusy(true, "Resetting to Built-in Geometric...");
       try {
-        await rpc.call("pdf.model.reset", {});
-        toast("Reset layout ONNX model to default.", "ok");
+        const updated = await rpc.call("pdf.model.reset", {});
+        setState({ pdfModelInfo: updated }, "pdf-model-changed");
+        await refreshToolchainStatus();
+        toast("Reset layout model to Built-in Geometric.", "ok");
         reopen();
       } catch (err) {
         toast(err.message, "error");
+        setModelBusy(false);
       }
     });
+  });
+
+  if (settingsUnsub) {
+    settingsUnsub();
+    settingsUnsub = null;
+  }
+  settingsUnsub = subscribe((state, reason) => {
+    if (myReqId !== settingsReqId || modal.classList.contains("hidden")) {
+      settingsUnsub?.();
+      settingsUnsub = null;
+      return;
+    }
+    if (reason === "pdf-progress" && state.pdfProgress?.message) {
+      const progEl = body.querySelector("#spdfModelProgress");
+      if (progEl) progEl.textContent = state.pdfProgress.message;
+    }
   });
 
   rpc.call("shell.notices.get")

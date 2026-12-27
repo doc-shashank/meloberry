@@ -135,8 +135,19 @@ public sealed class ExtractPdfFiguresHandler(
             var vaultAsset = await uploadVaultStore.FindAssetByFileHashAsync(command.PdfPath, cancellationToken);
             if (vaultAsset is not null && !string.IsNullOrWhiteSpace(vaultAsset.PdfCacheKey))
             {
-                effectiveTarget = vaultAsset.PdfCacheKey;
-                usedVaultCacheKey = true;
+                var activeModelName = await pdfPort.GetActiveModelNameAsync(cancellationToken);
+                bool canReuse = true;
+                if (!string.IsNullOrWhiteSpace(activeModelName))
+                {
+                    var cachedSummary = await pdfPort.GetDocumentSummaryAsync(vaultAsset.PdfCacheKey, command.PdfPath, cancellationToken);
+                    canReuse = cachedSummary.IsSuccess &&
+                        string.Equals(cachedSummary.Value.ModelName, activeModelName, StringComparison.OrdinalIgnoreCase);
+                }
+                if (canReuse)
+                {
+                    effectiveTarget = vaultAsset.PdfCacheKey;
+                    usedVaultCacheKey = true;
+                }
             }
         }
 

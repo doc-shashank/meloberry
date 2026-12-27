@@ -620,7 +620,17 @@ public sealed record BatchApplyPdfItemsCommand(
     string Format = "png",
     int? Dpi = null,
     string Source = "gui",
-    string? OutputSubdirectory = null);
+    string? OutputSubdirectory = null,
+    bool? ObfuscateLabels = null,
+    bool? EmitCoords = null,
+    bool? IncludeCaption = null,
+    bool TightLabelMasks = false,
+    int? MaskPaddingPx = null,
+    string? MaskStyle = null,
+    string? MaskColorHex = null,
+    bool SplitPanels = false,
+    bool PreserveVectors = false,
+    string? TableFormat = null);
 
 public sealed record BatchAppliedPdfItemResult(
     string FigureId,
@@ -737,16 +747,27 @@ public sealed class BatchApplyPdfItemsHandler(
             if (!addSpecRes.IsSuccess) return addSpecRes.Error!;
             string specId = addSpecRes.Value.TargetSpecId!;
 
+            bool isInteractiveOverlayTopic = canonicalTopic is "relabel" or "question-relabel" or "diagram-explore" or "diagram_explore";
             var applyRes = await applyPdfToSpecHandler.HandleAsync(
                 new ApplyPdfToSpecCommand(
                     Target: item.FigureId,
                     WorkspaceDirectory: workspaceDir,
-                    SpecTopic: rawTopic,
+                    SpecTopic: canonicalTopic,
                     ComponentId: targetCompId,
                     SpecId: specId,
                     OutputSubdirectory: effectiveOutSubdir,
                     Format: command.Format,
                     Dpi: command.Dpi,
+                    IncludeCaption: command.IncludeCaption,
+                    ObfuscateLabels: isInteractiveOverlayTopic ? null : command.ObfuscateLabels,
+                    EmitCoords: command.EmitCoords,
+                    TableFormat: command.TableFormat,
+                    MaskStyle: command.MaskStyle,
+                    MaskColorHex: command.MaskColorHex,
+                    TightLabelMasks: command.TightLabelMasks,
+                    MaskPaddingPx: command.MaskPaddingPx,
+                    SplitPanels: command.SplitPanels,
+                    PreserveVectors: command.PreserveVectors,
                     LabelOverrides: item.LabelOverrides,
                     EquationLatex: resolvedLatex,
                     PreferEquationImage: preferEqImage,

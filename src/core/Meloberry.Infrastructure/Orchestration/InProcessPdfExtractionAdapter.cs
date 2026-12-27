@@ -17,6 +17,7 @@ namespace Meloberry.Infrastructure.Orchestration;
 public sealed class InProcessPdfExtractionAdapter(
     GetRuntimeStatusHandler runtimeStatusHandler,
     InstallRuntimeHandler installRuntimeHandler,
+    GetModelInfoHandler getModelInfoHandler,
     IngestPdfHandler ingestPdfHandler,
     GetTargetHandler getTargetHandler,
     ExtractFiguresHandler extractFiguresHandler,
@@ -29,6 +30,12 @@ public sealed class InProcessPdfExtractionAdapter(
     AddressResolver addressResolver) : IPdfFigureExtractionPort
 {
     public bool IsAvailable => true;
+
+    public async Task<string?> GetActiveModelNameAsync(CancellationToken ct = default)
+    {
+        var res = await getModelInfoHandler.HandleAsync(new GetModelInfoQuery(), ct);
+        return res.IsSuccess ? res.Value.ModelName : null;
+    }
 
     public async Task<Result<PdfRuntimeStatusDto>> GetRuntimeStatusAsync(CancellationToken ct = default)
     {

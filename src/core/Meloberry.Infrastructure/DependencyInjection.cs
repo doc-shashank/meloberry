@@ -158,6 +158,8 @@ public static class DependencyInjection
         services.AddSingleton<NativeOnnxRuntimeSessionHost>();
         services.AddSingleton<OnnxRuntimeManager>();
         services.AddSingleton<IOnnxRuntimeManager>(sp => sp.GetRequiredService<OnnxRuntimeManager>());
+        services.AddSingleton<LayoutModelCatalogService>();
+        services.AddSingleton<ILayoutModelCatalogService>(sp => sp.GetRequiredService<LayoutModelCatalogService>());
         services.AddSingleton<SqliteModelSettingsRepository>();
         services.AddSingleton<IModelSettingsRepository>(sp => sp.GetRequiredService<SqliteModelSettingsRepository>());
 

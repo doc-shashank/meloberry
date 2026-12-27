@@ -44,3 +44,46 @@ public interface IOnnxRuntimeManager
     Task<OnnxRuntimeStatus> EnsureReadyForInferenceAsync(
         bool allowAutoInstall, Action<string>? onProgress = null, bool requirePretrainedModel = true, CancellationToken cancellationToken = default);
 }
+
+public sealed record LayoutModelCatalogArtifactDto(
+    string FileName,
+    long EstimatedBytes,
+    bool IsPrimaryOnnx,
+    bool IsClassNamesSidecar,
+    bool IsInstalled,
+    long InstalledBytes);
+
+public sealed record LayoutModelCatalogEntryDto(
+    string Id,
+    string DisplayName,
+    string Description,
+    string RecommendedFor,
+    int InputWidth,
+    int InputHeight,
+    bool IsBuiltInFallback,
+    bool IsDefaultRecommended,
+    bool IsInstalled,
+    bool IsActive,
+    long EstimatedBytes,
+    long InstalledBytes,
+    string? PrimaryModelPath,
+    IReadOnlyList<LayoutModelCatalogArtifactDto> Artifacts);
+
+public sealed record ModelCatalogResponse(
+    IReadOnlyList<LayoutModelCatalogEntryDto> Models,
+    ModelInfoResponse ActiveModel,
+    bool RuntimeInstalled,
+    string? ActiveCatalogModelId);
+
+public interface ILayoutModelCatalogService
+{
+    IReadOnlyList<LayoutModelCatalogDescriptor> GetDescriptors();
+    Task<IReadOnlyList<LayoutModelCatalogEntryDto>> ListCatalogEntriesAsync(
+        OnnxModelProfile activeProfile,
+        CancellationToken cancellationToken = default);
+    Task<Result<string>> EnsureCatalogModelInstalledAsync(
+        string catalogModelId,
+        Action<string>? onProgress = null,
+        CancellationToken cancellationToken = default);
+    string? InferCatalogModelId(OnnxModelProfile profile);
+}

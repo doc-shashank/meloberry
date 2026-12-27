@@ -5,6 +5,10 @@ namespace Meloberry.Domain.Pdf.Models;
 public sealed class OnnxModelProfile
 {
     public const string BuiltInModelName = "heuristic-fallback";
+    public const string BuiltInCatalogId = "builtin-geometric";
+    public const string DocStructBenchCatalogId = "doclayout-yolo-docstructbench";
+    public const string DocLayNetCatalogId = "doclayout-yolo-doclaynet";
+    public const string DynamicAspectCatalogId = "doclayout-yolo-dynamic";
     public const string PretrainedModelName = "doclayout_yolo_docstructbench_imgsz1024.onnx";
     public const int PretrainedInputSize = 1024;
     public const double DefaultConfidenceThreshold = 0.35;
@@ -17,13 +21,15 @@ public sealed class OnnxModelProfile
 
     private OnnxModelProfile(
         string modelName, string modelPath, bool isBuiltIn, double confidenceThreshold, double iouThreshold,
-        int inputWidth, int inputHeight, int opsetVersion, long irVersion, List<string> supportedClasses)
+        int inputWidth, int inputHeight, int opsetVersion, long irVersion, List<string> supportedClasses,
+        string? catalogModelId = null)
     {
         ModelName = modelName; ModelPath = modelPath; IsBuiltIn = isBuiltIn;
         ConfidenceThreshold = confidenceThreshold; IouThreshold = iouThreshold;
         InputWidth = inputWidth; InputHeight = inputHeight;
         OpsetVersion = opsetVersion; IrVersion = irVersion;
         _supportedClasses = supportedClasses;
+        CatalogModelId = string.IsNullOrWhiteSpace(catalogModelId) ? null : catalogModelId.Trim();
     }
 
     public string ModelName { get; private set; }
@@ -35,15 +41,27 @@ public sealed class OnnxModelProfile
     public int InputHeight { get; private set; }
     public int OpsetVersion { get; private set; }
     public long IrVersion { get; private set; }
+    public string? CatalogModelId { get; private set; }
     public IReadOnlyList<string> SupportedClasses => _supportedClasses;
 
-    public static OnnxModelProfile CreateDefault(string builtInModelPath = "") =>
+    public static OnnxModelProfile CreateDefault(string builtInModelPath = "", string? catalogModelId = null) =>
         new(BuiltInModelName, builtInModelPath, true, DefaultConfidenceThreshold, DefaultIouThreshold,
-            DefaultInputSize, DefaultInputSize, DefaultOpsetVersion, 9, [.. DefaultClasses]);
+            DefaultInputSize, DefaultInputSize, DefaultOpsetVersion, 9, [.. DefaultClasses], catalogModelId);
+
+    public static OnnxModelProfile CreateBuiltInExplicit(
+        double confidenceThreshold = DefaultConfidenceThreshold,
+        double iouThreshold = DefaultIouThreshold)
+    {
+        double safeConf = double.IsNaN(confidenceThreshold) ? DefaultConfidenceThreshold : Math.Clamp(Math.Round(confidenceThreshold, 4), 0.05, 0.99);
+        double safeIou = double.IsNaN(iouThreshold) ? DefaultIouThreshold : Math.Clamp(Math.Round(iouThreshold, 4), 0.10, 0.95);
+        return new(BuiltInModelName, string.Empty, true, safeConf, safeIou,
+            DefaultInputSize, DefaultInputSize, DefaultOpsetVersion, 9, [.. DefaultClasses], BuiltInCatalogId);
+    }
 
     public static Result<OnnxModelProfile> CreateCustom(
         string modelName, string modelPath, double confidenceThreshold, double iouThreshold,
-        int inputWidth, int inputHeight, int opsetVersion, long irVersion, IEnumerable<string>? supportedClasses = null)
+        int inputWidth, int inputHeight, int opsetVersion, long irVersion, IEnumerable<string>? supportedClasses = null,
+        string? catalogModelId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
         ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
@@ -61,14 +79,15 @@ public sealed class OnnxModelProfile
 
         return new OnnxModelProfile(
             modelName.Trim(), modelPath.Trim(), false, Math.Round(confidenceThreshold, 4),
-            Math.Round(iouThreshold, 4), inputWidth, inputHeight, opsetVersion, irVersion, classes);
+            Math.Round(iouThreshold, 4), inputWidth, inputHeight, opsetVersion, irVersion, classes, catalogModelId);
     }
 
     public static OnnxModelProfile Rehydrate(
         string modelName, string modelPath, bool isBuiltIn, double confidenceThreshold, double iouThreshold,
-        int inputWidth, int inputHeight, int opsetVersion, long irVersion, IEnumerable<string> supportedClasses) =>
+        int inputWidth, int inputHeight, int opsetVersion, long irVersion, IEnumerable<string> supportedClasses,
+        string? catalogModelId = null) =>
         new(modelName, modelPath, isBuiltIn, confidenceThreshold, iouThreshold,
-            inputWidth, inputHeight, opsetVersion, irVersion, supportedClasses.ToList());
+            inputWidth, inputHeight, opsetVersion, irVersion, supportedClasses.ToList(), catalogModelId);
 
     public Result SetThresholds(double confidence, double? iou = null)
     {

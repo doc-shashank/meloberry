@@ -18,31 +18,39 @@ export function renderMaskStageHtml({
   const masks = figureDetail?.labelMasks || [];
   const figBox = figureDetail?.boundingBoxPts || { x: 0, y: 0, width: 100, height: 100 };
   const hasTableMd = Boolean(figurePreview?.markdownContent);
+  const isFit = zoomPct === "fit";
+  const zoomLabel = isFit ? "Fit" : `${zoomPct}%`;
+  const frameStyle = isFit
+    ? ""
+    : `style="width:${Math.round((figurePreview?.pixelWidth || 500) * (Number(zoomPct) / 100))}px;max-width:none;"`;
 
   return `
     <div class="pdf-wb-canvas-toolbar">
-      <div class="row gap-6 wrap">
-        <button type="button" id="wbAutoMaskBtn" class="btn btn-xs btn-primary">Auto-Detect Labels</button>
-        <button type="button" id="wbRunOcrBtn" class="btn btn-xs btn-ghost" ${runningOcr ? "disabled" : ""} title="Run local Windows 10/11 OCR on this cropped figure">${runningOcr ? "Running OCR..." : "Run Windows OCR"}</button>
-        ${(ocrResultByFig.get(selectedFigureId)?.words?.length || 0) > 0 ? `<button type="button" id="wbOcrToMasksBtn" class="btn btn-xs btn-ghost">Save OCR as Masks (${ocrResultByFig.get(selectedFigureId).words.length})</button>` : ""}
-        <button type="button" id="wbMaskRectBtn" class="btn btn-xs ${maskDrawMode === "rect" ? "btn-primary" : "btn-ghost"}">+ Draw Rect Mask</button>
-        <button type="button" id="wbMaskPolyBtn" class="btn btn-xs ${maskDrawMode === "poly" ? "btn-primary" : "btn-ghost"}">
-          ${maskDrawMode === "poly" ? `Polygon (${polyDraftPts.length} pts · DblClick or Finish)` : "+ Draw Polygon Mask"}
-        </button>
-        ${maskDrawMode === "poly" ? `<button type="button" id="wbFinishPolyBtn" class="btn btn-xs btn-primary" ${polyDraftPts.length < 3 ? "disabled" : ""}>Finish Polygon</button>` : ""}
-        <button type="button" id="wbClearMasksBtn" class="btn btn-xs btn-danger-ghost" ${masks.length === 0 ? "disabled" : ""}>Clear Masks</button>
+      <div class="pdf-wb-toolbar-clusters">
+        <div class="pdf-wb-toolbar-cluster" role="group" aria-label="Detect labels">
+          <button type="button" id="wbAutoMaskBtn" class="btn btn-xs btn-primary">Auto-Detect</button>
+          <button type="button" id="wbRunOcrBtn" class="btn btn-xs btn-ghost" ${runningOcr ? "disabled" : ""} title="Run local Windows 10/11 OCR on this cropped figure">${runningOcr ? "OCR..." : "Windows OCR"}</button>
+          ${(ocrResultByFig.get(selectedFigureId)?.words?.length || 0) > 0 ? `<button type="button" id="wbOcrToMasksBtn" class="btn btn-xs btn-ghost">Save OCR (${ocrResultByFig.get(selectedFigureId).words.length})</button>` : ""}
+        </div>
+        <span class="pdf-wb-toolbar-sep" aria-hidden="true"></span>
+        <div class="pdf-wb-toolbar-cluster" role="group" aria-label="Draw masks">
+          <button type="button" id="wbMaskRectBtn" class="btn btn-xs ${maskDrawMode === "rect" ? "btn-primary" : "btn-ghost"}">+ Rect</button>
+          <button type="button" id="wbMaskPolyBtn" class="btn btn-xs ${maskDrawMode === "poly" ? "btn-primary" : "btn-ghost"}">
+            ${maskDrawMode === "poly" ? `Poly (${polyDraftPts.length} pts)` : "+ Polygon"}
+          </button>
+          ${maskDrawMode === "poly" ? `<button type="button" id="wbFinishPolyBtn" class="btn btn-xs btn-primary" ${polyDraftPts.length < 3 ? "disabled" : ""}>Finish</button>` : ""}
+        </div>
+        <span class="pdf-wb-toolbar-sep" aria-hidden="true"></span>
+        <div class="pdf-wb-toolbar-cluster">
+          <button type="button" id="wbClearMasksBtn" class="btn btn-xs btn-danger-ghost" ${masks.length === 0 ? "disabled" : ""}>Clear Masks</button>
+        </div>
       </div>
-      <div class="row gap-6">
-        ${hasTableMd ? `
-          <div class="segmented segmented-inline">
-            <button type="button" class="seg-btn ${maskTab === "canvas" ? "active" : ""}" id="wbTabCanvas">Crop &amp; Masks</button>
-            <button type="button" class="seg-btn ${maskTab === "table" ? "active" : ""}" id="wbTabTable">GFM Table</button>
-          </div>
-        ` : ""}
-        <button type="button" class="btn btn-xs btn-ghost" id="wbZoomOut">-</button>
-        <span class="muted" style="font-size:11.5px;min-width:38px;text-align:center;">${zoomPct}%</span>
-        <button type="button" class="btn btn-xs btn-ghost" id="wbZoomIn">+</button>
-      </div>
+      ${hasTableMd ? `
+        <div class="segmented segmented-inline">
+          <button type="button" class="seg-btn ${maskTab === "canvas" ? "active" : ""}" id="wbTabCanvas">Crop &amp; Masks</button>
+          <button type="button" class="seg-btn ${maskTab === "table" ? "active" : ""}" id="wbTabTable">GFM Table</button>
+        </div>
+      ` : ""}
     </div>
     <div class="pdf-wb-canvas-viewport" id="wbMaskViewport">
       ${maskTab === "table" && hasTableMd ? `
@@ -51,9 +59,8 @@ export function renderMaskStageHtml({
           <pre>${esc(figurePreview.markdownContent)}</pre>
         </div>
       ` : figurePreview?.previewUrl ? `
-        <div class="pdf-wb-page-frame ${maskDrawMode !== "none" ? "mode-draw" : ""}" id="wbMaskFrame"
-             style="width:${Math.round((figurePreview.pixelWidth || 500) * (zoomPct / 100))}px;max-width:none;">
-          <img class="pdf-wb-page-img" style="width:100%;" src="${esc(figurePreview.previewUrl)}" alt="Cropped Figure" draggable="false" />
+        <div class="pdf-wb-page-frame ${maskDrawMode !== "none" ? "mode-draw" : ""}" id="wbMaskFrame" ${frameStyle}>
+          <img class="pdf-wb-page-img" ${isFit ? "" : 'style="width:100%;max-width:none;"'} src="${esc(figurePreview.previewUrl)}" alt="Cropped Figure" draggable="false" />
           <div class="pdf-wb-overlay-layer interactive" id="wbMaskOverlay">
             ${masks.map((m) => {
               const mb = m.boundingBoxPts;
@@ -103,6 +110,14 @@ export function renderMaskStageHtml({
         </div>
       ` : `<div class="muted" style="margin:auto;">Loading figure crop...</div>`}
     </div>
+    ${maskTab !== "table" && figurePreview?.previewUrl ? `
+      <div class="pdf-wb-zoom-float" aria-label="Zoom controls">
+        <button type="button" class="btn btn-xs btn-ghost" id="wbZoomOut" title="Zoom out">&minus;</button>
+        <span class="pdf-wb-zoom-label" id="wbZoomLabel">${esc(zoomLabel)}</span>
+        <button type="button" class="btn btn-xs btn-ghost" id="wbZoomIn" title="Zoom in">+</button>
+        <button type="button" class="btn btn-xs ${isFit ? "btn-primary" : "btn-ghost"}" id="wbZoomFit" title="Fit figure to viewport">Fit</button>
+      </div>
+    ` : ""}
   `;
 }
 
@@ -189,11 +204,17 @@ export function bindMaskStageInteractions(containerEl, {
     render();
   });
   containerEl.querySelector("#wbZoomOut")?.addEventListener("click", () => {
-    setZoomPct(Math.max(40, getZoomPct() - 20));
+    const cur = getZoomPct() === "fit" ? 100 : Number(getZoomPct());
+    setZoomPct(Math.max(40, cur - 20));
     render();
   });
   containerEl.querySelector("#wbZoomIn")?.addEventListener("click", () => {
-    setZoomPct(Math.min(240, getZoomPct() + 20));
+    const cur = getZoomPct() === "fit" ? 100 : Number(getZoomPct());
+    setZoomPct(Math.min(240, cur + 20));
+    render();
+  });
+  containerEl.querySelector("#wbZoomFit")?.addEventListener("click", () => {
+    setZoomPct("fit");
     render();
   });
 

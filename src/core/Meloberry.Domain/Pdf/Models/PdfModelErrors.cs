@@ -7,6 +7,8 @@ public static class ModelErrors
     public static Error NotFound(string path) => new("Model.NotFound", $"ONNX model file '{path}' was not found.", ErrorType.NotFound);
     public static Error InvalidModelFormat(string path, string reason) => new("Model.InvalidModelFormat", $"File '{path}' is not a valid ONNX model: {reason}", ErrorType.Validation);
     public static Error InvalidThreshold(string name, double value, double min, double max) => new("Model.InvalidThreshold", $"ONNX {name} threshold {value:F2} must be within [{min:F2}..{max:F2}].", ErrorType.Validation);
+    public static Error CatalogModelNotFound(string catalogModelId) => new("Model.CatalogNotFound", $"Curated layout model '{catalogModelId}' was not found in the catalog.", ErrorType.NotFound);
+    public static Error CatalogDownloadFailed(string catalogModelId, string reason) => new("Model.CatalogDownloadFailed", $"Failed to install curated layout model '{catalogModelId}': {reason}", ErrorType.Failure);
 }
 
 public static class RuntimeErrors

@@ -435,8 +435,8 @@ public sealed class NativeOnnxRuntimeSessionHost : IDisposable
         int fallbackInputWidth,
         int fallbackInputHeight)
     {
-        int defaultW = fallbackInputWidth > 0 ? fallbackInputWidth : 1024;
-        int defaultH = fallbackInputHeight > 0 ? fallbackInputHeight : 1024;
+        int defaultW = OnnxProtobufCodec.RoundToMultipleOf32(fallbackInputWidth > 0 ? fallbackInputWidth : 1024);
+        int defaultH = OnnxProtobufCodec.RoundToMultipleOf32(fallbackInputHeight > 0 ? fallbackInputHeight : 1024);
         long ticks = File.GetLastWriteTimeUtc(modelPath).Ticks;
         string fullModelPath = Path.GetFullPath(modelPath);
         string fallbackKey = fallbackClasses is { Count: > 0 } ? string.Join(",", fallbackClasses) : string.Empty;
@@ -457,7 +457,8 @@ public sealed class NativeOnnxRuntimeSessionHost : IDisposable
             int inputH = dims.Length >= 4 && dims[2] > 0 ? dims[2] : defaultH;
             int inputW = dims.Length >= 4 && dims[3] > 0 ? dims[3] : defaultW;
 
-            var embeddedClasses = ExtractClassesFromModelMetadata(session.ModelMetadata.CustomMetadataMap);
+            var embeddedClasses = ExtractClassesFromModelMetadata(session.ModelMetadata.CustomMetadataMap)
+                ?? OnnxProtobufCodec.TryLoadSiblingNamesJson(fullModelPath);
             var effectiveClasses = embeddedClasses is { Count: > 0 } ? embeddedClasses : (fallbackClasses is { Count: > 0 } ? fallbackClasses : null);
 
             var created = new CachedSessionEntry(

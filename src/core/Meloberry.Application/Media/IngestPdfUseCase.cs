@@ -48,14 +48,20 @@ public sealed class IngestPdfWithCacheHandler(
                 var cachedRes = await pdfPort.GetDocumentSummaryAsync(vaultAsset.PdfCacheKey, target, cancellationToken);
                 if (cachedRes.IsSuccess)
                 {
-                    command.OnProgress?.Invoke(new PdfProgressDto(
-                        Stage: "cache.hit",
-                        Message: $"Reused cached PDF analysis ({vaultAsset.PdfCacheKey}).",
-                        Percent: 100));
-                    return new IngestPdfWithCacheResponse(
-                        Summary: cachedRes.Value,
-                        ReusedFromVaultCache: true,
-                        VaultSha256: vaultAsset.Sha256);
+                    var activeModelName = await pdfPort.GetActiveModelNameAsync(cancellationToken);
+                    bool modelMatches = string.IsNullOrWhiteSpace(activeModelName) ||
+                        string.Equals(cachedRes.Value.ModelName, activeModelName, StringComparison.OrdinalIgnoreCase);
+                    if (modelMatches)
+                    {
+                        command.OnProgress?.Invoke(new PdfProgressDto(
+                            Stage: "cache.hit",
+                            Message: $"Reused cached PDF analysis ({vaultAsset.PdfCacheKey}).",
+                            Percent: 100));
+                        return new IngestPdfWithCacheResponse(
+                            Summary: cachedRes.Value,
+                            ReusedFromVaultCache: true,
+                            VaultSha256: vaultAsset.Sha256);
+                    }
                 }
             }
         }

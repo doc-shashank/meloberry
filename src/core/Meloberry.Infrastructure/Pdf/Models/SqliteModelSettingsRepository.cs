@@ -19,7 +19,7 @@ public sealed class SqliteModelSettingsRepository(
         cmd.CommandText =
             """
             SELECT ModelName, ModelPath, IsBuiltIn, ConfidenceThreshold, IouThreshold,
-                   InputWidth, InputHeight, OpsetVersion, IrVersion, SupportedClassesJson
+                   InputWidth, InputHeight, OpsetVersion, IrVersion, SupportedClassesJson, CatalogModelId
             FROM PdfModelConfig WHERE Id = 1 LIMIT 1;
             """;
 
@@ -34,10 +34,11 @@ public sealed class SqliteModelSettingsRepository(
             ? ["figure", "diagram", "chart"]
             : JsonSerializer.Deserialize(reader.GetString(9), KernelJsonContext.Default.ListString)
                 ?? ["figure", "diagram", "chart"];
+        string? catalogModelId = reader.IsDBNull(10) ? null : reader.GetString(10);
 
         return OnnxModelProfile.Rehydrate(
             modelName, modelPath, isBuiltIn, reader.GetDouble(3), reader.GetDouble(4),
-            reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7), reader.GetInt64(8), classes);
+            reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7), reader.GetInt64(8), classes, catalogModelId);
     }
 
     public async Task SaveModelProfileAsync(OnnxModelProfile profile, CancellationToken cancellationToken = default)
@@ -49,15 +50,15 @@ public sealed class SqliteModelSettingsRepository(
             """
             INSERT INTO PdfModelConfig (
                 Id, ModelName, ModelPath, IsBuiltIn, ConfidenceThreshold, IouThreshold,
-                InputWidth, InputHeight, OpsetVersion, IrVersion, SupportedClassesJson, UpdatedAtUtc
+                InputWidth, InputHeight, OpsetVersion, IrVersion, SupportedClassesJson, CatalogModelId, UpdatedAtUtc
             )
-            VALUES (1, $name, $path, $builtIn, $conf, $iou, $w, $h, $opset, $ir, $classes, $ts)
+            VALUES (1, $name, $path, $builtIn, $conf, $iou, $w, $h, $opset, $ir, $classes, $catalogId, $ts)
             ON CONFLICT(Id) DO UPDATE SET
                 ModelName = excluded.ModelName, ModelPath = excluded.ModelPath, IsBuiltIn = excluded.IsBuiltIn,
                 ConfidenceThreshold = excluded.ConfidenceThreshold, IouThreshold = excluded.IouThreshold,
                 InputWidth = excluded.InputWidth, InputHeight = excluded.InputHeight,
                 OpsetVersion = excluded.OpsetVersion, IrVersion = excluded.IrVersion,
-                SupportedClassesJson = excluded.SupportedClassesJson, UpdatedAtUtc = excluded.UpdatedAtUtc;
+                SupportedClassesJson = excluded.SupportedClassesJson, CatalogModelId = excluded.CatalogModelId, UpdatedAtUtc = excluded.UpdatedAtUtc;
             """;
 
         await PdfSettingsDatabase.ExecuteNonQueryAsync(conn, null, sql, cancellationToken,
@@ -71,6 +72,7 @@ public sealed class SqliteModelSettingsRepository(
             ("$opset", profile.OpsetVersion),
             ("$ir", profile.IrVersion),
             ("$classes", JsonSerializer.Serialize(profile.SupportedClasses.ToList(), KernelJsonContext.Default.ListString)),
+            ("$catalogId", profile.CatalogModelId),
             ("$ts", TimeProvider.System.GetUtcNow().ToString("O")));
     }
 

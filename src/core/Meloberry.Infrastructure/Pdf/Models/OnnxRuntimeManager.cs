@@ -278,10 +278,19 @@ public sealed class OnnxRuntimeManager : IOnnxRuntimeManager
                     if (TryDeleteFileWithLockTracking(part, pending)) { removedCount++; freedBytes += len; }
                 }
 
-                if (!keepModel && File.Exists(_options.PretrainedModelPath))
+                if (!keepModel)
                 {
-                    long len = new FileInfo(_options.PretrainedModelPath).Length;
-                    if (TryDeleteFileWithLockTracking(_options.PretrainedModelPath, pending)) { removedCount++; freedBytes += len; removedModel = true; }
+                    foreach (var managedPath in LayoutModelCatalogService.EnumerateManagedModelPaths(_options))
+                    {
+                        if (!File.Exists(managedPath)) continue;
+                        long len = new FileInfo(managedPath).Length;
+                        if (TryDeleteFileWithLockTracking(managedPath, pending))
+                        {
+                            removedCount++;
+                            freedBytes += len;
+                            removedModel = true;
+                        }
+                    }
                 }
             }
 

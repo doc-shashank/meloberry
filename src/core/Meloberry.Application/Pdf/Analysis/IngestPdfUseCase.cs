@@ -108,14 +108,17 @@ public sealed class IngestPdfHandler(
             var idRes = await pdfEngine.ComputeSourcePdfIdentityAsync(fullTarget, cancellationToken);
             if (idRes.IsSuccess)
             {
+                var activeModel = await modelSettings.GetActiveModelProfileAsync(cancellationToken);
                 var existing = await repository.FindDocumentBySourcePdfAsync(
                     idRes.Value.CanonicalPath,
                     idRes.Value.Sha256,
                     idRes.Value.FileSizeBytes,
                     idRes.Value.LastWriteTimeUtc,
+                    activeModel.ModelName,
                     cancellationToken);
                 if (existing is not null &&
                     workingDirectoryProvider.FileExists(existing.Document.StoredPdfPath) &&
+                    string.Equals(existing.Document.ModelName, activeModel.ModelName, StringComparison.OrdinalIgnoreCase) &&
                     (!command.ConfidenceThreshold.HasValue ||
                      Math.Abs(existing.Document.ConfidenceThreshold - command.ConfidenceThreshold.Value) <= 1e-4))
                 {

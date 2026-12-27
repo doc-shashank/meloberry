@@ -23,6 +23,14 @@ public interface IDocumentWorkspaceRepository
         long? fileSizeBytes,
         DateTimeOffset? lastWriteTimeUtc,
         CancellationToken cancellationToken = default);
+    Task<DocumentLookupContext?> FindDocumentBySourcePdfAsync(
+        string canonicalPath,
+        string? sha256Hash,
+        long? fileSizeBytes,
+        DateTimeOffset? lastWriteTimeUtc,
+        string? expectedModelName,
+        CancellationToken cancellationToken = default) =>
+        FindDocumentBySourcePdfAsync(canonicalPath, sha256Hash, fileSizeBytes, lastWriteTimeUtc, cancellationToken);
     Task<FigureOwnerContext?> FindFigureOwnerAsync(string figureId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DocumentListItem>> ListDocumentsAsync(string? directoryFilter = null, CancellationToken cancellationToken = default);
     Task DeleteDocumentAsync(string documentId, CancellationToken cancellationToken = default);

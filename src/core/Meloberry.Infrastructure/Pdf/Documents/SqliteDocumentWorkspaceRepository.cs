@@ -154,11 +154,20 @@ public sealed class SqliteDocumentWorkspaceRepository(
         return null;
     }
 
+    public Task<DocumentLookupContext?> FindDocumentBySourcePdfAsync(
+        string canonicalPath,
+        string? sha256Hash,
+        long? fileSizeBytes,
+        DateTimeOffset? lastWriteTimeUtc,
+        CancellationToken cancellationToken = default) =>
+        FindDocumentBySourcePdfAsync(canonicalPath, sha256Hash, fileSizeBytes, lastWriteTimeUtc, expectedModelName: null, cancellationToken);
+
     public async Task<DocumentLookupContext?> FindDocumentBySourcePdfAsync(
         string canonicalPath,
         string? sha256Hash,
         long? fileSizeBytes,
         DateTimeOffset? lastWriteTimeUtc,
+        string? expectedModelName,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(canonicalPath) && string.IsNullOrWhiteSpace(sha256Hash))
@@ -171,7 +180,7 @@ public sealed class SqliteDocumentWorkspaceRepository(
             ? string.Empty
             : PathFileHelpers.ResolveCanonicalFilePath(canonicalPath);
 
-        var candidates = new List<(string DocId, string DbPath, string StorageDir, string? Canon, string? Sha, long? Size, DateTimeOffset? Mtime)>();
+        var candidates = new List<(string DocId, string DbPath, string StorageDir, string? Canon, string? Sha, long? Size, DateTimeOffset? Mtime, string? ModelName)>();
         await using (var conn = settingsDb.OpenSettingsConnection())
         {
             await conn.OpenAsync(cancellationToken);
@@ -179,7 +188,7 @@ public sealed class SqliteDocumentWorkspaceRepository(
             await using var cmd = conn.CreateCommand();
             cmd.CommandText =
                 """
-                SELECT DocumentId, DbPath, StorageDirectory, SourceCanonicalPath, SourceSha256, SourceFileSizeBytes, SourceLastWriteTimeUtc
+                SELECT DocumentId, DbPath, StorageDirectory, SourceCanonicalPath, SourceSha256, SourceFileSizeBytes, SourceLastWriteTimeUtc, ModelName
                 FROM DocumentRegistry
                 ORDER BY IngestedAtUtc DESC;
                 """;
@@ -189,6 +198,13 @@ public sealed class SqliteDocumentWorkspaceRepository(
                 string dbPath = reader.GetString(1);
                 if (!File.Exists(dbPath))
                     continue;
+
+                string? modelName = reader.IsDBNull(7) ? null : reader.GetString(7);
+                if (!string.IsNullOrWhiteSpace(expectedModelName) &&
+                    !string.Equals(modelName, expectedModelName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
                 DateTimeOffset? mtime = null;
                 if (!reader.IsDBNull(6) &&
@@ -204,9 +220,14 @@ public sealed class SqliteDocumentWorkspaceRepository(
                     reader.IsDBNull(3) ? null : reader.GetString(3),
                     reader.IsDBNull(4) ? null : reader.GetString(4),
                     reader.IsDBNull(5) ? null : reader.GetInt64(5),
-                    mtime));
+                    mtime,
+                    modelName));
             }
         }
+
+        bool MatchesExpectedModel(PdfDocument doc) =>
+            string.IsNullOrWhiteSpace(expectedModelName) ||
+            string.Equals(doc.ModelName, expectedModelName, StringComparison.OrdinalIgnoreCase);
 
         // 1. Exact SHA-256 match (highest fidelity)
         if (!string.IsNullOrWhiteSpace(sha256Hash))
@@ -217,7 +238,7 @@ public sealed class SqliteDocumentWorkspaceRepository(
                     string.Equals(c.Sha, sha256Hash, StringComparison.OrdinalIgnoreCase))
                 {
                     var doc = await SqliteWorkspaceMapper.LoadDocumentAsync(c.DbPath, c.StorageDir, cancellationToken);
-                    if (doc is not null && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
+                    if (doc is not null && MatchesExpectedModel(doc) && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
                         return new DocumentLookupContext(doc, c.StorageDir, c.DbPath);
                 }
             }
@@ -237,7 +258,7 @@ public sealed class SqliteDocumentWorkspaceRepository(
                     c.Mtime.HasValue && Math.Abs((c.Mtime.Value - lastWriteTimeUtc.Value).TotalSeconds) <= 1.0)
                 {
                     var doc = await SqliteWorkspaceMapper.LoadDocumentAsync(c.DbPath, c.StorageDir, cancellationToken);
-                    if (doc is not null && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
+                    if (doc is not null && MatchesExpectedModel(doc) && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
                         return new DocumentLookupContext(doc, c.StorageDir, c.DbPath);
                 }
             }
@@ -254,7 +275,7 @@ public sealed class SqliteDocumentWorkspaceRepository(
                     string.Equals(PathFileHelpers.ResolveCanonicalFilePath(c.Canon), normalizedCanon, StringComparison.OrdinalIgnoreCase))
                 {
                     var doc = await SqliteWorkspaceMapper.LoadDocumentAsync(c.DbPath, c.StorageDir, cancellationToken);
-                    if (doc is not null && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
+                    if (doc is not null && MatchesExpectedModel(doc) && workingDirectoryProvider.FileExists(doc.StoredPdfPath))
                         return new DocumentLookupContext(doc, c.StorageDir, c.DbPath);
                 }
             }

@@ -81,6 +81,14 @@ export function createHomeLibraryController(
             </span>
           </button>
 
+          <button type="button" id="homeActPdfWorkbench" class="home-action-btn">
+            <span class="home-action-icon" data-icon="ui/pdf-file"></span>
+            <span class="home-action-copy">
+              <span class="home-action-title">PDF Workbench</span>
+              <span class="home-action-sub">Extract figures, tables, equations, or chapters from any PDF.</span>
+            </span>
+          </button>
+
           <button type="button" id="homeActMedia" class="home-action-btn">
             <span class="home-action-icon" data-icon="ui/image"></span>
             <span class="home-action-copy">
@@ -116,6 +124,7 @@ export function createHomeLibraryController(
     containerEl.querySelector("#homeActCreate")?.addEventListener("click", () => onCreateNew?.());
     containerEl.querySelector("#homeActSessions")?.addEventListener("click", () => onOpenAllSessions?.());
     containerEl.querySelector("#homeActAnalytics")?.addEventListener("click", () => onSelectWorkflow?.("analytics"));
+    containerEl.querySelector("#homeActPdfWorkbench")?.addEventListener("click", () => onSelectWorkflow?.("pdf-workbench"));
     containerEl.querySelector("#homeActMedia")?.addEventListener("click", () => onSelectWorkflow?.("media-library"));
     containerEl.querySelector("#homeActLayout")?.addEventListener("click", () => onSelectWorkflow?.("layout-editor"));
     containerEl.querySelector("#homeActViewer")?.addEventListener("click", () => onSelectWorkflow?.("viewer"));
