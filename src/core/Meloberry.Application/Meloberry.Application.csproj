@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="AgentBridge\Resources\mby_builder.py" LogicalName="Meloberry.Application.AgentBridge.Resources.mby_builder.py" />
+    <EmbeddedResource Include="..\..\..\NOTICE.txt" LogicalName="Meloberry.Application.NOTICE.txt" Link="NOTICE.txt" />
   </ItemGroup>
 
 </Project>

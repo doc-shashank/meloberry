@@ -21,12 +21,14 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" />
     <PackageReference Include="PDFiumCore" />
+    <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="WebApp\Assets\katex\katex.min.js" LogicalName="Meloberry.Infrastructure.Web.Assets.katex.katex.min.js" />
     <EmbeddedResource Include="WebApp\Assets\katex\katex.min.css" LogicalName="Meloberry.Infrastructure.Web.Assets.katex.katex.min.css" />
     <EmbeddedResource Include="WebApp\Assets\katex\fonts\*.woff2" LogicalName="Meloberry.Infrastructure.Web.Assets.katex.fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="WebApp\Assets\minisearch\minisearch.min.js" LogicalName="Meloberry.Infrastructure.Web.Assets.minisearch.minisearch.min.js" />
     <EmbeddedResource Include="ContentSpecs\Assets\SpecIcons\*.svg" LogicalName="Meloberry.Infrastructure.Web.Assets.SpecIcons.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Verification\Assets\cdp-verify.js" LogicalName="Meloberry.Infrastructure.Verification.Assets.cdp-verify.js" />
     <EmbeddedResource Include="Layouts\Assets\LayoutEditor\editor.html" LogicalName="Meloberry.Infrastructure.Layouts.Assets.LayoutEditor.editor.html" />

@@ -2048,6 +2048,46 @@ public sealed class GuiRpcRouterAndControllersTests
         }
     }
 
+    [Fact]
+    public async Task ShellNoticesGet_ReturnsBundledOpenSourceLibrariesAndFullNoticeText()
+    {
+        using var fixture = new WorkspaceTestFixture("mby_gui_oss_notice");
+        var (provider, router, _, _) = CreateGuiHost(fixture);
+        await using (provider)
+        {
+            var res = await CallRpcAsync(router, "shell.notices.get");
+            Assert.True(res.GetProperty("ok").GetBoolean(), res.GetRawText());
+
+            var data = res.GetProperty("data");
+            var libraries = data.GetProperty("libraries").EnumerateArray().ToList();
+            Assert.True(libraries.Count >= 9, $"Expected at least 9 open-source libraries, found {libraries.Count}.");
+
+            var names = libraries.Select(l => l.GetProperty("name").GetString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Assert.Contains("SkiaSharp", names);
+            Assert.Contains("MiniSearch", names);
+            Assert.Contains("KaTeX", names);
+            Assert.Contains("Markdig", names);
+            Assert.Contains("Microsoft.Data.Sqlite", names);
+            Assert.Contains("PDFiumCore", names);
+            Assert.Contains("Microsoft.ML.OnnxRuntime.Managed", names);
+            Assert.Contains("Microsoft.Web.WebView2", names);
+
+            foreach (var lib in libraries)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(lib.GetProperty("version").GetString()));
+                Assert.False(string.IsNullOrWhiteSpace(lib.GetProperty("license").GetString()));
+                Assert.False(string.IsNullOrWhiteSpace(lib.GetProperty("purpose").GetString()));
+                Assert.False(string.IsNullOrWhiteSpace(lib.GetProperty("url").GetString()));
+            }
+
+            var noticeText = data.GetProperty("noticeText").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(noticeText));
+            Assert.Contains("SkiaSharp", noticeText!, StringComparison.Ordinal);
+            Assert.Contains("MiniSearch", noticeText!, StringComparison.Ordinal);
+            Assert.Contains("MIT License", noticeText!, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     private sealed class DelegateAssetUrlResolver(Func<string, string?> resolver) : IAssetUrlResolver
     {
         public string? ResolveAssetUrl(string fullFilePath) => resolver(fullFilePath);

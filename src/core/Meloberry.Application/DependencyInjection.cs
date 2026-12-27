@@ -45,6 +45,7 @@ public static class DependencyInjection
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IKernelDiagnostics>(NullKernelDiagnostics.Instance);
+        services.TryAddSingleton<IOpenSourceNoticeProvider, EmbeddedOpenSourceNoticeProvider>();
         return services;
     }
 

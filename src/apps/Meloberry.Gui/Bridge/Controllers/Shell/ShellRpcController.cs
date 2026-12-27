@@ -13,7 +13,8 @@ public sealed class ShellRpcController(
     GetToolchainStatusHandler toolchainStatusHandler,
     IAssetPreviewHost? assetPreviewHost = null,
     GuiHostOptions? hostOptions = null,
-    IStoragePathProvider? storagePathProvider = null) : IRpcController
+    IStoragePathProvider? storagePathProvider = null,
+    IOpenSourceNoticeProvider? openSourceNoticeProvider = null) : IRpcController
 {
     public static readonly IReadOnlyList<string> SupportedMethods =
     [
@@ -29,7 +30,8 @@ public sealed class ShellRpcController(
         "shell.openFile",
         "shell.assets.map",
         "shell.host.info",
-        "shell.toolchain.status"
+        "shell.toolchain.status",
+        "shell.notices.get"
     ];
 
     public async Task<Result<object?>> InvokeAsync(string method, JsonElement? parameters, CancellationToken cancellationToken)
@@ -76,6 +78,7 @@ public sealed class ShellRpcController(
                 defaultExportDirectory = ResolveDefaultExportDirectory(),
                 uploadsDirectory = storagePathProvider?.UploadsDirectory
             }),
+            "shell.notices.get" => HandleGetOpenSourceNotice(),
             _ => new Error("Rpc.MethodNotFound", $"Unsupported shell method '{method}'.", ErrorType.NotFound)
         };
 
@@ -164,6 +167,17 @@ public sealed class ShellRpcController(
             baseUrl,
             url = fileUrl,
             files = mappedFiles
+        });
+    }
+
+    private Result<object?> HandleGetOpenSourceNotice()
+    {
+        var provider = openSourceNoticeProvider ?? new EmbeddedOpenSourceNoticeProvider();
+        var doc = provider.GetNotice();
+        return Result<object?>.Success(new
+        {
+            libraries = doc.Libraries,
+            noticeText = doc.NoticeText
         });
     }
 

@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
 using Meloberry.Application;
 using Meloberry.Cli.Commands;
 using Meloberry.Domain.ContentSpecs.Ir;
@@ -44,7 +45,8 @@ public sealed class CleanCliDependencyRuleTests
             n.StartsWith("Microsoft.Extensions", StringComparison.Ordinal) ||
             n.StartsWith("Markdig", StringComparison.Ordinal) ||
             n.StartsWith("PDFiumCore", StringComparison.Ordinal) ||
-            n.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal));
+            n.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) ||
+            n.StartsWith("SkiaSharp", StringComparison.Ordinal));
 
         AssertNoConsoleUsage(domainAssembly);
     }
@@ -61,7 +63,8 @@ public sealed class CleanCliDependencyRuleTests
             n.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) ||
             n.StartsWith("Markdig", StringComparison.Ordinal) ||
             n.StartsWith("PDFiumCore", StringComparison.Ordinal) ||
-            n.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal));
+            n.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) ||
+            n.StartsWith("SkiaSharp", StringComparison.Ordinal));
 
         AssertNoConsoleUsage(appAssembly);
     }
@@ -158,7 +161,8 @@ public sealed class CleanCliDependencyRuleTests
             bool IsForbiddenCliNonHosting(Type t) =>
                 ReferencesAssembly(t, infraAssembly) ||
                 t.FullName?.StartsWith("PDFiumCore", StringComparison.Ordinal) == true ||
-                t.FullName?.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) == true;
+                t.FullName?.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) == true ||
+                t.FullName?.StartsWith("SkiaSharp", StringComparison.Ordinal) == true;
 
             foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
@@ -259,7 +263,8 @@ public sealed class CleanCliDependencyRuleTests
                 forbiddenAssemblies.Any(a => ReferencesAssembly(t, a)) ||
                 t.FullName?.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal) == true ||
                 t.FullName?.StartsWith("PDFiumCore", StringComparison.Ordinal) == true ||
-                t.FullName?.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) == true;
+                t.FullName?.StartsWith("Microsoft.ML.OnnxRuntime", StringComparison.Ordinal) == true ||
+                t.FullName?.StartsWith("SkiaSharp", StringComparison.Ordinal) == true;
 
             foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
@@ -299,8 +304,32 @@ public sealed class CleanCliDependencyRuleTests
         }
 
         Assert.True(violations.Count == 0,
-            "Only Meloberry.Gui.Hosting may reference Infrastructure, SQLite, PDFiumCore, or Microsoft.ML.OnnxRuntime:\n" +
+            "Only Meloberry.Gui.Hosting may reference Infrastructure, SQLite, PDFiumCore, Microsoft.ML.OnnxRuntime, or SkiaSharp:\n" +
             string.Join('\n', violations));
+    }
+
+    [Fact]
+    public void Infrastructure_UsesSkiaSharp_AndDoesNotPInvokeGdiPlus()
+    {
+        var infraAssembly = typeof(MeloberryStorageOptions).Assembly;
+        var referencedNames = infraAssembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
+        Assert.Contains(referencedNames, n => string.Equals(n, "SkiaSharp", StringComparison.Ordinal));
+
+        var gdiViolations = new List<string>();
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        foreach (var type in infraAssembly.GetTypes())
+        {
+            foreach (var method in type.GetMethods(flags))
+            {
+                var dllImport = method.GetCustomAttribute<DllImportAttribute>();
+                if (dllImport is not null && string.Equals(dllImport.Value, "gdiplus.dll", StringComparison.OrdinalIgnoreCase))
+                    gdiViolations.Add($"{type.FullName}.{method.Name}");
+            }
+        }
+
+        Assert.True(gdiViolations.Count == 0,
+            "Meloberry.Infrastructure must use SkiaSharp instead of raw gdiplus.dll P/Invoke:\n" +
+            string.Join('\n', gdiViolations));
     }
 
     [Fact]

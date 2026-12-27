@@ -57,7 +57,7 @@ WebView2 maps two local virtual origins (never exposing arbitrary host filesyste
 4. **Media Library (`domains/media/media-library.js`):** Upload PDFs/images/Markdown directly to the deduplicated Vault (`session.upload`), launch **Open in PDF Workbench**, optimize large images, clean up orphans, and prune unused session assets.
 5. **Analytics & Spaced Repetition (`domains/analytics/`):** KPIs, 14-day review forecast & pass-rate SVGs, Topic Knowledge Map, hydrated leech remediation prompts, exam countdown & non-destructive cram decks, portable **Export Review Pack (`.mbypkg`)**, **Repair Card Links** (`review.reconcile`), and offline/Android `.analysis.json` dropzone + watched folder sync.
 6. **Direct-Core 19-Spec Layout Editor (`domains/layout-editor/layout-editor.js`):** Renders `GetLayoutEditorHtmlHandler` (`LayoutEditorTransportMode.HostBridge`) in `<iframe srcdoc>` bridged over `postMessage`.
-7. **Native Settings Modal (`#settingsModal`):** 4 themes (`Berry`, `Light`, `Dark`, `Paper`), host/CLI paths, **Default Export Folder** (`Downloads\Meloberry`, wired into all exports), and the **PDF Extraction & ONNX Engine** panel (DirectML/CPU runtime download/switch/remove, document cache status & clear, extraction defaults, and DocLayout-YOLO ONNX layout model thresholds). Idle ONNX DirectML GPU sessions automatically evict after 2 minutes of inactivity.
+7. **Native Settings Modal (`#settingsModal`):** 4 themes (`Berry`, `Light`, `Dark`, `Paper`), host/CLI paths, **Default Export Folder** (`Downloads\Meloberry`, wired into all exports), the **PDF Extraction & ONNX Engine** panel (DirectML/CPU runtime download/switch/remove, document cache status & clear, extraction defaults, and DocLayout-YOLO ONNX layout model thresholds), and **Open Source Notice** (`shell.notices.get`, listing all bundled third-party libraries and the full copyable `NOTICE.txt` license text). Idle ONNX DirectML GPU sessions automatically evict after 2 minutes of inactivity.
 
 ---
 
@@ -126,7 +126,7 @@ All WebView -> Host requests use `RpcMessageEnvelope` (`{ id, method, params }`)
 | :--- | :--- | :--- |
 | `shell.window.minimize` / `maximize` / `close` / `drag` / `setTheme` | `theme?` | Native Win32 window chrome controls. |
 | `shell.dialog.openFile` / `saveFile` / `openFolder` | `title?`, `filter?`, `defaultFileName?`, `initialDirectory?` | Native Win32 file/folder dialogs (`comdlg32` / `shell32`). |
-| `shell.openPath` / `assets.map` / `host.info` / `toolchain.status` | `path`, `filePath?`, `filePaths?` | Reveal paths, map preview assets, return host metadata + `defaultExportDirectory`, and probe CLI/ONNX readiness. |
+| `shell.openPath` / `assets.map` / `host.info` / `toolchain.status` / `notices.get` | `path`, `filePath?`, `filePaths?` | Reveal paths, map preview assets, return host metadata + `defaultExportDirectory`, probe CLI/ONNX readiness, and return bundled open-source library attributions + `NOTICE.txt`. |
 
 ### Host -> WebView Push Events (`WorkspaceEventBridge`)
 - `workspace.draftUpdated`, `workspace.assetsUpdated`, `workspace.webappBuilt`, `pdf.progress`, `shell.window.stateChanged`, `shell.workspace.switched`.

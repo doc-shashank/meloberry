@@ -1,13 +1,17 @@
 using Meloberry.Domain.Pdf.Documents;
-using Meloberry.Infrastructure.Pdf.Documents;
+using Meloberry.Infrastructure.Kernel;
+using SkiaSharp;
 
 namespace Meloberry.Infrastructure.Pdf.Extraction;
 
 /// <summary>
-/// Pixel-level label obfuscation engine operating directly on rendered RGB crop buffers.
+/// SkiaSharp-backed label obfuscation engine operating on rendered RGB crop buffers.
 /// </summary>
 internal static class ImageObfuscator
 {
+    private static readonly SKSamplingOptions LinearSampling = new(SKFilterMode.Linear, SKMipmapMode.None);
+    private static readonly SKSamplingOptions NearestSampling = new(SKFilterMode.Nearest, SKMipmapMode.None);
+
     public static void ApplyMask(
         byte[] rgb,
         int imgW,
@@ -19,26 +23,16 @@ internal static class ImageObfuscator
         ObfuscationStyle style,
         string? colorHex)
     {
+        if (imgW <= 0 || imgH <= 0)
+            return;
+
         int rx = Math.Clamp(x, 0, Math.Max(0, imgW - 1));
         int ry = Math.Clamp(y, 0, Math.Max(0, imgH - 1));
         int rw = Math.Clamp(w, 1, imgW - rx);
         int rh = Math.Clamp(h, 1, imgH - ry);
 
-        switch (style)
-        {
-            case ObfuscationStyle.Whiteout:
-                ApplyWhiteout(rgb, imgW, imgH, rx, ry, rw, rh);
-                break;
-            case ObfuscationStyle.Blur:
-                ApplyBoxBlur3Pass(rgb, imgW, rx, ry, rw, rh);
-                break;
-            case ObfuscationStyle.Pixelate:
-                ApplyPixelate(rgb, imgW, rx, ry, rw, rh);
-                break;
-            default:
-                ApplySolid(rgb, imgW, imgH, rx, ry, rw, rh, FigureLabelMask.ParseRgbOrDefault(colorHex));
-                break;
-        }
+        var clipRect = SKRectI.Create(rx, ry, rw, rh);
+        ApplyObfuscation(rgb, imgW, imgH, clipRect, polygonPath: null, style, colorHex);
     }
 
     public static void ApplyPolygonMask(
@@ -59,244 +53,105 @@ internal static class ImageObfuscator
         int rw = Math.Max(1, mr - rx);
         int rh = Math.Max(1, mb - ry);
 
-        bool[] mask = RgbCanvasPrimitives.RasterizePolygonMask(pxVertices, rx, ry, rw, rh);
+        using var path = new SKPath { FillType = SKPathFillType.EvenOdd };
+        path.MoveTo((float)pxVertices[0].X, (float)pxVertices[0].Y);
+        for (int i = 1; i < pxVertices.Count; i++)
+            path.LineTo((float)pxVertices[i].X, (float)pxVertices[i].Y);
+        path.Close();
 
-        switch (style)
-        {
-            case ObfuscationStyle.Whiteout:
-                ApplyPolygonWhiteout(rgb, imgW, imgH, rx, ry, rw, rh, mask);
-                break;
-            case ObfuscationStyle.Blur:
-                ApplyPolygonBlur3Pass(rgb, imgW, rx, ry, rw, rh, mask);
-                break;
-            case ObfuscationStyle.Pixelate:
-                ApplyPolygonPixelate(rgb, imgW, rx, ry, rw, rh, mask);
-                break;
-            default:
-                ApplyPolygonSolid(rgb, imgW, imgH, rx, ry, rw, rh, mask, pxVertices, FigureLabelMask.ParseRgbOrDefault(colorHex));
-                break;
-        }
+        ApplyObfuscation(rgb, imgW, imgH, SKRectI.Create(rx, ry, rw, rh), path, style, colorHex);
     }
 
-    private static void ApplyPolygonSolid(
-        byte[] rgb, int imgW, int imgH, int rx, int ry, int rw, int rh,
-        bool[] mask, IReadOnlyList<(double X, double Y)> vertices, (byte R, byte G, byte B) fill)
+    private static void ApplyObfuscation(
+        byte[] rgb,
+        int imgW,
+        int imgH,
+        SKRectI bounds,
+        SKPath? polygonPath,
+        ObfuscationStyle style,
+        string? colorHex)
     {
-        for (int y = 0; y < rh; y++)
+        using var bitmap = RgbImageEncoder.CreateBitmapFromRgb24(rgb, imgW, imgH);
+        using (var canvas = new SKCanvas(bitmap))
         {
-            int py = ry + y;
-            int rowBase = y * rw;
-            for (int x = 0; x < rw; x++)
+            canvas.Save();
+            if (polygonPath is not null)
+                canvas.ClipPath(polygonPath, SKClipOperation.Intersect, antialias: false);
+            else
+                canvas.ClipRect(bounds, SKClipOperation.Intersect, antialias: false);
+
+            switch (style)
             {
-                if (!mask[rowBase + x]) continue;
-                int idx = (py * imgW + (rx + x)) * 3;
-                rgb[idx] = fill.R;
-                rgb[idx + 1] = fill.G;
-                rgb[idx + 2] = fill.B;
-            }
-        }
-        var border = ((byte)(fill.R * 0.75), (byte)(fill.G * 0.75), (byte)(fill.B * 0.75));
-        RgbCanvasPrimitives.DrawPolygonOutline(rgb, imgW, imgH, vertices, border, 1);
-    }
-
-    private static void ApplyPolygonWhiteout(
-        byte[] rgb, int imgW, int imgH, int rx, int ry, int rw, int rh, bool[] mask)
-    {
-        var rSamples = new List<byte>();
-        var gSamples = new List<byte>();
-        var bSamples = new List<byte>();
-
-        for (int py = Math.Max(0, ry - 2); py <= Math.Min(imgH - 1, ry + rh + 1); py++)
-        {
-            for (int px = Math.Max(0, rx - 2); px <= Math.Min(imgW - 1, rx + rw + 1); px++)
-            {
-                int lx = px - rx;
-                int ly = py - ry;
-                if (lx >= 0 && lx < rw && ly >= 0 && ly < rh && mask[ly * rw + lx])
-                    continue;
-
-                bool nearMask = false;
-                for (int dy = -2; dy <= 2 && !nearMask; dy++)
+                case ObfuscationStyle.Whiteout:
                 {
-                    int ny = ly + dy;
-                    if (ny < 0 || ny >= rh) continue;
-                    for (int dx = -2; dx <= 2; dx++)
-                    {
-                        int nx = lx + dx;
-                        if (nx >= 0 && nx < rw && mask[ny * rw + nx])
-                        {
-                            nearMask = true;
-                            break;
-                        }
-                    }
+                    var bg = SampleBorderMedianColor(rgb, imgW, imgH, bounds, polygonPath);
+                    using var fillPaint = new SKPaint { Style = SKPaintStyle.Fill, Color = bg, IsAntialias = false };
+                    canvas.DrawRect(bounds, fillPaint);
+                    break;
                 }
-
-                if (!nearMask) continue;
-                int idx = (py * imgW + px) * 3;
-                rSamples.Add(rgb[idx]);
-                gSamples.Add(rgb[idx + 1]);
-                bSamples.Add(rgb[idx + 2]);
-            }
-        }
-
-        (byte R, byte G, byte B) bg = (255, 255, 255);
-        if (rSamples.Count > 0)
-        {
-            rSamples.Sort(); gSamples.Sort(); bSamples.Sort();
-            int mid = rSamples.Count / 2;
-            bg = (rSamples[mid], gSamples[mid], bSamples[mid]);
-        }
-
-        for (int y = 0; y < rh; y++)
-        {
-            int py = ry + y;
-            int rowBase = y * rw;
-            for (int x = 0; x < rw; x++)
-            {
-                if (!mask[rowBase + x]) continue;
-                int idx = (py * imgW + (rx + x)) * 3;
-                rgb[idx] = bg.R;
-                rgb[idx + 1] = bg.G;
-                rgb[idx + 2] = bg.B;
-            }
-        }
-    }
-
-    private static void ApplyPolygonBlur3Pass(
-        byte[] rgb, int imgW, int rx, int ry, int rw, int rh, bool[] mask)
-    {
-        int radius = Math.Clamp(Math.Min(rw, rh) / 4, 4, 24);
-        var bufA = new byte[rw * rh * 3];
-        var bufB = new byte[rw * rh * 3];
-
-        for (int row = 0; row < rh; row++)
-            Buffer.BlockCopy(rgb, ((ry + row) * imgW + rx) * 3, bufA, row * rw * 3, rw * 3);
-
-        for (int pass = 0; pass < 3; pass++)
-        {
-            for (int y = 0; y < rh; y++)
-            {
-                int rowOff = y * rw * 3;
-                for (int x = 0; x < rw; x++)
+                case ObfuscationStyle.Blur:
                 {
-                    int x0 = Math.Max(0, x - radius);
-                    int x1 = Math.Min(rw - 1, x + radius);
-                    int sumR = 0, sumG = 0, sumB = 0, count = x1 - x0 + 1;
-                    for (int kx = x0; kx <= x1; kx++)
+                    float sigma = Math.Clamp(Math.Min(bounds.Width, bounds.Height) / 6f, 3f, 18f);
+                    using var regionBmp = ExtractRegionBitmap(bitmap, bounds);
+                    using var regionImg = SKImage.FromBitmap(regionBmp);
+                    using var blurFilter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
+                    using var blurPaint = new SKPaint { ImageFilter = blurFilter, IsAntialias = false };
+                    canvas.DrawImage(regionImg, bounds.Left, bounds.Top, blurPaint);
+                    break;
+                }
+                case ObfuscationStyle.Pixelate:
+                {
+                    int blockSize = Math.Clamp(Math.Min(bounds.Width, bounds.Height) / 4, 6, 20);
+                    int smallW = Math.Max(1, (int)Math.Round((double)bounds.Width / blockSize));
+                    int smallH = Math.Max(1, (int)Math.Round((double)bounds.Height / blockSize));
+                    using var regionBmp = ExtractRegionBitmap(bitmap, bounds);
+                    using var regionImg = SKImage.FromBitmap(regionBmp);
+                    using var smallBmp = new SKBitmap(new SKImageInfo(smallW, smallH, SKColorType.Rgba8888, SKAlphaType.Opaque));
+                    using (var smallCanvas = new SKCanvas(smallBmp))
                     {
-                        int idx = rowOff + kx * 3;
-                        sumR += bufA[idx];
-                        sumG += bufA[idx + 1];
-                        sumB += bufA[idx + 2];
+                        smallCanvas.DrawImage(regionImg, new SKRect(0, 0, smallW, smallH), LinearSampling);
                     }
-                    int dstIdx = rowOff + x * 3;
-                    bufB[dstIdx] = (byte)(sumR / count);
-                    bufB[dstIdx + 1] = (byte)(sumG / count);
-                    bufB[dstIdx + 2] = (byte)(sumB / count);
+                    using var smallImg = SKImage.FromBitmap(smallBmp);
+                    canvas.DrawImage(smallImg, new SKRect(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom), NearestSampling);
+                    break;
+                }
+                default:
+                {
+                    var (r, g, b) = FigureLabelMask.ParseRgbOrDefault(colorHex);
+                    var fill = new SKColor(r, g, b);
+                    var border = new SKColor((byte)(r * 0.75), (byte)(g * 0.75), (byte)(b * 0.75));
+                    using var fillPaint = new SKPaint { Style = SKPaintStyle.Fill, Color = fill, IsAntialias = false };
+                    using var strokePaint = new SKPaint { Style = SKPaintStyle.Stroke, Color = border, StrokeWidth = 2f, IsAntialias = false };
+                    canvas.DrawRect(bounds, fillPaint);
+                    if (polygonPath is not null)
+                        canvas.DrawPath(polygonPath, strokePaint);
+                    else
+                        canvas.DrawRect(new SKRect(bounds.Left, bounds.Top, bounds.Right - 1, bounds.Bottom - 1), strokePaint);
+                    break;
                 }
             }
 
-            for (int y = 0; y < rh; y++)
-            {
-                int y0 = Math.Max(0, y - radius);
-                int y1 = Math.Min(rh - 1, y + radius);
-                int count = y1 - y0 + 1;
-                for (int x = 0; x < rw; x++)
-                {
-                    int sumR = 0, sumG = 0, sumB = 0;
-                    for (int ky = y0; ky <= y1; ky++)
-                    {
-                        int idx = (ky * rw + x) * 3;
-                        sumR += bufB[idx];
-                        sumG += bufB[idx + 1];
-                        sumB += bufB[idx + 2];
-                    }
-                    int dstIdx = (y * rw + x) * 3;
-                    bufA[dstIdx] = (byte)(sumR / count);
-                    bufA[dstIdx + 1] = (byte)(sumG / count);
-                    bufA[dstIdx + 2] = (byte)(sumB / count);
-                }
-            }
+            canvas.Restore();
         }
 
-        for (int y = 0; y < rh; y++)
-        {
-            int py = ry + y;
-            int rowBase = y * rw;
-            for (int x = 0; x < rw; x++)
-            {
-                if (!mask[rowBase + x]) continue;
-                int srcIdx = (rowBase + x) * 3;
-                int dstIdx = (py * imgW + (rx + x)) * 3;
-                rgb[dstIdx] = bufA[srcIdx];
-                rgb[dstIdx + 1] = bufA[srcIdx + 1];
-                rgb[dstIdx + 2] = bufA[srcIdx + 2];
-            }
-        }
+        RgbImageEncoder.CopyBitmapToRgb24(bitmap, rgb, imgW, imgH);
     }
 
-    private static void ApplyPolygonPixelate(
-        byte[] rgb, int imgW, int rx, int ry, int rw, int rh, bool[] mask)
+    private static SKBitmap ExtractRegionBitmap(SKBitmap source, SKRectI bounds)
     {
-        int blockSize = Math.Clamp(Math.Min(rw, rh) / 4, 6, 20);
-        for (int by = 0; by < rh; by += blockSize)
-        {
-            int bh = Math.Min(blockSize, rh - by);
-            for (int bx = 0; bx < rw; bx += blockSize)
-            {
-                int bw = Math.Min(blockSize, rw - bx);
-                long sumR = 0, sumG = 0, sumB = 0;
-                int count = 0;
-
-                for (int y = 0; y < bh; y++)
-                {
-                    int ly = by + y;
-                    int py = ry + ly;
-                    int rowBase = ly * rw;
-                    for (int x = 0; x < bw; x++)
-                    {
-                        int lx = bx + x;
-                        if (!mask[rowBase + lx]) continue;
-                        int idx = (py * imgW + (rx + lx)) * 3;
-                        sumR += rgb[idx];
-                        sumG += rgb[idx + 1];
-                        sumB += rgb[idx + 2];
-                        count++;
-                    }
-                }
-
-                if (count == 0) continue;
-                byte avgR = (byte)(sumR / count);
-                byte avgG = (byte)(sumG / count);
-                byte avgB = (byte)(sumB / count);
-
-                for (int y = 0; y < bh; y++)
-                {
-                    int ly = by + y;
-                    int py = ry + ly;
-                    int rowBase = ly * rw;
-                    for (int x = 0; x < bw; x++)
-                    {
-                        int lx = bx + x;
-                        if (!mask[rowBase + lx]) continue;
-                        int idx = (py * imgW + (rx + lx)) * 3;
-                        rgb[idx] = avgR;
-                        rgb[idx + 1] = avgG;
-                        rgb[idx + 2] = avgB;
-                    }
-                }
-            }
-        }
+        var region = new SKBitmap(new SKImageInfo(bounds.Width, bounds.Height, SKColorType.Rgba8888, SKAlphaType.Opaque));
+        using var srcImg = SKImage.FromBitmap(source);
+        using var rc = new SKCanvas(region);
+        rc.DrawImage(srcImg, bounds, new SKRect(0, 0, bounds.Width, bounds.Height), NearestSampling);
+        return region;
     }
 
-    private static void ApplySolid(byte[] rgb, int imgW, int imgH, int rx, int ry, int rw, int rh, (byte R, byte G, byte B) fill)
-    {
-        RgbCanvasPrimitives.FillRect(rgb, imgW, imgH, rx, ry, rw, rh, fill);
-        var border = ((byte)(fill.R * 0.75), (byte)(fill.G * 0.75), (byte)(fill.B * 0.75));
-        RgbCanvasPrimitives.DrawRectOutline(rgb, imgW, imgH, rx, ry, Math.Max(1, rw - 1), Math.Max(1, rh - 1), border, 1);
-    }
-
-    private static void ApplyWhiteout(byte[] rgb, int imgW, int imgH, int rx, int ry, int rw, int rh)
+    private static SKColor SampleBorderMedianColor(
+        byte[] rgb,
+        int imgW,
+        int imgH,
+        SKRectI bounds,
+        SKPath? polygonPath)
     {
         var rSamples = new List<byte>();
         var gSamples = new List<byte>();
@@ -310,130 +165,47 @@ internal static class ImageObfuscator
             bSamples.Add(rgb[idx + 2]);
         }
 
-        int sx0 = Math.Max(0, rx - 2), sx1 = Math.Min(imgW - 1, rx + rw + 1);
-        int sy0 = Math.Max(0, ry - 2), sy1 = Math.Min(imgH - 1, ry + rh + 1);
-        foreach (int py in (ReadOnlySpan<int>)[ry - 2, ry - 1, ry + rh, ry + rh + 1])
-            if (py >= 0 && py < imgH)
-                for (int px = sx0; px <= sx1; px++) AddPixel(px, py);
-        foreach (int px in (ReadOnlySpan<int>)[rx - 2, rx - 1, rx + rw, rx + rw + 1])
-            if (px >= 0 && px < imgW)
-                for (int py = sy0; py <= sy1; py++) AddPixel(px, py);
+        int sx0 = Math.Max(0, bounds.Left - 2);
+        int sx1 = Math.Min(imgW - 1, bounds.Right + 1);
+        int sy0 = Math.Max(0, bounds.Top - 2);
+        int sy1 = Math.Min(imgH - 1, bounds.Bottom + 1);
 
-        (byte R, byte G, byte B) bg = (255, 255, 255);
-        if (rSamples.Count > 0)
+        if (polygonPath is null)
         {
-            rSamples.Sort(); gSamples.Sort(); bSamples.Sort();
-            int mid = rSamples.Count / 2;
-            bg = (rSamples[mid], gSamples[mid], bSamples[mid]);
+            foreach (int py in (ReadOnlySpan<int>)[bounds.Top - 2, bounds.Top - 1, bounds.Bottom, bounds.Bottom + 1])
+                if (py >= 0 && py < imgH)
+                    for (int px = sx0; px <= sx1; px++) AddPixel(px, py);
+            foreach (int px in (ReadOnlySpan<int>)[bounds.Left - 2, bounds.Left - 1, bounds.Right, bounds.Right + 1])
+                if (px >= 0 && px < imgW)
+                    for (int py = sy0; py <= sy1; py++) AddPixel(px, py);
         }
-
-        RgbCanvasPrimitives.FillRect(rgb, imgW, imgH, rx, ry, rw, rh, bg);
-    }
-
-    private static void ApplyBoxBlur3Pass(byte[] rgb, int imgW, int rx, int ry, int rw, int rh)
-    {
-        int radius = Math.Clamp(Math.Min(rw, rh) / 4, 4, 24);
-        var bufA = new byte[rw * rh * 3];
-        var bufB = new byte[rw * rh * 3];
-
-        for (int row = 0; row < rh; row++)
-            Buffer.BlockCopy(rgb, ((ry + row) * imgW + rx) * 3, bufA, row * rw * 3, rw * 3);
-
-        for (int pass = 0; pass < 3; pass++)
+        else
         {
-            // Horizontal pass: bufA -> bufB
-            for (int y = 0; y < rh; y++)
+            for (int py = sy0; py <= sy1; py++)
             {
-                int rowOff = y * rw * 3;
-                for (int x = 0; x < rw; x++)
+                for (int px = sx0; px <= sx1; px++)
                 {
-                    int x0 = Math.Max(0, x - radius);
-                    int x1 = Math.Min(rw - 1, x + radius);
-                    int sumR = 0, sumG = 0, sumB = 0, count = x1 - x0 + 1;
-                    for (int kx = x0; kx <= x1; kx++)
-                    {
-                        int idx = rowOff + kx * 3;
-                        sumR += bufA[idx];
-                        sumG += bufA[idx + 1];
-                        sumB += bufA[idx + 2];
-                    }
-                    int dstIdx = rowOff + x * 3;
-                    bufB[dstIdx] = (byte)(sumR / count);
-                    bufB[dstIdx + 1] = (byte)(sumG / count);
-                    bufB[dstIdx + 2] = (byte)(sumB / count);
-                }
-            }
+                    if (polygonPath.Contains(px + 0.5f, py + 0.5f))
+                        continue;
 
-            // Vertical pass: bufB -> bufA
-            for (int y = 0; y < rh; y++)
-            {
-                int y0 = Math.Max(0, y - radius);
-                int y1 = Math.Min(rh - 1, y + radius);
-                int count = y1 - y0 + 1;
-                for (int x = 0; x < rw; x++)
-                {
-                    int sumR = 0, sumG = 0, sumB = 0;
-                    for (int ky = y0; ky <= y1; ky++)
+                    if (polygonPath.Contains(px - 1.5f, py + 0.5f) ||
+                        polygonPath.Contains(px + 2.5f, py + 0.5f) ||
+                        polygonPath.Contains(px + 0.5f, py - 1.5f) ||
+                        polygonPath.Contains(px + 0.5f, py + 2.5f))
                     {
-                        int idx = (ky * rw + x) * 3;
-                        sumR += bufB[idx];
-                        sumG += bufB[idx + 1];
-                        sumB += bufB[idx + 2];
+                        AddPixel(px, py);
                     }
-                    int dstIdx = (y * rw + x) * 3;
-                    bufA[dstIdx] = (byte)(sumR / count);
-                    bufA[dstIdx + 1] = (byte)(sumG / count);
-                    bufA[dstIdx + 2] = (byte)(sumB / count);
                 }
             }
         }
 
-        for (int row = 0; row < rh; row++)
-            Buffer.BlockCopy(bufA, row * rw * 3, rgb, ((ry + row) * imgW + rx) * 3, rw * 3);
-    }
+        if (rSamples.Count == 0)
+            return SKColors.White;
 
-    private static void ApplyPixelate(byte[] rgb, int imgW, int rx, int ry, int rw, int rh)
-    {
-        int blockSize = Math.Clamp(Math.Min(rw, rh) / 4, 6, 20);
-        for (int by = 0; by < rh; by += blockSize)
-        {
-            int bh = Math.Min(blockSize, rh - by);
-            for (int bx = 0; bx < rw; bx += blockSize)
-            {
-                int bw = Math.Min(blockSize, rw - bx);
-                long sumR = 0, sumG = 0, sumB = 0;
-                int count = bw * bh;
-
-                for (int y = 0; y < bh; y++)
-                {
-                    int py = ry + by + y;
-                    for (int x = 0; x < bw; x++)
-                    {
-                        int px = rx + bx + x;
-                        int idx = (py * imgW + px) * 3;
-                        sumR += rgb[idx];
-                        sumG += rgb[idx + 1];
-                        sumB += rgb[idx + 2];
-                    }
-                }
-
-                byte avgR = (byte)(sumR / Math.Max(1, count));
-                byte avgG = (byte)(sumG / Math.Max(1, count));
-                byte avgB = (byte)(sumB / Math.Max(1, count));
-
-                for (int y = 0; y < bh; y++)
-                {
-                    int py = ry + by + y;
-                    for (int x = 0; x < bw; x++)
-                    {
-                        int px = rx + bx + x;
-                        int idx = (py * imgW + px) * 3;
-                        rgb[idx] = avgR;
-                        rgb[idx + 1] = avgG;
-                        rgb[idx + 2] = avgB;
-                    }
-                }
-            }
-        }
+        rSamples.Sort();
+        gSamples.Sort();
+        bSamples.Sort();
+        int mid = rSamples.Count / 2;
+        return new SKColor(rSamples[mid], gSamples[mid], bSamples[mid]);
     }
 }

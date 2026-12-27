@@ -614,6 +614,8 @@ public sealed partial class SlidingWebAppGenerator(
         else if (Directory.Exists(katexDir))
             Directory.Delete(katexDir, recursive: true);
 
+        await CopyEmbeddedMiniSearchAssetAsync(outDir, cancellationToken);
+
         var componentsDir = Path.Combine(outDir, "components");
         if (Directory.Exists(componentsDir))
             Directory.Delete(componentsDir, recursive: true);
@@ -686,6 +688,15 @@ public sealed partial class SlidingWebAppGenerator(
         return reader.ReadToEnd();
     }
 
+    private static string LoadEmbeddedMiniSearchText()
+    {
+        var asm = typeof(SlidingWebAppGenerator).Assembly;
+        using var stream = asm.GetManifestResourceStream("Meloberry.Infrastructure.Web.Assets.minisearch.minisearch.min.js")
+            ?? throw new InvalidOperationException("Missing embedded MiniSearch asset 'minisearch.min.js'.");
+        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
     private static string BuildInlinedKatexCss()
     {
         var css = LoadEmbeddedKatexText("katex.min.css");
@@ -735,6 +746,7 @@ public sealed partial class SlidingWebAppGenerator(
         var bodyScripts = new System.Text.StringBuilder();
         if (features.HasMath)
             bodyScripts.Append("  <script>\n").Append(EscapeInlineScript(LoadEmbeddedKatexText("katex.min.js"))).Append("\n  </script>\n");
+        bodyScripts.Append("  <script>\n").Append(EscapeInlineScript(LoadEmbeddedMiniSearchText().Trim())).Append("\n  </script>\n");
         foreach (var mod in neededModules)
         {
             if (!string.IsNullOrWhiteSpace(mod.Js))
@@ -847,6 +859,19 @@ public sealed partial class SlidingWebAppGenerator(
         }
     }
 
+    private static async Task CopyEmbeddedMiniSearchAssetAsync(string outDir, CancellationToken ct)
+    {
+        const string resName = "Meloberry.Infrastructure.Web.Assets.minisearch.minisearch.min.js";
+        var miniDir = Path.Combine(outDir, "minisearch");
+        Directory.CreateDirectory(miniDir);
+        var destPath = Path.Combine(miniDir, "minisearch.min.js");
+        var asm = typeof(SlidingWebAppGenerator).Assembly;
+        await using var src = asm.GetManifestResourceStream(resName)
+            ?? throw new InvalidOperationException("Missing embedded MiniSearch asset 'minisearch.min.js'.");
+        await using var dst = File.Create(destPath);
+        await src.CopyToAsync(dst, ct);
+    }
+
     private static string BuildHtml(
         string title,
         string? description,
@@ -868,6 +893,7 @@ public sealed partial class SlidingWebAppGenerator(
         var bodyScripts = new System.Text.StringBuilder();
         if (features.HasMath)
             bodyScripts.Append("  <script src=\"katex/katex.min.js\"></script>\n");
+        bodyScripts.Append("  <script src=\"minisearch/minisearch.min.js\"></script>\n");
         foreach (var mod in neededModules)
         {
             if (!string.IsNullOrWhiteSpace(mod.Js))
